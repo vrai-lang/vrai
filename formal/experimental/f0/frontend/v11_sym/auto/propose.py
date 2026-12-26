@@ -142,6 +142,8 @@ class Auto(Synth):
         self.log = Log(self.dir / "log.jsonl")
         self.ways: list[dict[str, int]] = []  # how numbers can be treated, and the place of the way that is used
         self.way = 0
+        self.nearby_way: int | None = None  # split on which probing found a failure after the writer timed out
+        self.refuted: tuple[list[str], Failure] | None = None  # writer witness against the declared invariants alone
         self.options: list[str] = []
         self.needs: dict[str, list[str]] = {}  # what is listed of the numbers, and what fails without
         self.cases: dict[str, dict[str, int]] = {}  # by phase: what the last certificate asks about numbers
@@ -435,22 +437,33 @@ class Auto(Synth):
     # The writer
 
     def quick(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
-        """The writer goes through all branches in order, and a failure may be behind many that close. So it first gets a little
-        time. If that is not enough, single changes of known states are tried. `Slow` says that neither came to an answer."""
-        try:
-            return self.ask_writer(clauses, name, more, self.policy.leash)
-        except Open as e:
-            if e.kind != "timeout":
-                raise
-        self.stopped = False
-        for x in self.nearby(clauses, [])["own"]:
-            return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+        """Try both the writer on a short leash and single changes of known states. Once the latter finds a failure
+        after a timeout, try it first on this split until it misses. Only the writer can close the frame."""
+        first = self.nearby_way == self.way
+        for search in (first, not first):
+            if search:
+                for x in self.nearby(clauses, [], first=True)["own"]:
+                    self.nearby_way = self.way
+                    return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+                self.nearby_way = None
+                continue
+            try:
+                return self.ask_writer(clauses, name, more, self.policy.leash)
+            except Open as e:
+                if e.kind != "timeout":
+                    raise
+                self.stopped = False
         raise Slow
 
     def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:
-        graph = self.hint([c.text for c in clauses])
         for old in (self.dir / name, self.dir / f"{name}.failure"):
             old.unlink(missing_ok=True)
+        # Strengthening starts without any active candidates. Minimizing may remove the last one.
+        # In both cases the same concrete step still refutes the original question.
+        if not clauses and not more and self.refuted is not None and self.options == self.refuted[0]:
+            self.budget.check()
+            return self.refuted[1]
+        graph = self.hint([c.text for c in clauses])
         done = self.budget.run([self.paths["writer"], "graph.json", self.name, graph, self.hint_name, name, *self.options,
                                 *(more or [])], self.dir, min(most or self.policy.writer, self.left))
         self.drop(graph)
@@ -481,9 +494,11 @@ class Auto(Synth):
         lost = found.breaks if found.breaks is not None else found.lost
         at = None if lost is None else lost - len(self.language.invariants)
         mine = clauses[at] if at is not None and at >= 0 else None
-        whole = [c for c in self.clauses if c.dead is None and c.text in self.conjectures]
+        # A discarded guess can come back as a learned clause. Its text still
+        # records its origin, but a failure now needs a blocking clause.
+        whole = [c for c in self.clauses if c.dead is None and c.level == ALWAYS]
         texts = [c.text for c in whole]
-        if lost is not None and (mine is None or mine.text not in self.conjectures):
+        if lost is not None and (mine is None or mine.level != ALWAYS):
             return super().settle(found, clauses)
         # The writer makes a fact of an equation or a bound, and does not say whose fact was lost.
         false = {mine.text} if mine else set()
@@ -530,8 +545,9 @@ class Auto(Synth):
             self.settle(found, clauses)
             if self.conjectures and len(self.sample.states) > self.looked:
                 self.exclude()  # a state that was learned can be of a kind that the sample did not have
-            # Without a conjecture the frames stay what they were, only wider, so nothing moves on.
-            if not self.shed and self.round > 1:
+            # With the first step covered, keep blocking in frame one. Two clauses
+            # may hold together even when neither is preserved on its own.
+            if not self.first and not self.shed and self.round > 1:
                 self.push()
 
     # Stages
@@ -564,6 +580,11 @@ class Auto(Synth):
         candidates.extend(item for item in predicates if not isinstance(item[1], str))
         if len(candidates) > self.policy.clauses:
             return False
+        # A key or a value stored by name often needs the same case split in
+        # several predicates. Try the existing name split once, up front.
+        ordinary = self.ways
+        if len(ordinary) > 1 and any(fixed and 1 < size <= ordinary[0]["cap"] for size, fixed in self.parts.numbers):
+            self.ways = [ordinary[1], ordinary[0], *ordinary[2:]]
         for way in range(len(self.ways)):
             last = way == len(self.ways) - 1
             result = self.try_basis(candidates, way, None if last else self.policy.leash)
@@ -571,6 +592,7 @@ class Auto(Synth):
                 return True
             if result in ("cti", "start"):
                 break
+        self.ways = ordinary
         return False
 
     def compact(self) -> bool:
@@ -637,6 +659,8 @@ class Auto(Synth):
             if found is None:
                 return True, never
             if found.kind == "cti":
+                if found.phase != "nearby":
+                    self.refuted = self.options, found
                 break
         return False, never
 
@@ -679,6 +703,10 @@ class Auto(Synth):
                 self.use(way)
                 # The numbers of an image are listed only in the last way.
                 image = [f"images={self.ways[way]['cap'] if way == len(self.ways) - 1 else 1}"] if any("maps=" in x for x in more) else []
+                # Nearby tests only the safety frame, which already closed. With no candidate to wake,
+                # a short timeout would just restart the writer on the identical extension.
+                if not self.idle:
+                    self.patient = True
                 try:
                     clauses = self.close(more + image)
                 except Exhausted:

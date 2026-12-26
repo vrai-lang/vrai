@@ -275,13 +275,13 @@ class Synth:
             self.log.say("question-stopped", by=done.killed, left=missing)
         return lines + [{"status": "unknown", "why": "timeout" if done.killed else "skipped"}] * missing
 
-    def nearby(self, assumed: list[Clause], goals: list[Cube]) -> dict[str, Any]:
-        """A bounded search for failures of induction next to known states: some for the frame, and the first for each goal."""
+    def nearby(self, assumed: list[Clause], goals: list[Cube], *, first: bool = False) -> dict[str, Any]:
+        """Find failures of induction next to known states. With no goals, `first` asks for only one frame failure."""
         graph = self.hint([c.text for c in assumed] + [self.language.clause(g) for g in goals])
         (self.dir / "near.json").write_text(json.dumps(self.met * 20 + self.sample.states))
         done = self.probe("nearby", "graph.json", self.name, graph, "synth", "near.json", f"tries={NEARBY}",
                           f"assumed={len(self.language.invariants) + len(assumed)}", f"seed={self.random.randrange(1 << 30)}",
-                          *self.options)
+                          f"first={int(first)}", *self.options)
         self.drop(graph)
         lines = [json.loads(x) for x in done.said.splitlines() if x.startswith("{")]
         found = lines[0] if lines else {"tried": 0, "inside": 0, "own": [], "lost": []}
@@ -372,18 +372,19 @@ class Synth:
             if any(matches(x, look) for c in self.at(level) for x in c.instances):
                 return None
             offers = self.offers(state, doubted)
-            # First a clause that every step from the last frame keeps, because it holds in all frames.
+            # At level one the starts and their successors suffice. Admit only to this frame.
+            # Pushing it further or closing the proof still requires an induction check.
+            if level <= 1 and self.first:
+                if any(self.admit(cube, 1, "one step from the starts") for cube in offers):
+                    return None
+                raise Open("language", "no clause tells the state from the reachable ones")
+            # Otherwise first try a clause that every step from the last frame keeps.
             if self.pick(offers, self.at(self.frame), self.frame + 1, "inductive") is None:
                 return None
             if key in self.sample.known:
                 continue
             if level <= 1:
-                # Frame 0 is the set of starts, whose successors the sample has.
-                if not self.first:
-                    raise Open("no-witness", "not every successor of a start is known")
-                if any(self.admit(cube, 1, "one step from the starts") for cube in offers):
-                    return None
-                raise Open("language", "no clause tells the state from the reachable ones")
+                raise Open("no-witness", "not every successor of a start is known")
             if depth >= DEEP:
                 raise Open("no-witness", f"{DEEP} obligations wait for each other, so nobody knows whether the state is reachable")
             if not alone:

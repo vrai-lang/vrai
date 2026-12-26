@@ -146,8 +146,10 @@ Try the whole predicates first. For each unbounded number, put the widest ordina
 before the clauses split from a predicate. The writer reads them in order. It can drop a loose bound
 when it already has a tighter one. If it can exclude overflow when it reaches a sum, it can keep a
 linear comparison as a fact instead of making a case split for each use.
-Use the existing order of splits, giving the writer its short turn on each before the last. A counterexample
-at a start or step ends this attempt. The ordinary search still has the remaining budget.
+When a small range is also used for keys or other values stored by name, try the split that lists just
+those names before trying whole numbers. This avoids repeating comparisons for the same name across the
+induction predicates. The writer still gets its short turn on each split before the last. A counterexample
+at a start or step ends this attempt. The ordinary search resumes in its original order with the remaining budget.
 
 For example, a bound on the total in two tanks can imply that one has space whenever the other contains water.
 The total alone can be easier to preserve than both assertions together. The writer must prove the proposed
@@ -265,6 +267,15 @@ that state is used, and the writer tries again. The order is: predicates of the 
 laws. If the failure has no state, as when a step may fault, the next kind is used as a whole. Only when no candidate excludes the state is one dropped or a new clause
 searched for. The questions of that search still assume every candidate, because each is about one step only.
 
+When the writer gives a concrete counterexample to induction for the declared invariants alone, discovery keeps it for
+the same request and numeric options. It can use the same failure when starting to strengthen the invariants or trying
+to remove the last added clause. Extra assumptions or obligations always require a fresh check.
+
+If the sample covers all starts and their successors, the proposer keeps new clauses in the first frame
+and asks the writer to check them together. A clause can need another that the search has yet to find.
+When a discarded guess comes back as a learned clause, a step that breaks it now asks the search to exclude
+the source of the step or find a run to it. Only the writer can close the whole frame.
+
 A sample can miss a late event altogether, such as a commit that needs every participant. The candidate is then that it never
 happens, and a step refutes that. What the candidate says of the states that do have the event can still be true, so in its place
 come the clauses "where it has happened, that other thing is not so", one for each value that no known state shows together with
@@ -272,11 +283,18 @@ the event. Those that are false of the state that refuted the first one are left
 
 ## When the writer needs long
 
-The writer goes through all branches in order, so a failure can be behind many that close. It first gets 10 CPU s. If that is not
-enough, single changes of known states are tried, which mostly finds a failure in a second or two. If that finds none either, all
-candidates that speak of every state are used at once, except the laws, and only when none of them is left does the writer get its
-whole time. If time is all that was missing, the next way to treat numbers goes on with the same candidates. A bound that takes the
-place of a refuted one is used at once.
+The writer goes through branches in order, so a failure can be behind many that close. It first gets 10 CPU s. If that is
+too short, discovery tries changes to known states and stops at the first failure of induction. After a success it tries
+this search first for the same way of treating numbers. A search that finds nothing returns to the writer and restores
+the original order. Only the writer can produce a certificate.
+
+If neither attempt settles the question, all candidates that speak of every state are used at once, except the laws, and
+only when none of them is left does the writer get its whole time. If time is all that was missing, the next way to treat
+numbers goes on with the same candidates. A bound that takes the place of a refuted one is used at once.
+
+When trying to extend a closed safety certificate to step properties or refinement with no unused candidates, the
+proposer skips the short attempt. The probe only looks for failures of safety, so it cannot answer the new question.
+The ordinary writer attempt still has to check the extension within the time left.
 
 ## What a certificate keeps
 
@@ -345,7 +363,10 @@ stays that the proof does not need, and that the audit for general proofs refuse
 that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
-`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away.
+`spent` checks recovery after a writer timeout, reuse of a concrete failure and a violation without time to replay it.
+`frames` checks that a clause about three fields enters frame one before the first induction check when the sample
+covers the first step. The writer must still close the proof. `extend` checks that a step property and a refinement
+can go to the writer together without a redundant short attempt. `unaudited` takes the audit of a ranking away.
 `ranking` checks that discovery writes one safety certificate for a ranking alone and still proves the ranking after a step property fails.
 `dealt` starts from every way to give each key a value, and the audit must find
 one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.

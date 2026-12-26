@@ -1,0 +1,51 @@
+// The alarm displays the previous reading. An armed panel accepts changes
+// in pairs, so the parity checked when arming stays even.
+struct State {
+    armed: Bool,
+    alarm: Bool,
+    reading: Bool,
+    left: Bool,
+    middle: Bool,
+    right: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { armed: false, alarm: false, reading: false, left: false, middle: false, right: false }
+    }
+
+    action set(self) -> State {
+        require !self.armed;
+        any {
+            Self { ..self, left: !self.left },
+            Self { ..self, middle: !self.middle },
+            Self { ..self, right: !self.right },
+            Self { ..self, reading: !self.reading },
+            Self { ..self, alarm: !self.alarm }
+        }
+    }
+
+    action arm(self) -> State {
+        require !self.alarm && !self.reading && (self.left != self.middle) == self.right;
+        Self { ..self, armed: true }
+    }
+
+    action next(self) -> State {
+        any {
+            self.set(),
+            self.arm(),
+            Self { ..self, left: !self.left, middle: !self.middle },
+            Self { ..self, right: !self.right, middle: !self.middle },
+            Self { ..self, reading: self.left && self.middle && self.right, alarm: self.reading }
+        }
+    }
+
+    fn quiet(self) -> Bool { !self.armed || !self.alarm }
+}
+
+model panel {
+    init = State::init;
+    next = State::next;
+    invariants = [State::quiet];
+    deadlock = false;
+}

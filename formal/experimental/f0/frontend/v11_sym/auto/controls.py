@@ -20,6 +20,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import propose  # noqa: E402
+from limits import Done  # noqa: E402
 from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E402
 
 MODELS = HERE / "development"
@@ -43,7 +44,8 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
-        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
+        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-"), "latch::pair": ("safe", "full"),
+        "alarm::panel": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -235,6 +237,15 @@ def numbers(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "no-witness"), f"with no number listed the model stays open: {r['outcome']} {r['kind']}")
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
+
+    # A source induction argument needs the same edition split for storing a slip.
+    gauge = source("gauge").replace("impl State {", """impl State {
+    fn ordered(self) -> Bool { self.mark <= self.level }""")
+    gauge = gauge.replace("model five {", "model five {\n    inductive = [State::ordered];")
+    direct = b.proposed("ordered", b.request("ordered", {"gauge": gauge}, "five"))
+    attempts = [row[1] for row in direct["trail"] if row[0] == "compact"]
+    need(attempts == ["closed"] and direct["numbers"] == first["numbers"],
+         f"the source argument closes on its first split and lists only the edition: {attempts}, {direct['numbers']}")
 
     # An arithmetic contradiction pairs weights with facts in order. Only the unused suffix can go.
     def weights(term: Any) -> list[list[int]]:
@@ -519,7 +530,41 @@ def environment(b: Bench) -> None:
 
 
 def spent(b: Bench) -> None:
-    """A run that fails, found when no CPU time is left to replay it. That is no refutation, and no crash."""
+    """A stopped writer can still leave time for search. A stopped replay cannot establish a violation."""
+    # Simulate only the first writer timeout. The real probe must find the failure and the writer must
+    # still certify the strengthened frame when the probe finds no more failures.
+    run = propose.Budget.run
+    attempts: list[tuple[bytes, tuple[object, ...]]] = []
+    timeout = True
+
+    def measure(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
+        if command[0] == b.paths["writer"] and (not timeout or command[5] == "discovery.json"):
+            attempts.append(((cwd / str(command[3])).read_bytes(), tuple(command[6:])))
+            if timeout and len(attempts) == 1:
+                return Done(-9, "", 0, 0, "cpu")
+        return run(budget, command, cwd, most)
+
+    request = b.request("slow", {"lease": source("lease")}, "six")
+    with mock.patch.object(propose.Budget, "run", measure):
+        r = attempt(request, b.paths, "slow", prove_it=False)
+    log = b.paths["out"] / "slow" / "request_six" / "log.jsonl"
+    probes = [x for x in map(json.loads, log.read_text().splitlines()) if x["event"] == "nearby"]
+    need(bool(probes) and bool(probes[0]["own"]) and 0 < probes[0]["tried"] < propose.synth.NEARBY,
+         f"the search stops on its first witness: {[x['tried'] for x in probes]} trials")
+    need(r["outcome"] == "proposed" and len(attempts) > 1 and attempts.count(attempts[0]) == 1,
+         f"after a timeout the writer gets a stronger frame: {r['outcome']}")
+    need(not probes[-1]["own"] and probes[-1]["tried"] == propose.synth.NEARBY,
+         "without a witness the search still uses all trials")
+
+    # Without a timeout the writer itself supplies a counterexample. The weaker frame stays refuted
+    # both while strengthening and when trying to remove the last clause.
+    attempts.clear()
+    timeout = False
+    with mock.patch.object(propose.Budget, "run", measure):
+        strategy = b.proposed("refuted", request)
+    need(["declared", 0, "cti"] in strategy["trail"] and len(attempts) > 1 and attempts.count(attempts[0]) == 1,
+         f"writer attempts on the refuted frame (expected one): {attempts.count(attempts[0]) if attempts else 0}")
+
     honest = Auto.load
 
     def load(auto: Auto) -> None:
@@ -531,6 +576,48 @@ def spent(b: Bench) -> None:
     with mock.patch.object(Auto, "load", load):
         r = attempt(b.request("late", {"odometer": source("odometer")}, "nearly"), b.paths, "late")
     need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
+
+
+def frames(b: Bench) -> None:
+    """A complete first step suffices to propose a clause that needs three observations."""
+    text = source("latch")
+    r = attempt(b.request("pair", {"latch": text}, "pair"), b.paths, "pair")
+    log = b.paths["out"] / "pair" / "request_pair" / "log.jsonl"
+    events = [json.loads(line)["event"] for line in log.read_text().splitlines()]
+    need(r["outcome"] == "safe" and r["scope"] == "full" and "clause" in events,
+         f"the writer closes the learned clause: {r['outcome']}, {r['detail'][:120]}")
+    before = events[:events.index("clause")].count("question")
+    need(before == 0, f"induction questions before the first clause (expected zero): {before}")
+
+    # The conjecture that an armed panel has a quiet reading fails induction alone.
+    # The search needs that same clause together with the parity of the inputs.
+    alarm = source("alarm")
+    r = attempt(b.request("armed", {"alarm": alarm}, "panel"), b.paths, "armed")
+    need(r["outcome"] == "safe" and r["scope"] == "full",
+         f"the clauses close together: {r['outcome']}, {r['detail'][:120]}")
+    fault = alarm.replace("!self.reading && ", "")
+    r = attempt(b.request("fault", {"alarm": fault}, "panel"), b.paths, "fault")
+    need(r["outcome"] == "violation", f"arming with a live reading raises the alarm: {r['outcome']}")
+
+
+def extend(b: Bench) -> None:
+    """Safety is already certified. Only a writer attempt can close the step property and refinement."""
+    run = propose.Budget.run
+    attempts = 0
+
+    def slow(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
+        nonlocal attempts
+        if command[0] == b.paths["writer"] and command[5] == "discovery.json" and any(str(x).startswith("maps=") for x in command[6:]):
+            attempts += 1
+            if most == propose.POLICY.leash:
+                return Done(-9, "", 0, 0, "cpu")
+        return run(budget, command, cwd, most)
+
+    request = b.request("forward", {"bulletin": source("bulletin"), "bulletin_spec": source("bulletin_spec")}, "three")
+    with mock.patch.object(propose.Budget, "run", slow):
+        r = attempt(request, b.paths, "forward")
+    need(r["outcome"] == "safe" and r["scope"] == "full", f"full extension of safety: {r['outcome']}, {r['detail'][:120]}")
+    need(attempts == 1, f"writer attempts for the extension (expected one): {attempts}")
 
 
 def panels(b: Bench) -> None:
@@ -611,7 +698,7 @@ def dealt(b: Bench) -> None:
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
                                                                   division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, frames, extend, panels, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

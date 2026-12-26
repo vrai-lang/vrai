@@ -325,9 +325,10 @@ def changed (doms : Array Dom) (cells : Array V) (most : Nat) (r : StdGen) : Arr
     | _ => pure ()
   (cells, r)
 
-/-- For the frame and for each goal a first failure of induction, by the place of the invariant in the hint. -/
+/-- For the frame and for each goal a first failure of induction, by the place of the invariant in the hint.
+With no goals, a caller that needs only one failure can stop at the first witness. -/
 def nearby (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (from_ : List Nat) (assumed tries seed : Nat)
-    (states : List V) : IO Json := do
+    (states : List V) (first : Bool) : IO Json := do
   let parts := h.preds.zip from_
   let frame := parts.filter (·.2 < assumed)
   let goals := ((parts.map (·.2)).eraseDups.filter (· ≥ assumed)).map fun g => (g, (parts.filter (·.2 == g)).map (·.1))
@@ -345,7 +346,9 @@ def nearby (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (from_ : List 
   let mut kinds : List (String × Option Nat) := []
   let mut lost : List (Nat × Json) := []
   let mut inside := 0
+  let mut tried := 0
   for _ in List.range tries do
+    tried := tried + 1
     let (k, r') := randNat r 0 (bases.size - 1)
     let (cells, r'') := changed doms bases[k]! 4 r'
     r := r''
@@ -357,6 +360,7 @@ def nearby (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (from_ : List 
       unless kinds.contains (why, at_) do
         kinds := (why, at_) :: kinds
         own := ctiJson why at_ v w :: own
+        if first && goals.isEmpty then break
     let open_ := goals.filter fun (g, goal) => !lost.any (·.1 == g) && truth goal v
     unless open_.isEmpty do
       if let .ok (ws, _) := c.base.look v then
@@ -365,7 +369,7 @@ def nearby (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (from_ : List 
             for (g, goal) in open_ do
               unless lost.any (·.1 == g) || truth goal w do
                 lost := (g, ctiJson "a step breaks the goal" (some g) v (some w)) :: lost
-  return .mkObj [("tried", .num tries), ("inside", .num inside), ("own", .arr own.reverse.toArray),
+  return .mkObj [("tried", .num tried), ("inside", .num inside), ("own", .arr own.reverse.toArray),
     ("lost", .arr (lost.reverse.map (·.2)).toArray)]
 
 /-- Can some state of the frame be stuck? -/
@@ -399,7 +403,7 @@ def valuesIn (path : String) : IO (List V) := do
 /-- Numbers beside the options of the writer. -/
 structure Asked where
   assumed : Nat := 0
-  /-- Stop at the first goal that every step keeps. -/
+  /-- Stop at the first preserved goal in relative, or the first frame failure in nearby without goals. -/
   first : Bool := false
   tries : Nat := 4000
   seed : Nat := 1
@@ -455,7 +459,7 @@ def relatives (what graph model hintGraph hintModel states : String) (a : Asked)
     IO.println j.compress
     (← IO.getStdout).flush
   if what == "nearby" then
-    return ← say (← nearby c h sk o from_ a.assumed a.tries a.seed (← valuesIn states))
+    return ← say (← nearby c h sk o from_ a.assumed a.tries a.seed (← valuesIn states) a.first)
   if what == "alive" then return ← say (← alive c { h with preds := assumed } sk o a.tries)
   for i in List.range (q.base.invariants.length - a.assumed) do
     let goals := (parts.filter (·.2 == a.assumed + i)).map (·.1)
