@@ -63,6 +63,10 @@ An invariant may inspect a handler field such as `self.net.full` and may call he
 starts with every action and every listed step predicate of the state. It follows method names and paths
 transitively, including calls on the second state. Only functions outside that set may read such a field.
 An incomplete walk grants no access. This is conservative when a method of another type has the same name.
+The same observers may ask `enabled(self.take())` or `enabled(self.net.recv())` for a declared operation
+on an unkeyed field. The probe evaluates the arguments as observations and discards the successors.
+A fault while looking for successors leaves the question open.
+
 In a parameterless temporal formula, a reference to an observer or a closure over a state can name a
 predicate. The closure gets the same restrictions as a step's second state. The formula passes unchanged
 to the temporal reader and gives no extra premise to the safety check.
@@ -78,6 +82,11 @@ For both effects and plain traits, the reader also accepts a declared `action` w
 `&self` in a `let`. A borrow may use the current local after a move. It cannot use the
 old receiver. A borrowed action contributes no operation mark. After an effect operation,
 `committed` still checks that a read cannot disable the step.
+
+To find unused actions the reader follows calls from every setting of this model
+and every state function. A choice from a named type after an operation in one
+of those unused actions cannot affect this model. The source still has to
+return the right instance on each path and the compiled commit check still runs.
 
 A plain implementation can hold a concrete field of another implementation when each
 implements just the same plain trait. The elaborator leaves the wrapper's source intact.
@@ -132,10 +141,11 @@ Rust accepts these, and they have no verdict here. `STRICTER` in `controls/handl
 of the Rust corpus.
 
 - Effects in more than one file, imports, a model with a base, `refines`, and a handler that serves two effects.
-- An observer that compares whole handlers, reads a handler through a keyed slot, calls `enabled` or takes the state
+- An observer that compares whole handlers, reads a handler through a keyed slot or takes the state
   as a parameter.
 - A handler with undeclared helpers in the `impl` of an effect.
-- A choice with a binder after an operation, also from a type that has values. `any { a, b }` is accepted.
+- A choice with a binder after an operation in a reachable action, even from a type that has values.
+  `any { a, b }` is accepted.
 - `let s = self.step();` in the client, and steps that write every field without `..self`.
 
 Rust refuses nothing in its corpus that is accepted here. An action that ends with nothing after an operation

@@ -15,7 +15,7 @@ the substitution forgets what it needs: once `any Counter` is `Cell`, an action 
 handler is as good as one that does not. The rules are those of the Rust front end, or stricter:
 
 - actions, step predicates and functions they call cannot inspect an instance. A function outside that
-  set may observe a field of a handler through the state. It still cannot take the whole instance;
+  set may observe a handler field or ask whether an action is enabled. It cannot take the whole instance;
 - an instance is used once on every path. What an operation returns replaces its receiver, and goes back to
   the field, and to the key, that the receiver came from;
 - constructors run in the `init` of the model and nowhere else;
@@ -216,6 +216,8 @@ structure World where
   steps : List String
   /-- State methods outside the call graph of actions and step predicates. -/
   observers : List String
+  /-- Actions that no setting or function of this model can reach. -/
+  unused : List String
 
 /-- The names that nothing but the rules below may write. -/
 def World.secret (w : World) : List String := w.owner :: w.effects.map (·.name) ++ w.handlers
@@ -354,6 +356,9 @@ structure Walk where
   taken : List Home := []
   /-- An operation has run, so nothing may disable the step any more. -/
   after : Bool := false
+  /-- Only the dynamic commit check for a choice can be vacuous. Linear
+  ownership and the static restrictions on guards still apply. -/
+  unused : Bool := false
 
 def Walk.hidden (s : Walk) : List String := s.held.map (·.name) ++ s.spent
 
@@ -372,11 +377,25 @@ def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option Trai
   let t ← w.traits.find? (·.name.text == effect)
   t.items.find? fun m => m.name.text == name && m.selfParam.any (·.mode == .borrow)
 
+/-- An observer may probe a state action or a declared operation on an unkeyed
+instance. The ordinary evaluator tests for a successor and leaves a fault open.
+The probe neither consumes the instance nor commits the enclosing step. -/
+def World.probe (w : World) (name : String) : Expr → Bool
+  | .mk .selfValue _ => name != w.init && w.actions.contains name
+  | .mk (.field (.mk .selfValue _) f) _ =>
+    (w.slot? f.text).any fun slot =>
+      slot.key.isNone && (w.op? slot.effect name).any (!·.ctor)
+  | _ => false
+
 def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
   | 0, _ => false
   | n + 1, x =>
     let descend := Walk.reads w s observer n
     match x with
+    | .expr (.mk (.call (.mk (.path ⟨[f], _⟩) _)
+        [.mk none (.mk (.method r m args) _)]) _) =>
+      if f.text == "enabled" then observer && w.probe m.text r && args.all (descend ∘ ofArg)
+      else w.pure s.hidden x && (parts x).all descend
     | .expr (.mk (.method r m args) _) =>
       match s.borrow? w r m.text with
       | some method =>
@@ -589,7 +608,12 @@ def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
         s.pure w "a pattern" (.pattern p)
         Walk.tail w init n (← (written deep p).foldlM Walk.bind s) b
     | .any bs body => do
-      ensure (bs.isEmpty || !s.after) "a choice after an operation"
+      -- Spock's effects walk accepts a named type even when it could be
+      -- empty. Its dynamic check can only be vacuous in unused code.
+      if s.after then
+        ensure (bs.all fun
+          | .mk _ (.type (.mk (.path _ _) _)) _ => s.unused
+          | _ => false) "a choice after an operation"
       let s ← bs.foldlM (fun s b => do
         for x in ofBinder b do s.pure w "a choice" x
         let .mk p _ _ := b
@@ -641,6 +665,20 @@ def observersOf (methods : List FnItem) (roots : List String) : List String :=
   | none => []
   | some edges => unreached (methods.length + 1) roots edges
 
+/-- A choice that follows an operation can violate the commit rule only if
+the selected model can run it. Keep every function as a root, including
+observers that use `enabled`, as well as every reference in the settings.
+The compiled program must still pass `committed`. -/
+def unusedActions (methods : List FnItem) (es : List ModelEntry) : List String :=
+  let settings := es.flatMap fun
+    | .set _ v _ | .const _ v _ => [Node.expr v]
+    | _ => []
+  match settings.mapM (references deep) with
+  | none => []
+  | some refs =>
+    let functions := (methods.filter (·.kind == .fn)).map (·.name.text)
+    observersOf methods (functions ++ refs.flatten)
+
 /-- Temporal formulas name state predicates or bind the state in a closure. Keep
 the same restrictions on the bound state as on a step's second state. The
 temporal reader still has to interpret the formula itself. -/
@@ -686,7 +724,7 @@ def World.client (w : World) (f : FnItem) : Check Unit := do
     let init := x == w.init
     ensure (f.selfParam.isSome != init && f.selfParam.all (·.mode == .move)) s!"signature of {x}"
     ensure (plain? f.ret == some "Self" || plain? f.ret == some w.owner) s!"signature of {x}"
-    match Walk.tail w init deep s (.mk (.block f.body) f.span) with
+    match Walk.tail w init deep { s with unused := w.unused.contains x } (.mk (.block f.body) f.span) with
     | .ok _ => return
     | .error e => throw s!"{x}: {e}"
 
@@ -832,7 +870,8 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
       | ([t], h) => if single.contains h && traits.any (fun x => x.name.text == t && x.keyword == .trait)
           then some (h, t) else none
       | _ => none
-    observers := observersOf methods (actions ++ steps) }
+    observers := observersOf methods (actions ++ steps)
+    unused := unusedActions methods x.entries }
 
 /-! ## The substitution -/
 

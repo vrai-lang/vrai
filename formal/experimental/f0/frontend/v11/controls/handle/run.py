@@ -62,7 +62,6 @@ STRICTER = {
     "ok_t_variant_payload_carrier": "Box names a handler, an effect or the state",
     "ok_alias_bind": "step: a value reads a handler, a state or an action",
     "ok_bind_then_op": "step: a value reads a handler, a state or an action",
-    "ok_enabled_fair": "live reads a handler, a state or an action",
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
     "ok_handler_helper_action": "impl Net for Bag: other operations",
@@ -73,7 +72,6 @@ STRICTER = {
     "ok_two_ifaces": "a handler bound twice",
     "ok_two_ret": "step: a value reads a handler, a state or an action",
     "q11_any_dup": "step: a choice after an operation",
-    "r_enabled_op_inv": "can reads a handler, a state or an action",
     "s_ok": "an effect is not bound",
 }
 # The counter of this case has no bound, so neither search ends.
@@ -82,6 +80,16 @@ ENDLESS = "ok_block"
 NO_SOURCE = "s_swap"
 
 READS = "reads a handler, a state or an action"
+
+UNUSED_CHOICE = [
+    ("type Id = 0..2;", "type Id = 0..2;\ntype Gap = 0..0;"),
+    ("    action next(self) -> State {", """    action alternate(self) -> State {
+        let (n, to) = self.net.recv();
+        any k: Gap { State { ..self, net: n } }
+    }
+    action via(self) -> State { self.alternate() }
+    action next(self) -> State {"""),
+]
 
 
 def second(setting: str, body: str) -> list[tuple[str, str]]:
@@ -394,6 +402,19 @@ SOURCES = [
          "        require to == 0;\n"
          "        State")],
      "refused take: a guard after an operation", None),
+    ("unused choice after an operation", "post", "slot", UNUSED_CHOICE, "safe 32", None),
+    # Spock skips the walk of an action unused by every model. The reader
+    # still applies the static range check even when no model reaches it.
+    ("unused choice with a directly written range", "post", "slot", [
+        *UNUSED_CHOICE, ("any k: Gap", "any k: 0..0")],
+     "refused alternate: a choice after an operation", "safe 32"),
+    ("unused choice reached through another action", "post", "slot", [
+        *UNUSED_CHOICE, ("self.take(), self.stamp()", "self.via(), self.stamp()")],
+     "refused alternate: a choice after an operation", "error"),
+    ("unused choice probed by an invariant", "post", "slot", [
+        *UNUSED_CHOICE, ("fn few(self) -> Bool { self.sent <= 2 }",
+                         "fn few(self) -> Bool { !enabled(self.via()) }")],
+     "refused alternate: a choice after an operation", "error"),
     ("a choice from the empty set follows an operation", "post", "slot", [
         ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
          "any x in {} { State { ..self, sent: x, net: n, clock: d } }")],
@@ -528,8 +549,25 @@ SOURCES = [
      "refused a parameter of same reads a handler, a state or an action", "safe 32"),
     ("an invariant asks whether a step is enabled", "post", "slot", [
         ("    fn few(self) -> Bool { self.sent <= 2 }",
-         "    fn few(self) -> Bool { enabled(self.take()) || self.sent <= 2 }")],
-     "refused few reads a handler, a state or an action", "safe 32"),
+         "    fn few(self) -> Bool { enabled(self.take()) == self.net.full }")],
+     "safe 32", None),
+    ("enabled observes the operation without consuming a message", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { enabled(self.net.recv()) == self.net.full }")],
+     "safe 32", None),
+    ("enabled observes a change after a send", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { !enabled(self.net.recv()) }")],
+     'violation ["false",1]', None),
+    ("enabled takes an argument from an observed field", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { enabled(self.net.send(self.net.to)) }")],
+     "safe 32", None),
+    ("enabled in a helper called from a guard", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { enabled(self.net.recv()) }"),
+        ("let (n, to) = self.net.recv();", "require self.few(); let (n, to) = self.net.recv();")],
+     f"refused few {READS}", None),
     # constructors
     ("a constructor runs outside init", "post", "slot", [
         ("let d = c.tick();\n"

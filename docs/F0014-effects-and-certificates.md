@@ -75,6 +75,15 @@ For both effects and plain traits, a declared `&self` read borrows the current i
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
 
+In experimental f0, an observer can use `enabled` to test a state action or
+an operation on one unkeyed instance. The probe leaves the instance in place.
+An action or step predicate cannot reach this probe through a helper.
+
+Spock checks a choice from a named type after an operation at run time.
+The reader refuses that choice if the selected model can call the action.
+It follows references from the settings and every state function, including
+probes. Unused actions still undergo the ownership and guard checks.
+
 The same name cannot bind both kinds in one scope, including through imports. Distinct
 qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
