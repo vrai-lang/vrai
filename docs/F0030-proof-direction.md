@@ -120,6 +120,12 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    safety with `step_constraints`. Even the first excluded destination owes
    safety. Starts see only state constraints. See the `step_constraints` group
    of `just exercise-some` in the frontend CLI.
+   For a guarded map update that disables the selected key, the experimental
+   [source command](../formal/experimental/f0/frontend/cli/README.md#symbolic-proofs)
+   can keep the writes symbolic across transitions. With local moves and a collective
+   reset it can also check a step property by induction. Both rules use the
+   declared finite domain. The CLI group `key_replay` checks the source claim
+   and the rejection of altered evidence. This adds no proof form to the ledger.
    First check [escrow](../spock/examples/escrow_ghost.spock) conservation and refute the leak without `expect`.
    Then check constrained properties. With only 0→1 and a constraint admitting
    only 0, catch a boundary invariant failure and deny progress to 1.

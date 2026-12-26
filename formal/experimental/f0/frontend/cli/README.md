@@ -546,6 +546,26 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
    `invariants` and `inductive` that the source declares. It runs only if the proposer proves nothing,
    except for the history case below.
 
+**Experimental symbolic map keys.** Before sampling, [KeyRequest](KeyRequest.lean) tries a direct action
+that chooses a key, tests its map entry for equality and returns an updated record. Each enabled write must
+disable its chosen key permanently. The proof covers one fixed domain with a direct initial return, full
+scope, no state invariants or constraints, and deadlock checking disabled. The checker still checks faults
+and declared ranges. Starting from the loaded initial state, [KeyReplay](../v11_sym/KeyReplay.lean) keeps
+writes symbolic and proves by induction that each enabled pick is fresh. Once the number of distinct picks
+reaches the domain size, the guard must be false for every pick.
+
+For a single map with local transitions and a collective reset, [KeyCycles](../v11_sym/KeyCycles.lean)
+instead checks an invariant about an arbitrary key. It proves that a move or reset is enabled and checks
+the source step predicates on every changing edge. The command tries this rule with a step setting,
+a direct initial return, no state invariants or constraints and no other omitted settings.
+
+The writer emits the request digest and either a round count or the cycle tag in `key.json`. The kernel
+checks `Keys.source_safe` or `Cycles.automatic_safe` against the quoted graph. The release audit reconstructs
+the evidence, requires the corresponding induction and transition theorems and excludes finite closure.
+The receipt names `SourceStatementV11.Claim` or `StepStatementV11.Claim` with proposed invariants.
+The `key_replay` group of `just exercise-some` exercises the binary, including a changed import, a truncated
+certificate, a false step property and a deadlock. This path has no effect on Form records.
+
 **Experimental history induction.** When Spock reports more states than a replay may hold and independently
 confirms safety and every past property, the driver can try a full proof without a state list. It requires only
 past properties, no constraints, step obligations, refinement requests, hints or omitted settings. It skips
@@ -594,12 +614,12 @@ and the audit works out the claim and the eligibility from the inputs again.
 * The writer `SymHint` is compiled, from the C code that Lean makes of the sealed library. The first job that needs it links it with
   `cc`, beside the library in the cache, which takes minutes. It runs in a directory of its own with copies of its inputs. Only a regular file
   comes back, and nothing trusts it: a corrupted one is refused by the kernel. `RankHint` writes the ranking the same way.
-* The proposal leaves `sym.json`, and `rank.json` for a ranking, and there is no `cert.json`. The packet has the
+* Ordinary symbolic induction leaves `sym.json`, and `rank.json` for a ranking, and there is no `cert.json`. The packet has the
   strategy `symbolic` and no states. If a job has both files, or a replay has
   none, the audit refuses it.
 * [SymSubject](SymSubject.lean) has the program without its starts. The kernel
   checks it against the graph (`AroundC`).
-* The audit requires `Sym.safe` and the theorems that it stands on. If the claim
+* For ordinary symbolic induction the audit requires `Sym.safe` and the theorems that it stands on. If the claim
   covers step properties it also requires `Sym.safeS`, the binding of the second
   load and the reading of a step, and if it covers refinements `Sym.safeR` or `Sym.safeSR` with the check of every map.
   It refuses the certificate writer, and every
