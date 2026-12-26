@@ -88,6 +88,19 @@ The other six are open for the reasons above.
    code generation, which can exhaust Lean's recursion depth even for a shallow tree with many branches.
    The `kernel` controls load such a tree and check that an out-of-range hole still fails.
 
+## When a type has too many values to list
+
+A type such as `Option<Int>` has too many values to list, even when the source uses only a few tags.
+When the writer needs a list and the type alone cannot give one, the experimental
+proposer collects distinct values from the same bounded sample. For a set or sequence it collects the
+elements. Each field or tuple component has its own domain, shared across map keys. This prevents
+unrelated fields of the same type from exhausting the cap together. Empty domains and domains larger
+than `most` leave the request open.
+
+The writer tries these values only if the ordinary enumeration fails. It still has to prove that every
+admitted start fits the resulting shape and every kept successor stays in it. A missing case can prevent
+a certificate even on a safe model. The `wide` control exercises a proof, an incomplete sample and the cap.
+
 ## The rule for numbers
 
 A number of the state with a range, such as `level: 0..=5`, can be a term with two bounds or a list of six values. A proof over the

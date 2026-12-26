@@ -36,7 +36,7 @@ def checkModel (dump file model : String) (proposedOnly : Bool := false) (steps 
     let (shape, sk) ← IO.ofExcept ((skeleton env cap o.span o.seq o.ints t v "s").run {})
     unless visited.all (fits shape sk) do
       throw (.userError s!"{file}::{model} failed to fit the start and its successors at cap {cap}")
-  if layout.wide then throw (.userError s!"the proposer refuses {file}::{model}")
+  if !layout.wide.isEmpty then throw (.userError s!"the proposer refuses {file}::{model}")
   IO.println s!"{file}::{model} fits the start and {visited.length - 1} successors, proposed width {proposed}"
 
 end CheckSkeleton
