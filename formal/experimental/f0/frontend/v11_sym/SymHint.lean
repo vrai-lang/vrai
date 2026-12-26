@@ -2224,11 +2224,20 @@ partial def showing (c : Cube) : Sv → List Nat
 partial def assignments (left : IO.Ref Nat) (x : Ctx) (visit : (Nat → V) → Make Bool) : Make Bool := do
   if (← left.get) == 0 then return true
   left.modify (· - 1)
-  if (← dead x).isSome then return false
   let T := (← job).T
-  let want := x.hyps.findSome? fun h => match verdict T x.cube h with
-    | .need w => moveOf w
-    | _ => none
+  -- A matching Boolean holds throughout this cube. Carry only undecided
+  -- hypotheses into its children, in order, even if they suggest no move.
+  let mut pending := []
+  let mut want := none
+  for h in x.hyps do
+    match verdict T x.cube h with
+    | .fault => return false
+    | .ok b => if b != h.value then return false
+    | .need w =>
+      pending := h :: pending
+      if want.isNone then want := moveOf w
+  if (contradiction x.cube).isSome then return false
+  let x := { x with hyps := pending.reverse }
   let next := fun (m : Move) => do
     for y in m.cases T x do if ← assignments left y visit then return true
     return false
