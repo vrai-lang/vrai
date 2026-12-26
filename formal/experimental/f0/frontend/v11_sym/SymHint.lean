@@ -685,14 +685,21 @@ partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (en
     | .ok ss => match knowns c ss with
       | some vs => vs.flatMap fun v => go (wrap ∘ .let_ (.lit v)) (.val v :: env) b
       | none => [wrap e]
-    -- The set varies, but the cell lists every set it can be. Give each possible member its
-    -- own clause so a step at one member need not prove the others all over again.
+    -- Give each possible member its own clause. A cell lists the possible
+    -- sets, while membership bits already give their ordered universe.
+    -- Keep a quantifier that evaluation settles without asking for any bits.
     -- Test membership outside the new binder: d still refers to the enclosing environment.
     | .need _ => Id.run do
       let .ok s := ev d | return [wrap e]
-      let some vs := s.range c | return [wrap e]
-      let some sets := vs.mapM (fun | V.list xs => some xs | _ => none) | return [wrap e]
-      return (F0.V11.toSet sets.flatten).flatMap fun v =>
+      let members : Option (List V) := do
+        if let some (_, vs) := s.setOf c then
+          let .need _ := ev e | none
+          return vs
+        let vs ← s.range c
+        let sets ← vs.mapM (fun | V.list xs => some xs | _ => none)
+        return F0.V11.toSet sets.flatten
+      let some vs := members | return [wrap e]
+      return vs.flatMap fun v =>
         go (fun body => wrap (.ite (.op .mem [.lit v, d]) (.let_ (.lit v) body) yes)) (.val v :: env) b
     | .fault => [wrap e]
   | .let_ a b => match ev a with
