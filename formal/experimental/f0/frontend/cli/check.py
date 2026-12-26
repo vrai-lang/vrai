@@ -64,11 +64,12 @@ GROUPS = (
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                   "SymEdge SymRefine SymRead SymAudit SymHint SymSpan"),
+                   "SymEdge SymRefine SymRead SymAudit SymHint"),
+    ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
+    ("../v11_sym", "SymSpan"),  # ProgressSplit
     ("../v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
                         "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
                         "ProgressAudit"),
-    ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
@@ -363,8 +364,8 @@ def library(lean: Path) -> Path:
 # The ordinary proposer uses these four. History induction has its own writer.
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
              "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
-WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run"),
-                       "progresshint": ("ProgressHint", "F0.V11.Sym.Make.progressMain")}
+WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
+WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
 
 def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:

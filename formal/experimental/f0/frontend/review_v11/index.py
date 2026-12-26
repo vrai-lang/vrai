@@ -75,9 +75,9 @@ ROWS = {
 }
 # The files that decide which statement a job proves, and that check it.
 DISPATCH = ["cli/Report.lean", "cli/SymReport.lean", "cli/Select.lean", "cli/Release.lean", "cli/check.py"]
-DISPATCH += ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
-             "v11_progress/auto/propose.py"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
+PROGRESS = ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
+            "v11_progress/auto/propose.py"]
 
 
 def digest(path: Path) -> str:
@@ -149,7 +149,7 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
         "rule": "Only a human signs. No statement here is reviewed, and none has the standing of the v1.0.1 profile.",
         "compiler": (ROOT / "formal/Surface/lean-toolchain").read_text().strip(),
         "pins": {"file": PINS, "sha256": digest(ROOT / PINS)},
-        "dispatch": {path: digest(FRONTEND / path) for path in DISPATCH}, "gate": GATE,
+        "dispatch": {path: digest(FRONTEND / path) for path in DISPATCH + PROGRESS}, "gate": GATE,
         "statements": {name: row(name, found["statements"][name], found["parts"][name]) for name in sorted(ROWS)},
         "omission": omission(),
         "routes": found["routes"], "outcomes": found["outcomes"], "excluded": found["excluded"],
