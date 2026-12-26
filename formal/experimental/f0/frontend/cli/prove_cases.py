@@ -119,6 +119,19 @@ def main(binary: Path) -> None:
     prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "other.spock"
+        optional = ROOT / "formal/experimental/f0/frontend/v11_family/controls/optional.spock"
+        replies = prove(optional, "pair", "Client")
+        assert replies["scope"] == "every" and "State::valid" in replies["checked"], replies
+        source.write_text(optional.read_text().replace("Some(true)", "Some(false)"))
+        check = subprocess.run([binary, "check", source, "--model", "pair", "--json", "--no-cache"],
+                               capture_output=True, text=True)
+        witness = json.loads(check.stdout)
+        assert witness["outcome"] == {"kind": "invariant", "name": "State::valid"}, witness
+        assert len(witness["trace"]) == 2, witness
+        failed = prove(source, "pair", "Client", exit_code=15)
+        assert failed["scope"] == "every" and not failed["checked"], failed
+        assert "not preserved by a step" in failed["result"]["reason"], failed
+
         # A source atom may happen to have the same spelling as a reader marker.
         plain = (Path(__file__).resolve().parents[1] / "v11_family/controls/plain.spock").read_text()
         source.write_text(plain.replace("type RM;", "type RM;\nconst LEADER: RM;")
