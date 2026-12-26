@@ -1,0 +1,68 @@
+// An order with both parts and tools must be on the packing list.
+type Order;
+type Part;
+type Tool;
+
+struct State {
+    parts: Map<Order, Set<Part>>,
+    tools: Map<Order, Set<Tool>>,
+    packing: Seq<Order>,
+    ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            parts: {o -> {} for o: Order},
+            tools: {o -> {} for o: Order},
+            packing: [],
+            ok: true,
+        }
+    }
+
+    action prepare(self) -> State {
+        any o: Order, p: Set<Part>, t: Set<Tool> {
+            require self.parts[o].is_empty() && self.tools[o].is_empty();
+            Self {
+                ..self,
+                parts: self.parts.update(o, p),
+                tools: self.tools.update(o, t),
+                packing: if p.is_empty() || t.is_empty() { self.packing } else { self.packing.push(o) },
+            }
+        }
+    }
+
+    action inspect(self) -> State {
+        any o: Order {
+            require !self.parts[o].is_empty() && !self.tools[o].is_empty();
+            Self { ..self, ok: o in self.packing.elements() }
+        }
+    }
+
+    action next(self) -> State {
+        any { self.prepare(), self.inspect() }
+    }
+
+    action skip(self) -> State {
+        any { self.next(), Self { ..self, packing: [] } }
+    }
+
+    fn listed(self) -> Bool {
+        self.ok
+    }
+}
+
+model checked {
+    type Order = {first, second};
+    type Part = {nut, bolt};
+    type Tool = {drill, wrench};
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::listed];
+}
+
+model missing {
+    ..checked;
+    next = State::skip;
+}

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
-from language import BOOL, DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
+from language import BOOL, CAP, DATA, INT, MAP, RANGE, SEQ, SET, TUPLE, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
 
 Node = dict[str, Any]
 FAR = 1 << 28
@@ -266,6 +266,15 @@ class Written(Language):
         if not path:
             self.find_partial(t, v, ())
         if t[0] == MAP and tuple(None if kind == "at" else x for kind, x, _ in path) in self.partial:
+            # An integer map has no finite set of entries. A constructor without
+            # arguments still names a single key, even in a sum with infinite keys.
+            key = self.typed(t[1])
+            if t[2][0] == INT and key[0] == DATA and self.decls[key[1]]["kind"] == "variant":
+                tags = [i for i, args in enumerate(self.decls[key[1]]["args"]) if not args]
+                if tags and len(tags) <= CAP:
+                    for tag in tags:
+                        self.offer(Seen((*path, ("count", tag, key)), None, None, (INT,)))
+                    return
             # A map is represented by its list of (key, value) entries. Observe membership so that
             # a missing key, including one reached by renaming, never requires a lookup in the sample.
             pair = (TUPLE, (self.typed(t[1]), self.typed(t[2])))
@@ -381,6 +390,12 @@ class Written(Language):
             if kind == "payload":
                 e = s.payload(e, self.constructor(t, x), self.items)
                 continue
+            if kind == "count":
+                key = s.name(self.constructor(t, x))
+                present = s.expr({"Method": {"receiver": e, "method": s.ident("contains_key"),
+                                             "args": [{"name": None, "value": key}]}})
+                return s.expr({"If": {"cond": present, "then": s.block(s.index(e, key)),
+                                      "otherwise": s.expr({"Block": s.block(s.integer(0))})}})
             e = s.field(e, x) if kind == "field" else s.part(e, x) if kind == "part" else s.index(e, self.value(x, t, names))
         if o.member is not None and o.path in self.sequence_paths:
             # Membership counts distinct elements. The size observation still uses the sequence itself.

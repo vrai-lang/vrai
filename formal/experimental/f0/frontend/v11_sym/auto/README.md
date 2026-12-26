@@ -160,9 +160,14 @@ certificate of the guarded model for the one without its guard.
 
 A map with only some of its keys at the start cannot be indexed at every renamed key.
 For finite key and value pairs the proposer can instead ask whether a pair occurs in
-the map. Its clause checks that the key exists before reading the value. Where pairs
-cannot be listed or include numeric quantities, the proposer leaves this map out of
-the observations. The proof still has to check the entire state and every step.
+the map. Its clause checks that the key exists before reading the value.
+
+For an integer map keyed by a variant, each constructor with no arguments names
+one possible key. Observe its value when present and zero otherwise. This lets the
+proposer compare counts with other fields even when the initial map is empty, as
+in `parcels::counted`. Losing a receipt breaks the check in `parcels::lost`.
+Other pairs that cannot be listed or include numeric quantities are skipped.
+The proof still has to check the entire state and every step.
 
 In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
 Removing entries in `badges::closing` changes the map's shape and leaves the request
@@ -253,6 +258,12 @@ a key occurs in the queue. Try all keys first, then each named subset from the s
 Every key in the group must have been seen in the queue. If the value never occurs outside
 the queue, try both directions. In `tickets::assigned`, tickets go to different entrances
 according to their group. Overlapping groups can send a ticket to the wrong entrance.
+
+For maps of sets, compare queue membership with whether the set at that key is
+nonempty. Also try two sets together when neither one alone implies membership.
+In `orders::checked`, an order with both parts and tools must be on the packing
+list. This rule needs only the order as a variable. Clearing the list in
+`orders::missing` allows a failed inspection.
 
 ## When a candidate is used
 

@@ -49,7 +49,7 @@ class Var:
 @dataclass(frozen=True)
 class Seen:
     """An observation: the fields and keys on the way to it, and the element if it is about a set."""
-    path: tuple[tuple[str, Any, Type | None], ...]  # field, tuple part, map key ("at") or unary set payload
+    path: tuple[tuple[str, Any, Type | None], ...]  # field, tuple part, map key ("at"), set payload or bag count
     member: Any
     of: Type | None  # the type of the element
     type: Type
@@ -178,6 +178,9 @@ class Language:
                 if v is None:
                     raise Unsupported("a map key observed at the start is missing")
                 t = self.typed(t[2])
+            elif kind == "count":
+                # A missing constructor contributes zero. No lookup of a missing key.
+                return next((e["a"][1] for e in v if e["a"][0]["k"] == x), 0)
             elif kind == "payload":
                 # A different constructor contributes no members.
                 v = v["a"][0] if v["k"] == x else []
@@ -236,6 +239,9 @@ class Language:
         for kind, x, t in o.path:
             if kind == "payload":
                 said = f"match {said} {{ {self.constructor(t, x)}(items) => items, _ => {{}} }}"
+            elif kind == "count":
+                key = self.constructor(t, x)
+                said = f"(if {said}.contains_key({key}) {{ {said}[{key}] }} else {{ 0 }})"
             else:
                 said += f"[{self.constant(x, t, names)}]" if kind == "at" else f".{x}"
         return said if o.member is None else f"{self.constant(o.member, o.of, names)} in {said}"

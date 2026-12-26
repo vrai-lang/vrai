@@ -44,6 +44,8 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
         "tickets::assigned": ("safe", "full"), "tickets::overlap": ("violation", "-"),
+        "orders::checked": ("safe", "full"), "orders::missing": ("violation", "-"),
+        "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -150,6 +152,22 @@ def invariance(b: Bench) -> None:
     other = b.proposed("visitors", b.request("visitors", {"visitors": alt}, "directed"))
     need(queue == other and any(k == "law" and text.startswith("queue ") for k, text in queue["invariants"]),
          "renaming the keys, groups and fields preserves the queue laws")
+
+    orders = source("orders")
+    alt = renamed(orders, {"Order": "Job", "Part": "Piece", "Tool": "Kit", "checked": "ready",
+                           "parts": "pieces", "tools": "kits", "packing": "jobs", "first": "z", "second": "a"})
+    packing = b.proposed("orders", b.request("orders", {"orders": orders}, "checked"))
+    other = b.proposed("jobs", b.request("jobs", {"jobs": alt}, "ready"))
+    need(packing == other and any(k == "law" and text.startswith("pending ") for k, text in packing["invariants"]),
+         "the two nonempty sets imply membership after renaming")
+
+    parcels = source("parcels")
+    alt = renamed(parcels, {"Class": "Priority", "Regular": "Slow", "Express": "Fast", "bins": "totals",
+                            "receipts": "sold", "counted": "tracked"})
+    mail = b.proposed("parcels", b.request("parcels", {"parcels": parcels}, "counted"))
+    other = b.proposed("post", b.request("post", {"post": alt}, "tracked"))
+    need(mail == other and any(k == "law" and text.startswith("equation ") for k, text in mail["invariants"]),
+         "the same equation counts keys in an initially empty map after renaming")
 
 
 def inductive(b: Bench) -> None:

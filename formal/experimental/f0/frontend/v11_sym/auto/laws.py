@@ -152,8 +152,55 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
     return found[:most]
 
 
+def queue_sets(w: Written, looks: list[tuple[Any, ...]], j: int, members: dict[Any, int],
+               terms: int) -> Iterable[tuple[str, Node]]:
+    """Relate queue membership to nonempty sets at the same key, without quantifying their elements."""
+    s = w.syntax
+    x, at = next(iter(members.items()))
+    queue = w.observations[at]
+    key = queue.of
+    if key is None:
+        return
+    columns: dict[Any, dict[Any, list[int]]] = {}
+    for i, o in enumerate(w.observations):
+        if o.member is None or o.path in w.entries or o.path in w.sequence_paths:
+            continue
+        keys = [v for k, v, _ in o.path if k == "at"]
+        if len(keys) != 1 or o.path[-1] != ("at", keys[0], key):
+            continue
+        columns.setdefault(o.path[:-1], {}).setdefault(keys[0], []).append(i)
+    sets = [f for f in columns.values() if f.keys() == members.keys()][:terms]
+    if not sets:
+        return
+    # Each row describes one key in one sampled state. Keep only distinct patterns.
+    rows = {(r[m] == TRUE, *(any(r[i] == TRUE for i in f[v]) for f in sets))
+            for v, m in members.items() for r in looks}
+    waiting = {r for r in rows if r[0]}
+    if not waiting or waiting == rows:
+        return
+    queued = w.seen(queue, {(key, x): "k"})
+    occupied = [{r for r in rows if r[i + 1]} for i in range(len(sets))]
+
+    def nonempty(i: int) -> Node:
+        field = w.place_(w.observations[sets[i][x][0]], {(key, x): "k"})
+        return s.no(s.expr({"Method": {"receiver": field, "method": s.ident("is_empty"), "args": []}}))
+
+    def implies(a: Node, b: Node) -> Node:
+        return s.all([s.binder("k", w.domain(key))], s.two("Implies", a, b))
+
+    for i, active in enumerate(occupied):
+        if waiting <= active < rows:
+            yield f"queued {j} {i}", implies(queued, nonempty(i))
+        if active and active <= waiting:
+            yield f"pending {j} {i}", implies(nonempty(i), queued)
+    for a, b in combinations(range(len(sets)), 2):
+        both = occupied[a] & occupied[b]
+        if both and both <= waiting and occupied[a] - waiting and occupied[b] - waiting:
+            yield f"pending {j} {a} {b}", implies(s.two("And", nonempty(a), nonempty(b)), queued)
+
+
 def queue_laws(w: Written, looks: list[tuple[Any, ...]], groups: list[Any], terms: int) -> Iterable[tuple[str, Node]]:
-    """A queued key can determine a numeric map entry, possibly within a source-defined group."""
+    """Relate queue membership to set contents or numeric values at the same keys."""
     s = w.syntax
     for j, seq in enumerate(getattr(w, "sized", [])[:terms]):
         if seq.path not in w.sequence_paths or any(k == "at" for k, _, _ in seq.path):
@@ -166,6 +213,7 @@ def queue_laws(w: Written, looks: list[tuple[Any, ...]], groups: list[Any], term
             domains = [(w.domain(key), set(members))]
         except Unsupported:
             continue
+        yield from queue_sets(w, looks, j, members, terms)
         for name, of, vs in groups[:terms]:
             if w.typed(of) != key:
                 continue

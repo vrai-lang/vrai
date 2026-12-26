@@ -413,9 +413,12 @@ def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) :=
     guard (!vs.isEmpty)
     return vs
 
-/-- A bag indexed by a sum with integer payloads cannot enumerate its keys.
-Try at most one distinct key per constructor, with a symbolic count. -/
+/-- A bag with changing keys can use one optional row per constructor. Plain
+enumerations have no payload. A sum with integer fields need not be finite. -/
 def bagCases (env : Env) (cap : Nat) (k : Ty) : Option (List (List Dom)) := do
+  if let some vs := valuesOf env cap k then
+    guard (!vs.isEmpty && vs.zipIdx.all fun (v, i) => v.same (.con i []))
+    return vs.map fun _ => []
   let variants ← sumFields env cap k
   guard (variants.any fun ts => ts.any (· matches .int))
   variants.mapM fun ts => ts.mapM fun t => do
@@ -505,7 +508,9 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     if let .int := v then
       if let some variants := bagCases env cap k then
         let tags := ps.filterMap fun | .con 0 [.con i _, _] => some i | _ => none
-        if ps.length ≤ variants.length && tags.eraseDups.length == ps.length then
+        -- Leave a total map on a finite enumeration in its fixed-key layout.
+        if ps.length ≤ variants.length && (ps.length < variants.length || variants.any (fun ds => !ds.isEmpty)) &&
+            tags.eraseDups.length == ps.length then
           let rows ← variants.zipIdx.mapM fun (ds, tag) => do
             let atKey := s!"{name}[{tag}]"
             let g ← bit s!"{atKey} present"
