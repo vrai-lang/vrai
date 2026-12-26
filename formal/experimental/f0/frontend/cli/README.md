@@ -308,6 +308,8 @@ templates and Rust parsing. The theorem starts at the decoded source graph.
 The first invocation builds 151 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
+If two checks build the library at once, both validate the first published
+copy against that same inventory before using it.
 Remove the affected checkout cache to rebuild after drift. This detects
 stale files assuming a trusted local account and manifest.
 
