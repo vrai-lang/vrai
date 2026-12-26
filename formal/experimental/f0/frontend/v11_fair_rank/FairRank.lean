@@ -30,21 +30,24 @@ def allows (c : FairContext) (f : FairRefined) (p : Ranks) (k : Clause) (j : Nat
   (!k.strong && f.goals.fairness.idle k (f.refined.seen v)) ||
   (p.rules[j]?.getD .done).fine (condsOf c k.strong) (arc c f p k j v w)
 
-def checks (c : FairContext) (f : FairRefined) (p : Ranks) (v : V) : Bool :=
+def checksBy (next : V → List V) (c : FairContext) (f : FairRefined) (p : Ranks) (v : V) : Bool :=
   let goals := f.goals.fairness
   p.rules.length == goals.clauses.length &&
   (p.numbers.find v).any (·.length == goals.clauses.length) &&
   f.refined.sees v && goals.answered (f.refined.seen v) &&
   goals.clauses.zipIdx.all fun (k, j) =>
-    (v :: legal.steps c.program v).all (allows c f p k j v)
+    (v :: next v).all (allows c f p k j v)
 
-theorem keeps {c : FairContext} {f p} (check : ∀ v, Reached c.program v → checks c f p v = true)
-    {σ τ : Nat → V} (b : c.program.Behaves σ) (fair : c.model.fairness.Fair σ)
+abbrev checks (c : FairContext) := checksBy (legal.steps c.program) c
+
+/-- Only the relation of the run varies. The fairness marks always use raw action results. -/
+theorem keepsAlong {c : FairContext} {next : V → List V} {f p} {σ τ : Nat → V}
+    (each : ∀ n, checksBy next c f p (σ n) = true)
+    (move : ∀ n, σ (n + 1) ∈ σ n :: next (σ n)) (fair : c.model.fairness.Fair σ)
     (follows : f.refined.Follows σ τ) : f.goals.fairness.Fair τ := by
   intro k hk
   obtain ⟨j, clause⟩ := List.getElem?_of_mem hk
-  have each := fun n => check _ (behaves_reached b n)
-  simp only [checks, Bool.and_eq_true, List.all_eq_true] at each
+  simp only [checksBy, Bool.and_eq_true, List.all_eq_true] at each
   have image : ∀ n, τ n = f.refined.seen (σ n) := fun n =>
     SourceSem.Res.ok.inj ((follows n).symm.trans (Refined.seen_of (each n).1.1.2))
   refine Classical.byContradiction fun no => ?_
@@ -64,11 +67,7 @@ theorem keeps {c : FairContext} {f p} (check : ∀ v, Reached c.program v → ch
         refine ⟨m, le, Arc.has_of (List.mem_append_right _ ?_)⟩
         simp [Fairness.idle_iff, enabled]
       · cases hx
-  · have next : σ (m + 1) ∈ σ m :: legal.steps c.program (σ m) := by
-      rcases b.2 m with stays | goes
-      · exact stays ▸ List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (mem_steps_iff.mpr goes)
-    have yes := (each m).2 (k, j) (List.mk_mem_zipIdx_iff_getElem?.mpr clause) _ next
+  · have yes := (each m).2 (k, j) (List.mk_mem_zipIdx_iff_getElem?.mpr clause) _ (move m)
     obtain ⟨never, off⟩ := bad m le
     rw [image, image] at never
     rw [image] at off
@@ -83,12 +82,29 @@ structure Evidence where
   ways : Map Way
   ranks : List Ranks
 
+def Evidence.checksAt (p : Evidence) (next : V → List V) (c : FairContext) (v : V) : Bool :=
+  c.judged.zipIdx.all fun (f, i) => p.ranks[i]?.any fun r => checksBy next c f r v
+
+theorem Evidence.checked {c : FairContext} {p : Evidence} {next} {I : V → Prop}
+    (count : p.ranks.length = c.judged.length)
+    (each : ∀ v, I v → p.checksAt next c v = true) {f} (hf : f ∈ c.judged) :
+    ∃ rank, ∀ v, I v → checksBy next c f rank v = true := by
+  obtain ⟨i, place⟩ := List.getElem?_of_mem hf
+  have at_ := fun v h => List.all_eq_true.mp (each v h) (f, i) (List.mk_mem_zipIdx_iff_getElem?.mpr place)
+  cases found : p.ranks[i]? with
+  | none =>
+    have lt := (List.getElem?_eq_some_iff.mp place).1
+    rw [← count] at lt
+    simp [lt] at found
+  | some rank =>
+    exact ⟨rank, fun v h => by simpa [found] using at_ v h⟩
+
 def accepts (c : FairContext) (p : Evidence) (all : Tree) (v : V) : Bool :=
   good c.program all v && c.base.steps.heldAt v && goodR c.whole all v &&
   c.model.fairness.answered v && c.temporal.goesOn p.ways v &&
-  c.judged.zipIdx.all fun (f, i) => p.ranks[i]?.any fun r => checks c f r v
+  p.checksAt (legal.steps c.program) c v
 
-private theorem every_of_mem {q : V → Bool} : ∀ {t : Tree}, (∀ v, t.Mem v → q v = true) → t.every q = true
+theorem every_of_mem {q : V → Bool} : ∀ {t : Tree}, (∀ v, t.Mem v → q v = true) → t.every q = true
   | .leaf, _ => rfl
   | .node _ _ _, h => EachState.node (every_of_mem fun v m => h v (.inl m))
       (h _ (.inr (.inl rfl))) (every_of_mem fun v m => h v (.inr (.inr m)))
@@ -101,7 +117,7 @@ theorem sound {g m scope c all p} (bound : BoundF g m scope c) (free : c.base.st
     (each : EachState (accepts c p all) all) :
     SafeF g m scope (c.judged.map (·.refined.at_)) := by
   have h : ∀ v, all.Mem v → accepts c p all v = true := fun _ h => Tree.every_mem each h
-  simp only [accepts, Bool.and_eq_true, List.all_eq_true] at h
+  simp only [accepts, Bool.and_eq_true] at h
   have body : Clean c.program all all := every_of_mem fun v m => (h v m).1.1.1.1.1
   have steps : Held c.base.steps all := every_of_mem fun v m => (h v m).1.1.1.1.2
   have maps : Refines c.whole all all := every_of_mem fun v m => (h v m).1.1.1.2
@@ -113,24 +129,20 @@ theorem sound {g m scope c all p} (bound : BoundF g m scope c) (free : c.base.st
   have on : ∀ v, Reached c.program v → c.temporal.goesOn p.ways v = true := fun v r => (hit v r).1.2
   refine ⟨c, bound, safe, fun k hk => ?_⟩
   obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hk
-  obtain ⟨i, place⟩ := List.getElem?_of_mem hf
-  have checked := fun v r => (hit v r).2 (f, i) (List.mk_mem_zipIdx_iff_getElem?.mpr place)
-  cases found : p.ranks[i]? with
-  | none =>
-    have lt := (List.getElem?_eq_some_iff.mp place).1
-    rw [← count] at lt
-    simp [lt] at found
-  | some rank =>
-    have check : ∀ v, Reached c.program v → checks c f rank v = true := fun v r => by
-      simpa [found] using checked v r
-    refine ⟨f, hf, rfl, safety f hf, fun v r => Fairness.answered_iff.mp (hit v r).1.1.2,
-      fun v r => ?_, fun v r => ?_, fun _ b fair _ follows => keeps check b fair follows⟩
-    · have := check v r
-      simp only [checks, Bool.and_eq_true] at this
-      exact ⟨_, Refined.seen_of this.1.1.2, Fairness.answered_iff.mp this.1.2⟩
-    · have here := on v r
-      cases look : p.ways.find v with
-      | none => simp [TemporalContext.goesOn, look] at here
-      | some y => exact goes_on_sound on _ v y r look (Nat.le_refl _)
+  obtain ⟨rank, check⟩ := Evidence.checked (I := Reached c.program) (next := legal.steps c.program)
+    count (fun v r => (hit v r).2) hf
+  refine ⟨f, hf, rfl, safety f hf, fun v r => Fairness.answered_iff.mp (hit v r).1.1.2,
+    fun v r => ?_, fun v r => ?_, fun _ b fair _ follows => ?_⟩
+  · have := check v r
+    simp only [checksBy, Bool.and_eq_true] at this
+    exact ⟨_, Refined.seen_of this.1.1.2, Fairness.answered_iff.mp this.1.2⟩
+  · have here := on v r
+    cases look : p.ways.find v with
+    | none => simp [TemporalContext.goesOn, look] at here
+    | some y => exact goes_on_sound on _ v y r look (Nat.le_refl _)
+  · refine keepsAlong (fun n => check _ (behaves_reached b n)) (fun n => ?_) fair follows
+    rcases b.2 n with stays | goes
+    · exact stays ▸ List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_steps_iff.mpr goes)
 
 end F0.V11.FairRank
