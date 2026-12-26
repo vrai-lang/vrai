@@ -107,6 +107,19 @@ gets there, for `inevitably`; a `path` to a bad state, for `always_branch`, or a
 is safe then, so step properties and requests of `refines` stay decided, and only the other properties are open.
 [`v11_branch`](../v11_branch/README.md) has the meaning, the checker and what stays open.
 
+If the model asks about chances, `almost_surely`, `positively_all` or `positively_exists` over `eventually(P)` with a predicate `P` of one
+state, the result has all of `properties` under `chances` instead. `asks` is `"almost-surely"`, `"positively-all"` or `"positively-exists"`:
+
+```json
+{"request": "91d0...", "properties": [{"position": 3, "index": 0, "standing": {"unsupported": "temporal operator at 769"}, "asks": "almost-surely", "open": false}], "failing": {"start": {"delivered": false}}}
+```
+
+**A verdict is about all positive weights**: one that holds does so for each, and one that fails does so for each. No weight is in the
+source, and none is in the result. It is finite, also a refutation, and `states` is how many the model has. `failing` is there only if a
+property fails, and is the `start` where the answer is no. One that fails goes first and leaves the others open, also one that holds.
+A model with another kind of property beside these, a fairness or a constraint leaves them open.
+[`v11_prob`](../v11_prob/README.md) has the meaning and the checker.
+
 If it decides one of a model with `constraints` or `step_constraints`, the result has all of `properties` under `confined` instead:
 
 ```json
@@ -185,6 +198,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
 | `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
+| `ProbStatementV11.Claim` | `chances` | `step_properties`, `refinements` |
 | `ConfinedStatementV11.Claim` | `confined` | `step_properties`, `refinements` |
 | `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
 | `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
@@ -228,6 +242,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
 | `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. Always finite. It names each with what it asks |
 | `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
+| `v1.1` | [`ProbStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property about chances, for all positive weights. Always finite, and no other kind is beside it |
 | `v1.1` | [`ConfinedStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property of a model with constraints. Always finite. It names each with what its parts are about |
 | `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
 | `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
@@ -268,9 +283,18 @@ second search with both looks for a counterexample only. For a model with
 constraints the set has the states that they admit, and says that it is
 `constrained`. Lean ignores a set whose flag disagrees with the source.
 
-If both searches run out, the engine has no answer, which contradicts nothing and
-supports nothing. It only says that the model is too large, and Lean then attempts one
-[symbolic proof](#symbolic-proofs).
+If the search hits its state budget and no retry finishes, Lean still attempts one
+[symbolic proof](#symbolic-proofs). Whenever the engine has no answer about
+state safety, the CLI marks any resulting proof or refutation with
+`"engine_comparison": "not-compared"` inside `result`. This includes other
+inconclusive searches. The label follows the final search for the refinements
+the claim covers. A completed search can exceed the replay limit and still
+give an answer.
+
+An inconclusive search neither supports nor contradicts the Lean conclusion,
+so the status and exit code stay the same. The label describes the CLI's comparison only.
+It is outside the proof receipt. Running `check.py` directly performs no such
+comparison and produces no label.
 
 The answer has two uses, and neither is evidence:
 
@@ -355,6 +379,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
 | Any closure, with properties of branching time that hold | Also `holdsW_in`, once for each | [`V11BranchCert`](../v11_branch/README.md): on the same table, a number for each state from which an operator reaches its goal, in `branch.json` |
 | Closure on which one of those fails | `F0.V11.violationW_in` | The same file: the numbers, and the start, path or run that shows it |
+| Any closure, with properties about chances that hold | Also `holdsD_in`, once for each | [`V11ProbCert`](../v11_prob/README.md): on the same table, a number for each state from which a draw can get nearer to the goal and one for each way to a state without, in `odds.json` |
+| Closure on which one of those fails | `F0.V11.violationD_in` | The same file: the numbers, and the start |
 | Closure within constraints, with properties that hold | Also `holdsQ`, once for each | [`V11ConfinedCert`](../v11_confined/README.md): on the same table, a way to a fair loop from each state and a product for each part about behaviors, in `confined.json` |
 | Trace on which one of those fails | `F0.V11.violationQ` | The same file: the trace in one piece, in `exit.json` |
 | Lasso on which one of those fails | `F0.V11.lassoQ` | The same file: the whole behavior, in `round.json` |
@@ -370,7 +396,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
 `RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
 `TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, if one is
-about branching time `BranchStatementV11.Claim`, if the model has constraints `ConfinedStatementV11.Claim`, and if a fair request is,
+about branching time `BranchStatementV11.Claim`, if one is about chances `ProbStatementV11.Claim`, if the model has constraints `ConfinedStatementV11.Claim`, and if a fair request is,
 `FairRefineStatementV11.Claim`. A model that is read by way of a
 normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
@@ -453,6 +479,8 @@ kind fails, or a fair refinement is decided, the claim is the older one and leav
 
 Those of branching time go before both, on the same lists, with the older properties that hold in the same claim. If an older one fails
 or the search finds nothing, the job goes on as if there were none.
+
+Those about chances go before all of these, and no other kind is ever beside them. The engine's word on each only chooses what to try.
 
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
@@ -679,6 +707,12 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 * **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
   a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
   claim with all three kinds. The binary withholds the same, and credit for a property that is open.
+* **Chances.** Three models of the corpus are full or refuted with nothing left open but `expect`, and two are refuted with the other property open. So are a
+  model that was written for the engine, one for the reader, small ones with one thing that decides the answer, and one of 41 states by the other route.
+  A draw that can no longer lose changes the verdict. Models that the engine refuses get none.
+* **Forged receipts of those.** The kernel rejects missing or equal numbers, a trap that is none, another start, and a failure as a proof.
+  The audit rejects another question, count or place, a missing part, and a proof over the search. The binary withholds the same, and
+  credit for a property that is open.
 * **Properties within constraints.** The 16 models of [`v11_confined`](../v11_confined/README.md) have their results from the binary: an
   excluded start, state and step that break a property, a stutter, a fair behavior that stands alone, and no result where no fair behavior
   goes on, a predicate has no value or no start is admitted. A wider constraint turns no result into a full one within it.

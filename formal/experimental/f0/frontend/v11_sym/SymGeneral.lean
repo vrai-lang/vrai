@@ -824,6 +824,35 @@ def stepping (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
         tree x none_ true t fun y l => landing c h (some a) y s l)
       (.groups t.subs) x [] (stepFuel c) [h.shape] (stepAct c) t.run
 
+/-- The first question along the deterministic prefix of next. Stop before any choice of
+witness: which witness the certificate supplies must not determine which cut we forgive. -/
+def liveWant (T : Tables) (c : Cube) : Nat → List Sv → Act → Option Want
+  | 0, _, _ => none
+  | n + 1, env, a => Id.run do
+    let ev := sev (T .model) c n env
+    match a with
+    | .call f args =>
+      if let .ok vs := sEvals ev args then
+        if let some body := nth (T .model).acts f then return liveWant T c n (sFrame vs []) body
+    | .require e body =>
+      if let .ok true := (ev e).bind (Sv.truth c) then return liveWant T c n env body
+    | .ite e yes no =>
+      if let .ok b := (ev e).bind (Sv.truth c) then return liveWant T c n env (if b then yes else no)
+    | .let_ e body =>
+      if let .ok v := ev e then return liveWant T c n (v :: env) body
+    | .ret _ => pure ()
+    | _ => return none
+    return wants T c (n + 1) env a
+
+/-- The move can enclose the live duty itself. Credit only a lone comparison, never
+a sequence of questions or a split that merely implies the answer. -/
+def creditLive (next : Nat) (s : Sv) (c : Cube) : Walk Unit := do
+  let p ← here
+  let [(id, .ask a, undo)] := p.asked | return
+  let before := undo c
+  if meets before (.ask a) (liveWant p.T before budget [s] (.call next [.var 0])) then
+    modify fun t => { t with played := id :: t.played }
+
 def owning (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
   let p ← here
   let none_ := fun (_ : Cube) => (.ok () : Sx Unit)
@@ -840,7 +869,7 @@ def owning (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
               | .terminal w => match c.base.terminal with
                 | some f => why y .model f true s w
                 | none => lost "no terminal"
-              | .pick _ => pure ()
+              | .pick _ => creditLive c.base.next s y.cube
               ended y)
         | i + 2, .inv w =>
           let some f := nth c.base.invariants i | lost "no such invariant"

@@ -112,8 +112,32 @@ def ranging(low: tuple[int, int], high: tuple[int, int], e: str, want: str = "tr
     return f"yields [{', '.join(bounds)}] {e} (.val (.bool {want}))"
 
 
+# The list under toSet is the result of a comprehension. Its first two members may coincide.
+MINIMUM = "(.op .min [.op .toSet [.list [.var 0, .var 1, .var 0]]])"
+LESS = "[⟨1, [(1, 0), (-1, 1)]⟩]"
+MORE = "[⟨1, [(-1, 0), (1, 1)]⟩]"
+
+SLICE = "(.op .slice [.list [.var 1, int 8, .var 0], .var 0, int 3])"
+AT_ONE = "[⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩]"
+
 # Label, check, value.
 CHECKS = [
+    ("slice from the minimum of a comprehension",
+     "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩, ⟨2, [(-1, 1)]⟩] "
+     "(.op .slice [.list [int 7, int 8, int 9], .op .min [.op .toSet [.collect (.list [.var 1, .var 0]) (.list [.var 0])]], int 2]) "
+     "(.list [val 8])", True),
+    ("slice keeps the suffix symbolic", f"yields {AT_ONE} {SLICE} (.list [val 8, .cell 0])", True),
+    ("slice does not keep the discarded head", f"yields {AT_ONE} {SLICE} (.list [.cell 1, val 8, .cell 0])", False),
+    ("slice at the end is empty", f"yields [⟨3, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩] {SLICE} (.list [])", True),
+    ("slice below zero faults", f"faults [⟨1, [(1, 0)]⟩] {SLICE}", True),
+    ("slice backwards faults", f"faults [⟨4, [(-1, 0)]⟩] {SLICE}", True),
+    ("slice beyond the end faults", "faults [⟨2, [(-1, 0)]⟩] (.op .slice [.list [.var 1], int 0, .var 0])", True),
+    ("minimum keeps the smaller first entry", f"yields {LESS} {MINIMUM} (.cell 0)", True),
+    ("minimum ignores a repeated larger entry", f"yields {MORE} {MINIMUM} (.cell 1)", True),
+    ("minimum is not the first entry", f"yields {MORE} {MINIMUM} (.cell 0)", False),
+    ("minimum needs the order", f"yields [] {MINIMUM} (.cell 0)", False),
+    ("minimum of an empty set faults", "faults [] (.op .min [.op .toSet [.list []]])", True),
+    ("minimum still evaluates a later fault", "faults [] (.op .min [.op .toSet [.list [.var 0, half (int 1) 0]]])", True),
     # Fuel.
     ("literal ite at fuel 2", total("[]", 2, "[]", LITERAL, CONDS), True),
     ("literal ite at fuel 1", total("[]", 1, "[]", LITERAL, CONDS), False),

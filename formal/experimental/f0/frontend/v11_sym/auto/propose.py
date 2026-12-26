@@ -722,11 +722,16 @@ class Auto(Synth):
         """The rankings that the writer of `v11_rank` closes with this invariant."""
         if not self.asks["ranks"]:
             return []
-        if self.ask_writer(clauses, "ranked.json") is not None:
-            return []
+        # Without step or refinement requests, cover leaves the safety certificate and its inputs untouched.
+        # Even a failed attempt to cover more can replace or remove the file.
+        certificate = "discovery.json"
+        if self.asks["steps"] is not None or self.asks["maps"] is not None:
+            certificate = "ranked.json"
+            if self.ask_writer(clauses, certificate) is not None:
+                return []
         graph, found = self.hint([c.text for c in clauses]), []
         for r in self.asks["ranks"]:
-            done = self.budget.run([self.paths["ranker"], "graph.json", self.name, graph, self.hint_name, "ranked.json", r["index"],
+            done = self.budget.run([self.paths["ranker"], "graph.json", self.name, graph, self.hint_name, certificate, r["index"],
                                     "rank.json", *self.options], self.dir, min(self.policy.writer, self.left))
             self.trail.append(["rank", r["index"], done.code == 0 and not done.killed])
             if self.trail[-1][-1]:

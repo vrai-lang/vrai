@@ -472,6 +472,86 @@ class Forked(Judging):
                     corpus["shaped"](claim | dict(receipt=receipt) | edit)
 
 
+COIN, REFUSED = ("spock/examples/retry_delivery.spock", "fair_coin"), ("spock/examples/retry_delivery.spock", "scheduler_can_refuse")
+CHANCE = dict(position=3, index=0, standing=dict(unsupported="temporal operator at 769"), asks="almost-surely", open=False)
+# One about chances that holds, and one that fails, with the start where it does.
+LIKELY = dict(engine="finite", semantics="v1.1", status="verified-full", chances=dict(request="4d" * 32, properties=[CHANCE]))
+WAITING = dict(start=dict(delivered=False))
+UNLIKELY = dict(engine="finite", semantics="v1.1", status="refuted", states=2,
+                failure=dict(propertyFalse=dict(position=3, index=0)),
+                scope=dict(omitted=[["expect", 4]], constraints=[], pending=[]),
+                chances=dict(request="4d" * 32, failing=WAITING, properties=[CHANCE]))
+
+
+class Chances(Forked):
+    """A claim about chances. The proof lists every state here too, and only a start shows a failure."""
+
+    def says(self, **changed: object) -> dict:
+        return UNLIKELY["chances"] | changed
+
+    def test_it_closes_the_properties(self) -> None:
+        self.judge(COIN, LIKELY)
+        self.judge(REFUSED, UNLIKELY)
+
+    def test_it_is_finite(self) -> None:
+        self.refused(COIN, LIKELY, engine="induction")
+        self.refused(REFUSED, UNLIKELY, engine="induction")
+
+    def test_a_full_claim_without_it_is_rejected(self) -> None:
+        self.refused(COIN, LIKELY, chances=None)
+
+    def test_each_property_has_the_standing_of_its_reader(self) -> None:
+        for asks in ("positively-all", "positively-exists"):
+            self.judge(COIN, LIKELY, chances=LIKELY["chances"] | dict(properties=[CHANCE | dict(asks=asks)]))
+        for entry in (dict(open=True), dict(asks=None), dict(asks="past"), dict(asks="branching"), dict(asks=dict(within=2)),
+                      dict(asks="surely"), dict(standing="selected"), dict(asks=None, standing="selected")):
+            with self.subTest(entry=entry):
+                self.refused(COIN, LIKELY, chances=LIKELY["chances"] | dict(properties=[CHANCE | entry]))
+
+    def test_the_claim_about_the_past_has_none(self) -> None:
+        for other in ("past", "branching", "temporal"):
+            self.refused(COIN, LIKELY, chances=None, **{other: LIKELY["chances"]})
+
+    def test_an_open_one_beside_it_is_not_full(self) -> None:
+        both = LIKELY["chances"] | dict(properties=[CHANCE, CHANCE | dict(index=1, open=True)])
+        scope = dict(omitted=[["properties", 3]], constraints=[], pending=[])
+        self.refused(COIN, LIKELY, chances=both)
+        self.judge(COIN, LIKELY, chances=both, status="verified-projected", scope=scope)
+        # No other kind of property is beside it.
+        for asks in (None, "branching"):
+            mixed = LIKELY["chances"] | dict(properties=[CHANCE, CHANCE | dict(index=1, open=True, asks=asks)])
+            self.refused(COIN, LIKELY, chances=mixed, status="verified-projected", scope=scope)
+
+    def test_a_failure_comes_with_what_shows_it(self) -> None:
+        state = WAITING["start"]
+        for failing in (None, {}, dict(path=[state]), dict(run=dict(states=[state], back=None)), dict(start=[state])):
+            with self.subTest(failing=failing):
+                self.refused(REFUSED, UNLIKELY, chances=self.says(failing=failing))
+        self.refused(REFUSED, UNLIKELY, chances=self.says(lasso=dict(states=[state], back=None)))
+        self.refused(COIN, LIKELY, chances=LIKELY["chances"] | dict(failing=WAITING))
+
+    def test_every_request_holds_beside_a_failure(self) -> None:
+        request = dict(position=1, index=0, spec=["main"], map=["State", "as_main"], standing="selected", open=False)
+        corpus["requests"](UNLIKELY | dict(refinements=[request]))
+        with self.assertRaises(AssertionError):
+            corpus["requests"](UNLIKELY | dict(refinements=[request | dict(open=True)]))
+
+    def test_a_failure_counts_the_states_of_the_model(self) -> None:
+        self.refused(REFUSED, UNLIKELY, states=1)
+        self.refused(REFUSED, UNLIKELY, scope=dict(omitted=[], constraints=[], pending=[]))
+        self.refused(REFUSED, UNLIKELY, failure=dict(propertyFalse=dict(position=3, index=1)))
+
+    def test_it_has_the_receipt_and_the_parts_of_its_statement(self) -> None:
+        receipt = dict(request="4d" * 32, statement="ProbStatementV11.Claim")
+        for claim in (LIKELY, UNLIKELY):
+            corpus["shaped"](claim | dict(receipt=receipt))
+            for edit in (dict(receipt=dict(receipt, statement="BranchStatementV11.Claim")),
+                         dict(receipt=dict(receipt, request="0" * 64)), dict(branching=claim["chances"]),
+                         dict(temporal=claim["chances"]), dict(engine="symbolic")):
+                with self.subTest(edit=edit), self.assertRaises(AssertionError):
+                    corpus["shaped"](claim | dict(receipt=receipt) | edit)
+
+
 STUTTERING = ("spock/specs/replicated_log.spock", "stuttering")
 WITHIN = dict(position=6, index=0, standing=dict(selected=["live"]), open=False)
 # replicated_log::stuttering, which fails on a behavior within its constraint, and what it would be if it held.
@@ -637,6 +717,16 @@ def carried(part: str, failed: str | None) -> object:
 
 class Evidence(unittest.TestCase):
     """Which claims `parity` accepts of a model that the ledger has no outcome for, so nothing else judges it."""
+
+    def test_missing_engine_answer_is_a_notice_and_never_evidence(self) -> None:
+        result = dict(status="verified-full", engine="induction", semantics="v1.1", engine_comparison="not-compared")
+        receipt = dict(request="4d" * 32, statement="SourceStatementV11.Claim")
+        corpus["shaped"](dict(result, receipt=receipt))
+        for bad in (result, dict(result, receipt=receipt, engine_comparison="agrees"),
+                    dict(result, receipt=receipt, engine_comparison=None),
+                    dict(result, receipt=receipt, status="refuted")):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                corpus["shaped"](bad)
 
     def test_only_a_failure_with_the_part_that_carries_it_is_accepted(self) -> None:
         key = next(k for k in corpus["CURRENT"] if not corpus["expected"](k))
