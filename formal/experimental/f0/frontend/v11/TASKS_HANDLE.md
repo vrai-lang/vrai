@@ -59,6 +59,13 @@ def SilentH g m := no verdict of either kind, under any scope
 check needs. `let (h, r) = x.op(..);` becomes `let ?t = x.op(..); let (h, r) = ?t;`, which the elaborator already
 reads as `Act.bind` and an `Act.match_ false` with one arm. No source can write the name `?t`.
 
+For the type restrictions in F0014 rev 2.12, `dormantOf` starts with the entries of **every** model and
+spec in the file. It follows calls, type references and constructors by name. Shared names reach all
+matching declarations. If the walk runs out of depth, all declarations must pass the usual checks.
+State and handler methods, trait signatures, struct fields, derived fields and constant initializers
+remain roots. The normal form keeps unused declarations. A constant such as `const C: Set<any Net> = {};`
+still has to evaluate, so its type uses the selected handler and its initializer stays unchanged.
+
 An invariant may inspect a handler field such as `self.net.full` and may call helpers that do so. The reader
 starts with every action and every listed step predicate of the state. It follows method names and paths
 transitively, including calls on the second state. Only functions outside that set may read such a field.

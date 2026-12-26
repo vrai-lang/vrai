@@ -269,6 +269,12 @@ a carrier, and a valid model was refused (rev 2.18).
   at declarations a model reaches by name (`effects/reach.rs`): a carrier or interface type
   named only in an unused function, constant, variant or action is not refused (Josh, Dec 10).
 
+The experimental f0 reader follows names from every model and spec for this check.
+It also treats all state and handler methods, struct fields, derived fields and constant
+initializers as reachable. An unused function, method of another type, constant or
+variant may mention a protected type. Constants still evaluate, so the reader substitutes
+the selected handler inside their type annotations and keeps their initializers.
+
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
 that accepts only listed forms and refuses everything else. A *tainted* type is a handler or

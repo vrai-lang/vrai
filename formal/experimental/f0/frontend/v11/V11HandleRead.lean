@@ -332,13 +332,16 @@ theorem handler_kept {w : World} {m} {i : ImplItem} (h : i.traitPath.isSome = tr
     rw [none] at h
     cases h
 
-/-- Declarations that hold no instance and run no operation do not change. -/
+/-- Outside the state, implementations and selected model, only a constant's
+type can change. Its initializer is kept verbatim. -/
 theorem elsewhere {w : World} {m} {i : Item} (h : match i with
     | .trait _ => False
     | .struct s => s.name.text ≠ w.owner
     | .impl i => i.traitPath = none ∧ i.ty.text ≠ w.owner
     | .model x => x.name.text ≠ m
-    | _ => True) : w.image m i = some i := by
+    | _ => True) : w.image m i = some (match i with
+      | .const c => .const { c with ty := w.fieldType deep c.ty }
+      | _ => i) := by
   cases i <;> simp_all [World.image]
 
 /-- In the state, a function that is no action does not change, and an action keeps its signature. -/
