@@ -1,0 +1,32 @@
+# Print the engine's answer and last counterexample state. Pass the path to Spock.
+reproduce $spock:
+    #!/usr/bin/env python3
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+    import tempfile
+
+    source = Path("twice.spock").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "probe.spock"
+        for label, old, new in [
+            ("two results", "", ""),
+            ("one result", "0..2", "0..1"),
+            ("three results", "0..2", "0..3"),
+            ("two identical arms", "any q: Id { self }", "any { self, self }"),
+            ("singleton tick", "Counter { n: self.n + 1 }", "any x: 0..1 { Counter { n: self.n + 1 } }"),
+            ("false bound", "<= 2", "< 2"),
+        ]:
+            if old and source.count(old) != 1:
+                raise ValueError(old)
+            path.write_text(source.replace(old, new))
+            run = subprocess.run([os.environ["spock"], "check", path, "--model", "m", "--json",
+                                  "--exact", "--no-cache"], capture_output=True, text=True)
+            result = json.loads(run.stdout)
+            outcome = result["outcome"]["kind"]
+            if outcome not in ("ok", "invariant"):
+                raise RuntimeError(result["outcome"])
+            trace = result.get("trace", [])
+            print(label, outcome, result["distinct"], trace[-1]["state"] if trace else "")
+
