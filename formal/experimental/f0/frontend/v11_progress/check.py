@@ -29,10 +29,10 @@ STEPPED = ["F0.V11.Sym.safeS", "F0.V11.Sym.edge_sound", "F0.V11.readS"]  # and i
 NAMES = ("build", "out", "lean", "dump", "writer")
 P = "F0.V11.Progress"
 MAIN = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
-GOALS = ["ProgressProve", "ProgressStatementV11", MAIN[0]]
+GOALS = ["ProgressProve", "ProgressWindowSym", "ProgressStatementV11", MAIN[0]]
 
 
-def library(paths: dict[str, Path], goals: list[str]) -> None:
+def library(paths: dict[str, Path], goals: list[str], main: tuple[str, str] = MAIN) -> None:
     """Compile what these modules import and BUILD does not have, into a library in OUT, and then the second writer."""
     shared = runpy.run_path(str(HERE / "run.py"))["Shared"]
     build = paths["out"] / "build"
@@ -54,8 +54,8 @@ def library(paths: dict[str, Path], goals: list[str]) -> None:
         prove["Model"].run(shared(paths, build / "lib"), name, [*prove["FLAGS"], "-o", f"{name}.olean", f"{name}.lean"],
                            prove["MEMORY"])
     link = runpy.run_path(str(SYM / "native.py"))["link"]
-    paths["progress_writer"] = link(build / "src", build / "lib", sorted(roots["closure"]([MAIN[0]])),
-                                    paths["out"] / "native", paths["lean"], roots["limited"](8), MAIN)
+    paths["progress_writer"] = link(build / "src", build / "lib", sorted(roots["closure"]([main[0]])),
+                                    paths["out"] / "native", paths["lean"], roots["limited"](8), main)
 
 
 class Refused(RuntimeError):
@@ -127,13 +127,25 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
             lines += [f"def wanted{n} : F0.V11.JudgedT := property% {at} {n}", certificate(f"answer{n}", "(List Total)")]
             for m, d in enumerate(p["duties"]):
                 name = f"{n}x{m}"
-                lines += [f"def duty{name} : {P}.Duty := duty% {at} {n} {m}", certificate(f"entry{name}", f"{P}.Opening")]
-                if d["later"]:
+                lines.append(f"def duty{name} : {P}.Duty := duty% {at} {n} {m}")
+                if "window" in d:
+                    lines.extend(certificate(f"{step}{name}", f"{P}.Opportunity") for step in ("ready", "open"))
+                    lines.append(certificate(f"finish{name}", f"{P}.Reason"))
+                    continue
+                if d.get("persistent"):
+                    lines += [f'def local{name} : Hint := {P}.localHint rule wanted{n} (sym% "progress.json" "cube{name}")',
+                              f'def frames{name} : List Frame := sym% "progress.json" "frames{name}"',
+                              certificate(f"guard{name}", f"{P}.Admission"), certificate(f"stay{name}", "Land"),
+                              certificate(f"goal{name}", f"{P}.Opening")]
+                    continue
+                lines.append(certificate(f"entry{name}", f"{P}.Opening"))
+                if d["measure"] is not None:
                     region, rank, helper = d["measure"][1:]
                     lines += [f"def measure{name} : {P}.Measure := ⟨{region}, {rank}, {helper}⟩",
                               certificate(f"rest{name}", f"{P}.Rest"), certificate(f"near{name}", f"{P}.Reason"),
                               *(certificate(f"fall{name}x{k}", f"{P}.Reason") for k in clauses)]
-        return text.replace("import CanonicalQuote\n", "import CanonicalQuote\nimport ProgressProve\n", 1) + "\n".join(lines) + "\n"
+        imports = "import CanonicalQuote\nimport ProgressProve\nimport ProgressWindowSym\n"
+        return text.replace("import CanonicalQuote\n", imports, 1) + "\n".join(lines) + "\n"
 
     def done(self, name: str, task: str) -> str:
         """Prove a run in pieces. Returns the term for the whole of it."""
@@ -168,20 +180,40 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
     def clauses(self) -> list[str]:
         return [f"⟨{str(strong).lower()}, {act}⟩" for strong, act in self.found["clauses"]]
 
+    def window(self, name: str, n: int, clauses: list[str], u: int, v: int) -> str:
+        k, l = clauses[u], clauses[v]
+        args = f"context rule fairness wanted{n} duty{name}.goal {k}"
+        ready = self.done(f"ready{name}", f"readyTask {args} {l}")
+        opens = self.done(f"open{name}", f"openTask {args} {l}")
+        ends = self.done(f"finish{name}", f"finishTask {args}")
+        return (f"(.window rfl {k} {l} ({P}.window_of kernel_rfl% served {u} {v} rfl rfl rfl "
+                f"{ready} {opens} {ends}))")
+
     def progress(self) -> None:
         """Prove the properties from the certificates, and the claim about the source."""
         clauses, before = self.clauses(), self.cpu
         served = ".nil"
         for k in reversed(range(len(clauses))):
-            served = f"(.cons serve{k} rfl {self.done(f'serve{k}', f'serveTask context rule fairness {clauses[k]}')} {served})"
+            served = f"(.cons serve{k} {self.done(f'serve{k}', f'serveTask context rule fairness {clauses[k]}')} {served})"
         body, each = "", "(List.forall_mem_nil _)"
         for n, p in enumerate(self.found["properties"]):
             duties = "(List.forall_mem_nil _)"
             for m in reversed(range(len(p["duties"]))):
-                name, later = f"{n}x{m}", p["duties"][m]["later"]
-                region = f"(some measure{name}.region)" if later else "none"
-                entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} {region}")
-                if later:
+                name, duty = f"{n}x{m}", p["duties"][m]
+                if duty.get("persistent"):
+                    start = self.done(f"guard{name}", f"guardedStart context local{name} place duty{name} frames{name}")
+                    step = self.done(f"stay{name}", f"guardedStep context local{name} frames{name}")
+                    goal = self.done(f"goal{name}", f"entryTask context local{name} place wanted{n} ({P}.throughout duty{name}) none")
+                    check = (f"({P}.persistent_of (fs := frames{name}) local{name} kernel_rfl% rfl "
+                             f"(framed_all kernel_rfl% kernel_rfl%) rfl rfl {start} {step} {goal})")
+                    duties = f"(List.forall_mem_cons.mpr ⟨{check}, {duties}⟩)"
+                    continue
+                window = duty.get("window")
+                if window is not None:
+                    check = self.window(name, n, clauses, *window)
+                elif duty["measure"] is not None:
+                    region = f"(some measure{name}.region)"
+                    entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} {region}")
                     about = f"duty{name}.goal measure{name}"
                     falls = ".nil"
                     for k in reversed(range(len(clauses))):
@@ -191,6 +223,7 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
                     near = self.done(f"near{name}", f"nearTask context rule wanted{n} {about}")
                     check = f"(.later rfl measure{name} entry{name} rest{name} near{name} {entry} {rest} {near} {falls})"
                 else:
+                    entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} none")
                     check = f"(.now rfl entry{name} {entry})"
                 body += f"""
 theorem checked{name} : {P}.DutyCheck context rule place fairness wanted{n} duty{name} := {check}

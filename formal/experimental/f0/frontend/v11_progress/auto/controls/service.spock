@@ -1,0 +1,84 @@
+// Maintenance can happen only while the line is stopped. A prepaid order
+// must also finish its batch. Unpaid batches may remain queued forever.
+const CAP: Int;
+
+struct Line {
+    running: Bool,
+    maintained: Bool,
+    paid: Bool,
+    left: 0..=CAP,
+}
+
+impl Line {
+    action start() -> Line {
+        any paid in {false, true} {
+            Line { running: true, maintained: false, paid, left: CAP }
+        }
+    }
+
+    action switch_mode(self) -> Line {
+        Self { ..self, running: !self.running }
+    }
+
+    action maintain(self) -> Line {
+        require !self.running && !self.maintained;
+        Self { ..self, maintained: true }
+    }
+
+    action produce(self) -> Line {
+        require self.paid && self.left > 0;
+        Self { ..self, left: self.left - 1 }
+    }
+
+    action next(self) -> Line {
+        any { self.maintain(), self.switch_mode(), self.produce() }
+    }
+
+    action forget(self) -> Line {
+        any { self.next(), Self { ..self, paid: false } }
+    }
+
+    fn prepaid(self) -> Bool { self.paid }
+    fn done(self) -> Bool { self.left == 0 }
+    fn serviced(self) -> Bool { self.maintained }
+
+    fn progress() -> Temporal {
+        (Line::prepaid ==> always(Line::prepaid))
+        && eventually(Line::serviced)
+        && leads_to(Line::prepaid, Line::done)
+    }
+}
+
+model holds {
+    const CAP = 3000;
+    init = Line::start;
+    next = Line::next;
+    properties = [Line::progress];
+    fairness = [
+        strongly_fair(Line::maintain),
+        weakly_fair(Line::switch_mode),
+        weakly_fair(Line::produce),
+    ];
+}
+
+model unpaid {
+    ..holds;
+    const CAP = 2;
+    next = Line::forget;
+}
+
+model missed {
+    ..holds;
+    const CAP = 2;
+    fairness = [
+        weakly_fair(Line::maintain),
+        weakly_fair(Line::switch_mode),
+        weakly_fair(Line::produce),
+    ];
+}
+
+model stalled {
+    ..holds;
+    const CAP = 2;
+    fairness = [strongly_fair(Line::maintain), weakly_fair(Line::switch_mode)];
+}

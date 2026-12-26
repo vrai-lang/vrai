@@ -53,6 +53,17 @@ def proposed(run: Any) -> dict[str, Any]:
     return measure
 
 
+def guarded(paths: dict[str, Path], file: str, entry: str, model: str) -> str:
+    """Ask only the source, including for queue, which also has a hand-written proposal elsewhere."""
+    label = f"{file}::{model}"
+    run, record = attempt(paths, entry, model, file)
+    if model == "holds":
+        need(record["outcome"] == "won", f"{label}: {record}")
+        return f"won\t{label} after {record['guesses']} guesses"
+    need(record["outcome"] == "open" and record["blame"] in ("enabledness", "descent"), f"{label}: {record}")
+    return f"no proof\t{label}; {fixed['disproved'](run, label)}"
+
+
 def broken(paths: dict[str, Path], file: str, model: str) -> str:
     label = f"{file}::{model}"
     run, record = attempt(paths, f"{PLACE}/{file}.spock", model, file)
@@ -80,6 +91,42 @@ def renamed(paths: dict[str, Path], file: str) -> str:
     need(runs[0].guesses == runs[1].guesses and proposed(runs[0])["helper"] == proposed(runs[1])["helper"],
          f"{file}: other names, other guesses: {runs[0].guesses} and {runs[1].guesses}")
     return f"same\t{file}::holds with other names, {runs[0].guesses} guesses"
+
+
+def mixed(paths: dict[str, Path]) -> str:
+    """Exercise fair continuation with a strong clause, including a clause outside next."""
+    entry = f"{PLACE}/mixed.spock"
+    run, record = attempt(paths, entry, "mixed", "mixed")
+    need(record["outcome"] == "won", f"mixed: {record}")
+    audit = (run.dir / "SettledAudit.log").read_text().strip()
+    run, record = attempt(paths, entry, "starvation", "mixed")
+    need(record["outcome"] == "open" and record["blame"] == "descent", f"starvation: {record}")
+    counterexample = fixed["disproved"](run, "starvation")
+    _, record = attempt(paths, entry, "missing", "mixed")
+    need(record["outcome"] == "open" and record["blame"] == "safety" and "serve1" in record["detail"],
+         f"missing: {record}")
+    return f"won\tmixed\n{audit}\nno proof\tstarvation, {counterexample}\nno proof\tmissing, {record['detail']}"
+
+
+def windows(paths: dict[str, Path]) -> str:
+    """A recurring opportunity needs strong fairness, a real opening and a decisive action."""
+    entry = f"{PLACE}/windows.spock"
+    run, record = attempt(paths, entry, "holds", "windows")
+    need(record["outcome"] == "won" and record["helper"] == "window", f"windows::holds: {record}")
+    lines = ["won\twindows::holds", (run.dir / "SettledAudit.log").read_text().strip()]
+    # Reuse the real proof pieces with the wrong clauses. The kernel must reject each
+    # even though the proposal writer has already said yes.
+    finish, opener = run.clauses()
+    for i, (step, old, new) in enumerate((("Finish", finish, opener), ("Ready", opener, finish))):
+        piece = (run.dir / f"{step}0x0p0.lean").read_text()
+        need(old in piece, f"missing clause in {step}")
+        lines.append(fixed["rejected"](run, i, f"windows::{step} with the other clause", piece.replace(old, new)))
+    for model in ("weak", "stuck", "still", "bypass"):
+        run, record = attempt(paths, entry, model, "windows")
+        label = f"windows::{model}"
+        need(record["outcome"] == "open" and record["blame"] in ("enabledness", "descent"), f"{label}: {record}")
+        lines.append(f"no proof\t{label}, {fixed['disproved'](run, label)}")
+    return "\n".join(lines)
 
 
 def documented() -> str:
@@ -148,11 +195,54 @@ def faults(paths: dict[str, Path]) -> str:
     return "fault\tgap::both: a file that was left, an earlier duty, and a writer that says nothing"
 
 
+def conditional(paths: dict[str, Path]) -> str:
+    """Recheck the start, the step and the end of a guarded invariant independently."""
+    entry = f"{PLACE}/parcel.spock"
+    run, row = attempt(paths, entry, "holds", "parcel")
+    need(row["outcome"] == "won", f"parcel::holds: {row}")
+    said = [f"won\tparcel::holds after {row['guesses']} guesses"]
+    # On the unrestricted cube some parcels were already torn at dispatch.
+    goal = (run.dir / "Goal0x0p0.lean").read_text()
+    need("local0x0" in goal, "missing the invariant of the qualifying starts")
+    said.append(fixed["rejected"](run, 0, "the conditional guarantee need not hold globally",
+                                  goal.replace("local0x0", "rule")))
+    for model in ("lost", "initial", "never"):
+        other, row = attempt(paths, entry, model, "parcel")
+        label = f"parcel::{model}"
+        need(row["outcome"] == "open" and row["blame"] in ("safety", "descent", "enabledness"), f"{label}: {row}")
+        said.append(f"no proof\t{label}, {row['blame']}, {fixed['disproved'](other, label)}")
+    return "\n".join(said)
+
+
+def combined(paths: dict[str, Path]) -> str:
+    """A single conjunction needs a guarded invariant, intermittent service and a rank inside its premise."""
+    entry = f"{PLACE}/service.spock"
+    run, row = attempt(paths, entry, "holds", "service")
+    need(row["outcome"] == "won" and row["helper"] == "mixed" and row["region"] == "premise", f"service::holds: {row}")
+    said = ["won\tservice::holds", (run.dir / "SettledAudit.log").read_text().strip()]
+    for model in ("unpaid", "missed", "stalled"):
+        test, row = attempt(paths, entry, model, "service")
+        label = f"service::{model}"
+        need(row["outcome"] == "open" and row["blame"] in ("safety", "descent", "enabledness"), f"{label}: {row}")
+        said.append(f"no proof\t{label}, {fixed['disproved'](test, label)}")
+    return "\n".join(said)
+
+
 def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
-    jobs = [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
+    for file, entry, models in (
+        ("queue", f"{HERE.parent.relative_to(auto['prove']['ROOT'])}/controls/queue.spock",
+         ("holds", "escaping", "blocked", "raising", "unfair")),
+        ("parked", f"{PLACE}/parked.spock", ("holds", "escaping")),
+        ("stride", f"{PLACE}/stride.spock", ("holds", "escaping")),
+    ):
+        for model in models:
+            print(guarded(paths, file, entry, model), flush=True)
+    jobs = [lambda: combined(paths), lambda: conditional(paths), lambda: windows(paths), lambda: mixed(paths)] + \
+        [lambda f=f: won(paths, f) for f in FAMILIES] + \
+        [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
         [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process

@@ -5,7 +5,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DECIDES = ("auto/policy.py", "auto/syntax.py", "auto/terms.py", "auto/propose.py", "auto/proposer.py", "ProgressHint.lean", "../v11_sym/SymHint.lean")
+DECIDES = ("auto/policy.py", "auto/syntax.py", "auto/terms.py", "auto/propose.py", "auto/proposer.py", "ProgressHint.lean",
+           "ProgressGuardHint.lean", "ProgressGuard.lean", "ProgressSym.lean",
+           "ProgressSplit.lean", "ProgressWindowSym.lean", "../v11_sym/SymHint.lean", "../v11_sym/SymSpan.lean")
 
 
 @dataclass(frozen=True)

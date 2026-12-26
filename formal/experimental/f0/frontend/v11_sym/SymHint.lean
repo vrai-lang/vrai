@@ -2767,10 +2767,23 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
     | _ => none
   pure (branch.mergeObj (.mkObj [("lost", from_ place), ("cti", cti), ("refutes_model", false)]))
 
+def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refined) :=
+  match opts.maps, placedOf g model with
+  | none, _ => pure []
+  | some n, .ok (ss, rs) => do
+    if let some (k, _) := ss.find? fun s => decide (s.2 ≠ .selected) then
+      throw (.userError s!"request {k.position}.{k.index} is not one that the finite route judges")
+    if rs.isEmpty || rs.any (·.at_.position != n) then
+      throw (.userError s!"entry {n} of the model has no request that is judged")
+    pure rs
+  | some _, .error e => throw (.userError e)
+
 /-- A second obligation can strengthen the proposed skeleton and use exactly the
 same final invariant as the safety certificate, including any added quotients. -/
 def writeWith (strengthen : Skeleton → Skeleton)
-    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String) : IO UInt32 := do
+    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
+    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests)
+    (adjust : Hint → Hint := id) : IO UInt32 := do
   let graph :: model :: hintGraph :: hintModel :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
   let opts ← match rest.foldlM Options.read {} with
@@ -2786,6 +2799,7 @@ def writeWith (strengthen : Skeleton → Skeleton)
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
+  let h := adjust h
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
@@ -2808,15 +2822,7 @@ def writeWith (strengthen : Skeleton → Skeleton)
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
-  let placed ← match opts.maps, placedOf g model with
-    | none, _ => pure []
-    | some n, .ok (ss, rs) => do
-      if let some (k, _) := ss.find? fun s => decide (s.2 ≠ .selected) then
-        throw (.userError s!"request {k.position}.{k.index} is not one that the finite route judges")
-      if rs.isEmpty || rs.any (·.at_.position != n) then
-        throw (.userError s!"entry {n} of the model has no request that is judged")
-      pure rs
-    | some _, .error e => throw (.userError e)
+  let placed ← requestsOf g model opts
   let images ← placed.mapM fun r => do
     let .ok a := r.imageOf v | throw (.userError "the first start has no image")
     let (shape, sk) ← match do
@@ -2928,6 +2934,6 @@ def writeWith (strengthen : Skeleton → Skeleton)
   return 0
 
 /-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
-def main : List String → IO UInt32 := writeWith id (fun _ _ _ _ => pure [])
+def main (args : List String) : IO UInt32 := writeWith id (fun _ _ _ _ => pure []) args
 
 end F0.V11.Sym.Make

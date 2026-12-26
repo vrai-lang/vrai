@@ -1,8 +1,8 @@
 """The rank search with invariants from the automatic proposer of ../../v11_sym/auto, where the declared ones are not enough.
 
-    python3 -B proposed.py BUILD OUT LEAN DUMP WRITER
+    python3 -B proposed.py BUILD OUT LEAN DUMP WRITER [PATH.spock::MODEL ...]
 
-The arguments are those of ../check.py. First the controls run, and one that fails ends it. Then REQUESTS are measured, and
+First the controls run, and one that fails ends it. Then the requests (by default REQUESTS) are measured, and
 OUT/results.tsv says how each ended. An open request is no error.
 
 REQUESTS are the ten that stop at safety with their declared invariants. The proposer or its author had seen most of their files before
@@ -78,7 +78,8 @@ def control(paths: dict[str, Path], proposer: Any) -> list[str]:
 
 def main() -> None:
     check = auto["check"]
-    paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
+    paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:6], strict=True)}
+    requests = sys.argv[6:] or REQUESTS
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
     with tempfile.TemporaryDirectory() as place, (paths["out"] / "results.tsv").open("w") as f:
         proposer = Proposer.make(paths, Path(place) / "native")
@@ -86,13 +87,13 @@ def main() -> None:
         table = csv.DictWriter(f, auto["MORE"], delimiter="\t", lineterminator="\n", restval="-")
         table.writeheader()
         won = 0
-        for asked in REQUESTS:
+        for asked in requests:
             record = auto["measured"](asked, paths, proposer)
             won += record["outcome"] == "won"
             table.writerow(record)
             f.flush()
             print("\t".join(f"{k}={v}" for k, v in record.items()), flush=True)
-    print(f"{won} of {len(REQUESTS)} won, policy {auto['DIGEST'][:16]}. Development evidence")
+    print(f"{won} of {len(requests)} won, policy {auto['DIGEST'][:16]}. Development evidence")
 
 
 if __name__ == "__main__":

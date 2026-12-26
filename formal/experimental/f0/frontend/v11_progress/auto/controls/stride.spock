@@ -1,0 +1,49 @@
+// A final count of one or two cannot be a multiple of three.
+// Use a range that the ordinary policy treats as an integer cell.
+struct Counter {
+    remaining: 0..=30,
+}
+
+impl Counter {
+    action init() -> Counter {
+        any remaining: 0..=30 {
+            Counter { remaining }
+        }
+    }
+
+    action advance(self) -> Counter {
+        require self.remaining >= 3;
+        Self { ..self, remaining: self.remaining - 3 }
+    }
+
+    action drift(self) -> Counter {
+        any {
+            self.advance(),
+            {
+                require self.remaining >= 2;
+                Self { ..self, remaining: self.remaining - 2 }
+            },
+        }
+    }
+
+    fn aligned(self) -> Bool {
+        self.remaining % 3 == 0
+    }
+
+    fn finishes() -> Temporal {
+        leads_to(Counter::aligned, fn(c: Counter) { c.remaining == 0 })
+    }
+}
+
+model holds {
+    init = Counter::init;
+    next = Counter::advance;
+    properties = [Counter::finishes];
+    fairness = [weakly_fair(Counter::advance)];
+    deadlock = false;
+}
+
+model escaping {
+    ..holds;
+    next = Counter::drift;
+}

@@ -138,6 +138,9 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
+   The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)
+   checks each quantified property under every instance of the model's fairness.
+   It gives individual property results outside the CLI.
 
 ## Order for proofs across sizes (accepted 25 December 2026)
 
@@ -199,6 +202,28 @@ shortcut labels and research notes. The material findings follow.
   and [Veil](https://github.com/vrai-lang/vrai/issues/600) for executable correspondence.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
+* [Experimental conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence)
+  uses a local check over a finite safety closure when every change on a suffix
+  must satisfy a family of action predicates. It requires a fair extension from
+  each reachable state. The implication can hold with an impossible antecedent.
+  This draft statement is outside the certification driver and the ledger.
+* [Experimental quantified response](../formal/experimental/f0/frontend/v11_response)
+  keeps each reply pending even after the trigger stops holding. The kernel
+  checks emptiness on all moves that keep it pending, including stutters.
+  It shares the constrained fair extension check. This draft statement is
+  also outside the driver and the ledger.
+* [Experimental local progress](../formal/experimental/f0/frontend/v11_local_progress)
+  proves the existing `SafeQ` statement for persistence and replies forced by
+  the first change. It checks every judged duty on the same safety table.
+  The certificate is outside the driver and uncounted pending approval.
+* [Experimental direct response](../formal/experimental/f0/frontend/v11_direct_response)
+  uses a fixed fairness clause for each quantified reply. If the goal is
+  false, the action must be enabled and all its changes must answer. This
+  alternative certificate for quantified response is also uncounted.
+* [Experimental stabilization](../formal/experimental/f0/frontend/v11_stabilization)
+  checks quantified eventual stability when all admitted changes lower
+  a finite rank. Every state allowing fair stutter must satisfy every
+  instance. This draft statement and certificate are uncounted.
 
 ## Experimental state checks for `inductive` (pending approval)
 
