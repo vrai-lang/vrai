@@ -40,3 +40,10 @@ filtered build out lean dump +models: (build build lean "RenameFiltered" "Canoni
 
 filter-controls build out lean dump spock: (build build lean "RenameBoundaryCounter" "CanonicalQuote" "V11Search" "V11OrbitAudit")
     python3 -B controls_filters.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+# Experimental. Only a kernel-checked trace with every image gives a replay.
+traces build out lean dump spock +models: (build build lean "RenameTrace" "CanonicalQuote" "V11Search" "V11OrbitAudit")
+    python3 -B traces.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}" {{models}}
+
+trace-controls build out lean dump spock: (build build lean "RenameTrace" "CanonicalQuote" "V11Search" "V11OrbitAudit")
+    python3 -B controls_traces.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"

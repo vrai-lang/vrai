@@ -124,3 +124,15 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   It compares a two-type grid under a state constraint with Spock, then
   singles out one cell in the second predicate. The kernel checks that
   the admission decision changes under a renaming.
+* `just traces` takes the same four paths followed by Spock and one or more
+  `PATH.spock::model` requests with state constraints. Spock proposes the
+  trace. The kernel checks the original and every combination of the
+  declared permutations, in source order. Each trace must start in the
+  model, follow raw steps, pass every admission test and have the same
+  failure after a clean prefix. This proves a property of these traces
+  alone. The conditional supplement says nothing about the other states
+  of a refuted model. An absent or unusable trace gives no safety result.
+* `just trace-controls` takes the same arguments as `just controls`.
+  It checks all images of a failure under two independent swaps. Reversing
+  or truncating the trace must fail, as must excluding just one image
+  with an asymmetric constraint.
