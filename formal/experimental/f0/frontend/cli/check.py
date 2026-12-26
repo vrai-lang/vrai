@@ -802,10 +802,11 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
     table = "t_" if sliced else "t"
     says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
             "provesW forking (forkAt% {1}) {0} marks{1}")
-    # The theorem about the one reading of the fairness takes a check of the whole product.
-    older = {f"Judge{i}": f"""def proof{i} : Proof := proof% "temporal.json" {json.dumps(key)}
-theorem judged{i} : proves judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
-""" for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
+    # With expanded fairness the property may use one whole product or a suffix product per conjunct.
+    older = {f"Judge{i}": f"""def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {json.dumps(key)}
+theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
+""" for i, key in enumerate(plan["holding"]) if i not in plan.get("suffixes", [])
+             } if plan["behavior"] else statewise(plan, depth, sliced)
     older |= {f"Confine{i}": f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
 theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["within"])}
@@ -899,7 +900,7 @@ def behaved(plan: dict, older: str) -> str:
         checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
         held = f"(requestB behavior_bound {held} safety.2 starts c (provesF_of {checks}))"
     for i in reversed(range(len(plan["holding"]))):
-        held = f"(propertyB behavior_bound {held} starts c judged{i})"
+        held = f"(checkedPropertyB behavior_bound {held} starts c judged{i})"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", held)
 
 
@@ -946,6 +947,9 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     while (plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS and plan["states"] > 2 ** (depth + 2)
            and depth < DEPTH):
         depth += 1
+    # The safety sample does not measure replay of the products at each state.
+    if plan.get("suffixes"):
+        depth = max(depth, min(DEPTH, (plan["states"] // 4).bit_length()))
     # A model with constraints must also admit each state, and may exclude only sound ones.
     clean, node, check, good, first, proof, step_proof = (
         ("CleanC context", "CleanC.node", "Tree.every (goodC context t)", "goodC context", "startsC context t",
@@ -979,6 +983,24 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
+    for i in plan.get("suffixes", []):
+        # Check the entire family together at each state. Each inner node
+        # belongs to the part immediately following it in the tree.
+        key = json.dumps(plan["holding"][i])
+        data += f"""def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {key}
+noncomputable def passes{i} : V → Bool := BehaviorProof.checkAt judging (holdingAt% {i}) proof{i}
+"""
+        for at in turns(depth):
+            parts[f"Part{at}"] += (f"theorem j{i}_{at} : EachState passes{i} t{at} := "
+                                   f"(kernel_rfl% : t{at}.every passes{i} = true)\n")
+        for at in inner:
+            right = (at + "1").ljust(depth, "0")
+            parts[f"Part{right}"] += f"theorem k{i}_{at} : passes{i} v{at} = true := kernel_rfl%\n"
+            join += (f"theorem j{i}_{at} : EachState passes{i} t{at} := "
+                     f"EachState.node j{i}_{at}0 k{i}_{at} j{i}_{at}1\n")
+        join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t proof{i} = true :=
+  Bool.and_eq_true_iff.mpr ⟨(kernel_rfl% : (judging.at_ (holdingAt% {i})).isSome = true), j{i}_⟩
+"""
     if any(plan[kind] for kind in ("temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
@@ -1485,6 +1507,9 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 spent.append(seconds)
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)
+    if plan["behavior"] and plan["holding"]:
+        properties = json.loads((job / "temporal.json").read_bytes())["properties"]
+        plan["suffixes"] = [i for i, key in enumerate(plan["holding"]) if "suffixes" in properties[key]["proof"]]
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:

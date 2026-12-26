@@ -1,4 +1,5 @@
 import V11Behavior
+import V11TemporalSplit
 import V11FairRefineCert
 
 /-!
@@ -96,6 +97,87 @@ theorem propertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (olde
   rcases List.mem_cons.mp mem with rfl | mem
   · exact proves_sound (c := c.temporal) (reached_mem starts body) h
   · exact props i mem
+
+/-- One proof for the whole formula, or a product from each suffix for every
+top-level conjunct. The latter share their fair continuations. -/
+inductive BehaviorProof where
+  | whole (p : Proof)
+  | suffixes (ways : Map Way) (parts : List (Nodes × Empty))
+
+/-- Match both lists exactly. In particular the proposal cannot choose the
+number of instances or the predicates captured by a binder. -/
+def TemporalContext.suffixChecks (c : TemporalContext) (j : JudgedT) (v : V) :
+    List (Form Nat) → List (Nodes × Empty) → Bool
+  | [], [] => true
+  | f :: fs, (ns, p) :: ps =>
+    match f.plain with
+    | .always body =>
+      let x := c.forFormula j body
+      x.beginsAt ns body v && x.tight ns p v && c.suffixChecks j v fs ps
+    | _ => false
+  | _, _ => false
+
+theorem sat_suffixes {c : TemporalContext} {j : JudgedT} {fs ps σ}
+    (checks : ∀ v, Reached c.base v → c.suffixChecks j v fs ps = true)
+    (behaves : c.base.Behaves σ) (fair : c.fairness.Fair σ) :
+    ∀ f ∈ fs, f.Sat (fun i v => j.truth i v = .ok true) σ 0 := by
+  induction fs generalizing ps with
+  | nil => simp
+  | cons f fs ih =>
+    have first := checks (σ 0) (.start behaves.1)
+    cases ps with
+    | nil => contradiction
+    | cons a ps =>
+      obtain ⟨ns, p⟩ := a
+      rw [TemporalContext.suffixChecks] at first
+      split at first <;> try contradiction
+      rename_i body eq
+      have atState : ∀ v, Reached c.base v →
+          ((c.forFormula j body).beginsAt ns body v = true ∧ (c.forFormula j body).tight ns p v = true) ∧
+          c.suffixChecks j v fs ps = true := by
+        intro v r
+        simpa only [TemporalContext.suffixChecks, eq, Bool.and_eq_true] using checks v r
+      intro part mem
+      rcases List.mem_cons.mp mem with rfl | mem
+      · apply Form.plain_sat.mp
+        rw [eq, Plain.Sat]
+        exact fun n _ => sat_each behaves fair (atState _ (behaves.reached n)).1.1 fun v r => (atState v r).1.2
+      · exact ih (fun v r => (atState v r).2) part mem
+
+def BehaviorProof.checkAt (c : TemporalContext) (k : Occurrence) (p : BehaviorProof) (v : V) : Bool :=
+  match p, c.at_ k with
+  | .suffixes ways ps, some j => c.answered j v && c.goesOn ways v && c.suffixChecks j v j.form.conjuncts ps
+  | _, _ => false
+
+def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : BehaviorProof → Bool
+  | .whole p => proves c k all p
+  | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
+
+/-- Either certificate establishes the same property on the original behavior context. -/
+theorem checkedPropertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
+    (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
+    (h : provesBehavior c.temporal k all p = true) : SafeB g m scope (k :: ps) ks := by
+  cases p with
+  | whole p => exact propertyB (p := p) bound older starts body h
+  | suffixes ways parts =>
+    obtain ⟨d, b, safe, props, goals⟩ := older
+    cases Except.ok.inj (bound.1.symm.trans b.1)
+    refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
+    rcases List.mem_cons.mp mem with rfl | mem
+    · rw [provesBehavior, Bool.and_eq_true] at h
+      obtain ⟨j, at_⟩ := Option.isSome_iff_exists.mp h.1
+      have checks (v) (r : Reached c.temporal.base v) :
+          (c.temporal.answered j v = true ∧ c.temporal.goesOn ways v = true) ∧
+          c.temporal.suffixChecks j v j.form.conjuncts parts = true := by
+        simpa only [BehaviorProof.checkAt, at_, Bool.and_eq_true] using Tree.every_mem h.2 (reached_mem starts body v r)
+      have on := fun v (r : Reached c.temporal.base v) => (checks v r).1.2
+      refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (checks v r).1.1, fun v r => ?_,
+        fun σ behaves fair => Form.sat_conjuncts.mpr (sat_suffixes (fun v r => (checks v r).2) behaves fair)⟩
+      have here := on v r
+      cases found : ways.find v with
+      | none => simp [TemporalContext.goesOn, found] at here
+      | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+    · exact props i mem
 
 /-- **One more fair request holds**, by the check of `V11FairRefineCert`. -/
 theorem requestB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)

@@ -182,7 +182,9 @@ def fairNeeds : FairRefineStatementV11.Outcome → List Name
 def behaviorNeeds : BehaviorStatementV11.Outcome → List Name
   | .holds ps ks => [``F0.V11.baseB, ``F0.V11.closed_safe, ``F0.V11.Tree.safeS, ``F0.V11.holds_tree, ``F0.V11.opensAll,
       ``F0.V11.Refines, ``F0.V11.closes_sound] ++
-      (if ps.isEmpty then [] else [``F0.V11.propertyB, ``F0.V11.proves, ``F0.V11.sat_all]) ++
+      (if ps.isEmpty then [] else [``F0.V11.checkedPropertyB, ``F0.V11.provesBehavior,
+        ``F0.V11.propertyB, ``F0.V11.proves, ``F0.V11.sat_all, ``F0.V11.sat_suffixes, ``F0.V11.sat_each,
+        ``F0.V11.Form.sat_conjuncts, ``F0.V11.goes_on_sound]) ++
       (if ks.isEmpty then [] else [``F0.V11.requestB, ``F0.V11.provesF_of, ``F0.V11.keeps_of])
   | .refuted .. => [``F0.V11.violationB, ``F0.V11.TemporalContext.refutes_sound, ``F0.V11.BehaviorContext.Sees]
   | .broken .. => [``F0.V11.brokenB, ``F0.V11.FairContext.refutes_sound, ``F0.V11.BehaviorContext.Sees, ``F0.V11.Goal.Sees]

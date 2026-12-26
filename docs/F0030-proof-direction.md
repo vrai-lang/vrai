@@ -225,8 +225,11 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    For finite property binders, expand the source domains and retain the
-   original property position. A positive claim needs every conjunct. A
-   counterexample must replay the loop under the same expanded fairness.
+   original property position. A positive claim needs every conjunct. For
+   one-state recurrence and response, the experimental behavior checker can
+   check the body of each outer `always` from every reachable state. All
+   conjuncts share the property's arc budget and the full source fairness.
+   A counterexample must replay the loop under the same expanded fairness.
    The experimental CLI exercises both in the `bound_properties` group of
    `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
    separates reader gaps from missing certificates.
