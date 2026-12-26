@@ -339,13 +339,14 @@ def spent(b: Bench) -> None:
 def panels(b: Bench) -> None:
     """Each bank fits in one piece. Testing a lamp before choosing a bank duplicates the other bank's proof."""
     text = source("panels")
-    r = attempt(b.request("shown", {"panels": text}, "display"), b.paths, "shown")
-    need((r["outcome"], r.get("scope")) == ("safe", "full"), f"both panels fit: {r['outcome']} {r['detail'][:120]}")
-    cert = json.loads((b.paths["out"] / "shown" / "request_display" / "discovery.json").read_text())
-    pieces = sum(len(parts) for _, (_, parts) in cert["stepParts"])
-    need(pieces <= 2, f"one piece per bank suffices for the step, got {pieces}")
+    for model in ("display", "meter"):
+        r = attempt(b.request(model, {"panels": text}, model), b.paths, model)
+        need((r["outcome"], r.get("scope")) == ("safe", "full"), f"{model} fits: {r['outcome']} {r['detail'][:120]}")
+        cert = json.loads((b.paths["out"] / model / f"request_{model}" / "discovery.json").read_text())
+        pieces = sum(len(parts) for _, (_, parts) in cert["stepParts"])
+        need(pieces <= 2, f"{model} needs at most one step piece per bank, got {pieces}")
 
-    smaller = text.replace("<= 7", "<= 6")
+    smaller = text.replace("self.lit() <= 7", "self.lit() <= 6")
     r = attempt(b.request("short", {"panels": smaller}, "display"), b.paths, "short")
     need(r["outcome"] == "violation", f"the full bank overflows the smaller display: {r['outcome']}")
 
