@@ -486,6 +486,24 @@ def linker_controls(family: Family) -> None:
     family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
     family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
                   [f"allocator.{p}" for p in READ])
+    # Returning a kernel type error here used to hide the binder budget.
+    # The same model just proved above has Set<Resource> fields when Client varies.
+    family.refused("AllocatorSets", family.read("allocator", "three_clients", "Resource"),
+                   "Set<Resource> binder exceeds the binder budget")
+    family.proved("AllocatorBudget", """
+open Surface FamilyStatementV11
+def sourceGraph : Graph := inputGraph% "allocator.json"
+def resources : List Ident := (List.range 21).map fun i => ⟨"fresh" ++ toString i, default⟩
+theorem noFamily (scope ks pending dl) :
+    ¬ FamilyClaim sourceGraph "three_clients" "Resource" scope ks pending dl := by
+  have free : fresh sourceGraph "Resource" resources = true := rfl
+  have blocked : readC (withAtoms sourceGraph "three_clients" "Resource" resources) "three_clients" =
+      .error (.gap (.frame "binder budget")) := rfl
+  intro h
+  obtain ⟨_, _, _, c, ⟨load, _⟩, _⟩ := h.every 21 (by decide) resources rfl free
+  rw [blocked] at load
+  contradiction
+""", ["noFamily"])
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
@@ -617,7 +635,7 @@ def main() -> None:
     print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
-    family.refused("Sized", family.read("sized", "three", kind), "(kernel) application type mismatch")
+    family.refused("Sized", family.read("sized", "three", kind), "cannot establish constant bindings")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")

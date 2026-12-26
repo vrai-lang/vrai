@@ -383,6 +383,33 @@ def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
   let some (a, _, r) := p.eq? | throwError "not an equation"
   pure (mkApp2 (mkConst ``id [0]) p (mkApp2 (mkConst ``Eq.refl [← getLevel a]) a r))
 
+/-- For diagnostics only. Stop when the compiler actually asks to enumerate
+all subsets of the varying type. A field of this type or a binder in an
+unreached function is not enough. -/
+private def probeDomain (d N : Nat) (env : Env) (t : Ty) : M Core := do
+  if let .set (.data i) := t then
+    if Nat.beq i d then throw (.frame "varying set binder")
+  domain d N env t
+
+/-- On failure, recover the particular equation that `evaluated` left to
+the kernel. Never use the probe to prove an equation or change a verdict. -/
+private def readFailure (proof : Lean.Expr) (T : String) (err : Exception) : MetaM Unit := do
+  let env ← getEnv
+  let .error (.appTypeMismatch _ ctx app ..) := Kernel.check env (← getLCtx) proof | throw err
+  unless app.isAppOfArity ``id 2 do throw err
+  let some (_, lhs, _) := app.appFn!.appArg!.eq? | throw err
+  if lhs.isAppOf ``constants then
+    throwError "reader: cannot establish constant bindings for every fresh list of {T}"
+  let probe := lhs.replace fun e =>
+    if e.isConstOf ``domain then some (mkConst ``probeDomain) else none
+  if probe != lhs then
+    let .ok result := Kernel.whnf env ctx probe | throw err
+    if result.isAppOf ``Load.gap then
+      let .ok why := Kernel.whnf env ctx result.appArg! | throw err
+      if why == mkApp (mkConst ``SourceSem.Gap.frame) (toExpr "varying set binder") then
+        throwError "reader: Set<{T}> binder exceeds the binder budget at larger sizes"
+  throw err
+
 /-- The theorem with these arguments. Each hypothesis that is not among them is left to the kernel. -/
 private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Expr := do
   let mut proof := mkConst thm
@@ -516,7 +543,10 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       (`ks, K), (`distinct_, ← mkAppM ``And.left #[named]), (`free, ← mkAppM ``And.right #[named]),
       (`count, ← mkAppM ``count_names #[ls]), (`start, run_), (`some_, some_)]
     mkLambdaFVars xs (← fill ``read_atoms known)
-  declare (ns ++ `reads) readsAs proof true
+  try
+    declare (ns ++ `reads) readsAs proof true
+  catch err =>
+    readFailure proof T err
   -- Today's reader, at the size of the source.
   let [own] := domains g m T | throwError "atoms"
   let size := mkRawNatLit own.length
