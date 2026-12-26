@@ -1,0 +1,8 @@
+# Separate feature build for the parser and engine used by the controls.
+engine:
+    cd ../../../../../../../spock && cargo build ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock-cli -p spock_types --features spock-cli/experimental-source-certificate,spock-cli/experimental-generic-functions,spock-cli/experimental-struct-lets,spock-cli/experimental-predicate-patterns --bin spock --example surface_ast_dump
+
+# The imports fixture also uses action guards. Pass its separate engine
+# (../imports, just engine) as guarded. Only spock issues CLI results.
+controls build out lean dump spock guarded:
+    python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}} {{quote(guarded)}}

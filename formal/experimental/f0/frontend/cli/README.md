@@ -189,6 +189,12 @@ The fairness of such a model, and of one with handlers, is read by `PlacedBehavi
 only with `experimental-generic-functions`, and a struct pattern in a `let` only with `experimental-struct-lets`. Each is a feature of
 its own that allows no other new syntax. Without it such a source is unverified.
 
+The separate Cargo feature `experimental-predicate-patterns` allows state
+patterns in temporal predicates, independently of struct patterns in
+`let`. For example, `always(fn(State { n, .. }) { n >= 0 })`
+can now give a verdict on the property itself. The [experimental controls](../v11/controls/predicates/justfile)
+exercise both the plain and the constrained readings.
+
 If effects, handlers or generic functions come from other files, the proof is about one flat file that
 [`V11LinkImports`](../v11/TASKS_IMPORTS.md) computes, and the theorem says that it is that of these sources. The result has
 `imports` with the `origins`: for each position the `file` and `index` in the sources. The binary compares each with the files that it sent.

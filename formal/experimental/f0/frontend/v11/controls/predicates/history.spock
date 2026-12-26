@@ -1,0 +1,15 @@
+// A device can toggle after initialization. Every run must include a lit state from the start.
+struct Lamp { serial: Int, batch: Int, lit: Bool }
+impl Lamp {
+    action start() -> Lamp {
+        let serial = one_of(0..=127);
+        let batch = one_of(0..=63);
+        Lamp { serial, batch, lit: true }
+    }
+    action dark() -> Lamp { Lamp { serial: 0, batch: 0, lit: false } }
+    action toggle(self) -> Lamp { Lamp { ..self, lit: !self.lit } }
+
+    fn seen() -> Temporal { always(once(fn(Lamp { lit, .. }) { lit })) }
+}
+model many { init = Lamp::start; next = Lamp::toggle; properties = [Lamp::seen]; }
+model late { init = Lamp::dark; next = Lamp::toggle; properties = [Lamp::seen]; }
