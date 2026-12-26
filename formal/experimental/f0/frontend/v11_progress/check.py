@@ -127,8 +127,15 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
             lines += [f"def wanted{n} : F0.V11.JudgedT := property% {at} {n}", certificate(f"answer{n}", "(List Total)")]
             for m, d in enumerate(p["duties"]):
                 name = f"{n}x{m}"
-                lines += [f"def duty{name} : {P}.Duty := duty% {at} {n} {m}", certificate(f"entry{name}", f"{P}.Opening")]
-                if d["later"]:
+                lines.append(f"def duty{name} : {P}.Duty := duty% {at} {n} {m}")
+                if d.get("persistent"):
+                    lines += [f'def local{name} : Hint := {P}.localHint rule wanted{n} (sym% "progress.json" "cube{name}")',
+                              f'def frames{name} : List Frame := sym% "progress.json" "frames{name}"',
+                              certificate(f"guard{name}", f"{P}.Admission"), certificate(f"stay{name}", "Land"),
+                              certificate(f"goal{name}", f"{P}.Opening")]
+                    continue
+                lines.append(certificate(f"entry{name}", f"{P}.Opening"))
+                if d["measure"] is not None:
                     region, rank, helper = d["measure"][1:]
                     lines += [f"def measure{name} : {P}.Measure := ⟨{region}, {rank}, {helper}⟩",
                               certificate(f"rest{name}", f"{P}.Rest"), certificate(f"near{name}", f"{P}.Reason"),
@@ -178,7 +185,16 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
         for n, p in enumerate(self.found["properties"]):
             duties = "(List.forall_mem_nil _)"
             for m in reversed(range(len(p["duties"]))):
-                name, later = f"{n}x{m}", p["duties"][m]["later"]
+                name, duty = f"{n}x{m}", p["duties"][m]
+                if duty.get("persistent"):
+                    start = self.done(f"guard{name}", f"guardedStart context local{name} place duty{name} frames{name}")
+                    step = self.done(f"stay{name}", f"guardedStep context local{name} frames{name}")
+                    goal = self.done(f"goal{name}", f"entryTask context local{name} place wanted{n} ({P}.throughout duty{name}) none")
+                    check = (f"({P}.persistent_of (fs := frames{name}) local{name} kernel_rfl% rfl "
+                             f"(framed_all kernel_rfl% kernel_rfl%) rfl rfl {start} {step} {goal})")
+                    duties = f"(List.forall_mem_cons.mpr ⟨{check}, {duties}⟩)"
+                    continue
+                later = duty["measure"] is not None
                 region = f"(some measure{name}.region)" if later else "none"
                 entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} {region}")
                 if later:

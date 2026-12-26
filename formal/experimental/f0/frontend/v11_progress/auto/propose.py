@@ -49,7 +49,7 @@ prove, Progress = check["prove"], check["Progress"]
 FIELDS = ("entry", "model", "outcome", "blame", "invariant", "region", "rank", "helper", "guesses", "hint_cpu_s", "search_cpu_s", "proof_cpu_s",
           "peak_mb", "policy", "detail")
 MORE = (*FIELDS, "proposer", "origins", "propose_cpu_s")  # of a run that may ask the proposer
-PLACE = re.compile(r"(entry|rest|near|fall|duty)(\d+)x(\d+)")
+PLACE = re.compile(r"(entry|rest|near|fall|duty|guard|stay|goal)(\d+)x(\d+)")
 
 
 class Open(RuntimeError):
@@ -70,7 +70,7 @@ class Request:
 @dataclass(frozen=True)
 class Guess:
     rank: Node | None  # none is the rank zero
-    helper: int
+    helper: int | None  # none asks for the goal at entry
 
 
 class Auto(Progress):
@@ -189,7 +189,8 @@ class Auto(Progress):
 
     def proposal(self, measures: list[tuple[dict[str, Any], Guess]]) -> None:
         names = self.source([g.rank for _, g in measures] + [None] * (len(self.later) - len(measures)))
-        entries = [dict(property=d["property"], part=d["part"], rank=0 if g.rank is None else name, helper=g.helper)
+        entries = [dict(property=d["property"], part=d["part"], rank=0 if g.rank is None else name,
+                        helper=g.helper or 0, immediate=g.helper is None)
                    for (d, g), name in zip(measures, names)]
         (self.dir / "proposal.json").write_text(json.dumps(dict(measures=entries)) + "\n")
 
@@ -210,8 +211,6 @@ class Auto(Progress):
         asks, later = self.asks, self.later
         budget = Budget(self.policy.search, self.policy.memory)
         clauses = range(len(asks["asked"]["clauses"]))
-        if later and not clauses:
-            raise Open("enabledness", "the model has no fairness")
         guessed = [None, *ranks(json.loads(self.request.graph), asks["owner"], asks["next"], self.policy.terms, self.policy.weights)]
         done: list[tuple[dict[str, Any], Guess]] = []
         try:
@@ -219,7 +218,10 @@ class Auto(Progress):
                 raise Open("safety" if said else "writer", said or "the writer failed and said nothing")
             for d in later:
                 done.append((d, self.first(budget, d, done, guessed, clauses)))
-            self.record.update(region="guessed", rank="guessed", helper="guessed")
+            if any(g.helper is not None for _, g in done):
+                self.record.update(region="guessed", rank="guessed", helper="guessed")
+            else:
+                self.record.update(region="entry", rank="-", helper="-")
         except Exhausted as e:
             raise Open(self.furthest(), f"the search ended at {e}; {self.summary()}") from e
         finally:
@@ -231,7 +233,7 @@ class Auto(Progress):
         here, helpers = (d["property"], d["part"]), list(clauses)
         self.record.update(region="missing", rank="missing", helper="missing")
         for rank in guessed:
-            for k in list(helpers):
+            for k in ([None, *helpers] if rank is None else list(helpers)):
                 guess = Guess(rank, k)
                 self.guesses += 1
                 said = self.attempt(budget, [*before, (d, guess)])
@@ -249,8 +251,10 @@ class Auto(Progress):
                 if at is None and step != "limit" and "does not compile" not in said:
                     raise Open("writer", said)
                 self.tried[f"{step}: {said.split(': ', 1)[-1]}"] += 1
-                if rank is None and step == "rest":
+                if rank is None and k is not None and step == "rest":
                     helpers.remove(k)  # the rank zero is never negative, so this clause may change nothing
+        if not clauses and self.furthest() != "replay":
+            raise Open("enabledness", "the goal was not proved at entry and the model has no fairness")
         raise Open(self.furthest(), self.summary())
 
     @staticmethod

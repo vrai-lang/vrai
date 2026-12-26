@@ -1,4 +1,5 @@
 import ProgressSym
+import ProgressGuardHint
 import ProgressRead
 import RankHint
 
@@ -154,6 +155,7 @@ structure Proposed where
   region : Given
   rank : Given
   helper : Given
+  immediate : Bool
 
 def givenOf (j : Json) (key : String) (default : Option Core := none) : Except String Given :=
   match j.getObjVal? key, default with
@@ -166,7 +168,8 @@ def proposalOf (text : String) : Except String (List Proposed) := do
   let ms ← (← (← Json.parse text).getObjVal? "measures").getArr?
   ms.toList.mapM fun m => do
     pure ⟨← (← m.getObjVal? "property").getNat?, ← (← m.getObjVal? "part").getNat?,
-      ← givenOf m "region" (some (.lit (.bool true))), ← givenOf m "rank", ← givenOf m "helper"⟩
+      ← givenOf m "region" (some (.lit (.bool true))), ← givenOf m "rank", ← givenOf m "helper",
+      (m.getObjVal? "immediate" >>= Json.getBool?).toOption.getD false⟩
 
 /-- The program of the hint's model with the named functions linked as well. Every function keeps its place. -/
 def relinked (g : Graph) (m : String) (q : Prog) (names : List String) : IO (Prog × List (String × Nat)) := do
@@ -294,14 +297,32 @@ def progressMain (args : List String) : IO UInt32 := do
       for (p, m) in j.form.conjuncts.zipIdx do
         let at_ := s!"{n}x{m}"
         let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
-        let measure := (measures.find? fun (p, _) => p.property == n && p.part == m).map (·.2)
-        if d.later && measure.isNone then throw (.userError s!"duty{at_}: the proposal has no measure for it")
-        let region := if d.later then measure.map (·.region) else none
+        if d.persistent then
+          let cube ← guarded s!"guard{at_}" here (guardCube init d)
+          let a : Job := { here with
+            h := { here.h with cube }
+            frames := ← IO.mkRef #[]
+            known := ← IO.mkRef (Array.replicate h.preds.length none) }
+          let x := source c a.h
+          let t ← guarded s!"guard{at_}" a (acting (admitting d) nothing [] budget [] (.call init []))
+          let u ← guarded s!"stay{at_}" a (acting entering x [] budget [a.h.shape] (.call c.base.next [.var 0]))
+          let all := F0.V11.Progress.throughout d
+          let g := ones₁ entryWeight (entering₁ all none) fun T => enters T all none
+          let w ← guarded s!"goal{at_}" a (acting g x [] budget [a.h.shape] (.ret (.var 0)))
+          parts := parts ++ [(s!"cube{at_}", enc cube), (s!"frames{at_}", enc (← a.frames.get).toList)] ++
+            written admitWeight opts.piece s!"guard{at_}" t ++ written Land.weight opts.piece s!"stay{at_}" u ++
+            written entryWeight opts.piece s!"goal{at_}" w
+          duties := duties ++ [Json.mkObj [("later", .bool false), ("persistent", .bool true)]]
+          continue
+        let choice := measures.find? fun (p, _) => p.property == n && p.part == m
+        if d.later && choice.isNone then throw (.userError s!"duty{at_}: the proposal has no measure for it")
+        let measure := choice.bind fun (p, r) => if d.later && !p.immediate then some r else none
+        let region := measure.map (·.region)
         let goal := ones₁ entryWeight (entering₁ d region) fun T => enters T d region
         let t ← guarded s!"entry{at_}" here
           (if d.every then one goal else acting goal nothing [] budget [] (.call init []))
         parts := parts ++ written entryWeight opts.piece s!"entry{at_}" t
-        if let (true, some r) := (d.later, measure) then
+        if let some r := measure then
           let t ← guarded s!"rest{at_}" here (one (ones₁ restWeight (resting₁ f d.goal r)
             fun T => F0.V11.Progress.rests T f d.goal r))
           parts := parts ++ written restWeight opts.piece s!"rest{at_}" t
@@ -314,9 +335,7 @@ def progressMain (args : List String) : IO UInt32 := do
             (reasoning (leaves r) d.goal (F0.V11.Progress.nearCore r))
             fun T => reasons T d.goal (F0.V11.Progress.nearCore r)) c.base.next)
           parts := parts ++ written reasonWeight opts.piece s!"near{at_}" t
-        duties := duties ++ [Json.mkObj [("later", .bool d.later), ("measure", match measure with
-          | some r => if d.later then enc r else .null
-          | none => .null)]]
+        duties := duties ++ [Json.mkObj [("later", .bool d.later), ("measure", (measure.map enc).getD .null)]]
       shapes := shapes ++ [Json.mkObj [("position", j.at_.position), ("index", j.at_.index),
         ("parts", .arr (j.form.parts.map fun p => Json.str (match p with
           | .initial => "initial" | .invariant => "invariant" | .live => "live")).toArray), ("duties", .arr duties.toArray)]]
