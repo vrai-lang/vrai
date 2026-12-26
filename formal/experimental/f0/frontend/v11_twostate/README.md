@@ -9,6 +9,7 @@ domain, and a predicate of a step, written in place or as a path to a function o
 | file | role |
 | --- | --- |
 | `V11Two.lean` | reader and meaning |
+| `V11TwoFamily.lean` | additional reader for families of fair actions |
 | `../statement_v11/TwoStatementV11.lean` | the claim: the older claim, with the list of the properties that are read here |
 | `V11TwoCert.lean` | checker of lassos and of products of states with a formula |
 | `V11TwoSearch.lean` | untrusted search |
@@ -31,8 +32,8 @@ The controls:
 
 ## Omissions
 
-- A model with constraints or a symmetry, or with a fairness that `V11Temporal` has no meaning for, has nothing judged
-  here.
+- Both readers leave constraints and symmetry open. The original reader also leaves fairness outside
+  `V11Temporal` open. The additional reader below covers some of those models.
 - `!`, `&&`, `||` and `==>` over a predicate of a step with no temporal operator between stay open: the engine makes one
   predicate of the whole. A predicate of a step outside every temporal operator is refused.
 - A binder over no value, or over a domain that faults, stays open. So does the past, a deadline and branching time.
@@ -40,3 +41,48 @@ The controls:
   product with two guesses for each temporal operator at each state. The search tries at most 12 operators in one
   conjunct, and leaves the property open beyond that. An exhausted budget is no verdict.
 - `TwoStatementV11` is not in `review_v11/index.json`, and neither the CLI nor `f0-proofs` runs this directory.
+
+## Quantified properties under family fairness
+
+The separate experimental reader in [V11TwoFamily](V11TwoFamily.lean) combines
+two expansions. For example, in a question asking whether every participant
+gets served, **each participant's question uses all the fair actions**. Pairing
+only the actions and questions with matching indices would change the behaviors.
+
+`readFamilyTwo_reads` relates each additional question to an unsupported entry of
+the behavior reader and identifies the temporal context with the projection of
+`readB`. The fairness comes from the same source as the formula. The reader
+requires a nonempty family, no vacant clauses, and no views. A view would require
+checking its definedness even outside a failing lasso. Constraints and symmetry
+still leave these properties open.
+
+* `just families` compares the [clock controls](controls/families.spock) with
+  Spock in both directions and checks [the proofs](V11TwoFamilyControls.lean).
+  The cycle that repeatedly skips hour 3 is weakly fair. Strong fairness excludes
+  it. Dropping the final instance permits a stutter at 3.
+* `just family-sweep` uses the existing sweep's search and kernel budgets.
+  For each proposed proof or lasso it generates a theorem about that source,
+  model and property and runs the existing root audit. An inconclusive row
+  carries no verdict.
+
+For a positive result the kernel checks the starts, closure, definedness and
+fair continuations, then each conjunct in its own reduction within the same
+module. `TwoContext.parts_step` checks the head against the next proof, and
+requires the whole remaining suffix to pass too. `provesTwo_of_parts` recovers
+the original check. Splitting cannot hide a missing proof. A refutation needs
+one fair lasso that violates the requested formula.
+
+The input of each theorem is the exported source graph. The Rust parser and
+graph export still sit outside the theorem. Only the synthetic controls have
+handwritten fixtures. The sweep uses no model names to select proof rules.
+
+In a local sweep of 95 models with properties, this reader picked up 22
+requests on 12 models. The kernel checked and the root audit accepted
+`dining_philosophers::five` (`no_starvation`) and
+`dining_philosophers_pcal::five` (`nobody_starves`). Spock also accepted both
+models with no unchecked properties. The other 20 requests exceeded the
+300-state exploration budget. The unrelated `coffee_can::three_thousand_beans`
+search timed out before selection.
+
+These are individual property results for a future experimental CLI route.
+They leave the installed checker, existing claims, form audit and counts unchanged.

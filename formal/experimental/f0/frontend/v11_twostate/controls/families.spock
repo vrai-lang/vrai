@@ -1,0 +1,73 @@
+// The clock can repeatedly choose 2 -> 1 instead of 2 -> 3. The latter step
+// is enabled infinitely often on that cycle, but never continuously.
+struct State {
+    hr: 1..=3,
+}
+
+impl State {
+    action init() -> State {
+        State { hr: 1 }
+    }
+
+    action advance(self, n: Int) -> State {
+        require self.hr == n;
+        State { ..self, hr: n % 3 + 1 }
+    }
+
+    action reset(self) -> State {
+        require self.hr == 2;
+        State { ..self, hr: 1 }
+    }
+
+    action next(self) -> State {
+        any { self.advance(self.hr), self.reset() }
+    }
+
+    fn repeats() -> Temporal {
+        all n in 1..=3 { always(eventually(fn(s: State) { s.hr == n })) }
+    }
+
+    fn progress() -> Temporal {
+        always(eventually(fn(s: State, t: State) { s.hr != t.hr }))
+    }
+}
+
+model recurrent {
+    init = State::init;
+    next = State::next;
+    fairness = [all n in 1..=3 { strongly_fair(fn(s: State) { s.advance(n) }) }];
+    properties = [State::repeats, State::progress];
+}
+
+model intermittent {
+    init = State::init;
+    next = State::next;
+    fairness = [all n in 1..=3 { weakly_fair(fn(s: State) { s.advance(n) }) }];
+    properties = [State::repeats, State::progress];
+}
+
+// A stutter at 3 is now fair.
+model missing {
+    init = State::init;
+    next = State::next;
+    fairness = [all n in 1..=2 { strongly_fair(fn(s: State) { s.advance(n) }) }];
+    properties = [State::repeats, State::progress];
+}
+
+// A view or a vacant clause must not be lost when other instances are present.
+model watched {
+    init = State::init;
+    next = State::next;
+    fairness = [all n in 1..=3 { strongly_fair(fn(s: State) { s.advance(n) }, changes: fn(s: State) { s.hr }) }];
+    properties = [State::repeats];
+}
+
+model vacant {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        all n in 1..=3 { strongly_fair(fn(s: State) { s.advance(n) }) },
+        all n in 0..0 { weakly_fair(fn(s: State) { s.advance(n) }) },
+    ];
+    properties = [State::repeats];
+}
