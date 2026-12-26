@@ -1,0 +1,51 @@
+// A coordinator may not be assigned to the team they inspect.
+type Person;
+type Roster = | Vacant | Team(Set<Person>)
+
+struct State {
+    coordinator: Person,
+    roster: Roster,
+    ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any p: Person {
+            State { coordinator: p, roster: Vacant, ok: true }
+        }
+    }
+
+    action staff(self) -> State {
+        Self { ..self, roster: Team({p for p: Person if p != self.coordinator}) }
+    }
+
+    action inspect(self) -> State {
+        require let Team(people) = self.roster;
+        Self { ..self, ok: !(self.coordinator in people) }
+    }
+
+    action next(self) -> State {
+        any { self.staff(), self.inspect() }
+    }
+
+    action broken(self) -> State {
+        any { self.next(), Self { ..self, roster: Team({self.coordinator}) } }
+    }
+
+    fn valid(self) -> Bool {
+        self.ok
+    }
+}
+
+model independent {
+    type Person = {ada, ben, cam};
+    init = State::init;
+    next = State::next;
+    invariants = [State::valid];
+    deadlock = false;
+}
+
+model conflict {
+    ..independent;
+    next = State::broken;
+}

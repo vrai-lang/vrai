@@ -1,0 +1,30 @@
+// Neither the initial value nor the next value requires a choice.
+struct State {
+    on: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { on: false }
+    }
+
+    action toggle(self) -> State {
+        if self.on { State { on: false } } else { State { on: true } }
+    }
+
+    action once(self) -> State {
+        require !self.on;
+        State { on: true }
+    }
+}
+
+model toggle {
+    init = State::init;
+    next = State::toggle;
+    deadlock = true;
+}
+
+model stuck {
+    ..toggle;
+    next = State::once;
+}

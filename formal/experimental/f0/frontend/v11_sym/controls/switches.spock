@@ -1,0 +1,35 @@
+// The first and last switches must agree before and after each update.
+type Slot = 1..=3;
+
+struct State {
+    switches: Map<Slot, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { switches: { i -> false for i: Slot } }
+    }
+
+    action invert(self) -> State {
+        State { switches: { i -> !self.switches[i] for i in self.switches.keys() } }
+    }
+
+    action miss_last(self) -> State {
+        State { switches: { i -> if i == 3 { self.switches[i] } else { !self.switches[i] } for i in self.switches.keys() } }
+    }
+
+    fn paired(self) -> Bool {
+        self.switches[1] == self.switches[3]
+    }
+}
+
+model switches {
+    init = State::init;
+    next = State::invert;
+    invariants = [State::paired];
+}
+
+model missed {
+    ..switches;
+    next = State::miss_last;
+}
