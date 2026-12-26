@@ -387,7 +387,16 @@ partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (en
     | .ok ss => match knowns c ss with
       | some vs => vs.flatMap fun v => go (wrap ∘ .let_ (.lit v)) (.val v :: env) b
       | none => [wrap e]
-    | _ => [wrap e]
+    -- The set varies, but the cell lists every set it can be. Give each possible member its
+    -- own clause so a step at one member need not prove the others all over again.
+    -- Test membership outside the new binder: d still refers to the enclosing environment.
+    | .need _ => Id.run do
+      let .ok s := ev d | return [wrap e]
+      let some vs := s.range c | return [wrap e]
+      let some sets := vs.mapM (fun | V.list xs => some xs | _ => none) | return [wrap e]
+      return (F0.V11.toSet sets.flatten).flatMap fun v =>
+        go (fun body => wrap (.ite (.op .mem [.lit v, d]) (.let_ (.lit v) body) yes)) (.val v :: env) b
+    | .fault => [wrap e]
   | .let_ a b => match ev a with
     | .ok s => go (wrap ∘ .let_ a) (s :: env) b
     | _ => [wrap e]
