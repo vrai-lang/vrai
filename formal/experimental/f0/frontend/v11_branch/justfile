@@ -5,7 +5,7 @@
 build build lean:
     python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
 
-# Prove, claim and audit the 8 models of the corpus and the 21 of controls/.
+# Prove, claim and audit the 8 models of the corpus and the 28 of controls/.
 prove build out lean dump:
     python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 

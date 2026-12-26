@@ -3,9 +3,9 @@
  "dispatch": {
   "cli/Release.lean": "3cb294dea8d709aaea31458dbe7bc538e8faf5abda6dd548a6443f21bcf741e4",
   "cli/Report.lean": "f7963c7d8c4d0554af3a0faf6b12f208a0d8351299e54898a54fe4013df2d12a",
-  "cli/Select.lean": "c92a427698cd7d638c5230ad025131de0ff3b68f552a71606bd9f65ba2807c86",
+  "cli/Select.lean": "f01d369daedd50d4b99fbdb155d8245e6aa904d7360280e588017582ed1d21c4",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "8997c69e37945b7ab1028855f0558af8d4fa3b895fe9f2fc5600ebb04ad31d1c"
+  "cli/check.py": "bd0e65164b81a8168479f43eff57a43e3c7d4b2f411c454ed2d993b5424fdf06"
  },
  "excluded": {
   "constants and namespaces": [
@@ -649,10 +649,10 @@
     "slots"
    ],
    "file": "statement_v11/BranchStatementV11.lean",
-   "limits": "Every result is finite, and so is one that a property fails: it lists the states of the model. Only without a fairness, a constraint and a symmetry. No bound, no `possibly_fair` and no probability.",
+   "limits": "Every result is finite, and so is one that a property fails: it lists the states of the model. Only without a fairness, a constraint and a symmetry. No `possibly_fair` and no probability.",
    "manifest": {
     "file": "statement_v11/p1_branch.json",
-    "sha256": "68132bd19bf336411e6f4a4e2e29d1dd5c0a5bcad3cab4306fa7b6ae082a6534"
+    "sha256": "4d1ffcd0913753c0fe299be6063d7a20b15758d892a932b99bbae1c03d31d0c5"
    },
    "obligations": [
     "BranchStatementV11.claim",
@@ -714,7 +714,7 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "40d3e7958b3a2a53d83cb525c2de6b9c5eac403aab780a84d4c24821ade2f1cb",
-    "V11Branch": "0b22817b9d23bb461823e30dccaebe8c57505a219b2aecd5cfbd4beba4a86753",
+    "V11Branch": "0c92432631b43dc0ec074b760dc1727bbe9f98c2d9b8659c3ca560af3e6c8815",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
     "V11Elab": "718299873ac50ebc60ea610648d2ae72defebe97dbacbabbbd99ca1c15749f8c",

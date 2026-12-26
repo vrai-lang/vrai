@@ -6,7 +6,7 @@ import V11PastSearch
 
 Finds the reachable states with `V11RefineSearch`, and gives each state its number for each operator of the formula, from the
 goal backwards. Where the property fails it adds what the engine shows: a shortest path for `always_branch`, a run for
-`inevitably`, and else the start where the formula is false.
+`inevitably` or as many changes as its bound, and else the start where the formula is false.
 
 Nothing here is imported by a proof, and what it writes is checked again.
 -/
@@ -40,9 +40,9 @@ def marksOf (p : Program) (A : Nat → V → Bool) (states : List V) : Branch Na
   | .atom _ => .leaf
   | .not f | .possiblyNext f => marksOf p A states f
   | .and f g | .or f g | .implies f g => .two (marksOf p A states f) (marksOf p A states g)
-  | .possibly f => let m := marksOf p A states f; .ranked (near p states (f.value (legal.steps p) A m)) m
-  | .alwaysBranch f => let m := marksOf p A states f; .ranked (near p states (!f.value (legal.steps p) A m ·)) m
-  | .inevitably f => let m := marksOf p A states f; .ranked (forced p states (f.value (legal.steps p) A m)) m
+  | .possibly f | .possiblyWithin _ f => let m := marksOf p A states f; .ranked (near p states (f.value (legal.steps p) A m)) m
+  | .alwaysBranch f | .alwaysWithin _ f => let m := marksOf p A states f; .ranked (near p states (!f.value (legal.steps p) A m ·)) m
+  | .inevitably f | .inevitablyWithin _ f => let m := marksOf p A states f; .ranked (forced p states (f.value (legal.steps p) A m)) m
   | .potentiallyAlways f => let m := marksOf p A states f; .ranked (forced p states (!f.value (legal.steps p) A m ·)) m
 
 /-- A run from `v` through states without a number. The states come last first. -/
@@ -54,9 +54,19 @@ partial def adrift (p : Program) (r : Map Nat) (seen : List V) (v : V) : List V 
     | some i => (seen, .back i)
     | none => adrift p r seen w
 
+/-- The same for a bound: each step changes the state, and goes where the goal is too far for the changes that are left. When
+none is left the states so far are a path, last first. A run that comes back or ends before that never reaches the goal. -/
+partial def late (p : Program) (r : Map Nat) (k : Nat) (seen : List V) (v : V) : List V × Option Ending :=
+  let seen := v :: seen
+  match (changesFrom p v).find? fun w => !soon r (k - 1) w with
+  | none => (seen, if k = 0 then none else some .stutters)
+  | some w => if k = 0 then (seen, none) else match seen.reverse.findIdx? (·.same w) with
+    | some i => (seen, some (.back i))
+    | none => late p r (k - 1) seen w
+
 def showing (p : Program) (A : Nat → V → Bool) (form : Branch Nat) (m : Marks) (v : V) : Failing :=
   match form, m with
-  | .alwaysBranch f, .ranked _ m =>
+  | .alwaysBranch f, .ranked _ m | .alwaysWithin _ f, .ranked _ m =>
     match (deadline.pathsOfP p).find? fun path => match path.getLast? with
       | some w => !f.value (legal.steps p) A m w
       | none => false with
@@ -67,6 +77,10 @@ def showing (p : Program) (A : Nat → V → Bool) (form : Branch Nat) (m : Mark
     match Loop.of back.reverse e with
     | some l => .run l
     | none => .start v
+  | .inevitablyWithin k _, .ranked r _ =>
+    match late p r k [] v with
+    | (back, none) => .path back
+    | (back, some e) => ((Loop.of back.reverse e).map .run).getD (.start v)
   | _, _ => .start v
 
 def judgeW (c : BranchContext) (states : List V) (j : JudgedW) : FoundW :=

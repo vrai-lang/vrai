@@ -57,6 +57,7 @@ ROUTES = "spock/examples/recovery_routes.spock"
 CHOICES = "spock/specs/recovery_choices.spock"
 TOWNS = "formal/experimental/f0/frontend/v11_branch/controls/plain.spock"
 INNER = "formal/experimental/f0/frontend/v11_branch/controls/nested.spock"
+BOUNDS = "formal/experimental/f0/frontend/v11_branch/controls/bounded.spock"
 BESIDE = "formal/experimental/f0/frontend/v11_branch/controls/mixed.spock"
 MAPS = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
 PETERSON = "spock/specs/peterson.spock"
@@ -813,7 +814,7 @@ class Exercise:
         (job / "Deep.lean").write_text("""import Select
 open F0.V11.Fast in
 run_cmd do
-  for n in List.range' 33 (Select.ceiling - 32) do
+  for n in List.range' 33 (131073 - 32) do
     let depth := Select.depthFor n (10 ^ 12)
     unless depth == 0 || (n + 1) / 2 ^ (depth - 1) - 1 > grain do
       throwError "{n} states do not fill {depth} levels"
@@ -860,10 +861,22 @@ run_cmd do
                                  limit=1, engine=dict(certificate=dict(free, constrained=True))))
         assert asked["reason"] == UNTRIED, asked
 
+    def large_closure(self) -> None:
+        """Past both old thresholds, carry a real closure through selection. Stop before kernel replay."""
+        count = 131_073
+        self.place("large.spock", (ROOT / CAPPED).read_text().replace("N = 2000;", f"N = {count};"))
+        request = self.sent("large.spock", "at_cap", "--experimental-source-limit", str(count), cwd=self.home)
+        assert request["limit"] == count
+        assert len(request["engine"]["certificate"]["nodes"]) == count
+        job = self.home / "large-closure"
+        job.mkdir()
+        inputs = check.stage(job, request)
+        check.propose(self.lean, self.lib, job, inputs)
+        assert len(json.loads((job / "cert.json").read_bytes())["states"]) == count
+
     def cap(self) -> None:
-        """10,000 states are replayed and 10,001 are not, at each way in, unless the user asks for more. Nobody gets more
-        than 100,000."""
-        limit, home, default, most = "--experimental-source-limit", self.home, 10_000, 100_000
+        """10,000 states are replayed and 10,001 are not, at each way in, unless the user asks for more."""
+        limit, home, default, raised = "--experimental-source-limit", self.home, 10_000, 100_001
         text = (ROOT / CAPPED).read_text()
         assert (text.count("const N = 2000;"), text.count("const N = 2001;")) == (2, 2)
         self.place("cap.spock", text.replace("N = 2000;", f"N = {default};").replace("N = 2001;", f"N = {default + 1};"))
@@ -877,15 +890,15 @@ run_cmd do
                 # One attempt by induction is what is left. It says why it has no proof, and how to ask for a replay.
                 why = run(f"{kind}past_cap", "unverified", *args)["reason"]
                 assert why.startswith("no symbolic certificate: "), (kind, args, why)
-                assert why.endswith(f"more than {default} (--experimental-source-limit allows up to {most})"), why
+                assert why.endswith(f"more than {default} (raise --experimental-source-limit to try a larger closure)"), why
         # Whoever asks for one more gets it, and a lower limit is one as well.
         assert run("past_cap", "verified-full", limit, str(default + 1))["engine"] == "finite"
         why = run("at_cap", "unverified", limit, str(default - 1))["reason"]
         assert why.startswith("no symbolic certificate: ") and f"more than {default - 1} " in why, why
-        for asked in ("0", str(most + 1), str(2 ** 32 - 1)):
+        for asked in ("0", str(2 ** 64)):
             refused = subprocess.run([self.binary, "check", "cap.spock", "--model", "at_cap",
                                       "--experimental-source-certificate", limit, asked], cwd=home, capture_output=True)
-            assert refused.returncode == 2 and not refused.stdout and b"1..=100000" in refused.stderr, refused
+            assert refused.returncode == 2 and not refused.stdout and b"--experimental-source-limit" in refused.stderr, refused
         found = self.exported("cap.spock", "at_cap", cwd=home)
         nodes = found["certificate"]["nodes"]
         assert len(nodes) == default
@@ -903,7 +916,7 @@ run_cmd do
         job, _ = self.job("at-cap", "cap.spock", "at_cap", home, engine=found)
         cert = json.loads((job / "cert.json").read_text())
         zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
-        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(most + 1)]
+        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(raised + 1)]
         assert len(cert["states"]) == default
         assert {json.dumps(s) for s in cert["states"]} == {json.dumps(s) for s in states[:default]}
 
@@ -916,14 +929,14 @@ run_cmd do
         for model, failure in [("past_cap", {}), ("held_past_cap", {}), ("steady_past_cap", dict(step=["false", 0])),
                                ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
             data = dict(failure, policy=cert["policy"]) if failure else cert
-            for count, args in [(default + 1, ()), (most + 1, (limit, str(most)))]:
+            for count, args in [(default + 1, ()), (raised + 1, (limit, str(raised)))]:
                 found = hinted(model, dict(data, states=states[:count]), "unverified", *args)
                 # A model past the default also gets the advice.
                 assert found["reason"].split("; ")[0] == "hint rejected: too many states", (model, count, found)
         # The last gate, which every closure passes on its way to the kernel. The job asks for 4,200 states, and then for
-        # more than there may be.
+        # one fewer than the larger set has.
         job, _ = self.job("over-cap", "cap.spock", "past_cap", home, propose=False)
-        for name, count, asked in [("Over", default + 1, None), ("Beyond", most + 1, 2 ** 32)]:
+        for name, count, asked in [("Over", default + 1, None), ("Beyond", raised + 1, raised)]:
             (job / "over.json").write_text(json.dumps(dict(cert, model="past_cap", states=states[:count])))
             if asked:
                 (job / "limit").write_text(str(asked))
@@ -2132,8 +2145,7 @@ print(json.dumps(result))
             assert "temporal" not in found and found["behavior"]["views"] == views, found
             assert [e["open"] for e in found["behavior"]["properties"]] == [False], found
         # The formula is about a step, or it asks for a path. Both stay pending.
-        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "fair"),
-                              ("spock/examples/snapshot_order.spock", "both_orders_reachable")]:
+        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "fair")]:
             left = run(source, model, "verified-projected", CONSENT)
             assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
         # A state, a step and a request that fail come first.
@@ -2403,14 +2415,18 @@ print(json.dumps(result))
         first = run(MIXED, "recalled", "refuted", CONSENT)
         assert first["failure"] == broken(5) and "past" not in first, first
         assert [e["open"] for e in first["temporal"]["properties"]] == [False, True, True], first
-        partly = run(MIXED, "partly", "verified-projected", CONSENT)
+        # One for each of the three readers. One that none of them reads leaves the other two decided.
+        each = run(MIXED, "partly", "verified-full")
+        assert recalled(each) == [2, "older", "branching"], each
+        partly = run(self.mutate("partly.spock", MIXED, ("within(3) { inevitably(", "within(3) { possibly_fair(")), "partly",
+                     "verified-projected", CONSENT, cwd=home)
         assert recalled(partly) == [2, "older", ("older", "open")] and partly["scope"]["omitted"] == [["properties", 5]], partly
 
         # No credit for a form that has no meaning here, or for a fault that a false guard hides.
         fair = "    fairness = [weakly_fair(State::next)];\n"
         listed = "    properties = [State::respond_in_time];\n"
         for name, source, model, edits, omitted in [
-                ("bounded", LEASE, "two_changes", [(bound(2), "within(2) { inevitably(State::released) }")], ["properties"]),
+                ("bounded", LEASE, "two_changes", [(bound(2), "within(2) { possibly_fair(State::released) }")], ["properties"]),
                 ("hidden_fault", RELEASE, "reviewed_release", [("{ self.stage == Reviewed }",
                  "{ 1 / (if self.stage == Draft { 0 } else { 1 }) == 1 && self.stage == Reviewed }")], ["properties"])]:
             left = run(self.mutate(f"{name}.spock", source, *edits), model, "verified-projected", CONSENT, cwd=home)
@@ -2665,9 +2681,11 @@ print(json.dumps(result))
             assert recalled(full) == ["branching"] and set(full["branching"]) == {"request", "properties"}, full
             assert full == dict(status="verified-full", engine="finite", semantics="v1.1", branching=full["branching"]), full
 
-        # One that has a bound stays open beside one that is decided.
-        both = run(CHOICES, "recoverable", "verified-projected", CONSENT)
-        assert recalled(both) == ["branching", ("older", "open")] and both["scope"]["omitted"] == [["properties", 3]], both
+        # With a bound too, and beside a step property.
+        both = run(CHOICES, "recoverable", "verified-full")
+        assert recalled(both) == ["branching"] * 2 and "scope" not in both, both
+        orders = run("spock/examples/snapshot_order.spock", "both_orders_reachable", "verified-full")
+        assert recalled(orders) == ["branching"] and orders["step_properties"]["names"] == ["held_stays_put"], orders
 
         def fails(source: str, model: str, at: int, count: int, *asks: object, cwd: Path = ROOT) -> dict:
             """What the claim shows. It says how many states the model has, not how many are shown."""
@@ -2710,7 +2728,27 @@ print(json.dumps(result))
                 ("not_in_the_end", named("place", "Home", "Ring", back=0)), ("not_after_two", dict(start=home_))]:
             assert fails(INNER, model, 2, 4, "branching") == shows, model
         pending = dict(path=[dict(phase="Pending")])
-        assert fails(CHOICES, "no_rollback", 3, 3, "branching", ("older", "open")) == pending
+        assert fails(CHOICES, "no_rollback", 3, 3, "branching", ("branching", "open")) == pending
+
+        # Within a bound. A path shows as many changes as it has, unless the run comes back or ends before that.
+        full = run(BOUNDS, "bounded", "verified-full")
+        assert recalled(full) == ["branching"] * 8 and full["engine"] == "finite", full
+        assert recalled(run(BOUNDS, "straight", "verified-full")) == ["branching"]
+        for model, count, shows in [
+                ("too_soon", 4, dict(start=home_)), ("not_away_for_two", 4, dict(path=towns("Home", "Road", "Town"))),
+                ("round_for_five", 4, named("place", "Home", "Ring", back=0)),
+                ("too_slow", 3, dict(path=towns("Home", "Road"))),
+                ("ends_in_town", 3, named("place", "Home", "Road", "Town"))]:
+            assert fails(BOUNDS, model, 3, count, "branching") == shows, model
+        # The front end lowers a deadline to the same formula as this one. The reader of deadlines knows only `leads_to`.
+        hurry = "within(1) { possibly(State::settled) }"
+        for name, form, asks in [
+                ("written_out", "always_branch(State::retrying ==> within(1) { inevitably(State::pending) })", "branching"),
+                ("deadline", "within(1) { leads_to(State::retrying, State::pending) }", 1)]:
+            due = run(self.mutate(f"{name}.spock", CHOICES, (hurry, form), (
+                "    fn settled(self)", "    fn retrying(self) -> Bool { self.phase == Retrying }\n    fn settled(self)")),
+                "recoverable", "verified-full", cwd=home)
+            assert recalled(due) == ["branching", asks], due
 
         # One change to the source, under another name, and the answer is another one.
         back = "StandbySync => any { State { route: PrimaryDown }, State { route: Serving } },"
@@ -2742,8 +2780,7 @@ print(json.dumps(result))
             assert "branching" not in first and first[block]["properties"][2]["open"], first
 
         # No credit for a form that has no meaning here.
-        for name, form in [("bounded", "within(1) { possibly(State::parked) }"), ("fair", "possibly_fair(State::parked)"),
-                           ("inner_bound", "always_branch(within(1) { possibly(State::parked) })"),
+        for name, form in [("fair", "possibly_fair(State::parked)"), ("bounded_fair", "within(1) { possibly_fair(State::parked) }"),
                            ("inner_fair", "possibly(possibly_fair(State::parked))")]:
             left = run(self.mutate(f"{name}_way.spock", FAIR, (park, "{ " + form + " }")), "ordinary", "verified-projected",
                        CONSENT, cwd=home)
@@ -4032,7 +4069,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.maps, exercise.map_sources, exercise.map_traces, exercise.map_boundary, exercise.map_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
                   exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.defaults, exercise.state_sets,
-                  exercise.constrained_sets, exercise.cap, exercise.handlers, exercise.assumptions,
+                  exercise.constrained_sets, exercise.cap, exercise.large_closure, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,
