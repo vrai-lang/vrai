@@ -192,6 +192,14 @@ shortcut labels and research notes. The material findings follow.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
 
+## Experimental state checks for `inductive` (pending approval)
+
+[The unsigned claim](../formal/experimental/f0/frontend/statement_v11/InductiveStatementV11.lean)
+checks the engine's combined list of state predicates, including predicates
+declared only in `inductive`. This can remove one omission from a request.
+It gives no credit for proving that the list alone is inductive. Keep the
+change out of automatic totals until Josh approves the scope.
+
 ## PROPOSED hosted replay budgets
 
 For hosted trials at 10,000 and 100,000 states, allow 1,800 and 10,800 CPU seconds respectively,

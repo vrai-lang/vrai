@@ -19,7 +19,7 @@ enum Engine {
     Finite,
 }
 
-/// The setting `step_properties` as the source has it: its position in the model, and the functions that
+/// A list of predicates (`step_properties` or `inductive`) as the source has it: its position in the model, and the functions that
 /// it lists.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -512,10 +512,13 @@ struct Attested {
     ranking: Option<Ranked>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     omissions: Option<Vec<Omission>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inductive: Option<Steps>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 5] = ["receipt", "imports", "symmetry", "ranking", "omissions"];
+    const FIELDS: [&str; 6] =
+        ["receipt", "imports", "symmetry", "ranking", "omissions", "inductive"];
 
     fn is_empty(&self) -> bool {
         self.receipt.is_none()
@@ -523,6 +526,7 @@ impl Attested {
             && self.symmetry.is_none()
             && self.ranking.is_none()
             && self.omissions.is_none()
+            && self.inductive.is_none()
     }
 }
 
@@ -722,7 +726,8 @@ impl Reply {
 
     /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
     fn parts(&self) -> Vec<Part> {
-        let Attested { receipt: _, imports, symmetry, ranking, omissions: _ } = &self.attested;
+        let Attested { receipt: _, imports, symmetry, ranking, omissions: _, inductive: _ } =
+            &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
             (Part::Symmetry, symmetry.is_some()),
@@ -1817,6 +1822,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         agreed(&reply.result, &expected, unmet, consent)?;
         // A claim about assumptions lists every setting that it drops as omitted, and gives no reasons.
         anyhow::ensure!(reply.attested.omissions.is_none(), "omission drift");
+        anyhow::ensure!(reply.attested.inductive.is_none(), "inductive scope drift");
         reply.attests()?;
         return Ok(reply);
     }
@@ -1968,7 +1974,22 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     let Some(claimed) = result.claimed() else { return Ok(()) };
     let m = &model.program.model;
     let left = |setting: &str| claimed.omits(setting);
-    anyhow::ensure!(m.inductive.is_empty() || left("inductive"), "inductive scope drift");
+    // A wrapped proof lists every declared predicate, even ones also in invariants.
+    // The kernel checks its linked position and the combined invariant slots.
+    let covered = match &attested.inductive {
+        None => m.inductive.is_empty() || left("inductive"),
+        Some(list) => {
+            !left("inductive")
+                && !list.names.is_empty()
+                && list.names.len() == m.inductive.len()
+                && list
+                    .names
+                    .iter()
+                    .zip(&m.inductive)
+                    .all(|(name, id)| name == last(model.name(*id)))
+        }
+    };
+    anyhow::ensure!(covered, "inductive scope drift");
     let judged = claimed.temporal.is_some()
         || claimed.past.is_some()
         || claimed.branching.is_some()
@@ -5084,6 +5105,27 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     #[test]
+    fn checked_inductive_names_match_the_engine_in_source_order() {
+        let stock = at("spock/examples/stock_ledger", "conserved");
+        let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
+        let mut proof = reply(&bare);
+        proof.attested.inductive =
+            Some(Steps { position: 6, names: vec!["conservation".into(), "nonnegative".into()] });
+        complete(&proof.result, &proof.attested, &stock).unwrap();
+        for names in [
+            vec![],
+            vec!["conservation"],
+            vec!["nonnegative", "conservation"],
+            vec!["conservation", "within_stock"],
+        ] {
+            proof.attested.inductive =
+                Some(Steps { position: 6, names: names.into_iter().map(String::from).collect() });
+            assert!(complete(&proof.result, &proof.attested, &stock).is_err());
+        }
+        assert_eq!(incomplete(&bare, &stock).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
     fn a_forged_full_claim_is_withheld() {
         let museum = at("spock/examples/museum_capacity", "ticketed_entry");
         let named = "SourceStatementV11.Claim";
@@ -5106,7 +5148,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // A fairness that no part of the claim is about.
         let fair = control("v11/controls/fair_refine/cases", "arrives");
         assert_eq!(incomplete(&bare, &fair).as_deref(), Some("fairness scope drift"));
-        // Neither the inductive invariant nor the rankings are part of any claim about the states.
+        // A bare claim has no evidence for the inductive setting.
         let ring = at("spock/specs/ewd998", "small_live");
         assert_eq!(incomplete(&bare, &ring).as_deref(), Some("inductive scope drift"));
     }

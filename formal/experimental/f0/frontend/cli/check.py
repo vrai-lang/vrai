@@ -55,7 +55,7 @@ GROUPS = (
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11"),
+                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -384,6 +384,10 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
+    # Preserve the original bytes. The proposer may also produce an expanded graph, whose
+    # exact equality with the source-derived graph is a separate kernel obligation.
+    if b'"inductive"' in inputs["graph.json"]:
+        inputs["original.json"] = inputs["graph.json"]
     for name, data in inputs.items():
         (job / name).write_bytes(data)
     return inputs
@@ -439,7 +443,8 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
     another writer makes a second certificate from that one."""
     graph, model = json.loads(inputs["graph.json"]), inputs["model"].decode()
-    hint = fixture or Fixture(*asserted(graph, model))
+    original = json.loads(inputs["original.json"]) if "original.json" in inputs else graph
+    hint = fixture or Fixture(*asserted(original, model))
     plan = json.loads((job / "plan.json").read_bytes())
     settings = [*hint.base, *hint.settings]
     settings += [f"{name}={plan[of]}" for name, of in (("edges", "edges"), ("maps", "requests")) if plan[of] is not None]
@@ -479,6 +484,8 @@ def propose(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], budget: 
             fixture: Fixture | None = None) -> None:
     """Choose a path, and for a symbolic one get the certificate. Nothing here is trusted."""
     compile_module(lean, lib, job, "Propose", budget)
+    if "original.json" in inputs and json.loads((job / "packet.json").read_bytes()).get("inductive_") is not None:
+        inputs["graph.json"] = (job / "graph.json").read_bytes()
     if json.loads((job / "plan.json").read_bytes())["route"] == "symbolic":
         certificate(lean, lib, job, inputs, fixture)
 
@@ -1330,7 +1337,8 @@ def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
     return dict(result, status="assumptions-refuted", failure=packet["outcome"])
 
 
-def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None) -> None:
+def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None,
+             inductive: dict | None = None) -> None:
     """The receipt is for this request and no other, and the statement that it names is the one in the review index. So
     is the claim around it that names the settings dropped unjudged, if there are any."""
     if receipt["request"] != inputs["request"].decode():
@@ -1339,7 +1347,14 @@ def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = N
     row = index["statements"].get(receipt["statement"])
     if row is None:
         raise Refusal("a statement without a review entry")
-    for entry in [row, index["omission"]] if omissions else [row]:
+    entries = [row, index["omission"]] if omissions else [row]
+    if inductive is not None:
+        if "original.json" not in inputs:
+            raise Refusal("missing original graph")
+        entries.append(index["inductive"])
+    elif "original.json" in inputs and inputs["graph.json"] != inputs["original.json"]:
+        raise Refusal("expanded graph without a claim")
+    for entry in entries:
         if any(digest(SOURCES[name]) != value for name, value in entry["sources"].items()):
             raise Refusal("stale review index")
 
@@ -1351,7 +1366,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             (job / name).read_bytes() != data for name, data in inputs.items()):
         raise Refusal("evidence drift")
     packet = json.loads(raw)
-    attested(packet["receipt"], inputs, packet.get("omissions"))
+    attested(packet["receipt"], inputs, packet.get("omissions"), packet.get("inductive_"))
     if packet["strategy"] == "assumptions":
         return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
@@ -1374,6 +1389,8 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if engine == "induction":
         receipt = dict(receipt, invariants="proposed" if proposing(inputs) else "declared")
     result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
+    if packet["inductive_"] is not None:
+        result["inductive"] = packet["inductive_"]
     if packet["omissions"] is not None:
         # Each setting that was dropped unjudged, and why it is no part of the check. `scope` lists it as omitted.
         if not projected:
