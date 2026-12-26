@@ -348,11 +348,37 @@ private theorem fixed_atom {g : Graph} {T : String} {ls : List Surface.Ident}
     exact fun eq => different_key free known x hx (beq_iff_eq.mp eq)
   simp [atomTail, List.find?_append, clear, fixed]
 
+private def ambiguousAtom (g : Graph) (m T key : String) : Bool :=
+  let ls : List Surface.Ident := [⟨key, default⟩]
+  fresh g T ls && match readC (withAtoms g m T ls) m with
+    | .error (.admission e) => e == "modules: ambiguous name " ++ key
+    | _ => false
+
+/-- An imported constructor may be referenced bare without reserving its name
+at the entry. Probe all candidate spellings together to avoid a link per name.
+Only refuse if the kernel reproduces the ambiguity on a fresh singleton. -/
+private def checkConstructors (g : Graph) (m T : String) (graph : Lean.Expr)
+    (scopes : List F0.Modules.Scope) : MetaM Unit := do
+  let keys := (scopes.dropLast.flatMap (·.unit.symbols)).filterMap fun s =>
+    if s.kind == .ctor then some s.key else none
+  if keys.isEmpty then return
+  let reserved := taken g T ++ builtinNames
+  let names := (keys.eraseDups.filter (!reserved.contains ·)).map fun key =>
+    (⟨key, default⟩ : Surface.Ident)
+  if names.isEmpty then return
+  let .error e := prepare (withAtoms g m T names) m | return
+  let some x := names.find? (fun x => e == "modules: ambiguous name " ++ x.text) | return
+  let test ← mkAppM ``ambiguousAtom #[graph, toExpr m, toExpr T, toExpr x.text]
+  if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+    throwError "admission: fresh {T} atom {x.text} at size 1 fails with {e}"
+
 /-- Split the effective domains around the varying type. Evaluation uses a fact
 only when its left side matches the actual linker test. The kernel checks the
 closed premises on the fixed names by reduction. -/
 private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : MetaM (List Fact) := do
-  let some root := (Link.scopes g true).toOption.bind (·.getLast?) | return []
+  let .ok scopes := Link.scopes g true | return []
+  let some root := scopes.getLast? | return []
+  checkConstructors g m T graph scopes
   let models := root.unit.file.ast.items.filterMap fun | .model x => some x | _ => none
   let some model := models.find? (·.name.text == m) | return []
   let .ok entries := F0.Modules.inherited models model models.length | return []
