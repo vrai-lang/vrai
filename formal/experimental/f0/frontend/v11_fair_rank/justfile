@@ -1,0 +1,6 @@
+# Experimental, uncounted. The paths are absolute, the source is relative to the repository root.
+prove lib out spock dump source model:
+    python3 -B run.py --experimental-fair-rank {{quote(lib)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}} {{quote(source)}} {{quote(model)}}
+
+controls lib out spock dump:
+    python3 -B controls.py {{quote(lib)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}}

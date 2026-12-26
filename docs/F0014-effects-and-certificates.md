@@ -528,6 +528,11 @@ of the components (iterative Tarjan). A state with no `C` step reachable inside 
 such helper is a fairness violation, which the engine's own liveness check has already
 reported.
 
+The experimental [f0 replay](../formal/experimental/f0/frontend/v11_fair_rank/README.md)
+uses these levels as proposals for finite fair refinements. Its kernel proof recomputes
+the steps, map and fairness from the surface graph and checks a fair continuation from
+every reachable state. This separate experiment produces no coverage record.
+
 ### What is trusted
 
 - The Lean IR evaluator renders Spock's semantics (`formal/SpockIR`; tested by the walk diff in
