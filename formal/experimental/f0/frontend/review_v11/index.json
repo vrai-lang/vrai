@@ -97,7 +97,7 @@
   "limits": "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds.",
   "manifest": {
    "file": "statement_v11/p1_omission.json",
-   "sha256": "612e6b378ae2a5bb0951140f437fd0b392a3c5ca72c291dc72b221a7945234e5"
+   "sha256": "db1bcef39f600c36dc279f111a1de6eb73b7a27ce771736e37d9e2d62dcd8865"
   },
   "sources": {
    "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
@@ -134,7 +134,7 @@
    "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
    "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
    "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-   "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+   "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
    "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
    "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
@@ -606,7 +606,7 @@
    "limits": "It is about no state, so it is never full.",
    "manifest": {
     "file": "statement_v11/p1_assume.json",
-    "sha256": "ac7f404b1c9e5f948701bc17cf3d14c5dd6648942f542151a59e2112d645f041"
+    "sha256": "67bb1ac7d7f0ed044cec3f0d4bc0c339c26ea4159539b35e65437ea89db4f3e5"
    },
    "obligations": [
     "AssumeStatementV11.claimU",
@@ -651,7 +651,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Assume": "f1bcc2e465980bdb8e73d347aba1db3d4cb790e9e34a51459578508b96422807",
     "V11AssumeEval": "8f7d20b233631a0977b1cfebc1e3bb13342eefe7d44e7de4e53b4f74b3d3042c",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
@@ -689,7 +689,7 @@
    "limits": "The CLI attempts no failing behavior in a model whose fairness watches a view.",
    "manifest": {
     "file": "statement_v11/p1_behavior.json",
-    "sha256": "10d9177967c73b487f9a8b47e127c872c2467abde521dd4dd10b860d845d9a4e"
+    "sha256": "d0860235cd7113b9e709e36707a8b85081fa0e45482ad67a20d24b6fd3f00afb"
    },
    "obligations": [
     "BehaviorStatementV11.claim",
@@ -746,7 +746,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Behavior": "cedcbe44343973fb145ae04123d899ea5132cac088660e5068ecc4a0a94e310d",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
@@ -783,7 +783,7 @@
    "limits": "Every result is finite, and so is one that a property fails: it lists the states of the model. Only without a fairness, a constraint and a symmetry. No `possibly_fair` and no probability.",
    "manifest": {
     "file": "statement_v11/p1_branch.json",
-    "sha256": "f4922c921b9e59107dc407b5bc348f51a6d2e53951eaf54f4f0bb0c5f64ce83c"
+    "sha256": "3dd5a0685c1b19c232a169a13fe8b4ce6bcb593d32b6ce168c64ca84c8a8156e"
    },
    "obligations": [
     "BranchStatementV11.claim",
@@ -844,7 +844,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Branch": "0c92432631b43dc0ec074b760dc1727bbe9f98c2d9b8659c3ca560af3e6c8815",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
@@ -887,7 +887,7 @@
    "limits": "Fairness is omitted.",
    "manifest": {
     "file": "statement_v11/p1_compose.json",
-    "sha256": "29e9fbe9c4c6e1fb58263117afa1b064d4107fb467937f96da0a8d54edfcfa48"
+    "sha256": "52a0e31e6d181998f12c9156cc02e53628df43a7ff5cb1053e6eafad99172980"
    },
    "obligations": [
     "ComposeStatementV11.claim",
@@ -944,7 +944,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
@@ -989,7 +989,7 @@
    "limits": "Every place is one of the flat file, and `origins` has its source.",
    "manifest": {
     "file": "statement_v11/p1_compose.json",
-    "sha256": "29e9fbe9c4c6e1fb58263117afa1b064d4107fb467937f96da0a8d54edfcfa48"
+    "sha256": "52a0e31e6d181998f12c9156cc02e53628df43a7ff5cb1053e6eafad99172980"
    },
    "obligations": [
     "ComposeStatementV11.import_flat",
@@ -1049,7 +1049,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
@@ -1092,7 +1092,7 @@
    "limits": "Only a model with constraints and without a symmetry. Every result is finite, and full only within the constraints.",
    "manifest": {
     "file": "statement_v11/p1_confined.json",
-    "sha256": "6684ef6b22850a3be3b32487c0ca39d419418c55e5b43496a46277a0555a5cf2"
+    "sha256": "eafbea308c111736258f9dc7896cacdee8c4efe28a9e82f33b30a5a58018c533"
    },
    "obligations": [
     "ConfinedStatementV11.claim",
@@ -1149,7 +1149,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Behavior": "cedcbe44343973fb145ae04123d899ea5132cac088660e5068ecc4a0a94e310d",
     "V11Confined": "239af1b146586175e657c7b9501d599e07de53e0b556bb9dae459d3bde2fe4fc",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
@@ -1188,7 +1188,7 @@
    "limits": "Binders and views in the fairness of properties are not read.",
    "manifest": {
     "file": "statement_v11/p1_fair_refine.json",
-    "sha256": "2747fc5be427f2b81edb4c3c127b4056ad115dad314d311d3079d2b35dc564ec"
+    "sha256": "8916217aad38b69bec771601eecbca3e483c94eb70785acd3c82de7895304725"
    },
    "obligations": [
     "FairRefineStatementV11.claim",
@@ -1245,7 +1245,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -1280,7 +1280,7 @@
    "limits": "Only a model without constraints, step properties and requests has one here.",
    "manifest": {
     "file": "statement_v11/p1_orbit.json",
-    "sha256": "bc408b610fe10bfadb97e4fb105276c0f00db5ac4a9349e2d73870878d034d11"
+    "sha256": "4cb77e7314ad14bc4d0569719e9897c98958bbed088bdc9c073c791a7ed98e1d"
    },
    "obligations": [
     "OrbitStatementV11.claim",
@@ -1327,7 +1327,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -1362,7 +1362,7 @@
    "limits": "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint and a symmetry.",
    "manifest": {
     "file": "statement_v11/p1_past.json",
-    "sha256": "149f8e393e6b96d1105eb1019a805b29c0f94d1aa7a843ac4cd72d18ba9d6cdc"
+    "sha256": "7fa7c9b8c4c909dcb1bc0959d5926805802099eed3bf3e3cae8dca6192aee226"
    },
    "obligations": [
     "PastStatementV11.claim",
@@ -1420,7 +1420,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -1459,7 +1459,7 @@
    "limits": "Every place is one of the flat file, and `origins` has its source.",
    "manifest": {
     "file": "statement_v11/p1_placed_behavior.json",
-    "sha256": "b17ff46750701db2b78dcee4b519d17f41e25ae6a5251c8102c180cece4d8553"
+    "sha256": "58a5321f9be05217393ba82eac353c889f12d9ffbca0905242b26c2edf94ccc8"
    },
    "obligations": [
     "PlacedBehaviorStatementV11.claim",
@@ -1527,7 +1527,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Behavior": "cedcbe44343973fb145ae04123d899ea5132cac088660e5068ecc4a0a94e310d",
     "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
@@ -1571,7 +1571,7 @@
    "limits": "Every result is finite: it lists the states of the model. It is about all positive weights, since the source gives none. The chance of a goal is a limit over finite runs, and that it is the measure of the infinite ones is not proved. Only if every property of the model is a question about chances of `eventually` one state, and without a fairness, a constraint and a symmetry.",
    "manifest": {
     "file": "statement_v11/p1_prob.json",
-    "sha256": "a675a78870f5c07e64892049a578741bdc91f8da6125653914a378c6b90a6934"
+    "sha256": "7399d36fbcdefc0cff64f1b018bf911e163acd05f96d137f70980de598aa0fe7"
    },
    "obligations": [
     "ProbStatementV11.claim",
@@ -1635,7 +1635,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Branch": "0c92432631b43dc0ec074b760dc1727bbe9f98c2d9b8659c3ca560af3e6c8815",
     "V11Chance": "e42e427a8b8090db89779641ccf0393597f8503b5d873692f07f83f5bd1b857a",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
@@ -1673,7 +1673,7 @@
    "limits": "Always projected. `cli/check.py` and the binary refuse a full one.",
    "manifest": {
     "file": "statement_v11/p1_ranking.json",
-    "sha256": "3b6f354ce4d109d226e69ac29d5873ca6ea95475836bbc48eb698dc5d13a8993"
+    "sha256": "fa4cb916b673c6c4767d3ba17fb24e6bc339c1c887418437e42ec5e462f41820"
    },
    "obligations": [
     "F0.V11.rankedOf",
@@ -1731,7 +1731,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -1771,7 +1771,7 @@
    "limits": "A request whose spec states a fairness stays pending.",
    "manifest": {
     "file": "statement_v11/p1_refine.json",
-    "sha256": "cd8274b78c76e73b51823238a201da3e88a83d04341a5e799ae6e1f0ceea3768"
+    "sha256": "3797a0c97ee88a46abfebbff2d1f75af347bd74b24cadd606a783d8056845180"
    },
    "obligations": [
     "RefineStatementV11.claim",
@@ -1822,7 +1822,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -1860,7 +1860,7 @@
    "limits": "Steps, requests and fairness are omitted if the source sets them.",
    "manifest": {
     "file": "statement_v11/p1.json",
-    "sha256": "83da644aeddaef57f527d534718a5ddc78d5cdc1b1596137ca35ae9a7f5af5a8"
+    "sha256": "15e0426aa8e91c08915e5bb9253d0ba9ce9166286ee61b022524439f12b043a4"
    },
    "obligations": [
     "SourceStatementV11.claim"
@@ -1900,7 +1900,7 @@
     "SourceStatement": "0ddf72bd8537205a9c3bfdf42b2a8880a5278b5dd75d7ae0b89613e0c797cb39",
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -1936,7 +1936,7 @@
    "limits": "Requests stay pending.",
    "manifest": {
     "file": "statement_v11/p1_step.json",
-    "sha256": "59835abcd3307dc3d5bfdb68092c14baf98c707b3e062a8be541a6b365576a6b"
+    "sha256": "0ce6eb746a76c9703a7935aa3fbd24416f95bf5a6c048eb10c6ee27e1d84f3e4"
    },
    "obligations": [
     "StepStatementV11.claim",
@@ -1982,7 +1982,7 @@
     "SourceStatementV11": "ad241f13b0edd1d291ea70083d16367794270c1596446f0256cd5022b019a077",
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
@@ -2015,7 +2015,7 @@
    "limits": "A property without a proof stays open, and so does the fairness.",
    "manifest": {
     "file": "statement_v11/p1_temporal.json",
-    "sha256": "99970786cca60cd525ba0fffeb2375a35ae3e9db094d8a79f067c7ead4e2065d"
+    "sha256": "f0ff731ceea372fa6f6fc863666018ab2abbbbfc3597f7a5cf4113ebe31adb7f"
    },
    "obligations": [
     "TemporalStatementV11.claim",
@@ -2068,7 +2068,7 @@
     "StepStatementV11": "35a5f838e057db624cc642b24912f4ff91d3e6a33c3a4939807ded3edf9bb80d",
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
-    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
+    "V11Admit": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",

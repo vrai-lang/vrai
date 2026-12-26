@@ -455,9 +455,11 @@ class Exercise:
             behind = self.finite(dict(graph=self.graph(source, home), model="m", consent=True, limit=4200))
             assert behind["status"] == "unverified", (name, behind)
             print("expectation,", name, "refused:", behind["reason"], flush=True)
-        behind = self.finite(dict(graph=self.graph("spock/specs/ewd998_chan.spock"), model="trace", consent=True,
+        # A log decoder is a named omission. Even the finite route needs consent before exploring.
+        behind = self.finite(dict(graph=self.graph("spock/specs/ewd998_chan.spock"), model="trace", consent=False,
                                   limit=4200))
-        assert behind["status"] == "unverified" and "log" in behind["reason"], behind
+        assert behind["status"] == "unverified" and behind["reason"].startswith(CONSENT_REQUIRED), behind
+        assert behind["scope"]["omitted"] == [["log", 6]], behind
 
         # The kernel checks what the claim says of the omission, and the audit binds the packet to it.
         job, inputs = self.job("omission", "expect-kept.spock", "m", cwd=home)
@@ -499,8 +501,18 @@ class Exercise:
         demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo", "verified-full")
         assert "scope" not in demo and said_of(demo) == ["fair"], demo
         assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
-        assert run("spock/specs/ewd998_chan.spock", "trace", "unverified",
-                   CONSENT)["reason"].startswith("unsupported source: unknown: log")
+        logged = "formal/experimental/f0/frontend/v11/controls/omitted.spock"
+        assert run(logged, "logged", "unverified")["reason"].startswith(CONSENT_REQUIRED)
+        for model, status in [("logged", "verified-projected"), ("logged_bad", "refuted")]:
+            checked = run(logged, model, status, CONSENT)
+            assert checked["scope"] == dict(omitted=[["log", 4]], constraints=[], pending=[]), checked
+        # A fairness request stays open, even when its neighbors can be decided.
+        asked = run(FAIRNESS, "asked_fairness", "refuted", CONSENT)
+        assert asked["failure"] == broken(3) and asked["scope"]["omitted"] == OPEN, asked
+        assert [p["open"] for p in asked["temporal"]["properties"]] == [False, True, True], asked
+        missing = run(FAIRNESS, "missing_fairness", "verified-projected", CONSENT)
+        assert missing["scope"]["omitted"] == OPEN, missing
+        assert [p["open"] for p in missing["temporal"]["properties"]] == [True, False], missing
         # Under a lower limit what the model states of its states is not inductive. The proposer finds its own.
         assert run("spock/specs/lock.spock", "two_procs", "verified-full",
                    "--experimental-source-limit", "1")["engine"] == "induction"

@@ -42,6 +42,8 @@ def faultyElsewhere : TemporalContext := temporal% "cases.json" "faulty_elsewher
 def refines : TemporalContext := temporal% "cases.json" "refines"
 def refinesFair : TemporalContext := temporal% "cases.json" "refines_fair"
 def pending : TemporalContext := temporal% "cases.json" "pending"
+def askedFairness : TemporalContext := temporal% "cases.json" "asked_fairness"
+def missingFairness : TemporalContext := temporal% "cases.json" "missing_fairness"
 def late : TemporalContext := temporal% "cases.json" "late"
 def idle : TemporalContext := temporal% "cases.json" "idle"
 def subcycle : TemporalContext := temporal% "cases.json" "subcycle"
@@ -83,6 +85,8 @@ theorem faultyElsewhereBound : Bound "faulty_elsewhere" faultyElsewhere := ⟨ke
 theorem refinesBound : Bound "refines" refines := ⟨kernel_rfl%, rfl⟩
 theorem refinesFairBound : Bound "refines_fair" refinesFair := ⟨kernel_rfl%, rfl⟩
 theorem pendingBound : Bound "pending" pending := ⟨kernel_rfl%, rfl⟩
+theorem askedFairnessBound : Bound "asked_fairness" askedFairness := ⟨kernel_rfl%, rfl⟩
+theorem missingFairnessBound : Bound "missing_fairness" missingFairness := ⟨kernel_rfl%, rfl⟩
 theorem lateBound : Bound "late" late := ⟨kernel_rfl%, rfl⟩
 theorem idleBound : Bound "idle" idle := ⟨kernel_rfl%, rfl⟩
 theorem subcycleBound : Bound "subcycle" subcycle := ⟨kernel_rfl%, rfl⟩
@@ -145,6 +149,8 @@ theorem refines_fair_holds : Held "refines_fair" refinesFair [⟨3, 0⟩] :=
   held% refinesFairBound (proof% "cases_refines_fair.cert.json" "3.0")
 theorem pending_holds : Held "pending" pending [⟨3, 3⟩] :=
   held% pendingBound (proof% "cases_pending.cert.json" "3.3")
+theorem inline_after_fairness : Held "missing_fairness" missingFairness [⟨3, 1⟩] :=
+  held% missingFairnessBound (proof% "cases_missing_fairness.cert.json" "3.1")
 
 /-- Two properties are added one by one. -/
 theorem inline_holds : Held "inline" inline [⟨3, 1⟩, ⟨3, 0⟩] :=
@@ -227,6 +233,9 @@ abbrev Fails (m : String) (c : TemporalContext) (k : Occurrence) (l : Loop V) : 
   ViolationT subject m c.base.scope k l
 
 theorem late_fails : Fails "late" late ⟨3, 0⟩ sway := violationT lateBound kernel_rfl%
+/-- Asking for fairness leaves the counterexample to the free function in place. -/
+theorem asked_fairness_fails : Fails "asked_fairness" askedFairness ⟨3, 0⟩ sway :=
+  violationT askedFairnessBound kernel_rfl%
 theorem idle_fails : Fails "idle" idle ⟨2, 0⟩ (lasso [] 0 []) := violationT idleBound kernel_rfl%
 theorem leads_late_fails : Fails "leads_late" leadsLate ⟨3, 0⟩ sway := violationT leadsLateBound kernel_rfl%
 theorem subcycle_fails : Fails "subcycle" subcycle ⟨3, 0⟩ aside := violationT subcycleBound kernel_rfl%
@@ -415,6 +424,15 @@ theorem twice_claims :
 theorem pending_claim : Claim subject "pending" (.Projected ("fairness", 2) [("properties", 3)]) [] none []
     (pendingOf subject "pending" (.holds [⟨3, 3⟩])) pending.standings (.holds [⟨3, 3⟩]) :=
   claim (coverage := pending.base.scope) kernel_rfl% pending_holds
+
+/-- The engine refutes the first property. The claim about the second one must leave it open. -/
+theorem fairness_requested : Claim subject "missing_fairness" (.Projected ("fairness", 2) [("properties", 3)]) []
+    none [] (pendingOf subject "missing_fairness" (.holds [⟨3, 1⟩])) missingFairness.standings (.holds [⟨3, 1⟩]) :=
+  claim (coverage := missingFairness.base.scope) kernel_rfl% inline_after_fairness
+
+theorem fairness_unjudged : (∀ scope ks, ⟨3, 0⟩ ∈ ks → ¬ SafeT subject "missing_fairness" scope ks) ∧
+    ∀ scope l, ¬ ViolationT subject "missing_fairness" scope ⟨3, 0⟩ l :=
+  unjudged missingFairnessBound.1 (by decide +kernel)
 
 /-- A refinement that asks for fairness keeps the fairness open, and one that does not leaves nothing open. -/
 theorem refines_claims :
