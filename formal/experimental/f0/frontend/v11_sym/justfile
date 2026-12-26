@@ -137,14 +137,17 @@ symbolic-keys build lean dump:
     temp=$(mktemp -d)
     trap 'rm -rf "$temp"' EXIT
     export LEAN_PATH="$temp:{{build}}/lib"
-    for source in ../v11/V11Orbit ../v11/V11OrbitLaws ../v11/V11OrbitEval ../v11/V11OrbitOps controls/SymKeys controls/KeyReplay; do
+    for source in ../v11/V11Orbit ../v11/V11OrbitLaws ../v11/V11OrbitEval ../v11/V11OrbitOps controls/SymKeys controls/KeyReplay controls/KeyCycles; do
         (cd "${source%/*}" && "{{lean}}" -j1 -DwarningAsError=true -o "$temp/${source##*/}.olean" "${source##*/}.lean")
     done
     "{{lean}}" -j1 -DwarningAsError=true controls/KeyControls.lean
+    "{{lean}}" -j1 -DwarningAsError=true controls/CycleControls.lean
     cd ../../../../..
     for test in SourceKeys KeyReplayControls; do
         "{{lean}}" -j1 -DwarningAsError=true -s65536 --run "formal/experimental/f0/frontend/v11_sym/controls/$test.lean" "{{dump}}"
     done
-    "{{dump}}" spock/specs/increment_abstract.spock > "$temp/graph.json"
-    proof="$PWD/formal/experimental/f0/frontend/v11_sym/controls/KeySourceProof.lean"
-    (cd "$temp" && "{{lean}}" -j1 -DwarningAsError=true "$proof")
+    for case in increment_abstract:KeySourceProof barrier:CycleSourceProof; do
+        "{{dump}}" "spock/specs/${case%:*}.spock" > "$temp/graph.json"
+        proof="$PWD/formal/experimental/f0/frontend/v11_sym/controls/${case#*:}.lean"
+        (cd "$temp" && "{{lean}}" -j1 -DwarningAsError=true "$proof")
+    done

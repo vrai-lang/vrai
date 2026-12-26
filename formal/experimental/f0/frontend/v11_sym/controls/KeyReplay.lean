@@ -47,7 +47,7 @@ theorem Record.same {r : Record} (same : Same c ρ σ) (ok : r.args.all (Field.c
 /-! Range checking. All entries of the old map and the new pair must pass.
 No conclusion about ordering, cardinality or duplicate keys follows from this test. -/
 
-private theorem put_all {f : V → Res Bool} {k v : V}
+theorem put_all {f : V → Res Bool} {k v : V}
     (new : f (pairOf k v) = .ok true) : ∀ {xs}, allOk f xs = .ok true →
       allOk f (put k v xs) = .ok true
   | [], _ => by simp [put, allOk, new]
