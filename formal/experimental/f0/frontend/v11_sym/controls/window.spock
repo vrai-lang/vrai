@@ -866,14 +866,14 @@ impl Posted {
     action asked() -> Posted {
         let turn = one_of(0..=9);
         let gate = one_of(0..=99);
-        require gate == 0 || gate == 1 || turn <= 9;
+        require gate <= 0 || gate <= 1 || turn <= 9;
         Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
     }
 
     action walked() -> Posted {
         let turn = one_of(0..=9);
         let gate = one_of(0..=99);
-        require gate == 0 || gate == 1 || gate == 2 || turn <= 9;
+        require gate <= 0 || gate <= 1 || gate <= 2 || turn <= 9;
         Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
     }
 

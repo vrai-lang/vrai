@@ -415,7 +415,7 @@ def turnAsk (n : Nat) : Move := .ask ⟨-n, [(1, 0)]⟩
 def postedAsk : Cert Landing :=
   .fresh (.fresh (postedLand [.val red, .val red, .val (.con 0 []), .cell 0, .cell 1] (.move (turnAsk 4) [.leaf (), .leaf ()])))
 
-/-- Is the setting 0, is it 1, and so on up to `n`? The guard asks for each. -/
+/-- Is the setting at most 0, at most 1, and so on up to `n`? That takes it value by value. The guard asks for each. -/
 def postedWalk (n : Nat) : Cert Landing :=
   .fresh (.fresh (.guard ((List.range (n + 1)).foldr (fun (k : Nat) (t : Total) => .move (.ask ⟨-k, [(1, 1)]⟩) [.leaf, t]) .leaf)
     (postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 1] (.leaf ()))))

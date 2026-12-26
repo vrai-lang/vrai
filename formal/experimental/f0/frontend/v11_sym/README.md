@@ -134,7 +134,7 @@ What costs too much to check is unknown as well.
   the rule does not ask for, however many starts that leaves.
 - It may ask where a number is only if the source asks the same in a `require` before it has the start (`conditions`).
   Such questions may cut a form at two places, as elsewhere, but here those that the source asks for count too. Otherwise
-  `x == 0 || x == 1 || ...` in the source would let a proof take `x` value by value. A frame of the starts may ask nothing.
+  `x <= 0 || x <= 1 || ...` in the source would let a proof take `x` value by value. A frame of the starts may ask nothing.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
 ### What it costs and what it misses
