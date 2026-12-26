@@ -66,6 +66,9 @@ private def same (a b : Lean.Expr) : MetaM Bool := do
 private def known (facts : List Fact) (e : Lean.Expr) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
   for f in facts do
     if e.getAppFn.isConst && e.getAppFn == f.left.getAppFn && e.getAppNumArgs == f.left.getAppNumArgs then
+      -- Many lookups scan the same computed list. Compare predicates before
+      -- asking the kernel to reconstruct the list for each candidate.
+      if e.isAppOfArity ``List.any 3 && !(← same e.appArg! f.left.appArg!) then continue
       if ← same e f.left then return some (f.right, f.proof)
   return none
 
@@ -82,8 +85,17 @@ def stuckOn (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → Lean.Ex
   | .proj s i x => return some (x, fun y => mkAppN (.proj s i y) args)
   | .const n _ =>
     let some (.recInfo r) := (← getEnv).find? n | return none
-    let some x := args[r.getMajorIdx]? | return none
-    return some (x, fun y => mkAppN f (args.set! r.getMajorIdx y))
+    let i := r.getMajorIdx
+    let some x := args[i]? | return none
+    if i + 1 == args.size then return some (x, fun y => mkAppN f (args.set! i y))
+    -- A trailing branch can take a proof about the scrutinee (e.g. the
+    -- failure branch of `let .ok r := ... | ...`). Move those occurrences
+    -- too, using a fresh variable so substitution under binders avoids capture.
+    let hole := mkFVar (← mkFreshFVarId)
+    let rest := (args.extract (i + 1) args.size).map fun a =>
+      (a.replace fun u => if u == x then some hole else none).abstract #[hole]
+    let start := mkAppN f (args.extract 0 i)
+    return some (x, fun y => mkAppN (mkApp start y) (rest.map (·.instantiate1 y)))
   | _ => return none
 
 /-- Reduce the head of `e` as long as that takes no definition and no evaluation of another term. -/
@@ -137,7 +149,6 @@ private partial def go (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr ×
   if let some (v, p) ← known facts e then return (v, some p)
   let t ← head e
   if ← isValue t then return (t, none)
-  -- The kernel is stuck, so the term is opened one step at a time.
   let from_ (next : Lean.Expr) (p : Step) : MetaM (Lean.Expr × Step) := do
     let (v, q) ← go facts next
     return (v, ← join e v p q)
@@ -151,7 +162,12 @@ private partial def go (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr ×
       | _ => throwError "a condition with the value {v}"
     let p ← mkExpectedTypeHint (← p.getDM (mkEqRefl v)) (← mkEq test v)
     return ← from_ next (some (mkAppN (mkConst lemma_ e.getAppFn.constLevels!) #[α, c, d, a, b, p]))
-  if let some (x, put) ← stuckOn e then
+  -- For a chain of binds the kernel has already reached the blocked match.
+  -- Resume there instead of replaying the whole computation at each wrapper.
+  -- Elsewhere keep opening one step at a time so we see tests before they
+  -- unfold past a fact, and can use the lemmas for dependent conditions above.
+  let blocked := if t.isAppOf ``Except.rec then t else e
+  if let some (x, put) ← stuckOn blocked then
     let (y, p) ← go facts x
     return ← from_ (put y) (← inside put x y p)
   -- The arguments of a recursive function come first.
