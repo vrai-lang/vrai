@@ -119,6 +119,16 @@ Rust accepts these, and they have no verdict here. The controls hold one of each
 - `map`, `all` and `fold` on anything but a sequence, and every other function that takes a callback (controls).
 - A type parameter with the name of a type (control), or as the domain of a quantifier. `Self` in a closure.
 - A generic function and another function with one name (control).
+- One name twice in the pattern of a `let` or a binder, or in the parameters of a closure (controls). Rust takes the
+  last one, and a pattern over a plain parameter.
+
+A pattern of a `let`, a binder or a parameter is not one of an arm: every name in it binds, also if a constructor has it
+(`binding`, controls). [PATTERNS.md](PATTERNS.md) lists what each pattern means in Rust and here, and where this is
+stricter. `controls/generic/shapes.py` compares the two on generated patterns.
+
+What a closure captures is every local that its body reads, but for the names that its parameters bind (`patternNames`).
+The type or the constructor in front of a pattern is none of these: in `fn(P { a: q }: P) { P < 2 }` the body reads the
+local `P`, also if a constant has that name (controls).
 
 A closure in a formula, such as `eventually(fn(s: State) { .. })`, stays as it is. `readC` reads no property, and the
 scope says so.

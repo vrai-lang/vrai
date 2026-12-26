@@ -316,6 +316,11 @@ def lifted : Except String Surface.FnItem := match closure with
 theorem liftedParams : (lifted.toOption.map fun f => (f.params.map fun | .mk x _ _ => x.text)) =
     some ["state?0", "state?1", "k"] := kernel_rfl%
 
+/-- The names that the patterns bind are those four. The type and the fields in front of a pattern are not among them, so
+a local of the formula that is called `State` or `box` is taken along if the body reads it. -/
+theorem liftedBinds : (closure.bind fun e => (predicate stateType e).toOption).map (·.bound) =
+    some ["at_", "n", "to", "m"] := kernel_rfl%
+
 def listed : Tree → List V
   | .leaf => []
   | .node l v r => listed l ++ v :: listed r

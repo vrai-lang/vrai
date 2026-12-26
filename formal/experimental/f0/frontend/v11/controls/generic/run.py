@@ -12,6 +12,7 @@ BUILD is a build of this lane (`just build`), and OUT must not exist yet. The ru
 - changes one place in a source, and proves that the changed model has no verdict, or the verdict it has then, and
   that the old first-order form is not that of the changed source;
 - does the same for the small programs of PROGRAMS, which ask for one rule each. The limits are among them;
+- with SPOCK, reads every pattern of shapes.py with Rust and with Lean, and compares the two;
 - checks that the meaning of a verdict rests on no certificate, and that this check notices one.
 """
 import csv
@@ -30,6 +31,8 @@ sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT, export as corpus  # noqa: E402
 sys.path.append(str(HERE.parents[2]))
 from worker_limit import limited  # noqa: E402
+sys.path.append(str(HERE))
+import shapes  # noqa: E402
 
 EXAMPLES = ROOT / "spock/examples"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -193,6 +196,14 @@ SIZE2 = "fn size2<A, B>() -> Int { 1 }\n"
 ID = "fn id<T>(x: T) -> T { x }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 LONG = "L" * 16
+# A constant has the name of a type, and the invariants below give it to a local as well.
+P = "struct P { a: Int }\nconst P: Int = 0;\n"
+# Two types whose method says which one a name stands for. `Un` is the only value of the first.
+UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(self) -> Bool { false } }\n"
+      "impl Z { fn low(self) -> Bool { true } }\n")
+# The same with a constructor of two types, which only the expected type tells apart.
+TWO = UN.replace("| Un;", "| un;") + "type V = | un;\n"
+FIELDS = "type E = | A | B;\nstruct W { A: E }\ntype T = | C { A: E };\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
@@ -236,6 +247,78 @@ PROGRAMS = [
      .replace("use", "ap"), "ap(fn(x) { x + 1 }, 1) == 2", "unread gap: type at 9", "safe 3"),
     ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", "refused ok: a generic function as a value",
      "safe 3"),
+    # what the parameters of a closure bind: the type or the constructor in front of a pattern is no name of theirs
+    ("all: a local has the name of the type of a pattern", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { P < 3 })", FALSE, None),
+    ("map: a local has the name of the type of a pattern", P,
+     "let P = self.n; [P { a: 9 }].map(fn(P { a: q }: P) { P + q }) == [9]", FALSE, None),
+    ("fold: a local has the name of the type of a pattern", P,
+     "let P = self.n; [P { a: 9 }].fold(0, fn(t, P { a: q }: P) { t + P }) == 0", FALSE, None),
+    ("a generic function: a local has the name of the type of a pattern", P + MAP,
+     "let P = self.n; map_seq([P { a: 9 }], fn(P { a: q }: P) { P }) == [0]", FALSE, None),
+    ("the same local, and the claim about it is true", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { P + q == self.n + 9 })", MANY, None),
+    ("a pattern in a tuple", P, "let P = self.n; [(P { a: 9 }, 1)].all(fn((P { a: q }, r): (P, Int)) { P < 3 })",
+     FALSE, None),
+    ("a pattern in a pattern", P + "struct Q { p: P }\n",
+     "let P = self.n; [Q { p: P { a: 9 } }].all(fn(Q { p: P { a: q } }: Q) { P < 3 })", FALSE, None),
+    ("a closure in a closure", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { [P { a: q }].all(fn(P { a: r }: P) { P < 3 }) })",
+     FALSE, None),
+    ("a let with a pattern in a closure", P,
+     "let P = self.n; [P { a: 9 }].all(fn(x: P) { let P { a: q } = x; P < 3 })", FALSE, None),
+    ("a pattern binds the name of its type", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: P }: P) { P == 9 })",
+     MANY, None),
+    ("a pattern binds the name of its type, in lower case", "struct p { a: Int }\n",
+     "let p = self.n; [p { a: 9 }].all(fn(p { a: p }: p) { p == 9 })", MANY, None),
+    ("a field without a pattern hides a local", P,
+     "let a = self.n; [P { a: 9 }].all(fn(P { a }: P) { a == 9 })", MANY, None),
+    ("a local has the name of the constructor of a pattern", "type T = Un(Int);\n",
+     "let xs = [Un(1)]; let Un = self.n; xs.all(fn(Un(q): T) { Un < 3 })", 
+     "refused ok: pattern: a pattern that binds no name", "refused"),
+    # a constructor in a place where every name binds: read as an arm reads it, the name would still be the outer local
+    ("a let binds the name of a constructor", UN,
+     "let p = (Un, 1); let Un = Z { a: 1 }; let (Un, y) = p; Un.low()", FALSE, None),
+    ("a binder binds the name of a constructor", UN,
+     "let s = {(Un, 1)}; let Un = Z { a: 1 }; all (Un, y) in s { Un.low() }", FALSE, None),
+    ("a closure binds the name of a constructor", UN,
+     "let xs = [W { u: Un }]; let Un = Z { a: 1 }; xs.all(fn(W { u: Un }: W) { Un.low() })", FALSE, None),
+    ("a callback of an option binds the name of a constructor", UN,
+     "let o = Some((Un, 1)); let Un = Z { a: 1 }; o.map(fn((Un, y)) { Un.low() }) == Some(true)", FALSE, None),
+    ("a let binds a constructor of two types", TWO,
+     "let p = (U::un, 1); let un = Z { a: 1 }; let (un, y) = p; un.low()", FALSE, None),
+    # one name twice, first for a value and then where a constructor has it: the engine takes the last one
+    ("a let binds a name and then a constructor", TWO,
+     "let p = (Z { a: 1 }, U::un); let (un, un) = p; un.low()", "unread gap: repeated name at 345", "invariant"),
+    ("a binder binds a name and then a constructor", TWO,
+     "all (un, un) in {(Z { a: 1 }, U::un)} { un.low() }", "unread gap: repeated name at 320", "invariant"),
+    ("a closure binds a name and then a constructor", TWO,
+     "[(Z { a: 1 }, U::un)].all(fn((un, un): (Z, U)) { un.low() })",
+     "refused ok: a closure binds a name twice", "invariant"),
+    ("a callback of an option binds a name and then a constructor", TWO,
+     "Some((Z { a: 1 }, U::un)).map(fn((un, un)) { un.low() }) == Some(true)",
+     "refused ok: pattern: repeated name", "invariant"),
+    ("a field binds a name and then a constructor", UN + "struct F { Un: Z }\n",
+     "let p = (F { Un: Z { a: 1 } }, Un); let (F { Un }, Un) = p; Un.low()", "unread gap: repeated name at 356",
+     "invariant"),
+    ("a pattern of a closure binds the name of a later parameter", "",
+     "[7].fold((1, 5), fn((x, y): (Int, Int), x: Int) { (x, y) }) == (7, 5)",
+     "refused ok: a closure binds a name twice", "invariant"),
+    # a field without a pattern, whose name a constructor of its type has: in an arm that is the constructor
+    ("an arm has a field with the name of a constructor", FIELDS,
+     "match (W { A: B }) { W { A } => true, _ => false }", FALSE, None),
+    ("an arm has a field with the name of an only constructor", UN + "struct F { Un: U }\n",
+     "let Un = Z { a: 1 }; match (F { Un: U::Un }) { F { Un } => !Un.low() }", FALSE, None),
+    ("an arm has a field of a variant with the name of a constructor", FIELDS,
+     "match (C { A: B }) { C { A } => true, _ => false }", FALSE, None),
+    ("an arm has a field with the name None", "struct W { None: Option<Int> }\n",
+     "match (W { None: Some(1) }) { W { None } => true, _ => false }", FALSE, None),
+    ("a let has a field with the name of a constructor", FIELDS,
+     "let W { A } = W { A: B }; A == B", MANY, None),
+    ("a let has alternatives", UN, "let (Un | Un) = Un; true", "unread gap: a pattern that binds no name at 306",
+     "refused"),
+    ("an arm names a constructor", UN, "let u = Un; let Un = Z { a: 1 }; match u { Un => Un.low() }", MANY, None),
     ("the body of a copy has a type error", "fn inc<T>(x: T) -> T { x + 1 }\n", "inc(true)",
      "unread gap: operand types at 23", None),
 ]
@@ -546,6 +629,8 @@ def main() -> None:
                   pool.submit(soundness), pool.submit(meaning)]
         sources = [pool.submit(changed, s) for s in SOURCES] + [pool.submit(small, s) for s in PROGRAMS]
         rows += [r for f in sources + proved for r in f.result()]
+    if SPOCK:
+        rows += shapes.compare(OUT / "shapes", LEAN, BUILD / "lib", dump, engine)
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])
