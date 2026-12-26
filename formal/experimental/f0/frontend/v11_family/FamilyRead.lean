@@ -204,15 +204,17 @@ private def losesName (g : Graph) (m T x y : String) : Bool :=
       | _ => false
   | _ => false
 
+/-- Pick fresh names without retaining an atom used in a fixed binding. -/
+def freshNames (g : Graph) (T : String) (old : List Surface.Ident) (n : Nat) : List Surface.Ident :=
+  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
+  (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
+    |>.filter (fun x => !excluded.contains x.text) |>.take n
+
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
 def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
-  -- Markers must not accidentally keep an atom used in a fixed binding.
-  -- Each excluded spelling can remove at most one candidate.
   let old := (domains g m T).flatten
-  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
-  let names := (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !excluded.contains x.text) |>.take n
+  let names := freshNames g T old n
   let explain (x : String) : MetaM Unit := do
     let some y := names.head? | return
     let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]

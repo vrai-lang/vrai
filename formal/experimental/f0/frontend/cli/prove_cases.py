@@ -91,6 +91,29 @@ def main(binary: Path) -> None:
         ):
             source.write_text(containers.read_text().replace(old, new))
             range_violation(source, "containers", field)
+    choices = Path(__file__).with_name("map_choices.spock")
+    small = subprocess.run([binary, "check", choices, "--model", "choices", "--json", "--no-cache"],
+                           capture_output=True, text=True, check=True)
+    assert json.loads(small.stdout)["distinct"] == 4, small.stdout
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "maps.spock"
+        keys = ", ".join(f"k{i}" for i in range(55))
+        source.write_text(choices.read_text().replace("{a, b}", "{" + keys + "}"))
+        large = subprocess.run([binary, "check", source, "--model", "choices", "--json", "--no-cache"],
+                               capture_output=True, text=True)
+        report = json.loads(large.stdout)
+        assert large.returncode == 150 and report["outcome"]["cause"] == "limit", report
+        assert "more such maps" in report["outcome"]["message"] and not report["trace"], report
+
+        blocked = prove(choices, "choices", "Key", exit_code=15)
+        assert blocked["status"] == "incomplete" and not blocked["checked"], blocked
+        assert "set budget at 55 atoms of Key" in blocked["result"]["reason"], blocked
+
+        # One value per key gives one map at every size. An unresolved
+        # symbolic choice alone cannot establish a reader limit.
+        source.write_text(choices.read_text().replace("{0, 1}", "{0}"))
+        single = prove(source, "choices", "Key", exit_code=15)
+        assert "cannot split" in single["result"]["reason"] and "set budget" not in single["result"]["reason"], single
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
     assert bounded["varying"][0]["anchor"] == "6"

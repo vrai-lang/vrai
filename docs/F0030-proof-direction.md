@@ -165,6 +165,14 @@ match. The kernel checks range membership, invariants and any requested
 deadlock check on each case. The `prove-scopes` controls compare rejected writes
 with Spock’s concrete range violations.
 
+An every-size claim requires the reader to load every positive size. When
+symbolic initialization stalls on a bounded state and the program uses
+`maps`, the prover checks the source with fresh names at the first key
+count for which two values per key exceed the map limit (55). It reports
+a set budget gap only if the kernel confirms the reader’s refusal there.
+The request stays incomplete. This size supplies neither a proof cutoff
+nor a claim about the first failing size of the source.
+
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),
 `backend`, `method`, `varying` with anchors and domains, checked duties,

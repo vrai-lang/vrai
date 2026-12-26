@@ -175,7 +175,7 @@ private inductive Branch where
   | singleton (v : Expr)
   deriving Inhabited
 
-private partial def branch (N r : Expr) : MetaM Branch := do
+private partial def branch (N r : Expr) (onStuck : MetaM Unit) : MetaM Branch := do
   let r ← plain r
   if r.isAppOfArity ``Run.join 2 then return .join r.appFn!.appArg! r.appArg!
   if r.isAppOfArity ``runs 3 then
@@ -197,25 +197,26 @@ private partial def branch (N r : Expr) : MetaM Branch := do
   if t.isAppOf ``Run.gap then throwError "a control branch has a gap"
   if let some (x, put) ← stuckOn r then
     let y ← head x
-    if ← isValue y then return ← branch N (put y)
-  if let some next ← delta? r then return ← branch N next
+    if ← isValue y then return ← branch N (put y) onStuck
+  if let some next ← delta? r then return ← branch N next onStuck
+  onStuck
   throwError "cannot split the control branch at {r.getAppFn}"
 
 /-- Traverse the same branches as the certificate, recording only the control
 cases encountered. A container can change length. No size cutoff is assumed. -/
-private partial def collect (program : Program) (N r : Expr) (cases : Array Expr) : MetaM (Array Expr) := do
+private partial def collect (program : Program) (onStuck : MetaM Unit) (N r : Expr) (cases : Array Expr) : MetaM (Array Expr) := do
   Core.checkSystem "control branches"
-  match ← branch N r with
+  match ← branch N r onStuck with
   | .empty => return cases
-  | .join a b => collect program N b (← collect program N a cases)
-  | .choose f => withLocalDeclD `x (mkConst ``V) fun x => collect program N (mkApp f x) cases
+  | .join a b => collect program onStuck N b (← collect program onStuck N a cases)
+  | .choose f => withLocalDeclD `x (mkConst ``V) fun x => collect program onStuck N (mkApp f x) cases
   | .singleton v =>
     let f ← withLocalDeclD `x (mkConst ``V) fun x => do
       mkLambdaFVars #[x] (← caseOf program.prog.defs depth program.state v x)
     return if cases.contains f then cases else cases.push f
 
 private partial def close (cs N pos r : Expr) : MetaM (Bool × Expr) := do
-  match ← branch N r with
+  match ← branch N r (pure ()) with
   | .empty => return (false, mkApp (mkConst ``empty) cs)
   | .singleton v => return (true, mkApp3 (mkConst ``singleton) cs v (← cover cs v))
   | .join a b =>
@@ -226,7 +227,7 @@ private partial def close (cs N pos r : Expr) : MetaM (Bool × Expr) := do
     let (b, h) ← close cs N pos (mkApp f x)
     return (b, mkAppN (mkConst ``choose) #[cs, toExpr b, N, pos, f, ← mkLambdaFVars #[x] h])
 
-def prove (ns : Name) (program : Program) : MetaM Unit := do
+def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit) : MetaM Unit := do
   let (P, K, init) := (mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
   let ty := mkConst ``V
   let fn ← mkArrow ty ty
@@ -235,13 +236,13 @@ def prove (ns : Name) (program : Program) : MetaM Unit := do
       let p := mkApp P N
       let start ← mkAppM ``Act.call #[init, toExpr ([] : List Core)]
       let runInit ← mkAppM ``run #[mkApp (mkConst ``Program.prog) p, mkConst ``budget, toExpr ([] : List V), start]
-      let mut cases ← collect program N runInit #[]
+      let mut cases ← collect program onBlockedInit N runInit #[]
       let mut i := 0
       while h : i < cases.size do
         Core.checkSystem "control cases"
         let f := cases[i]
         cases ← withLocalDeclD `x ty fun x =>
-          collect program N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
+          collect program (pure ()) N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
         i := i + 1
       let cs ← mkListLit fn cases.toList
       let (live, first) ← close cs N pos runInit
