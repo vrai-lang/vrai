@@ -275,6 +275,25 @@ def partial(b: Bench) -> None:
              f"{file.stem}::{model}: {r['outcome']} from {r['sample']} states, all of them: {r['sample_all']} ({r.get('origins')}, {r['detail'][:80]})")
 
 
+def large_step(b: Bench, proposal: Proposal, request: Request, proof: Path) -> None:
+    """A shallow certificate with many different subterms must load. Its missing group must still fail."""
+    row = dict(entry="request.spock", model=request.model, exclusions=proposal.exclusions,
+               constraints=proposal.constraints, states="-", options=" ".join(proposal.options))
+    model = propose.prover(proposal, request)(row, b.paths)
+    model.graph("graph.json")
+    cert = json.loads((proof / "cert.json").read_text())
+    # 256 groups of 256 distinct Cert.hole terms. The root refers past the last group.
+    cert["step"][2] = [8, 256]
+    cert["step"][3] = [[[8, 0], [[8, 256 * i + j] for j in range(256)]] for i in range(256)]
+    (model.dir / "cert.json").write_text(json.dumps(cert))
+    model.data()
+    model.module("Missing", f"""import Data
+{propose.prove["HEADER"]}
+example : step.subs.length = 256 := kernel_rfl%
+example : stepRun context hint step 0 256 0 256 = false := kernel_rfl%
+""")
+
+
 def kernel(b: Bench) -> None:
     """The honest certificate of one model, for a broken one. The writer would refuse, so here it does not run."""
     plain = propose.prover
@@ -295,6 +314,7 @@ def kernel(b: Bench) -> None:
             return Copied
 
         honest = Proposal(**json.loads((made / "proposal.json").read_text()))
+        large_step(b, honest, Request(graph, good), proof)
         with mock.patch.object(propose, "prover", prover):
             again, _ = final(Request(graph, good), honest, b.paths, b.paths["out"] / f"{file}_again")
             wrong, _ = final(Request(graph, bad), Proposal(**{**honest.__dict__, "model": bad}), b.paths, b.paths["out"] / f"{file}_wrong")
