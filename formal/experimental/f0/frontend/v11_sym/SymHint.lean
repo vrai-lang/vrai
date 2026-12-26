@@ -2576,10 +2576,12 @@ partial def viewing {α} (what : String) (x : Ctx) (s t : Sv)
     match ← narrowed x ws with
     | none => closed what
     | some (m, kids) => into m kids
+  let sourceQuestions := fun (_ : Unit) => [s, t].filterMap fun v =>
+    match sev r.table x.cube budget [v] map with
+    | .need w => some w
+    | _ => none
   match ← pairing r.table x budget [s] [t] map with
-  | none =>
-    retry ([s, t].filterMap fun s => match sev r.table x.cube budget [s] map with | .need w => some w | _ => none)
-      "the map has no value"
+  | none => retry (sourceQuestions ()) "the map has no value"
   | some (two, y, a, b) => match seatIn y.cube p b with
     | .ok cells => match ← go two y a b cells with
       | .ok l => pure (.leaf l)
@@ -2588,7 +2590,11 @@ partial def viewing {α} (what : String) (x : Ctx) (s t : Sv)
         match trail.find? (·.within n) with
         | some m => into m (← (m.cases j.T x).mapM fun y => do pure (y, ← dead y))
         | none => stop what (Ctx.only z n)
-    | .need w => retry [w] "an image does not fit the pattern"
+    | .need w =>
+      -- A cell for a whole image can hide its fields. It exists only in y.
+      -- Split the input that determines it and compute both images again.
+      if let some (m, kids) ← narrowed x [w] then into m kids
+      else retry (sourceQuestions ()) "an image does not fit the pattern"
     | .fault => closed "an image does not fit the pattern"
 
 def found {α} (go : IO.Ref (Option Lost) → Make (Option α)) : Make (Except Lost α) := do
