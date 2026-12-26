@@ -286,6 +286,15 @@ class OneReading(Judging):
     def reads(self, **changed: object) -> dict:
         return BEHAVIOR["behavior"] | changed
 
+    def test_checked_inductive_setting_only_covers_its_own_slot(self) -> None:
+        listed = dict(position=8, names=["type_ok", "inv", "qb"])
+        rest = RANKING["scope"] | dict(omitted=[["refines", 12], ["rankings", 13]])
+        self.judge(EWD998, RANKING, inductive=listed, scope=rest)
+        self.refused(EWD998, RANKING, scope=rest)
+        self.refused(EWD998, RANKING, inductive=listed)
+        self.refused(EWD998, RANKING, inductive=listed | dict(position=12), scope=rest)
+        self.refused(EWD998, RANKING, inductive=listed, scope=rest | dict(omitted=[]))
+
     def test_it_closes_the_properties_and_the_fairness(self) -> None:
         self.judge(SOLO, BEHAVIOR)
         self.judge(REACH, READ)

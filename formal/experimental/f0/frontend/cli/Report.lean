@@ -12,6 +12,7 @@ import PlacedBehaviorStatementV11
 import OrbitStatementV11
 import RankingStatementV11
 import OmissionStatementV11
+import InductiveStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
@@ -538,6 +539,7 @@ structure Packet where
   symmetry : Option Symmetry := none
   ranking : Option Ranks := none
   omissions : Option (List OmissionStatementV11.Omission) := none
+  inductive_ : Option F0.V11.Listing := none
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -545,7 +547,7 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, chances,
-      confined, fair, imports, behavior, symmetry, ranking, _omissions, _failure, _states⟩ =>
+      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
       (.branching,branching.isSome), (.chances,chances.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
@@ -803,6 +805,17 @@ def form : IO Form := do
   | .ok f => return f
   | .error _ => throw (IO.userError "a source without a claim")
 
+/-- The original request stays separate from the graph read by the inner proof. Only ordinary
+    stateful models have a claim here. Composed forms have their own source positions. -/
+def expanded : IO (Option (Surface.Graph × F0.V11.Listing)) := do
+  unless ← System.FilePath.pathExists "original.json" do return none
+  let g ← F0.V11.graphFile "original.json"
+  let m ← model
+  let some found := InductiveStatementV11.expand g m | return none
+  let .ok .ordinary := formOf g m | return none
+  let .ok .ordinary := formOf found.1 m | return none
+  return some found
+
 /-- The normal form, if the claim is about the source by way of one. -/
 def composed : IO (Option F0.V11.Compose.Normal) := do
   match ← form with
@@ -834,6 +847,8 @@ private def placed {α} (what : String) : Option α → IO α
 
 /-- The same scope with everything at its place in the source, as `ComposeStatementV11.Placed` has it. -/
 def settled (s : Scope) : IO Scope := do
+  if let some (_, listed) ← expanded then
+    return { s with omitted := ← placed "inductive" (InductiveStatementV11.remaining listed s.omitted) }
   let some n ← composed | return s
   return ⟨← placed "an omitted setting" (s.omitted.mapM (ComposeStatementV11.omissionAt n)),
     ← placed "a constraint" (s.constraints.mapM n.setting),
@@ -853,6 +868,8 @@ def omissions : IO (List OmissionStatementV11.Omission) := do
 def sourced (p : Packet) : IO Packet := do
   let dropped ← omissions
   let p := { p with omissions := if dropped.isEmpty then none else some dropped }
+  if let some (_, listed) ← expanded then
+    return { p with inductive_ := some listed, scope := ← settled p.scope }
   let some n ← composed | return p
   let refinements ← p.refinements.mapM (·.mapM fun e => return { e with at_ := ← placed "a request" (n.request e.at_) })
   let failure ← match p.failure with
@@ -1421,6 +1438,9 @@ def eligible (filters : List F0.V11.Filter) : Bool := filters.all (·.kind match
 
 elab "modelName%" : term => return toExpr (← model)
 elab "omissions%" : term => return toExpr (← omissions)
+elab "inductiveListing%" : term => do
+  let some (_, listed) ← expanded | throwError "no inductive setting"
+  return toExpr listed
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
 private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do

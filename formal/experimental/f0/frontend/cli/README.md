@@ -45,6 +45,15 @@ model with `expect = empty_init` and a start gets its verdict. A second
 stay refused, as do `view` and unknown settings. A model without states
 already omits `expect` of any form, and has no `omissions`.
 
+The experimental [inductive claim](../statement_v11/InductiveStatementV11.lean)
+reports `inductive` with its position and every method name in source order.
+For a state check, Spock starts with the invariants and appends each predicate
+of `inductive` that is still missing. The claim checks this expansion against
+the source and keeps that order for failures. A proof says the predicates hold
+wherever the state check requires them. Whether those predicates by themselves
+suffice for induction is a separate question. If the checker cannot establish
+the expansion, the setting stays omitted or the check stops.
+
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
 nothing is said about whether the properties hold. If Lean cannot judge one of them, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the

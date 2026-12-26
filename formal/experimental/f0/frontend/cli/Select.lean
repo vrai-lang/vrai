@@ -42,7 +42,8 @@ def write (name : String) (j : Json) : IO Unit := IO.FS.writeFile name j.compres
 
 /-- Settles what the claim covers, in the terms of the source. An omission needs consent. -/
 def settle (scope : Report.Scope) : IO Unit := do
-  write "scope.json" (toJson (← Report.settled scope))
+  let scope ← Report.settled scope
+  write "scope.json" (toJson scope)
   if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
     refuse "projection consent required"
 
@@ -936,6 +937,7 @@ def assume (c : F0.V11.AssumeContext) : IO Unit := do
     ("outcome",found.outcome), ("micros",toJson micros)])
 
 def propose : IO Unit := do
+  if let some (read, _) ← Report.expanded then write "graph.json" (Surface.encGraph read)
   let model ← Report.model
   let form ← match Report.formOf (← Report.source) model with
     | .ok form => pure form

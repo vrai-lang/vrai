@@ -536,7 +536,8 @@ class Exercise:
         ledger = (ROOT / "spock/examples/stock_ledger.spock").read_text()
         (home / "credit.spock").write_text(ledger.replace("expect = invariant(State::conservation);", ""))
         lost = run("credit.spock", "lost_unit", "refuted", CONSENT, cwd=home)
-        assert lost["scope"] == dict(omitted=[["inductive", 6]], constraints=[], pending=[])
+        assert lost["scope"] == dict(omitted=[], constraints=[], pending=[])
+        assert lost["inductive"] == dict(position=6, names=["conservation", "nonnegative"])
         assert lost["failure"] == SLOT and lost["states"] == 3
 
     def engine_refusals(self) -> None:
@@ -2191,7 +2192,8 @@ print(json.dumps(result))
         found = self.run(RINGS, "small_live", "verified-projected", CONSENT)
         assert found["engine"] == "induction" and found["ranking"]["property"] == "liveness", found
         assert found["ranking"]["index"] == 1, found
-        assert [x for x, _ in found["scope"]["omitted"]] == ["inductive", "refines", "rankings"], found
+        assert [x for x, _ in found["scope"]["omitted"]] == ["refines", "rankings"], found
+        assert found["inductive"] == dict(position=8, names=["type_ok", "inv", "qb"]), found
         assert len(found["scope"]["pending"]) == 1, found
         denied = self.run(RINGS, "small_live", "unverified")
         assert denied["reason"].startswith(CONSENT_REQUIRED), denied
@@ -3640,8 +3642,8 @@ theorem verified""").encode()
             full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
         # 70,001 states. The invariants alone are not inductive. With the author's own `inductive` they are.
         ledger = self.mutate("seventy.spock", STOCK, SEVENTY)
-        assert run(ledger, "conserved", "verified-projected", CONSENT, cwd=home) == dict(
-            full, status="verified-projected", scope=dict(omitted=[["inductive", 6]], constraints=[], pending=[]))
+        assert run(ledger, "conserved", "verified-full", cwd=home) == dict(
+            full, inductive=dict(position=6, names=["conservation", "nonnegative"]))
         # No fixture is known to the checker: from what these sources declare there is no certificate, although
         # `symbolic_boundary` proves the first with a fixture.
         stock = self.added(STOCK)
@@ -4546,8 +4548,9 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         # Past the cap a proof by induction says so.
         eight = self.mutate("eight.spock", SIMPLE, EIGHT)
         assert run(eight, "five", "verified-full", cwd=home)["engine"] == "induction"
-        small = run(STOCK, "conserved", "verified-projected", CONSENT)
-        assert small["engine"] == "finite" and small["semantics"] == "v1.1"
+        small = run(STOCK, "conserved", "verified-full")
+        assert small == dict(status="verified-full", engine="induction", semantics="v1.1",
+                             inductive=dict(position=6, names=["conservation", "nonnegative"])), small
 
         # Non-vacuity. A mutant never keeps the conclusion of the original.
         weak = self.mutate("weak.spock", SIMPLE, WEAK)
