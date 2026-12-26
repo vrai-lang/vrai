@@ -1783,19 +1783,20 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
-        part = (job / "Part01.lean").read_text()
-        assert part.count('mapslice "01"\n') == 1
-        # A slice that says nothing about its requests, and one that says it of other states.
-        for name, text in [("without its requests", ""), ("with those of another", 'mapslice "00"\n')]:
-            (job / "Part01.lean").write_text(part.replace('mapslice "01"\n', text))
-            for module in ("Part01", "Verify"):
-                (job / f"{module}.olean").unlink(missing_ok=True)
-            check.compile_module(self.lean, self.lib, job, "Part01")
-            self.rejected(f"a slice {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
-            assert "m_01" in (job / "Verify.log").read_text() or "m_00" in (job / "Verify.log").read_text()
-        (job / "Part01.lean").write_text(part)
-        for module in ("Part01", "Verify"):
-            (job / f"{module}.olean").unlink(missing_ok=True)
+        # Each child must cover its own subtree with all three premises.
+        join = "Covered.node c_00 s_0 c_01"
+        self.recompiled("closure alone", job, "Verify", join, "Covered.node c_00 s_0 c_01.1", "mismatch")
+        self.recompiled("repeated refinement slice", job, "Verify", join, "Covered.node c_00 s_0 c_00", "mismatch")
+        # Lose a raw successor from the hint, with the same source, map and table.
+        slots = job / "slots_01.json"
+        original = slots.read_bytes()
+        hints = json.loads(original)
+        next(row for row in hints["slots"] if row).pop()
+        slots.write_text(json.dumps(hints))
+        (job / "Part01.olean").unlink()
+        self.rejected("missing raw successor", "Part01 failed", check.compile_module, self.lean, self.lib, job, "Part01")
+        assert "(kernel)" in (job / "Part01.log").read_text()
+        slots.write_bytes(original)
         check.compile_module(self.lean, self.lib, job, "Part01")
         # The starts are a check of their own.
         verify = (job / "Verify.lean").read_text()
@@ -1838,6 +1839,27 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         assert [e["open"] for e in held["refinements"]] == [False], held
         barred = self.run("barred.spock", "counter", "refuted", cwd=self.home)
         assert (barred["failure"], barred["states"]) == (failing("Step", 4), 65), barred
+
+        # A slot-zero target is still a raw step. Try the same table against a
+        # property or a refinement broken only by that last, excluded transition.
+        both = text.replace("    fn same", "    fn rises(self, next: State) -> Bool { next.credit <= 71 }\n    fn same")
+        both = both.replace("refines =", "step_properties = [State::rises]; refines =").replace("{top}", "80")
+        self.place("both.spock", both)
+        valid, inputs = self.job("joint", "both.spock", "counter", self.home)
+        plan = json.loads((valid / "plan.json").read_text())
+        assert plan["route"] == "slotsC" and plan["listedSteps"] and plan["maps"], plan
+        (valid / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, valid, inputs)
+        assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full-constrained"
+        for name, bad in [("property", both.replace("next.credit <= 71", "next.credit <= 70")),
+                          ("refinement", both.replace("credit < 80", "credit < 70"))]:
+            self.place(f"{name}.spock", bad)
+            changed, inputs = self.job(f"joint-{name}", f"{name}.spock", "counter", self.home, propose=False)
+            for file in ("cert.json", "plan.json"):
+                shutil.copyfile(valid / file, changed / file)
+            self.rejected(f"excluded target breaks {name}", "Part11 failed", check.prove,
+                          self.lean, self.lib, changed, inputs)
+            assert "(kernel)" in (changed / "Part11.log").read_text()
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
@@ -3610,9 +3632,10 @@ print(json.dumps(result))
         self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
         self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
         self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
+        self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1 w_ j0_", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
-        self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_)", "(Fast.reached starts c_0)",
-                        "mismatch")
+        self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_.1)",
+                        "(Fast.reached starts c_0.1)", "mismatch")
         verify = (job / "Verify.lean").read_text()
         inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
             "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
