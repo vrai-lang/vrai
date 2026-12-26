@@ -920,11 +920,30 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (u : Ty) : Arg → T Arg
     return .mk x (.mk (.lambda .fn [.mk p (t.map c.type) a] (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
+/-- A collection callback in a function that is being copied may itself be a
+parameter or capture a local. Save its constructor after the receiver, then let
+the ordinary method reader apply it to each element or key and value. -/
+def Ctx.collection (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg)
+    (inputs : List Ty) (s : Span) : T Expr := do
+  let [f] ← positional m.text args | throw s!"{m.text} takes one callback"
+  let want := if ["map", "flat_map", "map_values"].contains m.text then none else some Ty.bool
+  let (f, k) ← callback go c ls (some inputs) want f
+  let names := (List.range inputs.length).map paramName
+  let ps := names.map fun x => ClosureParam.mk (bind s x) none s
+  let body := Specialize.call s (applyName k) (var s "f?" :: names.map (var s))
+  let applied := Expr.mk (.lambda .fn ps none body) s
+  return block s [let_ s "xs?" r, let_ s "f?" f] (.mk (.method (var s "xs?") m [.mk none applied]) s)
+
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
-  if hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
+  let more := ["any", "filter", "count", "flat_map", "find", "map_values"].contains m.text
+  if more || hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
     match ← c.infer ls none r with
-    | .seq t => if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
+    | .seq t =>
+      if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
+      if more then return ← c.collection go ls r m args [t] s
+    | .set t => return ← c.collection go ls r m args [t] s
+    | .map k v => return ← c.collection go ls r m args (if m.text == "map_values" then [v] else [k, v]) s
     | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls u))) s
     | .res u e =>
       return .mk (.method r m (← args.mapM (c.applied go ls (if m.text == "map_err" then e else u)))) s

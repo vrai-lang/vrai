@@ -1062,33 +1062,38 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     pure (mkOp (.float w o) (← (ts.zip args).mapM fun (t, e) => r.check ls t e), .float w)
   | _, _ => no "call" s
 
-/-! ### Methods of `Option` and `Result`
+/-! ### Library methods with callbacks
 
-Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
+Read the receiver once and first, as Rust does in `hofs.rs`. -/
 
-/-- The callback of a library method, applied to a payload of type `u` that is local 0. It is `fn(p) { .. }`, whose
-parameter is bound as a `let` binds, or the name of a function. Any other value of a function type is refused. -/
-def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr) : M (Core × Ty) := do
+/-- The callback arguments are already locals in parameter order, last at 0. As in a
+predicate, bind all payloads before destructuring them. No source can name a payload. -/
+def Rec.callback (r : Rec) (env : Env) (ls : Locals) (inputs : List Ty) (want : Option Ty) (f : Expr) :
+    M (Core × Ty) := do
   let s := SourceSem.exprSpan f
   let finish := fun (want : Option Ty) (c : Core) (t : Ty) => match want with
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
-  let written := fun (p : Pattern) (t ret : Option TypeExpr) (body : Expr) => do
-    -- No source can write the empty name of the payload.
-    let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+  let written := fun (ps : List ClosureParam) (ret : Option TypeExpr) (body : Expr) => do
+    unless ps.length == inputs.length do no "callback" s
+    let payloads := inputs.zipIdx.map fun (t, i) => ("payload?" ++ toString i, t)
+    let lets := (ps.zip payloads).map fun (.mk p t _, x, _) =>
+      Stmt.let_ p t (.mk (.path ⟨[⟨x, s⟩], s⟩) s) s
     let own ← ret.mapM (typeOf env depth)
-    let (c, t) ← r.inf (("", u) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    let (c, t) ← r.inf (bindAll payloads ls) (own.or want) (.mk (.block (.mk lets body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
     let some (i, f) := callable env.funcs owner x | no "callback" s
     unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
-    let [.mk _ t _] := f.params | no "argument count" s
-    let arg ← coerce (← typeOf { env with owner } depth t) u (.var 0) s
-    finish want (.call i [arg]) (← result env owner f)
+    unless f.params.length == inputs.length do no "argument count" s
+    let args ← (f.params.zip inputs).zipIdx.mapM fun ((.mk _ t _, u), j) => do
+      coerce (← typeOf { env with owner } depth t) u (.var (inputs.length - 1 - j)) s
+    finish want (.call i args) (← result env owner f)
   match f with
-  | .mk (.closure [.mk x t a] body) _ => written (.mk (.path ⟨[x], a⟩) a) (some t) none body
-  | .mk (.lambda .fn [.mk p t _] ret body) _ => written p t ret body
+  | .mk (.closure ps body) _ =>
+    written (ps.map fun | .mk x t a => .mk (.mk (.path ⟨[x], a⟩) a) (some t) a) none body
+  | .mk (.lambda .fn ps ret body) _ => written ps ret body
   | .mk (.path p) _ => match p.segments.map (·.text) with
     | [x] => do
       if ls.any (·.1 == x) then no "callback" s
@@ -1133,28 +1138,78 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
   | .opt _, "is_some", [] => cases (none_, truth false) (some_, truth true) .bool
   | .opt u, "unwrap_or", [d] => cases (none_, ← default_ u d) (some_, .var 0) u
   | .opt u, "map", [f] => do
-    let (y, v) ← r.callback env ls u none f
+    let (y, v) ← r.callback env ls [u] none f
     cases (none_, nothing) (some_, .con 1 [y]) (.opt v)
   | .opt u, "and_then", [f] => do
-    let (y, .opt v) ← r.callback env ls u none f | no "the result of a callback" s
+    let (y, .opt v) ← r.callback env ls [u] none f | no "the result of a callback" s
     cases (none_, nothing) (some_, y) (.opt v)
   | .opt u, "filter", [f] => do
-    let (y, _) ← r.callback env ls u (some .bool) f
+    let (y, _) ← r.callback env ls [u] (some .bool) f
     cases (none_, nothing) (some_, .ite y (same 1) nothing) t
   | .res _ _, "is_ok", [] => cases (ok, truth true) (error, truth false) .bool
   | .res _ _, "is_err", [] => cases (ok, truth false) (error, truth true) .bool
   | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← default_ u d) u
   | .res u e, "map", [f] => do
-    let (y, v) ← r.callback env ls u none f
+    let (y, v) ← r.callback env ls [u] none f
     cases (ok, .con 0 [y]) (error, same 1) (.res v e)
   | .res u e, "map_err", [f] => do
-    let (y, v) ← r.callback env ls e none f
+    let (y, v) ← r.callback env ls [e] none f
     cases (ok, same 0) (error, .con 1 [y]) (.res u v)
   | .res u e, "and_then", [f] => do
-    let (y, .res v e') ← r.callback env ls u none f | no "the result of a callback" s
+    let (y, .res v e') ← r.callback env ls [u] none f | no "the result of a callback" s
     unless sameTy depth e e' do no "the error type of a callback" s
     cases (ok, y) (error, same 1) (.res v e)
   | _, _, _ => no "method" s
+
+/-- `collect` concatenates the lists in iteration order. Only a set drops duplicates.
+For `find`, the existence test and choice evaluate the same pure prefix, including the
+first hit. Neither evaluates a later callback, which may fault. -/
+def Rec.elementsMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (u : Ty) (ordered : Bool)
+    (name : String) (f : Expr) (s : Span) : M (Core × Ty) := do
+  let collect := fun (body : Core) (v : Ty) => do
+    let values := Core.collect c body
+    if ordered then pure (values, Ty.seq v) else pure (.op .toSet [values], ← setOf env v s)
+  match name with
+  | "map" =>
+    let (y, v) ← r.callback env ls [u] none f
+    collect (.list [y]) v
+  | "flat_map" =>
+    let (y, v) ← r.callback env ls [u] none f
+    match ordered, v with
+    | true, .seq a | false, .set a => collect y a
+    | _, _ => no "the result of a callback" s
+  | "find" =>
+    unless ordered do no "method" s
+    let (y, _) ← r.callback env (("", .seq u) :: ls) [u] (some .bool) f
+    let first := Core.ite (.exists_ (.var 0) y) (.con 1 [.choose (.var 0) y]) (.con 0 [])
+    pure (.let_ c first, .opt u)
+  | "any" | "all" | "filter" | "count" =>
+    let (y, _) ← r.callback env ls [u] (some .bool) f
+    if name == "any" then return (.exists_ c y, .bool)
+    if name == "all" then return (.all c y, .bool)
+    let (zs, t) ← collect (.ite y (.list [.var 0]) (.lit (.list []))) u
+    if name == "count" then pure (.op .len [zs], .int) else pure (zs, t)
+  | _ => no "method" s
+
+/-- Bind the map once. For each key, its value becomes local 0, the key local 1.
+`map_values` takes only the value. The other callbacks take the key first. -/
+def Rec.mapMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (k v : Ty)
+    (name : String) (f : Expr) (s : Span) : M (Core × Ty) := do
+  let ls := ("", Ty.map k v) :: ls
+  let entries := fun (op : Core → Core → Core) (body : Core) =>
+    Core.let_ c (op (.op .keys [.var 0]) (.let_ (.op .get [.var 1, .var 0]) body))
+  let row := fun (value : Core) => Core.list [.con 0 [.var 1, value]]
+  match name with
+  | "map_values" =>
+    let (y, t) ← r.callback env (("", k) :: ls) [v] none f
+    pure (.op .toMap [entries .collect (row y)], ← mapOf env k t s)
+  | "any" | "all" | "filter" =>
+    let (y, _) ← r.callback env ls [k, v] (some .bool) f
+    if name == "any" then return (entries .exists_ y, .bool)
+    if name == "all" then return (entries .all y, .bool)
+    let pairs := entries .collect (.ite y (row (.var 0)) (.lit (.list [])))
+    pure (.op .toMap [pairs], .map k v)
+  | _ => no "method" s
 
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
@@ -1211,6 +1266,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .seq u, "elements", [] => do one .toSet (← setOf env u s)
   | .seq _, "slice", [a, b] =>
     return (mkOp .slice [c, ← r.check ls .int a, ← r.check ls .int b], t)
+  | .set u, name, [f] => r.elementsMethod env ls c u false name f s
+  | .seq u, name, [f] => r.elementsMethod env ls c u true name f s
+  | .map k v, name, [f] => r.mapMethod env ls c k v name f s
   | .rat, "floor", [] => one .ratFloor .int
   | .rat, "ceil", [] => one .ratCeil .int
   | .bits sg w, name, [e] => do

@@ -1,4 +1,4 @@
-"""Compare predicate binding with Spock, including the quantified two-state reader."""
+"""Compare predicate and callback binding with Spock, including the quantified two-state reader."""
 import json
 import os
 from pathlib import Path
@@ -68,6 +68,19 @@ def controls(spock: Path, guarded: Path) -> None:
             assert states == 16384 and result["engine"] == "induction", result
         else:
             assert result["failure"] == {"propertyFalse": dict(position=2, index=0)}, result
+
+    for stem, model, kind in (
+        ("direct", "prefix", "ok"), ("direct", "fault", "error"), ("direct", "miss", "invariant"),
+        ("collections", "collections", "ok"), ("collections", "kept", "ok"),
+        ("collections", "order", "invariant"), ("collections", "multiplicity", "invariant"),
+        ("collections", "keys", "invariant"),
+    ):
+        result, states = certificate(str((HERE / f"{stem}.spock").relative_to(ROOT)), model, kind)
+        if stem == "direct" and kind == "ok":
+            assert states == 12500 and result["engine"] == "induction", result
+        if kind != "ok":
+            failure = "predicateFault" if kind == "error" else "predicateFalse"
+            assert result["failure"] == {failure: {"slot": 0}}, result
 
     lane.library()
     other = str((HERE.parent / "imports/patterns.spock").relative_to(ROOT))

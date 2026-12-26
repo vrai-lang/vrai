@@ -143,14 +143,15 @@ SOURCES = [
      [("map_seq([true, false], fn(b) { if b { g } else { 0 } }) == [g, 0]",
        "map_seq([], fn(b: Bool) { if b { g } else { 0 } }) == []")],
      "refused kinds: an argument whose type nothing decides", None),
-    # what this lane does not read
+    # collection callbacks under specialization
     ("another function on a sequence", "closures", "captures",
      [("map_seq([1, 2], fn(v) { v + h }) == [1 + h, 2 + h]", "[1, 2].any(fn(v) { v > 1 })")],
-     "refused captures: a closure escapes", "safe 3"),
+     "safe 3 -", None),
     ("another function on a sequence, where no step comes", "closures", "captures",
      [("self.out.all(fn(v) { v < 4 })", "!self.out.any(fn(v: Int) { v >= 4 })")], "safe 3 -", None),
     ("a closure on a set", "closures", "captures", [("self.out.all(fn(v) { v < 4 })", "{1}.all(fn(v) { v < 4 })")],
-     "refused small: a closure escapes", "safe 3"),
+     "safe 3 -", None),
+    # what this lane does not read
     ("a closure between bars", "closures", "captures", [("self.out.all(fn(v) { v < 4 })", "self.out.all(|v| v < 4)")],
      "refused small: a closure between bars", None),
     ("a second file", "closures", "captures", [("fn map_seq<A, B>(", "use helper::one;\n\nfn map_seq<A, B>(")],
