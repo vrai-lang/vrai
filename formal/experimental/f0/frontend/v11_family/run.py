@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "FamilyControls FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
@@ -110,7 +110,10 @@ example : fits [[[.map everyNumber .never]]] 64 (.data 0) (.struct [.map (.enum 
 # A certificate closes its own goal and no other, and the one for the changed action does not close the goal of the changed source.
 CERTIFICATES = '''open Lean Meta in
 run_meta do
-  let load (path : String) : MetaM Asked := do taskOf (← graphAt path) "three_rms" "RM"
+  let load (path : String) : MetaM Asked := do
+    let g ← graphAt path
+    let (n, parts) ← markedParts g "three_rms" "RM"
+    taskOf g "three_rms" "RM" n parts
   let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
   let certs ← whole.prove "three_rms" "RM"
   let closes (t : Asked) (g : Goal) (c : Cert) : MetaM Bool := do

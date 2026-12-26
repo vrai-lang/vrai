@@ -188,8 +188,9 @@ cannot be listed or include numeric quantities, the proposer leaves this map out
 the observations. The proof still has to check the entire state and every step.
 
 In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
-Removing entries in `badges::closing` changes the map's shape and leaves the request
-open. Issuing a revoked badge in `badges::revoked` leads to a failed inspection.
+In `badges::closing` a desk can close and lose its entry. The writer tracks which
+keys remain present and proves that every remaining badge is issued. Both models
+require a full proof. In `badges::revoked` a revoked badge still fails inspection.
 
 ## Mutually exclusive counts
 

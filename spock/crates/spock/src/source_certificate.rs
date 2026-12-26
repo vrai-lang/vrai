@@ -954,6 +954,15 @@ struct Claimed<'a> {
 }
 
 impl Disposition {
+    fn finite_replay(&self) -> bool {
+        matches!(
+            self,
+            Self::VerifiedFull { engine: Engine::Finite, .. }
+                | Self::VerifiedProjected { engine: Engine::Finite, .. }
+                | Self::Refuted { engine: Engine::Finite, .. }
+        )
+    }
+
     /// None for no conclusion about states.
     fn claimed(&self) -> Option<Claimed<'_>> {
         let (steps, refinements, decided, confined, normal, scope) = match self {
@@ -2426,6 +2435,7 @@ fn judged(
         return Ok(());
     };
     anyhow::ensure!(temporal.request == sent, "stale temporal receipt");
+    anyhow::ensure!(result.finite_replay(), "temporal replay requires finite evidence");
     let Some(heard) = heard else { anyhow::bail!("property drift") };
     let (entries, properties) = (&temporal.properties, model.properties());
     let listed = entries.len() == properties.len()
@@ -2485,16 +2495,14 @@ fn newer<'a>(
     entries: &'a [Recalled],
     reader: Reader,
 ) -> anyhow::Result<Option<&'a Recalled>> {
-    let finite = matches!(
-        result,
-        Disposition::VerifiedFull { engine: Engine::Finite, .. }
-            | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
-            | Disposition::Refuted { engine: Engine::Finite, .. }
-    );
     let induction = reader == Reader::Past
         && matches!(result, Disposition::VerifiedFull { engine: Engine::Induction, .. })
         && entries.iter().all(|entry| !entry.open && entry.asks == Some(Asks::Past));
-    anyhow::ensure!(finite || induction, "a claim about {} that is not finite", reader.about());
+    anyhow::ensure!(
+        result.finite_replay() || induction,
+        "a claim about {} that is not finite",
+        reader.about()
+    );
     let (Some(claimed), Some(heard)) = (result.claimed(), heard) else {
         anyhow::bail!("property drift")
     };
@@ -4254,6 +4262,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert!(why.starts_with("engine disagrees"), "{word:?}: {why}");
         }
         for (at, why, value) in [
+            ("/engine", "temporal replay requires finite evidence", json!("induction")),
             ("/temporal/request", "stale temporal receipt", json!("")),
             ("/temporal/properties", "property drift", json!([])),
             ("/temporal/properties/0/index", "property drift", json!(1)),

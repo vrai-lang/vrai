@@ -51,9 +51,6 @@ MODELS: dict[tuple[str, str], str] = {
 
 # Cases that Rust accepts and this lane refuses, with the reason.
 STRICTER = {
-    "ok_c_any_literal": "step: a choice after an operation",
-    "ok_c_any_type": "step: a choice after an operation",
-    "ok_c_one_of_literal": "step: a choice after an operation",
     "ok_t_action_pair": "step: a value reads a handler, a state or an action",
     "ok_t_const_set_iface": "C names a handler, an effect or the state",
     "ok_t_fn_param_iface": "g names a handler, an effect or the state",
@@ -67,7 +64,6 @@ STRICTER = {
     "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
     "ok_two_ret": "step: a value reads a handler, a state or an action",
-    "q11_any_dup": "step: a choice after an operation",
     "s_ok": "an effect is not bound",
 }
 # The counter of this case has no bound, so neither search ends.
@@ -421,6 +417,14 @@ SOURCES = [
          "        State")],
      "refused take: a guard after an operation", None),
     ("unused choice after an operation", "post", "slot", UNUSED_CHOICE, "safe 32", None),
+    ("a literal with duplicate computed elements retains a choice", "post", "slot", [
+        ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
+         "any x in {self.sent + 1, self.sent + 1} { State { ..self, sent: x, net: n, clock: d } }")],
+     "safe 32", "safe 32"),
+    ("one_of still checks the continuation of a nonempty choice", "post", "slot", [
+        ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
+         "let x = one_of({self.sent + 1, 3}); State { ..self, sent: x, net: n, clock: d }")],
+     'violation ["false",1]', "invariant"),
     # Spock skips the walk of an action unused by every model. The reader
     # still applies the static range check even when no model reaches it.
     ("unused choice with a directly written range", "post", "slot", [
@@ -469,6 +473,10 @@ SOURCES = [
          "    }\n"
          "    action recv(self) -> (Slot")],
      "uncommitted", "safe 41"),
+    ("a nonempty choice cannot hide a disabled second operation", "post", "slot", [
+        ("let (n, r) = self.net.send(t % 2);",
+         "let x = one_of({0, 1}); let (n, r) = self.net.recv();")],
+     "uncommitted", None),
     ("the second operation chooses between two results", "post", "slot", [
         ("if self.full { (self, Sent::Full) } else { (Slot { full: true, to: to }, Sent::Delivered) }",
          "any { (Slot { full: true, to: to }, Sent::Delivered), (self, Sent::Full) }")],

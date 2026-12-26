@@ -201,6 +201,36 @@ def slots (depth first count : Nat) : IO Unit := do
   try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
   catch e => refuse s!"no closure: {e}"
 
+/-- For a failure at a start, partition a large first choice of init. The numbers
+only divide the work. The kernel checks every piece and finds the start again. -/
+def startPieces (s : Subject) (cert : Certificate) : Option Json := do
+  let [v] := cert.states | none
+  guard (cert.failure.isSome && s.steps.isNone && s.maps.isNone && s.context.constraints.isEmpty)
+  let p := s.context.base
+  guard (p.starts.length > replayable)
+  let (_, c) ← (F0.V11.Loads.choiceOf s.graph s.model p).toOption
+  let mut parts := #[]
+  let mut size := 0
+  let mut count := 0
+  let mut witness := false
+  let mut found := false
+  for x in c.values do
+    let .done vs false := c.run p.prog [x] | none
+    if !found && F0.V11.mem v vs then
+      witness := true
+      found := true
+    size := size + vs.length
+    count := count + 1
+    -- Aim for about a thousand starts per kernel reduction.
+    if size >= 1024 then
+      parts := parts.push (count, witness)
+      size := 0
+      count := 0
+      witness := false
+  if count > 0 then parts := parts.push (count, witness)
+  guard found
+  pure (toJson parts)
+
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
 def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
@@ -213,7 +243,8 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
     continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
+  | .whole => finish ((startPieces s cert).toList.map fun pieces => ("starts", pieces))
+  | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.

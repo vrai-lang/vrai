@@ -286,6 +286,22 @@ element: terms over cells of their own, with domains and linear facts. The 1,286
   range that may be empty is no start and hides no deadlock.
 - `auditGeneral` does not know the rule yet, so a proof with it is `unclassified`.
 
+## Binding the minimum of a set
+
+In an action, a `let` binding can ask for the minimum of a set of symbolic integers.
+With a right-to-left fold, each comparison can double the number of copies of the rest of the proof.
+When the evaluator asks for a comparison, the writer can instead use `Cert.any` with one child
+per element of the input list.
+
+- `minimumCases` evaluates the entire operand of `toSet` at its original fuel. The list must be
+  nonempty and every element must have an integer linear form. A fault or gap supplies no cases.
+- For candidate `a`, bind `a` and add `a <= b` for every input `b` in that child only.
+  `minimumCases_sound` shows that the first element of the ordered set belongs to the original
+  list and satisfies all the inequalities. At least one child therefore covers the actual value,
+  including ties. The checker requires a proof for every child, even for repeated entries.
+- The ordinary evaluator and existing comparison certificates still work. `auditGeneral` does not
+  follow the new binding cases, so a proof that uses them is unclassified.
+
 ## Step properties
 
 A row with the option `edges=N` claims the `step_properties` at entry N of the model, by

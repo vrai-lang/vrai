@@ -187,6 +187,14 @@ def picked (facts : List Atom) (body : Core) (t : Cert Unit) (inclusive : Bool :
     (ds : List Dom := [.int, .int]) (env : List Sv := [.cell 0, .cell 1]) (d : Core := span inclusive) : Bool :=
   check T (fun x s _ => known x.cube (.ok s)) noHoles 64 (ctx ds facts) [] fuel env (.any d (.ret body)) t
 def rel (o : Rel) (a b : Core) : Core := .op (.rel o) [a, b]
+
+/-- Bind the minimum and check what the continuation says about it. -/
+def minimum (body : Core) (kids : List (Cert Unit)) (args : List Core := [.var 0, .var 1])
+    (fuel : Nat := 64) : Bool :=
+  check T (fun x s _ => match s.known x.cube with | some (.bool true) => true | _ => false)
+    noHoles 64 (ctx [.int, .int]) [] fuel [.cell 0, .cell 1]
+    (.let_ (.op .min [.op .toSet [.list args]]) (.ret body)) (.any kids)
+
 /-- This pick is an integer of the range between cells 0 and 1. -/
 def takes (facts : List Atom) (p : Pick) (inclusive : Bool := true) : Bool :=
   (follow model ⟨[.int, .int], facts⟩ 64 [] 64 [.cell 0, .cell 1] (.any (span inclusive) (.ret (.var 0))) [p]).isSome

@@ -887,6 +887,14 @@ def carried(part: str, failed: str | None) -> object:
 class Evidence(unittest.TestCase):
     """Which claims `parity` accepts of a model that the ledger has no outcome for, so nothing else judges it."""
 
+    def test_a_temporal_quotient_is_still_finite_replay(self) -> None:
+        receipt = dict(statement="TemporalStatementV11.Claim", request="4d" * 32)
+        proof = dict(status="verified-full", semantics="v1.1", engine="finite", receipt=receipt,
+                     temporal=carried("temporal", None))
+        corpus["shaped"](proof)
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](dict(proof, engine="induction", receipt=dict(receipt, invariants="proposed")))
+
     def test_missing_engine_answer_is_a_notice_and_never_evidence(self) -> None:
         result = dict(status="verified-full", engine="induction", semantics="v1.1", engine_comparison="not-compared")
         receipt = dict(request="4d" * 32, statement="SourceStatementV11.Claim")
@@ -913,6 +921,7 @@ class Evidence(unittest.TestCase):
                 # A refinement failure decides a request, and a request without one needs no replay.
                 need = NEEDS.get(name)
                 listed = (status.startswith("verified") and name is None and "failure" not in result
+                          and ("temporal" not in parts or engine == "finite")
                           or status == "refuted" and name in NEEDS and engine == "finite" and states == 1
                           and (need is None or need in parts))
                 try:

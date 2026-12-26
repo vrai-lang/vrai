@@ -267,6 +267,8 @@ def evidenced(result: dict) -> None:
         history(result)
     blocks = [result[n] for n in ("temporal", "past", "branching", "chances", "confined", "behavior") if n in result]
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
+    if "temporal" in result:
+        assert result["engine"] == "finite", ("temporal replay requires finite evidence", result)
     if status == "assumptions-refuted":
         failure = result.get("failure")
         assert isinstance(failure, dict) and len(failure) == 1 and set(failure) <= {"false", "undefined"}, result

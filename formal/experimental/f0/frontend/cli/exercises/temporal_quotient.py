@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 def temporal_quotient(exercise: Exercise) -> None:
     """Use the same proposal as the CLI for the corpus cases, then replay a smaller example."""
+    from test_corpus import corpus
+
     missing = []
     for name, model in (("span_tree", "five_nodes"), ("span_tree_test", "four_nodes"), ("quicksort", "three_values")):
         request = exercise.sent(f"spock/specs/{name}.spock", model)
@@ -54,7 +56,11 @@ model countdown {
 }
 """
     exercise.place(source, text)
-    full = exercise.run(source, "countdown", "verified-full", cwd=exercise.home, room=())
+    full = exercise.run(source, "countdown", "verified-full", cwd=exercise.home, room=(), keep_receipt=True)
+    corpus["shaped"](full)
+    corpus["parity"]((source, "countdown"), full, dict(outcome="safe", scope="projected", constraints="-",
+                                                     exclusions="properties@2,fairness@3", states="540"))
+    assert full["receipt"]["statement"] == "TemporalStatementV11.Claim", full
     assert full["temporal"]["properties"] == [
         dict(position=2, index=0, standing="selected", open=False)
     ], full

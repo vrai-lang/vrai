@@ -38,8 +38,15 @@ already proves safety for every positive count on Pipeline.
   the 100,000-state ceiling on 25 December 2026. Accept any positive
   `--experimental-source-limit` that fits the platform. A closure exactly
   that large is eligible. Only a complete closure can prove safety by replay.
+  A checked counterexample needs one reachable path to a failure, even if
+  the closure is larger. The experimental trace reader preserves the type
+  and exact value of fixed-width state fields from Spock's report.
   The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
   Time, memory and separate temporal limits still apply.
+  The experimental [temporal quotient](https://github.com/vrai-lang/vrai/pull/878)
+  reduces only the search. A result still requires finite replay on the source
+  graph. An abstract cycle supplies no counterexample. A property without
+  a proof stays open along with its fairness.
 * The [26 December decision](#proof-scope-approved-26-december-2026)
   revises how the command identifies what varies. The model file stays unchanged.
 * **What counts as an every-size proof.** The theorem quantifies over the whole
@@ -139,6 +146,13 @@ kernel request builds the family and number modules separately. For an unset
 input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
+
+In the [kernel family survey](research/2026-12-26-kernel-families.md),
+declared state ranges blocked 12 unbounded requests at the proof stage.
+Symbolic preservation can now split finite control fields while keeping
+the data and its domain size symbolic. The kernel checks that initialization
+enters the cases and that every branch preserves them, including the
+declared ranges, invariants and requested deadlock check.
 
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),

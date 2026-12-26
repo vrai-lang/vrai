@@ -33,7 +33,9 @@ ROWS = {
                                "Requests stay pending."),
     "RefineStatementV11.Claim": ("refine", "p1_refine.json", [*CLOSED, "spansC", "edge", "map", "symbolic"],
                                  ["v11/controls/refine"], "A request whose spec states a fairness stays pending."),
-    "TemporalStatementV11.Claim": ("temporal", "p1_temporal.json", ["whole", "lasso"], ["v11/controls/temporal"],
+    "TemporalStatementV11.Claim": ("temporal", "p1_temporal.json", ["whole", "slots", "lasso"],
+                                   ["v11/controls/temporal", "cli/exercises/temporal_quotient.py"],
+                                   "Replay checks concrete states even when search groups them. "
                                    "A property without a proof stays open, and so does the fairness."),
     "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss", "symbolic"],
                                ["v11_past/controls.py", "cli/exercises/history_induction.py"],

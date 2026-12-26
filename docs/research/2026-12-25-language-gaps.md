@@ -129,6 +129,10 @@ Requests and models are from the corpus. "Settled" counts the models that f0 alr
 
 Translation of a setting alone does not establish its effect on a verdict.
 
+The [26 December ranking check](2026-12-26-declared-rankings.md) distinguishes
+the first readable entry on the fallback route from the entries tried by the
+proposer. It identifies which declared targets the single-entry theorem excludes.
+
 ## Types and declarations
 
 | Feature | f0 | Pipeline | Corpus models | States beyond the limit (f0) |
