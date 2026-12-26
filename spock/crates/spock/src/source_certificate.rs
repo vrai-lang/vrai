@@ -2884,10 +2884,8 @@ fn unverified(reason: String) -> Reply {
 }
 
 pub(super) fn run(args: &CheckArgs) -> ExitCode {
-    let limits = Limits {
-        seconds: args.experimental_source_seconds,
-        memory: args.experimental_source_memory,
-    };
+    let limits =
+        Limits::for_check(args.experimental_source_seconds, args.experimental_source_memory);
     let model = args.suite.model.clone();
     let refuse = move |why| {
         report(model.as_deref(), &unverified(why));
