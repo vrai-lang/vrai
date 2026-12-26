@@ -540,6 +540,14 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
   finite evidence for a temporal replay. See `just exercise-some` group `temporal_quotient`.
+* For a larger closure with a fair refinement, the experimental selector looks
+  for a path from every state to a fair stutter. For each target clause it
+  groups states on steps that can avoid the clause. If the smaller graph
+  still admits a fair cycle, it splits groups by the fairness marks reachable
+  within that component. The kernel checks the map and paths, reconstructs
+  each concrete marked edge in pieces and checks the proposed order under
+  the existing fair refinement or behavior claim. A cycle in the smaller
+  graph cannot refute the request. See `just exercise-some` group `fair_quotient`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.

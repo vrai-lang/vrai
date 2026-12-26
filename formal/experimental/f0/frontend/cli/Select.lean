@@ -47,6 +47,11 @@ def settle (scope : Report.Scope) : IO Unit := do
   if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
     refuse "projection consent required"
 
+/-- The most states that a proof is searched for. It is measured for the search that looks at each of them many times,
+    which fair requests and properties without a proof still have: a model with 305 passes here, and one with 1,236 takes
+    all of the budget. It is no time, so that a busy host gives the same claim. -/
+def searchable : Nat := 512
+
 /-- Write the packet, and a plan that only divides the kernel's work. What a claim leaves open depends on its
     outcome, so its scope is settled here once more. -/
 def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := []) : IO Unit := do
@@ -96,6 +101,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
     ("chances",p.chances.isSome), ("odds",toJson odds), ("unlikely",p.chances.isSome && p.failure.isSome),
     ("confined",p.confined.isSome), ("within",toJson within),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
+    ("fairPieces",!keeping.isEmpty && p.states > searchable),
     ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
 
@@ -549,11 +555,6 @@ def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters
     here, and one of 3,800 runs out of memory. The claim without the property is there either way. -/
 def arcs : Nat := 1250
 
-/-- The most states that a proof is searched for. It is measured for the search that looks at each of them many times,
-    which fair requests and properties without a proof still have: a model with 305 passes here, and one with 1,236 takes
-    all of the budget. It is no time, so that a busy host gives the same claim. -/
-def searchable : Nat := 512
-
 /-- The attempt log can explain a fallback even when the older proof succeeds.
     This note is outside the evidence. Failure to write it must not stop replay. -/
 private def skipped {α : Type} [ToJson α] (why : String) (entries : List (Occurrence × α)) : IO Bool := do
@@ -586,6 +587,30 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
   | .refinement tr f => if c.selected.contains f.at_ then some ⟨s.model,f,tr⟩ else none
   | _ => none
 
+/-- Search only a bounded quotient, and only for requests Spock says hold.
+    The kernel still checks every concrete step, including the simulation for
+    every judged map, and reconstructs every clause's marked graph. -/
+private def quotientRequests (f : F0.V11.FairContext) (states : List V)
+    (rs : List F0.V11.FairRefined) : List (Occurrence × Json) :=
+  rs.filterMap fun r => do
+    let p ← F0.V11.Search.quotientFair f states searchable r
+    pure (r.refined.at_, p.toJson)
+
+private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List V) (ms : Nat)
+    (proofs requests : List (Occurrence × Json)) : IO Bool := do
+  let mut s := s
+  if !proofs.isEmpty then
+    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+    s := { s with judged := some ⟨c.standings,.holds (proofs.map (·.1))⟩ }
+  if !requests.isEmpty then
+    write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+    s := { s with fair := some ⟨← Report.fairs,c.standings,.holds (proofs.map (·.1)) (requests.map (·.1))⟩ }
+  -- A search tree must be in order. Slots work in any order.
+  let states := if Report.route .replay (s.scope none) true false states.length s.fair.isSome == .whole
+    then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
+  certify s ⟨s.model,none,states⟩ ms
+  return true
+
 /-- A claim that decides a property or a request whose spec states a fairness, if there is one to be had: a fair
     behavior on which the first of them fails, or a proof for each that holds. Only one that the engine has the same
     word for is attempted, except that a behavior found here against its word goes out too, and then the binary
@@ -616,23 +641,6 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     if let some l := lasso then
       if ← certifyLasso (refuted j.at_ l) j.at_ l then return true
   if states.isEmpty then return ← skipped (noSearch states.length) c.standings
-  if states.length > searchable then
-    let holding := c.judged.filter (word ·.at_ == "holds")
-    if holding.isEmpty then
-      return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
-    let proof := F0.V11.Search.Linear.layeredProofs c states searchable
-    let proofs := holding.filterMap fun j => do
-      let p ← proof j
-      guard (p.arcs.length ≤ arcs)
-      pure (j.at_, p.toJson)
-    if proofs.isEmpty then
-      return ← skipped s!"{noSearch states.length}, no layered proof selected" c.standings
-    let some ms ← sample s states.toArray
-      | return ← skipped "state sample failed before layered replay" c.standings
-    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
-    let s := { s with judged := some ⟨c.standings,.holds (proofs.map (·.1))⟩ }
-    certify s ⟨model,none,states⟩ ms
-    return true
   -- The engine has a word on each request whose spec states a fairness, in the order of the source.
   let heard := saidFairly found
   let owing := asked.filter (·.1.standing matches .fair)
@@ -641,6 +649,27 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     (((owing.map (·.1.request.at_)).zip heard).find? fun x => decide (x.1 = k)).map (·.2)
   let claim := fun (out : FairRefineStatementV11.Outcome) => do
     return { s with fair := some ⟨← Report.fairs, c.standings, out⟩ : Subject }
+  let holding := c.judged.filter (word ·.at_ == "holds")
+  let keeping := fair.map fun f => (f, f.judged.filter (fairWord ·.refined.at_ == some "holds"))
+  if states.length > searchable then
+    if holding.isEmpty && !keeping.any (!·.2.isEmpty) then
+      return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
+    let proofs := if holding.isEmpty then [] else
+      let proof := F0.V11.Search.Linear.layeredProofs c states searchable
+      holding.filterMap fun j => do
+        let p ← proof j
+        guard (p.arcs.length ≤ arcs)
+        pure (j.at_, p.toJson)
+    let requests := match keeping with
+      | some (f, rs) => quotientRequests f states rs
+      | none => []
+    if proofs.isEmpty && requests.isEmpty then
+      let why := if keeping.any (!·.2.isEmpty) then "no layered proof or fair quotient selected"
+        else "no layered proof selected"
+      return ← skipped s!"{noSearch states.length}, {why}" c.standings
+    let some ms ← sample s states.toArray
+      | return ← skipped "state sample failed before layered replay" c.standings
+    return ← certifyDecisions s c states ms proofs requests
   if let some f := fair then
     if f.judged.any (fairWord ·.refined.at_ == some "fails") then
       if let some cert := failingFair s f then
@@ -650,8 +679,6 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
         unless fairWord r.refined.at_ == some "fails" do continue
         if let .refuted i l := F0.V11.Search.judgeF f states (.ok .leaf) r then
           if ← certifyClause (← claim (.refuted r.refined.at_ i l)) r.refined.at_ i l then return true
-  let holding := c.judged.filter (word ·.at_ == "holds")
-  let keeping := fair.map fun f => (f, f.judged.filter (fairWord ·.refined.at_ == some "holds"))
   if holding.isEmpty && !keeping.any (!·.2.isEmpty) then
     return ← skipped "no matching temporal verdict" c.standings
   let some ms ← sample s states.toArray | return false
@@ -674,18 +701,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
         | _ => pure ()
   if proofs.isEmpty && requests.isEmpty then
     return ← skipped "no temporal or fair refinement certificate selected" c.standings
-  let mut s := s
-  if !proofs.isEmpty then
-    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
-    s := { s with judged := some ⟨c.standings,.holds (proofs.map (·.1))⟩ }
-  if !requests.isEmpty then
-    write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
-    s := { s with fair := some ⟨← Report.fairs,c.standings,.holds (proofs.map (·.1)) (requests.map (·.1))⟩ }
-  -- A search tree must be in order. Slots work in any order.
-  let states := if Report.route .replay (s.scope none) true false states.length s.fair.isSome == .whole
-    then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
-  certify s ⟨model,none,states⟩ ms
-  return true
+  certifyDecisions s c states ms proofs requests
 
 /-- The proofs of the older properties that hold, for a claim that decides a newer one. -/
 def holdingOlder (c : TemporalContext) (states : List V) (word : Occurrence → String) : List (Occurrence × Json) :=
@@ -963,8 +979,16 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let states := match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
-  if states.isEmpty || states.length > searchable then
-    return ← skipped (noSearch states.length) c.asks
+  if states.isEmpty then return ← skipped (noSearch states.length) c.asks
+  if states.length > searchable then
+    let rs := c.fair.judged.filter (word ·.refined.at_ == "holds")
+    let requests := quotientRequests c.fair states rs
+    if requests.isEmpty then return ← skipped (noSearch states.length) c.asks
+    let some ms ← sample s states.toArray | return false
+    write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+    let s := claim (.holds [] (requests.map (·.1)))
+    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
+    return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
       certifyMap (claim (.violation cert.states cert.failure)) cert

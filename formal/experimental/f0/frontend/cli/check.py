@@ -73,7 +73,7 @@ GROUPS = (
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
-    (".", "Report SymReport KeyRequest KeyEvidence Select Release"),
+    (".", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
 STATEMENTS = HERE.parent / "statement_v11"
@@ -153,7 +153,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Fair\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -691,8 +691,10 @@ FAIR_CLAIM = """theorem verified : FairRefineStatementV11.Claim subject model sc
   FairRefineStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
 """
 # One request that holds, and the checks that its proof passes. Of a model with many states each takes up to a minute.
+# Proof data is reduced by the kernel. Compiling it to executable code can
+# exhaust the compiler's recursion depth on large concrete transition lists.
 KEPT = """def entry{i} : FairRefined := keptOf% {i}
-def kept{i} : FairProof := fairProof% "fair.json" {key}
+noncomputable def kept{i} : FairProof := fairProof% "fair.json" {key}
 """
 KEEPS = dict(Here="fairly.at_ (keptAt% {i}) = some entry{i}", Closed="closes fairly.temporal t kept{i}.ways = true",
              Covers="kept{i}.covers t = true", Stations="kept{i}.stations.toList.all (stationOk fairly entry{i}) = true",
@@ -874,6 +876,46 @@ def keepings(plan: dict) -> dict[str, str]:
     return parts if plan["ms"] * KERNEL_RATE > PART_SECONDS else {"Keep": "".join(parts.values())}
 
 
+def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
+    """Check the same lists in pieces. The last piece includes the entire remaining tail."""
+    parts: dict[str, str] = {}
+    join = ""
+    width = (plan["states"] + 2**depth - 1) // 2**depth
+
+    def split(name: str, rows: str, test: str, d: int, path: str) -> str:
+        if not d:
+            part = name + "At" + path
+            module = "Fair" + path
+            parts[module] = parts.get(module, "") + f"theorem {part} : ({rows}).all ({test}) = true := kernel_rfl%\n"
+            return part
+        n = width * 2**(d - 1)
+        left = split(name, f"({rows}).take {n}", test, d - 1, path + "0")
+        right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1")
+        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {n} {left} {right})"
+
+    for i in range(len(plan["keeping"])):
+        for name in ("Here", "Covers", "Images"):
+            parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
+        p = f"kept{i}"
+        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
+        stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
+        edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
+        join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
+  rw [closes, Bool.and_eq_true]
+  exact ⟨kernel_rfl%, {ways}⟩
+theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
+  FairPieces.proves (p := {p}) here{i} closed{i} covers{i} {stations} images{i} kernel_rfl% {edges}
+"""
+    return parts, join
+
+
+def with_request(plan: dict, i: int, step: str) -> str:
+    if plan.get("fairPieces"):
+        return f"(Exists.elim checked{i} (fun _ proof => {step} proof))"
+    checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
+    return f"({step} (provesF_of {checks}))"
+
+
 def kept(plan: dict, older: str, proof: str) -> str:
     """The claim about a closure on which fair requests hold. `older` says that its steps are safe, and `proof` the
     same of the plain requests. Every request is safe before any of them holds."""
@@ -882,8 +924,7 @@ def kept(plan: dict, older: str, proof: str) -> str:
 """
     held, whole = "safety.1", f"((safeT_nil judged_bound).mpr ({proof}))"
     for i in reversed(range(len(plan["keeping"]))):
-        checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
-        held = f"(holdsF fair_bound {held} safety.2 starts c (provesF_of {checks}))"
+        held = with_request(plan, i, f"holdsF fair_bound {held} safety.2 starts c")
     for i in reversed(range(len(plan["holding"]))):
         whole = f"(holdsT_each judged_bound {whole} judged{i})"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", f"⟨{whole}, {held}⟩")
@@ -896,8 +937,7 @@ def behaved(plan: dict, older: str) -> str:
 """
     held = "safety.1"
     for i in reversed(range(len(plan["keeping"]))):
-        checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
-        held = f"(requestB behavior_bound {held} safety.2 starts c (provesF_of {checks}))"
+        held = with_request(plan, i, f"requestB behavior_bound {held} safety.2 starts c")
     for i in reversed(range(len(plan["holding"]))):
         held = f"(propertyB behavior_bound {held} starts c judged{i})"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", held)
@@ -986,15 +1026,17 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
             parts |= judges
         else:
             parts["Part"] += "".join(judges.values())
-    if plan["behavior"]:
+    if plan["behavior"] or plan["fair"]:
         data += "".join(KEPT.format(i=i, key=json.dumps(key)) for i, key in enumerate(plan["keeping"]))
-        kept_ = keepings(plan) if plan["keeping"] else {}
-        return data, parts | kept_, join + behaved(plan, "Tree.safeS step_bound rfl starts c h")
-    if plan["fair"]:
-        data += "".join(KEPT.format(i=i, key=json.dumps(key)) for i, key in enumerate(plan["keeping"]))
-        return data, parts | keepings(plan), join + kept(
-            plan, "Tree.safeS step_bound rfl starts c h",
-            "safeR_of_safeF safety.1")
+        if plan.get("fairPieces"):
+            extra, checks = fair_pieces(plan, depth)
+            parts |= extra
+            join += checks
+        elif plan["keeping"]:
+            parts |= keepings(plan)
+        older = "Tree.safeS step_bound rfl starts c h"
+        return data, parts, join + (behaved(plan, older) if plan["behavior"] else
+                                    kept(plan, older, "safeR_of_safeF safety.1"))
     return data, parts, join + safe(plan, proof, "(insideC starts c)" if plan["constrained"] else "(reached_mem starts c)")
 
 
@@ -1393,6 +1435,8 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
                         lambda name: compile_module(lean, lib, job, name), HEAVY)
     subject = (HERE / "Subject.lean").read_text()
+    if plan.get("fairPieces"):
+        subject = "import FairPieces\n" + subject
     if plan["composed"]:
         if subject.count(SUBJECT) != 1:
             raise Refusal("subject template")

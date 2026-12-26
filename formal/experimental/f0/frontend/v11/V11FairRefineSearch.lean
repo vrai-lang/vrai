@@ -1,4 +1,4 @@
-import V11TemporalSearch
+import V11TemporalLinear
 import V11FairRefineQuote
 
 /-!
@@ -73,6 +73,112 @@ def judgeF (c : FairContext) (states : List V) (ways : Except (V × Option Proof
     let some arcs := p.arcs c j k.strong | return .failed "the graph is not closed"
     graphs := graphs ++ [(arcs, e)]
   return .holds { p with graphs }
+
+/-- Label states by the marks reachable while staying in a candidate fair
+    component. The solver may have discarded edges to meet a strong condition,
+    so propagate only along its remaining marked edges. -/
+private def reachableMarks (ids : Array Nat) (es : List Arc)
+    (fair : Array (Array Nat × Linear.Out)) : Array Nat := Id.run do
+  let mut keep : Std.HashSet (Nat × Nat × Nat) := ∅
+  for (nodes, edges) in fair do
+    for (row, i) in edges.zipIdx do
+      for (j, marks) in row do keep := keep.insert (nodes[i]!, nodes[j]!, marks)
+  let mut labels := Array.replicate ids.size 0
+  let mut back : Array (Array Nat) := .replicate ids.size #[]
+  for e in es do
+    let mask := Linear.maskOf e.marks
+    if keep.contains (ids[e.src]!, ids[e.dst]!, mask) then
+      labels := labels.modify e.src (· ||| mask)
+      back := back.modify e.dst (·.push e.src)
+  let mut todo := Array.range ids.size
+  while !todo.isEmpty do
+    let w := todo.back!
+    todo := todo.pop
+    for v in back[w]! do
+      let more := labels[v]! ||| labels[w]!
+      if more != labels[v]! then
+        labels := labels.set! v more
+        todo := todo.push v
+  return labels
+
+/-- Every marked arc contributes, including stutters. If a quotient component
+    still looks fair, split its classes where some members cannot reach a mark
+    that others can. Only the bounded quotient enters the solver. Its order
+    numbers the concrete stations for the existing proof. -/
+private def quotientOrder (cs : List Cond) (n limit : Nat) (es : List Arc) : Option (Array Nat × Empty) := do
+  let mut ids := Array.replicate n 0
+  let mut size := 1
+  for _ in [0:limit] do
+    let mut out : Linear.Out := .replicate size #[]
+    let mut seen : Std.HashSet (Nat × Nat × Nat) := ∅
+    for e in es do
+      let a := ids[e.src]!
+      let b := ids[e.dst]!
+      let mask := Linear.maskOf e.marks
+      unless seen.contains (a, b, mask) do
+        seen := seen.insert (a, b, mask)
+        out := out.modify a (·.push (b, mask))
+    let (fair, order, p) := Linear.solve cs out
+    if fair.isEmpty then
+      let mut number := Array.replicate size 0
+      for (v, i) in order.zipIdx do number := number.set! v i
+      return (ids.map (number[·]!), p 0)
+    let labels := reachableMarks ids es fair
+    let mut classes : Std.HashMap (Nat × Nat) Nat := ∅
+    for i in [0:n] do
+      let key := (ids[i]!, labels[i]!)
+      let k := classes.getD key classes.size
+      if k == classes.size then
+        guard (k < limit)
+        classes := classes.insert key k
+      ids := ids.set! i k
+    guard (classes.size > size)
+    size := classes.size
+  none
+
+/-- A concrete path to a fair stutter from each state, and a bounded proof per
+    target clause. An abstract cycle is never evidence of a violation. -/
+def quotientFair (c : FairContext) (states : List V) (limit : Nat) (f : FairRefined) : Option FairProof := do
+  let goals := f.goals.fairness
+  let model := c.model.fairness
+  let vs := states.toArray.qsort fun v w => v.cmp w == .lt
+  let place := vs.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
+  let mut back : Array (Array Nat) := .replicate vs.size #[]
+  let mut ways : Array (Option Way) := .replicate vs.size none
+  let mut queue := #[]
+  let mut images : Std.TreeMap V (List (List V)) V.cmp := ∅
+  let mut stations : Array (V × Station) := #[]
+  for (v, i) in vs.zipIdx do
+    let .ok a := f.refined.imageOf v | none
+    unless images.contains a do
+      let moves ← goals.clauses.mapM fun k => do
+        let .ok ws := goals.changes k a | none
+        pure ws
+      images := images.insert a moves
+    let taken ← model.clauses.mapM fun k => do
+      let .ok ws := model.changes k v | none
+      pure ws
+    if taken.all (·.isEmpty) then
+      ways := ways.set! i (some (.loop ⟨[],v,[]⟩))
+      queue := queue.push i
+    let next := legal.steps c.program v
+    for w in next do
+      let j ← place.get? w
+      back := back.modify j (·.push i)
+    stations := stations.push (v, ⟨List.replicate goals.clauses.length i, a, next, taken⟩)
+  let paths ← Linear.towards vs back ways queue
+  let raw : FairProof := ⟨paths, treeOf stations.toList, treeOf images.toList, []⟩
+  let mut numbers := #[]
+  let mut graphs := #[]
+  for (k, j) in goals.clauses.zipIdx do
+    let es ← raw.arcs c j k.strong
+    let (ids, empty) ← quotientOrder (condsOf c k.strong) vs.size limit es
+    numbers := numbers.push ids
+    -- FairPieces reconstructs the concrete edges inside the proof.
+    graphs := graphs.push (([] : List Arc), empty)
+  let numbered := stations.toList.zipIdx.map fun ((v, st), i) =>
+    (v, { st with nums := numbers.toList.map (·[i]!) })
+  pure { raw with stations := treeOf numbered, graphs := graphs.toList }
 
 partial def valueText : V → String
   | .bool b => toString b
