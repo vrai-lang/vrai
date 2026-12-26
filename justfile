@@ -1,6 +1,14 @@
 review-render:
     python3 tools/review/review.py render
 
+# Fetch and merge origin/main. After resolving and staging source conflicts, run again.
+merge-main:
+    python3 -B tools/merge_main.py
+
+# Replay historical merges in temporary clones. Requires full history and the Lean toolchain.
+merge-main-test:
+    python3 -B tools/test_merge_main.py -v
+
 f0-ci-check: ci-concurrency
     actionlint -shellcheck='' .github/workflows/f0-*.yml
     python3 -B -m unittest discover -s ci -p 'test_cache_keys.py'
