@@ -186,11 +186,6 @@ def sample (s : Subject) (states : Array V) (most : Nat := 40) : IO (Option Nat)
     if let some (maps, _) := s.maps then unless F0.V11.goodR maps .leaf v do return none
   return some (((← IO.monoMsNow) - start + 1) * n / max 1 few.length)
 
-/-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
-def slots (depth first count : Nat) : IO Unit := do
-  try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
-  catch e => refuse s!"no closure: {e}"
-
 /-- Propose a single table of ways to jointly fair loops. Absence of a
     witness leaves the safety certificate and the original omission intact. -/
 def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
@@ -200,6 +195,11 @@ def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
   let some space := F0.V11.Search.Linear.spaceOf c states | return
   let some ways := F0.V11.Search.Linear.waysOf c space | return
   write "continuation.json" (ways.toJson F0.V11.Way.toJson)
+
+/-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
+def slots (depth first count : Nat) : IO Unit := do
+  try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
+  catch e => refuse s!"no closure: {e}"
 
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
