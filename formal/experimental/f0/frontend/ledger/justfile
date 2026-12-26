@@ -21,8 +21,7 @@ record dir: && write
     python3 -B hosted.py record "{{dir}}"
 
 # Run the CLI's 294 identities on GitHub's runners, for the head of a pushed branch, and compare them with
-# coverage.tsv. `models` are file::model names, for a trial. The summary says what the attempt at a proof by induction
-# added to each model, with the median and p95.
+# coverage.tsv. Pass `quick` for partial feedback or file::model names for a trial.
 hosted ref *models:
     gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(trim("baseline " + models))}}
 
@@ -46,3 +45,7 @@ hosted-shard binary home out index:
 # Compare the artifacts of the shards under `found` with coverage.tsv.
 hosted-summary found out:
     python3 -B hosted.py summary "{{found}}" "{{out}}"
+
+# Replace the reviewed scheduling costs from a finished full run. Fetch its commit first.
+hosted-times run:
+    python3 -B hosted.py times {{quote(run)}}

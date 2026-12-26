@@ -379,7 +379,7 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
     evaluated (← mkEq (← mkAppM ``nth #[← mkAppM ``Script.ts #[tE], i]) (← mkAppM ``Option.some #[← mkAppM field #[tE]]))
   let settled := mkAppN (mkConst ``Settled.mk) #[tE, invs, nextE, initE, ← at_ nextE ``Script.next, ← at_ initE ``Script.init, declared,
     ← evaluated (← mkEq (← mkAppM ``Kd.full #[SE]) yes), ← evaluated (← mkEq (← mkAppM ``Script.fine #[tE]) yes), found]
-  let safe := mkAppN (mkConst ``safe_symbolic) #[P, K, tE, nextE, initE, invs, uniform, free, settled]
+  let safe := mkAppN (mkConst ``safe_symbolic) #[mkConst ``atomElems, P, K, tE, nextE, initE, invs, uniform, free, settled]
   declare (ns ++ `safe) (← safeGoal P K initE) safe true
   logInfo m!"symbolic-preservation (clauses={t.clauses.length}, inductive={more.length}, goals={goals.length}, moves={(certs.map Cert.size).foldl (· + ·) 0})"
   -- The claims.

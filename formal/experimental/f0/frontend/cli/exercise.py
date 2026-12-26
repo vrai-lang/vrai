@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import ctypes
+import inspect
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,10 @@ sys.path.insert(0, str(check.HERE.parent / "canonical"))
 import names  # noqa: E402 - share the canonical reader's controls.
 sys.path.append(str(check.HERE.parent))
 from worker_limit import limited  # noqa: E402
+from suite_files import files, require_unique  # noqa: E402
+
+EXERCISES = check.HERE / "exercises"
+Group = Callable[["Exercise"], None]
 
 ROOT = check.HERE.parents[4]
 LOST = "spock/specs/lost_update.spock"
@@ -60,6 +65,12 @@ TOWNS = "formal/experimental/f0/frontend/v11_branch/controls/plain.spock"
 INNER = "formal/experimental/f0/frontend/v11_branch/controls/nested.spock"
 BOUNDS = "formal/experimental/f0/frontend/v11_branch/controls/bounded.spock"
 BESIDE = "formal/experimental/f0/frontend/v11_branch/controls/mixed.spock"
+COIN = "spock/examples/retry_delivery.spock"
+RETRYING = "spock/specs/retrying_delivery.spock"
+DRAWS = "formal/experimental/f0/frontend/v11_prob/controls/chances.spock"
+UNREAD = "formal/experimental/f0/frontend/v11_prob/controls/refused.spock"
+# Written for the engine's packed states, before there was a proof about chances.
+PACKED = "spock/crates/spock/tests/fixtures/packed_probability.spock"
 MAPS = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
 PETERSON = "spock/specs/peterson.spock"
 LOCKED = "spock/specs/increment_locked.spock"
@@ -124,9 +135,9 @@ def judged(*states: object, position: int = 3) -> list[dict]:
 
 
 def recalled(found: dict) -> list[object]:
-    """The same of a claim about the past or a deadline, or about branching time: what each asks, with `open` after it if it
+    """The same of a claim about the past or a deadline, about branching time or about chances: what each asks, with `open` after it if it
     is. "older" is a property of the older kind."""
-    entries = found["branching" if "branching" in found else "past"]["properties"]
+    entries = next(found[name] for name in ("branching", "chances", "past") if name in found)["properties"]
     assert [e["index"] for e in entries] == list(range(len(entries))), found
     for e in entries:
         # The newer reader judges only what the older one has no meaning for.
@@ -225,6 +236,25 @@ impl State {
     fn low(self) -> Bool { self.n <= 1 }
 }
 model m { init = State::init; next = State::%s; invariants = [State::%s]; %s }
+"""
+# More states than a proof in one piece takes. Each step up may fail, and with `waits` the scheduler need not try.
+LADDER = """
+struct State { n: 0..=40 }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        any {
+            { require self.n < 40; random up in {false, true} { if up { State { n: self.n + 1 } } else { self } } },
+            { require self.n == 40 || WAITS; self },
+        }
+    }
+    fn top(self) -> Bool { self.n == 40 }
+    fn arrives() -> Temporal { almost_surely(eventually(State::top)) }
+    fn may_arrive() -> Temporal { positively_exists(eventually(State::top)) }
+}
+const WAITS: Bool;
+model climbs { const WAITS = false; init = State::init; next = State::next; properties = [State::arrives, State::may_arrive]; }
+model stays { const WAITS = true; init = State::init; next = State::next; properties = [State::may_arrive, State::arrives]; }
 """
 COUNTER = """
 struct State {{ credit: Int }}
@@ -1881,6 +1911,7 @@ print(json.dumps(result))
                 (FERRY, "recurring_windows", "verified-full", "TemporalStatementV11.Claim"),
                 (RELEASE, "reviewed_release", "verified-full", "PastStatementV11.Claim"),
                 (ROUTES, "can_wait_forever", "verified-full", "BranchStatementV11.Claim"),
+                (COIN, "fair_coin", "verified-full", "ProbStatementV11.Claim"),
                 (CONFINED, "known", "verified-full-constrained", "ConfinedStatementV11.Claim"),
                 (FAIRLY, "arrives", "verified-full", "FairRefineStatementV11.Claim"),
                 (MAIL, "hr", "verified-full", "ComposeStatementV11.Claim"),
@@ -1904,8 +1935,9 @@ print(json.dumps(result))
                 "result['refinements'] = []")
         past = temporal.replace("temporal", "past", 1).replace("open=False", "asks='past', open=False")
         branching = temporal.replace("temporal", "branching", 1).replace("open=False", "asks='branching', open=False")
+        chances = temporal.replace("temporal", "chances", 1).replace("open=False", "asks='almost-surely', open=False")
         for path, model in [(MAIL, "hr"), (RING, "fifo"), (BATCH, "calibrated_batch")]:
-            for name, forged in [("properties", temporal), ("the past", past), ("branching time", branching),
+            for name, forged in [("properties", temporal), ("the past", past), ("branching time", branching), ("chances", chances),
                                  ("fair requests", fair)]:
                 self.tampered(f"{name} beside {model}", forged, "parts that no statement has together", path, model)
         self.tampered("a symmetry beside assumptions", "result['symmetry'] = dict(position=0, type='T', states=1)",
@@ -3321,6 +3353,221 @@ print(json.dumps(result))
             if "refinements" in found:
                 assert all(not r["open"] for r in found["refinements"]), found
 
+    def chances(self) -> None:
+        """The properties about chances, from the binary, with nothing said of any model. Each result lists the states, and is
+        about all positive weights."""
+        run = self.run
+        surely, always, somehow = "almost-surely", "positively-all", "positively-exists"
+        for source, model, asks in [(COIN, "fair_coin", [surely]), (RETRYING, "retry", [surely, always]),
+                                    (PACKED, "packed", [surely]), (DRAWS, "one_draw", [surely, always, somehow]),
+                                    (DRAWS, "turns", [surely, always, somehow]), (DRAWS, "nothing_to_draw", [surely, always, somehow]),
+                                    (DRAWS, "already_there", [surely, always, somehow])]:
+            full = run(source, model, "verified-full")
+            assert recalled(full) == asks and set(full["chances"]) == {"request", "properties"}, full
+            assert full == dict(status="verified-full", engine="finite", semantics="v1.1", chances=full["chances"]), full
+
+        # One that fails leaves the others open, also one that holds. The start shows it, and the count is of all states.
+        for source, model, at, count, asks, start in [
+                (COIN, "scheduler_can_refuse", 3, 2, [surely], dict(delivered=False)),
+                (RETRYING, "may_park", 4, 2, [(somehow, "open"), always], dict(status="Waiting")),
+                (RETRYING, "may_lose", 4, 3, [(always, "open"), surely], dict(status="Waiting"))]:
+            # `expect` is no evidence, so it stays open and needs consent.
+            assert run(source, model, "unverified")["reason"].startswith(CONSENT_REQUIRED)
+            bad = run(source, model, "refuted", CONSENT)
+            assert bad["failure"] == broken(at, len(asks) - 1) and bad["states"] == count and recalled(bad) == asks, bad
+            assert bad["engine"] == "finite" and bad["chances"]["failing"] == dict(start=start), bad
+            assert ["properties", at] in bad["scope"]["omitted"] or len(asks) == 1, bad
+        # Written for the reader of the language, in the old form of a closure. As it is it stops at 3, which refutes it before any
+        # question. Without that check 4 is a trap: two draws of a face can miss 3.
+        old, new, ask = "|s: State| s.value >= 2", "fn(s: State) { s.value >= 2 }", "properties = [State::as_"
+        case = "tools/surface/cases/case0011.spock"
+        stops = run(self.mutate("stops.spock", case, (old, new)), "sample", "refuted", CONSENT, cwd=self.home)
+        assert stops["failure"] == "deadlock" and "chances" not in stops, stops
+        assert ["properties", 2] in stops["scope"]["omitted"], stops
+        faces = self.mutate("faces.spock", case, (old, new), (ask, "deadlock = false; " + ask))
+        bad = run(faces, "sample", "refuted", CONSENT, cwd=self.home)
+        assert recalled(bad) == [surely, (always, "open"), (somehow, "open")] and bad["states"] == 5, bad
+        assert bad["chances"]["failing"] == dict(start=dict(value=0)), bad
+        # Two arms in place of one draw, a trap, and one of two starts.
+        for model in ("two_arms_surely", "two_arms_all", "may_trap_surely", "one_bad_start", "never_there"):
+            assert set(run(DRAWS, model, "refuted", CONSENT)["chances"]["failing"]) == {"start"}, model
+        assert recalled(run(DRAWS, "two_arms_some", "verified-full")) == [somehow]
+
+        # A change of the source changes the verdict: the draw becomes a choice of the scheduler, which may refuse forever.
+        name = self.mutate("no_loss.spock", RETRYING, ("const CAN_LOSE = true;", "const CAN_LOSE = false;"))
+        assert recalled(run(name, "may_lose", "verified-projected", CONSENT, cwd=self.home)) == [always, surely]
+
+        # A closure by slot. Its proof goes through the other theorem about the reachable states.
+        self.place("ladder.spock", LADDER)
+        assert recalled(run("ladder.spock", "climbs", "verified-full", cwd=self.home)) == [surely, somehow]
+        stays = run("ladder.spock", "stays", "refuted", CONSENT, cwd=self.home)
+        assert recalled(stays) == [(somehow, "open"), surely] and stays["states"] == 41, stays
+
+        # The engine refuses these models, so there is no request to Lean and no verdict.
+        for model in ("picks", "nothing_random", "draws_at_the_start", "mixed_kinds", "constrained", "fair"):
+            proc = subprocess.run([self.binary, "check", UNREAD, "--model", model, "--experimental-source-certificate", *ROOM, CONSENT],
+                                  cwd=ROOT, capture_output=True, text=True, timeout=600)
+            assert proc.returncode not in (0, 1) and not any(f'"{claim}"' in proc.stdout for claim in CLAIMS), (model, proc)
+
+    def chances_receipts(self) -> None:
+        """The binary withholds a receipt about chances that was changed. It reads each question from its own model."""
+        said, claim, shown = "result['chances']", "property drift", "failure drift"
+        entry = f"{said}['properties'][0]"
+        for name, edit, why in [
+                ("a stale digest", f"{said}['request'] = '0' * 64", "stale temporal receipt"),
+                ("a general engine", "result['engine'] = 'induction'", "a claim about chances that is not finite"),
+                ("no entries", f"{said}['properties'] = []", claim),
+                ("another question", f"{entry}['asks'] = 'positively-exists'", claim),
+                ("branching time", f"{entry}['asks'] = 'branching'", claim),
+                ("no question", f"{entry}['asks'] = None", claim),
+                ("one of the oldest reader", f"{entry}['standing'] = 'selected'", claim),
+                ("another place", f"{entry}['index'] = 1", claim),
+                ("one left out", f"del {said}['properties'][1]", claim),
+                ("a hidden omission", f"{entry}['open'] = True", "property scope drift"),
+                ("a start beside a proof", f"{said}['failing'] = dict(start={{}})", shown),
+                ("as branching time", "result['branching'] = result.pop('chances'); "
+                 "result['receipt']['statement'] = 'BranchStatementV11.Claim'", claim)]:
+            self.tampered(f"chances, {name}", edit, why, RETRYING, "retry")
+        for name, edit, why in [
+                ("no start", f"del {said}['failing']", shown),
+                ("a path for a start", f"{said}['failing'] = dict(path=[{said}['failing']['start']])", shown),
+                ("another property", "result['failure']['propertyFalse']['index'] = 0", claim),
+                # The other one holds, and this claim says nothing of it.
+                ("credit for the open one", f"{entry}['open'] = False", "property scope drift"),
+                ("credit for it in the scope as well",
+                 f"{entry}['open'] = False; result['scope']['omitted'].remove(['properties', 4])", claim),
+                ("a failure as a proof", f"del {said}['failing'], result['failure'], result['states']; "
+                 "result['status'] = 'verified-projected'", "engine disagrees: it does not find that property 1 holds")]:
+            self.tampered(f"unlikely, {name}", edit, why, RETRYING, "may_park")
+
+    def chances_boundary(self) -> None:
+        """Break the evidence about chances, and what the packet says of it. The kernel and the audit refuse."""
+        def write(job: Path, name: str, data: dict) -> None:
+            (job / f"{name}.json").write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+        def read(job: Path, name: str) -> dict:
+            return json.loads((job / f"{name}.json").read_text())
+
+        def proposed(name: str, source: str, model: str) -> tuple[Path, dict]:
+            job, inputs = self.job(name, source, model, engine=self.exported(source, model))
+            plan = read(job, "plan")
+            assert plan["chances"] and not any(plan[k] for k in ("branching", "past", "temporal")), (name, plan)
+            assert plan["route"] == "whole", (name, plan)
+            check.prove(self.lean, self.lib, job, inputs)
+            return job, inputs
+
+        def refused(name: str, job: Path, inputs: dict, why: str) -> None:
+            self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+            log = (job / "Audit.log").read_text()
+            assert why in log.lower(), (name, log[:2000])
+            (job / "audited.json").unlink(missing_ok=True)
+
+        def unproved(name: str, job: Path, why: str = "(kernel)") -> None:
+            (job / "Verify.olean").unlink(missing_ok=True)
+            self.rejected(name, "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert why in (job / "Verify.log").read_text(), (name, (job / "Verify.log").read_text()[:2000])
+
+        def whole(job: Path, inputs: dict) -> dict:
+            check.compile_module(self.lean, self.lib, job, "Verify")
+            return check.inspect_job(self.lean, self.lib, job, inputs)
+
+        # One that holds: a number for each state, and no way to a state without one.
+        job, inputs = proposed("coin", COIN, "fair_coin")
+        good = read(job, "odds")
+        odds = good["properties"]["3.0"]["odds"]
+        assert len(odds["draws"]) == 2 and not odds["leads"], odds
+        states = read(job, "cert")["states"]
+        for name, edit in [("no numbers", dict(odds, draws=[])), ("equal numbers", dict(odds, draws=[[s, 0] for s in states])),
+                           ("a trap", dict(odds, leads=[[s, i] for i, s in enumerate(states)]))]:
+            write(job, "odds", dict(good, properties={"3.0": dict(odds=edit)}))
+            unproved(f"odds, {name}", job)
+        write(job, "odds", dict(good, properties={"3.1": dict(odds=odds)}))
+        unproved("odds of another property", job, "error")
+        write(job, "odds", dict(good, properties={}))
+        unproved("odds of no property", job, "error")
+        write(job, "odds", good)
+        assert whole(job, inputs)["status"] == "verified-full"
+        packet = read(job, "packet")
+        said, entry = packet["chances"], packet["chances"]["properties"][0]
+        for name, edit in [
+                ("a stale digest", dict(chances=dict(said, request="0" * 64))),
+                ("another question", dict(chances=dict(said, properties=[dict(entry, asks="positively-all")]))),
+                ("nothing asked", dict(chances=dict(said, properties=[dict(entry, asks=None)]))),
+                ("an open property", dict(chances=dict(said, properties=[dict(entry, open=True)]))),
+                ("no properties", dict(chances=None)),
+                ("a failure", dict(chances=dict(said, failing=dict(start=dict(delivered=False))))),
+                ("the part of branching time", dict(chances=None, branching=dict(said, properties=[dict(entry, asks="branching")]))),
+                ("a general strategy", dict(strategy="symbolic"))]:
+            write(job, "packet", dict(packet, **edit))
+            refused(f"chances packet, {name}", job, inputs, "evidence drift")
+        write(job, "packet", packet)
+        (job / "odds.json").rename(job / "kept.json")
+        refused("chances, a proof without its evidence", job, inputs, "mismatch")
+        (job / "kept.json").rename(job / "odds.json")
+        # Evidence about another kind has no place beside it.
+        write(job, "branch", dict(good, properties={}))
+        refused("chances, beside branching time", job, inputs, "a proof without a property")
+        (job / "branch.json").unlink()
+
+        # One that fails in the same source: its numbers, its start, and what the packet says.
+        lost, lost_inputs = proposed("refuses", COIN, "scheduler_can_refuse")
+        found = check.inspect_job(self.lean, self.lib, lost, lost_inputs)
+        assert (found["status"], found["failure"], found["states"]) == ("refuted", broken(3), 2), found
+        verify = (job / "Verify.olean").read_bytes()
+        shutil.copyfile(lost / "Verify.olean", job / "Verify.olean")
+        refused("the refutation of another model", job, inputs, "mismatch")
+        (job / "Verify.olean").write_bytes(verify)
+        good = read(lost, "odds")
+        entry = good["properties"]["3.0"]
+        [away] = [s for s in read(lost, "cert")["states"] if s != entry["start"]]
+        for name, edit in [("another start", dict(entry, start=away)),
+                           ("no way to the trap", dict(entry, odds=dict(entry["odds"], leads=[]))),
+                           ("the numbers of a fair coin", dict(entry, odds=odds))]:
+            write(lost, "odds", dict(good, properties={"3.0": edit}))
+            unproved(f"unlikely, {name}", lost)
+        write(lost, "odds", dict(good, properties={"3.0": dict(odds=entry["odds"])}))
+        unproved("unlikely, as a proof", lost, "error")
+        write(lost, "odds", good)
+        assert whole(lost, lost_inputs)["failure"] == broken(3)
+        packet = read(lost, "packet")
+        for name, edit in [("no failure", dict(failure=None)), ("another count", dict(states=1)),
+                           ("another property", dict(failure=broken(3, 1))),
+                           ("no start", dict(chances=dict(packet["chances"], failing=None)))]:
+            write(lost, "packet", dict(packet, **edit))
+            refused(f"unlikely packet, {name}", lost, lost_inputs, "evidence drift")
+        write(lost, "packet", packet)
+        assert check.inspect_job(self.lean, self.lib, lost, lost_inputs)["failure"] == broken(3)
+
+        for name, claim in [
+                ("branching time", "BranchStatementV11.Claim Job.subject Job.model .Full [] none [] [] answers% [] [⟨3, 0⟩] "
+                 "(.holds [] [] [⟨3, 0⟩])"),
+                ("one more", "ProbStatementV11.Claim Job.subject Job.model .Full [] none [] [] answers% [] [] [⟨3, 0⟩, ⟨3, 1⟩] "
+                 "(.holds [⟨3, 0⟩, ⟨3, 1⟩])")]:
+            (job / "Forged.lean").write_text("import Verify\nimport ProbStatementV11\n"
+                                             f"example : {claim} := Job.verified\n")
+            self.rejected(f"a claim about chances, {name}", "Forged failed", check.compile_module, self.lean, self.lib, job, "Forged")
+            assert "mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
+        # The module that finds the numbers may not be under a proof.
+        text = (job / "Verify.lean").read_text()
+        inputs["Verify.lean"] = ("import V11ProbSearch\n" + text).encode()
+        (job / "Verify.lean").write_bytes(inputs["Verify.lean"])
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        refused("V11ProbSearch imported", job, inputs, "second reader or search under")
+        inputs["Verify.lean"] = text.encode()
+        (job / "Verify.lean").write_text(text)
+        assert whole(job, inputs)["status"] == "verified-full"
+
+        # The engine's word chooses what to attempt and is never believed.
+        for name, model, word, found in [
+                ("fails-of-sure", "fair_coin", "fails", (False, False)),
+                ("holds-of-unsure", "scheduler_can_refuse", "holds", (True, True)),
+                ("no-word-of-chances", "fair_coin", "unknown", (False, False))]:
+            engine = self.exported(COIN, model)
+            job, _ = self.job(name, COIN, model, engine=dict(engine, temporal=dict(engine["temporal"], answers=[word])))
+            plan = read(job, "plan")
+            assert (plan["chances"], plan["unlikely"]) == found, (name, plan)
+        print("the engine's word on chances gives no credit", flush=True)
+
     def temporal_slices(self) -> None:
         """A closure by slot. The proof of the property is a module of its own, and none may be left out."""
         source, model = "spock/specs/cat.spock", "even_boxes"
@@ -3653,7 +3900,7 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
         at = verify.index("theorem verified")
-        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, past=False, branching=False, confined=False, fair=False, behavior=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, past=False, branching=False, chances=False, confined=False, fair=False, behavior=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
         (job / "Verify.lean").write_text(narrow)
         inputs["Verify.lean"] = narrow.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
@@ -4409,13 +4656,10 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         assert self.run(LOST, "two_procs", "refuted", HOME=str(self.home / "cold-refutation"))["states"] == 5
         assert not list(self.home.rglob("verified.json"))
 
-
-def main(binary: Path, dump: Path, names: list[str]) -> None:
-    os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
-    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["HOME"] = tmp
-        exercise = Exercise(binary, dump, Path(tmp))
+    @classmethod
+    def groups(cls) -> tuple[list[Group], list[Group]]:
+        """Unbound so the hosted planner needs neither the compiler nor a cache."""
+        exercise = cls
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources,
                   exercise.shared_names, exercise.parts,
@@ -4428,16 +4672,41 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.temporal_suffixes, exercise.past, exercise.past_receipts,
                   exercise.branching, exercise.branching_receipts, exercise.branching_boundary,
+                  exercise.chances, exercise.chances_receipts, exercise.chances_boundary,
                   exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,
                   exercise.limits, exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
                   exercise.omissions, exercise.ghosts]
         # Groups share only the sealed library, the review index and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
+        for path in files(EXERCISES, ".py"):
+            name = path.stem
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                raise ValueError(f"invalid exercise name: {path}")
+            try:
+                group = runpy.run_path(str(path)).get(name)
+            except SystemExit as error:
+                raise ValueError(f"exercise exited while loading {path}") from error
+            if (not inspect.isfunction(group) or group.__name__ != name or inspect.iscoroutinefunction(group)
+                    or inspect.isgeneratorfunction(group) or inspect.isasyncgenfunction(group)):
+                raise ValueError(f"expected def {name}(exercise) in {path}")
+            inspect.signature(group).bind(None)
+            groups.append(group)
+        require_unique(g.__name__ for g in [*groups, *last])
+        return groups, last
+
+
+def main(binary: Path, dump: Path, names: list[str]) -> None:
+    groups, last = Exercise.groups()
+    os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
+    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["HOME"] = tmp
+        exercise = Exercise(binary, dump, Path(tmp))
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
             groups, last = [known[n] for n in names if known[n] in groups], [known[n] for n in names if known[n] in last]
-        def whole(group: Callable[[], None]) -> None:
-            group()
+        def whole(group: Group) -> None:
+            group(exercise)
             print("group passed:", group.__name__, flush=True)
 
         with ThreadPoolExecutor(limited(5)) as pool:

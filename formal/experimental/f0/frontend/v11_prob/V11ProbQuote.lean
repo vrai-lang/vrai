@@ -4,7 +4,7 @@ import V11BranchQuote
 /-!
 # Quoting properties about chances and their certificates
 
-As in `V11BranchQuote`, this only writes literals. The kernel checks each context against `readQ`, and each certificate by the
+As in `V11BranchQuote`, this only writes literals. The kernel checks each context against `readD`, and each certificate by the
 functions of `V11ProbCert`. A certificate file has the two lists of numbers for each property that is judged here, and for one
 that fails also the start where it does.
 -/
@@ -13,14 +13,14 @@ namespace F0.V11
 open Lean Elab Term
 
 deriving instance ToExpr for Question
-deriving instance ToExpr for JudgedQ
+deriving instance ToExpr for JudgedD
 deriving instance ToExpr for ProbContext
 deriving instance ToExpr for Odds
 
-/-- What `readQ` gives for a model of an exported graph. -/
+/-- What `readD` gives for a model of an exported graph. -/
 elab "questioned% " path:str model:str : term => do
   let _ ← temporalContextFile path.getString model.getString
-  match readQ (← graphFile path.getString) model.getString with
+  match readD (← graphFile path.getString) model.getString with
   | .ok c => return toExpr c
   | .error _ => throwError "properties: no meaning"
 

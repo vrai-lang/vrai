@@ -17,6 +17,10 @@ Names are numbers. A binder at depth `d` binds the name `d`.
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 structure Cell where
   path : List Nat
   key : Option Nat

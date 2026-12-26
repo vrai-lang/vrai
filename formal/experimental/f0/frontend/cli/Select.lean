@@ -7,6 +7,7 @@ import V11BehaviorSearch
 import V11PastSearch
 import V11BranchSearch
 import V11BranchWitness
+import V11ProbSearch
 import V11ConfinedSearch
 import V11OrbitSearch
 import V11Hint
@@ -59,7 +60,8 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   -- way of a normal form.
   let fair := p.fair.isSome
   let behavior := p.behavior.isSome
-  let judged := p.temporal.isSome || p.past.isSome || p.branching.isSome || p.confined.isSome || fair || behavior
+  let judged := p.temporal.isSome || p.past.isSome || p.branching.isSome || p.chances.isSome || p.confined.isSome ||
+    fair || behavior
   let composed := (← Report.composed).isSome
   let holding := if p.failure.isSome then [] else
     (((p.temporal.map (·.properties)).or (p.behavior.map (·.properties))).getD []).filterMap fun e => if e.left then none else some (F0.V11.occurrenceKey e.at_)
@@ -75,18 +77,21 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   let holding := holding ++ ones (·.isNone)
   let recalled := recalled ++ ones (· matches some (.timed _))
   let forks := ones (· matches some .branching)
+  -- A claim about chances has no other kind, and one of those may be decided because it fails too.
+  let odds := (((p.chances.map (·.properties)).getD []).filter (!·.entry.left)).map (F0.V11.occurrenceKey ·.entry.at_)
   let within := if p.failure.isSome then [] else
     ((p.confined.map (·.properties)).getD []).filterMap fun e => if e.left then none else some (F0.V11.occurrenceKey e.at_)
   let keeping := if p.failure.isSome then [] else
     (((p.fair.map (·.owed)).or (p.behavior.map (·.owed))).getD []).filterMap fun (k, o, left) =>
       if left || !o.judged then none else some (F0.V11.occurrenceKey k)
   let plan : List (String × Json) := [("semantics",p.semantics),
-    -- Whether the evidence is a closure. It is one too if a property of branching time fails.
-    ("safe",p.failure.isNone || p.branching.isSome),
+    -- Whether the evidence is a closure. It is one too if a property of branching time or about chances fails.
+    ("safe",p.failure.isNone || p.branching.isSome || p.chances.isSome),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged || composed),
     ("maps",p.refinements.isSome || judged || composed), ("temporal",p.temporal.isSome), ("holding",toJson holding),
     ("past",p.past.isSome), ("recalled",toJson recalled),
     ("branching",p.branching.isSome), ("forks",toJson forks), ("forked",p.branching.isSome && p.failure.isSome),
+    ("chances",p.chances.isSome), ("odds",toJson odds), ("unlikely",p.chances.isSome && p.failure.isSome),
     ("confined",p.confined.isSome), ("within",toJson within),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
     ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
@@ -125,7 +130,9 @@ structure Subject where
   recalling : Option Report.Recalling := none
   /-- The same if it decides one of branching time. Then the two before are none. -/
   forking : Option Report.Forking := none
-  /-- The same if it decides one within constraints. Then the two before are none. -/
+  /-- The same if it decides one about chances. Then the three before are none. -/
+  chancing : Option Report.Chancing := none
+  /-- The same if it decides one within constraints. Then the ones before are none. -/
   confining : Option Report.Confining := none
   /-- The same of the requests whose specs state a fairness. Then `steps` and `maps` are there too. -/
   fair : Option Report.Fairly := none
@@ -139,6 +146,7 @@ def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.se
 /-- What a claim with this outcome covers. -/
 def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :=
   if let (some (_, asked), some f) := (s.maps, s.forking) then Report.scopeW s.plan s.filters asked f else
+  if let (some (_, asked), some c) := (s.maps, s.chancing) then Report.scopeD s.plan s.filters asked c else
   if let (some (_, asked), some r) := (s.maps, s.recalling) then Report.scopeP s.plan s.filters asked r else
   if let (some (_, asked), some r) := (s.maps, s.confining) then Report.scopeC s.plan s.filters asked r else
   match s.maps, s.behaving, s.fair, s.judged with
@@ -152,6 +160,7 @@ def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) 
   let temporal ← s.judged.mapM (Report.temporal · s.lasso)
   let past ← s.recalling.mapM (Report.past · s.lasso)
   let branching ← s.forking.mapM (Report.branching · s.lasso)
+  let chances ← s.chancing.mapM (Report.chances · s.lasso)
   let confined ← s.confining.mapM (Report.confinement · s.lasso)
   let asked := s.maps.map (·.2)
   let fair ← s.fair.mapM (Report.fair · (asked.getD []) s.lasso)
@@ -159,9 +168,9 @@ def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) 
   let decided := (s.fair.map (·.out)).or (s.behaving.map (·.out.below))
   return { receipt := ⟨"",""⟩, model := s.model, semantics := "v1.1", strategy := "replay", scope := s.scope failure,
            handlers := s.handlers, generics := s.generics, steps := s.listing,
-           -- Every request holds beside a property of branching time that fails.
-           refinements := Report.refinements asked (if s.forking.isSome then none else failure) decided,
-           temporal, past, branching, confined, fair, imports := ← Report.imports, behavior, failure, states }
+           -- Every request holds beside a property of branching time or about chances that fails.
+           refinements := Report.refinements asked (if s.forking.isSome || s.chancing.isSome then none else failure) decided,
+           temporal, past, branching, chances, confined, fair, imports := ← Report.imports, behavior, failure, states }
 
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
     clean, or has a step that is not. A target may be any state, so every one is looked at. -/
@@ -186,7 +195,7 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
-  let packet ← s.packet ((s.forking.bind (·.failure)).or (cert.failure.map .state)) n
+  let packet ← s.packet (((s.forking.bind (·.failure)).or (s.chancing.bind (·.failure))).or (cert.failure.map .state)) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
@@ -725,6 +734,45 @@ def forked (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filter
   certify s ⟨model,none,ordered s states⟩ ms
   return true
 
+/-- A claim that decides a property about chances, if there is one to be had: the first of them that fails, or a proof for each
+    that holds. The rest is as in `forked`. No other property of such a model is judged. -/
+def chanced (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (found : Json) : IO Bool := do
+  let .ok c := F0.V11.readD g model | return false
+  if c.judged.isEmpty then return false
+  let .ok asked := F0.V11.placed g model .finite | return false
+  let old := c.older.older.older
+  let answers := ((said found).map (·.answers)).getD []
+  unless answers.length == old.standings.length do return false
+  let places := (old.standings.map (·.1)).zip answers
+  let word := fun (k : Occurrence) => ((places.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
+  let steps := old.refined.steps
+  let s : Subject := { graph := g, model, plan, filters, context := steps.context, steps := some steps,
+                       maps := some (old.refined,asked.map (·.1)) }
+  let claim := fun (out : ProbStatementV11.Outcome) =>
+    { s with chancing := some ⟨old.standings,c.judged.map fun j => (j.at_,j.ask),out⟩ : Subject }
+  let states := match F0.V11.Hint.engineStates g model found with
+    | .ok vs => if vs.length > replayable then [] else vs
+    | .error _ => []
+  if states.isEmpty || states.length > searchable then return false
+  let some ms ← sample s states.toArray | return false
+  let mut kept : List (Occurrence × Json) := []
+  -- One that fails goes first, also against the engine's word. Then the binary withholds it.
+  for j in c.judged.filter (word ·.at_ == "fails") ++ c.judged.filter (word ·.at_ == "holds") do
+    match F0.V11.Search.judgeD c states j with
+    | .holds x => if word j.at_ == "holds" then kept := kept ++ [(j.at_,x.toJson)]
+    | .fails x v =>
+      let .ok named := F0.V11.failingReport g model (.start v) | continue
+      write "odds.json" (forPlaces s "properties" [(j.at_,[("odds",x.toJson), ("start",v.toJson)])])
+      let s := { claim (.refuted j.at_ v) with lasso := some named }
+      certify s ⟨model,none,ordered s states⟩ ms
+      return true
+    | _ => pure ()
+  if kept.isEmpty then return false
+  write "odds.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("odds",x)])))
+  certify (claim (.holds (kept.map (·.1)))) ⟨model,none,ordered s states⟩ ms
+  return true
+
 /-- A claim that decides a property of a model with constraints, if there is one to be had: a trace or a fair behavior on which
     the first of them fails, or a proof for each that holds. As in `decided` only one that the engine has the same word for
     is attempted. False leaves the job to the older claims, which leave all of them open. -/
@@ -952,6 +1000,9 @@ def propose : IO Unit := do
   -- place for those. Branching time goes first, because its claim has the older properties too.
   if words && !fair && broad.isNone && (found.getObjVal? "branching").isOk then
     if ← forked g model plan filters found then return
+  -- A model with a property about chances has no other kind.
+  if words && !fair && broad.isNone && (found.getObjVal? "chances").isOk then
+    if ← chanced g model plan filters found then return
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
     if ← remembered g model plan filters found then return
   if let some lists := broad then

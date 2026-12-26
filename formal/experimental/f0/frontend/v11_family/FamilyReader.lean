@@ -24,8 +24,23 @@ namespace F0.V11.Family
 open Surface
 open SourceSem (Gap Res)
 
-/-- The values of a type with `N` atoms. -/
-def atoms (N : Nat) : List V := (List.range N).map fun i => .con i []
+/-- The elements of the type that varies. Maps are sorted by `V.cmp`, so the elements must come in its order. -/
+class Elems where
+  at_ : Nat → V
+  order : ∀ i j, V.cmp (at_ i) (at_ j) = ncmp i j
+
+/-- The atoms of a type. This is the instance where nothing else is said. -/
+instance atomElems : Elems where
+  at_ i := .con i []
+  order i j := by
+    simp only [V.cmp, cmpAll]
+    cases ncmp i j <;> rfl
+
+/-- The element `i`. -/
+def atomV [Elems] (i : Nat) : V := Elems.at_ i
+
+/-- The values of a type with `N` elements. -/
+def atoms [Elems] (N : Nat) : List V := (List.range N).map atomV
 
 /-! ## Names -/
 
@@ -249,6 +264,7 @@ theorem domainOf_atoms {env d x} {ls : List String} (is : nth env.decls d = some
           simp only [List.map_cons, List.zipIdx_cons, List.flatMap_cons, List.length_cons, List.range'_succ, ih]
           rfl
       rw [this, List.range_eq_range']
+      rfl
     · rintro ⟨ts, i⟩ hp
       have : ts = [] := by
         have := List.fst_mem_of_mem_zipIdx hp
