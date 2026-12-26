@@ -399,6 +399,15 @@ struct Receipt {
     statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     invariants: Option<Invariants>,
+    /// Only the driver can supply the binding, after matching the reply to its request.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    continuation: Option<ContinuationBinding>,
+}
+
+#[derive(Clone, Serialize)]
+struct ContinuationBinding {
+    files: Vec<String>,
+    digest: String,
 }
 
 /// Whose invariants a proof by induction stands on.
@@ -2018,9 +2027,48 @@ fn selected(
         Disposition::Unverified { .. } => {}
     }
     let answer = same_scope(result, answer, &read, budget)?;
-    let reply = reply.with_comparison(&answer)?;
+    let mut reply = reply.with_comparison(&answer)?;
+    if let Some(clauses) = &reply.attested.continuation {
+        let Some(receipt) = &mut reply.attested.receipt else { anyhow::bail!("no receipt") };
+        receipt.continuation = Some(bind_continuation(input, &graph, model, receipt, clauses)?);
+    }
     let trace = if let Answer::Unsafe(trace) = answer { Some(trace) } else { None };
     Ok((reply, trace))
+}
+
+/// A saved claim can be checked without running the binary again. Bind the ordered
+/// instances to the request and the bytes of every file in the graph sent to Lean.
+/// An import re-read after replay must still give the exact parser tree in that graph.
+fn bind_continuation(
+    input: Entry<'_>,
+    graph: &serde_json::Value,
+    model: &str,
+    receipt: &Receipt,
+    clauses: &[Clause],
+) -> anyhow::Result<ContinuationBinding> {
+    let Some(files) = graph["files"].as_array() else { anyhow::bail!("missing graph") };
+    let mut sources = Vec::new();
+    for file in files {
+        let Some(path) = file["path"].as_str() else { anyhow::bail!("missing path") };
+        let imported;
+        let source = if path == input.path {
+            input.source
+        } else {
+            imported = input.files.read(path).map_err(anyhow::Error::msg)?;
+            let ast =
+                spock_syntax::parse(&imported).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            anyhow::ensure!(json!(ast) == file["ast"], "import drift");
+            &imported
+        };
+        sources.push((path, format!("{:x}", Sha256::digest(source.as_bytes()))));
+    }
+    // Compact UTF-8 JSON, sorted object keys, as in cli/corpus.py.
+    let mut evidence = json!([receipt.request, receipt.statement, model, sources, clauses]);
+    evidence.sort_all_objects();
+    Ok(ContinuationBinding {
+        files: sources.into_iter().map(|(path, _)| path.to_owned()).collect(),
+        digest: format!("{:x}", Sha256::digest(serde_json::to_vec(&evidence)?)),
+    })
 }
 
 /// Whether a conclusion says why each test expectation that it drops unjudged is no part of the check, and says it of
@@ -5295,6 +5343,35 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert!(complete(&proof.result, &proof.attested, &stock).is_err());
         }
         assert_eq!(incomplete(&bare, &stock).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn standalone_binding_uses_the_imports_of_the_checked_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("entry.spock");
+        let import = tmp.path().join("other.spock");
+        let source = "use other; model both {}";
+        std::fs::write(&path, source).unwrap();
+        std::fs::write(&import, "type Index = 0..=1;").unwrap();
+        let path = path.to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let input = Entry { path, source, root: &root, files: &Disk };
+        let checked = graph(input, "both").unwrap();
+        let mut receipt = Receipt {
+            request: "sent".into(),
+            statement: "SourceStatementV11.Claim".into(),
+            invariants: None,
+            continuation: None,
+        };
+        let clauses =
+            [Clause { position: 2, index: 0, strong: false, names: vec![], values: vec![] }];
+        let bound = bind_continuation(input, &checked, "both", &receipt, &clauses).unwrap();
+        assert_eq!(bound.files, [path, import.to_str().unwrap()]);
+        std::fs::write(&import, "type Index = 0..=2;").unwrap();
+        assert!(bind_continuation(input, &checked, "both", &receipt, &clauses).is_err());
+        // The driver supplies this field. A reply cannot inject its own binding.
+        receipt.continuation = Some(bound);
+        assert!(serde_json::from_value::<Receipt>(json!(receipt)).is_err());
     }
 
     #[test]

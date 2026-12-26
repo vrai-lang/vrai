@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 def continuation(exercise: Exercise) -> None:
     """Rust accepts safety on both branches. Lean also needs a fair future from each."""
+    from test_corpus import corpus
+
     source = "formal/experimental/f0/frontend/cli/continuation.spock"
     for model in ("trapped", "faulty", "incompatible"):
         assert exercise.report(source, model)["outcome"]["kind"] == "ok"
@@ -20,8 +22,10 @@ def continuation(exercise: Exercise) -> None:
         assert "continuation" not in left, left
     refused = exercise.finite(dict(graph=exercise.graph(source), model="trapped", consent=False, limit=10000))
     assert refused["status"] == "unverified" and refused["reason"] == CONSENT_REQUIRED, refused
-    proved = exercise.run(source, "both", "verified-full")
+    proved = exercise.run(source, "both", "verified-full", keep_receipt=True)
     assert "scope" not in proved and [x["strong"] for x in proved["continuation"]] == [False, True], proved
+    corpus["parity"]((source, "both"), proved, dict(outcome="safe", scope="projected", constraints="-",
+                                                   exclusions="fairness@2", states="3"))
     more = exercise.run(source, "more", "verified-projected", CONSENT)
     assert more["scope"]["omitted"] == [["expect", 4]], more
 

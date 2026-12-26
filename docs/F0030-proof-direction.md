@@ -106,6 +106,12 @@ The safety verdict stands in each case. The claim establishes consistency
 of the declarations and makes no termination guarantee. The CLI
 `exercise-some` group `continuation` checks the distinction.
 
+The experimental CLI binds the ordered clause instances to the request,
+statement, model and contents of the entry and each import in the checked
+graph. The corpus check recomputes that digest before removing the exact
+fairness occurrence. This catches stale or swapped evidence in saved
+results. Receipts remain unsigned and rely on the audited checker run.
+
 ## Proof scope (approved 26 December 2026)
 
 On both backends, inputs the selected model leaves unset vary together under
