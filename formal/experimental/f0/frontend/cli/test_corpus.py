@@ -638,6 +638,16 @@ def carried(part: str, failed: str | None) -> object:
 class Evidence(unittest.TestCase):
     """Which claims `parity` accepts of a model that the ledger has no outcome for, so nothing else judges it."""
 
+    def test_missing_engine_answer_is_a_notice_and_never_evidence(self) -> None:
+        result = dict(status="verified-full", engine="induction", semantics="v1.1", engine_comparison="not-compared")
+        receipt = dict(request="4d" * 32, statement="SourceStatementV11.Claim")
+        corpus["shaped"](dict(result, receipt=receipt))
+        for bad in (result, dict(result, receipt=receipt, engine_comparison="agrees"),
+                    dict(result, receipt=receipt, engine_comparison=None),
+                    dict(result, receipt=receipt, status="refuted")):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                corpus["shaped"](bad)
+
     def test_only_a_failure_with_the_part_that_carries_it_is_accepted(self) -> None:
         key = next(k for k in corpus["CURRENT"] if not corpus["expected"](k))
         failures = [(None, None)] + [(name, said) for name, said in SAID.items()] + [("bogus", x) for x in NOT_SAID]

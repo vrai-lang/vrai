@@ -92,7 +92,10 @@ def shaped(result: dict) -> None:
         statement(result, "AssumeStatementV11.Claim")
     else:
         assert (result["engine"], result["semantics"]) in (("finite", "v1.1"), ("induction", "v1.1")), result
-        assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states"} | PARTS.keys()
+        if "engine_comparison" in result:
+            assert result["engine_comparison"] == "not-compared", result
+        assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states",
+                                 "engine_comparison"} | PARTS.keys()
         assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
         if "scope" in result:
             scope = result["scope"]
