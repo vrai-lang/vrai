@@ -3878,15 +3878,20 @@ theorem verified""").encode()
         """Step properties of a model with 501,500 states, and a proof that says nothing about them."""
         scope = dict(omitted=[["fairness", 5], ["properties", 6]], constraints=[], pending=[])
         covered = dict(position=4, names=["monotonic_decrease", "loop_invariant"])
-        denied = self.run(BEANS, "thousand_beans", "unverified")
+        # The safety proof alone still needs projection consent.
+        safety = self.sent(BEANS, "thousand_beans")
+        without = dict(safety, consent=False)
+        denied, _ = check.induced(self.lean, self.lib, without, check.digest_of(without))
+        assert denied["status"] == "unverified", denied
         assert denied["reason"].startswith(CONSENT_REQUIRED) and denied["scope"] == scope
         # The source states no invariant that is inductive, so what it declares gives no certificate.
         declared = self.finite(dict(graph=self.graph(BEANS), model="thousand_beans", consent=True, limit=2000, engine=PAST))
         assert declared["status"] == "unverified" and declared["reason"].startswith("no symbolic certificate: "), declared
-        # The proposer finds one by itself. It claims what the fixture of the engine claims below, and no more.
-        assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
-            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered,
-            engine_comparison="not-compared")
+        # With the same source and no projection consent the full command can also prove progress.
+        full = self.run(BEANS, "thousand_beans", "verified-full", keep_receipt=True)
+        assert full["step_properties"] == covered and full["receipt"]["invariants"] == "proposed", full
+        assert full["progress"] == dict(request=full["receipt"]["request"], properties=2, strong=[False]), full
+        assert full["engine_comparison"] == "not-compared", full
 
         job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", engine=PAST,
                                fixture=self.fixture(BEANS, "thousand_beans"))

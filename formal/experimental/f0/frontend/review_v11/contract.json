@@ -150,6 +150,36 @@
     ]
    }
   },
+  "FilterStatementV11.Claim": {
+   "obligations": [
+    "F0.V11.Sym.covers",
+    "F0.V11.Sym.init_sound",
+    "F0.V11.Sym.check_sound",
+    "F0.V11.Sym.step_sound",
+    "F0.V11.Loads.AroundC",
+    "F0.V11.Loads.boundC",
+    "F0.V11.Fairness.Fair",
+    "F0.V11.judgedOfT",
+    "F0.V11.fairnessOf",
+    "F0.V11.Progress.served_sound",
+    "F0.V11.Progress.answered_sound",
+    "F0.V11.Progress.Filter.read",
+    "F0.V11.Progress.Filter.proved",
+    "F0.V11.Progress.Filter.Service.continues",
+    "F0.V11.Progress.Filter.responds",
+    "F0.V11.Progress.Filter.admitted_sound",
+    "F0.V11.Progress.Filter.first_sound",
+    "F0.V11.Progress.Filter.change_sound"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "response"
+     ]
+    ]
+   }
+  },
   "OrbitStatementV11.Claim": {
    "obligations": [
     "OrbitStatementV11.claim",
@@ -240,6 +270,43 @@
     "needs": [
      [
       "chances"
+     ]
+    ]
+   }
+  },
+  "ProgressStatementV11.Claim": {
+   "obligations": [
+    "F0.V11.Sym.covers",
+    "F0.V11.Sym.init_sound",
+    "F0.V11.Sym.check_sound",
+    "F0.V11.Sym.step_sound",
+    "F0.V11.Loads.AroundC",
+    "F0.V11.Loads.boundC",
+    "ProgressStatementV11.claim",
+    "TemporalStatementV11.claim",
+    "F0.V11.readT",
+    "F0.V11.answers",
+    "F0.V11.Fairness.Fair",
+    "F0.V11.Progress.proved",
+    "F0.V11.Progress.holds_of",
+    "F0.V11.Progress.asks",
+    "F0.V11.Progress.dutiesOf",
+    "F0.V11.Progress.duty_sat",
+    "F0.V11.Progress.serves",
+    "F0.V11.Progress.Helped.eventually",
+    "F0.V11.Progress.measured",
+    "F0.V11.Progress.entry_sound",
+    "F0.V11.Progress.served_sound",
+    "F0.V11.Progress.answered_sound",
+    "F0.V11.Progress.pair_sound"
+   ],
+   "parts": {
+    "may": [
+     "step_properties"
+    ],
+    "needs": [
+     [
+      "progress"
      ]
     ]
    }

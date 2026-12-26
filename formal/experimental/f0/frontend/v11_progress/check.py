@@ -22,14 +22,10 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent / "v11_sym"
 prove = runpy.run_path(str(SYM / "prove.py"))
 v11 = prove["v11"]
-NEEDS = ["ProgressStatementV11.claim", "TemporalStatementV11.claim", "F0.V11.readT", "F0.V11.answers", "F0.V11.Fairness.Fair",
-         *(f"F0.V11.Progress.{x}" for x in ("proved", "holds_of", "asks", "dutiesOf", "duty_sat", "serves", "Helped.eventually",
-                                            "measured", "entry_sound", "served_sound", "answered_sound", "pair_sound"))]
-STEPPED = ["F0.V11.Sym.safeS", "F0.V11.Sym.edge_sound", "F0.V11.readS"]  # and if the claim has step properties
 NAMES = ("build", "out", "lean", "dump", "writer")
 P = "F0.V11.Progress"
 MAIN = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
-GOALS = ["ProgressProve", "ProgressWindowSym", "ProgressStatementV11", MAIN[0]]
+GOALS = ["ProgressAudit", "ProgressProve", "ProgressWindowSym", "ProgressStatementV11", MAIN[0]]
 
 
 def library(paths: dict[str, Path], goals: list[str], main: tuple[str, str] = MAIN) -> None:
@@ -258,12 +254,13 @@ theorem settled : ProgressStatementV11.Claim {claim.format('[] ')} :=
 """)
         self.record["progress_s"] = f"{self.cpu - before:.1f}"
         self.module("SettledAudit", f"""import Settled
-import SymAudit
+import ProgressAudit
 {prove["HEADER"]}
 example : graph = (inputGraph% "graph.json") := rfl
+example : model = "{self.row['model']}" := rfl
 example : ProgressStatementV11.Claim {claim.format('[] ')} := _root_.settled
 #print axioms settled
-#eval auditSym `settled [{', '.join('`' + n for n in [*NEEDS, *(STEPPED if self.edges else [])])}] "settled"
+#eval auditSym `settled (ProgressAudit.progress{' ++ ProgressAudit.steps' if self.edges else ''}) "settled"
 """)
 
     def prove(self) -> None:

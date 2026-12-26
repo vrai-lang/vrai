@@ -69,9 +69,17 @@ ROWS = {
                                 "Only a model without constraints, step properties and requests has one here."),
     "RankingStatementV11.Claim": ("ranking", "p1_ranking.json", ["symbolic"], ["v11_rank/controls.py"],
                                   "Always projected. `cli/check.py` and the binary refuse a full one."),
+    "ProgressStatementV11.Claim": ("progress", "p1_progress.json", ["symbolic"],
+                                   ["cli/exercises/fair_progress.py", "v11_progress/auto/fair_controls.py"],
+                                   "All properties, steps and fairness together. No constraints or refinements."),
+    "FilterStatementV11.Claim": ("response", "p1_filter.json", ["symbolic"],
+                                 ["cli/exercises/fair_progress.py", "v11_progress/auto/filter_controls.py"],
+                                 "State constraints and a single fair action. The safety omissions remain. Uncounted."),
 }
 # The files that decide which statement a job proves, and that check it.
 DISPATCH = ["cli/Report.lean", "cli/SymReport.lean", "cli/Select.lean", "cli/Release.lean", "cli/check.py"]
+DISPATCH += ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
+             "v11_progress/auto/fair.py", "v11_progress/auto/filtered.py", "v11_progress/auto/propose.py"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 
 

@@ -44,6 +44,12 @@ already proves safety for every positive count on Pipeline.
   reduces only the search. A result still requires finite replay on the source
   graph. An abstract cycle supplies no counterexample. A property without
   a proof stays open along with its fairness.
+* The experimental [fair progress selector](https://github.com/vrai-lang/vrai/pull/935)
+  can discharge all properties and fairness by induction from the requested source
+  and imports. Require a full proof including any step properties. Under a state
+  constraint, try only the [filtered response](https://github.com/vrai-lang/vrai/pull/920).
+  Keep the constrained safety projection and its omissions of properties and fairness.
+  The additional response proof earns no credit pending a decision on the claim.
 * Name what varies and its allowed values on the command line. Record both
   in the claim so the model file runs unchanged. An every-size proof must
   cover the stated domain with **no upper bound on the count**.

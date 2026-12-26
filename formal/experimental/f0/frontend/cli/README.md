@@ -221,6 +221,8 @@ least one part from each list under "needs", any under "may", and no others:
 | `RefineStatementV11.Claim` | `refinements` | `step_properties` |
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
+| `ProgressStatementV11.Claim` | `progress` | `step_properties` |
+| `FilterStatementV11.Claim` | `response` | |
 | `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
 | `ProbStatementV11.Claim` | `chances` | `step_properties`, `refinements` |
 | `ConfinedStatementV11.Claim` | `confined` | `step_properties`, `refinements` |
@@ -273,6 +275,8 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
 | `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. It names each with what it asks |
+| `v1.1` | [`ProgressStatementV11.Claim`](../statement_v11/ProgressStatementV11.lean) | Safety and every property under the source fairness, by induction |
+| `v1.1` | [`FilterStatementV11.Claim`](../statement_v11/FilterStatementV11.lean) | A fair response under state constraints alongside a projected safety result. Uncounted |
 | `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
 | `v1.1` | [`ProbStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property about chances, for all positive weights. Always finite, and no other kind is beside it |
 | `v1.1` | [`ConfinedStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property of a model with constraints. Always finite. It names each with what its parts are about |
@@ -521,6 +525,21 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
+
+The experimental [fair progress selector](../v11_progress/auto/fair.py) can try a symbolic
+proof when properties and fairness remain open. It reads the source graph with its imports.
+It accepts no external hint. An engine counterexample takes precedence. The kernel checks
+the safety proof and each progress obligation, then the symbolic audit checks the statement,
+axioms and dependencies. The receipt binds the request, property count and fairness strengths
+in source order. See `just exercise-some` group `fair_progress`.
+
+* With no constraints, `progress` requires every step property, property and fairness clause
+  to be covered. Only that whole proof can return `verified-full`.
+* With a state constraint and projection consent, the only progress attempt is a
+  [response](../v11_progress/auto/FILTERED.md) under that constraint. It needs one fair
+  action. A success reports `response` alongside `verified-projected`. The safety scope
+  keeps its constraints and both omissions. This experimental proof earns no credit.
+  If it fails, the ordinary progress search never runs.
 
 On the finite route the past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
@@ -815,8 +834,9 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   not compile without one of its pieces. The audit refuses the writer, three closure
   theorems, a changed strategy, state count, outcome or semantics, a `cert.json`
   beside the proof, and a job without the engine's word that the model is too large.
-* **Step properties past the cap.** `coffee_can::thousand_beans` has 501,500 states and both of its step
-  properties are proved with a fixture, and the binary alone gives no conclusion. With a property that asks for more, or a step that takes
+* **Step properties past the cap.** `coffee_can::thousand_beans` has 501,500 states. The command proves
+  both step properties and both temporal properties from source. The safety fixture still proves only the
+  steps and states. With a property that asks for more, or a step that takes
   no bean out, the same fixture gives no proof, and the kernel rejects the real certificate for the first of these. A
   proof about the states alone does not compile as this claim. The audit refuses either claim under
   the packet of the other. It also refuses a copy of `Sym.safe` or `Sym.safeS` under another name, although the
