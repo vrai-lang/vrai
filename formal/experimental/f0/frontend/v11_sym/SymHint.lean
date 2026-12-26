@@ -761,9 +761,10 @@ private def isolate (c : Cube) (d : Int) (i : Nat) (a : Atom) : Option Int := do
 /-- Fill only missing sides. In particular, a sum conserved across several
 counters can supply a missing lower bound from the other upper bounds. -/
 def declaredIntervals (h : Hint) : Hint := Id.run do
+  -- For a retained model predicate, hintOf keeps the same program as a prefix of h.q.
   let fs := h.cube.facts ++ h.preds.flatMap fun (t, f) =>
     match t with
-    | .hint => forced (fun c => (sev h.q c budget [h.shape] (.call f [.var 0])).bind (Sv.truth c)) h.cube
+    | .model | .hint => forced (fun c => (sev h.q c budget [h.shape] (.call f [.var 0])).bind (Sv.truth c)) h.cube
     | _ => []
   let mut cube := h.cube
   for (dom, i) in h.cube.doms.zipIdx do
@@ -779,7 +780,7 @@ def declaredFacts (h : Hint) : Hint := Id.run do
   let mut cube := (declaredIntervals h).cube
   -- Keep the old predicates so their indices still identify each clause.
   for (t, f) in h.preds do
-    let .hint := t | continue
+    if let .steps := t then continue
     let ev := fun c => (sev h.q c budget [h.shape] (.call f [.var 0])).bind (Sv.truth c)
     if let some facts := bounds cube ev then
       cube := { cube with facts := cube.facts ++ facts }
@@ -2327,6 +2328,9 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
       match ← dead y with
       | some d => pure (.move d [])
       | none => owningOne f y)
+  -- A predicate already proved at starts and preserved by the step needs no length cases.
+  if let some i := x.hyps.findIdx? fun h => h.says j.T x.cube .model f true j.h.shape then
+    return .leaf (.inv (.hyp i))
   -- When evaluation needs the length, share the split across the parts of this assertion.
   let lengths := lengthCells j.h.shape
   if !lengths.isEmpty then
@@ -2807,8 +2811,11 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × 
   let mut labels := []
   let mut seen := []
   let mut from_ := []
-  for (f, nth) in q.invariants.zipIdx do
-    for (e, clause) in (pieces q.prog cube shape id [shape] (.call f [.var 0])).zipIdx do
+  -- A function number alone does not identify a predicate across programs.
+  let sameProgram := !p.invariants.isEmpty && enc p.prog == enc q.prog
+  for (f, index) in q.invariants.zipIdx do
+    let clauses := pieces q.prog cube shape id [shape] (.call f [.var 0])
+    for (e, clause) in clauses.zipIdx do
       let text := (encCore e).compress
       if seen.contains text then continue
       seen := text :: seen
@@ -2818,10 +2825,17 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × 
       | some [] => pure ()
       | some fs => cube := { cube with facts := cube.facts ++ fs }
       | none =>
-        preds := preds ++ [(Table.hint, funcs.length)]
+        -- pieces binds the argument of the outer call. If that is all it did,
+        -- prove the source function itself at starts and landings. Its hypothesis
+        -- then discharges the original assertion without crossing tables.
+        if sameProgram && p.invariants.contains f && clauses.length == 1 &&
+            (nth p.prog.funcs f).any (fun b => encCore (.let_ (.var 0) b) == encCore e) then
+          preds := preds ++ [(Table.model, f)]
+        else
+          preds := preds ++ [(Table.hint, funcs.length)]
+          funcs := funcs ++ [e]
         labels := labels ++ [s!"{f}: {text.take 1200}"]
-        from_ := from_ ++ [(nth, clause)]
-        funcs := funcs ++ [e]
+        from_ := from_ ++ [(index, clause)]
   -- What the model itself asserts has to follow, so its own counts need their marks too.
   let owed := p.invariants.map fun f => fun (c : Cube) => (sev p.prog c budget [shape] (.call f [.var 0])).bind (Sv.truth c)
   cube := marking (marks - (cube.doms.length - sk.doms.size)) owed cube
