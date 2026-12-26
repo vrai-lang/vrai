@@ -64,3 +64,10 @@ selection-proofs build out lean dump:
 
 selection-engine spock:
     python3 -B selection_controls.py engine {{quote(spock)}}
+
+# Test oracle only. Never used for proof search or certification.
+comparison-build:
+    cd ../../../../../../spock && cargo +1.100.1 build --locked --release -p spock_engine --example branch_comparison
+
+comparison build out lean dump oracle:
+    python3 -B compare.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(oracle)}}
