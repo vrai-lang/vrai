@@ -121,6 +121,8 @@ CLIENT_TRAIT = ("effect Net", "trait Net")
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
+CLIENT_STEP = """let (s2, k) = self.pair();
+        State { ..s2, n: k }"""
 CLIENT_OTHER = ("impl State {", """impl State {
     action other(self) -> State { let (h, r) = self.net.send(1); State { ..self, net: h } }""")
 HELPER_REFUSED = "refused step: a value reads a handler, a state or an action"
@@ -129,6 +131,21 @@ PAIR_REFUSED = "refused pair: an action result reads a handler, a state or an ac
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    *((f"explicit carry {kind} {order}", "client", "m", [
+        ("effect Net", f"{kind} Net"), (CLIENT_STEP, f"State {{ ..self, {fields} }}")],
+       want, None) for kind, order, fields, want in [
+           ("trait", "then borrow", "net: self.net, n: self.net.count()", f"refused step: a field {READS}"),
+           ("trait", "after borrow", "n: self.net.count(), net: self.net", "safe 1"),
+           ("effect", "then borrow", "net: self.net, n: self.net.count()", "safe 1"),
+           ("effect", "after borrow", "n: self.net.count(), net: self.net", "safe 1"),
+       ]),
+    ("explicit carry then borrow on a bound state", "client", "m", [
+        CLIENT_TRAIT, ("State { ..s2, n: k }", "State { ..s2, net: s2.net, n: s2.net.count() }")],
+     f"refused step: a field {READS}", None),
+    ("explicit carry then pass self to a helper", "client", "m", [
+        CLIENT_TRAIT, ("impl State {", "impl State { fn data(self) -> Int { self.n }"),
+        (CLIENT_STEP, "State { ..self, net: self.net, n: self.data() }")],
+     f"refused step: a field {READS}", None),
     *((f"pair borrows the returned {kind} instance", "client", "m", [
         ("effect Net", f"{kind} Net"),
         (CLIENT_RETURN, "let (h, r) = self.net.send(1); (State { ..self, net: h }, h.count())")],

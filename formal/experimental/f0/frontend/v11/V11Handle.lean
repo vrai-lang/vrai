@@ -644,11 +644,13 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
     | some slot =>
-      -- Explicitly carrying a field forward is the same as omitting it
-      -- from an update. This also covers a whole map of keyed instances.
       if let .mk (.field r src) _ := value then
         ensure (!init && s.current r && src.text == slot.field) s!"{slot.field} takes an instance"
         ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
+        -- A plain trait moves at its explicit field, before later fields
+        -- are checked. Omitted fields move last. Effects allow this borrow.
+        if (w.plainTrait? slot.effect).isSome then
+          s := { s with taken := (slot.field, none) :: s.taken }
       else s ← s.give slot value
     | none => s.pure w "a field" (.expr value)
   for slot in w.slots do
