@@ -1170,7 +1170,10 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
   -- Reasons that are too much for one theorem are looked for again in each case of a question.
   let light : List Why → Land → Make Landing := fun ws l => do
     if (ws.map Why.weight).sum ≤ j.piece then return .leaf l
-    let some m := often (ws.flatMap Why.asks) | return .leaf l
+    -- A late question can occur once for every answer to an earlier one. Moving it
+    -- ahead of that question duplicates the branches that never needed it.
+    let first := ws.filterMap fun w => (Why.asks w).head?
+    let some m := (often first).orElse fun _ => often (ws.flatMap Why.asks) | return .leaf l
     let ys := m.cases T x
     if ys.length < 2 then return .leaf l
     .move m <$> ys.mapM fun y => do

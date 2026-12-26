@@ -336,6 +336,20 @@ def spent(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
 
 
+def panels(b: Bench) -> None:
+    """Each bank fits in one piece. Testing a lamp before choosing a bank duplicates the other bank's proof."""
+    text = source("panels")
+    r = attempt(b.request("shown", {"panels": text}, "display"), b.paths, "shown")
+    need((r["outcome"], r.get("scope")) == ("safe", "full"), f"both panels fit: {r['outcome']} {r['detail'][:120]}")
+    cert = json.loads((b.paths["out"] / "shown" / "request_display" / "discovery.json").read_text())
+    pieces = sum(len(parts) for _, (_, parts) in cert["stepParts"])
+    need(pieces <= 2, f"one piece per bank suffices for the step, got {pieces}")
+
+    smaller = text.replace("<= 7", "<= 6")
+    r = attempt(b.request("short", {"panels": smaller}, "display"), b.paths, "short")
+    need(r["outcome"] == "violation", f"the full bank overflows the smaller display: {r['outcome']}")
+
+
 def ranking(b: Bench) -> None:
     """A ranking alone needs only the safety certificate already found in discovery."""
     r = attempt(b.request("one", {"kiln": source("kiln")}, "tall"), b.paths, "one", prove_it=False)
@@ -398,7 +412,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, settles)}
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, settles)}
 
 
 def main() -> None:
