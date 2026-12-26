@@ -2216,12 +2216,18 @@ theorem bitFor_sound {i f b} (sat : c.Sat ρ) (h : c.bitFor i f = some b) : b.in
     cases mem (ρ _) _
     · exact k.2.symm
     · exact k.1.symm
-  · split at h <;> cases h
-    rename_i us k _ _ e
-    rw [Bit.inst, markOf_sound sat e]
-    refine bool_ext ?_
-    simp only [isYes, mem_iff, List.mem_filter]
-    exact and_iff_right (sat.1 i _ k)
+  · rename_i us k
+    split at h
+    · rename_i e
+      cases h
+      rw [Bit.inst, markOf_sound sat e]
+      refine bool_ext ?_
+      simp only [isYes, mem_iff, List.mem_filter]
+      exact and_iff_right (sat.1 i _ k)
+    · split at h <;> cases h
+      rename_i all
+      simp only [List.all_eq_true, Bool.and_eq_true] at all
+      exact beqBool_iff.mp (all _ (sat.1 i _ k)).2
   · cases h
 
 /-- The rows are what the body gives, each where the cell has its value. -/
