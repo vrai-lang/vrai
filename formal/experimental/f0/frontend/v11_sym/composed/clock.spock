@@ -22,14 +22,14 @@ impl Clock {
         Clock { elapsed: 0, signal, ok: true }
     }
     action tick(self) -> Clock {
-        require self.elapsed < 3000;
+        require self.elapsed < 12000;
         let (signal, ok) = self.signal.flip();
         Clock { ..self, elapsed: self.elapsed + 1, signal, ok }
     }
     fn intact(self) -> Bool {
-        self.ok && self.elapsed >= 0 && self.elapsed <= 3000
+        self.ok && self.elapsed >= 0 && self.elapsed <= 12000
     }
-    fn early(self) -> Bool { self.elapsed <= 2500 }
+    fn early(self) -> Bool { self.elapsed <= 11000 }
     fn later(self, next: Clock) -> Bool { next.elapsed > self.elapsed }
 }
 

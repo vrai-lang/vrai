@@ -2,7 +2,7 @@
 
 A model may need a separate copy of a generic function for each type,
 an effect handler chosen by the model, or both. The finite reader can
-check the resulting source, but listing stops at 2,000 states.
+check the resulting source, up to the CLI replay budget, which defaults to 10,000 states.
 This experiment proves safety directly on the result of the existing
 `Import.flatten` and `Compose.compose` passes.
 
@@ -27,9 +27,9 @@ graph and requires agreement before reporting a proof. A writer refusal
 is open. A failed replay or disagreement is an error.
 
 `just controls` takes the same paths without the model arguments.
-Spock lists 5,000 states for each of `dial::roundtrip` and
-`dial::checked` (two imported copies), 2,501 for `clock::running`
-(a handler with a constraint), and 3,001 for `meter::climbs`
+Spock lists 12,000 states for each of `dial::roundtrip` and
+`dial::checked` (two imported copies), 11,001 for `clock::running`
+(a handler with a constraint), and 13,001 for `meter::climbs`
 (a captured argument with a refinement map). The controls break an
 invariant, a step property, a handler, a refinement and the body of an
 import. They require both a failure in Spock and kernel rejection of a

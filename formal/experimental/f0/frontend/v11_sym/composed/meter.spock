@@ -5,7 +5,7 @@ struct Level { n: Int }
 impl Level {
     action start() -> Level { Level { n: 0 } }
     action rise(self) -> Level {
-        require self.n < 3000;
+        require self.n < 13000;
         Level { n: self.n + 1 }
     }
     action hold(self) -> Level { self }
@@ -17,11 +17,11 @@ struct Meter { n: Int }
 impl Meter {
     action start() -> Meter { Meter { n: 0 } }
     action rise(self) -> Meter {
-        require self.n < 3000;
+        require self.n < 13000;
         let amount = 1;
         Meter { n: apply(self.n, fn(x) { x + amount }) }
     }
-    fn in_range(self) -> Bool { self.n >= 0 && self.n <= 3000 }
+    fn in_range(self) -> Bool { self.n >= 0 && self.n <= 13000 }
     fn higher(self, next: Meter) -> Bool { next.n > self.n }
     fn level(self) -> Level { Level { n: self.n } }
 }

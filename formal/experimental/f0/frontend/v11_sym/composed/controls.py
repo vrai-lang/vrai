@@ -21,10 +21,10 @@ def rejected(tools: Tools, job: Path, donor: Path, model: str) -> None:
 
 def controls(tools: Tools) -> None:
     for name, model, states, copies, handlers, steps, constraints, requests in (
-        ("dial", "roundtrip", 5000, 2, [], None, [], 0),
-        ("dial", "checked", 5000, 2, [], 3, [], 0),
-        ("clock", "running", 2501, 0, ["Pulse"], 4, [["constraints", 5]], 0),
-        ("meter", "climbs", 3001, 1, [], 3, [], 1),
+        ("dial", "roundtrip", 12000, 2, [], None, [], 0),
+        ("dial", "checked", 12000, 2, [], 3, [], 0),
+        ("clock", "running", 11001, 0, ["Pulse"], 4, [["constraints", 5]], 0),
+        ("meter", "climbs", 13001, 1, [], 3, [], 1),
     ):
         row = tools.attempt(tools.out / model, HERE / f"{name}.spock", model)
         assert row["engine"] == "ok" and row["distinct"] == states and "open" not in row, row
