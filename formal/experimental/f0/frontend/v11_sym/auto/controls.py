@@ -234,9 +234,11 @@ def forged(b: Bench) -> None:
 
 
 def partial(b: Bench) -> None:
-    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns."""
+    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns. In the 40 of `launch`
+    nothing has lifted off, so what holds after that has to come from the clause that nothing ever does."""
     corpus = Path(propose.REPOSITORY) / "spock/specs"
-    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (corpus / "bakery.spock", "two_procs")):
+    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (MODELS / "launch.spock", "five"),
+                        (corpus / "bakery.spock", "two_procs")):
         r = attempt(Request(graph_of(b.paths["dump"], file), model), b.paths, f"{file.stem}_{model}", policy=SMALL)
         need((r["outcome"], r.get("scope"), r["sample_all"]) == ("safe", "full", "no"),
              f"{file.stem}::{model}: {r['outcome']} from {r['sample']} states, all of them: {r['sample_all']} ({r.get('origins')}, {r['detail'][:80]})")

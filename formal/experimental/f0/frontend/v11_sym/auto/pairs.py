@@ -45,6 +45,23 @@ def exclusions(w: Written, sample: Sample, most_tried: int, most: int) -> list[C
         if sample.hit(cube) is None and (key := orbit(w, cube)) not in seen:
             seen.add(key)
             found.append(cube)
+    return sayable(w, found, most)
+
+
+def given(w: Written, sample: Sample, x: Literal, most: int) -> list[Cube]:
+    """What may exclude `x`, after a step came to it that no known state shows. The clause that nothing is like `x` says all of these
+    together, so what is left of them is what still holds where `x` does."""
+    seen, found = set(), []
+    for y in literals(w):
+        cube = Cube((x, y))
+        if y.seen != x.seen and sample.hit(cube) is None and (key := orbit(w, cube)) not in seen:
+            seen.add(key)
+            found.append(cube)
+    return sayable(w, found, most)
+
+
+def sayable(w: Written, found: list[Cube], most: int) -> list[Cube]:
+    """Those that have a clause which the writer can use, at most `most`, those about the fewest elements first."""
     kept = []
     for cube in sorted(found, key=lambda c: (len(w.elements(c)), len(c.literals), orbit(w, c))):
         try:

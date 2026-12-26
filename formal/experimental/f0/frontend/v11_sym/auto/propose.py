@@ -42,7 +42,7 @@ from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
-from pairs import exclusions  # noqa: E402
+from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
 from syntax import Node, Written, extended, fresh, taken  # noqa: E402
@@ -364,6 +364,22 @@ class Auto(Synth):
                     break
         return new
 
+    def narrow(self, lost: list[Clause], successor: Any) -> list[str]:
+        """For each of these that says that something never is: what it says of the states in which that is. Only what holds of the
+        successor that has it is offered."""
+        new = []
+        for c in lost:
+            if self.conjectures[c.text][0] != "pair" or len(c.cube.literals) != 1:
+                continue
+            cubes = {self.language.clause(x): x for x in given(self.language, self.sample, c.cube.literals[0], self.policy.exclusions)}
+            texts = [t for t in cubes if t not in self.conjectures and all(o.text != t for o in self.clauses)]
+            kept = set(texts) if successor is None else self.true_of(texts, [successor])
+            for text in texts:
+                if text in kept:
+                    self.suggest(text, ["pair", self.shape_of(cubes[text])], cubes[text])
+                    new.append(text)
+        return new
+
     def exclude(self) -> None:
         """What no known state shows, except what was tried already."""
         self.looked = len(self.sample.states)
@@ -438,12 +454,13 @@ class Auto(Synth):
                      and not self.conjectures[t][1].startswith("equation")}
         if not false:
             return super().settle(found, clauses)
-        for c in whole:
-            if c.text in false:
-                c.dead = "lost"
+        gone = [c for c in whole if c.text in false]
+        for c in gone:
+            c.dead = "lost"
         self.shed = True
         self.rounds += 1  # there are only so many conjectures, so this ends. Rounds are for what has to be found
-        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), phase=found.phase, why=found.why)
+        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), narrower=self.narrow(gone, found.successor),
+                     phase=found.phase, why=found.why)
 
     def turn(self) -> None:
         self.round += 1

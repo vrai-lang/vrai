@@ -118,6 +118,11 @@ that state is used, and the writer tries again. The order is: predicates of the 
 the failure has no state, the next kind is used as a whole. Only when no candidate excludes the state is one dropped or a new clause
 searched for. The questions of that search still assume every candidate, because each is about one step only.
 
+A sample can miss a late event altogether, such as a commit that needs every participant. The candidate is then that it never
+happens, and a step refutes that. What the candidate says of the states that do have the event can still be true, so in its place
+come the clauses "where it has happened, that other thing is not so", one for each value that no known state shows together with
+the event. Those that are false of the state that refuted the first one are left out.
+
 ## What a certificate keeps
 
 Once the writer closes a certificate, clauses are left out while it still closes: halves first, then one by one, and then each
