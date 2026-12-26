@@ -961,37 +961,23 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     data += "".join(f'def v{at} : V := treeroot% "cert.json" "{at}"\n'
                     f"def t{at} : Tree := .node t{at}0 v{at} t{at}1\n" for at in inner)
     data += f"theorem starts : {first} = true := kernel_rfl%\n"
-    parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
-             for at in turns(depth)}
-    join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
-                   f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
-    if plan["steps"]:
-        # The same subtrees once more, for the steps out of their states.
-        proof = step_proof
-        for at in turns(depth):
-            parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
-        join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
-                        f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
-    if plan["maps"]:
-        # And once more, for the requests at their states and on their raw steps.
-        proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
-        # Those whose specs state a fairness are among them if the claim is about one.
-        of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
-        data += OPENS.replace("mapped", of)
-        for at in turns(depth):
-            parts[f"Part{at}"] += (f"theorem m{at} : Refines {of} t t{at} := "
-                                   f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
-        join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
-                        f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if suffixes := plan.get("suffixes"):
-        # Check the properties together to share reductions of steps and fairness clauses.
+        data += OPENS.replace("mapped", "entire")
+        parts = {f"Part{at}": "" for at in turns(depth)}
+        join = ""
+        # Share one reduction of judging.base.look across safety, step properties and
+        # temporal products. Spell out heldAt with that same projection. The kernel
+        # checks definitional equality to stepped.heldAt when extracting h below.
         for i in suffixes:
             key = json.dumps(plan["holding"][i])
             data += f"""noncomputable def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {key}
 noncomputable def passes{i} : V → Bool := BehaviorProof.checkAt judging (holdingAt% {i}) proof{i}
 """
         checks = ", ".join(f"passes{i}" for i in suffixes)
-        data += f"""noncomputable def checks : List (V → Bool) := [{checks}]
+        data += f"""noncomputable def checks : List (V → Bool) :=
+  [good judging.base t,
+   (fun v => match judging.base.look v with | .ok (ws, _) => ws.all (stepped.keeps v) | _ => false),
+   goodR entire t, {checks}]
 noncomputable def passes (v : V) : Bool := checks.all (· v)
 """
         # Keep the same parts and process limits. Separate declarations let
@@ -1013,11 +999,38 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
             parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := kernel_rfl%\n"
             join += (f"theorem j_{at} : EachState passes t{at} := "
                      f"EachState.node j_{at}0 k_{at} j_{at}1\n")
-        for n, i in enumerate(suffixes):
+        join += """theorem c : Clean context.base t t := EachState.atIndex (f := good judging.base t) checks 0 kernel_rfl% j_
+theorem h : Held stepped t := EachState.atIndex (f := stepped.heldAt) checks 1 kernel_rfl% j_
+theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks 2 kernel_rfl% j_
+"""
+        for n, i in enumerate(suffixes, start=3):
             join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t proof{i} = true :=
   provesBehavior_of_each (p := proof{i}) (c := judging) (k := holdingAt% {i})
     checks {n} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
+    else:
+        parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
+                 for at in turns(depth)}
+        join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
+                       f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
+        if plan["steps"]:
+            # The same subtrees once more, for the steps out of their states.
+            proof = step_proof
+            for at in turns(depth):
+                parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
+            join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
+                            f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
+        if plan["maps"]:
+            # And once more, for the requests at their states and on their raw steps.
+            proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
+            # Those whose specs state a fairness are among them if the claim is about one.
+            of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
+            data += OPENS.replace("mapped", of)
+            for at in turns(depth):
+                parts[f"Part{at}"] += (f"theorem m{at} : Refines {of} t t{at} := "
+                                       f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
+            join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
+                            f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if any(plan[kind] for kind in ("temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")

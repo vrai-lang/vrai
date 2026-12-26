@@ -75,6 +75,21 @@ model cycling {
     else:
         raise AssertionError("missing response node accepted")
 
+    # Keep both complete response proofs, but omit a reachable successor
+    # from the closure. The temporal checks alone cannot catch this.
+    job, inputs = exercise.job("response-closure", source, "cycling", exercise.home, engine=engine)
+    path = job / "cert.json"
+    closure = json.loads(path.read_bytes())
+    closure["states"].pop()
+    path.write_text(json.dumps(closure))
+    try:
+        check.prove(exercise.lean, exercise.lib, job, inputs)
+    except check.Refusal as error:
+        if "Part" not in str(error) or not any("(kernel)" in log.read_text() for log in job.glob("Part*.log")):
+            raise
+    else:
+        raise AssertionError("incomplete closure accepted alongside response proofs")
+
     # Only one counter value permits a fair stutter. Retain the positive
     # engine answer and all states to check that it cannot be overlooked.
     stalled = "stalled.spock"
