@@ -67,7 +67,7 @@ class F0Workflows(unittest.TestCase):
 
         key = marker("cli A")
         names = {1: key, 2: marker("cli a"), 3: marker("cli B"), 4: marker("baseline A"),
-                 5: marker("cli A", "refs/heads/Topic"), 6: key, 7: "record (record-0)", 8: key, 9: key, 10: key}
+                 5: marker("cli A", "refs/heads/Topic"), 6: key, 7: "record (record-0)", 8: key, 9: key, 10: key, 0: key}
         runs = [dict(id=i, run_number=i, event="workflow_dispatch", status="in_progress",
                      head_branch="other" if i == 8 else "topic", run_attempt=2 if i == 6 else 1) for i in names]
 
@@ -76,14 +76,22 @@ class F0Workflows(unittest.TestCase):
                 return {"workflow_runs": runs}
             number = int(endpoint.split("/")[2])
             if "jobs" in endpoint:
-                return {"jobs": [{"name": names[number], "conclusion": "success"}]}
+                jobs = [{"name": names[number], "conclusion": "success"}]
+                if number == 0:  # the scan can still be running on a cancelled dispatch
+                    jobs.append({"name": "build", "conclusion": "cancelled"})
+                return {"jobs": jobs}
             return next(r for r in runs if r["id"] == number)
 
         with patch.dict(os.environ, GITHUB_RUN_ID="9", GITHUB_REF_NAME="topic", GITHUB_REPOSITORY="o/r"), \
-                patch("f0_runs.api", api), patch("subprocess.run") as gh:
+                patch("f0_runs.api", api), patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as gh:
             f0_runs.supersede(9, key)
             # 10 has already published its marker when 9 starts. Never cancel the newer run.
             self.assertEqual([c.args[0][3] for c in gh.call_args_list], ["1", "9"])
+
+    def test_schedule_retries_a_transient_github_failure_before_repeating_work(self):
+        with patch.dict(os.environ, GITHUB_REPOSITORY="o/r"), patch("subprocess.check_output", side_effect=[
+                subprocess.TimeoutExpired("gh", 10), b'{"workflow_runs":[{"run_number":1,"head_sha":"old"}]}']):
+            self.assertFalse(f0_runs.scheduled(2, "old"))
 
     def test_schedule_checks_previous_head_and_both_sides_of_renames(self):
         runs = {"workflow_runs": [dict(run_number=3, head_sha="now"), dict(run_number=2, head_sha="old")]}
@@ -91,7 +99,7 @@ class F0Workflows(unittest.TestCase):
             self.assertFalse(f0_runs.scheduled(3, "old"))
             self.assertTrue(f0_runs.scheduled(2, "old"))
         front = f0_runs.FRONT
-        unused = [dict(filename=front + path) for path in ["ledger/general.py", "cli/check.py", "v11_sym/README.md"]]
+        unused = [dict(filename=front + path) for path in ["ledger/general.py", "cli/check.py", "v11_sym/origin/README.md"]]
         for files, expected in [(unused, False), (unused * 100, True),
                                 ([dict(filename="README.md", previous_filename=front + "v11_rank/rank.py")], True),
                                 ([dict(filename=front + "review_v11/README.md")], True),
