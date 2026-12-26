@@ -1,4 +1,4 @@
-import ProgressRule
+import ProgressWindow
 import RankSym
 
 /-!
@@ -571,10 +571,10 @@ def fallTask (goal : Form Nat) (r : Measure) (k : Nat) (l : Clause) : Task Reaso
   ⟨T, source c h, budget + 1, [h.shape], paired l.act, pairGoal T (reasons T goal (fallCore r k))⟩
 end
 
-/-- Each clause is weak, and each change that its action makes is a step of the model. -/
+/-- Each clause runs through, and each change that its action makes is a step of the model. -/
 inductive Serves (c : Context) (h : Hint) (f : Fairness) : List Clause → Prop where
   | nil : Serves c h f []
-  | cons {l ls} (t : Track Serve) (weak : l.strong = false) (run : Done (serveTask c h f l) t)
+  | cons {l ls} (t : Track Serve) (run : Done (serveTask c h f l) t)
       (rest : Serves c h f ls) : Serves c h f (l :: ls)
 
 /-- The clauses from place `k` on: where one helps, its action reaches the goal or lowers the rank. -/
@@ -583,6 +583,7 @@ inductive Falls (c : Context) (h : Hint) (f : Fairness) (j : JudgedT) (goal : Fo
   | nil {k} : Falls c h f j goal r k []
   | cons {k l ls} (t : Track Reason) (run : Done (fallTask c h f j goal r k l) t)
       (rest : Falls c h f j goal r (k + 1) ls) : Falls c h f j goal r k (l :: ls)
+
 
 /-- The duties of a property, one for each part. A part without one leaves the property without a proof. -/
 def dutiesOf (p : Form Nat) : Option (List Duty) := allSome dutyOf p.conjuncts
@@ -663,13 +664,13 @@ theorem one_sound {α} {m s : Prog} {ok : Sv → Ctx → α → Bool} {P : V →
   exact all _ List.mem_cons_self
 
 theorem serves_sound (hint : hinted c h = true) {v} (inv : Inside c h v) : ∀ {ls}, Serves c h f ls → ∀ l ∈ ls,
-    l.strong = false ∧ ∃ ws, run f.table budget [v] (.call l.act [.var 0]) = .done ws false ∧
+    ∃ ws, run f.table budget [v] (.call l.act [.var 0]) = .done ws false ∧
       ∀ w ∈ ws, v = w ∨ Gives (run c.base.prog budget [v] (.call c.base.next [.var 0])) (· = w)
   | _, .nil, _, m => by cases m
-  | _, .cons _ weak run rest, l, m => by
+  | _, .cons _ run rest, l, m => by
     rcases List.mem_cons.mp m with rfl | m
-    · exact ⟨weak, pair_sound hint inv (P := fun v w => v = w ∨ Gives (F0.V11.run c.base.prog budget [v]
-        (.call c.base.next [.var 0])) (· = w)) served_sound run⟩
+    · exact pair_sound hint inv (P := fun v w => v = w ∨ Gives (F0.V11.run c.base.prog budget [v]
+        (.call c.base.next [.var 0])) (· = w)) served_sound run
     · exact serves_sound hint inv rest l m
 
 theorem falls_sound {goal r} (hint : hinted c h = true) {v} (inv : Inside c h v) : ∀ {ls k},
@@ -792,6 +793,8 @@ theorem entry_sound {d : Duty} {region t raw} (hint : hinted c h = true)
 
 inductive DutyCheck (c : Context) (h : Hint) (i : Nat) (f : Fairness) (j : JudgedT) (d : Duty) : Prop where
   | now (once : d.persistent = false) (t : Track Opening) (entry : Done (entryTask c h i j d none) t)
+  | window (later : d.later = true) (k l : Clause)
+      (rule : Window f k l (h.Inv (tables c.base.prog h)) (At j d.goal))
   | later (later : d.later = true) (r : Measure) (t : Track Opening) (u : Track Rest) (n : Track Reason)
       (entry : Done (entryTask c h i j d (some r.region)) t) (rest : Done (restTask c h f j d.goal r) u)
       (near : Done (nearTask c h j d.goal r) n) (falls : Falls c h f j d.goal r 0 f.clauses)
@@ -815,13 +818,13 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
   have reached : ∀ v, Reached (Loads.startAt c raw).base v → Inside c h v := fun v r =>
     inside v (within_reached (c := Loads.startAt c raw) free r)
   have fair : ∀ v, Inside c h v → ∀ l ∈ f.clauses, ∃ ws, f.changes l v = .ok ws := fun v inv l m =>
-    let ⟨_, _, ran, _⟩ := serves_sound hint inv serve l m
+    let ⟨_, ran, _⟩ := serves_sound hint inv serve l m
     ⟨_, changes_of ran⟩
   refine ⟨fun v r => one_sound hint (reached v r) (P := fun v => ∀ i ∈ j.form.atoms, ∃ b, j.truth i v = .ok b)
     (answered_sound rfl) answer, fun v r => fair v (reached v r), fun v r => ?_, fun σ behaves fairly => ?_⟩
-  · refine serves (I := Inside c h) (fun l m => (serves_sound hint (reached v r) serve l m).1) fair
+  · refine serves (I := Inside c h) fair
       (fun v inv l m w takes => ?_) (fun v inv => steps.closed inv) (reached v r)
-    obtain ⟨_, ws, ran, each⟩ := serves_sound hint inv serve l m
+    obtain ⟨ws, ran, each⟩ := serves_sound hint inv serve l m
     obtain ⟨m', other⟩ := (takes_of ran).mp takes
     have path := (each w m').resolve_left other
     obtain ⟨us, look, _⟩ := steps v inv
@@ -839,6 +842,8 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
       subst zero
       exact mem_compact.mp behaves.1
     cases check with
+    | window later _ _ rule =>
+      exact .inr ⟨later, rule.eventually (fun m => reached _ (at_ m)) fairly n⟩
     | now once t entry =>
       rcases entry_sound hint ran entry inv from_ given with goal | ⟨_, none_, _⟩
       · by_cases later : d.later = true

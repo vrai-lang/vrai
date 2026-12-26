@@ -1,4 +1,4 @@
-import Progress
+import ProgressSchedule
 
 /-!
 # The rule for a proposed invariant, rank and helpful clause
@@ -8,7 +8,7 @@ Pnueli for just requirements: while the goal is not reached, a step lowers the r
 clause that helps. So a clause that helps stays enabled until a fair behavior takes it.
 
 The other half is `serves`: a fair behavior goes on from every state, whatever the rank. Without it an eventuality may
-hold because no behavior is fair, and `TemporalContext.Holds` asks for it as `closed`. It needs that all clauses are weak.
+hold because no behavior is fair, and `TemporalContext.Holds` asks for it as `closed`.
 -/
 
 namespace F0.V11.Progress
@@ -82,80 +82,5 @@ theorem Ranked.helped {p f k I Q rank} (r : Ranked p f k I Q rank) : Helped p f 
   kept v i q w m := (r.kept v i q w m).imp id fun h =>
     ⟨h.1, (Nat.lt_or_ge (rank w) (rank v)).imp id fun ge => ⟨Nat.le_antisymm h.2 ge, rfl⟩⟩
   falls := r.falls
-
-/-! ## A fair behavior exists -/
-
-/-- What a scheduler does for one clause: a step to the first state that its action gives, or none. -/
-def serve (f : Fairness) (k : Clause) (v : V) : V :=
-  match f.changes k v with
-  | .ok (w :: _) => w
-  | _ => v
-
-theorem serve_does {f : Fairness} {k v ws} (h : f.changes k v = .ok ws) :
-    (f.Disabled k v ∧ serve f k v = v) ∨ f.Takes k v (serve f k v) := by
-  unfold serve
-  rw [h]
-  cases ws with
-  | nil => exact .inl ⟨h, rfl⟩
-  | cons w ws => exact .inr ⟨_, h, List.mem_cons_self⟩
-
-/-- The clauses are served in turn. -/
-def turns (f : Fairness) (k : Clause) (v : V) : Nat → V
-  | 0 => v
-  | n + 1 => serve f (f.clauses.getD (n % f.clauses.length) k) (turns f k v n)
-
-/-- **A fair behavior goes on from every state of `I`**, if the clauses are weak, each of their actions runs through, and
-each change that it makes is a step of the model. No rank and no goal is in this. -/
-theorem serves {p : Program} {f : Fairness} {I : V → Prop} (weak : ∀ k ∈ f.clauses, k.strong = false)
-    (answers : ∀ v, I v → ∀ k ∈ f.clauses, ∃ ws, f.changes k v = .ok ws)
-    (part : ∀ v, I v → ∀ k ∈ f.clauses, ∀ w, f.Takes k v w → w ∈ p.edges v)
-    (closed : ∀ v, I v → ∀ w ∈ p.edges v, I w) {v} (inside : I v) : Continues p f v := by
-  cases some_ : f.clauses with
-  | nil => exact ⟨fun _ => v, rfl, fun _ => .inl rfl, by simp [Fairness.Fair, some_]⟩
-  | cons first rest =>
-    have pos : 0 < f.clauses.length := by rw [some_]; exact Nat.succ_pos _
-    have turn : ∀ n, f.clauses.getD (n % f.clauses.length) first ∈ f.clauses := by
-      intro n
-      have lt := Nat.mod_lt n pos
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt]
-      exact List.getElem_mem lt
-    have one : ∀ n, I (turns f first v n) → (turns f first v (n + 1) = turns f first v n ∧
-        f.Disabled (f.clauses.getD (n % f.clauses.length) first) (turns f first v n)) ∨
-        f.Takes (f.clauses.getD (n % f.clauses.length) first) (turns f first v n) (turns f first v (n + 1)) := by
-      intro n i
-      obtain ⟨ws, e⟩ := answers _ i _ (turn n)
-      exact (serve_does e).imp (fun h => ⟨h.2, h.1⟩) id
-    have inv : ∀ n, I (turns f first v n) := by
-      intro n
-      induction n with
-      | zero => exact inside
-      | succ n ih =>
-        rcases one n ih with ⟨same, _⟩ | takes
-        · rw [same]; exact ih
-        · exact closed _ ih _ (part _ ih _ (turn n) _ takes)
-    refine ⟨turns f first v, rfl, fun n => ?_, fun k mem => ?_⟩
-    · rcases one n (inv n) with ⟨same, _⟩ | takes
-      · exact .inl same
-      · exact .inr (part _ (inv n) _ (turn n) _ takes)
-    · obtain ⟨i, lt, at_⟩ := List.getElem_of_mem mem
-      -- The clause has its turn at i, i + length, i + 2 * length and so on.
-      have when : ∀ a, f.clauses.getD ((i + f.clauses.length * a) % f.clauses.length) first = k := by
-        intro a
-        rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt lt, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt]
-        exact at_
-      have late : ∀ a, a ≤ i + f.clauses.length * a := fun a =>
-        Nat.le_trans (Nat.le_mul_of_pos_left a pos) (Nat.le_add_left _ _)
-      unfold Fairness.Keeps
-      rw [weak k mem]
-      by_cases on : ∀ a, ∃ m, a ≤ m ∧ f.Takes k (turns f first v m) (turns f first v (m + 1))
-      · exact .inr on
-      · refine .inl fun a => ?_
-        obtain ⟨b, never⟩ := Classical.not_forall.mp on
-        have le := late (max a b)
-        refine ⟨_, Nat.le_trans (Nat.le_max_left a b) le, ?_⟩
-        rcases one _ (inv (i + f.clauses.length * max a b)) with ⟨_, off⟩ | takes
-        · rwa [when] at off
-        · rw [when] at takes
-          exact absurd ⟨_, Nat.le_trans (Nat.le_max_right a b) le, takes⟩ never
 
 end F0.V11.Progress
