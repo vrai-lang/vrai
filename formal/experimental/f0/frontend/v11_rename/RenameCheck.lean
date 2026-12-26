@@ -1,4 +1,6 @@
 import RenameMap
+import RenameTable
+import RenameMatch
 import RenameAction
 
 /-!
@@ -60,12 +62,44 @@ def operators (n : Nat) (o : Op) (ss : List Shape) : Choices (Operator n o ss) :
 def domains {n p Γ d} (xs : Choices (Expr n p Γ d)) : Choices (Domain n p Γ d) :=
   xs.flatMap fun
     | ⟨.plain, h⟩ => [⟨.plain, plainDomain h⟩]
+    | ⟨.seq s, h⟩ => [⟨s, seqDomain h⟩]
     | ⟨.set s, h⟩ => [⟨s, setDomain h⟩]
     | _ => []
 
 abbrev Infer (n : Nat) (p : Prog) := (Γ : List Shape) → (e : Core) → Choices (Expr n p Γ e)
 
 variable {n : Nat} {p : Prog}
+
+def unordered (go : Infer n p) :
+    Nat → (Γ : List Shape) → (a : Core) → Choices (Domain n p Γ a)
+  | 0, _, _ => []
+  | k+1, Γ, .collect d b => (domains (go Γ d)).flatMap fun ⟨s, a⟩ =>
+    (unordered go k (s :: Γ) b).map fun ⟨t, x⟩ => ⟨t, collection a x⟩
+  | _+1, Γ, .ite c b (.lit (.list [])) => match pick (go Γ c) .plain with
+    | none => []
+    | some guard => (domains (go Γ b)).map fun ⟨s, x⟩ => ⟨s, filtered guard.down x⟩
+  | _+1, Γ, a => domains (go Γ a)
+
+def patternFor (n : Nat) (s : Shape) (pat : Pat) : Option (Subtype (Pattern n s pat)) :=
+  match pat with
+  | .con j ps =>
+    if all : binders ps then
+      match s with
+      | .plain => some ⟨_, plainPattern all⟩
+      | .con rows => match e : nth rows j with
+        | some ss => some ⟨ss, rowPattern e all⟩
+        | none => none
+      | _ => none
+    else none
+  | _ => none
+
+def matchBranches (go : Infer n p) (Γ : List Shape) (s t : Shape) :
+    (arms : Cases) → Proof (Branches n p Γ s arms t)
+  | [] => some ⟨noBranches⟩
+  | (pat, none, b) :: rest => (patternFor n s pat).bind fun ⟨ss, a⟩ =>
+    (pick (go (ss.reverse ++ Γ) b) t).bind fun body =>
+      (matchBranches go Γ s t rest).map fun tail => ⟨addBranch a body.down tail.down⟩
+  | _ => none
 
 def arguments (go : Infer n p) (Γ : List Shape) :
     (es : List Core) → List (Subtype (Terms n p Γ es))
@@ -102,6 +136,14 @@ def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
     | .var j => match h : nth Γ j with
       | some s => [⟨s, localVar h⟩]
       | none => []
+    | .op .toMap [.collect d b] =>
+      (unordered go k Γ (.collect d b)).flatMap fun
+        | ⟨.con [[.plain, .plain]], a⟩ =>
+          [⟨.plain, plainTable (builtMap a)⟩, ⟨.map .plain .plain, builtMap a⟩]
+        | ⟨.con [[k, v]], a⟩ => [⟨.map k v, builtMap a⟩]
+        | _ => []
+    | .op .toSet [.collect d b] =>
+      (unordered go k Γ (.collect d b)).map fun ⟨s, a⟩ => ⟨.set s, builtSet a⟩
     | .op o es => (arguments go Γ es).flatMap fun ⟨ss, a⟩ =>
       (operators n o ss).map fun ⟨s, r⟩ => ⟨s, op a r⟩
     | .con j es => (arguments go Γ es).flatMap fun ⟨_, a⟩ => constructors choices j a
@@ -118,6 +160,9 @@ def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
       | some x => (go Γ a).filterMap fun ⟨s, y⟩ => do
         let z ← pick (go Γ b) s
         return ⟨s, cond x.down y z.down⟩
+    | .match_ a arms => (go Γ a).flatMap fun ⟨s, arg⟩ =>
+      choices.filterMap fun t =>
+        (matchBranches go Γ s t arms).map fun body => ⟨t, matchExpr arg body.down⟩
     | .call j es => match h : nth p.funcs j with
       | none => []
       | some b => (arguments go Γ es).flatMap fun ⟨ss, a⟩ =>
