@@ -649,10 +649,10 @@
     "slots"
    ],
    "file": "statement_v11/BranchStatementV11.lean",
-   "limits": "Every result is finite, and so is one that a property fails: it lists the states of the model. Only without a fairness, a constraint and a symmetry. No bound, no `possibly_fair` and no probability.",
+   "limits": "Every result is finite, and so is one that a property fails: it lists the states of the model. Only without a fairness, a constraint and a symmetry. No `possibly_fair` and no probability.",
    "manifest": {
     "file": "statement_v11/p1_branch.json",
-    "sha256": "f4573dddf6ccc1c8710e9889334186ac2b0b27983da45db82abac46d81293c76"
+    "sha256": "8ed7ee78560af69f314175e696725ae2281decc79a87732b35d55e05744e4ce0"
    },
    "obligations": [
     "BranchStatementV11.claim",
@@ -714,7 +714,7 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "40d3e7958b3a2a53d83cb525c2de6b9c5eac403aab780a84d4c24821ade2f1cb",
-    "V11Branch": "0b22817b9d23bb461823e30dccaebe8c57505a219b2aecd5cfbd4beba4a86753",
+    "V11Branch": "0c92432631b43dc0ec074b760dc1727bbe9f98c2d9b8659c3ca560af3e6c8815",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
     "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
