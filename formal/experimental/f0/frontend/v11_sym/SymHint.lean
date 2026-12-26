@@ -216,29 +216,61 @@ def choices {α} : List (List α) → List (List α)
   | [] => [[]]
   | xs :: rest => xs.flatMap fun x => (choices rest).map (x :: ·)
 
-/-- All values of a type, if there are at most `cap`. -/
-partial def valuesOf (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
+/-- All values of a type, or a proposed domain if a constructor payload may use an
+integer interval. A set still needs its exact universe. -/
+partial def valuesOf (env : Env) (cap : Nat) (t : Ty) (payload : Bool := false) : Option (List V) := do
   let some_ := fun (vs : List V) => if vs.length ≤ cap then some vs else none
   let row := fun (i : Nat) (ts : List Ty) => do
-    let xss ← ts.mapM (valuesOf env cap)
+    let xss ← ts.mapM fun u => valuesOf env cap u payload
     if xss.foldl (fun n xs => n * xs.length) 1 ≤ cap then some ((choices xss).map (V.con i)) else none
   match t with
   | .bool => some_ [.bool false, .bool true]
+  | .int => do
+    guard payload
+    -- Guess the interval spanned by zero and the model's integer constants.
+    -- This is a candidate invariant. Every start and kept successor must fit it.
+    let ns := env.consts.filterMap fun
+      | (_, .int, .int n) => some n
+      | _ => none
+    guard (!ns.isEmpty)
+    valuesOf env cap (.range (ns.foldl min 0) (ns.foldl max 0)) false
   | .range a b => if b - a + 1 ≤ cap then
       some ((List.range (b - a + 1).toNat).map fun (k : Nat) => .int (a + k)) else none
-  | .opt t => do some_ (.con 0 [] :: (← valuesOf env cap t).map fun v => .con 1 [v])
+  | .opt t => do some_ (.con 0 [] :: (← valuesOf env cap t payload).map fun v => .con 1 [v])
   | .tuple ts => row 0 ts
   | .data d => do
     let rows ← (typed (signature env d)).toOption
     some_ (← rows.zipIdx.mapM fun (fs, i) => row i (fs.map (·.2))).flatten
   | .set t => do
-    let vs ← valuesOf env cap t
+    let vs ← valuesOf env cap t false
     if 2 ^ vs.length ≤ cap then some ((subsets vs).map id) else none
   | _ => none
 
+/-- Candidate values from all set constants of the exact element type. They can
+restrict a skeleton, never the source evaluator or the check on a landing. -/
+def constantMembers (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
+  let mut keys : List V := []
+  for (_, t, v) in env.consts do
+    if let (.set u, .list vs) := (t, v) then
+      if sameTy depth e u then
+        for x in vs do
+          keys := F0.V11.insert x keys
+          guard (keys.length ≤ cap)
+  guard (!keys.isEmpty)
+  return keys
+
+/-- A constructor cell can propose an integer interval, or for an option,
+the elements of a matching set constant. Bare integers stay symbolic. -/
+def cellValues (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
+  let payload := t matches .data _ | .opt _
+  if let some vs := valuesOf env cap t payload then return vs
+  let .opt e := t | none
+  let vs ← constantMembers env (cap - 1) e
+  return .con 0 [] :: vs.map fun v => .con 1 [v]
+
 /-- A set of records or tuples can have a membership bit for each row and column even
-when a cell cannot list the whole product. Take the longest prefix of fields that fits
-one axis. The remaining fields must fit the other, under the same cap. -/
+when a cell cannot list the whole product. With exact domains, take the longest
+prefix of fields that fits one axis. Both axes must fit the same cap. -/
 def membershipAxes (env : Env) (cap : Nat) (e : Ty) : Option (List (List V) × List (List V)) := do
   let fields ← match e with
     | .tuple ts => some ts
@@ -246,7 +278,25 @@ def membershipAxes (env : Env) (cap : Nat) (e : Ty) : Option (List (List V) × L
       let [fs] ← (typed (signature env d)).toOption | none
       some (fs.map (·.2))
     | _ => none
-  let domains ← fields.mapM (valuesOf env cap)
+  let exact := fields.map fun t => valuesOf env cap t
+  let domains ← (exact.zip fields).mapM fun (vs, t) => vs <|> constantMembers env cap t
+  -- For a proposed universe, choose the split with the smallest wider axis.
+  -- This also covers one field, where one axis is a singleton.
+  if exact.any Option.isNone then
+    guard (domains.all fun vs => !vs.isEmpty)
+    let mut left := 1
+    let mut right := domains.foldl (fun n vs => n * vs.length) 1
+    let mut width := right
+    let mut split := 0
+    for (vs, i) in domains.zipIdx do
+      left := left * vs.length
+      right := right / vs.length
+      if max left right < width then
+        width := max left right
+        split := i + 1
+    guard (width ≤ cap)
+    let (xs, ys) := domains.splitAt split
+    return (product xs, product ys)
   let mut rows := 1
   let mut split := 0
   for vs in domains do
@@ -260,8 +310,9 @@ def membershipAxes (env : Env) (cap : Nat) (e : Ty) : Option (List (List V) × L
 /-- The keys of the membership bits. Only the bits, never the product, become cells. -/
 def membershipKeys (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
   if let some vs := valuesOf env cap e then return vs
-  let (rows, cols) ← membershipAxes env cap e
-  return rows.flatMap fun row => cols.map fun col => V.con 0 (row ++ col)
+  if let some (rows, cols) := membershipAxes env cap e then
+    return rows.flatMap fun row => cols.map fun col => V.con 0 (row ++ col)
+  constantMembers env cap e
 
 structure Skeleton where
   doms : Array Dom := #[]
@@ -302,15 +353,89 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
   modify fun s => { s with doms := s.doms.push d, facts := s.facts ++ (facts i).toArray, names := s.names.push name }
   pure (.cell i)
 
-/-- A term with one cell for each part that can change. Maps keep the keys that the sample has. A set with
-more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. Integers in
-a sequence are from 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
+/-- A row field has one cell, or one per key for a proposed total map. -/
+structure RowField where
+  name : String
+  keys : Option (List V)
+  dom : Dom
+
+/-- An empty collection has no sample element. Derive a row from its type.
+For sets, keep membership bits for ordinary finite products. Use rows only
+when a numeric field or a map prevents enumerating the keys. -/
+def rowFields (env : Env) (cap : Nat) (e : Ty) (isSet : Bool) : Option (List RowField) := do
+  let fields ← match e with
+    | .tuple ts => some (ts.zipIdx.map fun (t, i) => (toString i, t))
+    | .data d => do
+      let [fs] ← (typed (signature env d)).toOption | none
+      some fs
+    | _ => none
+  guard (!fields.isEmpty)
+  if isSet then guard (fields.any fun (_, t) => t matches .map .. | .int)
+  fields.mapM fun (name, t) => do
+    let (keys, v) ← match t with
+      | .map k v => do pure (some (F0.V11.toSet (← valuesOf env cap k)), v)
+      | _ => pure (none, t)
+    if let .int := v then
+      if isSet && env.consts.any (fun | (_, .set .int, _) => true | _ => false) then
+        return ⟨name, keys, .fin (← constantMembers env cap v)⟩
+      return ⟨name, keys, .int⟩
+    let vs ← cellValues env cap v
+    guard (!vs.isEmpty)
+    return ⟨name, keys, .fin vs⟩
+
+/-- Split a sum too large for one map value cell by constructor. Each argument
+must still have an exact finite domain within the cell cap. -/
+def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+  let variants ← match v with
+    | .opt u => some [[], [u]]
+    | .data d => do
+      let rows ← (typed (signature env d)).toOption
+      some (rows.map fun fs => fs.map (·.2))
+    | _ => none
+  guard (variants.length > 1 && variants.length ≤ cap && (valuesOf env cap v).isNone)
+  variants.mapM fun ts => ts.mapM fun t => do
+    let vs ← valuesOf env cap t
+    guard (!vs.isEmpty)
+    return vs
+
+/-- One entry per sample key. The two inequalities force exactly one constructor
+to be present for that key, independent of the other keys. -/
+def taggedMap (variants : List (List (List V))) (ps : List V) (name : String) :
+    StateT Skeleton (Except String) Sv := do
+  let mut gs := #[]
+  let mut xs := #[]
+  for (p, i) in ps.zipIdx do
+    let .con 0 [key, _] := p | throw "map entry"
+    let mut tags : List Nat := []
+    for (args, tag) in variants.zipIdx do
+      let atKey := s!"{name}[{i}].{tag}"
+      let .cell j ← newCell (.fin [.bool false, .bool true]) atKey | throw "bit"
+      tags := j :: tags
+      gs := gs.push (Bit.cell j)
+      let fields ← args.zipIdx.mapM fun (vs, k) => newCell (.fin vs) s!"{atKey}.{k}"
+      xs := xs.push (Sv.con 0 [.val key, .con tag fields])
+    let lower : Atom := ⟨1, tags.map fun j => (-1, j)⟩
+    let upper : Atom := ⟨-1, tags.map fun j => (1, j)⟩
+    modify fun s => { s with facts := (s.facts.push lower).push upper }
+  return .pick gs.toList xs.toList
+
+def rowSlot (fields : List RowField) (name : String) : StateT Skeleton (Except String) Sv := do
+  return .con 0 (← fields.mapM fun f => do
+    let field := s!"{name}.{f.name}"
+    match f.keys with
+    | none => newCell f.dom field
+    | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
+        return .con 0 [.val k, ← newCell f.dom s!"{field}[{i}]"]))
+
+/-- A term with one cell for each part that can change. Maps keep the sample keys unless an initially
+empty integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
+hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String) :
     StateT Skeleton (Except String) Sv := do
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
-  let all := fun (_ : Unit) => match valuesOf env cap t with
+  let all := fun (_ : Unit) => match cellValues env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
     | none => throw s!"no skeleton for {name}"
@@ -322,6 +447,13 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure (Bit.cell i)
+  let slots := fun (count : Nat) (slot : String → StateT Skeleton (Except String) Sv) => do
+    let gs : List Bit ← (List.range count).mapM fun i => bit s!"{name} has {i}"
+    -- Present elements form a prefix, in the order of the source list.
+    for (g, h) in gs.zip (gs.drop 1) do
+      if let (.cell i, .cell j) := (g, h) then
+        modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
+    return Sv.pick gs (← (List.range count).mapM fun i => slot s!"{name}[{i}]")
   match t, sample with
   | .data d, .con _ vs => match typed (signature env d) with
     | .ok [fs@(_ :: _)] => row fs vs
@@ -329,6 +461,15 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map k v, .list ps => do
     fix k
+    if !ps.isEmpty then
+      if let some variants := mapCases env cap v then
+        fix v
+        return ← taggedMap variants ps name
+    if ps.isEmpty then
+      if let .int := v then
+        if let some ks := valuesOf env cap k then
+          let fields := [RowField.mk "key" none (.fin ks), RowField.mk "value" none .int]
+          return ← slots ks.length (rowSlot fields)
     pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
       | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]"])
       | _ => throw "map entry"))
@@ -345,21 +486,21 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     | none, some us => do
       let us := F0.V11.toSet us
       pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
+    | none, none => do
+      let some fields := rowFields env cap e true | throw s!"no skeleton for {name}"
+      slots cap (rowSlot fields)
     | _, _ => flat ()
   | .seq e, _ => do
     fix e
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
-      | _ => valuesOf env cap e
+      | _ => cellValues env cap e
     (match seq, some_ with
-    | n + 1, some us => do
-      let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
-      -- The elements that are there come first.
-      for (g, h) in gs.zip (gs.drop 1) do
-        if let (.cell i, .cell j) := (g, h) then
-          modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
-      pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
-    | _, _ => flat ())
+    | n + 1, some us => slots (n + 1) fun at_ => newCell (.fin us) at_
+    | n + 1, none => do
+      let some fields := rowFields env cap e false | throw s!"no skeleton for {name}"
+      slots (n + 1) (rowSlot fields)
+    | 0, _ => flat ())
   | _, _ => flat ()
 
 /-! ## Conjuncts -/
@@ -1113,6 +1254,11 @@ def often (ms : List Move) : Option Move :=
 
 /-! ## Landing -/
 
+/-- Only variant maps have a fixed key and a constructor in every picked row. -/
+def taggedEntries : List Sv → Bool
+  | .con 0 [.val _, .con ..] :: _ => true
+  | _ => false
+
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
 partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array (Option Sv)) :=
   let all := fun (ps ss : List Sv) => if ps.length != ss.length then .fault else
@@ -1132,18 +1278,37 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | .cell i => σ.set! i (some s)
       | .lit _ | .any _ => σ
     if xs.all fun | .val _ => true | _ => false then match s.setOf c with
-      | some (hs, ws) => match hs.find? (fun | .any _ => true | _ => false) with
-       | some h => Bit.ask c h
-       | none => .ok ((gs.zip xs).foldl (init := σ) fun σ (g, x) => match x with
-        | .val u => put σ g (bitOf u hs ws).sv
-        | _ => σ)
+      | some (hs, ws) =>
+        -- A key outside a proposed universe must be absent, even if all
+        -- the keys that do have bits could be fitted successfully.
+        let keys := xs.filterMap fun | .val u => some u | _ => none
+        match (hs.zip ws).find? (fun (h, w) => match h with
+          | .any _ => true
+          | .lit false => false
+          | _ => !F0.V11.mem w keys) with
+        | some (.lit true, _) => .fault
+        | some (h, _) => Bit.ask c h
+        | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
       | none => undecided c [s]
+    else if taggedEntries xs then match s.elems c with
+      | none => undecided c [s]
+      | some ss =>
+        -- Try the constructor rows in order. Only a matching row consumes an
+        -- entry. The cube checks that each key was consumed exactly once.
+        let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
+        let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
+          let skip := Sx.ok (put σ g (bool false), rest)
+          match rest with
+          | [] => skip
+          | y :: ys => match fitting c x y σ with
+            | .ok τ => .ok (put τ g (bool true), ys)
+            | .fault => skip
+            | .need w => .need w
+        r.bind fun (τ, rest) => if rest.isEmpty then .ok τ else .fault
     else match s.elems c with
       | some ss => if ss.length > xs.length then .fault else
         let σ := gs.zipIdx.foldl (init := σ) fun σ (g, i) => put σ g (bool (decide (i < ss.length)))
-        .ok ((xs.zip ss).foldl (init := σ) fun σ (x, s) => match x with
-          | .cell i => σ.set! i (some s)
-          | _ => σ)
+        (xs.zip ss).foldl (init := .ok σ) fun r (x, s) => r.bind fun σ => fitting c x s σ
       | none => undecided c [s]
 
 /-- A term for each cell of the skeleton. An element that is not there may be any, and a mark says what the term
@@ -1151,6 +1316,7 @@ for its cell says. `none` if there is no term for that. -/
 def seating (c : Cube) (doms : List Dom) (σ : Array (Option Sv)) : List (Option Sv) :=
   let own := (σ.toList.zip doms).map fun (s, d) => s.getD (match d with
     | .fin (v :: _) => .val v
+    | .int => .val (.int 0)
     | _ => .val (.bool false))
   (own.zip doms).map fun (s, d) => match d with
     | .mark i vs => (own[i]?).bind (c.marks · vs)
@@ -1694,9 +1860,10 @@ def Own.weight : Own → Nat
   | .live t => Case.weight Live.weight t
   | .inv w => Why.weight w
 
-/-- Sequence presence bits in the skeleton. Sets pick from a list of values, sequences from cells. -/
+/-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs (.cell _ :: _) => gs.filterMap fun | .cell i => some i | _ => none
+  | .pick gs xs => if taggedEntries xs || xs.all (· matches .val _) then []
+    else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
 
