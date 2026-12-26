@@ -73,3 +73,25 @@ model countdown {
                               engine=dict(engine, temporal=dict(answers=["holds"])))
         plan = json.loads((job / "plan.json").read_bytes())
         assert not plan["holding"], plan
+
+    # Keep the valid transition graph and lie about the property. A fault on a
+    # non-representative state must never be read as false or disabled.
+    engine = exercise.exported(source, "countdown", cwd=exercise.home)
+    assert engine is not None
+    scheduled = """
+    action scheduled(self) -> State {
+        require self.left > 0;
+        require 1 / (self.tag - 179) != 99;
+        self.next()
+    }
+"""
+    for name, body in [
+            ("atom", text.replace("self.left == 0", "self.left == 0 || 1 / (self.tag - 179) == 99")),
+            ("fairness", text.replace("    fn done", scheduled + "    fn done")
+             .replace("weakly_fair(State::next)", "weakly_fair(State::scheduled)"))]:
+        path = f"faulty_{name}.spock"
+        exercise.place(path, body)
+        job, _ = exercise.job(f"faulty-{name}", path, "countdown", exercise.home,
+                              engine=dict(engine, temporal=dict(answers=["holds"])))
+        plan = json.loads((job / "plan.json").read_bytes())
+        assert plan["states"] == 540 and not plan["holding"], plan

@@ -112,9 +112,10 @@ def spaceOf (c : TemporalContext) (all : List V) : Option Space := do
   let number := sorted.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
   let next ← sorted.mapM fun v => do
     let ws ← (v :: legal.steps c.base v).mapM (number.get? ·)
-    let moves := c.fairness.clauses.map fun k => match c.fairness.changes k v with
-      | .ok xs => (k.strong, xs.isEmpty, xs.filterMap (number.get? ·))
-      | _ => (k.strong, false, [])
+    -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
+    let moves ← c.fairness.clauses.mapM fun k => do
+      let .ok xs := c.fairness.changes k v | none
+      pure (k.strong, xs.isEmpty, xs.filterMap (number.get? ·))
     pure (ws.map fun w => (w, maskOf (moves.zipIdx.flatMap fun ((strong, idle, xs), n) =>
       let took := xs.contains w
       if strong then (if idle then [2 * n] else []) ++ (if took then [2 * n + 1] else [])
@@ -253,7 +254,12 @@ def quotient (s : Space) (height : Array Nat) (j : JudgedT) (limit : Nat) : Opti
   let mut ids : Array Nat := #[]
   for i in [0:s.states.size] do
     let v := s.states[i]!
-    let key := (height[i]!, j.form.atoms.map (j.reads · v))
+    -- Together with spaceOf this checks answered on every concrete state.
+    -- A fault is not a false atom, even in a non-representative state.
+    let values ← j.form.atoms.mapM fun a => do
+      let .ok b := j.truth a v | none
+      pure b
+    let key := (height[i]!, values)
     let k := classes.getD key reps.size
     if k == reps.size then
       guard (k < limit)
@@ -282,7 +288,6 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat) : Judged
     pure (s, height, ways)
   fun j => do
     let (s, height, ways) ← setup
-    guard (s.states.all (c.answered j))
     let q ← quotient s height j limit
     let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
     let rows := s.states.toList.filterMap fun v => do
