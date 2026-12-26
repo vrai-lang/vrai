@@ -29,14 +29,14 @@ def main(binary: Path) -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
-    def range_violation(source: Path, model: str, field: str) -> dict:
+    def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
                              capture_output=True, text=True)
         assert run.returncode != 0, run.stdout
         report = json.loads(run.stdout)
         assert report["outcome"]["kind"] == "invariant", report
         assert report["outcome"]["name"].startswith(f"State.{field}: "), report
-        assert report["trace"][-1]["action"] == "State::next", report
+        assert report["trace"][-1]["action"] == action, report
         failed = prove(source, model, "Item", exit_code=15)
         assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
         return report
@@ -77,6 +77,16 @@ def main(binary: Path) -> None:
         report = range_violation(source, "pair", "phase")
         assert report["outcome"] == {"kind": "invariant", "name": "State.phase: 2..=3"}, report
         assert [step["state"]["phase"] for step in report["trace"]] == [2, 4], report
+    guarded = Path(__file__).with_name("guarded_range.spock")
+    flags = prove(guarded, "guarded", "Item")
+    assert flags["scope"] == "every" and flags["method"] == "symbolic-preservation", flags
+    assert set(flags["checked"]) == {"fault freedom", "deadlock freedom"}, flags
+    with tempfile.TemporaryDirectory() as temp:
+        # The bad write requires both the Busy phase and the changed map entry.
+        source = Path(temp) / "guarded.spock"
+        source.write_text(guarded.read_text().replace("true), slot: 1", "true), slot: 3"))
+        report = range_violation(source, "guarded", "slot", "State::finish")
+        assert [step["state"]["slot"] for step in report["trace"]] == [1, 2, 3], report
     containers = Path(__file__).with_name("ranged_containers.spock")
     nested = prove(containers, "containers", "Item")
     assert nested["scope"] == "every" and nested["method"] == "symbolic-preservation", nested

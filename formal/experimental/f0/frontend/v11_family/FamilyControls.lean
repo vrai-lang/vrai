@@ -4,9 +4,9 @@ import FamilyPath
 /-!
 # Symbolic preservation for finite controls and arbitrary data
 
-Each control case fixes the declared ranges and copies all other fields from
-an arbitrary state. Each choice over the open domain binds a new variable.
-No cardinality is sampled.
+Each control case fixes ranged integers and concrete flags and tags, copying
+remaining payloads from an arbitrary state. Each choice over the open domain
+binds a new variable. No cardinality is sampled.
 The cases need not exhaust the state type: initialization must enter their union
 and every step must stay in it, with all checks made on the actual program.
 -/
@@ -110,12 +110,26 @@ private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do
   unless xs.isAppOfArity ``List.cons 3 do throwError "symbolic container spine"
   return xs.appFn!.appArg! :: (← elementsOf xs.appArg!)
 
-/-- Read a single control case from a returned value. Only the constructor,
-container spine and ranged integers are fixed. Erased positions are independent
-projections, including map values and individual sequence elements. -/
+/-- Range checking erases even the finite controls used in guards. Keep a
+Boolean or nullary constructor only when it reduces to a literal. In particular,
+a choice over the open domain stays a projection, never a sampled tag. -/
+private def erasedField (v x : Expr) : MetaM Expr := do
+  let v ← head v
+  if v.isAppOfArity ``V.bool 1 then
+    let b ← head v.appArg!
+    if b.isConstOf ``Bool.true then return toExpr (V.bool true)
+    if b.isConstOf ``Bool.false then return toExpr (V.bool false)
+  if v.isAppOfArity ``V.con 2 then
+    if (← head v.appArg!).isAppOf ``List.nil then
+      if let some tag := (← head v.appFn!.appArg!).rawNatLit? then
+        return toExpr (V.con tag [])
+  return x
+
+/-- Read a single control case from a returned value, including controls
+inside map entries and sequence elements. -/
 private def caseOf (defs : Defs) : Nat → Ty → Expr → Expr → MetaM Expr
   | 0, _, _, _ => throwError "the control type is recursive or too deep"
-  | _ + 1, .never, _, x => pure x
+  | _ + 1, .never, v, x => erasedField v x
   | _ + 1, .range lo hi, v, _ => do
     let v ← head v
     unless v.isAppOfArity ``V.int 1 do throwError "expected a ranged integer"
