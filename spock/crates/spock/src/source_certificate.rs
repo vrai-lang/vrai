@@ -885,18 +885,15 @@ enum Semantics {
     Current,
 }
 
-/// The distinct states that the engine may visit while it looks for a counterexample.
+/// Keep looking for counterexamples even when replay is limited to a smaller closure.
 const HUNT: u64 = 1 << 17;
-/// The most states that Lean is asked to replay unless the user asks for another number.
-const LIMIT: u32 = 10_000;
-/// The most that the user can ask for. Larger models need a proof that does not list their states.
-/// It stays below [`HUNT`], or the engine could stop before it knows that a model fits.
-pub(crate) const CEILING: u32 = 100_000;
-const _: () = assert!(LIMIT <= CEILING && (CEILING as u64) < HUNT);
+/// The default number of states to replay.
+const LIMIT: usize = 10_000;
 
-/// The limit in force when the user asks for `asked`.
-fn closure_limit(asked: Option<u32>) -> u32 {
-    asked.map_or(LIMIT, |asked| asked.min(CEILING))
+/// Leave room to see the first state outside the requested closure, even at the old search limit.
+/// At the largest representable count there is no further state to count.
+fn hunt_budget(limit: usize) -> u64 {
+    HUNT.max((limit as u64).saturating_add(1))
 }
 
 /// What the engine says about the states, the step properties and the refinements that it was asked
@@ -1330,10 +1327,13 @@ fn lasso(
 /// `covered` refinements, and for the states it kept if there is none. One search answers both, unless
 /// a reduction is needed to finish it.
 fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
-    let limit = limit.min(CEILING as usize);
     let program = model.asking(covered);
-    let options =
-        Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
+    let options = Options {
+        workers: 4,
+        progress: false,
+        max_distinct: Some(hunt_budget(limit)),
+        ..Options::default()
+    };
     // Lean replays every state, so the engine may not skip those that a symmetry or a view
     // makes equal.
     let mut whole = program.clone();
@@ -1593,9 +1593,9 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         reply.attests()?;
         return Ok(reply);
     }
-    let limit = closure_limit(args.experimental_source_limit);
+    let limit = args.experimental_source_limit.map_or(LIMIT, std::num::NonZeroUsize::get);
     // Without a violation from this search, the checker attempts a proof by induction from this source alone.
-    let answer = hunt(&read, &read.coverable(), limit as usize);
+    let answer = hunt(&read, &read.coverable(), limit);
     // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
     // something else.
     let (heard, attended) = match &answer {
@@ -1686,7 +1686,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         }
         Disposition::Unverified { .. } => {}
     }
-    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, limit as usize)) {
+    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, limit)) {
         anyhow::bail!("engine disagrees: {why}");
     }
     Ok(reply)
@@ -2500,9 +2500,7 @@ mod tests {
         let safe = at("spock/examples/escrow_ghost", "conserved_escrow");
         let options = Options { workers: 1, progress: false, ..Options::default() };
         let distinct = spock_engine::check(&safe.program, &options).distinct;
-        let Answer::Closed(set) = search(&safe, LIMIT as usize) else {
-            panic!("expected every state")
-        };
+        let Answer::Closed(set) = search(&safe, LIMIT) else { panic!("expected every state") };
         let nodes = set["nodes"].as_array().unwrap();
         assert_eq!(nodes.len() as u64, distinct);
         // `held` and the two ghost totals.
@@ -2512,7 +2510,7 @@ mod tests {
         for (field, values) in
             [("held", [0, 1, -1]), ("#total_deposited", [0, 1, 1]), ("#total_released", [0, 0, 1])]
         {
-            assert_eq!(trace(search(&leak, LIMIT as usize), field), values.map(|v| json!(v)));
+            assert_eq!(trace(search(&leak, LIMIT), field), values.map(|v| json!(v)));
         }
     }
 
@@ -2554,13 +2552,13 @@ mod tests {
         let plain = program("two_phase", "three_rms");
         let options = Options { workers: 1, progress: false, ..Options::default() };
         let distinct = spock_engine::check(&plain.program, &options).distinct;
-        assert_eq!(states(search(&plain, LIMIT as usize)) as u64, distinct);
+        assert_eq!(states(search(&plain, LIMIT)) as u64, distinct);
 
         // Under a symmetry the check keeps one state of each class. The export keeps them all.
         let reduced = program("voting", "three_acceptors");
         assert!(!reduced.program.model.symmetry.is_empty());
         let classes = spock_engine::check(&reduced.program, &options).distinct;
-        assert_eq!(states(search(&reduced, LIMIT as usize)), 599);
+        assert_eq!(states(search(&reduced, LIMIT)), 599);
         assert!(classes < 599, "{classes}");
     }
 
@@ -2572,7 +2570,7 @@ mod tests {
         {
             let program = program(source, model);
             assert_eq!(!program.program.model.constraints.is_empty(), bounded, "{source}");
-            let answer = search(&program, LIMIT as usize);
+            let answer = search(&program, LIMIT);
             assert_eq!(constrained(&answer), bounded, "{source}");
             let all = states(answer);
             assert_eq!(
@@ -2593,7 +2591,7 @@ mod tests {
         ] {
             let program = at(source, model);
             assert!(!program.listed().is_empty(), "{model}");
-            let Answer::Unsafe(found) = search(&program, LIMIT as usize) else {
+            let Answer::Unsafe(found) = search(&program, LIMIT) else {
                 panic!("{model}: expected a counterexample");
             };
             assert_eq!(found.as_array().unwrap().len(), length, "{model}");
@@ -3169,49 +3167,42 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     #[test]
-    fn only_a_request_raises_the_limit_and_none_past_the_ceiling() {
-        assert_eq!((LIMIT, CEILING), (10_000, 100_000));
-        for (asked, limit) in [
-            (None, LIMIT),
-            (Some(1), 1),
-            (Some(LIMIT), LIMIT),
-            (Some(LIMIT + 1), LIMIT + 1),
-            (Some(CEILING), CEILING),
-            (Some(u32::MAX), CEILING),
-        ] {
-            assert_eq!(closure_limit(asked), limit, "{asked:?}");
-        }
+    fn finite_limit_keeps_the_default_hunt_and_does_not_wrap() {
+        assert_eq!(LIMIT, 10_000);
+        assert_eq!(hunt_budget(LIMIT), 131_072);
+        assert_eq!(hunt_budget(131_072), 131_073);
+        assert_eq!(hunt_budget(usize::MAX), (usize::MAX as u64).saturating_add(1));
+        assert_eq!(states(search(&counter(2), usize::MAX)), 2);
     }
 
     #[test]
-    fn the_option_takes_no_number_past_the_ceiling() {
-        let asked = |limit: u32| {
+    fn finite_limit_accepts_positive_machine_counts() {
+        let asked = |limit: &str| {
             Cli::command().try_get_matches_from([
                 "spock",
                 "check",
                 "m.spock",
                 "--experimental-source-certificate",
                 "--experimental-source-limit",
-                &limit.to_string(),
+                limit,
             ])
         };
-        for limit in [1, LIMIT, CEILING] {
-            assert!(asked(limit).is_ok(), "{limit}");
+        for limit in [1, 10_000, 100_001, 131_073, usize::MAX] {
+            assert!(asked(&limit.to_string()).is_ok(), "{limit}");
         }
-        for limit in [0, CEILING + 1, u32::MAX] {
-            let refused = asked(limit).err().map(|e| e.kind());
-            assert_eq!(refused, Some(clap::error::ErrorKind::ValueValidation), "{limit}");
+        for limit in ["0", "-1", "18446744073709551616"] {
+            assert!(asked(limit).is_err(), "{limit}");
         }
     }
 
     #[test]
-    fn a_set_is_exported_at_the_limit_and_not_one_state_past_it() {
-        for (asked, limit) in
-            [(LIMIT as usize, LIMIT), (CEILING as usize, CEILING), (usize::MAX, CEILING)]
-        {
-            assert_eq!(states(search(&counter(limit), asked)), limit as usize);
+    fn finite_limit_exports_the_exact_closure_and_never_a_prefix() {
+        for limit in [10_000, 100_001, 131_073] {
+            let asked = limit as usize;
+            assert_eq!(states(search(&counter(limit), asked)), asked);
             assert!(matches!(search(&counter(limit + 1), asked), Answer::Large { safe: true }));
         }
+        assert!(matches!(search(&counter(131_075), 131_073), Answer::Large { safe: false }));
     }
 
     #[test]

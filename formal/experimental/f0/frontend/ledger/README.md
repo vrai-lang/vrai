@@ -249,8 +249,8 @@ run there, and neither are the cold runs of `cli/corpus.py`.
 
 ## The cap of 2,000 states
 
-The table was recorded when no closure of more than 2,000 states was replayed. The CLI now replays up to 10,000, and
-100,000 if asked ([how a job runs](../cli/README.md#how-a-job-runs)). The other lanes still stop at 2,000. The column
+The table was recorded when no closure of more than 2,000 states was replayed. The CLI now defaults to 10,000
+and accepts larger requests ([how a job runs](../cli/README.md#how-a-job-runs)). The other lanes still stop at 2,000. The column
 `over_cap` says what 2,000 means for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
