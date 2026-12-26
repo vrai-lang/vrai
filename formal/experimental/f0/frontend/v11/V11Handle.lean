@@ -213,6 +213,8 @@ structure World where
   actions : List String
   /-- Client actions returning the next state with a separate value. -/
   paired : List String
+  /-- This method and every method it can reach avoid handler fields. -/
+  dataOnly : String → Bool
   /-- No state method or model setting names this method. -/
   unreferenced : String → Bool
   /-- The functions of the state that a model of the file lists in `step_properties` or
@@ -360,6 +362,8 @@ structure Held where
 structure Walk where
   /-- The latest name owns the state. Older names can still project data. -/
   states : List String := []
+  /-- The state has moved into a return value, leaving no current owner. -/
+  returned : Bool := false
   held : List Held := []
   /-- Locals whose instance has moved on. -/
   spent : List String := []
@@ -374,8 +378,8 @@ structure Walk where
 def Walk.hidden (s : Walk) : List String := s.held.map (·.name) ++ s.spent ++ s.states
 
 def Walk.current (s : Walk) : Expr → Bool
-  | .mk .selfValue _ => s.states.isEmpty
-  | .mk (.path ⟨[x], _⟩) _ => s.states.head? == some x.text
+  | .mk .selfValue _ => !s.returned && s.states.isEmpty
+  | .mk (.path ⟨[x], _⟩) _ => !s.returned && s.states.head? == some x.text
   | _ => false
 
 /-- Only the current instance can be borrowed. After a move it is the returned
@@ -416,6 +420,14 @@ def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
     | .expr (.mk (.field (.mk (.path ⟨[y], _⟩) _) f) _) =>
       if s.states.contains y.text then (w.slot? f.text).isNone
       else w.pure s.hidden x && (parts x).all descend
+    | .expr (.mk (.method (r@(.mk .selfValue _)) m _) _) =>
+      -- Passing self also passes every plain trait field, even when
+      -- the helper only projects data. Spock checks these at the call.
+      let traitsLive := w.slots.all fun slot =>
+        (w.plainTrait? slot.effect).isNone ||
+          (s.current r && !s.taken.any (·.1 == slot.field))
+      w.pure s.hidden x && ((s.current r && s.taken.isEmpty) ||
+        (traitsLive && w.dataOnly m.text)) && (parts x).all descend
     | .expr (.mk (.method r m args) _) =>
       match s.borrow? w r m.text with
       | some method =>
@@ -645,24 +657,29 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
       ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
   ensure s.held.isEmpty "an instance is dropped"
 
+/-- Every successful path transfers all instances to the result. Only the
+names in scope on entry survive the branch, all as former owners. -/
+def Walk.transferred (s : Walk) : Walk :=
+  { s with returned := true, held := [], spent := s.held.map (·.name) ++ s.spent }
+
 /-- What a step ends with. Each branch is a path of its own. -/
-def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
+def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Walk
   | 0, _, _ => throw "depth"
-  | n + 1, s, .mk k loc =>
+  | n + 1, s, .mk k loc => do
     let block := fun (s : Walk) => fun
-      | Block.mk ss e _ => do Walk.tail w init n (← ss.foldlM (Walk.stmt w init) s) e
+      | Block.mk ss e _ => do discard <| Walk.tail w init n (← ss.foldlM (Walk.stmt w init) s) e
     let idle := ensure (!init && s.held.isEmpty && s.taken.isEmpty) "a step while an instance is out"
     match k with
     | .block b => block s b
     | .if_ c t (some e) => do
       s.pure w "a condition" (.expr c)
       block s t
-      Walk.tail w init n s e
+      discard <| Walk.tail w init n s e
     | .match_ e as => do
       s.pure w "a match" (.expr e)
       for .mk p b _ in as do
         s.pure w "a pattern" (.pattern p)
-        Walk.tail w init n (← (written deep p).foldlM Walk.bind s) b
+        discard <| Walk.tail w init n (← (written deep p).foldlM Walk.bind s) b
     | .any bs body => do
       -- Match Spock's restriction on set syntax. For named types, also
       -- discharge the dynamic commit check before erasing the effect.
@@ -679,12 +696,12 @@ def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
       match body with
       | .arms es => do
         ensure (!es.isEmpty) "a choice of nothing"
-        for e in es do Walk.tail w init n s e
+        for e in es do discard <| Walk.tail w init n s e
       | .block b => block s b
     | .tuple [state, value] => do
       ensure (!init) "init returns a pair"
-      Walk.tail w init n s state
-      s.pure w "an action result" (.expr value)
+      let moved ← Walk.tail w init n s state
+      moved.pure w "an action result" (.expr value)
     | .method r m xs => do
       ensure (s.current r && w.actions.contains m.text && m.text != w.init) s!"{m.text} is no step"
       idle
@@ -694,6 +711,7 @@ def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
       idle
     | .struct p ts fs base => s.finish w init p ts fs base
     | _ => throw "a step gives a state"
+    return s.transferred
 
 /-! ## The whole file -/
 
@@ -949,6 +967,15 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
       | _, _ => none
+    dataOnly := fun name =>
+      -- Reuse the conservative call graph. Even an indirect read of a
+      -- handler requires an intact receiver.
+      let outside := observersOf methods [name]
+      let data := fun
+        | Node.expr (.mk (.field (.mk .selfValue _) f) _) => !slots.any (·.field == f.text)
+        | _ => true
+      methods.any (·.name.text == name) && methods.all fun f =>
+        outside.contains f.name.text || (ofFn f).all (every data deep)
     unreferenced := fun name =>
       let nodes := methods.flatMap ofFn ++ x.entries.flatMap fun
         | .set _ e _ | .const _ e _ => [Node.expr e]

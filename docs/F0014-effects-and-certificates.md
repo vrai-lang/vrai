@@ -79,8 +79,13 @@ A client action in experimental f0 can bind the state returned by another
 action, alone or paired with data. Binding the whole state moves every
 instance to the new name. Earlier names can still supply data fields. Only
 the current name can supply an instance, serve as an update base or return
-the state. A move requires all instances back in place. The reader treats
-each bound action as a possible commit and still checks compiled progress.
+the state. A move requires all instances back in place. Returning a pair
+moves the state before checking the data, so the second component cannot
+borrow a returned instance. Calling a method on `self` passes every plain
+trait field, so each must still be live. After a move, the reader only
+allows helpers that cannot reach a handler read. Direct data projections
+remain available. The reader treats each bound action as a possible commit
+and still checks compiled progress.
 A parameterless function returning `self` directly can remain in the file
 if no state method or selected model setting references it.
 
