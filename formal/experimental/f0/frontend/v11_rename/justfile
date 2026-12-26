@@ -1,0 +1,15 @@
+# Use the v1.1 library and compiler flags. BUILD may already contain its dependencies.
+build build lean *goals:
+    python3 -B build.py "{{build}}" "{{lean}}" {{goals}}
+
+# Experimental. Without --join every positive result is conditional on safety.
+experimental build out lean dump +models: (build build lean)
+    python3 -B experimental.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
+
+# Compare Spock's behavior and the kernel-checked law on small independent controls.
+controls build out lean dump spock: (build build lean)
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+# Experimental composition with the automatic induction route.
+symbolic build auto native out lean dump +models: (build build lean)
+    python3 -B symbolic.py "{{build}}" "{{auto}}" "{{native}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
