@@ -1,0 +1,5 @@
+{
+  "script": "v11_sym/refines.py",
+  "writer": true,
+  "schedule": "suites"
+}

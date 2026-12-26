@@ -6,7 +6,7 @@ through its reader, its evaluator and its audit:
 - `always(p)`, with `once`, `historically`, `since`, `prev_distinct`, `previously` and `weak_previously` in `p`;
 - `within(k) { leads_to(p, q) }`, where `p` and `q` are about one state.
 
-**The results for the corpus are finite proofs over enumerated states.** Each proof lists every state that the model reaches, and for
+**The published corpus results below use finite replay.** Each proof lists every state that the model reaches, and for
 the past every history that reaches it. The kernel checks that list. So a result is about the model with its constants, such as
 `within(2)` and `FAST_TRACK = false`, and none is a general proof for other constants or for models of any size.
 
@@ -42,7 +42,41 @@ An older outcome is exactly the older claim (`claim_older`).
 | A deadline holds | At most how many changes are left at each state, and the bound that this is for (`dues`) |
 | Either fails | A lasso and the place where it does (`brokenP`) |
 
-## Results
+## Experimental induction
+
+`just induction` exercises an alternative proof of the same `SafeP` for fixed constants.
+It uses the source and its imports alone. No corpus source, claim, limit or coverage rule changes.
+Above its state replay cap, the [experimental CLI](../cli/README.md#symbolic-proofs) can prove a full claim
+when all properties are about the past and Spock concurs. The proof form audit remains open
+([#837](https://github.com/vrai-lang/vrai/issues/837)).
+
+- [V11PastInduct](V11PastInduct.lean) proves `PastContext.Holds` from an invariant on a state and its history.
+  Each atom must answer on every reachable state. The invariant must imply the root bit and survive both
+  explicit edges and implicit stutters. `memo_sat` connects that bit to the source formula.
+- [V11PastSym](V11PastSym.lean) splits the old temporal bits both ways, reconstructing Boolean nodes
+  from the bits and the current predicates. This costs up to two cases per temporal node multiplied together.
+  It uses `Past.first` at starts and `Past.next` with the **destination** predicates on a move.
+  Only program values enter the equality test for `prev_distinct`.
+- [V11PastBind](V11PastBind.lean) checks the starts with `AroundC` and a symbolic run of `init`.
+  It pairs each raw successor with its source. A separate check advances the history on the source alone.
+  It takes no start list or reachable-state table. This binding requires no constraints, step properties
+  or refinement requests. It preserves the position of an explicit empty step list, including an override
+  of an inherited one. It discharges no older temporal requests or deadlines.
+- [V11PastPropose](V11PastPropose.lean) tries the root alone, then strengthens an implication by requiring its
+  consequent when a Boolean or enum field belongs to a singleton, a pair or their complements. The same
+  writer proposes the safety and history certificates. Signed 64-bit bounds for integer cells are proposed
+  invariant facts. The kernel checks them at all starts and steps. Failed search leaves the question open.
+
+The positive corpus tests cover `signed_release::reviewed_release`, `shipping_history::signed_orders`,
+`history_idioms::clean_native` and `history_idioms::unhold_ship_native`. The other five native past
+models have violations. Search must propose nothing for them and each transferred proof must fail separately.
+Rejection alone proves no violation. The finite proofs below establish the counterexamples.
+
+[A switch](controls/induction.spock) has 1,024 possible initial IDs. Names and expected counts occur only
+in the tests. The runner checks theorem dependencies with `auditSym` and tries rule mutations.
+It does not classify the proof form or issue a driver verdict.
+
+## Finite results
 
 [`V11PastTargets.lean`](V11PastTargets.lean) has 11 models with 14 requests: 5 Full and 6 refuted. All are finite: the largest has
 24 states.

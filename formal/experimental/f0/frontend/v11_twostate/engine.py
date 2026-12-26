@@ -182,7 +182,7 @@ def compare(lane: "Lane", d: Path, graph: str, model: str, text: str, said: dict
         if again not in BROKEN:
             wrong.append(f"WITNESS {tell}: the engine says {again} of Lean's lasso {mine}, its own is {trace} {report}")
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(limited(8)) as pool:
         list(pool.map(one, said.items()))
     if engine_traces:
         file = d / f"{label}.lassos.json"

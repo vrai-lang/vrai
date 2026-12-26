@@ -260,10 +260,10 @@ def reading(lane: Lane, operator: str, old: str, new: str, first: str) -> list[R
     return [(name, "ok" if ok else "FAILED", f"fails at {', '.join(dict.fromkeys(at))}" if at else out[:300] or "compiles")]
 
 
-def rule(lane: Lane, change: Rule) -> list[Row]:
+def rule(lane: Lane, change: Rule, source: Path | None = None) -> list[Row]:
     d = lane.out / slug(change.name)
     d.mkdir()
-    text = (MODULES[change.module][0] / f"{change.module}.lean").read_text()
+    text = ((source or MODULES[change.module][0]) / f"{change.module}.lean").read_text()
     if text.count(change.old) != 1:
         raise SystemExit(f"{change.module} has {text.count(change.old)} of {change.old!r}")
     text = text.replace(change.old, change.new)

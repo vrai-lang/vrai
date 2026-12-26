@@ -430,6 +430,15 @@ the workflow runs `all suites` for main if the inputs changed since the previous
 names of a rename and runs on an inconclusive comparison. The separate [smoke check](../cli/README.md#smoke-on-main)
 still runs on pushes. Start one large run at a time. A dispatch holds up to 30 concurrent jobs, a scheduled run up to 8.
 
+Register a feedback suite in [suites/](suites/) with one `NNN-name.json` file. The three digits order jobs.
+Use a unique lowercase name starting with a letter, followed by letters, digits or underscores. The prefix `record`
+and the names `all`, `suites`, `baseline` and `cli` are reserved. Every entry must be a valid file.
+Set `script` relative to `frontend/`, `writer` to a boolean and `schedule` to `suites` or, for an explicit
+measurement like `cost`, `manual`. Optional fields select `strace`, a `build` directory under `v11/controls`
+with its ordered `engines`, or `models` (`batch`, `separate` or `source`). Check the jobs with `just hosted-test`
+and `just hosted-plan` with `RUN` set to `all suites`. Record planning and summary never load these files.
+The ledger still checks the entire workflow and planner against the record commit.
+
 A newer dispatch can cancel an earlier first attempt on the same branch with exactly the same `run` text.
 The optional SHA must match the head before cancellation. Tags, reruns and `record:` runs stay separate.
 

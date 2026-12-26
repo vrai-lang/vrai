@@ -21,6 +21,15 @@ impl State {
         State { level: self.level + 1 }
     }
 
+    action past(self) -> State {
+        require self.level >= TOP;
+        State { level: self.level + 1 }
+    }
+
+    action either(self) -> State {
+        any { self.rise(), self.past() }
+    }
+
     fn within(self) -> Bool {
         self.level <= LIMIT
     }
@@ -40,4 +49,11 @@ model stops {
 model passes {
     ..stops;
     const TOP = 4;
+}
+
+// Both arms ask if the next level fits. At the limit only the first guard
+// rules the step out. Reusing that answer for the second would hide a violation.
+model opposite_guards {
+    ..stops;
+    next = State::either;
 }

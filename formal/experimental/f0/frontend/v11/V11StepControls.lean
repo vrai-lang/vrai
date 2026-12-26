@@ -91,6 +91,53 @@ theorem climbs_safe : SafeS subject "climbs" unread :=
   plain climbsBound rfl kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
     (show Tree.every _ _ = true from kernel_rfl%)
 
+/-! ### Testing a particular successor -/
+
+def reaches : StepContext := steps% "step_props.json" "reaches"
+def misses : StepContext := steps% "step_props.json" "misses"
+def disabledTarget : StepContext := steps% "step_props.json" "disabled_target"
+def lateFault : StepContext := steps% "step_props.json" "late_fault"
+
+theorem reachesBound : BoundS subject "reaches" unread reaches := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem missesBound : BoundS subject "misses" unread misses := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem disabledTargetBound : BoundS subject "disabled_target" unread disabledTarget := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem lateFaultBound : BoundS subject "late_fault" unread lateFault := ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem reaches_safe : SafeS subject "reaches" unread :=
+  plain reachesBound rfl kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
+    (show Tree.every _ _ = true from kernel_rfl%)
+
+/-- An enabled action can miss the requested target. -/
+theorem misses_found : ViolationS subject "misses" unread [at' 1, at' 0] (.stepPropertyFalse 0) :=
+  violationS missesBound kernel_rfl%
+
+/-- The target is evaluated even if the action gives no state. -/
+theorem target_fault : ViolationS subject "disabled_target" unread [at' 1, at' 0] (.stepPropertyFault 0) :=
+  violationS disabledTargetBound kernel_rfl%
+
+/-- Spock stops after the first match here. The exhaustive reader withholds a verdict on the later fault. -/
+theorem later_fault_gap : (lateFault.judge (step 0 1) matches .gap _) = true := by decide +kernel
+
+/-- Action targets use value equality even for scalar floats. -/
+def floatNan : StepContext := steps% "step_props.json" "float_nan"
+def floatZero : StepContext := steps% "step_props.json" "float_zero"
+def floatTargets : StepContext := steps% "step_props.json" "float_targets"
+
+theorem floatNanBound : BoundS subject "float_nan" unread floatNan := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem floatZeroBound : BoundS subject "float_zero" unread floatZero := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem floatTargetsBound : BoundS subject "float_targets" unread floatTargets := ⟨kernel_rfl%, kernel_rfl%⟩
+
+theorem nan_matches : ViolationS subject "float_nan" unread [at' 1, at' 0] (.stepPropertyFalse 0) :=
+  violationS floatNanBound kernel_rfl%
+
+theorem signed_zeros_differ : ViolationS subject "float_zero" unread [at' 1, at' 0] (.stepPropertyFalse 0) :=
+  violationS floatZeroBound kernel_rfl%
+
+/-- Ordinary float comparisons in the very same expression still use IEEE equality. -/
+theorem float_targets_safe : SafeS subject "float_targets" unread :=
+  plain floatTargetsBound rfl kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
+    (show Tree.every _ _ = true from kernel_rfl%)
+
 /-! ### Stutter -/
 
 /-- 4 steps to itself. One property is false there and the other faults, and neither is asked. -/

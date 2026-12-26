@@ -1,0 +1,9 @@
+{
+  "script": "v11/controls/compose/run.py",
+  "writer": false,
+  "schedule": "suites",
+  "build": "compose",
+  "engines": [
+    "upstream"
+  ]
+}

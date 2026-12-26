@@ -205,4 +205,5 @@ Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
 - [#822](https://github.com/vrai-lang/vrai/issues/822): when one probability question of a model fails, the CLI leaves those that hold open (2 of the 8 requests).
+- [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI can prove past properties by [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap. The proof form audit does not follow history certificates and the corpus comparison still requires finite evidence.
 - [#888](https://github.com/vrai-lang/vrai/issues/888): `coffee_can` at every bean count omits fairness and both eventualities.

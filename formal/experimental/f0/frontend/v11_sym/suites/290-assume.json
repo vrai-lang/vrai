@@ -1,0 +1,9 @@
+{
+  "script": "v11/controls/assume/run.py",
+  "writer": false,
+  "schedule": "suites",
+  "build": "assume",
+  "engines": [
+    "upstream"
+  ]
+}

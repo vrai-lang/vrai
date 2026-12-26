@@ -1,0 +1,5 @@
+{
+  "script": "v11_confined/run.py",
+  "writer": false,
+  "schedule": "suites"
+}

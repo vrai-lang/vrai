@@ -381,9 +381,9 @@ def explore (s : Subject) (limit : Nat) : Found :=
     about, and `scope` lists them as omitted if there are none. `asked` has every request of `refines` if it is
     about those, and else `scope` leaves all of them open. -/
 def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Option (List Obligation))
-    (model : String) (ranking : Option Report.Ranks := none) : IO Unit := do
+    (model : String) (ranking : Option Report.Ranks := none) (past : Option Report.Past := none) : IO Unit := do
   finish { receipt := ⟨"",""⟩, model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
-           generics := none, steps, refinements := Report.refinements asked none, ranking, failure := none, states := 0 } 0
+           generics := none, steps, refinements := Report.refinements asked none, ranking, past, failure := none, states := 0 } 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name),
      -- Where the writers find what the claim is about, by its place in the model.
      ("edges",toJson (steps.map (·.position))), ("requests",toJson ((asked.bind (·.head?)).map (·.request.at_.position))),
@@ -521,6 +521,18 @@ def arcs : Nat := 1250
     all of the budget. It is no time, so that a busy host gives the same claim. -/
 def searchable : Nat := 512
 
+/-- A statewise proof may start the body of an outer always at every state instead of
+    tracking that operator from the initial states. Both products have the same arc budget.
+    The one-piece behavior checker only accepts the original product. -/
+def statewiseProof (c : TemporalContext) (states : List V) (j : F0.V11.JudgedT)
+    (p : F0.V11.Proof) : Option Json := do
+  if p.arcs.length ≤ arcs then return p.toJson
+  let .always f := j.form.plain | none
+  let space ← F0.V11.Search.Linear.spaceOf c states
+  let smaller ← F0.V11.Search.Linear.judge c space p.ways j f states
+  guard (smaller.arcs.length ≤ arcs)
+  return smaller.toJson.setObjVal! "suffix" (toJson true)
+
 /-- The failure of a start or a step of a fair request, from a search with every judged one. -/
 def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificate :=
   match F0.V11.Search.exploreR c.whole replayable with
@@ -582,7 +594,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   let verdict := F0.V11.Search.Linear.verdicts c states
   for j in holding do
     match verdict j with
-    | .holds p => if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
+    | .holds p => if let some proof := statewiseProof c states j p then proofs := proofs ++ [(j.at_,proof)]
     | .refuted l => return ← certifyLasso (refuted j.at_ l) j.at_ l
     | _ => pure ()
   let mut requests : List (Occurrence × Json) := []
@@ -615,7 +627,7 @@ def holdingOlder (c : TemporalContext) (states : List V) (word : Occurrence → 
   c.judged.filterMap fun j =>
     if word j.at_ != "holds" then none else
     match verdict j with
-    | .holds p => if p.arcs.length ≤ arcs then some (j.at_,p.toJson) else none
+    | .holds p => (statewiseProof c states j p).map (j.at_, ·)
     | _ => none
 
 /-- The states of a closure in the order that its proof takes. A search tree must be in order. Slots work in any. -/
@@ -959,6 +971,8 @@ def propose : IO Unit := do
       if (← IO.FS.readFile "consent") == "yes" || (Report.scopeO plan).omitted.isEmpty then
         settle (Report.scopeO plan)
         if ← reduced model plan o limit then return
+  if let some r ← Report.history found then
+    return ← symbolic (Report.scopeP plan filters [] r) listing (some []) model (past := some (← Report.past r none))
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
   let broad := broad.filter fun _ => some' (((said found).map (·.answers)).getD [] ++ saidFairly found)
   match broad, F0.V11.placed g model .finite with

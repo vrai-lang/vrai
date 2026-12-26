@@ -31,13 +31,13 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   ``SemSystemV2.lower, `Frontend.Expanded.select, `SourceSem.reach, `SourceSem.findTrace,
   `SourceSem.search, `SourceSem.explore, `Frontend.Finite.propose, `Frontend.Expanded.propose,
   `Frontend.Expanded.search, `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose,
-  `F0.V11.Search, `F0.V11.OrbitSearch, `F0.V11.Ieee.readFloat, `F0.V11.engineTrace, `F0.V11.decodeValue,
+  `F0.V11.Search, `F0.V11.OrbitSearch, `F0.V11.PastInduct.Propose, `F0.V11.Ieee.readFloat, `F0.V11.engineTrace, `F0.V11.decodeValue,
   `F0.V11.engineLasso, `F0.V11.encodeValue, `F0.V11.lassoReport, `F0.V11.failingReport, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
   `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ProbSearch, `V11ConfinedSearch,
-  `V11FloatWire, `V11Witness,
+  `V11FloatWire, `V11Witness, `V11PastPropose,
   `V11BranchWitness, `V11Hint, `SymHint, `RankHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
@@ -69,6 +69,11 @@ def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
 def symbolicNeeds : List Name := [``F0.V11.Sym.covers, ``F0.V11.Sym.init_sound, ``F0.V11.Sym.check_sound,
   ``F0.V11.Sym.step_sound, ``F0.V11.Loads.AroundC, ``F0.V11.Loads.boundC]
 
+/-- A proof of the past covers the initial bits, the stutter and every raw step. -/
+def historyNeeds : List Name := symbolicNeeds ++ [``F0.V11.PastInduct.safeP, ``F0.V11.PastInduct.read_empty,
+  ``F0.V11.PastInduct.begin_sound, ``F0.V11.PastInduct.stutter_sound, ``F0.V11.PastInduct.transition_sound,
+  ``F0.V11.memo_sat, ``F0.V11.safeT_nil]
+
 /-- The same about the steps. The properties are a second load, on a table of their own, so neither the
     binding of that load nor the reading of a step may be missing. -/
 def symbolicStepNeeds : List Name := [``F0.V11.Sym.safeS, ``F0.V11.Sym.edge_sound, ``F0.V11.Sym.AroundS,
@@ -85,7 +90,7 @@ def symbolicMapNeeds : List Name := [``F0.V11.Sym.AroundR, ``F0.V11.Sym.boundR, 
 def closures : List Name := [``F0.V11.closed_safe, ``F0.V11.safe, ``F0.V11.closedC, ``F0.V11.safeC,
   ``F0.V11.Fast.safe, ``F0.V11.FastC.closed, ``F0.V11.FastC.safe, ``F0.V11.safeS,
   ``F0.V11.StepContext.holds_tree, ``F0.V11.insideC, ``F0.V11.inside, ``F0.V11.Held,
-  ``F0.V11.safeR, ``F0.V11.closedR, ``F0.V11.holds_tree, ``F0.V11.Refines]
+  ``F0.V11.safeR, ``F0.V11.closedR, ``F0.V11.holds_tree, ``F0.V11.Refines, ``F0.V11.provesP, ``F0.V11.holdsP_in]
 
 /-- What a proof goes through that every selected request holds: the starts, the states and the raw steps. -/
 def mapNeeds : Report.Route → List Name
@@ -439,7 +444,8 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   -- A property of branching time or about chances fails in a safe model, so the evidence is a closure as for one that holds.
   let failed := failure.isSome && forking.isNone && chancing.isNone
   let route := Report.route evidence scope stepped failed states decided.isSome
-  let needs := if let some b := behaving then behaviorNeeds b.out else
+  let needs := if (evidence matches .symbolic) && recalling.isSome then historyNeeds else
+    if let some b := behaving then behaviorNeeds b.out else
     if let some f := fairly then fairNeeds f.out ++ (judged.map (judgedNeeds ·.out)).getD [] else
     needs judging (!filters.isEmpty) failed route ++
     (if asked.isSome && !failed then mapNeeds route else []) ++

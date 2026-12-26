@@ -1,0 +1,5 @@
+{
+  "script": "v11_sym/toy.py",
+  "writer": false,
+  "schedule": "suites"
+}

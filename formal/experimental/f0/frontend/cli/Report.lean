@@ -17,6 +17,7 @@ import V11BehaviorQuote
 import V11OrbitQuote
 import PastStatementV11
 import V11PastQuote
+import V11PastBind
 import BranchStatementV11
 import V11BranchQuote
 import ProbStatementV11
@@ -943,12 +944,31 @@ def forks : IO Bool := System.FilePath.pathExists "branch.json"
     property goes with it. -/
 def deals : IO Bool := System.FilePath.pathExists "odds.json"
 
-/-- Whether the evidence is about a property of the past or a deadline: `miss.json`, or `past.json` beside a closed set of
-    states. Then `temporal.json` belongs to the same claim. -/
+/-- The engine can suggest a proof without a closure. Read its entire scope again from the source.
+    This route only proves all the properties together, without deadlines or other obligations. -/
+def history (found : Json) : IO (Option Recalling) := do
+  unless found == Json.mkObj [("large", true), ("history", true)] do return none
+  unless (← F0.V11.fileJson "hint.json").isNull && (← composed).isNone do return none
+  let g ← input
+  let m ← model
+  let (p, _) ← plan
+  unless F0.V11.PastInduct.noSteps g m && F0.V11.refineFree g m && (ranks p m).isNone do return none
+  let .ok js := F0.V11.timely g m | return none
+  if js.isEmpty || !js.all (·.form matches .always _) then return none
+  let as ← answers
+  let places := js.map (·.at_)
+  unless decide (places = as.map (·.1)) do return none
+  let r : Recalling := ⟨as, js.map (·.brief), .holds [] places⟩
+  return if (scopeP p [] [] r).omitted.isEmpty then some r else none
+
+/-- A miss, a proof over a closed set of states, or a symbolic proof over history bits. -/
 def recalls : IO Bool := do
   if ← forks then return false
-  if (← evidence) matches .miss then return true
-  System.FilePath.pathExists "past.json"
+  if ← System.FilePath.pathExists "past.json" then return true
+  match ← evidence with
+  | .miss => return true
+  | .symbolic => return (← history (← F0.V11.fileJson "engine.json")).isSome
+  | _ => return false
 
 /-- Every property of the past and every deadline that is judged, with what it asks. -/
 def timed : IO (List (Occurrence × F0.V11.Kind)) := do
@@ -977,6 +997,9 @@ def recalling : IO (Option Recalling) := do
   let there := fun name => System.FilePath.pathExists name
   if ← there "fair.json" then throw (IO.userError "fair requests beside the past")
   match ← evidence with
+  | .symbolic =>
+    if (← there "past.json") || (← there "temporal.json") then throw (IO.userError "finite proofs beside induction")
+    return ← history (← F0.V11.fileJson "engine.json")
   | .miss =>
     if (← there "past.json") || (← there "temporal.json") then throw (IO.userError "proofs beside a miss")
     let (k, l, _) ← miss
