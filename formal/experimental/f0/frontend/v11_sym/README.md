@@ -191,6 +191,8 @@ words of a command line to `IO`), or whose name ends like that of a writer (`Hin
 - `overAll` bounds the marks of one cell together: exactly one value holds. That gives a partition (the marks of
   all the values sum to 1) and that two marks without a common value are not both true.
 - `Move.split` on a mark leaves the cell with the values that the mark allows (`Cube.casesOf`).
+  The writer creates marks only for finite cells. A filter on the complement of a mark
+  splits the existing mark, so fitting a successor never reads an unassigned marker.
 - `Bit.any is` is the disjunction of the marks `is`. `toSet` of a list with unknown elements (`toSet_agrees`) gives each
   possible element such a bit, so an element that is there twice is in the set once.
 - A comprehension evaluates its condition once for each element (`sTest`, `test_splits`), and then takes the cases
@@ -243,6 +245,18 @@ element: terms over cells of their own, with domains and linear facts. The 1,286
 - `Cert.cover` has one certificate for each kind. The checker computes the kinds itself, so one that is left out is
   refused. It works only where there are no cells yet, which is so in `init`.
 - `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
+
+## Integer maps with variant keys
+
+An integer map can represent a bag of messages. When a message variant contains an integer,
+the writer cannot list all keys. It tries one optional row per constructor in tag order, with a
+cell for each argument and a symbolic integer count. Other arguments must have exact finite
+domains within the existing cell cap. If the initial map already has two keys with the same
+constructor, the writer keeps its fixed keys.
+
+The row layout is a candidate invariant. Every start and kept successor must fit it, including
+the values, the order and the number of entries. A second distinct key with the same tag
+cannot be silently lost. The `KeyRows` control of `just skeleton-control` exercises those checks.
 
 ## Step properties
 

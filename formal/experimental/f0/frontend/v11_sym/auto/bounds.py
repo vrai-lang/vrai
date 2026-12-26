@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import Any
 
-from language import BOOL, DATA, INT, NAT, OPT, Literal, Seen
+from language import BOOL, DATA, INT, MAP, NAT, OPT, Literal, Seen
 from syntax import Node, Written
 
 
@@ -85,8 +85,21 @@ def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[
     while_: list[Bound] = []
     ends: dict[int, tuple[int | None, int | None]] = {}
     last: dict[int, tuple[int | None, int | None]] = {}  # the loosest that may take their place
+    bags: set[Seen] = set()
     for a, f in enumerate(whole):
         close = (lambda body, f=f: s.all([s.binder("k", w.domain(f.key))], body)) if f.key else (lambda body: body)
+        # Counting a missing key as zero hides the distinction between an
+        # absent key and a stored zero. A removal can depend on that distinction.
+        o = f.seen[0]
+        if o.path and o.path[-1][0] == "count":
+            bag = Seen(o.path[:-1], None, None, (MAP, o.path[-1][2], (INT,)))
+            if bag not in bags and any(look[i] > 0 for look in looks for i in f.at):
+                bags.add(bag)
+                field = w.place_(bag, names(f, 0))
+                keys = s.expr({"Method": {"receiver": field, "method": s.ident("keys"), "args": []}})
+                positive = s.two("Gt", s.index(field, s.name(w.items)), s.integer(0))
+                body = s.all([s.binder(w.items, {"In": keys})], positive)
+                single.append(Bound(f"positive {a}", close(body)))
         term = lambda f=f: w.seen(f.seen[0], names(f, 0))
         least = 0 if f.seen[0].type[0] == NAT else None
         made, ends[a], last[a] = offer(str(a), term, [look[i] for look in looks for i in f.at], set(), close, (least, None), (far,))

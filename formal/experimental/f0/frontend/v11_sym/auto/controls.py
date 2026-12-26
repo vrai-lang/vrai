@@ -43,6 +43,14 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
+        "tickets::assigned": ("safe", "full"), "tickets::overlap": ("violation", "-"),
+        "line::moving": ("safe", "full"), "line::blocked": ("violation", "-"),
+        "orders::checked": ("safe", "full"), "orders::missing": ("violation", "-"),
+        "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
+        "sorting::working": ("safe", "full"), "sorting::broken": ("violation", "-"),
+        "sorting::divided": ("safe", "full"),
+        "sorting::handoff": ("safe", "full"), "sorting::copied": ("violation", "-"),
+        "crates::checked": ("safe", "full"), "crates::short": ("violation", "-"), "crates::closing": ("safe", "full"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -141,6 +149,53 @@ def invariance(b: Bench) -> None:
     depot = b.proposed("depot", b.request("depot", {"depot": alt}, "dispatch"))
     need(dock == depot and any(k == "law" and text.startswith("window ") for k, text in dock["invariants"]),
          "an unsorted queue gives the same region comparisons after renaming")
+
+    tickets = source("tickets")
+    alt = renamed(tickets, {"Ticket": "Visitor", "FRONT": "SOUTH", "BACK": "NORTH", "assigned": "directed",
+                            "entrance": "gate", "line": "pending", "adult": "grey", "student": "lime", "guest": "amber"})
+    queue = b.proposed("tickets", b.request("tickets", {"tickets": tickets}, "assigned"))
+    other = b.proposed("visitors", b.request("visitors", {"visitors": alt}, "directed"))
+    need(queue == other and any(k == "law" and text.startswith("queue ") for k, text in queue["invariants"]),
+         "renaming the keys, groups and fields preserves the queue laws")
+
+    orders = source("orders")
+    alt = renamed(orders, {"Order": "Job", "Part": "Piece", "Tool": "Kit", "checked": "ready",
+                           "parts": "pieces", "tools": "kits", "packing": "jobs", "first": "z", "second": "a"})
+    packing = b.proposed("orders", b.request("orders", {"orders": orders}, "checked"))
+    other = b.proposed("jobs", b.request("jobs", {"jobs": alt}, "ready"))
+    need(packing == other and any(k == "law" and text.startswith("pending ") for k, text in packing["invariants"]),
+         "the two nonempty sets imply membership after renaming")
+
+    parcels = source("parcels")
+    alt = renamed(parcels, {"Class": "Priority", "Regular": "Slow", "Express": "Fast", "bins": "totals",
+                            "receipts": "sold", "counted": "tracked"})
+    mail = b.proposed("parcels", b.request("parcels", {"parcels": parcels}, "counted"))
+    other = b.proposed("post", b.request("post", {"post": alt}, "tracked"))
+    need(mail == other and any(k == "law" and text.startswith("equation ") for k, text in mail["invariants"]),
+         "the same equation counts keys in an initially empty map after renaming")
+
+    sorting = source("sorting")
+    alt = renamed(sorting, {"Label": "Place", "Incoming": "Start", "Bay": "End", "bins": "counts", "working": "ready"})
+    bins = b.proposed("sorting", b.request("sorting", {"sorting": sorting}, "working"))
+    other = b.proposed("places", b.request("places", {"places": alt}, "ready"))
+    need(bins == other and any(option.startswith("observed=") for option in bins["options"]),
+         "the same integer key domains are used after renaming")
+    floor = b.proposed("floor", b.request("floor", {"sorting": sorting}, "divided"))
+    other = b.proposed("hall", b.request("hall", {"places": alt}, "divided"))
+    need(floor == other, "renaming preserves the distinct key domains at each position")
+    handoff = b.proposed("handoff", b.request("handoff", {"sorting": sorting}, "handoff"))
+    other = b.proposed("transfer", b.request("transfer", {"places": alt}, "handoff"))
+    need(handoff == other, "renaming preserves the total number of keys with payloads")
+
+    crates = source("crates")
+    alt = renamed(crates, {"Size": "Grade", "Small": "Low", "Large": "High", "stacks": "heaps", "checked": "tested"})
+    first = b.proposed("crates", b.request("crates", {"crates": crates}, "checked"))
+    other = b.proposed("heaps", b.request("heaps", {"heaps": alt}, "tested"))
+    need(first == other, "removing a key uses the same count domains after renaming")
+    clear = b.proposed("clearing", b.request("clearing", {"inventory": crates}, "closing"))
+    need(any(k == "bound" and text.startswith("positive ") for k, text in clear["invariants"])
+         and not any(option.startswith("observed=") for option in clear["options"]),
+         "clearing the inventory uses a bound on stored counts and leaves them symbolic")
 
 
 def inductive(b: Bench) -> None:
@@ -303,6 +358,11 @@ def wide(b: Bench) -> None:
     missed = attempt(partial, b.paths, "missed", policy=short)
     need(missed["sample"] == 1 and missed["outcome"] == "open" and missed["first_failed"] != "-",
          f"successor outside the sample: {missed['outcome']} {missed['detail']}")
+
+    pools = b.request("pool", {"bins": source("shelves")}, "pooled")
+    pooled = attempt(pools, b.paths, "pooled", policy=short)
+    need((pooled["sample"], pooled["outcome"], pooled.get("scope")) == (1, "safe", "full"),
+         f"one bin can receive the total from all bins: {pooled['outcome']} {pooled['detail']}")
 
     over = attempt(request, b.paths, "limit", policy=replace(propose.POLICY, most=2, few=2))
     need(over["kind"] == "unsupported" and "more than 2 observed values" in over["detail"],

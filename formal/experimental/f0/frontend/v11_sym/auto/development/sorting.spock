@@ -1,0 +1,122 @@
+// A sorter puts a batch in a numbered bay. Bay zero is reserved for repairs.
+type Label =
+    | Incoming
+    | Bay(Int)
+
+struct State {
+    bins: Map<Label, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { bins: {Incoming -> 1} }
+    }
+
+    action sort(self) -> State {
+        any n in 1..=3 {
+            Self { bins: {Bay(n) -> 1} }
+        }
+    }
+
+    action arrive(self) -> State {
+        require !self.bins.contains_key(Incoming);
+        Self { bins: self.bins.update(Incoming, 1) }
+    }
+
+    action next(self) -> State {
+        any { self.sort(), self.arrive() }
+    }
+
+    action misroute(self) -> State {
+        any { self.next(), Self { bins: {Bay(0) -> 1} } }
+    }
+
+    fn open_bays(self) -> Bool {
+        !self.bins.contains_key(Bay(0))
+    }
+}
+
+model working {
+    init = State::init;
+    next = State::next;
+    invariants = [State::open_bays];
+}
+
+model broken {
+    ..working;
+    next = State::misroute;
+}
+
+// The two sorters use separate numbered bays.
+type Sorter = 0..2;
+
+struct Floor {
+    bins: Map<Sorter, Map<Label, Int>>,
+    ok: Bool,
+}
+
+impl Floor {
+    action init() -> Floor {
+        Floor { bins: {s -> {Incoming -> 1} for s: Sorter}, ok: true }
+    }
+
+    action next(self) -> Floor {
+        any s: Sorter {
+            any {
+                Self { ..self, bins: self.bins.update(s, {Bay(s) -> 1}) },
+                Self { ..self, ok: !self.bins[s].contains_key(Bay(1 - s)) },
+            }
+        }
+    }
+
+    fn separate(self) -> Bool {
+        self.ok
+    }
+}
+
+model divided {
+    init = Floor::init;
+    next = Floor::next;
+    invariants = [Floor::separate];
+}
+
+// One batch moves between the sorters. Each can take deliveries independently.
+impl Floor {
+    action start() -> Floor {
+        let empty: Map<Label, Int> = {};
+        Floor { bins: {0 -> {Bay(0) -> 1}, 1 -> empty}, ok: true }
+    }
+
+    action exchange(self) -> Floor {
+        any s: Sorter {
+            let other = 1 - s;
+            any {
+                {
+                    require self.bins[s].contains_key(Bay(s));
+                    let empty: Map<Label, Int> = {};
+                    Self { ..self, bins: self.bins.update(s, empty).update(other, {Bay(other) -> 1}) }
+                },
+                Self { ..self, bins: self.bins.update(s, self.bins[s].update(Incoming, 1)) },
+                Self { ..self, ok: !(self.bins[s].contains_key(Bay(s)) && self.bins[other].contains_key(Bay(other))) },
+            }
+        }
+    }
+
+    action duplicate(self) -> Floor {
+        any {
+            self.exchange(),
+            Self { ..self, bins: self.bins.update(1, {Bay(1) -> 1}) },
+        }
+    }
+}
+
+model handoff {
+    init = Floor::start;
+    next = Floor::exchange;
+    invariants = [Floor::separate];
+}
+
+model copied {
+    ..handoff;
+    next = Floor::duplicate;
+}

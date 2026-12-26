@@ -9,7 +9,7 @@ That the sample satisfies it proves nothing. It is an invariant like any other.
 """
 from typing import Any
 
-from language import DATA, RANGE, SEQ, Seen, Type
+from language import DATA, RANGE, SEQ, Seen, Type, Unsupported
 from syntax import Node, Written
 
 TUPLE = 13
@@ -33,17 +33,22 @@ def once(w: Written, o: Seen, of: Type, vs: list[Type]) -> Node:
     return s.all([s.binder(n, w.domain(v)) for n, v in zip(names, vs, strict=True)], s.two("Le", s.size(held), s.integer(1)))
 
 
-def repeats(w: Written, states: list[Any], most: int) -> list[tuple[str, Node]]:
-    """Candidates, each with the place of its sequence. An element with more than `most` values is left alone."""
+def repeats(w: Written, states: list[Any], most: int) -> list[tuple[str, Node, int]]:
+    """Candidates with the size of their element domain. Leave larger domains alone."""
     found = []
     for i, o in enumerate(getattr(w, "sized", [])):
         if o.type[0] != SEQ or any(kind == "at" for kind, _, _ in o.path):
             continue
         of = w.typed(o.type[1])
         vs = parts(w, of)
-        if vs is None or len(w.values(of) or range(most + 1)) > most:
+        values = w.values(of) if vs else None
+        if not vs or not values or len(values) > most:
             continue
         held = [w.at(v, o)[1:] for v in states]
         if any(len(x) > 1 for x in held) and all(len(set(x)) == len(x) for x in held):
-            found.append((f"once {i}", once(w, o, of, vs)))
+            try:
+                rule = once(w, o, of, vs)
+            except Unsupported:
+                continue  # The element type cannot be named from this unit.
+            found.append((f"once {i}", rule, len(values)))
     return found

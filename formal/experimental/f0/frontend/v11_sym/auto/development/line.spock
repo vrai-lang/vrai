@@ -1,0 +1,40 @@
+// There is always an arrival or a departure. Turning departures off fills the line.
+type Guest;
+
+struct State {
+    waiting: Seq<Guest>,
+}
+
+impl State {
+    action init() -> State {
+        State { waiting: [] }
+    }
+
+    action arrive(self) -> State {
+        any g: Guest {
+            require !(g in self.waiting.elements());
+            Self { waiting: self.waiting.push(g) }
+        }
+    }
+
+    action leave(self) -> State {
+        require !self.waiting.is_empty();
+        Self { waiting: self.waiting.tail() }
+    }
+
+    action next(self) -> State {
+        any { self.arrive(), self.leave() }
+    }
+}
+
+model moving {
+    type Guest = {a, b, c};
+    init = State::init;
+    next = State::next;
+    deadlock = true;
+}
+
+model blocked {
+    ..moving;
+    next = State::arrive;
+}

@@ -393,9 +393,8 @@ def rowFields (env : Env) (cap : Nat) (e : Ty) (isSet : Bool) : Option (List Row
     guard (!vs.isEmpty)
     return ⟨name, keys, .fin vs⟩
 
-/-- Split a sum too large for one map value cell by constructor. Each argument
-must still have an exact finite domain within the cell cap. -/
-def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+/-- Constructor arguments of a sum too large for one cell. -/
+def sumFields (env : Env) (cap : Nat) (v : Ty) : Option (List (List Ty)) := do
   let variants ← match v with
     | .opt u => some [[], [u]]
     | .data d => do
@@ -403,10 +402,30 @@ def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) :=
       some (rows.map fun fs => fs.map (·.2))
     | _ => none
   guard (variants.length > 1 && variants.length ≤ cap && (valuesOf env cap v).isNone)
+  return variants
+
+/-- Split a sum too large for one map value cell by constructor. Each argument
+must still have an exact finite domain within the cell cap. -/
+def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+  let variants ← sumFields env cap v
   variants.mapM fun ts => ts.mapM fun t => do
     let vs ← valuesOf env cap t
     guard (!vs.isEmpty)
     return vs
+
+/-- A bag with changing keys can use one optional row per constructor. Plain
+enumerations have no payload. A sum with integer fields need not be finite. -/
+def bagCases (env : Env) (cap : Nat) (k : Ty) : Option (List (List Dom)) := do
+  if let some vs := valuesOf env cap k then
+    guard (!vs.isEmpty && vs.zipIdx.all fun (v, i) => v.same (.con i []))
+    return vs.map fun _ => []
+  let variants ← sumFields env cap k
+  guard (variants.any fun ts => ts.any (· matches .int))
+  variants.mapM fun ts => ts.mapM fun t => do
+    if let .int := t then return .int
+    let vs ← valuesOf env cap t
+    guard (!vs.isEmpty)
+    return .fin vs
 
 /-- One entry per sample key. The two inequalities force exactly one constructor
 to be present for that key, independent of the other keys. -/
@@ -440,17 +459,18 @@ def rowSlot (fields : List RowField) (name : String) : StateT Skeleton (Except S
     | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
         return .con 0 [.val k, ← newCell f.dom s!"{field}[{i}]"]))
 
-/-- A term with one cell for each part that can change. Maps keep the sample keys unless an initially
-empty integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
+/-- A term with one cell for each part that can change. Maps keep the sample keys unless an
+integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
-    (path : List Nat := []) : StateT Skeleton (Except String) Sv := do
+    (path : List Nat := []) (outer : Option Nat := none) : StateT Skeleton (Except String) Sv := do
   let observed := (← get).observed
-  let candidate : Option (List V) := do
-    let (_, vs) ← observed.find? (·.1 == path)
+  let valuesAt := fun (atPath : List Nat) => show Option (List V) from do
+    let (_, vs) ← observed.find? (·.1 == atPath)
     guard (!vs.isEmpty && vs.length ≤ cap)
     return vs
+  let candidate := valuesAt path
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
   let all := fun (_ : Unit) => match cellValues env cap t with
@@ -486,6 +506,28 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map k v, .list ps => do
     fix k
+    if let .int := v then
+      if let some variants := bagCases env cap k then
+        let tags := ps.filterMap fun | .con 0 [.con i _, _] => some i | _ => none
+        -- Leave a total map on a finite enumeration in its fixed-key layout.
+        if ps.length ≤ variants.length && (ps.length < variants.length || variants.any (fun ds => !ds.isEmpty)) &&
+            tags.eraseDups.length == ps.length then
+          let domain := fun (d : Dom) (suffix : List Nat) => match d, valuesAt (path ++ suffix) with
+            | .int, some vs => if vs.all (· matches .int _) then Dom.fin vs else d
+            | _, _ => d
+          let rows ← variants.zipIdx.mapM fun (ds, tag) => do
+            let atKey := s!"{name}[{tag}]"
+            let g ← bit s!"{atKey} present"
+            -- Lookups can require concrete keys, removals the entire entry.
+            let args ← ds.zipIdx.mapM fun (d, i) => do
+              -- A fixed outer row can further constrain a key argument.
+              let localDom := match outer with
+                | some j => domain d [tag, i, j]
+                | none => d
+              newCell (domain localDom [tag, i]) s!"{atKey}.key.{i}"
+            let count ← newCell (domain .int [tag]) s!"{atKey}.value"
+            return (g, Sv.con 0 [.con tag args, count])
+          return .pick (rows.map Prod.fst) (rows.map Prod.snd)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
@@ -496,7 +538,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
           let fields := [RowField.mk "key" none (.fin ks), RowField.mk "value" none .int]
           return ← slots ks.length (rowSlot fields)
     pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path])
+      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path (some i)])
       | _ => throw "map entry"))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
@@ -1394,9 +1436,10 @@ def often (ms : List Move) : Option Move :=
 
 /-! ## Landing -/
 
-/-- Only variant maps have a fixed key and a constructor in every picked row. -/
+/-- Optional rows in constructor order, for a tagged value or a tagged key. -/
 def taggedEntries : List Sv → Bool
   | .con 0 [.val _, .con ..] :: _ => true
+  | .con 0 [.con .., .cell _] :: _ => true
   | _ => false
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1439,7 +1482,7 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | none => undecided c [s]
       | some ss =>
         -- Try the constructor rows in order. Only a matching row consumes an
-        -- entry. The cube checks that each key was consumed exactly once.
+        -- entry. All entries must be consumed. Only fixed keys require a row.
         let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
         let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
           let skip := Sx.ok (put σ g (bool false), rest)
@@ -2533,11 +2576,14 @@ partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cub
   if left == 0 then (none, 0) else
   let each := fun (cs : List Cube) => cs.foldl (init := (none, left - 1)) fun (found, n) c =>
     if found.isSome then (found, n) else lacking ev whole n c
-  let size := fun (c : Cube) (i : Nat) => match nth c.doms i with
-    | some (.fin vs) => vs.length
-    | _ => 0
+  -- A filter can ask for the complement of an existing mark. Marks are
+  -- derived from finite cells. Split the existing mark in that case, since
+  -- a second mark on it could neither be split nor used by bitFor.
+  let wholeCell := fun i => match nth c.doms i, nth whole.doms i with
+    | some (.fin vs), some (.fin ws) => vs.length == ws.length
+    | _, _ => false
   match ev c with
-  | .need (.mark i vs) => if size c i == size whole i then (some (i, vs), left) else
+  | .need (.mark i vs) => if wholeCell i then (some (i, vs), left) else
       each ((probeCases c i).getD [])
   | .need (.split i) => each ((probeCases c i).getD [])
   | .need (.ask a) => each [c.know a, c.know a.neg]

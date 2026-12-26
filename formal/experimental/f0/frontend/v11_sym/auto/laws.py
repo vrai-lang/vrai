@@ -16,7 +16,7 @@ from typing import Any, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
 from guards import intervals  # noqa: E402
-from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported, frozen  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
 WIDE = 6  # terms of one equation
@@ -150,6 +150,100 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
             if i != j and max(xs) > min(ys) and all(x <= y for x, y in zip(xs, ys, strict=True)):
                 found.append((f"order {i} {j}", s.two("Le", said(w, ts[i]), said(w, ts[j]))))
     return found[:most]
+
+
+def queue_sets(w: Written, looks: list[tuple[Any, ...]], j: int, members: dict[Any, int],
+               terms: int) -> Iterable[tuple[str, Node]]:
+    """Relate queue membership to nonempty sets at the same key, without quantifying their elements."""
+    s = w.syntax
+    x, at = next(iter(members.items()))
+    queue = w.observations[at]
+    key = queue.of
+    if key is None:
+        return
+    columns: dict[Any, dict[Any, list[int]]] = {}
+    for i, o in enumerate(w.observations):
+        if o.member is None or o.path in w.entries or o.path in w.sequence_paths:
+            continue
+        keys = [v for k, v, _ in o.path if k == "at"]
+        if len(keys) != 1 or o.path[-1] != ("at", keys[0], key):
+            continue
+        columns.setdefault(o.path[:-1], {}).setdefault(keys[0], []).append(i)
+    sets = [f for f in columns.values() if f.keys() == members.keys()][:terms]
+    if not sets:
+        return
+    # Each row describes one key in one sampled state. Keep only distinct patterns.
+    rows = {(r[m] == TRUE, *(any(r[i] == TRUE for i in f[v]) for f in sets))
+            for v, m in members.items() for r in looks}
+    waiting = {r for r in rows if r[0]}
+    if not waiting or waiting == rows:
+        return
+    queued = w.seen(queue, {(key, x): "k"})
+    occupied = [{r for r in rows if r[i + 1]} for i in range(len(sets))]
+
+    def nonempty(i: int) -> Node:
+        field = w.place_(w.observations[sets[i][x][0]], {(key, x): "k"})
+        return s.no(s.expr({"Method": {"receiver": field, "method": s.ident("is_empty"), "args": []}}))
+
+    def implies(a: Node, b: Node) -> Node:
+        return s.all([s.binder("k", w.domain(key))], s.two("Implies", a, b))
+
+    for i, active in enumerate(occupied):
+        if waiting <= active < rows:
+            yield f"queued {j} {i}", implies(queued, nonempty(i))
+        if active and active <= waiting:
+            yield f"pending {j} {i}", implies(nonempty(i), queued)
+    for a, b in combinations(range(len(sets)), 2):
+        both = occupied[a] & occupied[b]
+        if both and both <= waiting and occupied[a] - waiting and occupied[b] - waiting:
+            yield f"pending {j} {a} {b}", implies(s.two("And", nonempty(a), nonempty(b)), queued)
+
+
+def queue_laws(w: Written, looks: list[tuple[Any, ...]], groups: list[Any], terms: int) -> Iterable[tuple[str, Node]]:
+    """Relate queue membership to set contents or numeric values at the same keys."""
+    s = w.syntax
+    for j, seq in enumerate(getattr(w, "sized", [])[:terms]):
+        if seq.path not in w.sequence_paths or any(k == "at" for k, _, _ in seq.path):
+            continue
+        key = w.typed(seq.type[1])
+        members = {o.member: i for i, o in enumerate(w.observations) if o.path == seq.path and o.member is not None}
+        if not members or key not in w.indices:
+            continue
+        try:
+            domains = [(w.domain(key), set(members))]
+        except Unsupported:
+            continue
+        yield from queue_sets(w, looks, j, members, terms)
+        for name, of, vs in groups[:terms]:
+            if w.typed(of) != key:
+                continue
+            try:
+                domains.append(({"In": s.name(w.path(name))}, {frozen(v) for v in vs}))
+            except Unsupported:
+                continue
+        for k, f in enumerate(families(w)[:terms]):
+            if f.key != key or f.seen[0].type[0] not in (INT, NAT, RANGE):
+                continue
+            entries = {next(x for kind, x, _ in o.path if kind == "at"): i for o, i in zip(f.seen, f.at, strict=True)}
+            if entries.keys() != members.keys():
+                continue
+            queued = {x: {r[i] for r in looks if r[members[x]] == TRUE} for x, i in entries.items()}
+            absent = {x: {r[i] for r in looks if r[members[x]] != TRUE} for x, i in entries.items()}
+            for g, (domain, keys) in enumerate(domains):
+                if not keys or not all(len(queued.get(x, ())) == 1 for x in keys):
+                    continue
+                values = set().union(*(queued[x] for x in keys))
+                if len(values) != 1:
+                    continue
+                value = values.pop()
+                iff = all(value not in absent[x] for x in keys)
+                x, i = next(iter(members.items()))
+                member = w.seen(w.observations[i], {(key, x): "k"})
+                matches = s.two("Eq", w.seen(f.seen[0], names(f, 0)), s.integer(value))
+                body = s.two("Eq" if iff else "Implies", member, matches)
+                yield f"queue {j} {k} {g}", s.all([s.binder("k", domain)], body)
+                if g == 0:
+                    break
 
 
 def sequence_laws(w: Written, states: list[Any], looks: list[tuple[Any, ...]], terms: int, room: int) -> Iterable[tuple[str, Node]]:

@@ -27,6 +27,11 @@ structure Shape where
   listed : Nat := 1
   /-- Field positions that need a candidate domain from the sample. Map keys share the same field layout. -/
   wide : List (List Nat) := []
+  /-- Integer arguments of keys in maps of counts. The final two positions
+  select the constructor and its argument. -/
+  keyArgs : List (List Nat) := []
+  /-- The count of each constructor, at the field path followed by its tag. -/
+  counts : List (List Nat) := []
   /-- The widest range, whether one is the key of a map or the element of a set, and whether the state has integers without
   a bound. -/
   range : Nat := 0
@@ -55,6 +60,16 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
   | .tuple ts@(_ :: _) => for (t, i) in ts.zipIdx do shape env most t (path ++ [i])
   | .map k v =>
     if let .range .. := k then modify fun s => { s with keyed := true }
+    if let .int := v then
+      if let some variants := bagCases env most k then
+        modify fun s => { s with listed := max s.listed variants.length }
+        for (ds, tag) in variants.zipIdx do
+          modify fun s => { s with counts := (path ++ [tag]) :: s.counts }
+          for (d, i) in ds.zipIdx do
+            match d with
+            | .int => modify fun s => { s with keyArgs := (path ++ [tag, i]) :: s.keyArgs }
+            | .fin vs => listed (some vs)
+            | _ => pure ()
     if let some variants := mapCases env most v then
       modify fun s => { s with listed := max s.listed variants.length }
       for vs in variants.flatten do listed (some vs)
@@ -99,6 +114,7 @@ structure Numbers where
   ints : List Int := []
   /-- The domains of integers from which an action takes one. -/
   draws : List Core := []
+  removes : Bool := false
 
 /-- An expression makes a list of integers: a range, or one that is written down. -/
 partial def manyInts : Core → Bool
@@ -112,6 +128,9 @@ partial def manyInts : Core → Bool
 mutual
 partial def inCore (p : Prog) : Core → StateM Numbers Unit
   | .lit v => modify fun s => { s with ints := intsIn v ++ s.ints }
+  | .op .remove es => do
+    modify fun s => { s with removes := true }
+    es.forM (inCore p)
   | .op _ es | .con _ es | .list es => es.forM (inCore p)
   | .ite a b c => do inCore p a; inCore p b; inCore p c
   | .let_ a b | .all a b | .exists_ a b | .choose a b | .collect a b => do inCore p a; inCore p b
@@ -204,6 +223,12 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let limits := filters.filterMap fun f => match f.kind with
     | .state => some s!"{owner}::{f.name}"
     | .step => none
+  -- A named subset of a key type can restrict a quantified queue law.
+  let groups := if !s.sequences then [] else env.consts.filterMap fun
+    | (name, .set t@(.data _), .list vs) =>
+      if vs.isEmpty || vs.length > most then none
+      else some (Json.arr #[.str name, encTy t, enc vs])
+    | _ => none
   -- A claim that leaves a request open says what it asks for, as `coverageOf` does.
   let text (p : Path) : Json := .str ("::".intercalate (p.segments.map (·.text)))
   let pending := plan.pending.map fun r => Json.arr #[.num r.position, text r.request.spec, text r.request.map]
@@ -211,7 +236,8 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_), ("limits", toJson limits),
     ("init", toJson init), ("listed", .num s.listed), ("wide", toJson s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
-    ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
+    ("sequences", .bool s.sequences), ("integers", .bool s.integers), ("groups", .arr groups.toArray),
+    ("key_args", toJson s.keyArgs), ("counts", toJson s.counts)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/
 def reach (c : Context) (limit broad walks seed : Nat) : Probe.Found × Bool := Id.run do
@@ -341,7 +367,7 @@ def parts (graph model out : String) (options : List String) : IO Unit := do
     | .ok vs => vs.length > 1 && amounts sk.fixed.toList vs
     | _ => true
   let numbers := sk.numbers.map fun (_, a, b) => Json.arr #[.num (.fromInt (b - a + 1)), .bool (sk.fixed.contains (a, b))]
-  Probe.save out (.mkObj [("numbers", .arr numbers), ("drawn", .bool drawn)])
+  Probe.save out (.mkObj [("numbers", .arr numbers), ("drawn", .bool drawn), ("removes", .bool s.removes)])
 
 /-- The longest sequence and the greatest integer in one. Follow the state type because sets and maps
 also use lists. The skeleton has to fit starts outside the breadth-first sample too. -/

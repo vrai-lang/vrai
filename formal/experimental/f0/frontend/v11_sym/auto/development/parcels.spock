@@ -1,0 +1,57 @@
+// The mailroom starts with no entries. A receipt counts regular deliveries.
+type Class =
+    | Regular
+    | Express
+
+struct State {
+    bins: Map<Class, Int>,
+    receipts: Int,
+    ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        let empty: Map<Class, Int> = {};
+        State { bins: empty, receipts: 0, ok: true }
+    }
+
+    action deliver(self) -> State {
+        any c: Class {
+            let n = if self.bins.contains_key(c) { self.bins[c] } else { 0 };
+            require n < 3;
+            Self {
+                ..self,
+                bins: self.bins.update(c, n + 1),
+                receipts: if c == Regular { self.receipts + 1 } else { self.receipts },
+            }
+        }
+    }
+
+    action check(self) -> State {
+        let regular = if self.bins.contains_key(Regular) { self.bins[Regular] } else { 0 };
+        Self { ..self, ok: self.receipts == regular }
+    }
+
+    action next(self) -> State {
+        any { self.deliver(), self.check() }
+    }
+
+    action lose(self) -> State {
+        any { self.next(), Self { ..self, receipts: 0 } }
+    }
+
+    fn balanced(self) -> Bool {
+        self.ok
+    }
+}
+
+model counted {
+    init = State::init;
+    next = State::next;
+    invariants = [State::balanced];
+}
+
+model lost {
+    ..counted;
+    next = State::lose;
+}

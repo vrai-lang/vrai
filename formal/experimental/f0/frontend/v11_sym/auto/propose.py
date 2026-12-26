@@ -40,11 +40,11 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
-from language import DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
+from language import DATA, INT, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws, phases, sequence_laws, windows  # noqa: E402
+from laws import laws, phases, queue_laws, sequence_laws, windows  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -312,8 +312,10 @@ class Auto(Synth):
             rules = laws(self.language, looks, self.policy.terms, self.policy.laws)
             sequences = sequence_laws(self.language, self.sample.states, looks, self.policy.terms, self.policy.room)
             rules.extend(itertools.islice(sequences, self.policy.laws - len(rules)))
+            queues = queue_laws(self.language, looks, self.asks["groups"], self.policy.terms)
+            rules.extend(itertools.islice(queues, self.policy.laws - len(rules)))
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in rules]
-            offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
+            offered += [(what, tree, ["once", what]) for what, tree, _ in self.distinct]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
                 self.looser[f"bound {b.label}"] = b.looser
@@ -580,9 +582,14 @@ class Auto(Synth):
                 rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"], policy.terms)
         except Unsupported:
             return False
-        if not rules or len(rules) > min(policy.laws, policy.clauses):
+        candidates = [(name, node, ["law", name]) for name, node in rules]
+        if not candidates and not w.invariants:
+            # Without state assertions, the queue shape itself can be enough.
+            # Check it before strengthening optional predicates from the source.
+            candidates = [(name, node, ["once", name]) for name, node, _ in self.distinct]
+        if not candidates or len(candidates) > min(policy.laws, policy.clauses):
             return False
-        return self.try_basis([(name, node, ["law", name]) for name, node in rules], 0) == "closed"
+        return self.try_basis(candidates, 0) == "closed"
 
     def try_basis(self, candidates: list[tuple[str, Any, Any]], way: int, most: float | None = None) -> str:
         """The writer checks this set in place of the declared invariants, then derives the declarations from it."""
@@ -817,18 +824,39 @@ class Auto(Synth):
             self.log.say("stopped", by=str(e), clauses=len(clauses), parts=more, ranks=len(ranks))
         return self.result(clauses, more, ranks)
 
-    def domains(self) -> list[str]:
+    def domains(self) -> list[tuple[tuple[int, ...], list[Value]]]:
         """Try the observed values only where the type has no small enumeration. A missing
         value at a start or step must still fail the ordinary domain obligation."""
         w = self.language
         found: dict[tuple[int, ...], dict[object, Value]] = {tuple(path): {} for path in self.asks["wide"]}
-        if not found:
+        cells: dict[tuple[int, ...], set[int]] = {tuple(path): set() for path in self.asks["key_args"] + self.asks["counts"]}
+        if not found and not cells:
             return []
+        totals: dict[tuple[int, ...], int] = {}
+        fixed: dict[tuple[int, ...], int | None] = {}
 
-        def visit(t: Type, v: Value, path: tuple[int, ...]) -> None:
+        def observe(path: tuple[int, ...], n: int) -> None:
+            seen = cells.get(path)
+            if seen is not None and len(seen) <= self.policy.most:
+                seen.add(n)
+
+        def visit(t: Type, v: Value, path: tuple[int, ...], outer: int | None = None) -> None:
             if t[0] == MAP:
-                for entry in v:
-                    visit(t[2], entry["a"][1], path)
+                for j, entry in enumerate(v):
+                    key, value = entry["a"]
+                    if cells and t[2][0] == INT and isinstance(key, dict):
+                        row = (*path, key["k"])
+                        observe(row, value)
+                        if not self.closed and row in cells:
+                            totals[row] = totals.get(row, 0) + value
+                        for i, arg in enumerate(key["a"]):
+                            field = (*row, i)
+                            observe(field, arg)
+                            if outer is not None and field in cells:
+                                at = (*field, outer)
+                                if fixed.setdefault(at, arg) != arg:
+                                    fixed[at] = None
+                    visit(t[2], value, path, j if len(v) <= self.policy.most else None)
             elif path in found:
                 values = found[path]
                 for x in v if t[0] in (SET, SEQ) else [v]:
@@ -844,17 +872,44 @@ class Auto(Synth):
                     visit(u, x, (*path, i))
 
         for state in self.sample.states:
+            totals.clear()
             visit(w.state, state, ())
+            # Several containers may empty into one. An incomplete sample
+            # can show the combined count only as a total across containers.
+            for row, n in totals.items():
+                observe(row, n)
         if not all(found.values()):
             raise Open("unsupported", "no observed values for a part of the state")
-        self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
+        if found:
+            self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
         domains = [(path, list(vs.values())) for path, vs in found.items()]
-        return ["observed=" + json.dumps(domains, separators=(",", ":"))]
+        # Keys and counts can fall back to integer cells. Never increase the
+        # enumeration width to list them.
+        cap = max(self.policy.few, self.asks["listed"])
+        domains.extend((path, sorted(vs)) for path, vs in cells.items() if 0 < len(vs) <= cap)
+        # For a map of bags, a key argument that varies globally can be
+        # constant at one outer position. Other positions keep the shared domain.
+        domains.extend((path, [n]) for path, n in fixed.items() if n is not None and len(cells[path[:-1]]) > 1)
+        return domains
 
     def divide(self) -> None:
         """What the state has of numbers, and the ways to treat them."""
-        self.observed = self.domains()
+        domains = self.domains()
+        counts = {tuple(path) for path in self.asks["counts"]}
+
+        def observed(removes: bool) -> list[str]:
+            # A removal can require the values of *all* entries in a map.
+            used = domains if removes else [(p, vs) for p, vs in domains if p not in counts]
+            return ["observed=" + json.dumps(used, separators=(",", ":"))] if used else []
+
+        self.observed = observed(False)
         common = layout(self.asks, self.numbers, self.policy)
+        self.distinct = repeats(self.language, self.sample.states, self.policy.marks) if "#" not in self.asks["owner"] else []
+        if "seq" in common and not self.closed:
+            # A partial sample can miss the state where all distinct keys are queued.
+            for _, _, size in self.distinct:
+                if size <= self.policy.room:
+                    common["seq"] = max(common["seq"], size)
         done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common), *self.observed],
                                self.dir, QUESTION)
         if done.killed:
@@ -862,6 +917,8 @@ class Auto(Synth):
         if done.code:
             raise Open("unsupported", done.said.strip()[-300:])
         found = json.loads((self.dir / "parts.json").read_text())
+        if counts and found["removes"]:
+            self.observed = observed(True)
         self.parts = Parts(tuple((size, fixed) for size, fixed in found["numbers"]), found["drawn"])
         self.ways = splits(common, self.parts)
 

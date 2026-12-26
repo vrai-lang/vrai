@@ -160,9 +160,42 @@ certificate of the guarded model for the one without its guard.
 
 A map with only some of its keys at the start cannot be indexed at every renamed key.
 For finite key and value pairs the proposer can instead ask whether a pair occurs in
-the map. Its clause checks that the key exists before reading the value. Where pairs
-cannot be listed or include numeric quantities, the proposer leaves this map out of
-the observations. The proof still has to check the entire state and every step.
+the map. Its clause checks that the key exists before reading the value.
+
+For an integer map keyed by a variant, each constructor with no arguments names
+one possible key. Observe its value when present and zero otherwise. This lets the
+proposer compare counts with other fields even when the initial map is empty, as
+in `parcels::counted`. Losing a receipt breaks the check in `parcels::lost`.
+Other pairs that cannot be listed or include numeric quantities are skipped.
+The proof still has to check the entire state and every step.
+
+A missing key contributes zero to a total, but picking a key can still
+distinguish a missing key from a stored zero. In `crates::closing` the
+proposer finds that every stored count is positive. In `crates::short`
+a stored zero allows a pickup from an empty stack.
+
+When a step can remove a map key, evaluation can require the values of
+all its entries. For each constructor the proposer tries the observed
+counts that fit the current width. In `crates::checked` this lets it check
+removal of the last box from one stack while leaving the other intact.
+When the sample is incomplete, include the total for that constructor
+across containers in each state. The `wide` control for `shelves::pooled`
+sees one bolt in each of two bins and checks the step that combines them.
+
+An integer argument in a key can prevent even a lookup of a different key.
+For each such argument the proposer tries its observed values if they fit the
+current enumeration width. Missing or larger domains leave an integer cell.
+Every start and kept successor must fit the proposed domain. In `sorting::working`
+the sorter uses numbered bays, leaving bay zero free. Sending a batch there in
+`sorting::broken` violates the assertion. In a map of bags, a key argument
+may be constant at one position even though it varies across the map. In
+`sorting::divided` the two sorters always use separate bays.
+
+The proposer can also count keys with arguments without listing all possible
+arguments. It takes the size of the key set after removing the constructors
+without arguments. In `sorting::handoff` one numbered batch moves between
+sorters while deliveries come and go. In `sorting::copied` a second batch
+breaks the check.
 
 In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
 Removing entries in `badges::closing` changes the map's shape and leaves the request
@@ -243,6 +276,26 @@ sequence length still counts repeated entries.
 
 In `dispatch::checked` this gives the clause that every item in the queue has a label. A step that
 clears the labels without emptying the queue breaks the check in `dispatch::missing`.
+
+When a partial sample suggests that every key occurs at most once, the writer can reserve
+one place per possible key if they fit in the existing sequence limit. A short sample
+may never fill a queue. The checker still requires every start and kept step to fit.
+If there are no declared state invariants and no phase or interval rules, try the
+no-repeats clauses on their own before considering other source predicates. In
+`line::moving` this suffices to check that the line keeps moving. Without
+departures, `line::blocked` deadlocks.
+
+For a numeric map indexed by the same keys, look for a single value that holds whenever
+a key occurs in the queue. Try all keys first, then each named subset from the source.
+Every key in the group must have been seen in the queue. If the value never occurs outside
+the queue, try both directions. In `tickets::assigned`, tickets go to different entrances
+according to their group. Overlapping groups can send a ticket to the wrong entrance.
+
+For maps of sets, compare queue membership with whether the set at that key is
+nonempty. Also try two sets together when neither one alone implies membership.
+In `orders::checked`, an order with both parts and tools must be on the packing
+list. This rule needs only the order as a variable. Clearing the list in
+`orders::missing` allows a failed inspection.
 
 ## When a candidate is used
 
