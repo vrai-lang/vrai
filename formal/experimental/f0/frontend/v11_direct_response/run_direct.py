@@ -14,7 +14,7 @@ def modules(model: str, keys: list[str], count: int) -> dict[str, str]:
     name = json.dumps(model, ensure_ascii=False)
     definitions = f"""def chosen := direct% "graph.json" {name} {pos} {idx} "helpers-{key}.json"
 def ways : Map Way := routes% "ways.json"
-def plan : FairTable.Plan := ⟨subject, ways⟩
+def plan : FairTable.Plan := ⟨subject, FairTable.routing subject ways⟩
 def place : Occurrence := ⟨{pos}, {idx}⟩
 theorem reading : Response.read graph {name} subject place = some (chosen.map Prod.fst) := kernel_rfl%
 """

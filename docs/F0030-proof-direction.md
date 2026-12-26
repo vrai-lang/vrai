@@ -203,6 +203,10 @@ shortcut labels and research notes. The material findings follow.
   uses a fixed fairness clause for each quantified reply. If the goal is
   false, the action must be enabled and all its changes must answer. This
   alternative certificate for quantified response is also uncounted.
+* [Experimental stabilization](../formal/experimental/f0/frontend/v11_stabilization)
+  checks quantified eventual stability when all admitted changes lower
+  a finite rank. Every state allowing fair stutter must satisfy every
+  instance. This draft statement and certificate are uncounted.
 
 ## PROPOSED hosted replay budgets
 

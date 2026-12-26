@@ -55,7 +55,7 @@ def row (c : ConfinedContext) (xs : Chosen) (v : V) : Bool :=
 theorem checked {g m scope c k all ns ways} {xs : Chosen}
     (bound : BoundQ g m scope c) (requests : read g m c k = some (xs.map Prod.fst))
     (free : c.refined.steps.properties = [] ∧ c.refined.refined = [])
-    (first : FastC.starts c.context all ns = true) (body : FairTable.Covered ⟨c, ways⟩ all all)
+    (first : FastC.starts c.context all ns = true) (body : FairTable.Covered ⟨c, FairTable.routing c ways⟩ all all)
     (begins : c.base.starts.any (admitted c.context none) = true)
     (rows : all.every (row c xs) = true) : Claim g m scope k := by
   have safe : FastC.Covered c.context all all := body.safe
@@ -64,7 +64,7 @@ theorem checked {g m scope c k all ns ways} {xs : Chosen}
   simp only [row, Bool.and_eq_true, Fairness.answered_iff, List.all_eq_true, isOk_iff] at ok
   obtain ⟨v, hv, start⟩ := List.any_eq_true.mp begins
   refine ⟨c, _, bound, requests, ⟨(StepContext.safe_nil free.1).mpr (FastC.closed first safe), by simp [free.2]⟩,
-    ⟨v, hv, admitted_iff.mp start⟩, ?_, Recurrence.continuation (ways := ways) (fun w hw => (body w (inside w hw)).2), ?_⟩
+    ⟨v, hv, admitted_iff.mp start⟩, ?_, Recurrence.continuation (ways := ways) (fun w hw => FairTable.route (body w (inside w hw)).2), ?_⟩
   · intro w hw
     refine ⟨(ok w hw).1, ?_⟩
     intro q hq
