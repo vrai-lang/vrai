@@ -94,7 +94,7 @@ same source with other constants. [check.py](check.py) and the binary refuse a r
 A model with a symmetry, handlers, generic functions or imports leaves them open.
 
 If it decides one about branching time, a Boolean combination of `possibly`, `always_branch`, `inevitably`, `potentially_always` and
-`possibly_next` with none of these inside another and no bound, the result has all of `properties` under `branching` instead, those
+`possibly_next`, one inside another too, with no bound, the result has all of `properties` under `branching` instead, those
 of the older kinds and of the past too:
 
 ```json
@@ -643,9 +643,9 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   another bound, a state that is nearer to the goal than it is, and a behavior without one of its states. The audit rejects another
   bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
   finite, another bound, and credit for a property that a refutation leaves open.
-* **Branching time.** The two models of the corpus that hold and the two that fail have their verdicts from the binary. Each operator
+* **Branching time.** The five models of the corpus that hold and the three that fail have their verdicts from the binary. Each operator
   has a small model where it holds and one where it fails, with the start, path or run that shows it. A way opened or closed and another
-  operator change the verdict. An operator inside another, a bound and `possibly_fair` stay open.
+  operator change the verdict. So does the order of two operators, one inside the other. A bound and `possibly_fair` stay open.
 * **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
   a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
   claim with all three kinds. The binary withholds the same, and credit for a property that is open.

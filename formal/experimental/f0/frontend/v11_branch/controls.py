@@ -1,4 +1,4 @@
-"""Controls of the plain properties of branching time: certificates, sources, the reader and rules, each broken in one place.
+"""Controls of the properties of branching time: certificates, sources, the reader and rules, each broken in one place.
 
     python3 -B controls.py BUILD OUT LEAN DUMP
 
@@ -29,6 +29,7 @@ Change, Rule, HEADER, slug, failing = (past[x] for x in ("Change", "Rule", "HEAD
 STAY = "potentially_always(State::offline)"
 MUST = "inevitably(State::serving)"
 PARK = "possibly(State::parked)"
+WAY = "always_branch(possibly(State::serving))"
 BACK = "StandbySync => any { State { route: PrimaryDown }, State { route: Serving } },"
 SPLIT = "0 => any { self.move_to(1), self.move_to(2) },"
 PARKED = "fn parked(self) -> Bool { self.phase == 1 }"
@@ -64,9 +65,24 @@ SOURCES = [
     # A predicate without a value
     Change("a fault at a start", "fair_recovery", "ordinary", [(PARKED, PARKED.replace("self.phase", "1 / self.phase"))],
            "3.0 branching undefined"),
+    # One operator inside another
+    Change("the other order", "recovery_routes", "every_site_recoverable",
+           [(WAY, "possibly(always_branch(State::serving))")], "2.0 branching holds"),
+    Change("inevitably in place of the inner possibly", "recovery_routes", "every_site_recoverable",
+           [(WAY, f"always_branch({MUST})")], "2.0 branching refuted path 1"),
+    Change("a state without a way", "recovery_routes", "every_site_recoverable", [(BACK, "StandbySync => self,")],
+           "2.0 branching refuted path 2"),
+    Change("one way to close", "reset_cause", "same_open_reader",
+           [("any cause: Cause { self.close(cause) }", "self.close(SourceCompleted)")], "3.0 branching refuted start"),
+    Change("both at the same next state", "reset_cause", "same_open_reader",
+           [("possibly_next(State::completed) && possibly_next(State::withdrew)",
+             "possibly_next(State::completed && State::withdrew)")], "3.0 branching refuted start"),
+    park("always_branch around possibly", f"always_branch({PARK})", "3.0 branching refuted path 2"),
+    park("always around possibly", f"always({PARK})", "3.0 branching refuted path 2"),
     # What stays open
-    park("one operator inside another", f"always_branch({PARK})", OPEN),
-    park("always around possibly", f"always({PARK})", OPEN),
+    park("a bound inside", f"always_branch(within(1) {{ {PARK} }})", OPEN),
+    park("possibly_fair inside", "possibly(possibly_fair(State::parked))", OPEN),
+    park("eventually deep inside", "possibly(possibly(eventually(State::parked)))", OPEN),
     park("a bound", f"within(1) {{ {PARK} }}", OPEN),
     park("possibly_fair", "possibly_fair(State::parked)", OPEN),
     park("eventually inside", "possibly(eventually(State::parked))", OPEN),
@@ -128,16 +144,18 @@ RULES = [
          "a.asked.unread && past.all (fun j => !decide (j.at_ = a.query.at_))", "a.asked.unread && past.all (fun _ => true)",
          "further_some"),
 ]
-FLAT = "  unless f.flat do no \"a branching operator inside another one\" s\n"
+ONE = "let (p, extra) ← branchFormula env state n d owner extra e\n      pure (f p, extra)"
 READINGS = [
-    # What the reader does instead, and the first theorem of V11BranchPlain that fails.
+    # What the reader does instead, and the first theorem of V11BranchPlain or V11BranchNested that fails.
     ("possibly as always_branch", '"possibly" then one .possibly e', '"possibly" then one .alwaysBranch e', "road_said"),
     ("possibly_next as possibly", '"possibly_next" then one .possiblyNext e', '"possibly_next" then one .possibly e', "road_said"),
     ("inevitably as possibly", '"inevitably" then one .inevitably e', '"inevitably" then one .possibly e', "road_said"),
     ("potentially_always as always_branch", '"potentially_always" then one .potentiallyAlways e',
      '"potentially_always" then one .alwaysBranch e', "road_said"),
     ("always as possibly", '"always" then one .alwaysBranch e', '"always" then one .possibly e', "road_said"),
-    ("an operator inside another is read", FLAT, "", "part_unread"),
+    ("an operator around possibly is left out", ONE, ONE.replace("f p,", "match p with | .possibly _ => p | _ => f p,"), "all_said"),
+    ("possibly around an operator is left out", ONE,
+     ONE.replace("f p,", "match f p with | .possibly (.alwaysBranch q) => .alwaysBranch q | q => q,"), "all_said"),
 ]
 
 
@@ -229,9 +247,10 @@ def reading(lane: Lane, what: str, old: str, new: str, first: str) -> list[Row]:
         code, out = lane.compile(d, module, source)
         if code:
             return [(name, "FAILED", f"{module}: {out[:300]}")]
-    source = (HERE / "V11BranchPlain.lean").read_text()
-    code, out = lane.compile(d, "V11BranchPlain", source)
-    return [verdict(name, "V11BranchPlain", source, code, out, first)]
+    module = "V11BranchNested" if first == "all_said" else "V11BranchPlain"
+    source = (HERE / f"{module}.lean").read_text()
+    code, out = lane.compile(d, module, source)
+    return [verdict(name, module, source, code, out, first)]
 
 
 def rule(lane: Lane, change: Rule) -> list[Row]:
