@@ -24,7 +24,8 @@ CASES = (
 
 
 def engine(spock: Path, cases: tuple[tuple[str, str, str, str], ...] = CASES,
-           large: str = LARGE) -> None:
+           large: str = LARGE, *, failed: str | None = None,
+           unchecked: tuple[str, ...] = ()) -> None:
     for entry, model, expected, stock in cases:
         result = subprocess.run([spock, "check", entry, "--model", model, "--json", "--no-cache"],
                                 cwd=ROOT, capture_output=True, timeout=60)
@@ -34,8 +35,14 @@ def engine(spock: Path, cases: tuple[tuple[str, str, str, str], ...] = CASES,
         kind = report["outcome"]["kind"]
         count = report["distinct"]
         print(f"{model}: Spock {kind}, {count} distinct", flush=True)
-        if kind != stock or report.get("unchecked") and stock != "error":
+        if kind != stock:
             raise SystemExit(f"{model}: expected {stock}, saw {report}")
+        if failed and report["outcome"].get("name") != failed:
+            raise SystemExit(f"{model}: expected failure of {failed}, saw {report['outcome']}")
+        if stock != "error" and tuple(report.get("unchecked", [])) != unchecked:
+            raise SystemExit(f"{model}: expected unchecked {unchecked}, saw {report.get('unchecked')}")
+        if unchecked:
+            print(f"{model}: unchecked {unchecked}", flush=True)
         if expected in {"true", "false"} and kind != ("ok" if expected == "true" else "property"):
             raise SystemExit(f"{model}: engine disagrees with proof {expected}")
         if entry == large and stock != "error" and count <= 10_000:

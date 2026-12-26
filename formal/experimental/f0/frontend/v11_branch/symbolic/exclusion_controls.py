@@ -8,8 +8,8 @@ from run import HERE, ROOT, lane
 
 LARGE = str((HERE / "exclusion.spock").relative_to(ROOT))
 RECOVERY = "spock/specs/recovery_choices.spock"
+MIXED = (RECOVERY, "no_rollback", (False, True))
 CASES = (
-    (RECOVERY, "no_rollback", (False, True)),
     (RECOVERY, "recoverable", ()),
     (LARGE, "isolated", (False,)),
     (LARGE, "bounded", (False,)),
@@ -26,7 +26,7 @@ CASES = (
 
 def proofs() -> None:
     runner = lane(MODULES)
-    for entry, model, expected in CASES:
+    for entry, model, expected in (MIXED, *CASES):
         got = prove(runner, runner.out / model, entry, model)
         print(f"{model}: {got or 'open'}", flush=True)
         if got != expected:
@@ -45,7 +45,10 @@ theorem any_change : results graph "other_field" = none := kernel_rfl%
 
 if __name__ == "__main__":
     if sys.argv[1] == "engine":
-        engine(Path(sys.argv[2]).resolve(), tuple(
+        binary = Path(sys.argv[2]).resolve()
+        engine(binary, ((RECOVERY, "no_rollback", "false", "property"),),
+               failed="State::both_exits", unchecked=("State::can_settle_in_one",))
+        engine(binary, tuple(
             (entry, name, "false" if answers else "open", "property" if answers else "ok")
             for entry, name, answers in CASES), LARGE)
     else:

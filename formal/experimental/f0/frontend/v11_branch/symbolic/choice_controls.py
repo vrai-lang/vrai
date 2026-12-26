@@ -12,18 +12,20 @@ CASES = (
     ("spock/examples/recovery_routes.spock", "every_site_recoverable", 1, "ok"),
     ("spock/specs/fair_recovery.spock", "ordinary", 1, "ok"),
     (RECOVERY, "recoverable", 2, "ok"),
-    (RECOVERY, "no_rollback", 0, "property"),
     (LARGE, "exits", 5, "ok"),
-    (LARGE, "missing", 0, "property"),
     (LARGE, "short", 0, "property"),
     (LARGE, "too_wide", 0, "property"),
     (LARGE, "stutter", 0, "property"),
 )
 
+# Spock stops after the first failing property. Check the exact unjudged suffix.
+ROLLBACK = (RECOVERY, "no_rollback", 0, "property")
+MISSING = (LARGE, "missing", 0, "property")
+
 
 def proofs() -> None:
     runner = lane(LIBRARY)
-    for entry, model, expected, _ in CASES:
+    for entry, model, expected, _ in (*CASES, ROLLBACK, MISSING):
         got = prove(runner, runner.out / model, entry, model)
         print(f"{model}: {got} proved" if got else f"{model}: open", flush=True)
         if got != expected:
@@ -45,7 +47,13 @@ theorem incomplete : checkSource graph "exits" ≠ some (places.drop 1) := by
 
 if __name__ == "__main__":
     if sys.argv[1] == "engine":
-        engine(Path(sys.argv[2]).resolve(), tuple((entry, name, "true" if count else "open", kind)
-                                                for entry, name, count, kind in CASES), LARGE)
+        binary = Path(sys.argv[2]).resolve()
+        engine(binary, tuple((entry, name, "true" if count else "open", kind)
+                             for entry, name, count, kind in CASES), LARGE)
+        engine(binary, ((RECOVERY, "no_rollback", "open", "property"),),
+               failed="State::both_exits", unchecked=("State::can_settle_in_one",))
+        engine(binary, ((LARGE, "missing", "open", "property"),), LARGE,
+               failed="State::choices",
+               unchecked=("State::immediate", "State::nested", "State::within_one", "State::here"))
     else:
         proofs()
