@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilyControls FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
@@ -113,7 +113,8 @@ run_meta do
   let load (path : String) : MetaM Asked := do
     let g ← graphAt path
     let (n, parts) ← markedParts g "three_rms" "RM"
-    taskOf g "three_rms" "RM" n parts
+    let (shape, state) ← stateShape parts "RM"
+    taskOf g "three_rms" "RM" n parts shape state
   let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
   let certs ← whole.prove "three_rms" "RM"
   let closes (t : Asked) (g : Goal) (c : Cert) : MetaM Bool := do
