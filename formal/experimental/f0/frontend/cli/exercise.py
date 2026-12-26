@@ -1831,6 +1831,16 @@ model counter""").replace("deadlock = false;", """step_properties = [State::with
             log = (target / "Part1.log").read_text()
             assert "(kernel)" in log, log
 
+        # Supply only the first proposed image. The kernel still sees both requests.
+        subject = job / "Subject.lean"
+        assert check.MAP_ROWS in subject.read_text()
+        subject.write_text(subject.read_text().replace("FastR.kind c.refined", "FastR.kind c.refined.dropLast"))
+        for module in ("Subject", "Part1"):
+            (job / f"{module}.olean").unlink()
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        self.rejected("missing second image", "Part1 failed", check.compile_module, self.lean, self.lib, job, "Part1")
+        assert "(kernel)" in (job / "Part1.log").read_text()
+
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
         job, inputs = self.job("step-slices", BARRIER, "six")
@@ -3363,8 +3373,8 @@ print(json.dumps(result))
         self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
         self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
-        self.recompiled("a property without its slices", job, "Verify", "(FastR.Covered.states c_)",
-                        "(FastR.Covered.states c_0)", "mismatch")
+        self.recompiled("a property without its slices", job, "Verify", "(FastR.Covered.projected c_ row_states)",
+                        "(FastR.Covered.projected c_0 row_states)", "mismatch")
         verify = (job / "Verify.lean").read_text()
         inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
             "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)

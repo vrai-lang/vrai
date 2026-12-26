@@ -860,6 +860,16 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     return data, parts, join + safe(plan, proof, "(insideC starts c)" if plan["constrained"] else "(reached_mem starts c)")
 
 
+# Images are scratch terms derived from the same source and state table.
+# The kernel checks the projection here and each image in its own row.
+MAP_ROWS = """run_cmd do
+  let .ok c := F0.V11.readR (← Report.input) (← Report.model) .finite
+    | throwError "no refinement table"
+  (FastR.kind c.refined).table "cert.json" "rows"
+theorem row_states : rows_.states = t_ := kernel_rfl%
+"""
+
+
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -867,7 +877,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     combined = plan["maps"] and not held
     if combined:
         verb, space, of = "slicem", "FastR", "mapped"
-    joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
+    root = "rows_" if combined else "t_"
+    joins = "".join(f"theorem c_{at} : {space}.Covered {of} {root} {root}{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
@@ -875,9 +886,10 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     table, bound, steady = 'table "cert.json"\n', bounded(plan, FAST), lambda at: ""
     reached = "(FastC.inside starts c_)" if held else "(Fast.reached starts c_)"
     if combined:
+        table += MAP_ROWS
         joins += OPENS
-        whole = "FastR.safe bound rfl starts c_ opens"
-        reached = "(Fast.reached starts (FastR.Covered.states c_))"
+        whole = "FastR.safe bound rfl starts c_ row_states opens"
+        reached = "(Fast.reached starts (FastR.Covered.projected c_ row_states))"
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
