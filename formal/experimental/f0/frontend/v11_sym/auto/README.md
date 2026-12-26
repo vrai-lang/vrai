@@ -156,6 +156,18 @@ No bound is assumed. It is an invariant like any other, and overflow stays a pos
 that: an integer that grows without end stays open (the far bound is lost by a step like any other), one that overflows after three steps is refuted, and the kernel refuses the
 certificate of the guarded model for the one without its guard.
 
+## Partial maps
+
+A map with only some of its keys at the start cannot be indexed at every renamed key.
+For finite key and value pairs the proposer can instead ask whether a pair occurs in
+the map. Its clause checks that the key exists before reading the value. Where pairs
+cannot be listed or include numeric quantities, the proposer leaves this map out of
+the observations. The proof still has to check the entire state and every step.
+
+In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
+Removing entries in `badges::closing` changes the map's shape and leaves the request
+open. Issuing a revoked badge in `badges::revoked` leads to a failed inspection.
+
 ## Mutually exclusive counts
 
 When two nonnegative counters are never positive together, look for a group of labels for each counter.

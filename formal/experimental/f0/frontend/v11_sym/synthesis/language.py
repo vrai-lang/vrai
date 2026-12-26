@@ -174,7 +174,9 @@ class Language:
         t = self.state
         for kind, x, _ in o.path:
             if kind == "at":
-                v = next(e["a"][1] for e in v if frozen(e["a"][0]) == x)
+                v = next((e["a"][1] for e in v if frozen(e["a"][0]) == x), None)
+                if v is None:
+                    raise Unsupported("a map key observed at the start is missing")
                 t = self.typed(t[2])
             elif t[0] == TUPLE:
                 v, t = v["a"][x], self.typed(t[1][x])

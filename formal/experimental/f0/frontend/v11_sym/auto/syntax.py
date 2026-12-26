@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
-from language import BOOL, DATA, MAP, RANGE, SEQ, SET, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
+from language import BOOL, DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
 
 Node = dict[str, Any]
 FAR = 1 << 28
@@ -192,6 +192,8 @@ class Written(Language):
     """The language of clauses, with a syntax tree for each. The text of a clause names it in logs and nowhere else."""
 
     def __init__(self, types: dict[str, Any], sample: Any, graph: Node) -> None:
+        self.partial: set[tuple[str | int | None, ...]] = set()
+        self.entries: set[tuple[Any, ...]] = set()
         self.units = imported(graph)
         self.sequence_paths: set[tuple[Any, ...]] = set()
         super().__init__(types, sample)
@@ -234,8 +236,38 @@ class Written(Language):
         except Unsupported as e:
             self.mute = str(e)
 
+    def find_partial(self, t: Type, v: Any, path: tuple[str | int | None, ...]) -> None:
+        """Ignore outer keys so that nested maps agree under renaming. Keep unrelated fields separate."""
+        if t[0] == MAP:
+            keys = self.values(self.typed(t[1]))
+            if keys is None or len(keys) != len(v):
+                self.partial.add(path)
+            else:
+                for entry in v:
+                    self.find_partial(self.typed(t[2]), entry["a"][1], (*path, None))
+        elif t[0] == DATA and self.decls[t[1]]["kind"] == "struct":
+            for (name, u), value in zip(self.fields(t[1]), v["a"], strict=True):
+                self.find_partial(u, value, (*path, name))
+        elif t[0] == TUPLE:
+            for i, (u, value) in enumerate(zip(t[1], v["a"], strict=True)):
+                self.find_partial(self.typed(u), value, (*path, i))
+
     def walk(self, t: Type, v: Any, path: tuple[Any, ...]) -> None:
         """A range with too many values to list is a number, and of what has no observation at least the size is one."""
+        if not path:
+            self.find_partial(t, v, ())
+        if t[0] == MAP and tuple(None if kind == "at" else x for kind, x, _ in path) in self.partial:
+            # A map is represented by its list of (key, value) entries. Observe membership so that
+            # a missing key, including one reached by renaming, never requires a lookup in the sample.
+            pair = (TUPLE, (self.typed(t[1]), self.typed(t[2])))
+            values = None if self.numbered(pair) else self.values(pair)
+            if not values:
+                self.skipped.append(".".join(str(p[1]) for p in path))
+                return
+            self.entries.add(path)
+            for entry in values:
+                self.offer(Seen(path, entry, pair, (BOOL,)))
+            return
         if t[0] == RANGE and self.values(t) is None:
             self.offer(Seen(path, None, None, t))
             return
@@ -333,6 +365,11 @@ class Written(Language):
 
     def seen(self, o: Seen, names: dict[Any, str]) -> Node:
         e = self.place_(o, names)
+        if o.path in self.entries:
+            s = self.syntax
+            key, value = (self.value(v, t, names) for v, t in zip(o.member[2:], o.of[1], strict=True))
+            present = s.two("In", key, s.expr({"Method": {"receiver": e, "method": s.ident("keys"), "args": []}}))
+            return s.two("And", present, s.two("Eq", s.index(e, key), value))
         return e if o.member is None else self.syntax.two("In", self.value(o.member, o.of, names), e)
 
     def holds(self, x: Literal, names: dict[Any, str]) -> Node:

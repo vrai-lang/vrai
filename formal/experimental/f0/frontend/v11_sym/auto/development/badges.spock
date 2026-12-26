@@ -1,0 +1,62 @@
+// Only staffed desks have an entry. Checking a badge must never find a revoked one.
+type Desk = 1..=4;
+type Badge = | Issued | Revoked
+
+struct State {
+    badges: Map<Desk, Badge>,
+    ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        let desks = {d for d: Desk if d < 4};
+        State { badges: {d -> Issued for d in desks}, ok: true }
+    }
+
+    action inspect(self) -> State {
+        any d in self.badges.keys() {
+            Self { ..self, ok: self.badges[d] == Issued }
+        }
+    }
+
+    action close(self) -> State {
+        any d in self.badges.keys() {
+            Self { ..self, badges: self.badges.remove(d) }
+        }
+    }
+
+    action revoke(self) -> State {
+        any d in self.badges.keys() {
+            Self { ..self, badges: self.badges.update(d, Revoked) }
+        }
+    }
+
+    action changing(self) -> State {
+        any { self.inspect(), self.close() }
+    }
+
+    action broken(self) -> State {
+        any { self.inspect(), self.revoke() }
+    }
+
+    fn valid(self) -> Bool {
+        self.ok
+    }
+}
+
+model staffed {
+    init = State::init;
+    next = State::inspect;
+    invariants = [State::valid];
+    deadlock = false;
+}
+
+model closing {
+    ..staffed;
+    next = State::changing;
+}
+
+model revoked {
+    ..staffed;
+    next = State::broken;
+}
