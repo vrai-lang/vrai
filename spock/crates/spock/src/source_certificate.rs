@@ -7,7 +7,6 @@ use sha2::{Digest as _, Sha256};
 use spock_engine::{Ending, ErrorKind, Options, Outcome};
 use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
-use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 
 mod run_limits;
