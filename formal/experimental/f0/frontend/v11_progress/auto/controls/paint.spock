@@ -120,3 +120,110 @@ model outside {
     properties = [Panel::expect_paint];
     deadlock = false;
 }
+
+// Initially a tile takes up the only slot. It must be removed before a
+// fair placement fits. The resulting completed tray may stutter forever.
+struct Tray {
+    tiles: Seq<Bool>,
+    finished: Bool,
+    available: Map<Bool, Bool>,
+}
+
+impl Tray {
+    action start() -> Tray {
+        Tray { tiles: [false], finished: false, available: {b -> true for b: Bool} }
+    }
+
+    action place(self, color: Bool) -> Tray {
+        require !self.finished;
+        require self.available[color];
+        Self { ..self, tiles: self.tiles.push(color), finished: true }
+    }
+
+    action replace(self) -> Tray {
+        any color: Bool { self.place(color) }
+    }
+
+    action clear(self) -> Tray {
+        require !self.finished && self.tiles.len() > 0;
+        Self { ..self, tiles: [] }
+    }
+
+    action next(self) -> Tray {
+        any { self.replace(), self.clear(), }
+    }
+
+    action empty_stock(self) -> Tray {
+        let s = self.clear();
+        Self { ..s, available: {b -> false for b: Bool} }
+    }
+
+    action with_loss(self) -> Tray {
+        any { self.next(), self.empty_stock(), }
+    }
+
+    fn fits(self) -> Bool {
+        self.tiles.len() <= 1
+    }
+
+    fn placed(self) -> Bool {
+        self.finished ==> !self.tiles.is_empty()
+    }
+
+    fn done(self) -> Bool {
+        self.finished
+    }
+
+    fn only_placements() -> Temporal {
+        all color: Bool {
+            eventually(always(fn(s: Tray, t: Tray) { t == s || steps_to(s.place(color), t) }))
+        }
+    }
+
+    fn recurring() -> Temporal {
+        always(eventually(Tray::done))
+    }
+
+    fn fills() -> Temporal {
+        Tray::only_placements() ==> Tray::recurring()
+    }
+}
+
+model replace {
+    init = Tray::start;
+    next = Tray::next;
+    invariants = [Tray::placed];
+    constraints = [Tray::fits];
+    fairness = [all b: Bool { weakly_fair(fn(s: Tray) { s.place(b) }) }];
+    properties = [Tray::fills];
+    deadlock = false;
+}
+
+model no_room {
+    init = Tray::start;
+    next = Tray::replace;
+    constraints = [Tray::fits];
+    fairness = [all b: Bool { weakly_fair(fn(s: Tray) { s.place(b) }) }];
+    properties = [Tray::fills];
+    deadlock = false;
+}
+
+model strong_replace {
+    init = Tray::start;
+    next = Tray::next;
+    constraints = [Tray::fits];
+    fairness = [all b: Bool { strongly_fair(fn(s: Tray) { s.place(b) }) }];
+    properties = [Tray::fills];
+    deadlock = false;
+}
+
+// A guess that some color remains available would exclude a real bad tail.
+model stock_lost {
+    init = Tray::start;
+    next = Tray::with_loss;
+    invariants = [Tray::placed];
+    constraints = [Tray::fits];
+    fairness = [all b: Bool { weakly_fair(fn(s: Tray) { s.place(b) }) }];
+    properties = [Tray::fills];
+    deadlock = false;
+}

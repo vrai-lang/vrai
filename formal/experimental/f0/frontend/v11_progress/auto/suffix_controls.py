@@ -34,7 +34,7 @@ def controls(paths: dict[str, Path], engine: Path) -> None:
         request = auto["Request"](auto["graph_of"](PANEL, paths["dump"]), name)
         return suffix.Constrained(request, "paint", paths)
 
-    for name in ("strong", "weak"):
+    for name in ("weak", "strong"):
         compare(engine, name, "ok")
         row = case(name)
         row.verify()
@@ -53,20 +53,42 @@ def controls(paths: dict[str, Path], engine: Path) -> None:
         need(old in text, piece)
         print(fixed["rejected"](row, i, piece, text.replace(old, new)), flush=True)
 
-    # The first two are false. The latter two must stay open even when
-    # the temporal implication holds for lack of any fair continuation.
-    for name, reason in [
-        ("overlap", "two restrictions may allow the same change"),
-        ("stutter", "a fair stutter may miss the goal"),
-        ("blocked", "the fair action may leave the constraint"),
-        ("outside", "no step of next"),
+    compare(engine, "replace", "ok")
+    tray = case("replace")
+    tray.verify()
+    need("detour" in tray.found, "the initial full tray needs a detour")
+    print(f"checked replace\n{(tray.dir / 'SettledAudit.log').read_text().strip()}", flush=True)
+    text = (tray.dir / "Allowed0p0.lean").read_text()
+    need("fair detour helper0" in text, text)
+    changed = text.replace("fair detour helper0", "fair ⟨[.lit (.int 0)], [], []⟩ helper0")
+    print(fixed["rejected"](tray, 4, "constant detour rank", changed), flush=True)
+
+    compare(engine, "stock_lost", "property")
+    lost = case("stock_lost")
+    try:
+        lost.verify()
+    except Open as e:
+        need(e.blame == "safety" and "is lost" in str(e), f"stock_lost: {e}")
+        print("open stock_lost  the guessed guard is not inductive", flush=True)
+    else:
+        raise SystemExit("a guard lost on an admitted step must not discharge recurrence")
+
+    # Keep false implications and systems with no fair continuations open.
+    # The last example is true, but a weak scheduling rule cannot certify it.
+    for name, expected, reason in [
+        ("overlap", "property", "two restrictions may allow the same change"),
+        ("stutter", "property", "a fair stutter may miss the goal"),
+        ("blocked", "fairness", "no admitted service or decreasing detour"),
+        ("outside", "fairness", "no step of next"),
+        ("no_room", "fairness", "no admitted service or decreasing detour"),
+        ("strong_replace", "ok", "the fair action may leave the constraint"),
     ]:
-        compare(engine, name, "property" if name in ("overlap", "stutter") else "fairness")
+        compare(engine, name, expected)
         test = case(name)
         try:
             test.verify()
         except Open as e:
-            need(e.blame == "progress" and reason in e.detail, f"{name}: {e}")
+            need(e.blame == "progress" and reason in str(e), f"{name}: {e}")
             print(f"open {name}  {reason}", flush=True)
         else:
             raise SystemExit(f"{name} should have no proof")

@@ -67,6 +67,28 @@ def definedTask (c : Context) (h : Hint) (r : Fairness) (k : Clause) : Task Unit
 def canMove (T : Tables) (f : Fairness) (i : Nat) (s : Sv) (x : Ctx) (t : Filter.First) : Bool :=
   f.clauses.any fun k => Filter.first T f k ⟨none, .atom i, true⟩ s x t
 
+/-- Keep the proved state predicates whose program is unchanged when we
+switch to the property's atom table. -/
+def retained (h : Hint) : Hint :=
+  { Filter.bare h with preds := h.preds.filter (·.1.same .hint) }
+
+private theorem retained_valid {c h vs v} (cov : Filter.Covered c vs h) (prog : Prog)
+    (w : (Loads.startAt c vs).Within v) :
+    ∃ ρ, h.shape.inst ρ = v ∧ (source c (retained h)).Valid (views c.base.prog (retained h) prog) ρ := by
+  obtain ⟨⟨_, sat, rfl⟩, preds⟩ := cov.inv v w
+  have ok : c.lets none _ = .ok true := lets_starts.symm.trans (within_lets w)
+  let a := { retained h with steps := prog }
+  obtain ⟨ρ, sat, e⟩ := room_sat (h := a) sat
+  have keep : c.lets none (a.shape.inst ρ) = .ok true := e.symm ▸ (show c.lets none _ = .ok true from ok)
+  refine ⟨ρ, e, source_valid (h := a) sat keep ?_⟩
+  rintro ⟨tb, n⟩ m
+  obtain ⟨mem, same⟩ := List.mem_filter.mp m
+  have hint := table_same same
+  dsimp only at hint
+  subst hint
+  rw [e]
+  simpa only [Tests, tables, a, retained, Filter.bare] using preds (.hint, n) mem
+
 def readyTask (c : Context) (h : Hint) (f : Fairness) (j : JudgedT) (i : Nat) : Task Filter.First :=
   let T := views c.base.prog h j.table
   ⟨T, source c h, budget, [h.shape], .ret (.var 0), oneGoal T (canMove T f i)⟩
@@ -103,13 +125,13 @@ theorem separate (cov : Filter.Covered c vs h)
 
 theorem ready (cov : Filter.Covered c vs h)
     (runs : ∀ k ∈ f.clauses, Filter.Runs c vs f k) {t}
-    (ok : Done (readyTask c (Filter.bare h) f j i) t) :
+    (ok : Done (readyTask c (retained h) f j i) t) :
     Covered (Loads.startAt c vs) f (At j (.atom i)) := by
   intro v reach
-  obtain ⟨ρ, rfl, valid⟩ := cov.valid j.table reach
+  obtain ⟨ρ, rfl, valid⟩ := retained_valid cov j.table reach
   let p := fun v => ∃ k ∈ f.clauses, Filter.Ready f k j ⟨none, .atom i, true⟩ v
-  have sound : ∀ {s x t ρ}, x.Valid (views c.base.prog (Filter.bare h) j.table) ρ →
-      canMove (views c.base.prog (Filter.bare h) j.table) f i s x t = true → p (s.inst ρ) := by
+  have sound : ∀ {s x t ρ}, x.Valid (views c.base.prog (retained h) j.table) ρ →
+      canMove (views c.base.prog (retained h) j.table) f i s x t = true → p (s.inst ρ) := by
     intro s x t ρ v e
     obtain ⟨k, m, checked⟩ := List.any_eq_true.mp e
     exact ⟨k, m, Filter.first_sound rfl v checked⟩
