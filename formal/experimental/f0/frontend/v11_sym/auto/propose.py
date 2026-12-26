@@ -356,7 +356,7 @@ class Auto(Synth):
             self.log.say("no-numbers", said=done.said.strip()[-300:])
             return []
         numbers = json.loads((self.dir / "numbers.json").read_text())
-        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds)
+        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds, p.far)
 
     def loosen(self, lost: set[str], successor: Any) -> list[str]:
         """The next number for each of these bounds. One that the same step loses too is passed over."""
