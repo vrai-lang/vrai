@@ -262,6 +262,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   `let` or return expression. This includes `Ok(read(n)? + 1)`. A right operand
   ending in `?` also works under `&&`, `||` and `==>`, as in
   `Some(ready && read()?)`. Other binary operators still require it on the left.
+  In a callback with a declared `Option` or `Result` return type, the same
+  forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
   `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
