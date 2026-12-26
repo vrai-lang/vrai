@@ -15,6 +15,10 @@ the view keeps the acting atoms and the atoms that decide the guards (`widA_seen
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 /-! ## Numbers of atoms -/
 
 /-- How many atoms it takes to see that a Boolean is true, that it is false, and that it has no value. `none` says

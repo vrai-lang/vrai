@@ -3,11 +3,12 @@
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
 `tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` and `two_phase_btm` have one too, but
 only for a copy in which an author wrote more clauses (`models/`), three and seven of them, so those are no automatic proofs. These
-claims are counted apart from the results for single models.
+claims are counted apart from the results for single models. Apart from these again is a claim about a constant, `N=1..16777216` for
+`barrier::six`: it has two ends, because the reader has a limit there (see "A constant that varies").
 
     just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
 
-names what varies and its domain, and the model file is not changed. The domain is always every number from 1 up. One with an upper
+names what varies and its domain, and the model file is not changed. For a type the domain is always every number from 1 up. One with an upper
 bound, or that starts elsewhere, is refused. The claim records both, as `T` and `0 < N`. A request ends as `safe`, with the method,
 its size and the cost, or as `open` with the reason. The two methods are those of docs/F0030-proof-direction.md:
 
@@ -123,13 +124,27 @@ source, and gives up at a fixed number of names or steps. If it fails, it says w
 It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
 a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
 
-## A constant that varies: the bridge only
+## A constant that varies
 
-**No model is proved safe here yet.** `CountStatementV11.CountClaim g m o x lo hi` is a claim for each integer from `lo` to `hi` that model `o` may
+    just prove BUILD OUT LEAN DUMP spock/specs/barrier.spock::six N=1..16777216
+
+`barrier::six` is safe for each `N` from 1 to 16,777,216, from the source as it is published and with no clause from an author: every step
+satisfies `barrier_property`, some step is always possible, and nothing faults. The report says what is and is not in the claim:
+
+    safe     spock/specs/barrier.spock::six N=1..16777216 (every number that the reader admits)
+      proof     symbolic-preservation (clauses=0, inductive=0, goals=4, moves=11)
+      checked   step_properties@3: barrier_property; deadlock; faults
+      not said  N=0 (the reader refuses it); N from 16777217 (the reader refuses 16777217)
+      programs  safe for every N > 0, no upper bound
+
+`CountStatementV11.CountClaim g m o x lo hi` is a claim for each integer from `lo` to `hi` that model `o` may
 give to the constant `x`, such as the `N` of `type Proc = 1..=N`. For each it says what `StepStatementV11.Claim` says with the outcome
 `safe`, so step properties are in it, and it says whether deadlock is checked. Both ends are in the claim: the reader takes no empty range
-and none with more than 16,777,216 values. So it is a claim about every number that the reader admits, not about every number, and it
-is listed apart from the others.
+and none with more than 16,777,216 values. So it is a claim about every number that the reader admits, not about every number. In
+`targets.tsv` it has `admitted` under `counts`, where the others have `every`, and the two are never added up. That the reader refuses 0 and
+16,777,217 is observed by running it, and no theorem says that it refuses all other numbers. `p.safe`, the theorem about the programs, has no upper bound.
+
+### The bridge
 
     count_read p "graph.json" "model" "N" 1 16777216
 
@@ -139,13 +154,35 @@ a model twice, the second time with its step properties, and both programs are i
 in which the comparison of integers, the domain of a type and the run of `init` are variables, so it stops at each use of these. `CountEval` then gives
 the value there with a proof (`CountReader` has the rules). `readS` itself does not change, and neither do its limits.
 
+### The proof
+
+    count_symbolic p "graph.json" "model" "N" 1 16777216
+
+gives `p.safe`, `p.every` (`CountClaim`) and `p.source` (today's `StepStatementV11.Claim` on the source as it is). It is the proof by an inductive
+invariant from above, with the same formulas, moves and search. `CountInduct` adds three things, each proved once for any program:
+
+- **Numbers as elements.** The modules ask of an element only that comparing two of them gives what comparing their places gives (`Elems`). The
+  atoms are one such list, and `lo, lo + 1, ...` is another.
+- **The range check.** A state type with a range is checked after each step. `fits` compares the kind of the state with the state type and the table
+  of types in the program, and `fits_within` proves that a state of a kind that fits passes the check. In that table the reader leaves out
+  each part without a range, so the kind itself comes from the declared type, untrusted, and the kernel checks that it fits.
+- **Goals about a step.** For each path and step property, a goal says that the property does not fail on the state before and the state
+  after. The properties are in the second program only. `Fuller` proves that this one gives whatever the first gives, so a path of the first
+  serves for both. A step from a state to itself is included, although today's semantics asks nothing of it.
+
 `count_breaks` takes the same arguments. It replays a trace to a failing state or step at the number of the source, and concludes that
 no `CountClaim` about that domain holds.
 
-Nothing in it is about one model. Of 61 corpus files that end a range with a constant that a model of the file sets, it reads 7 at
-default heartbeats: `barrier`, `dining_philosophers_pcal`, `history_ghost_map`, `inner_serial`, `readers_writers`, `simple` and `simple_regular`. This was one
-constant and one model for each file. For the others it ends with an error and no claim: 25 have the constant as a number that the reader looks into, 15
-exceed the heartbeats, and the rest differ.
+### How far it goes
+
+Nothing in it is about one model, but **`barrier` is the only corpus model that it proves**. Of 61 corpus files that end a range with a
+constant that a model of the file sets, the bridge reads 8 at default heartbeats: `barrier`, `dining_philosophers_pcal`, `hanoi`, `history_ghost_map`,
+`inner_serial`, `readers_writers`, `simple` and `simple_regular`. This was one constant and one model for each file. The proof refuses the other seven: four use
+`N` in another way than through the list of its elements, two hold a type without a kind, and one has constraints. Of the files that
+the bridge does not read, 25 have the constant as a number that the reader looks into, 17 exceed the heartbeats, and the rest differ.
+
+The proof takes a range that starts at 1 or at 0 and has `N` values. It refuses arithmetic and order on elements, an element that the source
+names by its number, a range with other ends in the state, a list called `inductive`, constraints and a `terminal` predicate.
 
 ## What it does not cover
 
@@ -155,7 +192,7 @@ Each of these is refused, and none is read wrongly:
 - a binder over a type that contains `T`, such as `(T, T)` or `Set<T>` (`controls/inner.spock`). `all a: T, b: T` is two binders, and is covered;
 - a constant whose value depends on the atoms of `T` (`controls/sized.spock`);
 - more than one type that varies;
-- a model that has constraints or a `terminal` predicate, or bounds its state type;
+- a model that has constraints or a `terminal` predicate, or, if a type varies, bounds its state type;
 - by cutoff, deadlock if it takes a guard over all atoms to see that an action under `any a: T` is not enabled, and an invariant or a
   guard that is true only because of some atom among all, such as `exists a: T` as an invariant or `all` under `exists`
   (`controls/some.spock`). The other method covers both;
@@ -182,8 +219,12 @@ no other. The controls:
 - without `require self.tm_state == Commit` in `rs` it is refused, and a trace to two different decisions is replayed;
 - a certificate of `tcommit` closes no other goal of it, and the one for `commit` does not close that goal without `can_commit()`;
 - `controls/some.spock` is refused by cutoff and proved by the other method;
-- the bridge for a constant reads `barrier` from 1 to 16,777,216. It refuses a domain from 0 or to 16,777,217, a constant that the model does
-  not have or has twice, the bridge of a changed copy, and two copies that use `N` in a guard in a way that it cannot follow;
-- four changed copies of `barrier` are read as well, and then a failure at `N = 6` is replayed: two deadlocks, one with the last process
-  blocked, and two steps that break the step property. For each it follows that no claim about the domain holds;
+- five changed copies of `barrier` are refused, and then a failure at `N = 6` is replayed: two deadlocks, one with the last process
+  blocked, two steps that break the step property, and one on which it faults. For each it follows that no claim about the domain holds;
+- eight more copies are refused: another range as the key of a map (`1..=3`, `2..=N`), a bounded number, `p + 1`, `q < p` and `self.pc[1]` in a
+  guard, an invariant that a step breaks, and a list called `inductive`. `fits` says no to a kind for a range with other ends;
+- three copies are proved: one whose only steps go from a state to itself, one with `0..N`, and one with a declared invariant;
+- a certificate of `barrier` closes no other goal of it, and those of `barrier` do not all close the goals of the copy without a guard;
+- the bridge for a constant refuses a domain from 0 or to 16,777,217, a constant that the model does not have or has twice, a type of
+  atoms, the bridge of a changed copy, and two copies that use `N` in a guard in a way that it cannot follow;
 - the reader takes 4,097 atoms, one more than it once did. This is observed by running it. That it takes any number is `p.reads`.

@@ -45,8 +45,10 @@ partial def listExpr (t : Lean.Expr) (es : List Lean.Expr) : Lean.Expr :=
   es.foldr (fun e l => mkApp3 (mkConst ``List.cons [0]) t e l) (mkApp (mkConst ``List.nil [0]) t)
 end
 
+section
+variable [Elems]
 mutual
-/-- `fill` undone: the mark for the list of all `n` atoms. -/
+/-- `fill` undone: the mark for the list of all `n` elements. -/
 def unfill (n : Nat) : Core → Core
   | .lit v => if v.same (.list (atoms n)) then everyAtom else .lit v
   | .op o es => .op o (unfills n es)
@@ -77,6 +79,7 @@ def unfillA (n : Nat) : Act → Act
 def unfillAs (n : Nat) : List Act → List Act
   | [] => []
   | a :: ts => unfillA n a :: unfillAs n ts
+end
 end
 
 /-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/

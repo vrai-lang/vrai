@@ -247,6 +247,7 @@ elab "count_read " p:ident path:str model:str const:str low:num high:num : comma
     let today := mkAppN (mkConst ``today_of) #[graph, mE, owner, xE, loE, hiE, c `context, c `start, numeral own', toExpr span, v, vs, w, ws,
       c `once, ← mkDecideProof (← le loE (numeral own')), ← mkDecideProof (← le (numeral own') hiE), c `reads, a, b]
     declare (ns ++ `today) (← inferType today) today true
-  logInfo m!"{x}={lo}..{hi}, {if deadlock.isConstOf ``Bool.true then "deadlock included" else "deadlock is not checked"}"
+  let source := if lo ≤ own' && own' ≤ hi then m!"with {own'} in the source" else m!"and the source has {own'}"
+  logInfo m!"{x}={lo}..{hi} {source}, {if deadlock.isConstOf ``Bool.true then "deadlock included" else "deadlock is not checked"}"
 
 end F0.V11.Count

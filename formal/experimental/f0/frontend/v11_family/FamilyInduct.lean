@@ -14,6 +14,7 @@ wrong or missing leaves an entry without a certificate, and nothing is claimed.
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+
 /-- Fuel for the checks of the text. -/
 def fuel : Nat := 250
 
@@ -32,6 +33,10 @@ theorem closes_cons {S g gs} (c : Cert) (h : g.closes S c = true) (k : Closes S 
   rcases List.mem_cons.mp m with rfl | m
   · exact ⟨c, h⟩
   · exact k x m
+
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
 
 /-- What the program and the clauses are, as text. -/
 structure Script where
@@ -252,9 +257,38 @@ theorem run_done {b : Prop} {Q : V → Prop} {r : Run} (h : Runs b Q r) (hb : b)
     | false => exact ⟨ws, rfl, h.1⟩
 end
 
-theorem safe_symbolic {P : Nat → Program} {K : Nat → List Constraint} {t : Script} {next init : Nat} {invs : List Nat}
-    (U : Uniform P t.fs t.ts next invs t.stuck) (free : ∀ N, K N = []) (c : Settled t invs next init) :
-    ∀ N, 0 < N → SafeAt P K init N := by
+/-- What this proof asks of a family of programs: that it is the text of `t`, and that a state of the kind of `t` keeps the bounds of the
+state type, if there are any. -/
+structure Steady (P : Nat → Program) (t : Script) (next : Nat) (invs : List Nat) : Prop where
+  funcs : ∀ N, (P N).prog.funcs = fills N t.fs
+  acts : ∀ N, (P N).prog.acts = fillAs N t.ts
+  next : ∀ N, (P N).next = next
+  invariants : ∀ N, (P N).invariants = invs
+  deadlock : ∀ N, (P N).deadlock = t.stuck
+  terminal : ∀ N, (P N).terminal = none
+  ranged : ∀ N, 0 < N → ∀ v, Is N t.S v → Ranged (P N) v
+
+theorem Uniform.steady {P : Nat → Program} {t : Script} {next : Nat} {invs : List Nat} (U : Uniform P t.fs t.ts next invs t.stuck) :
+    Steady P t next invs where
+  funcs := U.funcs
+  acts := U.acts
+  next := U.next
+  invariants := U.invariants
+  deadlock := U.deadlock
+  terminal := U.terminal
+  ranged N _ _ _ on := by rw [U.bounded N] at on; cases on
+
+/-- A state of the kind of `t` on which all clauses hold. -/
+def Kept (P : Nat → Program) (t : Script) (N : Nat) (v : V) : Prop := Is N t.S v ∧ ∀ e ∈ t.clauses, Holds (P N).prog N v e
+
+/-- The step from `v` to `w` comes from a path. -/
+def Walks (P : Nat → Program) (t : Script) (N : Nat) (v w : V) : Prop :=
+  ∃ qs, paths t.fs t.ts t.S fuel 0 [.state] t.next = some qs ∧ ∃ q ∈ qs, ∃ ν : Nat → Nat, (∀ k, ν k < N) ∧ q.Gives (P N).prog N v ν w
+
+/-- The program starts in kept states, and from a kept state it goes on, without a failure, to kept states only. -/
+theorem walk {P : Nat → Program} {t : Script} {next init : Nat} {invs : List Nat} (U : Steady P t next invs) (c : Settled t invs next init) :
+    ∀ N, 0 < N → ∃ vs, run (P N).prog budget [] (.call init []) = .done vs false ∧ vs.isEmpty = false ∧ (∀ v ∈ vs, Kept P t N v) ∧
+      ∀ starts v, Kept P t N v → ∃ ws, ({ P N with starts } : Program).look v = .ok (ws, none) ∧ ∀ w ∈ ws, Kept P t N w ∧ Walks P t N v w := by
   intro N pos
   obtain ⟨gs, hgs, C⟩ := c.closes
   unfold obligations at hgs
@@ -290,17 +324,13 @@ theorem safe_symbolic {P : Nat → Program} {K : Nat → List Constraint} {t : S
       rename_i qs g e1 e2
       obtain ⟨gs, e3, rfl⟩ := Option.map_eq_some_iff.mp ha
       exact (noStep_false (v := v) (ν := fun _ => 0) (Γ := []) T A s B (fun _ m => by cases m) e2 (Ca g List.mem_cons_self) rfl hvs).elim
-  refine ⟨vs, by rw [initAt]; exact hvs, some_, ?_⟩
+  refine ⟨vs, by rw [initAt]; exact hvs, some_, fun v m => ⟨kinds v m, first v m⟩, ?_⟩
   -- The steps.
   have nextAt : ∀ v, (P N).transition v = run (P N).prog (budget - 1) [v] (fillA N t.next) := fun v => by
     unfold Program.transition
     rw [U.next]
     exact enterA (by rw [A]; exact nth_fillAs c.next)
-  unfold Context.Safe
-  simp only [free]
-  refine inductionSafe (fun v => Is N t.S v ∧ ∀ e ∈ t.clauses, Holds (P N).prog N v e)
-    (fun v h => ⟨kinds v (mem_compact.mp h), first v (mem_compact.mp h)⟩) ?_
-  rintro v ⟨s, hold⟩
+  rintro starts v ⟨s, hold⟩
   obtain ⟨ws, hws, kinds⟩ := run_done (fine_sound T A fuel ok.2 (budget - 1) [v] ⟨v, [], rfl, s, rfl⟩) fuel_ok
   unfold stepping at hb
   split at hb <;> try cases hb
@@ -320,7 +350,7 @@ theorem safe_symbolic {P : Nat → Program} {K : Nat → List Constraint} {t : S
         rw [st] at e2
         obtain ⟨g', e4, rfl⟩ := Option.map_eq_some_iff.mp e2
         exact (noStep_false T A s B (before_holds T s B e0 hold) e4 (Cb g' (List.mem_append_left _ List.mem_cons_self)) D hws).elim
-  refine ⟨ws, look_nice (p := { P N with starts := compact vs }) (U.bounded N) (U.terminal N) moves ?_ ?_, fun w m => ⟨kinds w m, ?_⟩⟩
+  refine ⟨ws, look_nice (p := { P N with starts }) (U.ranged N pos v s) (U.terminal N) moves ?_ ?_, fun w m => ?_⟩
   · change nice (P N).prog (P N).invariants v = true
     rw [U.invariants]
     unfold nice
@@ -336,6 +366,19 @@ theorem safe_symbolic {P : Nat → Program} {K : Nat → List Constraint} {t : S
   · have fine := ok.2
     obtain ⟨q, mq, ν, _, B', G⟩ := paths_sound T A s fuel e1 fine B D hws m
     obtain ⟨hs, e4, sub⟩ := afterAll_mem e3 mq
-    exact after_holds T c.fine s (kinds w m) B' (before_holds T s B' e0 hold) G e4 (fun _ m => m) fun g m => Cb g (List.mem_append_right _ (sub g m))
+    exact ⟨⟨kinds w m, after_holds T c.fine s (kinds w m) B' (before_holds T s B' e0 hold) G e4 (fun _ m => m) fun g m =>
+      Cb g (List.mem_append_right _ (sub g m))⟩, qs, e1, q, mq, ν, B', G⟩
+
+theorem safe_symbolic {P : Nat → Program} {K : Nat → List Constraint} {t : Script} {next init : Nat} {invs : List Nat}
+    (U : Uniform P t.fs t.ts next invs t.stuck) (free : ∀ N, K N = []) (c : Settled t invs next init) :
+    ∀ N, 0 < N → SafeAt P K init N := by
+  intro N pos
+  obtain ⟨vs, starts, some_, first, go⟩ := walk U.steady c N pos
+  refine ⟨vs, starts, some_, ?_⟩
+  unfold Context.Safe
+  simp only [free]
+  refine inductionSafe (Kept P t N) (fun v h => first v (mem_compact.mp h)) fun v k => ?_
+  obtain ⟨ws, look, all⟩ := go (compact vs) v k
+  exact ⟨ws, look, fun w m => (all w m).1⟩
 
 end F0.V11.Family

@@ -220,7 +220,7 @@ partial def settled (e a b : Lean.Expr) (put : Lean.Expr → Lean.Expr) : Eval (
       ← mkAppM rule #[h], ← cases (mkConst o) l, ← cases (mkConst ``Ordering.eq) r]
     let moved ← join e (put (here x y)) (put (mkApp2 (mkConst ``icmp) x y)) moved whole
     return (v, ← join e (put (mkApp2 (mkConst ``icmp) x y)) v moved (some proof))
-  throwError "no order of {x} and {y} for every number"
+  throwError "the reader compares {x} with {y}, which has no one answer for every number of the domain"
 
 /-- The value of an application of one of the three variables. -/
 partial def answer (e : Lean.Expr) : Eval (Option (Lean.Expr × Step)) := do
@@ -248,8 +248,12 @@ partial def answer (e : Lean.Expr) : Eval (Option (Lean.Expr × Step)) := do
     if (← hooks.number.fvarId!.getDecl).type.isConstOf ``Int then
       let n ← mkAppM ``Int.toNat #[hooks.number]
       if (← omega? (← mkEq width n)).isSome then count := n
-    if !width.hasFVar then count := ← head width
-    let some counted ← omega? (← mkEq width count) | throwError "the size of a range"
+    let mut known := none
+    if !width.hasFVar then
+      let .lit (.natVal k) ← head width | throwError "the size of a range"
+      count := mkNatLit k
+      known := some (← mkExpectedTypeHint (← mkEqRefl count) (← mkEq width count))
+    let some counted ← if known.isSome then pure known else omega? (← mkEq width count) | throwError "the size of a range"
     let some few ← omega? (← mkAppM ``LE.le #[count, mkNatLit mostValues]) | throwError "a range may have over {mostValues} values"
     let few ← mkExpectedTypeHint few (← mkAppM ``LE.le #[count, mkConst ``mostValues])
     let rule := mkAppN (mkConst ``domain_range) #[args[0]!, args[1]!, x, y, count, counted, few]

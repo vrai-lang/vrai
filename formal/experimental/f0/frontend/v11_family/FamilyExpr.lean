@@ -13,6 +13,10 @@ Such an expression gives the same on a state and on its view, up to `Rel` (`chk_
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 /-! ## The text of a program -/
 
 /-- A mark that no compiled program holds. If one did, its text could not be written, and nothing would be proved. -/
@@ -135,9 +139,7 @@ theorem frame_eq : ∀ vs env, frame vs env = vs.reverse ++ env
 
 /-! ## Maps of all atoms -/
 
-theorem cmp_atom {i j : Nat} : V.cmp (atomV i) (atomV j) = ncmp i j := by
-  simp only [atomV, V.cmp, cmpAll]
-  cases ncmp i j <;> rfl
+theorem cmp_atom {i j : Nat} : V.cmp (atomV i) (atomV j) = ncmp i j := Elems.order i j
 
 def tabFrom (a n : Nat) (f : Nat → V) : List V := (List.range' a n).map fun i => pairOf (atomV i) (f i)
 
@@ -207,7 +209,7 @@ theorem gather_tab {f : V → Res V} {g : Nat → V} : ∀ {n a}, (∀ i, f (ato
     simp only [List.range'_succ, List.map_cons, gather, h, gather_tab (n := n) (a := a + 1) h]
     rfl
 
-theorem atoms_range {N} : atoms N = (List.range' 0 N).map atomV := by rw [atoms, List.range_eq_range']; rfl
+theorem atoms_range {N} : atoms N = (List.range' 0 N).map atomV := by rw [atoms, List.range_eq_range']
 
 /-! ## The check -/
 
