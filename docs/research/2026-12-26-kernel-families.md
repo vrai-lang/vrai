@@ -115,6 +115,19 @@ probe cannot justify skipping the count proof. For example, the same
 probe fails for `barrier::six` even though the count proof succeeds
 for `N=1..16777216`.
 
+After the half-open type bounds in `token_ring::six` are handled, the
+two requests still fail the declared assumption `N <= M + 1`. Varying
+`N` with `M = 6` includes 8. Varying `M` with `N = 6` includes 1.
+Both witnesses use ordinary in-range arithmetic.
+
+The two integer recursion failures are `binary_search::five_values`
+and `quicksort::three_values`. Both allow `MAX_SEQ_LEN = 0`. To sample
+the initial state at that endpoint, the writer calls a sequence
+generator that stops at 1 and otherwise recurs on its argument minus
+one. From zero every successful subtraction takes it farther from 1.
+The writer can reject this sample before unfolding the recursion.
+Both requests stay open. The diagnostic establishes no model violation.
+
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
 fault freedom, conservation and `within_stock`. Both use author-supplied
 `inductive` declarations, reported separately from checked duties.
