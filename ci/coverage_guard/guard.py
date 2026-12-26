@@ -33,7 +33,13 @@ FRONTEND = "formal/experimental/f0/frontend"
 CHECKER = f"{FRONTEND}/cli/check.py"
 # What the checker may read of this checkout, besides its library. A table, a hint or a saved proof is none of it.
 READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit", "Subject", "AssumeSubject", "SymSubject")),
-         f"{FRONTEND}/v11_sym/native.py", f"{FRONTEND}/review_v11/index.json", "formal/Surface/lean-toolchain",
+         f"{FRONTEND}/v11_sym/native.py", "formal/Surface/lean-toolchain",
+         # Exact CLI inputs, scanned and traced like the checker. Language has no standalone receipt.
+         *(f"{FRONTEND}/statement_v11/{name}" for name in (
+             "p1.json", "p1_assume.json", "p1_behavior.json", "p1_branch.json", "p1_compose.json",
+             "p1_confined.json", "p1_fair_refine.json", "p1_omission.json", "p1_orbit.json", "p1_past.json",
+             "p1_placed_behavior.json", "p1_prob.json", "p1_ranking.json", "p1_refine.json", "p1_step.json",
+             "p1_temporal.json", "p1_inductive.json", "p1_hidden.json")),
          "ci/coverage_guard/observe.py",
          # The automatic proposer, and the parts of the proof engine's lanes that it runs. No table is among them.
          *(f"{FRONTEND}/v11_sym/auto/{name}.py" for name in ("propose", "policy", "syntax", "laws", "pairs", "guards",
@@ -58,7 +64,6 @@ WORDS = dict(
     failure="a field of a certificate and of an answer: what goes wrong at the end of a trace",
     fair="a field of an answer, and the standing of a request whose spec states a fairness",
     inductive="a setting of the language",
-    issue="a field of the review index: the issue on GitHub",
     json="an argument in a comment of SemQuote.lean, and a part of a function's path in source_certificate.rs",
     live="a word for a kind of property in V11TemporalSearch.lean",
     m="the tag of a map in a certificate, and a name in a term of V11RefineFast.lean",

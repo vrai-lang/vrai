@@ -65,7 +65,8 @@ The other six are open for the reasons above.
 
 1. **Read** (`Request.lean`). What the claim can cover, the shape of the state, and a bounded sample of states that runs reach.
 2. **Split** (`policy.splits`). How numbers are treated, below.
-3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
+3. **Strengthen.** Try a separate induction argument when the source gives one, then the compact laws below.
+   The ordinary search tries the declared invariants alone. If they are not inductive, it adds candidates:
    - what `init` requires of its choices, said of the state (`guards.py`)
    - the predicates that the source has, in parts where a conjunction is below a disjunction (`clausal.py`).
      In `(a && b) || off`, try `off || a` and `off || b` when the shared test uses only values,
@@ -88,6 +89,24 @@ The other six are open for the reasons above.
    code generation, which can exhaust Lean's recursion depth even for a shallow tree with many branches.
    The `kernel` controls load such a tree and check that an out-of-range hole still fails.
 
+## When a type has too many values to list
+
+A type such as `Option<Int>` has too many values to list, even when the source uses only a few tags.
+When the writer needs a list and the type alone cannot give one, the experimental
+proposer collects distinct values from the same bounded sample. For a set or sequence it collects the
+elements. Each field or tuple component has its own domain, shared across map keys. This prevents
+unrelated fields of the same type from exhausting the cap together. Empty domains and domains larger
+than `most` leave the request open.
+
+The writer tries these values only if the ordinary enumeration fails. It still has to prove that every
+admitted start fits the resulting shape and every kept successor stays in it. A missing case can prevent
+a certificate even on a safe model. The `wide` control exercises a proof, an incomplete sample and the cap.
+
+When a clause mentions an imported constructor, the proposer follows the entry's
+module imports and uses the shortest path through their aliases. A module that
+imports individual items does not open a namespace for that file. The `forwarded`
+control moves a client state type behind two aliases and checks the lease proof again.
+
 ## The rule for numbers
 
 A number of the state with a range, such as `level: 0..=5`, can be a term with two bounds or a list of six values. A proof over the
@@ -99,13 +118,28 @@ list has a case for each value, so it says nothing about a longer range. These w
    that is listed, such as `Kept(Edition)`. Those are found or stored by value, and a comparison does not help.
 3. **All values are listed**, of the numbers with at most `few` of them. An amount that a step draws is taken value by value only here.
 
-First the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
+In the ordinary search the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
 round, because it speaks against the invariant and not against the way. Once there is a certificate, each number is made whole
 again, one after the other, and stays listed only if the writer fails without that.
 
 In the receipt, `numbers` says how many are whole and how many are listed, with the phase and the kind of the failure without it.
 `cases` says for each phase whether numbers stayed `whole`, were `compared`, or were split into `values`. `strategy.json` has both for
 each number. Rankings are tried only in the way in which the safety proof was found. A range of two values has nothing between them, so there a comparison leaves single values too.
+
+## An induction argument in the source
+
+When `inductive` differs from `invariants`, try its state predicates together with the state constraints.
+Try the whole predicates first. For each unbounded number, put the widest ordinary bound on each side
+before the clauses split from a predicate. The writer reads them in order. It can drop a loose bound
+when it already has a tighter one. If it can exclude overflow when it reaches a sum, it can keep a
+linear comparison as a fact instead of making a case split for each use.
+Use the existing order of splits, giving the writer its short turn on each before the last. A counterexample
+at a start or step ends this attempt. The ordinary search still has the remaining budget.
+
+For example, a bound on the total in two tanks can imply that one has space whenever the other contains water.
+The total alone can be easier to preserve than both assertions together. The writer must prove the proposed
+clauses at the starts and preserve them on kept steps. It must also derive every original assertion and check
+successors outside the constraints. The `inductive` setting remains listed as excluded in the claim.
 
 ## The rule for bounds
 
@@ -121,6 +155,18 @@ another clause. All that the proof then needs of the number is that no sum overf
 No bound is assumed. It is an invariant like any other, and overflow stays a possible outcome in the claim. Three controls hold it to
 that: an integer that grows without end stays open (the far bound is lost by a step like any other), one that overflows after three steps is refuted, and the kernel refuses the
 certificate of the guarded model for the one without its guard.
+
+## Partial maps
+
+A map with only some of its keys at the start cannot be indexed at every renamed key.
+For finite key and value pairs the proposer can instead ask whether a pair occurs in
+the map. Its clause checks that the key exists before reading the value. Where pairs
+cannot be listed or include numeric quantities, the proposer leaves this map out of
+the observations. The proof still has to check the entire state and every step.
+
+In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
+Removing entries in `badges::closing` changes the map's shape and leaves the request
+open. Issuing a revoked badge in `badges::revoked` leads to a failed inspection.
 
 ## Mutually exclusive counts
 
@@ -150,6 +196,18 @@ slots. The candidate includes the width so the writer must also prove that each 
 
 Both rules use the remaining space for laws after the linear candidates. The sample proposes each
 relation. The kernel still checks the starts, preservation and the original assertions.
+
+## Sets inside a variant
+
+For a positional constructor with a single set argument, ask whether each possible
+element belongs to that set. Other constructors contribute no members. The generated
+predicate matches on the constructor so it never takes an argument from the wrong
+case. This needs a finite element type without numeric quantities. It does not list
+the possible sets.
+
+In `roster::independent` the coordinator cannot be on the team. A vacant roster
+has no team members. The broken variant `roster::conflict` assigns the coordinator
+and fails inspection.
 
 ## Intervals and comparisons on parts of a sequence
 

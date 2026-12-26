@@ -4,7 +4,11 @@ A proof that a model is safe for **every positive number** of elements of one of
 `tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` and `two_phase_btm` have one too, but
 only for a copy in which an author wrote more clauses (`models/`), three and seven of them, so those are no automatic proofs. These
 claims are counted apart from the results for single models. `barrier::six` is listed apart from these again, under **all admitted counts,
-N from 1 to 16,777,216** (see "A constant that varies").
+N from 1 to 16,777,216** (see "A constant that varies"). Beside it are the three models of `coffee_can`, proved in [`v11_number`](../v11_number/README.md), as
+
+> **f0 safety + steps (partial: omits fairness & 2 eventualities), N = 1..=2^62 - 1 (Lean overflow-safe domain; Rust range cap 2^55 - 1)**
+
+They are in no total for every size, not in the 294, and not counted as automatic discovery.
 
     just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
 
@@ -178,11 +182,14 @@ no `CountClaim` about that domain holds.
 
 ### How far it goes
 
-Nothing in it is about one model, but **`barrier` is the only corpus model that it proves**. Of 61 corpus files that end a range with a
+Nothing in it is about one model, but **`barrier` is the only corpus model that `count_symbolic` proves**. Of 61 corpus files that end a range with a
 constant that a model of the file sets, the bridge reads 8 at default heartbeats: `barrier`, `dining_philosophers_pcal`, `hanoi`, `history_ghost_map`,
 `inner_serial`, `readers_writers`, `simple` and `simple_regular`. This was one constant and one model for each file. The proof refuses the other seven: four use
 `N` in another way than through the list of its elements, two hold a type without a kind, and one has constraints. Of the files that
 the bridge does not read, 25 have the constant as a number that the reader looks into, 17 exceed the heartbeats, and the rest differ.
+
+These counts are from before the bridge kept folds and ranges that end at the number as terms. Since then it also reads `coffee_can` and
+`pcr_clean`, which `v11_number` proves. The other files have not been tried again.
 
 The proof takes a range that starts at 1 or at 0 and has `N` values. It refuses arithmetic and order on elements, an element that the source
 names by its number, a range with other ends in the state, a list called `inductive`, constraints and a `terminal` predicate.

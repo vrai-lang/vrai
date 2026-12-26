@@ -31,6 +31,15 @@ build:
 judge-test:
     python3 -B -m unittest -v test_corpus test_routing
 
+# The receipt, its complete statement closure and the wrapper for omissions. No build required.
+receipt-test:
+    python3 -B -c 'from exercise import Exercise; Exercise.forged_receipts()'
+    python3 -B -m unittest -v test_attestation
+
+# Check the binary against the same contract as the corpus judge, before generating an index.
+contract-test:
+    cd ../../../../../spock && cargo test --locked -p spock-cli --bin spock --features experimental-source-certificate the_contract_has_the_same_parts_for_every_statement
+
 # All 294 identities. Absolute path to a feature-enabled binary, fresh output directory.
 corpus binary out cold_workers="4" other_workers="4":
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(cold_workers)}} cold

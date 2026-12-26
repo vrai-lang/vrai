@@ -142,6 +142,11 @@ section
 variable {g : Graph} {m o x : String} {l : Lifted} {P : Int → Program} {lo hi : Int} {scope : Scope} {pending : List Pending}
   {coverage : F0.Canonical.Coverage} {v : Expr}
 
+theorem untyped {n : Int} (plain : l.types = none) : l.typed n := by
+  unfold Lifted.typed
+  rw [plain]
+  trivial
+
 /-- A program that the reader gives for a number has the claim's outcome if its runs have it. -/
 theorem claim_of {n : Int} {out} (dom : domainOk lo hi = true) (low : lo ≤ n) (high : n ≤ hi) (shaped : l.shaped = true)
     (assumed : l.assumed lo hi = true) (reads : ReadsAs g m o x P l.init l.asms) (lifts : LiftsTo l P)
@@ -168,26 +173,26 @@ theorem claim_of {n : Int} {out} (dom : domainOk lo hi = true) (low : lo ≤ n) 
 theorem safe_claim {h : Sym.Hint} {frames cert subs pick t} (dom : domainOk lo hi = true) (owned : ownerOf g m x = some o)
     (once : values g o x = [v]) (reads : ReadsAs g m o x P l.init l.asms) (lifts : LiftsTo l P)
     (described : DescribedAs g m o x scope pending coverage) (covers : l.base.scope = coverage) (shaped : l.shaped = true)
-    (assumed : l.assumed lo hi = true) (starts : startCheck l h lo hi frames cert subs pick = true)
+    (plain : l.types = none) (assumed : l.assumed lo hi = true) (starts : startCheck l h lo hi frames cert subs pick = true)
     (body : Sym.stepCheck l.wrapped h t = true) : NumberClaim g m o x lo hi scope [] pending fun _ => .safe where
   natural := (domainOk_iff dom).1
   inhabited := (domainOk_iff dom).2.1
   owned := owned
   once := ⟨v, once⟩
   every n low high := claim_of dom low high shaped assumed reads lifts described covers
-    (safe_at shaped starts body low high (lifts n))
+    (safe_at shaped starts body low high (lifts n) (untyped plain))
 
 theorem loss_claim {tr : List Sym.Sv} {f : Failure} {t : Sym.Case Unit} (dom : domainOk lo hi = true)
     (owned : ownerOf g m x = some o) (once : values g o x = [v]) (reads : ReadsAs g m o x P l.init l.asms)
     (lifts : LiftsTo l P) (described : DescribedAs g m o x scope pending coverage) (covers : l.base.scope = coverage)
-    (shaped : l.shaped = true) (assumed : l.assumed lo hi = true) (lost : lossCheck l lo hi tr f t = true) :
+    (shaped : l.shaped = true) (plain : l.types = none) (assumed : l.assumed lo hi = true) (lost : lossCheck l lo hi tr f t = true) :
     NumberClaim g m o x lo hi scope [] pending fun n => .violation (statesAt tr n) f where
   natural := (domainOk_iff dom).1
   inhabited := (domainOk_iff dom).2.1
   owned := owned
   once := ⟨v, once⟩
   every n low high := claim_of dom low high shaped assumed reads lifts described covers
-    (fails_at shaped lost low high (lifts n))
+    (fails_at shaped lost low high (lifts n) (untyped plain))
 
 end
 
@@ -244,9 +249,10 @@ partial def raiseA (d : Nat) : Act → Act
   | .unused => .unused
 end
 
-/-- The reader's `compileFn` and `compileAct`, with the constant as the last local. So nothing is computed with it. -/
-def compiled (env : Env) (x : String) (t : Ty) (c : Callable) : M (Core ⊕ Act) := do
-  let env := { scopeOf env c with consts := env.consts.filter (·.1 != x) }
+/-- The reader's `compileFn` and `compileAct`, with the constant as the last local. So nothing is computed with it. With `bounds` a type
+may still name it, and then it has the marker. A local comes before a constant, so no expression has the marker. -/
+def compiled (env : Env) (bounds : Bool) (x : String) (t : Ty) (c : Callable) : M (Core ⊕ Act) := do
+  let env := { scopeOf env c with consts := env.consts.filter (bounds || ·.1 != x) }
   let ls := (← parameters env c) ++ [(x, t)]
   let r := elaborator elabFuel env
   let u ← typeOf env depth c.item.ret
@@ -257,16 +263,16 @@ def compiled (env : Env) (x : String) (t : Ty) (c : Callable) : M (Core ⊕ Act)
     let (ss, tail) := if env.ownOk then (ss, tail) else early ss tail
     .inl <$> r.check ls u (.mk (.block (.mk ss tail s)) c.item.span)
 
-def raiseProg (env : Env) (x : String) (ar : Arity) (p : Prog) : M Prog := do
+def raiseProg (env : Env) (bounds : Bool) (x : String) (ar : Arity) (p : Prog) : M Prog := do
   let some (_, t, _) := env.consts.find? (·.1 == x) | throw (.name x)
   let funcs ← ((env.funcs.zip ar.funcs).zip p.funcs).mapM fun ((c, d), e) => match e with
     | .unused => pure Core.unused
-    | _ => do match ← compiled env x t c with
+    | _ => do match ← compiled env bounds x t c with
       | .inl e => pure (raiseC d e)
       | .inr _ => throw (.frame "function")
   let acts ← ((env.acts.zip ar.acts).zip p.acts).mapM fun ((c, d), a) => match a with
     | .unused => pure Act.unused
-    | _ => do match ← compiled env x t c with
+    | _ => do match ← compiled env bounds x t c with
       | .inr a => pure (raiseA d a)
       | .inl _ => throw (.frame "action")
   pure { funcs, acts, defs := p.defs }
@@ -282,6 +288,8 @@ structure Parts where
   program : Program
   init : Nat
   asms : List Nat
+  /-- The functions that were asked for beside those of the settings. -/
+  more : List Nat
 
 private def sayGap : SourceSem.Gap → String
   | .construct r s => s!"{r} at {s.lo}"
@@ -299,7 +307,7 @@ private def ofLoad {α} (what : String) : Load α → Except String α
   | .stop _ => .error s!"{what}: the model does not start"
 
 /-- With `asked` the model is read with this list for its invariants. -/
-def partsOf (g : Graph) (m : String) (asked : Option Expr := none) : Except String Parts := do
+def partsOf (g : Graph) (m : String) (asked : Option Expr := none) (extra : List (FilterKind × String) := []) : Except String Parts := do
   let (plan, filters) ← prepare g m
   unless filters.isEmpty do throw "a model with constraints is not covered"
   let (_, all) ← ofM "items" (ofRes (SourceSem.entryItems plan.view.graph))
@@ -311,15 +319,59 @@ def partsOf (g : Graph) (m : String) (asked : Option Expr := none) : Except Stri
   let es := match asked with
     | some e => es.filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
     | none => es
-  let (program, init, asms, _) ← ofLoad "functions" (front plan [] es env defs)
-  pure { plan, env, program, init, asms }
+  let (program, init, asms, more) ← ofLoad "functions" (front plan extra es env defs)
+  pure { plan, env, program, init, asms, more }
+
+/-- The type with `f` of the bounds of each range. -/
+partial def rebound (f : Int → Int → Ty) : Ty → Ty
+  | .range a b => f a b
+  | .opt t => .opt (rebound f t)
+  | .set t => .set (rebound f t)
+  | .seq t => .seq (rebound f t)
+  | .map k v => .map (rebound f k) (rebound f v)
+  | .res t e => .res (rebound f t) (rebound f e)
+  | .tuple ts => .tuple (ts.map (rebound f))
+  | t => t
+
+def reboundAll (f : Int → Int → Ty) (ds : Defs) : Defs := ds.map (·.map (·.map (rebound f)))
+
+/-- Whether `z` is computed from the marker and is not the marker itself. No constant of a source is that large and near it. -/
+private def near (z : Int) : Bool := z != marker && decide (z.natAbs * 4 > marker.natAbs)
+
+/-- The state type with the number left open. -/
+partial def fitsOf (defs : Defs) (left : Nat) (t : Ty) : Except String Fits := do
+  if left == 0 then throw "a type that contains itself has a bound that varies"
+  let bound := fun (z : Int) => if z == marker then pure Bound.num else
+    if near z then throw "a type has a bound that is computed from the number" else pure (Bound.const z)
+  match t with
+  | .never => pure .free
+  | .range a b => pure (.range (← bound a) (← bound b))
+  | t => match elemOf t, armsOf defs t with
+    | some t, _ => .list <$> fitsOf defs (left - 1) t
+    | none, [] => throw "a type of another form has a bound that varies"
+    | none, arms => .con <$> arms.mapM fun (i, ts) => do pure (i, ← ts.mapM (fitsOf defs (left - 1)))
+
+partial def Fits.deep : Fits → Nat
+  | .con arms => 1 + (arms.flatMap (·.2.map Fits.deep)).foldl max 0
+  | .list t => 1 + t.deep
+  | _ => 1
 
 def Parts.lifted (p : Parts) (x : String) : Except String Lifted := do
   let ar := arityOf p.env
-  let prog ← match raiseProg p.env x ar p.program.prog with
-    | .error (.name y) => if y == x then throw s!"a type has {x} as a bound" else ofM "lifting" (.error (.name y))
-    | r => ofM "lifting" r
-  pure { base := { p.program with prog }, ar, init := p.init, asms := p.asms }
+  let whole := { base := p.program, ar, init := p.init, asms := p.asms : Lifted }
+  match raiseProg p.env false x ar p.program.prog with
+  | .error (.name y) =>
+    if y != x then ofM "lifting" (.error (.name y)) else
+    -- A type has the constant as a bound.
+    let prog ← ofM "lifting" (raiseProg p.env true x ar p.program.prog)
+    let ds := p.program.prog.defs
+    let fits ← fitsOf ds 32 p.program.state
+    let at_ := fun (n z : Int) => if z == marker then n else z
+    let open_ := fun (a b : Int) => if a == marker || b == marker then Ty.int else .range a b
+    pure { whole with
+      base := { p.program with prog := { prog with defs := reboundAll open_ ds } }
+      types := some { defs := fun n => reboundAll (fun a b => .range (at_ n a) (at_ n b)) ds, depth := fits.deep, fits } }
+  | r => do pure { whole with base := { p.program with prog := ← ofM "lifting" r } }
 
 /-- The program for one number. The last case does not occur, and `p.lifts` says so. -/
 def Lifted.program (l : Lifted) (n : Int) : Program := (l.at n).getD l.base
@@ -386,9 +438,28 @@ private def declare (what : String) (name : Name) (type value : Lean.Expr) (thm 
     else .defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe }
   catch _ => throwError "{name}: {what}"
 
-def quoteLifted (l : Lifted) : Lean.Expr :=
-  mkApp4 (mkConst ``Lifted.mk) (toExpr l.base) (mkApp2 (mkConst ``Arity.mk) (toExpr l.ar.funcs) (toExpr l.ar.acts))
-    (mkRawNatLit l.init) (toExpr l.asms)
+def quoteBound : Bound → Lean.Expr
+  | .num => mkConst ``Bound.num
+  | .const z => mkApp (mkConst ``Bound.const) (toExpr z)
+
+partial def quoteFits : Fits → Lean.Expr
+  | .free => mkConst ``Fits.free
+  | .range a b => mkApp2 (mkConst ``Fits.range) (quoteBound a) (quoteBound b)
+  | .list t => mkApp (mkConst ``Fits.list) (quoteFits t)
+  | .con arms =>
+    let list := fun (α : Lean.Expr) (es : List Lean.Expr) => es.foldr (mkApp3 (mkConst ``List.cons [0]) α) (mkApp (mkConst ``List.nil [0]) α)
+    let (nat, fits) := (mkConst ``Nat, mkApp (mkConst ``List [0]) (mkConst ``Fits))
+    mkApp (mkConst ``Fits.con) (list (mkApp2 (mkConst ``Prod [0, 0]) nat fits) (arms.map fun (i, fs) =>
+      mkApp4 (mkConst ``Prod.mk [0, 0]) nat fits (mkRawNatLit i) (list (mkConst ``Fits) (fs.map quoteFits))))
+
+/-- `defs` is the definitions of the source as a function of the number, for a program in which they depend on it. -/
+def quoteLifted (l : Lifted) (defs : Lean.Expr) : Lean.Expr :=
+  let typing := mkConst ``Typing
+  let types := match l.types with
+    | none => mkApp (mkConst ``Option.none [0]) typing
+    | some t => mkApp2 (mkConst ``Option.some [0]) typing (mkApp3 (mkConst ``Typing.mk) defs (mkRawNatLit t.depth) (quoteFits t.fits))
+  mkApp5 (mkConst ``Lifted.mk) (toExpr l.base) (mkApp2 (mkConst ``Arity.mk) (toExpr l.ar.funcs) (toExpr l.ar.acts))
+    (mkRawNatLit l.init) (toExpr l.asms) types
 
 def readGraph (path : String) : IO Graph := do
   match Json.parse (← IO.FS.readFile path) >>= decodeGraph with
@@ -409,7 +480,9 @@ elab "number_read " p:ident path:str model:str const:str : command => liftTermEl
   let (init, asms) := (mkRawNatLit new.init, toExpr new.asms)
   declare "graph" (ns ++ `graph) (mkConst ``Graph) (toExpr g) false
   declare "owner" (ns ++ `owner) (mkConst ``String) (str o) false
-  declare "lifted" (ns ++ `lifted) (mkConst ``Lifted) (quoteLifted (← orThrow (new.lifted x))) false
+  let raised ← orThrow (new.lifted x)
+  if raised.types.isSome then throwError "a type has {x} as a bound"
+  declare "lifted" (ns ++ `lifted) (mkConst ``Lifted) (quoteLifted raised (mkConst ``Unit)) false
   declare "program" (ns ++ `program) (← mkArrow int (mkConst ``Program)) (mkApp (mkConst ``Lifted.program) lifted) false
   let (mE, xE, vE) := (str m, str x, toExpr v)
   let owned ← mkEq (← mkAppM ``ownerOf #[graph, mE, xE]) (← mkAppM ``Option.some #[owner])

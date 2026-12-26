@@ -6,11 +6,12 @@ of the file, so that none is taken for a node of the source.
 """
 import copy
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
-from language import BOOL, DATA, MAP, RANGE, SEQ, SET, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
+from language import BOOL, DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
 
 Node = dict[str, Any]
 FAR = 1 << 28
@@ -75,6 +76,14 @@ class Syntax:
     def set(self, es: list[Node]) -> Node:
         return self.expr({"Set": es})
 
+    def payload(self, value: Node, constructor: str, binder: str) -> Node:
+        """A set in one positional constructor, empty for all other cases."""
+        name = {"kind": {"Path": self.path(binder)}, "span": self.span()}
+        pattern = {"kind": {"Positional": [self.path(constructor), [name]]}, "span": self.span()}
+        arms = [{"pattern": pattern, "guard": None, "body": self.name(binder), "span": self.span()},
+                {"pattern": {"kind": "Wild", "span": self.span()}, "guard": None, "body": self.set([]), "span": self.span()}]
+        return self.expr({"Match": {"scrutinee": value, "arms": arms}})
+
     def size(self, e: Node) -> Node:
         return self.expr({"Method": {"receiver": e, "method": self.ident("len"), "args": []}})
 
@@ -136,15 +145,25 @@ def taken(graph: Node) -> set[str]:
 
 
 def imported(graph: Node) -> dict[str, str]:
-    """The files that the entry imports itself, by what it calls them."""
+    """Shortest visible module paths from the entry, following aliases as V11Link.symbol does."""
     entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
-    found = {}
-    for use in (i["Use"] for i in entry["ast"]["items"] if "Use" in i):
-        name = use["module"]["file"]["text"]
-        end = "/".join([x["text"] for x in use["module"]["dirs"]] + [f"{name}.spock"])
-        for f in graph["files"]:
-            if f["path"] == end or f["path"].endswith(f"/{end}"):
-                found[f["path"]] = use["alias"]["text"] if use["alias"] else name
+    modules = {f["module"]: f for f in graph["files"] if f["module"] is not None}
+    found: dict[str, str] = {}
+    pending = deque([(entry, "")])
+    while pending:
+        unit, prefix = pending.popleft()
+        for item in unit["ast"]["items"]:
+            use = item.get("Use")
+            if not use or use["imports"] != "Path":
+                continue  # importing items does not open the module as a namespace
+            module = use["module"]
+            name = module["file"]["text"]
+            target = modules.get("::".join([d["text"] for d in module["dirs"]] + [name]))
+            if target is None or target is entry or target["path"] in found:
+                continue
+            path = prefix + (use["alias"]["text"] if use["alias"] else name)
+            found[target["path"]] = path
+            pending.append((target, path + "::"))
     return found
 
 
@@ -181,14 +200,17 @@ class Written(Language):
     """The language of clauses, with a syntax tree for each. The text of a clause names it in logs and nowhere else."""
 
     def __init__(self, types: dict[str, Any], sample: Any, graph: Node) -> None:
+        self.partial: set[tuple[str | int | None, ...]] = set()
+        self.entries: set[tuple[Any, ...]] = set()
         self.units = imported(graph)
         self.sequence_paths: set[tuple[Any, ...]] = set()
         super().__init__(types, sample)
         self.trees: dict[str, Node] = {}
         self.syntax = Syntax()
+        self.items = fresh("items", taken(graph))
 
     def path(self, name: str) -> str:
-        """The name in the entry of what another file declares. If the entry does not import that file it has none."""
+        """The qualified name of a declaration reachable through module imports."""
         unit, mark, x = name.rpartition("#")
         if not mark:
             return name
@@ -202,7 +224,7 @@ class Written(Language):
             d = self.decls[t[1]]
             args = [(n, self.constant(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
             if any(n for n, _ in args):
-                return f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]} {{ {', '.join(f'{n}: {x}' for n, x in args)} }}"
+                return f"{self.constructor(t, v[1])} {{ {', '.join(f'{n}: {x}' for n, x in args)} }}"
         return super().constant(v, t, names)
 
     def keys(self, t: Type) -> None:
@@ -223,11 +245,53 @@ class Written(Language):
         except Unsupported as e:
             self.mute = str(e)
 
+    def find_partial(self, t: Type, v: Any, path: tuple[str | int | None, ...]) -> None:
+        """Ignore outer keys so that nested maps agree under renaming. Keep unrelated fields separate."""
+        if t[0] == MAP:
+            keys = self.values(self.typed(t[1]))
+            if keys is None or len(keys) != len(v):
+                self.partial.add(path)
+            else:
+                for entry in v:
+                    self.find_partial(self.typed(t[2]), entry["a"][1], (*path, None))
+        elif t[0] == DATA and self.decls[t[1]]["kind"] == "struct":
+            for (name, u), value in zip(self.fields(t[1]), v["a"], strict=True):
+                self.find_partial(u, value, (*path, name))
+        elif t[0] == TUPLE:
+            for i, (u, value) in enumerate(zip(t[1], v["a"], strict=True)):
+                self.find_partial(self.typed(u), value, (*path, i))
+
     def walk(self, t: Type, v: Any, path: tuple[Any, ...]) -> None:
         """A range with too many values to list is a number, and of what has no observation at least the size is one."""
+        if not path:
+            self.find_partial(t, v, ())
+        if t[0] == MAP and tuple(None if kind == "at" else x for kind, x, _ in path) in self.partial:
+            # A map is represented by its list of (key, value) entries. Observe membership so that
+            # a missing key, including one reached by renaming, never requires a lookup in the sample.
+            pair = (TUPLE, (self.typed(t[1]), self.typed(t[2])))
+            values = None if self.numbered(pair) else self.values(pair)
+            if not values:
+                self.skipped.append(".".join(str(p[1]) for p in path))
+                return
+            self.entries.add(path)
+            for entry in values:
+                self.offer(Seen(path, entry, pair, (BOOL,)))
+            return
         if t[0] == RANGE and self.values(t) is None:
             self.offer(Seen(path, None, None, t))
             return
+        if t[0] == DATA and self.decls[t[1]]["kind"] == "variant":
+            # A set need not have an enumerable powerset. Ask about each element of a unary payload.
+            before = len(self.observations)
+            for tag, args in enumerate(self.decls[t[1]]["args"]):
+                if len(args) != 1 or args[0][0] or args[0][1][0] != SET:
+                    continue
+                element = self.typed(args[0][1][1])
+                if not self.numbered(element):
+                    for item in self.values(element) or []:
+                        self.offer(Seen((*path, ("payload", tag, t)), item, element, (BOOL,)))
+            if len(self.observations) > before:
+                return
         if t[0] == SEQ or t[0] == SET and self.values(self.typed(t[1])) is None:
             self.sized = [*getattr(self, "sized", []), Seen(path, None, None, t)]
         if t[0] == SEQ:
@@ -302,7 +366,7 @@ class Written(Language):
                 return s.expr({"Tuple": [self.value(x, self.typed(u), names) for x, u in zip(v[2:], t[1], strict=True)]})
             case 10:
                 d = self.decls[t[1]]
-                name = f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]}"
+                name = self.constructor(t, v[1])
                 args = [(n, self.value(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
                 if any(n for n, _ in args):
                     return s.expr({"Struct": {"base": None, "fields": [[s.ident(n), e] for n, e in args], "path": s.path(name),
@@ -314,6 +378,9 @@ class Written(Language):
         """What an observation looks at, without the element of a set."""
         s, e = self.syntax, self.syntax.expr("SelfValue")
         for kind, x, t in o.path:
+            if kind == "payload":
+                e = s.payload(e, self.constructor(t, x), self.items)
+                continue
             e = s.field(e, x) if kind == "field" else s.part(e, x) if kind == "part" else s.index(e, self.value(x, t, names))
         if o.member is not None and o.path in self.sequence_paths:
             # Membership counts distinct elements. The size observation still uses the sequence itself.
@@ -322,6 +389,11 @@ class Written(Language):
 
     def seen(self, o: Seen, names: dict[Any, str]) -> Node:
         e = self.place_(o, names)
+        if o.path in self.entries:
+            s = self.syntax
+            key, value = (self.value(v, t, names) for v, t in zip(o.member[2:], o.of[1], strict=True))
+            present = s.two("In", key, s.expr({"Method": {"receiver": e, "method": s.ident("keys"), "args": []}}))
+            return s.two("And", present, s.two("Eq", s.index(e, key), value))
         return e if o.member is None else self.syntax.two("In", self.value(o.member, o.of, names), e)
 
     def holds(self, x: Literal, names: dict[Any, str]) -> Node:
