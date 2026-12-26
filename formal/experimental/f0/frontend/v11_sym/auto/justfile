@@ -9,6 +9,6 @@ native build out lean:
 propose build out lean dump tools +models:
     python3 -B propose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{tools}}" {{models}}
 
-# All controls, or those named: withheld invariance keyed numbers needless broken forged kernel partial environment spent ranking unaudited dealt buffers settles.
+# All controls, or those named: withheld invariance keyed numbers needless broken forged kernel partial environment spent frames ranking unaudited dealt buffers settles.
 controls build out lean dump tools *names:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{tools}}" {{names}}

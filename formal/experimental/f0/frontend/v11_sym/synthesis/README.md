@@ -27,7 +27,8 @@ It ends the attempt as `open` and teaches nothing.
    clause that it contradicts.
 4. **Block.** Otherwise the state becomes a cube of literals over typed fields, map entries, bounds and set membership. Literals are
    dropped while the clause holds at the starts, holds in every known state, and is preserved relative to its frame. Elements of
-   symmetric types become variables.
+   symmetric types become variables. At level one, when the sample covers the starts and their successors, a clause that
+   holds on the sample goes directly into frame one. Moving it further still requires checking preservation.
 5. **Push.** A clause moves up a frame when it is preserved there. A frame that the writer closes is the proposal.
 
 If the writer reaches its limit first, `probe nearby` and `probe alive` look for CTIs instead: single steps from states next to known

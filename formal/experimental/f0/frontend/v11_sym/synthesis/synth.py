@@ -372,18 +372,19 @@ class Synth:
             if any(matches(x, look) for c in self.at(level) for x in c.instances):
                 return None
             offers = self.offers(state, doubted)
-            # First a clause that every step from the last frame keeps, because it holds in all frames.
+            # At level one the starts and their successors suffice. Admit only to this frame.
+            # Pushing it further or closing the proof still requires an induction check.
+            if level <= 1 and self.first:
+                if any(self.admit(cube, 1, "one step from the starts") for cube in offers):
+                    return None
+                raise Open("language", "no clause tells the state from the reachable ones")
+            # Otherwise first try a clause that every step from the last frame keeps.
             if self.pick(offers, self.at(self.frame), self.frame + 1, "inductive") is None:
                 return None
             if key in self.sample.known:
                 continue
             if level <= 1:
-                # Frame 0 is the set of starts, whose successors the sample has.
-                if not self.first:
-                    raise Open("no-witness", "not every successor of a start is known")
-                if any(self.admit(cube, 1, "one step from the starts") for cube in offers):
-                    return None
-                raise Open("language", "no clause tells the state from the reachable ones")
+                raise Open("no-witness", "not every successor of a start is known")
             if depth >= DEEP:
                 raise Open("no-witness", f"{DEEP} obligations wait for each other, so nobody knows whether the state is reachable")
             if not alone:

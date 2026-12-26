@@ -1,0 +1,44 @@
+// A latched pair of switches changes together. Every pair of field values occurs, but two triples do not.
+struct State {
+    powered: Bool,
+    locked: Bool,
+    left: Bool,
+    right: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { powered: false, locked: false, left: false, right: false }
+    }
+
+    action adjust(self) -> State {
+        require !self.locked;
+        any {
+            Self { ..self, left: !self.left },
+            Self { ..self, right: !self.right }
+        }
+    }
+
+    action lock(self) -> State {
+        require self.left != self.right;
+        Self { ..self, locked: true }
+    }
+
+    action flip(self) -> State {
+        require self.powered && self.locked;
+        Self { ..self, left: !self.left, right: !self.right }
+    }
+
+    action next(self) -> State {
+        any { Self { ..self, powered: !self.powered }, self.adjust(), self.lock(), self.flip() }
+    }
+
+    fn safe(self) -> Bool { !(self.locked && self.left && self.right) }
+}
+
+model pair {
+    init = State::init;
+    next = State::next;
+    invariants = [State::safe];
+    deadlock = false;
+}

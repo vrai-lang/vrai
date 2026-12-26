@@ -42,7 +42,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
-        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
+        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-"), "latch::pair": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -365,25 +365,36 @@ def spent(b: Bench) -> None:
     # Simulate only the first writer timeout. The real probe must find the failure and the writer must
     # still certify the strengthened frame when the probe finds no more failures.
     run = propose.Budget.run
-    attempts: list[bytes] = []
+    attempts: list[tuple[bytes, tuple[object, ...]]] = []
+    timeout = True
 
-    def slow(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
-        if command[0] == b.paths["writer"] and command[5] == "discovery.json":
-            attempts.append((cwd / str(command[3])).read_bytes())
-            if len(attempts) == 1:
+    def measure(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
+        if command[0] == b.paths["writer"] and (not timeout or command[5] == "discovery.json"):
+            attempts.append(((cwd / str(command[3])).read_bytes(), tuple(command[6:])))
+            if timeout and len(attempts) == 1:
                 return Done(-9, "", 0, 0, "cpu")
         return run(budget, command, cwd, most)
 
-    with mock.patch.object(propose.Budget, "run", slow):
-        r = attempt(b.request("slow", {"lease": source("lease")}, "six"), b.paths, "slow", prove_it=False)
+    request = b.request("slow", {"lease": source("lease")}, "six")
+    with mock.patch.object(propose.Budget, "run", measure):
+        r = attempt(request, b.paths, "slow", prove_it=False)
     log = b.paths["out"] / "slow" / "request_six" / "log.jsonl"
     probes = [x for x in map(json.loads, log.read_text().splitlines()) if x["event"] == "nearby"]
     need(bool(probes) and bool(probes[0]["own"]) and 0 < probes[0]["tried"] < propose.synth.NEARBY,
          f"the search stops on its first witness: {[x['tried'] for x in probes]} trials")
     need(r["outcome"] == "proposed" and len(attempts) > 1 and attempts.count(attempts[0]) == 1,
-         f"after a timeout the writer gets a stronger frame: {r['outcome']}, {len(set(attempts))} distinct of {len(attempts)}")
+         f"after a timeout the writer gets a stronger frame: {r['outcome']}")
     need(not probes[-1]["own"] and probes[-1]["tried"] == propose.synth.NEARBY,
          "without a witness the search still uses all trials")
+
+    # Without a timeout the writer itself supplies a counterexample. The weaker frame stays refuted
+    # both while strengthening and when trying to remove the last clause.
+    attempts.clear()
+    timeout = False
+    with mock.patch.object(propose.Budget, "run", measure):
+        strategy = b.proposed("refuted", request)
+    need(["declared", 0, "cti"] in strategy["trail"] and len(attempts) > 1 and attempts.count(attempts[0]) == 1,
+         f"writer attempts on the refuted frame (expected one): {attempts.count(attempts[0]) if attempts else 0}")
 
     honest = Auto.load
 
@@ -396,6 +407,18 @@ def spent(b: Bench) -> None:
     with mock.patch.object(Auto, "load", load):
         r = attempt(b.request("late", {"odometer": source("odometer")}, "nearly"), b.paths, "late")
     need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
+
+
+def frames(b: Bench) -> None:
+    """A complete first step suffices to propose a clause that needs three observations."""
+    text = source("latch")
+    r = attempt(b.request("pair", {"latch": text}, "pair"), b.paths, "pair")
+    log = b.paths["out"] / "pair" / "request_pair" / "log.jsonl"
+    events = [json.loads(line)["event"] for line in log.read_text().splitlines()]
+    need(r["outcome"] == "safe" and r["scope"] == "full" and "clause" in events,
+         f"the writer closes the learned clause: {r['outcome']}, {r['detail'][:120]}")
+    before = events[:events.index("clause")].count("question")
+    need(before == 0, f"induction questions before the first clause (expected zero): {before}")
 
 
 def ranking(b: Bench) -> None:
@@ -460,7 +483,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, frames, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

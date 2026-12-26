@@ -194,6 +194,10 @@ that state is used, and the writer tries again. The order is: predicates of the 
 laws. If the failure has no state, as when a step may fault, the next kind is used as a whole. Only when no candidate excludes the state is one dropped or a new clause
 searched for. The questions of that search still assume every candidate, because each is about one step only.
 
+When the writer gives a concrete counterexample to induction for the declared invariants alone, discovery keeps it for
+the same request and numeric options. It can use the same failure when starting to strengthen the invariants or trying
+to remove the last added clause. Extra assumptions or obligations always require a fresh check.
+
 A sample can miss a late event altogether, such as a commit that needs every participant. The candidate is then that it never
 happens, and a step refutes that. What the candidate says of the states that do have the event can still be true, so in its place
 come the clauses "where it has happened, that other thing is not so", one for each value that no known state shows together with
@@ -277,7 +281,9 @@ stays that the proof does not need, and that the audit for general proofs refuse
 that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
-`spent` checks recovery after a writer timeout and a violation without time to replay it, and `unaudited` takes the audit of a ranking away.
+`spent` checks recovery after a writer timeout, reuse of a concrete failure and a violation without time to replay it.
+`frames` checks that a clause about three fields enters frame one before the first induction check when the sample
+covers the first step. The writer must still close the proof. `unaudited` takes the audit of a ranking away.
 `ranking` checks that discovery writes one safety certificate for a ranking alone and still proves the ranking after a step property fails.
 `dealt` starts from every way to give each key a value, and the audit must find
 one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.

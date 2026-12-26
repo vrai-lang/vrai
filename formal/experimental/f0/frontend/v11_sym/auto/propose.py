@@ -142,6 +142,7 @@ class Auto(Synth):
         self.ways: list[dict[str, int]] = []  # how numbers can be treated, and the place of the way that is used
         self.way = 0
         self.nearby_way: int | None = None  # split on which probing found a failure after the writer timed out
+        self.refuted: tuple[list[str], Failure] | None = None  # writer witness against the declared invariants alone
         self.options: list[str] = []
         self.needs: dict[str, list[str]] = {}  # what is listed of the numbers, and what fails without
         self.cases: dict[str, dict[str, int]] = {}  # by phase: what the last certificate asks about numbers
@@ -444,9 +445,14 @@ class Auto(Synth):
         raise Slow
 
     def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:
-        graph = self.hint([c.text for c in clauses])
         for old in (self.dir / name, self.dir / f"{name}.failure"):
             old.unlink(missing_ok=True)
+        # Strengthening starts without any active candidates. Minimizing may remove the last one.
+        # In both cases the same concrete step still refutes the original question.
+        if not clauses and not more and self.refuted is not None and self.options == self.refuted[0]:
+            self.budget.check()
+            return self.refuted[1]
+        graph = self.hint([c.text for c in clauses])
         done = self.budget.run([self.paths["writer"], "graph.json", self.name, graph, self.hint_name, name, *self.options,
                                 *(more or [])], self.dir, min(most or self.policy.writer, self.left))
         self.drop(graph)
@@ -596,6 +602,8 @@ class Auto(Synth):
             if found is None:
                 return True, never
             if found.kind == "cti":
+                if found.phase != "nearby":
+                    self.refuted = self.options, found
                 break
         return False, never
 
