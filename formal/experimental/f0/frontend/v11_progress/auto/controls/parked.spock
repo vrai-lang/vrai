@@ -1,0 +1,44 @@
+// Parked timers may stutter forever. Only a timer that starts running must finish.
+struct Timer {
+    left: 0..=4,
+    parked: Bool,
+}
+
+impl Timer {
+    action init() -> Timer {
+        any parked: Bool {
+            Timer { left: 4, parked }
+        }
+    }
+
+    action tick(self) -> Timer {
+        require !self.parked && self.left > 0;
+        Self { ..self, left: self.left - 1 }
+    }
+
+    action pause(self) -> Timer {
+        any { self.tick(), Self { ..self, parked: true } }
+    }
+
+    fn stopped(self) -> Bool {
+        self.parked
+    }
+
+    fn finishes() -> Temporal {
+        !Timer::stopped ==> eventually(fn(t: Timer) { t.left == 0 })
+    }
+}
+
+model holds {
+    init = Timer::init;
+    next = Timer::tick;
+    properties = [Timer::finishes];
+    fairness = [weakly_fair(Timer::tick)];
+    deadlock = false;
+}
+
+// A run can leave the premise before the goal and then fairly stutter.
+model escaping {
+    ..holds;
+    next = Timer::pause;
+}
