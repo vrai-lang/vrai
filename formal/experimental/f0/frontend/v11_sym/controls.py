@@ -120,6 +120,8 @@ MORE = "[⟨1, [(-1, 0), (1, 1)]⟩]"
 SLICE = "(.op .slice [.list [.var 1, int 8, .var 0], .var 0, int 3])"
 AT_ONE = "[⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩]"
 
+JOIN = "(.op .union [.list [int 2], .op .toSet [.list [.var 0]]])"
+COLLECT_SET = "(.op .toSet [.collect (.list [.var 1, .var 0, .var 1]) (.list [.var 0])])"
 REMOVE = "(.op .diff [.list [int 1, int 2], .op .toSet [.list [.var 0]]])"
 REMOVE_PAIR = ("(.op .diff [.list [.con 0 [int 1, bool true], .con 0 [int 1, bool false]], "
                ".op .toSet [.list [.con 0 [.var 0, bool true]]]])")
@@ -127,6 +129,17 @@ REMOVE_PAIR = ("(.op .diff [.list [.con 0 [int 1, bool true], .con 0 [int 1, boo
 # Label, check, value.
 CHECKS = [
     ("a singleton needs no order", "yields [] (.op .toSet [.list [.var 0]]) (.list [.cell 0])", True),
+    ("union inserts before a larger member", f"yields {AT_ONE} {JOIN} (.list [.cell 0, val 2])", True),
+    ("union inserts after a smaller member", f"yields [⟨3, [(-1, 0)]⟩] {JOIN} (.list [val 2, .cell 0])", True),
+    ("union cannot assume the order", f"yields [] {JOIN} (.list [.cell 0, val 2])", False),
+    ("union drops repeated integers", f"yields [⟨2, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] {JOIN} (.list [.cell 0])", True),
+    ("a comprehension sorts and deduplicates", f"yields {LESS} {COLLECT_SET} (.list [.cell 0, .cell 1])", True),
+    ("union with a comprehension drops overlap",
+     f"yields {LESS} (.op .union [{COLLECT_SET}, .list [.var 0]]) (.list [.cell 0, .cell 1])", True),
+    ("union still evaluates duplicate operands", "faults [] (.op .union [.list [int 1], .list [int 1, half (int 1) 0]])", True),
+    ("a minimum need not order the larger members",
+     "yields [⟨1, [(-1, 0)]⟩, ⟨1, [(-1, 1)]⟩] "
+     "(.op .min [.op .toSet [.list [.var 1, .var 0, int 0]]]) (val 0)", True),
     ("remove a symbolic integer", f"yields {AT_ONE} {REMOVE} (.list [val 2])", True),
     ("do not keep the removed integer", f"yields {AT_ONE} {REMOVE} (.list [val 1, val 2])", False),
     ("a missing integer leaves the set unchanged", f"yields [⟨3, [(-1, 0)]⟩] {REMOVE} (.list [val 1, val 2])", True),
