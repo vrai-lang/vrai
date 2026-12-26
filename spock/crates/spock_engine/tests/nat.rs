@@ -138,6 +138,7 @@ fn mixed_sequence_joins_accept_a_negative_push() {
         "if self.input == -1 { s } else { [self.input] }",
         "if self.input != -1 { [self.input] } else { s }",
         "if self.input == -1 { s } else if self.input == 0 { s } else { [self.input] }",
+        "if self.input == -1 { s } else { if self.input == 0 { s } else { [self.input] } }",
         "match self.input == -1 { true => s, false => [self.input] }",
         "[s, [self.input]][0]",
         "s ++ [self.input] ++ s",
@@ -149,6 +150,17 @@ fn mixed_sequence_joins_accept_a_negative_push() {
         assert_eq!(report.outcome, Outcome::Ok, "{choice}");
         assert_eq!(report.distinct, 1);
     }
+}
+
+#[test]
+fn nested_if_keeps_a_sequence_of_nats_when_all_branches_agree() {
+    let body = "
+        let s: Seq<Nat> = [];
+        let t = if self.input == 0 { s } else { if self.input == 1 { s } else { s } };
+        let u: Seq<Nat> = t;
+        u.len() == 0
+    ";
+    assert_eq!(check_both(&load(&BOUNDARIES.replace("BODY", body))).outcome, Outcome::Ok);
 }
 
 #[test]
