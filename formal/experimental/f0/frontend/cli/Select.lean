@@ -233,7 +233,7 @@ def startPieces (s : Subject) (cert : Certificate) : Option Json := do
 
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
-def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
+def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
@@ -243,7 +243,8 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
     continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole => finish ((startPieces s cert).toList.map fun pieces => ("starts", pieces))
+  | .whole => finish (("layeredBehavior", toJson layeredBehavior) ::
+      (startPieces s cert).toList.map fun pieces => ("starts", pieces))
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
@@ -598,6 +599,17 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
   | .refinement tr f => if c.selected.contains f.at_ then some ⟨s.model,f,tr⟩ else none
   | _ => none
 
+/-- The same bounded search for either reading of fairness. Only the statewise
+    checker may use these proofs, since the arcs describe the quotient. -/
+private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
+    (byEnabled : Bool := false) :
+    List (Occurrence × Json) :=
+  let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
+  holding.filterMap fun j => do
+    let p ← proof j
+    guard (p.arcs.length ≤ arcs)
+    pure (j.at_, p.toJson)
+
 /-- A claim that decides a property or a request whose spec states a fairness, if there is one to be had: a fair
     behavior on which the first of them fails, or a proof for each that holds. Only one that the engine has the same
     word for is attempted, except that a behavior found here against its word goes out too, and then the binary
@@ -632,11 +644,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     let holding := c.judged.filter (word ·.at_ == "holds")
     if holding.isEmpty then
       return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
-    let proof := F0.V11.Search.Linear.layeredProofs c states searchable
-    let proofs := holding.filterMap fun j => do
-      let p ← proof j
-      guard (p.arcs.length ≤ arcs)
-      pure (j.at_, p.toJson)
+    let proofs := layered c states holding
     if proofs.isEmpty then
       return ← skipped s!"{noSearch states.length}, no layered proof selected" c.standings
     let some ms ← sample s states.toArray
@@ -975,8 +983,21 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let states := match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
-  if states.isEmpty || states.length > searchable then
-    return ← skipped (noSearch states.length) c.asks
+  if states.isEmpty then return ← skipped (noSearch states.length) c.asks
+  if states.length > searchable then
+    -- One state predicate under eventually needs only one temporal bit.
+    let holding := c.judged.filter fun j => word j.at_ == "holds" && match j.form with
+      | .eventually p => p.still
+      | _ => false
+    if holding.isEmpty then return ← skipped (noSearch states.length) c.asks
+    let proofs := layered c.temporal states holding (byEnabled := true)
+    if proofs.isEmpty then
+      return ← skipped s!"{noSearch states.length}, no layered proof selected" c.asks
+    let some ms ← sample s states.toArray | return false
+    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+    let s := claim (.holds (proofs.map (·.1)) [])
+    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms true
+    return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
       certifyMap (claim (.violation cert.states cert.failure)) cert

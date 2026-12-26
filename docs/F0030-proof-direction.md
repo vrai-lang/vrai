@@ -257,6 +257,12 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    The experimental CLI exercises both in the `bound_properties` group of
    `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
    separates reader gaps from missing certificates.
+   For eventualities under expanded fairness, the experimental selector can
+   search a smaller graph when every cycle is a stutter. The kernel checks
+   each start and every concrete transition, including stutters, and a fair
+   continuation from every reachable state. The `layered_behavior` group of
+   `just exercise-some` removes one fairness instance and checks that a
+   stuttering run can then defeat the property.
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
    The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)

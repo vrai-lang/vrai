@@ -440,7 +440,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
-| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. A claim by the one reading of the fairness has `propertyB` instead, which checks the whole product in one piece |
+| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. Under expanded fairness, `checkedPropertyB` accepts a whole product via `propertyB` or a statewise check via `judged_each` |
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
@@ -550,7 +550,10 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   It keeps the marked transitions of every member. A proof uses the same node numbers for members of a group,
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
-  finite evidence for a temporal replay. See `just exercise-some` group `temporal_quotient`.
+  finite evidence for a temporal replay. With expanded fairness the experimental selector can also use this
+  search for `eventually(P)` where `P` reads one state. It separates stutters by the enabled fairness instances
+  so states that enable different actions cannot create an artificial fair loop. It checks each occurrence separately and leaves other
+  obligations open. See the `temporal_quotient` and `layered_behavior` groups of `just exercise-some`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.

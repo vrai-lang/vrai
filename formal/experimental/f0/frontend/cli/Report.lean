@@ -1589,20 +1589,19 @@ elab "holding%" : term => do
   let some ⟨_, .holds ks⟩ ← judged | throwError "no property holds"
   return toExpr ks
 /-- The property at one of those places. -/
-elab "holdingAt% " i:num : term => do
+private def heldAt (i : Nat) : Elab.Term.TermElabM Occurrence := do
   let ks ← match ← behaving, ← judged, ← recalling, ← forking with
     | some ⟨_, .holds ks _⟩, _, _, _ | _, some ⟨_, .holds ks⟩, _, _ | _, _, some ⟨_, _, .holds ks _⟩, _
     | _, _, _, some ⟨_, _, _, .holds ks _ _⟩ => pure ks
     | _, _, _, _ => throwError "no property holds"
-  let some k := ks[i.getNat]? | throwError "no such property"
-  return toExpr k
-/-- What is judged of that property. -/
+  let some k := ks[i]? | throwError "no such property"
+  return k
+elab "holdingAt% " i:num : term => do return toExpr (← heldAt i.getNat)
+/-- What is judged of that property, under the fairness used by the claim. -/
 elab "askedOf% " i:num : term => do
-  let ks ← match ← judged, ← recalling, ← forking with
-    | some ⟨_, .holds ks⟩, _, _ | _, some ⟨_, _, .holds ks _⟩, _ | _, _, some ⟨_, _, _, .holds ks _ _⟩ => pure ks
-    | _, _, _ => throwError "no property holds"
-  let some k := ks[i.getNat]? | throwError "no such property"
-  let c ← readable "properties" (F0.V11.readT (← input) (← model))
+  let k ← heldAt i.getNat
+  let c ← if (← behaving).isSome then pure (← behaviorContext).temporal else
+    readable "properties" (F0.V11.readT (← input) (← model))
   let some j := c.at_ k | throwError "a property that is not judged"
   return toExpr j
 /-- `recallingOf% t`: the properties of the past and the deadlines, beside what `t` says of the older ones. -/

@@ -803,7 +803,7 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
     table = "t_" if sliced else "t"
     says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
             "provesW forking (forkAt% {1}) {0} marks{1}")
-    # The theorem about the one reading of the fairness takes a check of the whole product.
+    # Layered behavior products are checked in the closure parts below.
     older = {f"Judge{i}": f"""def proof{i} : Proof := proof% "temporal.json" {json.dumps(key)}
 theorem judged{i} : proves judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
@@ -840,7 +840,7 @@ def state_checks(plan: dict) -> dict[str, StateCheck]:
 def paths : Map Way := continuationWays%
 noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing paths
 """, "w", "x", "goes")}
-    if plan["behavior"] or not plan["holding"]:
+    if (plan["behavior"] and not plan.get("layeredBehavior")) or not plan["holding"]:
         return {}
     keys = [json.dumps(key) for key in plan["holding"]]
     return {"Ways": StateCheck(WAYS.format(key=keys[0]), "w", "x", "goes")} | {
@@ -909,7 +909,8 @@ def behaved(plan: dict, older: str) -> str:
         checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
         held = f"(requestB behavior_bound {held} safety.2 starts c (provesF_of {checks}))"
     for i in reversed(range(len(plan["holding"]))):
-        held = f"(propertyB behavior_bound {held} starts c judged{i})"
+        checked = (f".rows placed{i} w_ j{i}_ begins{i}" if plan.get("layeredBehavior") else f".whole judged{i}")
+        held = f"(checkedPropertyB behavior_bound {held} starts c ({checked}))"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", held)
 
 
@@ -989,7 +990,16 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan.get("continuation") or any(plan[kind] for kind in (
+    if plan.get("layeredBehavior"):
+        # Share the way table, then replay every product along the same subtrees as safety.
+        for declarations, h, _, predicate in state_checks(plan).values():
+            data += declarations
+            for at in turns(depth):
+                parts[f"Part{at}"] += (f"theorem {h}_{at} : EachState {predicate} t{at} := "
+                                       f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
+            join += "".join(f"theorem {h}_{at} : EachState {predicate} t{at} := EachState.node {h}_{at}0 "
+                            f"(kernel_rfl% : {predicate} v{at} = true) {h}_{at}1\n" for at in inner)
+    elif plan.get("continuation") or any(plan[kind] for kind in (
             "temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
