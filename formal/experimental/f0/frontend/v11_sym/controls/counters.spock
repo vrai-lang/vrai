@@ -1,0 +1,62 @@
+struct State {
+    issued: Int,
+    served: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { issued: 0, served: 0 }
+    }
+
+    action issue(self) -> State {
+        require self.issued < 6;
+        Self { ..self, issued: self.issued + 1 }
+    }
+
+    action serve(self) -> State {
+        require self.served < self.issued;
+        Self { ..self, served: self.served + 1 }
+    }
+
+    action next(self) -> State {
+        any { self, self.issue(), self.serve() }
+    }
+
+    action extra_service(self) -> State {
+        Self { ..self, served: self.served + 1 }
+    }
+
+    action extra_issue(self) -> State {
+        Self { ..self, issued: self.issued + 1 }
+    }
+
+    fn bounded(self) -> Bool {
+        self.issued in 0..7 && self.served in 0..=self.issued
+    }
+
+    fn skips_one(self) -> Bool {
+        self.issued in {0, 2, 3, 4, 5, 6}
+    }
+}
+
+model counters {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+}
+
+model extra_service {
+    ..counters;
+    next = State::extra_service;
+}
+
+model extra_issue {
+    ..counters;
+    next = State::extra_issue;
+}
+
+// The first ticket is in the interval, but not in this set.
+model missing_ticket {
+    ..counters;
+    invariants = [State::bounded, State::skips_one];
+}

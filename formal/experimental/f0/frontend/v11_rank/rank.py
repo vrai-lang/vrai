@@ -98,7 +98,7 @@ def startFrames : List Frame := sym% "cert.json" "startFrames"
 def start : Cert Landing := sym% "cert.json" "start"
 def startSubs : Subs Landing := sym% "cert.json" "startSubs"
 def pick : List Pick := sym% "cert.json" "pick"
-def step : StepCert := sym% "cert.json" "step"
+{self.step_decl}
 
 def quots : List (Int × Atom) := sym% "rank.json" "quots"
 def rank : RankCert := sym% "rank.json" "rank"

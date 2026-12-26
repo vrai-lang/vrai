@@ -1,0 +1,9 @@
+{
+  "script": "v11/controls/generic/run.py",
+  "writer": false,
+  "schedule": "suites",
+  "build": "generic",
+  "engines": [
+    "upstream"
+  ]
+}

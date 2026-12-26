@@ -61,6 +61,14 @@ class Routing(unittest.TestCase):
         self.asked.clear()
         self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
 
+    def test_history_proof_can_strengthen_a_projection_or_fall_back_to_it(self) -> None:
+        engine = dict(large=True, history=True)
+        partial = said("verified-projected", "induction", "properties")
+        whole = said("verified-full", "induction")
+        self.assertIs(self.route(partial, whole, engine=engine), whole)
+        self.assertIs(self.route(partial, said("unverified"), engine=engine), partial)
+        self.assertIs(self.route(partial, whole, engine=engine, consent=False), whole)
+
     def test_a_proposal_past_its_own_limit_says_that_limit(self) -> None:
         self.assertEqual((self.check["PROOF_SECONDS"], self.check["PROPOSAL_OVERSPENT"]),
                          (600, "the attempt reached its limit of 600 CPU seconds"))

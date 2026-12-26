@@ -174,15 +174,31 @@ class Bench(unittest.TestCase):
 
 class Holds(Bench):
     def test_a_record_that_holds_is_counted_once(self) -> None:
-        self.assertEqual(self.rows(), [dict(
+        played = self.github()
+        digest = next(a["digest"] for a in played.said[f"actions/runs/{RUN}/artifacts"]["artifacts"]
+                      if a["name"] == "f0-result-record-0").removeprefix("sha256:")
+        self.assertEqual(self.rows(played), [dict(
             entry=ENTRY, model=MODEL, counted="yes", why="-", run_id=str(RUN), attempt="1", commit=self.commit,
-            policy_sha256=self.policy, proof_sha256=ORIGIN["proof_sha256"], artifact_sha256=self.digest(), made=MADE,
+            policy_sha256=self.policy, proof_sha256=ORIGIN["proof_sha256"], artifact_sha256=digest, made=MADE,
             expires=EXPIRES)])
 
-    def digest(self) -> str:
-        played = self.github()
-        return next(a["digest"] for a in played.said[f"actions/runs/{RUN}/artifacts"]["artifacts"]
-                    if a["name"] == "f0-result-record-0").removeprefix("sha256:")
+    def test_a_feedback_suite_preserves_evidence_but_a_record_step_invalidates_it(self) -> None:
+        self.assertIn(f"{g['SYM']}/hosted.py", g["JUDGES"])
+        suite = self.at / g["SYM"] / "suites/999-extra.json"
+        workflow = self.at / g["WORKFLOW"]
+        kept = workflow.read_bytes()
+        step = b'just -f formal/experimental/f0/frontend/v11_sym/origin/justfile record '
+        self.assertEqual(kept.count(step), 1)
+        suite.parent.mkdir()
+        try:
+            suite.write_bytes(b'{"script":"v11_sym/toy.py","writer":false,"schedule":"suites"}')
+            self.assertEqual([r["counted"] for r in self.rows()], ["yes"])
+            workflow.write_bytes(kept.replace(step, b"echo "))
+            self.refuses("has changed since the commit")
+        finally:
+            workflow.write_bytes(kept)
+            suite.unlink(missing_ok=True)
+            suite.parent.rmdir()
 
     def test_no_listed_run_counts_nothing(self) -> None:
         rows = g["counted"]([], {KEY: ROW}, self.tree, Played(), [], NOW)

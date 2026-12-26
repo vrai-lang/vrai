@@ -74,11 +74,20 @@ theorem allSome_map {α β γ} {f : α → Option β} {g : β → γ} {h : α �
     rename_i k k'
     simp only [List.map_cons, one _ _ k, allSome_map one k']
 
-/-- What `σ` has for an element of a `pick`, which is a value or a cell. -/
+mutual
+/-- Substitute the cells of a picked element, including records and their map entries. -/
 def Sv.seated (σ : List Sv) : Sv → Option Sv
   | .val v => some (.val v)
   | .cell i => nth σ i
+  | .con t xs => (seatList σ xs).map (.con t)
+  | .list xs => (seatList σ xs).map .list
   | _ => none
+def seatList (σ : List Sv) : List Sv → Option (List Sv)
+  | [] => some []
+  | p :: ps => match p.seated σ, seatList σ ps with
+    | some s, some ss => some (s :: ss)
+    | _, _ => none
+end
 
 def Bit.seated (c : Cube) (σ : List Sv) : Bit → Option Bit
   | .lit b => some (.lit b)
@@ -90,12 +99,26 @@ def Bit.seated (c : Cube) (σ : List Sv) : Bit → Option Bit
     | none => none
   | .any _ => none
 
+mutual
 theorem seated_sound {ρ σ} {p s : Sv} (h : p.seated σ = some s) : s.inst ρ = p.inst (assign σ ρ) := by
-  unfold Sv.seated at h
-  split at h
+  cases p <;> simp only [Sv.seated] at h
   · cases h; rfl
   · simp only [Sv.inst, assign, h]
+  · obtain ⟨ys, e, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [Sv.inst, Sv.inst, seatList_sound e]
+  · obtain ⟨ys, e, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [Sv.inst, Sv.inst, seatList_sound e]
   · cases h
+  · cases h
+private theorem seatList_sound {ρ σ} : ∀ {ps ss}, seatList σ ps = some ss →
+    insts ρ ss = insts (assign σ ρ) ps
+  | [], _, h => by cases h; rfl
+  | p :: ps, _, h => by
+    unfold seatList at h
+    split at h <;> cases h
+    rename_i e es
+    rw [insts, insts, seated_sound e, seatList_sound es]
+end
 
 theorem bitSeated_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) {g b : Bit} (h : g.seated c σ = some b) :
     b.inst ρ = g.inst (assign σ ρ) := by

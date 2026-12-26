@@ -103,6 +103,12 @@ Declared invariants are inputs. External hints, identity-based tuning and custom
 Checked refutations count regardless of route. The [unsigned statements](../formal/experimental/f0/frontend/review_v11/README.md)
 concern decoded graphs. Observed Rust agreement proves no translation theorem.
 
+For fixed requests, the [experimental form audit](../formal/experimental/f0/frontend/v11_sym/README.md#the-branches)
+allows a single comparison required by the deterministic part of a step to show that a successor exists.
+The question must match the source comparison or its complement before any witness choice.
+A stricter threshold, a guard selected by the witness, and a chain of comparisons receive no such credit.
+A change to the judge requires fresh records.
+
 ## f0 language order (accepted 25 December 2026)
 
 Each lane works down its list. Require a checked example, a failing control
@@ -199,3 +205,4 @@ Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
 - [#822](https://github.com/vrai-lang/vrai/issues/822): when one probability question of a model fails, the CLI leaves those that hold open (2 of the 8 requests).
+- [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI can prove past properties by [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap. The proof form audit does not follow history certificates and the corpus comparison still requires finite evidence.

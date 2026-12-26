@@ -137,6 +137,11 @@ What costs too much to check is unknown as well.
   while it picks the start, as `coffee_can` does in a `require`. Those questions count towards the two places where a form may
   be cut. Otherwise `x <= 0 || x <= 1 || ...` in the source would let a proof take `x` value by value.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
+  To show that a step exists, a live pick may use one comparison that the deterministic prefix of the next
+  action requests, including a condition inside its return value. Undoing that cut must expose the same question
+  or its complement before any witness choice. The proof of `dial` uses one such comparison. A proof that visits
+  each tick still fails. In `nearby` the proof isolates zero where the source allows zero and one. In
+  `chosen_guard` the comparison belongs to a chosen arm. Neither comparison earns credit.
 
 ### What it costs and what it misses
 
@@ -416,6 +421,15 @@ It is not part of Gate and blocks no merge. Every four hours (00:17 UTC and ever
 the workflow runs `all suites` for main if the inputs changed since the previous schedule. It checks both
 names of a rename and runs on an inconclusive comparison. The separate [smoke check](../cli/README.md#smoke-on-main)
 still runs on pushes. Start one large run at a time. A dispatch holds up to 30 concurrent jobs, a scheduled run up to 8.
+
+Register a feedback suite in [suites/](suites/) with one `NNN-name.json` file. The three digits order jobs.
+Use a unique lowercase name starting with a letter, followed by letters, digits or underscores. The prefix `record`
+and the names `all`, `suites`, `baseline` and `cli` are reserved. Every entry must be a valid file.
+Set `script` relative to `frontend/`, `writer` to a boolean and `schedule` to `suites` or, for an explicit
+measurement like `cost`, `manual`. Optional fields select `strace`, a `build` directory under `v11/controls`
+with its ordered `engines`, or `models` (`batch`, `separate` or `source`). Check the jobs with `just hosted-test`
+and `just hosted-plan` with `RUN` set to `all suites`. Record planning and summary never load these files.
+The ledger still checks the entire workflow and planner against the record commit.
 
 A newer dispatch can cancel an earlier first attempt on the same branch with exactly the same `run` text.
 The optional SHA must match the head before cancellation. Tags, reruns and `record:` runs stay separate.

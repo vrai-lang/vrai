@@ -1,0 +1,5 @@
+{
+  "script": "v11_prob/run.py",
+  "writer": false,
+  "schedule": "suites"
+}
