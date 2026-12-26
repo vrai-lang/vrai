@@ -440,8 +440,8 @@ def rowSlot (fields : List RowField) (name : String) : StateT Skeleton (Except S
     | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
         return .con 0 [.val k, ← newCell f.dom s!"{field}[{i}]"]))
 
-/-- A term with one cell for each part that can change. Maps keep the sample keys unless an initially
-empty integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
+/-- A term with one cell for each part that can change. Maps with changing keys can use an optional
+row per key. A sequence of prefixes can use one finite cell. Sets use membership bits or up to `cap` rows. Sequences
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
@@ -486,6 +486,14 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map k v, .list ps => do
     fix k
+    let entry := fun (p : V) (i : Nat) => do
+      let .con _ [key, w] := p | throw "map entry"
+      let x ← skeleton env cap span seq ints v w s!"{name}[{i}]" (path ++ [0])
+      pure (Sv.con 0 [.val key, x])
+    if let some entries := candidate then
+      let keys := F0.V11.toSet entries
+      let gs ← keys.mapM fun p => bit s!"{p.toJson.compress} present in {name}"
+      return .pick gs (← keys.zipIdx.mapM fun (p, i) => entry p i)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
@@ -495,9 +503,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
         if let some ks := valuesOf env cap k then
           let fields := [RowField.mk "key" none (.fin ks), RowField.mk "value" none .int]
           return ← slots ks.length (rowSlot fields)
-    pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path])
-      | _ => throw "map entry"))
+    pure (.list (← ps.zipIdx.mapM fun (p, i) => entry p i))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
   | .range a b, _ => do
@@ -517,6 +523,10 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     | some _, _ => flat ()
   | .seq e, _ => do
     fix e
+    -- A single word describes all its prefixes. This does not allocate any slots.
+    if let some (_, [.list word]) := observed.find? (·.1 == path ++ [0]) then
+      if seq < word.length && word.length + 1 ≤ cap then
+        return ← newCell (.fin ((List.range (word.length + 1)).map fun n => .list (word.take n))) name
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => cellValues env cap e
@@ -1394,9 +1404,9 @@ def often (ms : List Move) : Option Move :=
 
 /-! ## Landing -/
 
-/-- Only variant maps have a fixed key and a constructor in every picked row. -/
-def taggedEntries : List Sv → Bool
-  | .con 0 [.val _, .con ..] :: _ => true
+/-- Optional map rows and constructor alternatives both have fixed keys. -/
+def keyedEntries : List Sv → Bool
+  | .con 0 [.val _, _] :: _ => true
   | _ => false
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1435,11 +1445,11 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
         | some (h, _) => Bit.ask c h
         | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
       | none => undecided c [s]
-    else if taggedEntries xs then match s.elems c with
+    else if keyedEntries xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
-        -- Try the constructor rows in order. Only a matching row consumes an
-        -- entry. The cube checks that each key was consumed exactly once.
+        -- Only a matching row consumes an entry. Every entry must fit, and the
+        -- cube checks the constructor counts where the pattern requires them.
         let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
         let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
           let skip := Sx.ok (put σ g (bool false), rest)
@@ -2105,7 +2115,7 @@ def Own.weight : Own → Nat
 
 /-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs xs => if taggedEntries xs || xs.all (· matches .val _) then []
+  | .pick gs xs => if keyedEntries xs || xs.all (· matches .val _) then []
     else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []

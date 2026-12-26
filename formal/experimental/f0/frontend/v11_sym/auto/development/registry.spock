@@ -1,0 +1,37 @@
+// Entries can arrive in any order. A reserved key must stay disabled.
+type Key = 1..=3;
+struct State { enabled: Map<Key, Bool> }
+
+impl State {
+    action init() -> State { State { enabled: {} } }
+
+    action seeded() -> State { State { enabled: {1 -> false, 2 -> false, 3 -> true} } }
+
+    action reset(self) -> State {
+        any { State { enabled: {} }, self.next() }
+    }
+
+    action next(self) -> State {
+        any k: Key {
+            State { enabled: self.enabled.update(k, k != 2) }
+        }
+    }
+
+    fn reserved(self) -> Bool {
+        !self.enabled.contains_key(2) || !self.enabled[2]
+    }
+}
+
+model reserved {
+    init = State::init;
+    next = State::next;
+    invariants = [State::reserved];
+    deadlock = false;
+}
+
+model cleared {
+    init = State::seeded;
+    next = State::reset;
+    invariants = [State::reserved];
+    deadlock = false;
+}

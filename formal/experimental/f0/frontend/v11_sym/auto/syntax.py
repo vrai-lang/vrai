@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
-from language import BOOL, DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
+from language import BOOL, DATA, MAP, RANGE, RAT, SEQ, SET, TUPLE, Cube, Language, Literal, Seen, Type, Unsupported, Value  # noqa: E402
 
 Node = dict[str, Any]
 FAR = 1 << 28
@@ -199,12 +199,14 @@ def extended(graph: Node, base: str, name: str, owner: str, asked: list[str | No
 class Written(Language):
     """The language of clauses, with a syntax tree for each. The text of a clause names it in logs and nowhere else."""
 
-    def __init__(self, types: dict[str, Any], sample: Any, graph: Node) -> None:
+    def __init__(self, types: dict[str, Any], samples: list[Value], graph: Node) -> None:
         self.partial: set[tuple[str | int | None, ...]] = set()
         self.entries: set[tuple[Any, ...]] = set()
         self.units = imported(graph)
+        self.rationals: list[Seen] = []
         self.sequence_paths: set[tuple[Any, ...]] = set()
-        super().__init__(types, sample)
+        self.samples = samples
+        super().__init__(types, samples[0])
         self.trees: dict[str, Node] = {}
         self.syntax = Syntax()
         self.items = fresh("items", taken(graph))
@@ -264,7 +266,12 @@ class Written(Language):
     def walk(self, t: Type, v: Any, path: tuple[Any, ...]) -> None:
         """A range with too many values to list is a number, and of what has no observation at least the size is one."""
         if not path:
-            self.find_partial(t, v, ())
+            # A map that starts total can lose a key during a step.
+            for state in self.samples:
+                self.find_partial(t, state, ())
+        if t[0] == RAT and all(kind != "at" for kind, _, _ in path):
+            self.rationals.append(Seen(path, None, None, t))
+            return
         if t[0] == MAP and tuple(None if kind == "at" else x for kind, x, _ in path) in self.partial:
             # A map is represented by its list of (key, value) entries. Observe membership so that
             # a missing key, including one reached by renaming, never requires a lookup in the sample.

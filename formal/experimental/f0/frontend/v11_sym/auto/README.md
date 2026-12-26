@@ -98,9 +98,22 @@ elements. Each field or tuple component has its own domain, shared across map ke
 unrelated fields of the same type from exhausting the cap together. Empty domains and domains larger
 than `most` leave the request open.
 
-The writer tries these values only if the ordinary enumeration fails. It still has to prove that every
-admitted start fits the resulting shape and every kept successor stays in it. A missing case can prevent
-a certificate even on a safe model. The `wide` control exercises a proof, an incomplete sample and the cap.
+If the set of keys in a map changes, the writer can give each observed key a presence bit and
+a separate value. Only keys present throughout the sample can supply unconditional projections
+such as `m[k]` in a conjecture. When a sequence outgrows the available slots and every sample
+is a prefix of one word, one finite cell can instead range over all prefixes of that word,
+including the empty one. Both the keys and the prefix family must fit within `most`.
+
+For a rational field, the proposer fills gaps in the smallest arithmetic progression through the
+sample when that progression fits. This can admit intermediate sums at a different counter
+value. The proposer tries exact ratios between varying fields and bounds on the amount per
+unit of a nonnegative counter. For example, a sampled rate of at most `r` suggests
+`(total / r).ceil() <= count`. If the rate is constant, the proposer tries equality.
+
+The writer must prove that every admitted start fits the proposed shape, that every kept successor
+stays in it, and that any relations it uses hold initially and are preserved. The `wide` and
+`growing` controls exercise proofs, missing cases and the cap. The `ratios` control also checks
+a change in rate that violates the requested bound.
 
 When a clause mentions an imported constructor, the proposer follows the entry's
 module imports and uses the shortest path through their aliases. A module that
