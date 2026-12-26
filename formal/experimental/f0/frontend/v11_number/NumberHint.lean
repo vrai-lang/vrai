@@ -24,7 +24,7 @@ open F0.V11.Sym F0.V11.Sym.Make
 open SourceSem (Failure)
 open NumberStatementV11
 
-/-- The one policy. Numbers are terms with bounds and never listed. -/
+/-- The one policy. Induction uses a single integer term with bounds. -/
 def options : Make.Options :=
   { cap := 128, span := 1, single := 0, drawn := 1, sets := 1, seq := 8, marks := 128, guards := 256, own := 4096, limit := 4000,
     piece := 1000 }
@@ -153,23 +153,66 @@ private def cutAt : Want → Option Int
     else none
   | _ => none
 
+/-- Explain a stalled first map choice without materializing its value range.
+Follow only unconditional bindings. A range in a let may supply the values,
+but the keys must be known independently of it. -/
+private def mapRange (p : Prog) (c : Cube) : Nat → List Sv → Act → Option (Nat × Atom × Atom)
+  | m + 1, env, .let_ e a => do
+    match sev p c m env e with
+    | .ok v => mapRange p c m (v :: env) a
+    | .need _ =>
+      let .any (.op .maps [keys, .var 0]) _ := a | none
+      let ks ← match keys with
+        | .var (i + 1) => (nth env i).bind (Sym.values c)
+        | .lit (.list ks) => some ks
+        | _ => none
+      return (ks.length, ← rangeOf p c m env e)
+    | .fault => none
+  | m + 2, env, .any (.op .maps [keys, vals]) _ => do
+    let .ok k := sev p c m env keys | none
+    let ks ← Sym.values c k
+    return (ks.length, ← rangeOf p c m env vals)
+  | _, _, _ => none
+
+private def mapGap (l : Lifted) (lo hi : Int) : Option String := do
+  let a ← nth l.base.prog.acts l.init
+  let (keys, x, y) ← mapRange l.base.prog (domain lo hi) budget [.cell 0] a
+  for n in [lo, hi] do
+    let ρ := fun (_ : Nat) => V.int n
+    let size := (y.eval ρ - x.eval ρ + 1).toNat
+    if size ^ keys > mostMaps then
+      return s!"init at {n}: {size} values for {keys} keys exceed the map set budget of {mostMaps}"
+  none
+
+/-- If an operation needs the value itself, try the finite cell view on
+a small span. Only a request to split that cell justifies singleton pieces.
+This probe writes no evidence: each piece has to pass startCheck. -/
+private def needsValue (find : Cube → IO (Option (List Pick))) (wants : IO.Ref (List Want))
+    (lo hi : Int) : IO Bool := do
+  if lo ≥ hi || hi > listed || (hi - lo + 1).toNat > spanMost then return false
+  let vs := (intsFrom lo (hi - lo + 1).toNat).map V.int
+  let _ ← find { domain lo hi with doms := [.fin vs] }
+  return (← wants.get).any fun | .split 0 => true | _ => false
+
 /-- First try one witness. If that fails, separate the cases asked for by the
-initial search. Do not unfold a recursive initializer once per possible input.
-All pieces share the original path budget and the same induction hypothesis. -/
-private def initial (j : Job) (init : Nat) (lo hi : Int) : IO (List StartPiece) := do
+initial search. All pieces share the path budget and induction hypothesis. -/
+private def initial (j : Job) (l : Lifted) (lo hi : Int) : IO (List StartPiece) := do
   let left ← IO.mkRef 100000
   let wants ← IO.mkRef []
-  let act := Act.call init [.var 0]
+  let act := Act.call l.start [.var 0]
   let find := fun c => path j.c.base.prog c wants left (fun _ => .ok true) [] budget [.cell 0] act true
-  let pick ← find (domain lo hi)
+  let pick ← find (startDomain lo hi)
   let questions ← wants.get
-  let cuts := if pick.isSome then [] else (questions.filterMap cutAt).filter (fun k => lo ≤ k && k < hi)
+  let cuts ← if pick.isSome then pure []
+    else if questions.any (fun | .stuck => true | _ => false) && (← needsValue find wants lo hi) then
+      pure (intsFrom lo (hi - lo).toNat)
+    else pure ((questions.filterMap cutAt).filter (fun k => lo ≤ k && k < hi))
   let mut first := lo
   let mut out := []
   for last in cuts.eraseDups.mergeSort (· ≤ ·) ++ [hi] do
-    let c := domain first last
+    let c := startDomain first last
     let some ps ← (if cuts.isEmpty then pure pick else find c)
-      | throw (.userError s!"init has no path for {first}..{last} in the {j.phase} obligation")
+      | throw (.userError ((mapGap l first last).getD s!"init has no path for {first}..{last} in the {j.phase} obligation"))
     let run ← (acting entering ⟨c, []⟩ [] budget [.cell 0] act).run j
     let (cert, subs, _) := inPieces Land.weight options.piece run
     out := (last, ps, cert, subs) :: out
@@ -220,7 +263,7 @@ def main (args : List String) : IO UInt32 := do
     let h := if steps then { h with steps := t.judging.prog } else h
     let start_ := start_ labels
     let first ← start_ "start" h (← IO.mkRef none)
-    let start ← initial first l.start lo hi
+    let start ← initial first l lo hi
     let mut h := h
     let mut result := none
     while result.isNone do
@@ -248,7 +291,7 @@ def main (args : List String) : IO UInt32 := do
       | some run => do
         -- The table has an `init` of its own.
         let third := { ← start_ "table" anything (← IO.mkRef none) with c := t.wrapped }
-        let table ← initial third t.start lo hi
+        let table ← initial third t lo hi
         let (run, subs, _) := inPieces Keep.weight options.piece run
         pure [("table", enc table), ("edges", enc (⟨run, subs⟩ : EdgeCert))]
     h := { h with steps := ⟨[], [], []⟩ }

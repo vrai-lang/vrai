@@ -1,0 +1,29 @@
+const LIMIT: Nat;
+
+struct State { value: Int }
+
+impl State {
+    action init() -> State {
+        let values = 0..=LIMIT;
+        let m = one_of(maps({0, 1}, values));
+        State { value: m[1] }
+    }
+
+    action next(self) -> State { self }
+
+    fn bounded(self) -> Bool { self.value <= LIMIT }
+    fn zero(self) -> Bool { self.value == 0 }
+}
+
+model bounded {
+    const LIMIT = 0;
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+}
+
+// A path through init picks zero, but the other maps also have to pass.
+model missed {
+    ..bounded;
+    invariants = [State::zero];
+}

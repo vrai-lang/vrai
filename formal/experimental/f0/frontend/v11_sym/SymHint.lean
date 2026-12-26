@@ -2173,9 +2173,13 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
             let some ts := termsAt ks t | continue
             let some m := termMap p c k env d ts | continue
             if let some ps ← go s k (m :: env) a then return some (.terms ts :: ps)
-          if !near.isEmpty && vs.length ^ ks.length > 64 then return none
-          let all := choices (ks.map fun _ => List.range vs.length)
-          for is in all do
+          -- Visit the product in the same order as choices, without building
+          -- every map before trying the first. The last key changes fastest.
+          let count := vs.length ^ ks.length
+          if count > mostMaps || (!near.isEmpty && count > 64) then return none
+          for i in [:count] do
+            if (← left.get) == 0 then return none
+            let (_, is) := ks.foldl (fun (n, is) _ => (n / vs.length, n % vs.length :: is)) (i, [])
             let some v := pickMap p c k env d is | continue
             if let some ps ← go s k (.val v :: env) a then return some (.map is :: ps)
           return none
