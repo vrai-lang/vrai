@@ -960,7 +960,14 @@ The rules for `binary_search::five_values` made the certificate of `ewd998::five
 seconds, 975 of them for the writer, at a load near 100.
 
 With the compiled writer `barriers::six` is verified-full within the limits that were there before. Each stage is measured apart
-if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route and how it ended. One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
+if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route and how it ended.
+For a projected proof the log's `reason` names the omitted settings and any open properties the reader reported.
+For example, `properties@3[0]` means the first property of the fourth setting, using the receipt's zero-based positions.
+The selector can also explain why it fell back to a narrower proof. This diagnostic is outside the evidence.
+If an attempt is interrupted before it can return a result, the log records the interruption.
+The CLI result still gives the scope of a projection and reserves refusal reasons for failures.
+
+One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
 
 | Stage | Processes | CPU seconds | Peak MB |
 | --- | ---: | ---: | ---: |

@@ -435,6 +435,9 @@ class Proposed(NamedTuple):
     covers: dict
     cost: dict[str, float]
     begun: float
+    # The induction job receives only the proposed coverage in place of the engine
+    # response. Retain its size signal for the attempt log alone.
+    large: bool = False
 
 
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
@@ -1536,7 +1539,9 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
             covers = dict(steps="step_properties" in found["covers"], requests="refines" in found["covers"],
                           ranking=found["ranking"] if found["claim"] == "ranking" else None)
             fixture = Fixture(found["hint_graph"], found["hint"], options, base=())
-            return Proposed(fixture, covers, cost, begun), "proposed", "-", cost
+            engine = request.get("engine")
+            large = isinstance(engine, dict) and "large" in engine
+            return Proposed(fixture, covers, cost, begun, large), "proposed", "-", cost
     except (Refusal, subprocess.SubprocessError, MemoryError, OSError, ValueError, KeyError, TypeError) as error:
         return None, "open", f"the proposer failed: {type(error).__name__}: {error}"[:600], cost
 
@@ -1686,13 +1691,62 @@ def logged(line: Callable[[], dict]) -> None:
             print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
 
 
+def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
+    """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
+    if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
+        return result.get("reason", "-")
+    scope = result["scope"]
+    left = ", ".join(f"{name}@{position}" for name, position in scope["omitted"])
+    names = {name for name, _ in scope["omitted"]}
+    details: list[str] = []
+    engine = request.get("engine")
+    if (proposed and proposed.large) or (isinstance(engine, dict) and "large" in engine):
+        details.append(f"state count exceeds the finite replay limit of {request['limit']}")
+    if rank := result.get("ranking"):
+        details.append(f"only rankings@{rank['position']}[{rank['index']}] proved {rank['property']}")
+    # Prefer open occurrences in the checked result. The selector leaves a best-effort
+    # note when it falls back to a statement with no temporal receipt.
+    properties = [entry for part in ("behavior", "temporal", "past", "branching", "chances", "confined")
+                  for entry in result.get(part, {}).get("properties", []) if entry["open"]]
+    if "properties" in names or "fairness" in names:
+        if result["engine"] == "induction":
+            if not rank and "properties" in names:
+                details.append("induction covers safety with no property ranking selected")
+            elif not rank:
+                details.append("safety induction does not establish fair continuation")
+        elif not properties:
+            try:
+                selection = json.loads((job / "selection.json").read_bytes())
+                details.append(selection["why"])
+                properties = selection["properties"]
+            except (OSError, ValueError, KeyError, TypeError):
+                if names.isdisjoint({"properties", "refines"}):
+                    details.append("no standalone proof of fair continuation")
+                else:
+                    details.append("no temporal proof selected for replay")
+    for entry in properties:
+        standing = entry["standing"]
+        if isinstance(standing, dict):
+            standing = json.dumps(standing, ensure_ascii=False)
+        details.append(f"properties@{entry['position']}[{entry['index']}] open ({standing})")
+    for position, target, mapping in scope["pending"]:
+        details.append(f"refines@{position} pending for {'::'.join(target)} via {'::'.join(mapping)}")
+    if "inductive" in names:
+        details.append("the proof does not certify the declared predicates as inductive")
+    if "expect" in names:
+        details.append("test expectation outside the claim")
+    if "hidden" in names:
+        details.append("the claim does not cover hiding")
+    return f"projected: {left}" + (" (" + ", ".join(details) + ")" if details else "")
+
+
 def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dict,
                  proposed: Proposed | None) -> dict:
     plan = job / "plan.json"
     stages = costs(job)
     line = dict(model=request["model"], request=inputs["request"].decode(),
                 route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
-                status=result["status"], reason=result.get("reason", "-"),
+                status=result["status"], reason=attempt_reason(job, request, result, proposed),
                 statement=result.get("receipt", {}).get("statement", "-"))
     if proposed is not None:
         # The proposer is part of this attempt, and the route says so.
@@ -1712,7 +1766,9 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest, plain)
-        result = dict(status="unverified")
+        # A signal can unwind the job before either a result or a refusal reaches us.
+        # Only the log in finally sees this value. The interruption still propagates.
+        result = dict(status="unverified", reason="attempt interrupted before a result")
         try:
             try:
                 propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None,
