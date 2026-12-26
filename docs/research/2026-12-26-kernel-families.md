@@ -137,3 +137,33 @@ The other ten still exit 15. The eight `elevator` requests and one
 `fifo::three_messages` has a state constraint. The comparison covers
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
+
+## Set cardinality in symbolic preservation
+
+I repeated the three set requests from this survey on the experimental
+kernel route. All three request digests matched. One advanced and none
+newly proved under the CLI counting rule. All three still exit 15.
+
+For `museum_capacity::ticketed_entry`, varying `Visitor` over every positive
+count now checks fault freedom, deadlock freedom and `State::fits`. The
+reader still omits `symmetry@6`, so the result is incomplete. The proof
+uses the source's declared bound on the number inside. It never restricts
+the number of visitors. The CLI recipe `prove-sets` also checks an independent
+cache example with no omissions. On temporary copies of the museum,
+Spock found an invariant failure after weakening the guard and a deadlock
+after removing the exit. Neither received a family proof.
+
+Both `quorum_rational` requests still stop at the state with three sets.
+There is a further obstacle even if all three sets become representable.
+Initialization takes the powerset of the entire domain. At 55 nodes I
+checked that the reader's program for each model evaluates the initial
+action to a set budget gap. Spock also stopped during initialization with
+a limit error on 55-node copies. The cutoffs differ. Lean's
+`V11Core.opSubsets` accepts up to 54 elements and Spock's
+`spock_engine/src/rt.rs` accepts up to 20. Neither observation is a
+safety violation. Dropping large sizes would change the request.
+
+The other three refusals in the constructor group involve variants with
+payloads. The two `dijkstra_mutex` models need `Temp` and `two_phase`
+needs `TMState` and `Message`. They need reasoning about tags and fields
+even when those fields contain sets. The single-set proof does not apply.

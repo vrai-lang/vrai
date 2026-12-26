@@ -1,0 +1,29 @@
+// A cache can add an arbitrary key while it has space, or clear all entries.
+type Key;
+
+struct Cache { keys: Set<Key> }
+
+impl Cache {
+    action init() -> Cache { Cache { keys: {} } }
+
+    action next(self) -> Cache {
+        any k: Key {
+            any {
+                {
+                    require self.keys.len() < 1;
+                    Self { keys: self.keys | {k} }
+                },
+                Self { keys: {} },
+            }
+        }
+    }
+
+    fn small(self) -> Bool { self.keys.len() <= 1 }
+}
+
+model pair {
+    type Key = {a, b};
+    init = Cache::init;
+    next = Cache::next;
+    invariants = [Cache::small];
+}

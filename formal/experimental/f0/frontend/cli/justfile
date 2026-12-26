@@ -58,3 +58,7 @@ corpus-compare binary out workers +models:
 # Exercise the experimental proof scopes with a local source-certificate binary.
 prove-scopes binary:
     python3 -B prove_cases.py {{quote(binary)}}
+
+# Cardinality proofs and ordinary Spock counterexamples, from prove-scopes.
+prove-sets binary:
+    python3 -B prove_cases.py {{quote(binary)}} sets
