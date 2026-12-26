@@ -47,6 +47,10 @@ already proves safety for every positive count on Pipeline.
   reduces only the search. A result still requires finite replay on the source
   graph. An abstract cycle supplies no counterexample. A property without
   a proof stays open along with its fairness.
+* The experimental [fair progress selector](https://github.com/vrai-lang/vrai/pull/935)
+  can discharge all properties and fairness by induction from the requested source
+  and imports. Require a full proof including any step properties. A state or step
+  constraint rules out this route. Preserve the earlier result and its omissions.
 * The [26 December decision](#proof-scope-approved-26-december-2026)
   revises how the command identifies what varies. The model file stays unchanged.
 * **What counts as an every-size proof.** The theorem quantifies over the whole
@@ -211,6 +215,10 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    only 0, catch a boundary invariant failure and deny progress to 1.
    Next cover library methods absent from the corpus with paired true and false
    `Option` and `Result` examples. Reject a bad refinement map.
+   [Experimental induction after composition](../formal/experimental/f0/frontend/v11_sym/composed/README.md)
+   covers source models that require generic copies or effect handlers.
+   It checks placement against the original graph and imports. This separate
+   replay issues no CLI receipt and adds no coverage points.
 2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
    A declared ranking can give a projection. Past properties can use history induction
    above the replay cap. Deadlines still require finite replay.

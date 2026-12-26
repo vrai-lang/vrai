@@ -1,0 +1,66 @@
+// The same predicate sees a sequence with duplicates, a set and a table.
+fn even(x: Int) -> Bool { x % 2 == 0 }
+fn double(x: Int) -> Int { x * 2 }
+fn aligned(k: Int, v: Int) -> Bool { v == k * 2 }
+struct Sample { pivot: Int }
+impl Sample {
+    action start() -> Sample { Sample { pivot: 1 } }
+    action turn(self) -> Sample { Sample { pivot: 3 - self.pivot } }
+
+    fn values(self) -> Bool {
+        let offset = self.pivot;
+        let xs = [2, 1, 2, 3];
+        xs.any(fn(x) { x == offset }) && xs.all(fn(x) { x >= 1 }) &&
+        xs.filter(even) == [2, 2] && xs.count(even) == 2 &&
+        xs.flat_map(fn(x) { [x, -x] }) == [2, -2, 1, -1, 2, -2, 3, -3] &&
+        xs.find(fn(x) { x > offset }) == Some(offset + 1) &&
+        xs.find(fn(x) { x > 3 }).is_none()
+    }
+    fn unique(self) -> Bool {
+        let s = {1, 2, 3};
+        let offset = self.pivot;
+        s.any(fn(x) { x == offset }) && s.all(fn(x) { x <= 3 }) &&
+        s.map(fn(x) { x % 2 }) == {0, 1} && s.filter(even) == {2} && s.count(even) == 1 &&
+        s.flat_map(fn(x) { {x, x + 1} }) == {1, 2, 3, 4}
+    }
+    fn keyed(self) -> Bool {
+        let m = {1 -> 2, 2 -> 4};
+        let offset = self.pivot;
+        m.all(aligned) && m.any(fn(k, v) { k == offset && v == offset * 2 }) &&
+        m.map_values(double) == {1 -> 4, 2 -> 8} &&
+        m.filter(fn(k, v) { k > 1 && v == 4 }) == {2 -> 4}
+    }
+    fn empty(self) -> Bool {
+        let xs: Seq<Int> = [];
+        let s: Set<Int> = {};
+        let m = {1 -> self.pivot}.filter(fn(k, v) { false });
+        !xs.any(even) && xs.all(even) && xs.find(even).is_none() &&
+        s.all(even) && !s.any(even) && s.count(even) == 0 &&
+        m.all(aligned) && !m.any(aligned)
+    }
+    fn early(self) -> Bool {
+        let xs = [self.pivot, 0];
+        xs.any(fn(x) { 2 / x > 0 }) && xs.find(fn(x) { 2 / x > 0 }) == Some(self.pivot)
+    }
+    fn first(self) -> Bool { [2, 1, 2, 3].find(fn(x) { x > self.pivot }) == Some(2) }
+    fn twice(self) -> Bool { {1, 2, 3}.count(fn(x) { x == self.pivot }) == 2 }
+    fn backwards(self) -> Bool { {1 -> 2, 2 -> 4}.all(fn(k, v) { k == 2 * v }) }
+}
+model collections {
+    init = Sample::start; next = Sample::turn;
+    invariants = [Sample::values, Sample::unique, Sample::keyed, Sample::empty, Sample::early];
+}
+model order { init = Sample::start; next = Sample::turn; invariants = [Sample::first]; }
+model multiplicity { init = Sample::start; next = Sample::turn; invariants = [Sample::twice]; }
+model keys { init = Sample::start; next = Sample::turn; invariants = [Sample::backwards]; }
+
+fn remove<T>(xs: Seq<T>, x: T) -> Seq<T> {
+    xs.filter(fn(y) { y != x })
+}
+impl Sample {
+    fn kept(self) -> Bool {
+        remove([1, 2, 1], self.pivot).len() == self.pivot &&
+        remove([true, false, true], true) == [false]
+    }
+}
+model kept { init = Sample::start; next = Sample::turn; invariants = [Sample::kept]; }

@@ -34,6 +34,7 @@ private def someone : F0.V11.Occurrence := ⟨0, 0⟩
     ("safe, constrained", named (Release.needs false true false r)),
     ("failing", named (Release.needs false false true r)), ("requests hold", named (Release.mapNeeds r))])
   let outcomes : List (String × Json) := [
+    ("progress with steps", named ProgressAudit.steps),
     ("properties hold", named (Release.judgedNeeds (.holds [someone]))),
     ("the past or a deadline holds by replay", named (Release.recallingNeeds (.holds [] [someone]))),
     ("all past properties hold by induction", named Release.historyNeeds),

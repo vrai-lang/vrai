@@ -22,7 +22,8 @@ class Attestation(unittest.TestCase):
         shutil.copy(here.parents[1] / "cache_build.py", self.frontend.parent)
         shutil.copy(here.parent / "worker_limit.py", self.frontend)
         script = shutil.copy(here / "check.py", self.frontend / "cli")
-        for manifest in ("p1.json", "p1_omission.json", "p1_inductive.json", "p1_hidden.json", "p1_continuation.json"):
+        for manifest in ("p1.json", "p1_omission.json", "p1_inductive.json", "p1_hidden.json",
+                         "p1_progress.json", "p1_continuation.json"):
             shutil.copy(here.parent / "statement_v11" / manifest, self.statements)
         for source in check.SOURCES.values():
             target = root / source.resolve().relative_to(here.parents[4])
@@ -56,10 +57,14 @@ class Attestation(unittest.TestCase):
                     self.attested(self.receipt, inputs, **wrapper)
 
     def test_edited_import_with_original_pins(self) -> None:
+        receipts = [self.receipt, dict(self.receipt, statement="ProgressStatementV11.Claim")]
+        for receipt in receipts:
+            self.attested(receipt, self.inputs)
         with (self.frontend / "v11/V11System.lean").open("ab") as source:
             source.write(b"\n-- changed since pinning\n")
-        with self.assertRaises(self.refusal):
-            self.attested(self.receipt, self.inputs)
+        for receipt in receipts:
+            with self.subTest(claim=receipt["statement"]), self.assertRaises(self.refusal):
+                self.attested(receipt, self.inputs)
 
     def test_edited_wrapper_only_withholds_omissions(self) -> None:
         with (self.statements / "OmissionStatementV11.lean").open("ab") as source:
