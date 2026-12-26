@@ -30,19 +30,25 @@ def attempt (i : Nat) (j : JudgedP) (f : Past Nat) (g : Guard) : Make Proof := d
   let step ← acting (splitGoal (onPair j g f)) x [] (budget + 1) [k.h.shape] (paired k.c.base.next)
   return ⟨g, start, stay, step⟩
 
-/-- Try the root alone first. For an implication also try requiring the right cell
-when an individual finite field has left its initial value, or still has it. -/
-def guards (v : V) (f : Past Nat) : List Guard :=
-  none :: match v, f with
-    | .con _ fields, .implies .. => fields.zipIdx.flatMap fun (x, i) =>
-      match x with
-      | .bool _ | .con _ [] => [some (i, x, false), some (i, x, true)]
-      | _ => []
+/-- For a finite field, try singletons and pairs, and their complements.
+The candidates come from the symbolic domain, never from reachable states. -/
+def groups (vs : List V) : List (List V) :=
+  let singles := vs.map fun x => [x]
+  if vs.length ≤ 3 then singles else
+    singles ++ vs.zipIdx.flatMap fun (x, i) => (vs.drop (i + 1)).map fun y => [x, y]
+
+def guards (h : Hint) (f : Past Nat) : List Guard :=
+  none :: match h.shape.fields h.cube, f with
+    | some (_, fields), .implies .. => fields.zipIdx.flatMap fun (s, i) => Id.run do
+      let .cell k := s | return []
+      let some (.fin vs) := nth h.cube.doms k | return []
+      unless vs.all (fun v => v matches .bool _ | .con _ []) do return []
+      return (groups vs).flatMap fun xs => [some (i, xs, false), some (i, xs, true)]
     | _, _ => []
 
-def propose (k : Job) (i : Nat) (v : V) (j : JudgedP) : IO (Option Proof) := do
+def propose (k : Job) (i : Nat) (j : JudgedP) : IO (Option Proof) := do
   let .always f := j.form | return none
-  for g in guards v f do
+  for g in guards k.h f do
     k.failed.set none
     try
       let p ← (attempt i j f g).run k
@@ -51,32 +57,26 @@ def propose (k : Job) (i : Nat) (v : V) (j : JudgedP) : IO (Option Proof) := do
       if (← k.failed.get).isNone then throw e
   return none
 
-def runFor (path model out : String) : IO Unit := do
-  let graph ← graphFile path
+/-- Integer cells otherwise admit values outside the machine range even on
+an unchanged copy. These are proposed facts, checked at all starts and steps. -/
+def machineRange (sk : Skeleton) : Skeleton :=
+  let facts := sk.doms.toList.zipIdx.flatMap fun (d, i) => match d with
+    | .int => [(⟨lowest true 64, [(-1, i)]⟩ : Atom), ⟨-(highest true 64), [(1, i)]⟩]
+    | _ => []
+  { sk with facts := sk.facts ++ facts.toArray }
+
+def history (graph : Surface.Graph) (model : String) (i : Nat) (k : Job) :
+    IO (List (String × Lean.Json)) := do
   let .ok js := timely graph model | throw (.userError "cannot read properties")
   if js.isEmpty then throw (.userError "no past requests")
-  let c ← stubOf graph model
-  let some i := Loads.initOf graph model | throw (.userError "no init")
-  let opts : Sym.Make.Options := {}
-  let (_, v) ← firstStart c i (opts.sets > 0)
-  let (shape, sk) ← match do
-      let (env, t) ← stateType graph model
-      (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single } with
-    | .ok r => pure r
-    | .error e => throw (.userError e)
-  let (h, labels, _) := hintOf c.base c.base shape sk opts.marks
-  let k : Job := { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
-                   known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-                   guards := opts.guards, fresh := opts.fresh, named := sk.fixed.toList, log := false
-                   piece := opts.piece, judged := none, pin := opts.pin, phase := "past", failed := ← IO.mkRef none
-                   own := opts.own, sets := opts.sets > 0, divided := ← IO.mkRef none }
-  let ps ← js.mapM (propose k i v)
+  let ps ← js.mapM (propose k i)
   let made := ps.filterMap id
   IO.println s!"past proposals {made.length}/{js.length}"
-  IO.FS.writeFile out (Lean.Json.mkObj [("proofs", enc made)]).compress
+  return [("proofs", enc made)]
+
+/-- Both arguments of the ordinary writer that name a source are the requested source. -/
+def run (args : List String) : IO UInt32 := do
+  let path :: model :: out :: options := args | throw (.userError "expected graph model output")
+  writeWith machineRange history (path :: model :: path :: model :: out :: options)
 
 end F0.V11.PastInduct.Propose
-
-def main (args : List String) : IO Unit := do
-  let [path, model, out] := args | throw (.userError "expected graph model output")
-  F0.V11.PastInduct.Propose.runFor path model out

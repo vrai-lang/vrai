@@ -57,15 +57,21 @@ The CLI still selects only finite replay for these requests ([#837](https://gith
   Only program values enter the equality test for `prev_distinct`.
 - [V11PastBind](V11PastBind.lean) checks the starts with `AroundC` and a symbolic run of `init`.
   It pairs each raw successor with its source. A separate check advances the history on the source alone.
-  It takes no start list or reachable-state table. This first binding requires no constraints,
-  step-property setting or refinement requests. It discharges no older temporal requests or deadlines.
+  It takes no start list or reachable-state table. This binding requires no constraints, step properties
+  or refinement requests. It preserves the position of an explicit empty step list, including an override
+  of an inherited one. It discharges no older temporal requests or deadlines.
 - [V11PastPropose](V11PastPropose.lean) tries the root alone, then strengthens an implication by requiring its
-  consequent when a Boolean or enum field equals or differs from a sampled start value. The sample proposes a
-  condition only. The kernel checks every start and transition. Failure to find a certificate leaves the question open.
+  consequent when a Boolean or enum field belongs to a singleton, a pair or their complements. The same
+  writer proposes the safety and history certificates. Signed 64-bit bounds for integer cells are proposed
+  invariant facts. The kernel checks them at all starts and steps. Failed search leaves the question open.
 
-The test cases include `signed_release::reviewed_release`, `shipping_history::signed_orders` and
-[a switch](controls/induction.spock) with 1,024 possible initial IDs. Names and expected counts occur only in
-the tests. The runner checks theorem dependencies with `auditSym` and tries invalid certificates and rule mutations.
+The positive corpus tests cover `signed_release::reviewed_release`, `shipping_history::signed_orders`,
+`history_idioms::clean_native` and `history_idioms::unhold_ship_native`. The other five native past
+models have violations. Search must propose nothing for them and each transferred proof must fail separately.
+Rejection alone proves no violation. The finite proofs below establish the counterexamples.
+
+[A switch](controls/induction.spock) has 1,024 possible initial IDs. Names and expected counts occur only
+in the tests. The runner checks theorem dependencies with `auditSym` and tries rule mutations.
 It does not classify the proof form or issue a driver verdict.
 
 ## Finite results

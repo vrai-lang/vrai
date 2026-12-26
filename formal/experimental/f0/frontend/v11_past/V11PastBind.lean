@@ -106,12 +106,42 @@ def verify (c : Context) (h : Hint) (i : Nat) (j : JudgedP) (p : Proof) : Bool :
   | .always f => checkBits c h i j f p
   | .within .. => false
 
+/-- An empty setting still has a position in the source. Keep it in the
+step context, and require that its list of obligations really is empty. -/
+def noSteps (g : Surface.Graph) (m : String) : Bool :=
+  match prepare g m with
+  | .ok (plan, []) => match listing plan m with
+    | .ok none | .ok (some ⟨_, []⟩) => true
+    | _ => false
+  | _ => false
+
+theorem read_empty {g m c} (steps : noSteps g m = true) (read : readC g m = .ok c) :
+    ∃ l, readS g m = .ok ⟨c, c.base, l, []⟩ := by
+  unfold noSteps at steps
+  split at steps <;> try contradiction
+  rename_i plan prepared
+  split at steps <;> try contradiction
+  · exact ⟨none, readS_free ⟨_, _, prepared, by assumption⟩ read⟩
+  · rename_i i set
+    have loaded : loadWith plan m [] = .ok (c.base, []) := by
+      unfold readC at read
+      dsimp only at read
+      split at read <;> try contradiction
+      rw [prepared] at read
+      simp only [List.map_nil] at read
+      split at read <;> try contradiction
+      rename_i q is loaded
+      cases loadWith_nil loaded
+      cases read
+      exact loaded
+    exact ⟨some ⟨i, []⟩, readS_of read prepared set loaded rfl⟩
+
 /-- All past requests, at their original occurrences. Older temporal requests are
 not discharged here. The program and the requests come from the same source. -/
 theorem safeP {g m i} {c : Context} (h : Hint) {frames cert pick subs t js proofs}
     (around : AroundC g m c i) (free : c.constraints = [])
     (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true)
-    (steps : StepFree g m) (refs : RefineFree g m) (read : timely g m = .ok js)
+    (steps : noSteps g m = true) (refs : RefineFree g m) (read : timely g m = .ok js)
     (all : zipAll (verify c h i) js proofs = true) :
     SafeP g m c.base.scope [] (js.map (·.at_)) := by
   obtain ⟨raw, ran, _, bound, safe, inside⟩ := Sym.covers h around rfl starts body
@@ -119,11 +149,14 @@ theorem safeP {g m i} {c : Context} (h : Hint) {frames cert pick subs t js proof
     unfold timely at read
     split at read <;> first | contradiction | exact ⟨_, _, by assumption⟩
   obtain ⟨f, as, asks⟩ := someAnswers
-  let s : StepContext := ⟨startAt c raw, (startAt c raw).base, none, []⟩
+  obtain ⟨setting, rs⟩ := read_empty steps bound.1
+  let s : StepContext := ⟨startAt c raw, (startAt c raw).base, setting, []⟩
+  have safeSteps : SafeS g m c.base.scope :=
+    ⟨s, ⟨rs, rfl⟩, (StepContext.safe_nil (s := s) rfl).mpr safe⟩
   let older : TemporalContext := ⟨⟨s, [], []⟩, f, as.map (·.brief), as.filterMap (·.judged)⟩
   have b : BoundT g m c.base.scope older :=
-    ⟨by unfold readT; rw [readR_free refs (readS_free steps bound.1) .finite]; simp only [asks]; try rfl, rfl⟩
-  have old := (safeT_nil b).mpr ((safeR_free refs).mpr ((safeS_free steps).mpr ⟨_, bound, safe⟩))
+    ⟨by unfold readT; rw [readR_free refs rs .finite]; simp only [asks]; try rfl, rfl⟩
+  have old := (safeT_nil b).mpr ((safeR_free refs).mpr safeSteps)
   refine ⟨⟨older, js⟩, ⟨by simp only [readP, b.1, read], rfl⟩, old, ?_⟩
   intro k mem
   obtain ⟨j, m, rfl⟩ := List.mem_map.mp mem
