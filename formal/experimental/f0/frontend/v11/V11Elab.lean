@@ -366,6 +366,10 @@ def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
     let rows := rows.flatMap fun
       | p :: ps => (spreadOr depth p).map (· :: ps)
       | [] => []
+    -- A column of binders and wildcards cannot distinguish rows. Splitting it would
+    -- unfold a recursive type forever, e.g. a closure holding another of its own type.
+    if !rows.isEmpty && rows.all (fun | .wild :: _ | .bind :: _ => true | _ => false) then
+      return ← covers env n ts (rows.map List.tail)
     let split := fun (sig : List (List Ty)) =>
       sig.zipIdx.foldlM (init := true) fun ok (args, i) => do
         if !ok then pure false else

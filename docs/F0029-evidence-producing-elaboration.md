@@ -54,6 +54,11 @@ the producer and the translation. Existing proofs supply semantic requirements,
 reusable results and regression tests. Retire a recovery proof only after
 all callers and the claim it supports have been accounted for.
 
+The experimental f0 reader checks exhaustiveness as Spock does. When
+every row binds or ignores the first field, it continues with the remaining
+fields. Expanding every constructor of that field could unfold a closure
+that captures another function of its own type indefinitely ([#855](https://github.com/vrai-lang/vrai/issues/855)).
+
 ## Finite Rust evidence
 
 The [#585 foundation](research/f0029-rust-consumer.md) verifies two captured
