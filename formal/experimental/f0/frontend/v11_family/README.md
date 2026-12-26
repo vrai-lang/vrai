@@ -3,8 +3,8 @@
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
 `tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` and `two_phase_btm` have one too, but
 only for a copy in which an author wrote more clauses (`models/`), three and seven of them, so those are no automatic proofs. These
-claims are counted apart from the results for single models. Apart from these again is a claim about a constant, `N=1..16777216` for
-`barrier::six`: it has two ends, because the reader has a limit there (see "A constant that varies").
+claims are counted apart from the results for single models. `barrier::six` is listed apart from these again, under **all admitted counts,
+N from 1 to 16,777,216** (see "A constant that varies").
 
     just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
 
@@ -131,7 +131,8 @@ a `match` or `choose` in an expression, a comparison of two entries with each ot
 `barrier::six` is safe for each `N` from 1 to 16,777,216, from the source as it is published and with no clause from an author: every step
 satisfies `barrier_property`, some step is always possible, and nothing faults. The report says what is and is not in the claim:
 
-    safe     spock/specs/barrier.spock::six N=1..16777216 (every number that the reader admits)
+    safe     spock/specs/barrier.spock::six N=1..16777216
+      listed    all admitted counts, N from 1 to 16,777,216
       proof     symbolic-preservation (clauses=0, inductive=0, goals=4, moves=11)
       checked   step_properties@3: barrier_property; deadlock; faults
       not said  N=0 (the reader refuses it); N from 16777217 (the reader refuses 16777217)
@@ -140,8 +141,10 @@ satisfies `barrier_property`, some step is always possible, and nothing faults. 
 `CountStatementV11.CountClaim g m o x lo hi` is a claim for each integer from `lo` to `hi` that model `o` may
 give to the constant `x`, such as the `N` of `type Proc = 1..=N`. For each it says what `StepStatementV11.Claim` says with the outcome
 `safe`, so step properties are in it, and it says whether deadlock is checked. Both ends are in the claim: the reader takes no empty range
-and none with more than 16,777,216 values. So it is a claim about every number that the reader admits, not about every number. In
-`targets.tsv` it has `admitted` under `counts`, where the others have `every`, and the two are never added up. That the reader refuses 0 and
+and none with more than 16,777,216 values. So it is listed apart,
+under "all admitted counts, N from 1 to 16,777,216" (`admitted` under `counts` in `targets.tsv`). It is not in the unbounded every-size total,
+not in the 294 results for single models, and not counted as automatic discovery. If checked source semantics later cover every positive `N`,
+the same entry moves over to the every-size total. That the reader refuses 0 and
 16,777,217 is observed by running it, and no theorem says that it refuses all other numbers. `p.safe`, the theorem about the programs, has no upper bound.
 
 ### The bridge

@@ -11,7 +11,7 @@ a type, and the first of them for a constant. A request ends as `safe`, with the
 Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: the method that
 proves the model, or `read` if only the reader's part is proved, and whether the claim covers deadlock, the settings that the
 claim names as not covered, with their places, the place and the names of the step properties, and `counts`: `every` for a claim about every
-number, and `admitted` for one about each number that the reader admits. The two are never added up. The source is the pinned one of the census. If it has
+number, and `admitted` for one about all admitted counts, which is listed apart and is in no other total. The source is the pinned one of the census. If it has
 a `base`, then an author wrote more clauses into a copy of that pinned source, and such a proof is no automatic one.
 
 OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
@@ -355,8 +355,9 @@ def report(family: Family, name: str, label: str, request: Request, said: Said, 
     left = [f"{x}={below}{' (the reader refuses it)' if below in refused else ''}" if below == 0 else f"{x} below {request.low} (not asked for)",
             f"{x} from {above} ({f'the reader refuses {above}' if above in refused else 'not asked for'})"]
     left += (["deadlock"] if said.deadlock == "false" else []) + ([said.scope] if said.scope != "-" else [])
-    admitted = " (every number that the reader admits)" if refused == [0, above] else ""
-    print(f"safe     {label} {request.domain}{admitted}\n"
+    listed = "all admitted counts" if refused == [0, above] else "only the counts asked for"
+    print(f"safe     {label} {request.domain}\n"
+          f"  listed    {listed}, {x} from {request.low:,} to {request.high:,}\n"
           f"  proof     {how}\n"
           f"  checked   {'; '.join(checked)}\n"
           f"  not said  {'; '.join(left)}\n"
