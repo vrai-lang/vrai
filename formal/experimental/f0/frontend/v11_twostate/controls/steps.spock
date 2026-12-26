@@ -1,0 +1,91 @@
+// Controls of predicates of a step and of binders in properties, for ../run.py. A clock of three hours.
+
+struct State {
+    hr: 1..=3,
+}
+
+impl State {
+    action init() -> State {
+        State { hr: 1 }
+    }
+
+    action next(self) -> State {
+        State { hr: self.hr % 3 + 1 }
+    }
+
+    fn forward(self, next: State) -> Bool {
+        next.hr == self.hr % 3 + 1
+    }
+
+    // [forward]_state: a stutter satisfies it, so it holds of a clock that stops.
+    fn only_forward() -> Temporal {
+        always(fn(s: State, t: State) { s.forward(t) })
+    }
+
+    // <<TRUE>>_state: a stutter does not satisfy it, so a clock that stops breaks it.
+    fn keeps_stepping() -> Temporal {
+        always(eventually(fn(s: State, t: State) { true }))
+    }
+
+    // [hr stays]_state from some point on: a clock that runs breaks it.
+    fn settles() -> Temporal {
+        eventually(always(fn(s: State, t: State) { s.hr == t.hr }))
+    }
+
+    // A path to a function of two states, under eventually.
+    fn ticks() -> Temporal {
+        eventually(State::forward)
+    }
+
+    fn leaves_one() -> Temporal {
+        exists n in 2..=3 {
+            eventually(fn(s: State) { s.hr == n })
+        }
+    }
+
+    // The engine makes one predicate of the step of this; the reader here refuses it.
+    fn never_still() -> Temporal {
+        always(!fn(s: State, t: State) { s.hr == t.hr })
+    }
+
+    // A binder over no value.
+    fn no_hour() -> Temporal {
+        all n in 1..=0 {
+            eventually(fn(s: State) { s.hr == n })
+        }
+    }
+}
+
+model stopped {
+    init = State::init;
+    next = State::next;
+    properties = [
+        State::only_forward,
+        State::keeps_stepping,
+        State::settles,
+        State::ticks,
+        State::leaves_one,
+    ];
+}
+
+model running {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next)];
+    properties = [
+        State::only_forward,
+        State::keeps_stepping,
+        State::settles,
+        State::ticks,
+        State::leaves_one,
+    ];
+}
+
+model unread {
+    init = State::init;
+    next = State::next;
+    properties = [
+        State::never_still,
+        State::no_hour,
+    ];
+}
