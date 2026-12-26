@@ -23,12 +23,15 @@ def alive (p : Program) (s : Sv) (c : Cube) (ws : List Sv) : Sx Bool :=
     | some i => predicate p.prog i c s
     | none => .ok false
 
+def inBounds (p : Program) (s : Sv) (c : Cube) : Sx Bool :=
+  if p.bounded then sWithin p.prog.defs c typeDepth p.state s else .ok true
+
 /-- Check at the source of an edge and pass its targets to the continuation. -/
 def visit (p : Program) (js : List JudgedW) (s : Sv) (c : Cube)
     (post : Sv → Sx Bool) : Sx Bool :=
-  if p.bounded || !p.invariants.isEmpty then .ok false
+  if !p.invariants.isEmpty then .ok false
   else (action p.prog p.next c s).bind fun ws =>
-    both (alive p s c ws) (both (atoms js s c) (allS post ws))
+    both (inBounds p s c) (both (alive p s c ws) (both (atoms js s c) (allS post ws)))
 
 def Clean (p : Program) (js : List JudgedW) (v : V) : Prop :=
   p.diagnostic v = .ok none ∧ ∀ j ∈ js, j.Answers v
@@ -41,14 +44,21 @@ theorem visit_sound {p js s c ρ post} (sat : Cube.Sat c ρ)
   split at ok
   · cases ok
   rename_i slots
-  have empty : p.bounded = false ∧ p.invariants = [] := by simpa [not_or] using slots
+  have empty : p.invariants = [] := by simpa using slots
   split at ok <;> try contradiction
   rename_i ws act
-  obtain ⟨live, rest⟩ := both_ok ok
+  obtain ⟨range, other⟩ := both_ok ok
+  obtain ⟨live, rest⟩ := both_ok other
   obtain ⟨answers, all⟩ := both_ok rest
   have look : p.look (s.inst ρ) = .ok (insts ρ ws, none) := by
     apply look_ok (p := p) (v := s.inst ρ) (action_sound sat act)
-    · simp [Program.slots, empty.1, empty.2]
+    · apply slots_hold (T := fun _ => p.prog) rfl
+      · intro bounded
+        have agree := within_agrees (defs := p.prog.defs) (n := typeDepth) (t := p.state) (s := s) sat
+        simp only [inBounds, bounded, ite_true] at range
+        rw [range] at agree
+        exact agree
+      · simp [empty]
     · unfold alive at live
       split at live
       · rename_i h

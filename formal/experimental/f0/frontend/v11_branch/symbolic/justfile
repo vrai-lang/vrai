@@ -45,3 +45,12 @@ boundary-proofs build out lean dump:
 
 boundary-engine spock:
     python3 -B boundary_controls.py engine {{quote(spock)}}
+
+orders build out lean dump entry model:
+    python3 -B orders.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+orders-proofs build out lean dump:
+    python3 -B orders_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+orders-engine spock:
+    python3 -B orders_controls.py engine {{quote(spock)}}

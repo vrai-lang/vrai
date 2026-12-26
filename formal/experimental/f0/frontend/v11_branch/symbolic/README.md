@@ -10,6 +10,7 @@ A [separate experiment on progressing paths](PROGRESS.md) reuses the shape
 check for `potentially_always` and failures of `inevitably` without fairness.
 [Local witnesses](CHOICES.md) cover independent choices and changing next steps.
 [Boundary checks](BOUNDARY.md) handle values written on the last move.
+[Bounded paths](ORDERS.md) can also check step properties and declared ranges.
 
 In [fair recovery](../../../../../../spock/specs/fair_recovery.spock), the source
 asks two questions the finite reader leaves open. For `fair`, a run can reach

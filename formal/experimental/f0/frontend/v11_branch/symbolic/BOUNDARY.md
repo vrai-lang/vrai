@@ -21,8 +21,8 @@ The resulting invariant is the shape together with checked states that
 can never change. This gives safety and total predicates for the existing
 [local witness check](CHOICES.md). The theorem binds the resulting
 `SafeW` to the source graph. The parser export and Spock comparison
-remain outside Lean. The experiment declines invariant slots, bounded
-types, step properties, refinements and constraints.
+remain outside Lean. The experiment checks declared ranges and declines
+invariant slots, step properties, refinements and constraints.
 
 Use `just boundary` with the [arguments of `just prove`](README.md#checking-a-request).
 `just boundary-proofs` takes the first four arguments and `just boundary-engine`
