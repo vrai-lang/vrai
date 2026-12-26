@@ -53,7 +53,11 @@ gives the program `p.program N` with `N` as a variable, and these theorems:
 
 The command gets a graph, a model and a type, and has no other input. `FamilyReader`, `FamilyLoad` and `FamilyBridge` prove once, for any
 source, the parts of the reader that look at the names: that they are distinct and not reserved, the table of constructors, and
-the domain of a binder. The kernel evaluates the rest with the names as a variable.
+the domain of a binder. The kernel evaluates the rest with the names as a variable, except for
+assumptions of the form `!{x for x: T}.is_empty()`. For those, `populated_true` proves that collecting
+the atoms and forming a set leaves at least one element whenever the list of names is nonempty.
+The kernel checks the compiled function body and the complete list of assumptions. A predicate that
+needs two atoms can hold at the source and marker sizes and still fail at one.
 
 For a linked model, `FamilyRead` proves that inserting the variable list of atoms leaves the fixed keys
 distinct and introduces no rival names for visible constructors. If a source quantifies over `T` in `fairness`,

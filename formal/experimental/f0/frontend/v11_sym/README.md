@@ -66,6 +66,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
   For symbolic integers, including remainders, `intOrder_agrees` proves the comparison from the
   same bounds used for set insertion. A missing key faults on lookup and inserts in order on update.
   Replacement keeps the existing key by proved equality. `just symbolic-keys` checks these cases.
+- For a finite cell, `Cube.inDom` first checks the term's listed values. For a symbolic integer,
+  including one wrapped in unary constructors, `slotBounds_sound` proves membership from two bounds.
+  Each constructor keeps only alternatives with its tag and arity. The remaining list must contain
+  the entire integer interval in order. `just controls` tests gaps and `just diagnose` checks a
+  bounded payload and an overflowing expression from source.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
