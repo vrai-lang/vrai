@@ -74,13 +74,16 @@ ROWS = {
     "ProgressStatementV11.Claim": ("progress", "p1_progress.json", ["symbolic"],
                                    ["cli/exercises/fair_progress.py", "v11_progress/auto/fair_controls.py"],
                                    "All properties, steps and fairness together. No constraints or refinements."),
+    "FilterStatementV11.Claim": ("response", "p1_filter.json", ["symbolic"],
+                                 ["cli/exercises/fair_progress.py", "v11_progress/auto/filter_controls.py"],
+                                 "State constraints and a single fair action. The safety omissions remain. Uncounted."),
 }
 # The files that decide which statement a job proves, and that check it.
 DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release")
 DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/check.py"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 PROGRESS = ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
-            "v11_progress/auto/propose.py"]
+            "v11_progress/auto/fair.py", "v11_progress/auto/filtered.py", "v11_progress/auto/propose.py"]
 
 
 def digest(path: Path) -> str:

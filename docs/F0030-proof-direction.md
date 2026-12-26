@@ -46,8 +46,10 @@ already proves safety for every positive count on Pipeline.
   a proof stays open along with its fairness.
 * The experimental [fair progress selector](https://github.com/vrai-lang/vrai/pull/935)
   can discharge all properties and fairness by induction from the requested source
-  and imports. Require a full proof including any step properties. A state or step
-  constraint rules out this route. Preserve the earlier result and its omissions.
+  and imports. Require a full proof including any step properties. Under a state
+  constraint, try only the [filtered response](https://github.com/vrai-lang/vrai/pull/920).
+  Keep the constrained safety projection and its omissions of properties and fairness.
+  The response proof earns no credit. Revisit it after the next full corpus run.
 * The [26 December decision](#proof-scope-approved-26-december-2026)
   revises how the command identifies what varies. The model file stays unchanged.
 * **What counts as an every-size proof.** The theorem quantifies over the whole

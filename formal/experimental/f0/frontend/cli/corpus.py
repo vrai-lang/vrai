@@ -139,6 +139,7 @@ PARTS = {
     "fair": lambda v: isinstance(v, dict),
     "behavior": lambda v: isinstance(v, dict),
     "progress": lambda v: isinstance(v, dict),
+    "response": lambda v: isinstance(v, dict),
     "handlers": lambda v: isinstance(v, list) and bool(v)
     and all(isinstance(h, dict) and set(h) == {"effect", "handler", "position"} for h in v),
     "generics": lambda v: lists(v, {"copies", "idle"}) and bool(v["copies"] or v["idle"]),
@@ -167,6 +168,7 @@ SHAPES = {
     "OrbitStatementV11.Claim": ([["symmetry"]], []),
     "RankingStatementV11.Claim": ([["ranking"]], []),
     "ProgressStatementV11.Claim": ([["progress"]], ["step_properties"]),
+    "FilterStatementV11.Claim": ([["response"]], []),
 }
 
 
@@ -253,7 +255,7 @@ def evidenced(result: dict) -> None:
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
     if "temporal" in result:
         assert result["engine"] == "finite", ("temporal replay requires finite evidence", result)
-    if "progress" in result:
+    if {"progress", "response"} & result.keys():
         progress(result)
     if status == "assumptions-refuted":
         failure = result.get("failure")
@@ -464,17 +466,26 @@ NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "bran
 
 
 def progress(result: dict) -> None:
-    """The ordinary proof discharges every property and fairness clause together."""
-    request = statement(result, "ProgressStatementV11.Claim")
+    """The two source proofs decide every property. Only the ordinary one discharges omissions."""
+    held = "response" in result
+    key, claim = ("response", "FilterStatementV11.Claim") if held else ("progress", "ProgressStatementV11.Claim")
+    request = statement(result, claim)
     assert isinstance(request, str) and result["engine"] == "induction", result
     assert not {"inductive", "hidden", "omissions"} & result.keys(), result
-    proof = result["progress"]
+    proof = result[key]
     assert isinstance(proof, dict) and set(proof) == {"request", "properties", "strong"}, result
     assert proof["request"] == request and count(proof["properties"]) and proof["properties"] > 0, result
     strong = proof["strong"]
     assert isinstance(strong, list) and strong and all(type(s) is bool for s in strong), result
     origin = result["receipt"].get("invariants")
-    assert result["status"] == "verified-full" and origin in ("proposed", "declared"), result
+    if held:
+        assert result["status"] == "verified-projected" and origin == "declared" and len(strong) == 1, result
+        scope = result["scope"]
+        assert scope["constraints"] and not scope["pending"], result
+        assert all(k == "constraints" and count(i) for k, i in scope["constraints"]), result
+        assert sorted(k for k, _ in scope["omitted"]) == ["fairness", "properties"], result
+    else:
+        assert result["status"] == "verified-full" and origin in ("proposed", "declared"), result
 
 
 def ranked(want: dict, result: dict) -> dict:
@@ -605,7 +616,7 @@ def widened(want: dict, result: dict) -> dict:
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
     if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
-                              "ranking", "progress"} & result.keys():
+                              "ranking", "progress", "response"} & result.keys():
         return want
     for key in ("inductive", "hidden", "step_properties"):
         if key not in result:

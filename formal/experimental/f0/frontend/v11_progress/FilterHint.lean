@@ -95,7 +95,7 @@ private def filterMain (args : List String) : IO UInt32 := do
     let d ← (pair c (pairs₁ changeCost (changed r) fun T => Progress.Filter.change T r) c.base.next).run here
     parts := parts ++ written cost opts.piece s!"answer{n}" a ++ written firstCost opts.piece s!"ready{n}" b ++
       written changeCost opts.piece s!"change{n}" d
-  IO.FS.writeFile out ((Json.mkObj (("count", .num js.length) :: parts)).compress ++ "\n")
+  IO.FS.writeFile out ((Json.mkObj (("count", .num js.length) :: ("strong", .bool l.strong) :: parts)).compress ++ "\n")
   return 0
 
 /-- Both writers share the request reader. The kernel rechecks the scope of the chosen claim. -/

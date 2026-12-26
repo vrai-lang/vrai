@@ -14,4 +14,10 @@ def progress : List Name :=
 
 def steps : List Name := [`F0.V11.Sym.safeS, `F0.V11.Sym.edge_sound, `F0.V11.readS]
 
+def response : List Name :=
+  [`F0.V11.Fairness.Fair, `F0.V11.judgedOfT, `F0.V11.fairnessOf,
+   `F0.V11.Progress.served_sound, `F0.V11.Progress.answered_sound, `F0.V11.Progress.Filter.read,
+   `F0.V11.Progress.Filter.proved, `F0.V11.Progress.Filter.Service.continues, `F0.V11.Progress.Filter.responds,
+   `F0.V11.Progress.Filter.admitted_sound, `F0.V11.Progress.Filter.first_sound, `F0.V11.Progress.Filter.change_sound]
+
 end ProgressAudit
