@@ -16,3 +16,13 @@ symbolic build auto native out lean dump +models: (build build lean)
 
 collection-controls build out lean dump spock: (build build lean)
     python3 -B controls_collections.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+# Experimental stronger check on the loaded program.
+eager build out lean dump +models: (build build lean) (build build lean "RenameEagerCert")
+    python3 -B eager.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
+
+eager-symbolic build auto native out lean dump +models: (build build lean) (build build lean "RenameEager")
+    python3 -B eager.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" --induction "{{auto}}" "{{native}}" {{models}}
+
+eager-controls build out lean dump spock: (build build lean) (build build lean "RenameEagerCert")
+    python3 -B controls_eager.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
