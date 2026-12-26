@@ -24,4 +24,8 @@ at every reachable state and a fair continuation from every such state. -/
 def Holds (g : Graph) (m : String) (k : Occurrence) : Prop :=
   ∃ c j, read g m k = some (c, j) ∧ j.at_ = k ∧ (TwoContext.mk c [j]).Holds j
 
+/-- An actual violating behavior under the same expanded fairness. -/
+def Broken (g : Graph) (m : String) (k : Occurrence) (l : Loop V) : Prop :=
+  ∃ c j, read g m k = some (c, j) ∧ j.at_ = k ∧ (TwoContext.mk c [j]).Refutes j l.run
+
 end F0.V11.QInd

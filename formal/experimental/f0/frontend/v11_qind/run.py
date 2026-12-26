@@ -17,10 +17,9 @@ MODULES = {
     TWO: ["V11Two", "V11TwoCert", "V11TwoQuote"],
     PROGRESS: ["Progress", "ProgressSchedule"],
     HERE: ["QActions", "QRead", "QCheck", "QProof", "QQuote",
-           "QDrain", "QWindows", "QFall", "QRecur", "QPlan", "QWriter"],
+           "QDrain", "QWindows", "QFall", "QRecur", "QPlan", "QTrace", "QWriter"],
 }
-NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo",
-         "F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
+NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo"]
 ROOT_NAME = "F0.V11.QInd.Result.result"
 
 
@@ -43,9 +42,24 @@ def parts(name: str, test: str, count: int) -> str:
     return "\n".join(lines)
 
 
-def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None) -> str:
+def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None, broken: bool) -> str:
     literal = json.dumps(model, ensure_ascii=False)
     request = f'(inputGraph% "input.json") {literal} ⟨{pos},{index}⟩'
+    header = f"""import QQuote
+namespace F0.V11.QInd.Result
+set_option Elab.async false
+set_option maxRecDepth 65536
+def pair : TemporalContext × JudgedTwo := qind% "input.json" {literal} {pos} {index}
+theorem bound : QInd.read {request} = some pair := kernel_rfl%
+"""
+    if broken:
+        return header + f"""
+def l : Loop V := lasso% "box.json" "{pos}.{index}"
+theorem checks : (TwoContext.mk pair.1 [pair.2]).refutes pair.2 l = true := kernel_rfl%
+theorem result : Broken {request} l :=
+  ⟨pair.1,pair.2,bound,kernel_rfl%, TwoContext.refutes_sound checks⟩
+end F0.V11.QInd.Result
+"""
     if ranks is None:
         setup = "def e := direct"
         lemma, proved = "holds", "setup"
@@ -57,14 +71,8 @@ def supportAll := support b f plan.holders
 {parts("ranks", "supportAll", ranks)}'''
         lemma = "Plan.holds"
         proved = "Bool.and_eq_true_iff.mpr ⟨setup,ranks_all⟩"
-    return f"""import QPlan
-import QQuote
-namespace F0.V11.QInd.Result
-set_option Elab.async false
-set_option maxRecDepth 65536
+    return "import QPlan\n" + header + f"""
 def b : Box := ⟨sym% "box.json" "shape", sym% "box.json" "dom"⟩
-def pair : TemporalContext × JudgedTwo := qind% "input.json" {literal} {pos} {index}
-theorem bound : QInd.read {request} = some pair := kernel_rfl%
 def p := pair.1.base
 def f := pair.1.fairness
 def j := pair.2
@@ -103,24 +111,30 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
         if tag == "open":
             statuses[k] = "open"
             continue
-        if tag not in ("candidate", "ranked"):
+        if tag not in ("candidate", "ranked", "counterexample"):
             raise SystemExit(f"unexpected writer result {tag}")
+        broken = tag == "counterexample"
         count = int(ranks) if tag == "ranked" else None
         name = f"Result{k[0]}_{k[1]}"
         start = time.monotonic()
+        source = proof(model, *k, int(n), int(m), count, broken)
         try:
-            code, log = lane.compile(d, name, proof(model, *k, int(n), int(m), count), seconds=240)
+            code, log = lane.compile(d, name, source, seconds=240)
         except subprocess.TimeoutExpired:
             statuses[k] = "open (kernel timeout)"
             continue
         if code:
             raise SystemExit(f"kernel refused {name}\n{log[:1000]}")
         print(f"{name} kernel {time.monotonic() - start:.1f}s", flush=True)
-        route = ["F0.V11.QInd.Plan.holds", "F0.V11.QInd.drains"] if count is not None else ["F0.V11.QInd.holds"]
+        if broken:
+            route = ["F0.V11.TwoContext.refutes_sound"]
+        else:
+            route = ["F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
+            route += ["F0.V11.QInd.Plan.holds", "F0.V11.QInd.drains"] if count is not None else ["F0.V11.QInd.holds"]
         audit = lane.audit(d, name + "Audit", [name], {ROOT_NAME: NEEDS + route})[0]
         if audit[1] != "ok":
             raise SystemExit(str(audit))
-        statuses[k] = "checked"
+        statuses[k] = "refuted" if broken else "checked"
     return statuses
 
 

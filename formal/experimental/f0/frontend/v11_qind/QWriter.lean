@@ -1,4 +1,6 @@
 import QWindows
+import QTrace
+import V11TwoQuote
 import SymHint
 
 /-! Untrusted. Infer the shape of a symbolic state from the source type and
@@ -48,12 +50,20 @@ def main (args : List String) : IO Unit := do
   let f := ctx.temporal.fairness
   let js := b.next p
   let plan := propose b f
-  IO.FS.writeFile out (Lean.Json.mkObj [("shape", enc s), ("dom", enc b.dom),
-    ("plan", at_ 0 [enc plan.holders, enc plan.measures])]).compress
+  let mut failures := []
+  let mut paths : Option (List (Loop V)) := none
   IO.println s!"jobs\t{js.length}\t{(b.fairJobs f).length}\t{plan.measures.length}"
   for a in all.answers do
     let k := a.query.at_
-    let some (_, j) := QInd.read g model k | continue
+    let some (t, j) := QInd.read g model k | continue
     if b.check p f j then IO.println s!"candidate\t{k.position}\t{k.index}"
     else if plan.check b p f j then IO.println s!"ranked\t{k.position}\t{k.index}"
-    else IO.println s!"open\t{k.position}\t{k.index}"
+    else
+      if paths.isNone then paths := some (traces p f 300)
+      let c := TwoContext.mk t [j]
+      if let some l := (paths.getD []).find? (c.refutes j) then
+        failures := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("lasso", l.toJson)]) :: failures
+        IO.println s!"counterexample\t{k.position}\t{k.index}"
+      else IO.println s!"open\t{k.position}\t{k.index}"
+  IO.FS.writeFile out (Lean.Json.mkObj [("shape", enc s), ("dom", enc b.dom),
+    ("plan", at_ 0 [enc plan.holders, enc plan.measures]), ("properties", Lean.Json.mkObj failures)]).compress

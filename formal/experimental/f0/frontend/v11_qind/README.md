@@ -80,3 +80,18 @@ suffices, but the decrease is required of them all.
 [The shutter control](controls/window.spock) separates strong from weak
 fairness. Its second negative control leaves the outstanding list unchanged.
 The kernel tries the original proposal against both changed inputs.
+
+## Counterexamples
+
+When induction fails, [QTrace](QTrace.lean) tries a round-robin schedule of
+changing fair actions, sharing 300 trace states across starts and properties.
+Revisiting a state only proposes a loop. The existing two-state checker must
+establish that it starts legally, takes clean steps, meets every fairness
+requirement and violates the selected formula. The result is `QInd.Broken`,
+bound to the same graph and occurrence as the positive statement.
+
+Both `acp_nb::all_abort` and `acp_nb::all_commit` fail at 4.0. Spock reports
+a property violation after visiting 4,284 states in each model. Independent
+16-state traces pass the kernel and root audit. The search is incomplete.
+For example, it misses the counterexample that Spock finds when the shutter
+control uses weak fairness. That case stays open and the positive proof fails.

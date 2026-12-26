@@ -41,11 +41,16 @@ def run_cases(lane: Lane, engine: Path, model: str, cases: dict[str, tuple[str, 
         graph = subprocess.run([lane.dump, "input.spock"], cwd=d, capture_output=True, check=True, timeout=60)
         (d / "input.json").write_bytes(graph.stdout)
         statuses = check(lane, d, model)
-        wanted = "checked" if expected == "ok" else "open"
+        if expected == "ok":
+            wanted = "checked"
+        elif expected is None or name == "intermittent":
+            wanted = "open"
+        else:
+            wanted = "refuted"
         if list(statuses.values()) != [wanted] * count:
             raise SystemExit(f"{name}: wanted {wanted}, got {statuses}")
         for pos, index in statuses:
-            if wanted != "open":
+            if wanted == "checked":
                 continue
             # Also try the successful proposal on the changed graph. A writer
             # that merely stopped proposing could otherwise hide a false proof.
@@ -69,7 +74,8 @@ end F0.V11.QInd
                                 cwd=d, capture_output=True, text=True, timeout=120)
         (d / "engine.log").write_text(report.stdout + report.stderr)
         data = json.loads(report.stdout)
-        if data["outcome"]["kind"] != expected or (expected == "ok" and data.get("unchecked")) or (expected != "ok" and not data["trace"]):
+        if (data["outcome"]["kind"] != expected or (expected == "ok" and data.get("unchecked"))
+                or (expected != "ok" and not data["trace"])):
             raise SystemExit(f"{name}: {report.stdout[:600]}")
         print(f"{name}: {wanted}, Spock {expected}", flush=True)
 
