@@ -30,6 +30,7 @@ sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT, export as corpus  # noqa: E402
 sys.path.append(str(HERE.parents[2]))
 from worker_limit import limited  # noqa: E402
+import shapes  # noqa: E402
 
 EXAMPLES = ROOT / "spock/examples"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -200,6 +201,7 @@ UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(s
       "impl Z { fn low(self) -> Bool { true } }\n")
 # The same with a constructor of two types, which only the expected type tells apart.
 TWO = UN.replace("| Un;", "| un;") + "type V = | un;\n"
+FIELDS = "type E = | A | B;\nstruct W { A: E }\ntype T = | C { A: E };\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
@@ -301,6 +303,17 @@ PROGRAMS = [
     ("a pattern of a closure binds the name of a later parameter", "",
      "[7].fold((1, 5), fn((x, y): (Int, Int), x: Int) { (x, y) }) == (7, 5)",
      "refused ok: a closure binds a name twice", "invariant"),
+    # a field without a pattern, whose name a constructor of its type has: in an arm that is the constructor
+    ("an arm has a field with the name of a constructor", FIELDS,
+     "match W { A: B } { W { A } => true, _ => false }", FALSE, None),
+    ("an arm has a field with the name of an only constructor", UN + "struct F { Un: U }\n",
+     "let Un = Z { a: 1 }; match (F { Un: U::Un }) { F { Un } => Un.low() }", FALSE, None),
+    ("an arm has a field of a variant with the name of a constructor", FIELDS,
+     "match (C { A: B }) { C { A } => true, _ => false }", FALSE, None),
+    ("an arm has a field with the name None", "struct W { None: Option<Int> }\n",
+     "match (W { None: Some(1) }) { W { None } => true, _ => false }", FALSE, None),
+    ("a let has a field with the name of a constructor", FIELDS,
+     "let W { A } = W { A: B }; A == B", MANY, None),
     ("a let has alternatives", UN, "let (Un | Un) = Un; true", "unread gap: a pattern that binds no name at 306",
      "refused"),
     ("an arm names a constructor", UN, "let u = Un; let Un = Z { a: 1 }; match u { Un => Un.low() }", MANY, None),
@@ -614,6 +627,8 @@ def main() -> None:
                   pool.submit(soundness), pool.submit(meaning)]
         sources = [pool.submit(changed, s) for s in SOURCES] + [pool.submit(small, s) for s in PROGRAMS]
         rows += [r for f in sources + proved for r in f.result()]
+    if SPOCK:
+        rows += shapes.compare(OUT / "shapes", limited(6), LEAN, BUILD / "lib", dump, engine)
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])

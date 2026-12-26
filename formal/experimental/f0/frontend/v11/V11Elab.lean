@@ -442,6 +442,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
       | .opt _, [x] =>
         if x.text == "None" then pure (.con 0 [], []) else
         if x.text.toList.head?.any Char.isUpper then no "unknown constructor" s else
+        if (ctorPath env none p).isSome then no "constructor of another type" s else
         pure (.bind, [(x.text, t)])
       | _, _ => match ctorPath env (some t) p, t, p.segments with
         | some (i, j, .none), .data d, _ =>
@@ -486,7 +487,8 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
       let rs ← (← fieldTypes env decls).mapM fun (x, t) => do
         match fs.find? (·.1.text == x) with
         | some (_, some p) => pattern env n t p
-        | some (_, none) => pure (Pat.bind, [(bare x, t)])
+        -- `C { A }` is `C { A: A }`, and that `A` is read as any other: it can be a constructor.
+        | some (f, none) => pattern env n t (.mk (.path ⟨[⟨bare x, f.span⟩], f.span⟩) f.span)
         | none => if rest then pure (.wild, []) else no "missing payload field" s
       pure (.con j (rs.map (·.1)), rs.flatMap (·.2))
     | .bitVec _ => no "pattern" s
@@ -741,9 +743,10 @@ def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
         | _ => no "binder domain" s
     let (step, ls) ← match p with
       | .mk (.path ⟨[x], _⟩) _ => pure ((dom, none), (x.text, t) :: ls)
-      | p => do
+      | .mk (.tuple _) _ => do
         let (q, bs) ← letPattern env t p s
         pure ((dom, some q), bindAll bs (("", t) :: ls))
+      | _ => no "a binder is a name or a tuple of names" s
     let (steps, ls) ← r.bindersOf env sequences acts ls rest
     pure (step :: steps, ls)
 

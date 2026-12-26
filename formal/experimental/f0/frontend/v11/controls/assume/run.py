@@ -139,6 +139,9 @@ SOURCES: list[Change] = [
      [("type Color;\n", KINDS.replace("Un;", "un;") + "type V = | un;\n"),
       ("    N + 1 == 5\n", "    let p = (Z { a: 1 }, U::un); let (un, un) = p; un.low()\n")],
      "refused repeated name at 789", "false"),
+    ("an arm has a field with the name of a constructor", "assume", "checked", "assume",
+     [("type Color;\n", "type Color;\ntype E = | A | B;\nstruct W { A: E }\n"),
+      ("    N + 1 == 5\n", "    match W { A: B } { W { A } => true, _ => false }\n")], "false 1", None),
     ("the list is there twice", "assume", "checked", "assume", [(LIST, f"{LIST}\n{LIST}")],
      UNREAD + "duplicateEntry", None),
     ("a constant has no value", "assume", "checked", "assume", [("    const LOW = 3;\n" + LIST, LIST)],
@@ -374,7 +377,7 @@ def proof(model: str, want: str, lines: list[list[str]]) -> str:
     """The proof of a result, from the lines that the search printed."""
     kind, *rest = want.split()
     if kind == "refused":
-        why = want.removeprefix("refused ").removeprefix("stop: constant ")
+        why = re.sub(r" at \d+$", "", want.removeprefix("refused ").removeprefix("stop: constant "))
         if want.startswith(UNREAD) or why == "atom domain" or why.startswith("unknown name"):
             return "theorem root : SilentA graph model := silent_of_unreadA kernel_rfl%\n"
         return f"theorem root : SilentA graph model := silent_of_refusedA (why := {json.dumps(why)}) kernel_rfl%\n"
