@@ -99,6 +99,30 @@ spent 80 seconds retrieving the cache and 4 seconds building from it.
 The compiled Mathlib library used about 6.4 GiB on disk.
 Cold build time and the bridge’s own cost remain unmeasured.
 
+## Standalone fairness (approved 26 December 2026)
+
+For a fixed model that declares fairness without a temporal property or a
+fair refinement request, safety alone leaves `fairness` open. The experimental
+[continuation claim](../formal/experimental/f0/frontend/statement_v11/ContinuationStatementV11.lean)
+requires Lean to check every expanded action at every reachable state. From
+each such state, one legal infinite continuation must satisfy **all** weak
+and strong fairness clauses together. A fair path from the initial state
+can miss a reachable branch with no fair future.
+
+Only this evidence removes the fairness occurrence. Every other omission
+remains, and only an empty omission list permits a full result. The finite
+checker reuses the safety closure. A missing witness, a faulty action, an
+empty clause expansion or safety induction alone leaves fairness open.
+The safety verdict stands in each case. The claim establishes consistency
+of the declarations and makes no termination guarantee. The CLI
+`exercise-some` group `continuation` checks the distinction.
+
+The experimental CLI binds the ordered clause instances to the request,
+statement, model and contents of the entry and each import in the checked
+graph. The corpus check recomputes that digest before removing the exact
+fairness occurrence. This catches stale or swapped evidence in saved
+results. Receipts remain unsigned and rely on the audited checker run.
+
 ## Proof scope (approved 26 December 2026)
 
 On both backends, inputs the selected model leaves unset vary together under

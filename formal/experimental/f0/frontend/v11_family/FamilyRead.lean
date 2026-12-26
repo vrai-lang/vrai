@@ -149,7 +149,8 @@ structure Parts where
   more : List Nat
 
 /-- With `named`, that list stands for the declared invariants. -/
-def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : MetaM Parts := do
+def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
+    (onMissing : String → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
   let (plan, filters) ← match prepare g m with
     | .ok r => pure r
     | .error e => throwError "admission: {e}"
@@ -159,7 +160,9 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : Met
   let es := match named with
     | some e => (entriesOf model).filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
     | none => entriesOf model
-  let (_, env) ← ofLoad "environment" (environment items es)
+  let loaded := environment items es
+  if let .gap (.name x) := loaded then onMissing x
+  let (_, env) ← ofLoad "environment" loaded
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
   let (program, init, more) ← ofLoad "functions" <|
@@ -187,13 +190,33 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
     | .set k e _ => if k.text == "inductive" then some e else none
     | _ => none
 
+/-- Check a single renaming at the original size with the reader in the claim.
+The larger list used to find the program is not evidence of a name dependency. -/
+private def losesName (g : Graph) (m T x y : String) : Bool :=
+  match domains g m T with
+  | [old] =>
+    let ls := old.map fun a => if a.text == x then { a with text := y } else a
+    old.any (·.text == x) && x != y && fresh g T ls &&
+      match readC (withAtoms g m T ls) m with
+      | .error (.gap (.name z)) => z == x
+      | _ => false
+  | _ => false
+
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
 def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
-  let reserved := taken g T
-  let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !reserved.contains x.text) |>.take n
-  pure (n, ← partsOf (withAtoms g m T names) m named)
+  -- Markers must not accidentally keep an atom used in a fixed binding.
+  -- Each excluded spelling can remove at most one candidate.
+  let old := (domains g m T).flatten
+  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
+  let names := (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
+    |>.filter (fun x => !excluded.contains x.text) |>.take n
+  let explain (x : String) : MetaM Unit := do
+    let some y := names.head? | return
+    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]
+    if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+      throwError "environment: renaming {T} atom {x} to {y.text} at size {old.length} leaves a fixed binding with unknown name {x}"
+  pure (n, ← partsOf (withAtoms g m T names) m named explain)
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do

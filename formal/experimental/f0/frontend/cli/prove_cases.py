@@ -41,6 +41,11 @@ def main(binary: Path) -> None:
         assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
         return report
 
+    # A fixed map still uses its original keys after the type is varied.
+    jugs = prove(SPECS / "die_harder.spock", "three_and_five", "Jug", exit_code=15)
+    assert jugs["scope"] == "every" and not jugs["checked"], jugs
+    assert "renaming Jug atom j1 to " in jugs["result"]["reason"], jugs
+
     ledger = EXAMPLES / "stock_ledger.spock"
     commit = SPECS / "tcommit.spock"
     fixed = prove(commit, "three_rms")
@@ -114,6 +119,15 @@ def main(binary: Path) -> None:
     prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "other.spock"
+        # A source atom may happen to have the same spelling as a reader marker.
+        plain = (Path(__file__).resolve().parents[1] / "v11_family/controls/plain.spock").read_text()
+        source.write_text(plain.replace("type RM;", "type RM;\nconst LEADER: RM;")
+                          .replace("rm -> false", "rm -> rm == LEADER")
+                          .replace("{r1, r2, r3};", "{atom0, r2, r3};\n    const LEADER = atom0;"))
+        dependent = prove(source, "three", "RM", exit_code=15)
+        assert dependent["fixed"]["LEADER"] == "atom0" and not dependent["checked"], dependent
+        assert "renaming RM atom atom0 to " in dependent["result"]["reason"], dependent
+
         handshake = (SPECS / "asynch_interface.spock").read_text()
         for old, new, reason in (
             ("1 - self.rdy", "2 - self.rdy", "outside the declared control cases"),
