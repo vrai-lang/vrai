@@ -134,10 +134,9 @@ within the sequence, allowing an empty interval. The writer can then use its quo
 middle without listing all possible endpoint values. This also works for readings taken halfway to the
 end of an unsorted strip.
 
-Look for ordering, a pivot separating the part before the interval from the part after it, and a cursor
-that is either just before the first position or points to an occurrence of the pivot. A control value
-can require that the interval is empty or that the cursor is set. As for phases, the writer tries these
-laws independently and must derive the original assertions.
+If every sampled sequence is non-empty, try a positive length. If every sequence is sorted, try
+ordering each pair of adjacent elements. As for phases, the writer tries these laws independently
+and must derive the original assertions.
 
 ## When a candidate is used
 
