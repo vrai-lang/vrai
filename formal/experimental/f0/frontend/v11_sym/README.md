@@ -137,6 +137,11 @@ What costs too much to check is unknown as well.
   while it picks the start, as `coffee_can` does in a `require`. Those questions count towards the two places where a form may
   be cut. Otherwise `x <= 0 || x <= 1 || ...` in the source would let a proof take `x` value by value.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
+  To show that a step exists, a live pick may use one comparison that the deterministic prefix of the next
+  action requests, including a condition inside its return value. Undoing that cut must expose the same question
+  or its complement before any witness choice. The proof of `dial` uses one such comparison. A proof that visits
+  each tick still fails. In `nearby` the proof isolates zero where the source allows zero and one. In
+  `chosen_guard` the comparison belongs to a chosen arm. Neither comparison earns credit.
 
 ### What it costs and what it misses
 
