@@ -708,4 +708,66 @@ theorem total_sound {T : Tables} {tb : Table} : ∀ {k want x n env e t},
           · cases h
         · cases h
 
+def comparable (ev : Core → Sr) (a b : Core) : Bool :=
+  match ev a, ev b with
+  | .ok _, .ok _ => true
+  | _, _ => false
+
+theorem comparable_sound {T : Tables} {x : Ctx} {n env a b}
+    (h : comparable (sev (T .model) x.cube n env) a b = true) :
+    TotalBool T .model none x (n + 1) env (.op .eq [a, b]) ∧
+    TotalBool T .model none x (n + 1) env (.op .ne [a, b]) := by
+  unfold comparable at h
+  split at h <;> try contradiction
+  rename_i r s u w
+  constructor <;> intro ρ v
+  · refine ⟨(r.inst ρ).same (s.inst ρ), ?_, rfl⟩
+    change (evals (eval (T .model) n _) [a, b]).bind _ = _
+    simp only [evals, sev_ok v.sat u, sev_ok v.sat w]; rfl
+  · refine ⟨!(r.inst ρ).same (s.inst ρ), ?_, rfl⟩
+    change (evals (eval (T .model) n _) [a, b]).bind _ = _
+    simp only [evals, sev_ok v.sat u, sev_ok v.sat w]; rfl
+
+/-- A Boolean result is enough when tabulating a map. Check both arms of a conditional
+and compare only the definedness of the operands of equality. No decision about the
+result of the comparison, or the truth of the condition, escapes into the next row. Leave recursive calls to
+the ordinary evaluator, since this check also visits branches that may be unreachable. -/
+def boolResult (T : Tables) : List Nat → Ctx → Nat → List Sv → Core → Bool
+  | _, _, 0, _, _ => false
+  | calls, x, n + 1, env, e =>
+    let ev := sev (T .model) x.cube n env
+    match e with
+    | .ite c a b => boolResult T calls x n env c &&
+        (boolResult T calls (x.assume ⟨.model, n, env, c, true⟩) n env a &&
+         boolResult T calls (x.assume ⟨.model, n, env, c, false⟩) n env b)
+    | .op .not [a] => boolResult T calls x n env a
+    | .op .eq [a, b] | .op .ne [a, b] => comparable ev a b
+    | .let_ a b => match ev a with
+      | .ok s => boolResult T calls x n (s :: env) b
+      | _ => false
+    | .call f args => match sEvals ev args, nth (T .model).funcs f with
+      | .ok ss, some b => !calls.contains f && boolResult T (f :: calls) x n (sFrame ss []) b
+      | _, _ => false
+    | _ => Total.check T .model 1 none x (n + 1) env e .leaf
+
+theorem boolResult_sound {T} : ∀ {calls x n env e}, boolResult T calls x n env e = true →
+    TotalBool T .model none x n env e
+  | _, _, 0, _, _, h => by cases h
+  | calls, x, n + 1, env, e, h => by
+    simp only [boolResult] at h
+    split at h
+    · simp only [Bool.and_eq_true] at h
+      exact total_ite (boolResult_sound h.1) (boolResult_sound h.2.1) (boolResult_sound h.2.2)
+    · exact total_flip (boolResult_sound h)
+    · exact (comparable_sound h).1
+    · exact (comparable_sound h).2
+    · split at h <;> try contradiction
+      rename_i val
+      exact total_let val (boolResult_sound h)
+    · split at h <;> try contradiction
+      rename_i vals found
+      simp only [Bool.and_eq_true] at h
+      exact total_call vals found (boolResult_sound h.2)
+    · exact total_sound h
+
 end F0.V11.Sym

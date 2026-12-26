@@ -1736,6 +1736,20 @@ def entering : Goal Land where
     let j ← job
     return lands j.c j.h (← j.frames.get).toList x s t
 
+/-- Try one ordinary landing for every valuation of a returned map. Fall back to
+the usual splits if a constraint or predicate needs correlations between cells. -/
+def tabulatedStep (c : Context) (h : Hint) (x : Ctx) : Option (Cert Landing) := do
+  guard c.steps.isEmpty
+  let some (.ret e) := nth c.base.prog.acts c.base.next | none
+  let (y, s) ← tabulate (tables c.base.prog h) x [h.shape] (budget - 2) e
+  let .need _ := sev c.base.prog x.cube (budget - 2) [h.shape] e | none
+  let .ok σ := fitting y.cube h.shape s (Array.replicate h.cube.doms.length none) | none
+  let cells := (seating y.cube h.cube.doms σ).map (·.getD (.val (.bool false)))
+  let yes := Why.case (.leaf ())
+  let t := Land.keep (List.replicate (limits c).length yes) cells (List.replicate h.preds.length yes)
+  guard (land c h [] y s t)
+  return .done (.leaf t)
+
 /-- The same of a successor beside its source, under step constraints. -/
 def crossing : Goal Land where
   land := fun x p => do
@@ -2274,7 +2288,7 @@ def owning (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (List (Ca
         | stop "the range check" x
       pure t
     else pure (.leaf ())
-  let live ← if p.deadlock then living x step else pure (.leaf (.pick []))
+  let live ← if p.deadlock && !(step.isSome && returns p) then living x step else pure (.leaf (.pick []))
   let invs ← p.invariants.mapM (owningOne · x)
   let all := range.map (fun _ => .range (.leaf ())) :: live.map (.live ∘ .leaf) :: invs
   if j.log then (← IO.getStderr).putStrLn s!"own: {all.map (Case.weight Own.weight)}"
@@ -2990,8 +3004,11 @@ def writeWith (strengthen : Skeleton → Skeleton)
     if let some m ← (dead x).run second then
       throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
     let checks := SourceChecks.mk x.hyps.length (← IO.mkRef {})
-    let run ← guarded { second with checks := some checks }
-      (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
+    let run ← match tabulatedStep c h x with
+      | some t => pure t
+      | none =>
+        guarded { second with checks := some checks }
+          (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
     let own ← guarded { second with phase := "own" } (owning x (some run))
     let judging_ ← match judged with

@@ -63,6 +63,15 @@ def forked : Act := .arms [.require (.call 0 [.var 0]) (.ret (.var 0)), .ret (.v
 def first : Cert Why := .guard (.call (each3 0)) (.done (.hyp 0))
 
 def maps (ks vs : List V) : Act := .any (.op .maps [.lit (.list ks), .lit (.list vs)]) (.ret (int 1))
+/-- A single leaf has to prove the lookup for every possible input bit. -/
+def tabulated (keys : List V) (other : Core) (mustHold : Bool := false) : Bool :=
+  let value := Core.ite (.var 1) (.op .eq [.var 0, int 0]) other
+  let result := Core.op .toMap [.collect (.lit (.list keys)) (.list [.con 0 [.var 0, value]])]
+  let goal := fun (x : Ctx) (s : Sv) (_ : Unit) => match sGet x.cube [s, .val (.int 0)] with
+    | .ok b => b.wanted x.cube (if mustHold then some true else none)
+    | _ => false
+  check T goal noHoles 64 (ctx [bools]) [] 64 [.cell 0] (.ret result) (.done ())
+
 def many (n : Nat) : List V := (List.range n).map fun i => .int (Int.ofNat i)
 
 /-- The pattern hides cell 0 and shows cell 1. Function 0 reads the first field of a pair. -/
@@ -135,9 +144,9 @@ def among (gs : List Bit) : Bool :=
   | _ => false
 
 /-- What a comprehension over the one element 7 makes of this condition on cell 0, and what else it gives. -/
-def sieve (cond : Core) (other : V) (want : Sv) : Bool :=
-  match sev model asked 64 [.cell 0] (.collect (.lit (.list [.int 7])) (.ite cond (.list [.var 0]) (.lit other))) with
-  | .ok s => asked.equal s want
+def sieve (cond : Core) (other : V) (want : Sv) (c : Cube := asked) : Bool :=
+  match sev model c 64 [.cell 0] (.collect (.lit (.list [.int 7])) (.ite cond (.list [.var 0]) (.lit other))) with
+  | .ok s => c.equal s want
   | _ => false
 def isOne : Core := .op .mem [.var 1, .lit (.list [.int 1])]
 

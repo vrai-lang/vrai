@@ -857,7 +857,8 @@ def Cube.bitFor (c : Cube) (i : Nat) (f : V → Bool) : Option Bit :=
   | some (.mark ..) => if f (.bool true) && !f (.bool false) then some (.cell i) else none
   | some (.fin us) => match c.markOf i (us.filter f) with
     | some n => some (.cell n)
-    | none => none
+    -- A Boolean cell can serve as its own mark when the filter tests the bit itself.
+    | none => if us.all (fun u => aBool u && beqBool (isYes u) (f u)) then some (.cell i) else none
   | _ => none
 
 /-- A body that gives one element or none, as a cell decides. -/

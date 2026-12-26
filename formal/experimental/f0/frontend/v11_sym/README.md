@@ -65,6 +65,32 @@ and a proof that needs a hint, a template or a setting of its own does not count
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
   enters the invariant or is excluded.
 
+## Checking a returned map one key at a time
+
+A direct return can build a Boolean map over known keys, possibly inside single-field
+constructors. Splitting on every input bit to learn the whole map can produce `2^n`
+cases for `n` bits. When the ordinary evaluator asks for a split, `tabulatedStep`
+tries one certificate for all settings of the output bits. It uses the same invariant,
+constraints and landing check. If these need a relation between bits that this loses,
+the writer can still split as usual.
+
+- `boolResult_sound` proves that the value at **each** key evaluates to a Boolean. It
+  checks both branches of a conditional and both operands of an equality at their
+  original fuel. A filter can use a Boolean cell as its own indicator only if the
+  filter agrees with that bit throughout the cell's domain (`bitFor_sound`).
+- `rows_total` collects the actual values for any assignment to the input. In
+  `tabMap_sound`, those values fill fresh cells without changing the old hypotheses.
+  `build_agrees` checks ordering and duplicate keys against the concrete map builder.
+  Thus the result really is one of the maps accepted by the landing. This rule
+  applies only at a final return with no pending action.
+- `returns_nonempty` uses the step proof's premise that the return succeeded without
+  a fault or a gap. Such a return has one result, so the empty path suffices for
+  deadlock checking. The CLI exercise `tabulated_return` replays a valid certificate
+  against a return with a fault in one row. The kernel must reject the step.
+
+The separate proof form audit follows exact symbolic returns. It cannot follow this
+fresh-cell rule. A successful CLI audit alone earns no general proof credit.
+
 ## Is a proof general?
 
 A certificate can go through the states of a model and still pass every check above, because the claim is true.
