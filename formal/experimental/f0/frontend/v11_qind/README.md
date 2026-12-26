@@ -120,3 +120,35 @@ In `scheduling_allocator::three_clients`, this proves 6.0
 16 fairness jobs share a next job. Spock accepts the model with nothing
 unchecked. The other two properties remain open. Allocation is weakly fair
 here, so availability at arbitrarily late times alone is insufficient.
+
+## A discriminator and its payload
+
+A state type can permit a command to be present with no payload. In that
+case evaluating a handler on the entire type may fault even though it
+never faults on a reachable state. [QInfer](QInfer.lean) pairs finite
+discriminators with payload fields of the same record, discards exclusions
+violated by starts or updates, and selects a subset sufficient to rule out
+faults. The writer may try a potential map key before deciding all the map's
+values. The order changes only the case split.
+
+[QExclusions](QExclusions.lean) checks that each forbidden pair in a
+successor would force a forbidden pair in the predecessor.
+[QRestricted](QRestricted.lean) can discard a fault only by proving that its
+source violates an exclusion. [QGrouped](QGrouped.lean) checks the bodies
+of a guarded group of fair actions against next, including a separate
+totality check for the guard. The original action still has to be enabled
+whenever the response is pending. [QRegion](QRegion.lean) requires that
+each state in the box satisfies the premise or the goal. The kernel checks
+each initial state and every branch of next under the strengthened
+invariant and proves existence of fair continuations in that region.
+
+For `flash_with_mutex::live`, nine such exclusions suffice to check 4.4
+(`rp_progress`). The replay covers 60 next branches and 44 fairness branches
+after splitting guarded groups. Spock accepts the model with nothing
+unchecked. Requests 4.0, 4.2 and 4.3 remain open.
+
+The independent [delivery control](controls/payload.spock) requires a
+recipient while a delivery is pending. Spock reports a failed choice if the
+recipient is missing at the start or after a send. Applying the original
+exclusion to each changed source fails in the kernel at the corresponding
+obligation. Both cases remain open for the property checker.

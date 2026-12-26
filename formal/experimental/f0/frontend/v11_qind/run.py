@@ -17,7 +17,7 @@ MODULES = {
     TWO: ["V11Two", "V11TwoCert", "V11TwoQuote"],
     PROGRESS: ["Progress", "ProgressSchedule"],
     HERE: ["QActions", "QRead", "QType", "QOp", "QTotal", "QCheck", "QProof", "QQuote",
-           "QBranches", "QShared",
+           "QBranches", "QShared", "QExclusions", "QDelta", "QRestricted", "QGrouped", "QRegion", "QInfer",
            "QDrain", "QWindows", "QFall", "QRecur", "QPlan", "QTrace", "QWriter"],
 }
 NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo"]
@@ -53,7 +53,7 @@ def copies(links: list[int | None]) -> str:
 
 
 def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None,
-          broken: bool, links: list[int | None] | None) -> str:
+          broken: bool, links: list[int | None] | None, region: bool) -> str:
     literal = json.dumps(model, ensure_ascii=False)
     request = f'(inputGraph% "input.json") {literal} ⟨{pos},{index}⟩'
     header = f"""import QQuote
@@ -78,6 +78,28 @@ def f := pair.1.fairness
 def j := pair.2
 def next := b.next p
 def fair := b.fairJobs f
+"""
+    if region:
+        if links is None or None in links:
+            raise ValueError("expected every fairness branch to be linked")
+        term = "True.intro"
+        for _ in links:
+            term = f"⟨⟨kernel_rfl%,kernel_rfl%,kernel_rfl%⟩,{term}⟩"
+        return "import QRegion\n" + header + f"""
+def r : Restriction := ⟨sym% "box.json" "exclusions", sym% "box.json" "keys"⟩
+def a : MatchPlan := ⟨sym% "box.json" "fuel", sym% "box.json" "links"⟩
+theorem setup : b.setup p f j = true := kernel_rfl%
+theorem cover : b.covered j = true := kernel_rfl%
+theorem start : p.starts.all (b.initial r) = true := kernel_rfl%
+theorem tables : common p.prog f.table = common f.table p.prog := kernel_rfl%
+theorem linked : Aligned next a.fuel (b.grouped f) a.links := {term}
+def indexed := next.zipIdx
+def valid := b.runAt r p f a
+{parts("indexed", "valid", steps)}
+theorem result : Holds {request} :=
+  ⟨pair.1,pair.2,bound,kernel_rfl%,
+   region_holds (t:=pair.1) (j:=j) (a:=a) setup cover start tables indexed_all linked⟩
+end F0.V11.QInd.Result
 """
     if links is not None:
         return "import QShared\n" + header + f"""
@@ -135,17 +157,19 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
         if tag == "open":
             statuses[k] = "open"
             continue
-        if tag not in ("candidate", "ranked", "counterexample", "shared"):
+        if tag not in ("candidate", "ranked", "counterexample", "shared", "region"):
             raise SystemExit(f"unexpected writer result {tag}")
         broken = tag == "counterexample"
         count = int(ranks) if tag == "ranked" else None
         name = f"Result{k[0]}_{k[1]}"
         start = time.monotonic()
         links = None
-        if tag == "shared":
+        if tag == "region":
+            links = json.loads((d / "box.json").read_text())["links"]
+        elif tag == "shared":
             props = json.loads((d / "box.json").read_text())["properties"]
             links = props[f"{k[0]}.{k[1]}"]["links"]
-        source = proof(model, *k, int(n), int(m), count, broken, links)
+        source = proof(model, *k, int(n), int(m), count, broken, links, tag == "region")
         try:
             code, log = lane.compile(d, name, source, seconds=240)
         except subprocess.TimeoutExpired:
@@ -158,7 +182,9 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
             route = ["F0.V11.TwoContext.refutes_sound"]
         else:
             route = ["F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
-            if links is not None:
+            if tag == "region":
+                route += ["F0.V11.QInd.region_holds", "F0.V11.QInd.kept_free", "F0.V11.QInd.checked_fair"]
+            elif links is not None:
                 route += ["F0.V11.QInd.shared_holds", "F0.V11.Sym.interp_extends"]
             elif count is not None:
                 route += ["F0.V11.QInd.Plan.holds", "F0.V11.QInd.drains"]

@@ -29,6 +29,12 @@ def main() -> None:
         "queue": (queue, "ok"),
         "duplicate": (queue.replace(".push(k)", ".push(k).push(k)"), "ok"),
     }, 1)
+    payload = (HERE / "controls/payload.spock").read_text()
+    run_cases(lane, engine, "payload", {
+        "payload": (payload, "ok"),
+        "empty_send": (payload.replace("recipient: Some(i)", "recipient: None"), "error"),
+        "empty_start": (payload.replace("stage: Idle", "stage: Ready", 1), "error"),
+    }, 1)
     window = (HERE / "controls/window.spock").read_text()
     run_cases(lane, engine, "window", {
         "window": (window, "ok"),
@@ -51,7 +57,7 @@ def run_cases(lane: Lane, engine: Path, model: str, cases: dict[str, tuple[str, 
             wanted = "open"
         elif expected == "ok":
             wanted = "checked"
-        elif expected is None or name == "intermittent":
+        elif expected in (None, "error") or name == "intermittent":
             wanted = "open"
         else:
             wanted = "refuted"
@@ -59,6 +65,9 @@ def run_cases(lane: Lane, engine: Path, model: str, cases: dict[str, tuple[str, 
             raise SystemExit(f"{name}: wanted {wanted}, got {statuses}")
         for pos, index in statuses:
             if wanted == "checked":
+                if name == "payload":
+                    if "region" not in (d / "search.log").read_text():
+                        raise SystemExit("expected an induction over the payload invariant")
                 if name == "queue":
                     # Keep the action body and swap only the bound arguments.
                     links = json.loads((d / "box.json").read_text())["properties"][f"{pos}.{index}"]["links"]
@@ -75,11 +84,22 @@ open F0.V11.QInd F0.V11.QInd.Result
             # that merely stopped proposing could otherwise hide a false proof.
             box = "../window/box.json" if model == "window" else "box.json"
             shared = ""
+            if model == "payload":
+                # Bind the same exclusions back to a graph with a reachable
+                # missing recipient. Refuse it at the start or on send.
+                box = "../payload/box.json"
+                test = ("p.starts.all (b.initial r)" if name == "empty_start" else
+                        "(b.next p).zipIdx.all (b.runAt r p f a)")
+                shared = f'''def p := pair.1.base
+def f := pair.1.fairness
+def r : Restriction := ⟨sym% "{box}" "exclusions", sym% "{box}" "keys"⟩
+def a : MatchPlan := ⟨sym% "{box}" "fuel", sym% "{box}" "links"⟩
+theorem excluded : {test} = false := kernel_rfl%'''
             if name == "duplicate":
                 shared = """theorem closure_refused :
     (b.next pair.1.base).all (b.shared pair.1.base pair.1.fairness pair.2) = false := kernel_rfl%"""
             code, log = lane.compile(d, f"Refused{index}", f'''import QPlan
-import QShared
+import QRegion
 import QQuote
 namespace F0.V11.QInd
 def pair : TemporalContext × JudgedTwo := qind% "input.json" "{model}" {pos} {index}
@@ -99,6 +119,8 @@ end F0.V11.QInd
                                 cwd=d, capture_output=True, text=True, timeout=120)
         (d / "engine.log").write_text(report.stdout + report.stderr)
         data = json.loads(report.stdout)
+        if expected == "error" and "choose found no element" not in data["outcome"].get("message", ""):
+            raise SystemExit(f"{name}: expected a missing recipient, got {data['outcome']}")
         if (data["outcome"]["kind"] != expected or (expected == "ok" and data.get("unchecked"))
                 or (expected != "ok" and not data["trace"])):
             raise SystemExit(f"{name}: {report.stdout[:600]}")

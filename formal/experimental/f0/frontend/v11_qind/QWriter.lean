@@ -1,5 +1,6 @@
 import QWindows
-import QShared
+import QInfer
+import QRegion
 import QTrace
 import V11TwoQuote
 import SymHint
@@ -52,6 +53,15 @@ def share (b : Box) (p : Program) (f : Fairness) (j : JudgedTwo) : Option (List 
   guard (js.all (b.shared p f j))
   return links
 
+def refineBox (b : Box) (p : Program) (f : Fairness) (j : JudgedTwo) :
+    Option (Restriction × MatchPlan) := do
+  guard (b.setup p f j && b.covered j)
+  let a ← Infer.pairJobs b p f
+  let r ← Infer.restrict b p
+  guard (p.starts.all (b.initial r))
+  guard ((b.next p).zipIdx.all (b.runAt r p f a))
+  return (r,a)
+
 def fields : Nat → Sv → List (QInd.Path × Nat)
   | 0, _ => []
   | _+1, .cell i => [([], i)]
@@ -97,6 +107,7 @@ def main (args : List String) : IO Unit := do
   let js := b.next p
   let plan := propose b f
   let mut properties := []
+  let mut region := []
   let mut paths : Option (List (Loop V)) := none
   IO.println s!"jobs\t{js.length}\t{(b.fairJobs f).length}\t{plan.measures.length}"
   for a in all.answers do
@@ -106,6 +117,10 @@ def main (args : List String) : IO Unit := do
       properties := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("links", Lean.toJson links)]) :: properties
       IO.println s!"shared\t{k.position}\t{k.index}"
     else if b.check p f j then IO.println s!"candidate\t{k.position}\t{k.index}"
+    else if let some (r,a) := refineBox b p f j then
+      region := [("exclusions",enc r.pairs), ("keys",enc r.keys),
+                 ("fuel",enc a.fuel), ("links",enc a.links)]
+      IO.println s!"region\t{k.position}\t{k.index}"
     else if plan.check b p f j then IO.println s!"ranked\t{k.position}\t{k.index}"
     else
       if paths.isNone then paths := some (traces p f 300)
@@ -114,5 +129,5 @@ def main (args : List String) : IO Unit := do
         properties := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("lasso", l.toJson)]) :: properties
         IO.println s!"counterexample\t{k.position}\t{k.index}"
       else IO.println s!"open\t{k.position}\t{k.index}"
-  IO.FS.writeFile out (Lean.Json.mkObj [("shape", enc s), ("dom", enc b.dom),
-    ("plan", at_ 0 [enc plan.holders, enc plan.measures]), ("properties", Lean.Json.mkObj properties)]).compress
+  IO.FS.writeFile out (Lean.Json.mkObj (region ++ [("shape", enc s), ("dom", enc b.dom),
+    ("plan", at_ 0 [enc plan.holders, enc plan.measures]), ("properties", Lean.Json.mkObj properties)])).compress

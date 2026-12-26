@@ -188,13 +188,29 @@ theorem Valid.step (h : Valid b p f) : ∀ v, b.Inside v → ∀ w ∈ p.edges v
   rw [eq] at m
   exact each _ (mem_dedup.mp m)
 
-theorem Valid.reached (h : Valid b p f) {v} (r : Reached p v) : b.Inside v := by
+/-- A proof may strengthen the state shape with additional invariants. The
+strengthened region must still admit a fair continuation at every state. -/
+structure Closed (b : Box) (p : Program) (f : Fairness) (I : V → Prop) : Prop where
+  inside : ∀ {v}, I v → b.Inside v
+  starts : ∀ v ∈ p.starts, I v
+  step : ∀ v, I v → ∀ w ∈ p.edges v, I w
+  acts : ∀ v, I v → ∀ k ∈ f.clauses, ∃ ws, f.changes k v = .ok ws ∧ ∀ w ∈ ws, w ∈ p.edges v
+
+theorem Valid.closed (h : Valid b p f) : Closed b p f b.Inside :=
+  ⟨id,h.starts,h.step,h.acts⟩
+
+variable {I : V → Prop}
+
+theorem Closed.reached (h : Closed b p f I) {v} (r : Reached p v) : I v := by
   induction r with
   | start m => exact h.starts _ m
   | step _ m ih => exact h.step _ ih _ m
 
-theorem Valid.continues (h : Valid b p f) {v} (i : b.Inside v) : Progress.Continues p f v := by
-  apply Progress.serves (I := b.Inside) _ _ h.step i
+theorem Valid.reached (h : Valid b p f) {v} (r : Reached p v) : b.Inside v :=
+  h.closed.reached r
+
+theorem Closed.continues (h : Closed b p f I) {v} (i : I v) : Progress.Continues p f v := by
+  apply Progress.serves (I := I) _ _ h.step i
   · intro v inside k m
     obtain ⟨ws, ran, _⟩ := h.acts v inside k m
     exact ⟨_, ran⟩
@@ -326,19 +342,21 @@ theorem preserve_sound {e : Extra} {r : Response} {v} (valid : Valid b p f)
   rw [eq]
   exact fun w m => each w (mem_dedup.mp m)
 
-theorem response_sound {r : Response} (valid : Valid b p f) (part : Form.leadsTo (.atom r.src) (.atom r.dst) ∈ j.form.conjuncts)
-    (all : Completed b p j direct p.prog) (some_ : f.clauses.any (b.finish f j r) = true)
+theorem response_sound {r : Response} (valid : Closed b p f I)
+    (keep : ∀ {v}, I v → TrueAt j r.src v → ¬ TrueAt j r.dst v →
+      ∀ w ∈ p.edges v, TrueAt j r.src w ∨ TrueAt j r.dst w)
+    (some_ : f.clauses.any (b.finish f j r) = true)
     {σ} (beh : p.Behaves σ) (fair : f.Fair σ) {n} (a : TrueAt j r.src (σ n)) :
     ∃ m, n ≤ m ∧ TrueAt j r.dst (σ m) := by
   obtain ⟨k, mem, finish⟩ := List.any_eq_true.mp some_
-  have progress : Progress.Ranked p f k (fun v => b.Inside v ∧ TrueAt j r.src v)
+  have progress : Progress.Ranked p f k (fun v => I v ∧ TrueAt j r.src v)
       (TrueAt j r.dst) (fun _ => 0) := by
-    refine ⟨mem, fun v i z => (finish_sound finish i.1 i.2 z).1, ?_, ?_⟩
+    refine ⟨mem, fun v i z => (finish_sound finish (valid.inside i.1) i.2 z).1, ?_, ?_⟩
     · intro v i z w step
-      rcases preserve_sound valid part all i.1 i.2 z w step with keep | done_
+      rcases keep i.1 i.2 z w step with keep | done_
       · exact .inr ⟨⟨valid.step v i.1 w step, keep⟩, Nat.le_refl _⟩
       · exact .inl done_
-    · exact fun v i z w _ takes => .inl ((finish_sound finish i.1 i.2 z).2 w takes)
+    · exact fun v i z w _ takes => .inl ((finish_sound finish (valid.inside i.1) i.2 z).2 w takes)
   exact progress.eventually beh.2 fair ⟨valid.reached (Progress.behaves_reached beh n), a⟩
 
 theorem mem_atom {x y : Nat} : ∀ {q : Form Nat},
@@ -355,7 +373,7 @@ theorem mem_atom {x y : Nat} : ∀ {q : Form Nat},
     simp [Form.atoms]
 
 theorem from_parts {t : TemporalContext} (head : b.basic t.base j = true)
-    (valid : Valid b t.base t.fairness)
+    (valid : Closed b t.base t.fairness I)
     (sat : ∀ σ, t.base.Behaves σ → t.fairness.Fair σ →
       (∀ v, Reached t.base v → ∀ i ∈ j.form.atoms, ∃ x, ∀ w, j.truth i (.list [v,w]) = .ok x) →
       ∀ part ∈ j.form.conjuncts, part.Sat (fun i h => j.truth i h = .ok true) (history σ) 0) :
@@ -363,7 +381,7 @@ theorem from_parts {t : TemporalContext} (head : b.basic t.base j = true)
   obtain ⟨_, atoms⟩ := Bool.and_eq_true_iff.mp head
   have answers : ∀ v, Reached t.base v → ∀ i ∈ j.form.atoms, ∃ x, ∀ w, j.truth i (.list [v,w]) = .ok x := by
     intro v reach i mi
-    obtain ⟨ρ, sat, rfl⟩ := valid.reached reach
+    obtain ⟨ρ, sat, rfl⟩ := valid.inside (valid.reached reach)
     obtain ⟨_, sc, pass⟩ := verified sat (List.all_eq_true.mp atoms _ mi)
     obtain ⟨x, hx⟩ := defined_some pass
     exact ⟨x, atom_sound sc hx⟩
@@ -382,12 +400,13 @@ theorem from_parts {t : TemporalContext} (head : b.basic t.base j = true)
     intro part mem
     exact sat σ beh fair answers part mem
 
-theorem holds_of_jobs {t : TemporalContext} (pre : b.setup t.base t.fairness j = true)
-    (all : Completed b t.base j direct t.base.prog)
-    (legal : ∀ x ∈ b.fairJobs t.fairness, Legal b t.base t.fairness x.2) :
+theorem respond {t : TemporalContext} (pre : b.setup t.base t.fairness j = true)
+    (valid : Closed b t.base t.fairness I)
+    (keep : ∀ {x y}, Form.leadsTo (.atom x) (.atom y) ∈ j.form.conjuncts →
+      ∀ {v}, I v → TrueAt j x v → ¬ TrueAt j y v →
+      ∀ w ∈ t.base.edges v, TrueAt j x w ∨ TrueAt j y w) :
     (TwoContext.mk t [j]).Holds j := by
   obtain ⟨head, forms⟩ := Bool.and_eq_true_iff.mp pre
-  have valid := valid_of_jobs head all legal
   apply from_parts head valid
   intro σ beh fair answers part mem
   have pass := List.all_eq_true.mp forms part mem
@@ -398,8 +417,18 @@ theorem holds_of_jobs {t : TemporalContext} (pre : b.setup t.base t.fairness j =
   obtain ⟨_, value⟩ := answers _ (Progress.behaves_reached beh n) x mx
   have same := (value (σ (n+1))).symm.trans a
   cases same
-  obtain ⟨m, le, goal⟩ := response_sound (r := ⟨x,y⟩) valid mem all pass beh fair (n := n) value
+  obtain ⟨m, le, goal⟩ := response_sound (r := ⟨x,y⟩) valid (keep mem) pass beh fair (n := n) value
   exact ⟨m, le, goal _⟩
+
+theorem holds_of_jobs {t : TemporalContext} (pre : b.setup t.base t.fairness j = true)
+    (all : Completed b t.base j direct t.base.prog)
+    (legal : ∀ x ∈ b.fairJobs t.fairness, Legal b t.base t.fairness x.2) :
+    (TwoContext.mk t [j]).Holds j := by
+  have head := (Bool.and_eq_true_iff.mp pre).1
+  have valid := valid_of_jobs head all legal
+  apply respond pre valid.closed
+  intro x y m v i a z
+  exact preserve_sound (r := ⟨x,y⟩) valid m all i a z
 
 theorem holds {t : TemporalContext} (ok : b.check t.base t.fairness j = true) : (TwoContext.mk t [j]).Holds j := by
   obtain ⟨left, legal⟩ := Bool.and_eq_true_iff.mp ok

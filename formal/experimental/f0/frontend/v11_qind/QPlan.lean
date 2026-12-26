@@ -83,7 +83,7 @@ theorem Plan.holds {a : Plan} {b : Box} {t : TemporalContext} {j : JudgedTwo}
   obtain ⟨static, _⟩ := Bool.and_eq_true_iff.mp setup
   obtain ⟨head, cover⟩ := Bool.and_eq_true_iff.mp static
   have valid := ready_sound head kept legal
-  apply from_parts head valid
+  apply from_parts head valid.closed
   intro σ beh fair answers part m
   obtain ⟨r,mr,pass⟩ := List.any_eq_true.mp (List.all_eq_true.mp cover part m)
   have recurs := drained ok beh fair mr
