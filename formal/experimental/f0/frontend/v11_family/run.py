@@ -12,6 +12,8 @@ proves the model, or `read` if only the reader's part is proved, and whether the
 claim names as not covered, with their places. The source is the pinned one of the census. If it has
 a `base`, then an author wrote more clauses into a copy of that pinned source, and such a proof is no automatic one.
 
+The bridge for a constant that varies has its own part in the controls, `counted`. It proves no model safe yet, and a request cannot ask for it.
+
 OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
 """
 import csv
@@ -27,12 +29,13 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilySymbolic").split()
+           "FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak").split()
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 READ, SAFE = "varies described reads today claimed".split(), "safe every source".split()
 # The heartbeat limit is Lean's default.
 HEADER = "import FamilySymbolic\nimport FamilyBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Family\n"
+COUNT = "import CountBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Count\n"  # the bridge for a constant, in the same way
 LIMIT = (600, 8000)  # CPU seconds and MB for a target
 COMMIT = ("spock/specs/tcommit.spock", "three_rms", "RM")
 GUARD = " && self.can_commit()"
@@ -45,6 +48,17 @@ CLAUSES = {
     "committing": "consistency does not hold after a step", "committed": "committing does not hold after a step",
     "aborting": "consistency does not hold after a step", "undecided": "taken_over does not hold after a step",
     "taken_over": "undecided does not hold after a step", "finished": STUCK, "waits": STUCK,
+}
+# The bridge for a constant: the model, its constant and every number that the reader takes for it.
+BARRIER = ("spock/specs/barrier.spock", "six", "N", "1 16777216")
+COUNTED = "owned once reads described claimed today".split()
+ARRIVES, OPENS = "require self.pc[p] == B0;", "        require all p: Proc { self.pc[p] == B1 };\n"
+# Changed copies that fail at the number of the source, and how.
+FAILING = {
+    "blocked": (ARRIVES, "require self.pc[p] == B0 && exists q: Proc { q != p && self.pc[q] == B0 };", "deadlock"),
+    "shut": ("            self.b1(),\n", "", "deadlock"),
+    "unguarded": (OPENS, "", "stepPropertyFalse 0"),
+    "backwards": ("==> next.pc[q] == B1", "==> next.pc[q] == B0", "stepPropertyFalse 0"),
 }
 # A certificate closes its own goal and no other, and the one for the changed action does not close the goal of the changed source.
 CERTIFICATES = '''open Lean Meta in
@@ -136,20 +150,20 @@ class Family:
         (self.out / f"{name}.spock").write_text(text.replace(old, new))
         self.graph(name, self.out / f"{name}.spock")
 
-    def refused(self, name: str, text: str, why: str) -> None:
-        ran = self.compile(name, HEADER + text)
+    def refused(self, name: str, text: str, why: str, header: str = HEADER) -> None:
+        ran = self.compile(name, header + text)
         errors = re.findall(r"error[^:]*: (.*)", ran.log)
         need(ran.code == 1 and len(errors) == 1 and why in ran.log, f"{name}: expected one error with {why!r}, got\n{ran.log[:2000]}")
         print(f"refused  {name}: {why}", flush=True)
 
-    def proved(self, name: str, text: str, roots: list[str]) -> Ran:
+    def proved(self, name: str, text: str, roots: list[str], header: str = HEADER) -> Ran:
         """Compile, and allow only Lean's three axioms under these theorems."""
-        ran = self.compile(name, self.whole(text, roots))
+        ran = self.compile(name, self.whole(text, roots, header))
         need(ran.code == 0, f"{name}\n{ran.log[:4000]}")
         return self.audited(name, ran, roots)
 
-    def whole(self, text: str, roots: list[str]) -> str:
-        return HEADER + text + "".join(f"#print axioms {r}\n" for r in roots)
+    def whole(self, text: str, roots: list[str], header: str = HEADER) -> str:
+        return header + text + "".join(f"#print axioms {r}\n" for r in roots)
 
     def audited(self, name: str, ran: Ran, roots: list[str]) -> Ran:
         found = re.findall(r"depends on axioms: \[(.*?)\]", ran.log, re.S)
@@ -197,6 +211,51 @@ def strengthened(base: str, text: str) -> bool:
     return True
 
 
+def counted(family: Family) -> None:
+    """The bridge for a constant, on barrier and on changed copies of it. No model is proved safe here."""
+    source, model, constant, domain = BARRIER
+    text = (ROOT / source).read_text()
+
+    def read(name: str, domain: str = domain, constant: str = constant, command: str = "count_read") -> str:
+        return f'{command} {name} "{name}.json" "{model}" "{constant}" {domain}\n'
+
+    family.graph("barrier", Path(source))
+    low, high = domain.split()
+    # The claim, written here and not by the command, if both programs start and are safe for every number.
+    claim = (f'example : barrier.owner = "{model}" := rfl\n'
+             f"example (safe : ∀ n, {low} ≤ n → n ≤ {high} → SafeFor barrier.context barrier.start n) :\n"
+             f'    CountStatementV11.CountClaim barrier.graph "{model}" "{model}" "{constant}" {low} {high} .Full []\n'
+             f'      (some ⟨3, ["barrier_property"]⟩) (SourceStatementV11.pendingOf barrier.graph "{model}") true :=\n'
+             f"  barrier.claimed safe\n")
+    ran = family.proved("Count", read("barrier") + claim, [f"barrier.{p}" for p in COUNTED], COUNT)
+    need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"barrier: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
+    print(f"read     {source}::{model} {constant}={low}..{high}, not proved safe: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+
+    for name, (old, new, how) in FAILING.items():
+        family.changed(name, text, old, new)
+        both = read(name) + read(name, command="count_breaks") + f"#check @{name}.broken\n"
+        ran = family.proved(f"Count_{name}", both, [f"{name}.broken", f"{name}.refuted"], COUNT)
+        need(how in ran.log, f"{name}: another failure\n{ran.log[:2000]}")
+        print(f"replayed {name}: {how}, so there is no claim for {constant}={low}..{high}", flush=True)
+    family.refused("CountSwapped", read("barrier") + read("blocked") + "attribute [local irreducible] ReadsAs in\n"
+                   f'example : ReadsAs blocked.graph "{model}" "{model}" "{constant}" {low} {high} barrier.context barrier.start :=\n'
+                   "  blocked.reads\n", "Type mismatch", COUNT)
+    family.refused("CountHolds", read("barrier") + read("barrier", command="count_breaks"), "no failure at N=6", COUNT)
+    family.refused("CountZero", read("barrier", "0 16777216"), "no order of 1 and n for every number", COUNT)
+    family.refused("CountOver", read("barrier", "1 16777217"), "a range may have over 16777216 values", COUNT)
+    family.refused("CountNone", read("barrier", "9 2"), "N has no value from 9 to 2", COUNT)
+    family.refused("CountOther", read("barrier", constant="M"), "model six gives M no value", COUNT)
+    family.changed("twice", text, "const N = 6;", "const N = 6; const N = 7;")
+    family.refused("CountTwice", read("twice"), "gives N more than one value", COUNT)
+    # The evaluator has no proof for this sum, and the kernel lets nothing else through.
+    family.changed("sum", text, ARRIVES, "require self.pc[p] == B0 && p < N + 1;")
+    family.refused("CountSum", read("sum"), "(kernel) application type mismatch", COUNT)
+    # What the reader makes of this copy is of another form up to 3, so one text covers only the numbers above.
+    family.changed("forms", text, ARRIVES, "require self.pc[p] == B0 && N > 3;")
+    family.refused("CountForms", read("forms"), "no order of 3 and n for every number", COUNT)
+    family.proved("CountAbove", read("forms", "4 16777216"), ["forms.reads"], COUNT)
+
+
 def asked(family: Family, request: Request) -> None:
     """Answer one request."""
     name, model, kind = "request", request.model, request.kind
@@ -237,7 +296,8 @@ def main() -> None:
     request = Request.read(*sys.argv[5:]) if len(sys.argv) == 7 else None
     family = Family(build, out, lean, dump)
     for module in MODULES:
-        ran = family.compile(module, (HERE / f"{module}.lean").read_text(), olean=True)
+        home = FRONTEND / "v11_number" if module == "NumberStatementV11" else HERE
+        ran = family.compile(module, (home / f"{module}.lean").read_text(), olean=True)
         need(ran.code == 0 and not ran.log.strip(), f"{module}\n{ran.log[:4000]}")
         print(f"compiled {module} {ran.cpu:.1f} CPU s", flush=True)
 
@@ -271,6 +331,7 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
+    counted(family)
     for domain in ("RM=1..4096", "RM=0..", "RM=3..", "RM"):
         try:
             Request.read(f"{COMMIT[0]}::{COMMIT[1]}", domain)

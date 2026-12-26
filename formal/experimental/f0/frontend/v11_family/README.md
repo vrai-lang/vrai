@@ -123,6 +123,30 @@ source, and gives up at a fixed number of names or steps. If it fails, it says w
 It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
 a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
 
+## A constant that varies: the bridge only
+
+**No model is proved safe here yet.** `CountStatementV11.CountClaim g m o x lo hi` is a claim for each integer from `lo` to `hi` that model `o` may
+give to the constant `x`, such as the `N` of `type Proc = 1..=N`. For each it says what `StepStatementV11.Claim` says with the outcome
+`safe`, so step properties are in it, and it says whether deadlock is checked. Both ends are in the claim: the reader takes no empty range
+and none with more than 16,777,216 values. So it is a claim about every number that the reader admits, not about every number, and it
+is listed apart from the others.
+
+    count_read p "graph.json" "model" "N" 1 16777216
+
+proves what the reader makes of the source for each of these numbers (`p.reads`), that the claim describes the source in the same way
+for each (`p.described`), and that `CountClaim` holds if the programs of `p.context n` start and are safe for each (`p.claimed`). `readS` loads
+a model twice, the second time with its step properties, and both programs are in `p.context n`. The kernel evaluates a copy of the reader
+in which the comparison of integers, the domain of a type and the run of `init` are variables, so it stops at each use of these. `CountEval` then gives
+the value there with a proof (`CountReader` has the rules). `readS` itself does not change, and neither do its limits.
+
+`count_breaks` takes the same arguments. It replays a trace to a failing state or step at the number of the source, and concludes that
+no `CountClaim` about that domain holds.
+
+Nothing in it is about one model. Of 61 corpus files that end a range with a constant that a model of the file sets, it reads 7 at
+default heartbeats: `barrier`, `dining_philosophers_pcal`, `history_ghost_map`, `inner_serial`, `readers_writers`, `simple` and `simple_regular`. This was one
+constant and one model for each file. For the others it ends with an error and no claim: 25 have the constant as a number that the reader looks into, 15
+exceed the heartbeats, and the rest differ.
+
 ## What it does not cover
 
 Each of these is refused, and none is read wrongly:
@@ -158,4 +182,8 @@ no other. The controls:
 - without `require self.tm_state == Commit` in `rs` it is refused, and a trace to two different decisions is replayed;
 - a certificate of `tcommit` closes no other goal of it, and the one for `commit` does not close that goal without `can_commit()`;
 - `controls/some.spock` is refused by cutoff and proved by the other method;
+- the bridge for a constant reads `barrier` from 1 to 16,777,216. It refuses a domain from 0 or to 16,777,217, a constant that the model does
+  not have or has twice, the bridge of a changed copy, and two copies that use `N` in a guard in a way that it cannot follow;
+- four changed copies of `barrier` are read as well, and then a failure at `N = 6` is replayed: two deadlocks, one with the last process
+  blocked, and two steps that break the step property. For each it follows that no claim about the domain holds;
 - the reader takes 4,097 atoms, one more than it once did. This is observed by running it. That it takes any number is `p.reads`.
