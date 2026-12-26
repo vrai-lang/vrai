@@ -64,6 +64,30 @@ class MergeMain(unittest.TestCase):
         subprocess.run(["just", "index", build, "--write"], cwd=f0 / "frontend/review_v11", check=True)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def replay_without_index(self, *, legacy_topic: bool) -> None:
+        self.checkout(GENERATED)
+        self.git("switch", "-q", "main")
+        self.git("rm", str(INDEX))
+        self.git("commit", "-qm", "Stop tracking the review index")
+        self.git("switch", "-q", "topic")
+        if not legacy_topic:
+            self.git("rm", str(INDEX))
+            self.git("commit", "-qm", "Stop tracking the review index")
+            (self.repo / INDEX).write_text("local output")
+
+        self.merge()
+        self.assertEqual(self.git("ls-files", "--", str(INDEX)), "")
+        self.assertEqual(self.git("diff", "--name-only", GENERATED, "HEAD", "--",
+                                  str(FRONTEND / "statement_v11")), "")
+
+    def test_manifest_conflicts_leave_untracked_index_alone(self) -> None:
+        self.replay_without_index(legacy_topic=False)
+        self.assertEqual((self.repo / INDEX).read_text(), "local output")
+
+    def test_manifest_conflicts_keep_index_deletion_from_main(self) -> None:
+        self.replay_without_index(legacy_topic=True)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
     def test_waits_for_source_and_recovers_from_generator_failure(self) -> None:
         self.checkout(MIXED)
         source = str(FRONTEND / "v11/justfile")

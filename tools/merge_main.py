@@ -39,7 +39,15 @@ def start(head: Path, marker: Path) -> None:
     marker.write_bytes(git("rev-parse", "HEAD") + target)
 
 
-def regenerate(tree: Path, build: Path) -> set[Path]:
+def tracks_index() -> bool:
+    # Stage zero is the merged file. In an unresolved conflict, honor a deletion
+    # on either side and only regenerate when both parents still carry the file.
+    entries = git("ls-files", "--stage", "--", str(INDEX)).splitlines()
+    stages = {int(entry.split()[2]) for entry in entries}
+    return 0 in stages or {2, 3} <= stages
+
+
+def regenerate(tree: Path, build: Path, with_index: bool) -> set[Path]:
     # A merge driver sees the pre-merge working tree. Export stage zero instead.
     # Unmerged paths are absent. Remove cleanly merged copies too, so only files
     # actually written by the merged generators can be staged.
@@ -50,10 +58,14 @@ def regenerate(tree: Path, build: Path) -> set[Path]:
     def run(script: Path, *args: str) -> None:
         subprocess.run([sys.executable, "-B", script, *args], cwd=tree, check=True)
 
-    run(F0 / "cache_build.py", "build", "--layer", "cli", "--out", str(build), "--quiet")
+    layer = "cli" if with_index else "v11"
+    run(F0 / "cache_build.py", "build", "--layer", layer, "--out", str(build), "--quiet")
     run(FRONTEND / "v11/p1.py", str(build), "--write")
-    run(FRONTEND / "review_v11/index.py", str(build), "--write")
-    return {INDEX} | {p.relative_to(tree) for p in (tree / STATEMENTS).glob("p1*.json")}
+    outputs = {p.relative_to(tree) for p in (tree / STATEMENTS).glob("p1*.json")}
+    if with_index:
+        run(FRONTEND / "review_v11/index.py", str(build), "--write")
+        outputs.add(INDEX)
+    return outputs
 
 
 def main() -> None:
@@ -73,14 +85,14 @@ def main() -> None:
     if changed() - conflicts:
         sys.exit("Stage your source resolutions before rerunning just merge-main.")
 
-    print("Building the Lean CLI layer and regenerating v1.1 fingerprints from staged sources...", flush=True)
+    print("Regenerating v1.1 fingerprints from staged sources...", flush=True)
     before = git("ls-files", "--stage", "-z")
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="merge-main-") as tmp:
         tree = Path(tmp) / "tree"
-        outputs = regenerate(tree, Path(tmp) / "build")
-        if conflicts - outputs:
-            sys.exit(f"Generator did not produce {sorted(conflicts - outputs)}. Resolve manually.")
+        outputs = regenerate(tree, Path(tmp) / "build", tracks_index())
+        if missing := conflicts - outputs - {INDEX}:
+            sys.exit(f"Generator did not produce {sorted(missing)}. Resolve manually.")
         paths = [str(p) for p in sorted(outputs)]
         git("ls-files", "--error-unmatch", "--", *paths)
         if (not head.exists() or parents != git("rev-parse", "HEAD") + head.read_bytes()
@@ -91,6 +103,8 @@ def main() -> None:
                 sys.exit(f"Expected a regular tracked file at {path}.")
         for path in outputs:
             path.write_bytes((tree / path).read_bytes())
+        if INDEX in conflicts and INDEX not in outputs:
+            git("rm", "--", str(INDEX))
         git("add", "--", *paths)
     print(f"Regenerated {len(outputs)} files in {time.monotonic() - started:.1f}s", flush=True)
     subprocess.run(["git", "commit", "--no-edit"], check=True)
