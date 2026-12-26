@@ -153,6 +153,16 @@ unsorted queue. A closed yard has either finished or recorded an overload. There
 The load limit ranges from 0 to 7 even though crate weights range from 1 to 4. Reversing the unloading
 test produces a violation.
 
+## Membership in a sequence
+
+For a sequence of finite labels, keys or messages, the proposer can ask whether an element occurs
+anywhere in the sequence. It uses the same variables and renamings as for a set. It skips elements
+that contain a numeric quantity. A count of distinct elements uses `elements().len()`, while the
+sequence length still counts repeated entries.
+
+In `dispatch::checked` this gives the clause that every item in the queue has a label. A step that
+clears the labels without emptying the queue breaks the check in `dispatch::missing`.
+
 ## When a candidate is used
 
 Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with
