@@ -46,6 +46,14 @@ def declaredIntervals (h : Hint) : Hint := Id.run do
       if (cube.overTerm d i).isSome then continue
       let some top := (fs.filterMap (isolate cube d i)).min? | continue
       cube := cube.know ⟨-top, [(d, i)]⟩
+  -- Some sums could not even be evaluated on the original cube. With the
+  -- missing sides in place, try the ordinary linear test once more. Keep
+  -- the old predicates as well, so their indices still identify each clause.
+  for (t, f) in h.preds do
+    let .hint := t | continue
+    let ev := fun c => (sev h.q c budget [h.shape] (.call f [.var 0])).bind (Sv.truth c)
+    if let some facts := bounds cube ev then
+      cube := { cube with facts := cube.facts ++ facts }
   return { h with cube }
 
 end F0.V11.Sym.Make

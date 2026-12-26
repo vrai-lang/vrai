@@ -8,6 +8,10 @@ namespace Job
 example : hint.cube.entails ⟨0, [(-1, 0)]⟩ = true := kernel_rfl%
 example : hint.cube.entails ⟨0, [(-1, 1)]⟩ = true := kernel_rfl%
 
+-- Once addition is in range, keep both directions of conservation.
+example : hint.cube.entails ⟨-3, [(1, 0), (1, 1)]⟩ = true := kernel_rfl%
+example : hint.cube.entails ⟨3, [(-1, 0), (-1, 1)]⟩ = true := kernel_rfl%
+
 -- On the transfer example, the first cell starts at zero and can increase.
 -- Reject unsound interval candidates even with a good proof for the original.
 def excludesStart : Hint :=
