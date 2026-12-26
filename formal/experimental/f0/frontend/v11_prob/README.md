@@ -71,8 +71,12 @@ where a way that has not seen the goal leads to a state without a number in `dra
 One outcome is about properties that hold or about one that fails, as in the older statements. So the last two models have two
 claims each, and each claim leaves the other question open.
 
+**The [CLI](../cli/README.md) decides 6 of the 8 from the source alone.** It makes one claim for a model, and one that fails goes
+first. So the `positively_exists` of `may_park` and the `positively_all` of `may_lose` stay open there. Only the theorems written
+out here prove those two.
+
 The reader, the search, the checker and the statement know no model. The theorems in `V11ProbTargets.lean` and
-`V11ProbControls.lean` are written out for each model.
+`V11ProbControls.lean` are written out for each model, and the CLI uses none of them.
 
 ## Controls
 
@@ -90,6 +94,6 @@ The reader, the search, the checker and the statement know no model. The theorem
 
 ## What is missing
 
-- The CLI does not use this, and `f0-proofs.yml` has no suite for it ([#822](https://github.com/vrai-lang/vrai/issues/822)).
+- A claim of the CLI about the questions that hold beside one that fails ([#822](https://github.com/vrai-lang/vrai/issues/822)).
 - The bridge from the limit to the probability of `eventually(P)` in Mathlib.
 - A general proof. No result here holds for every size of a model.
