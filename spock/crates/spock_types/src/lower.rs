@@ -5356,17 +5356,20 @@ impl<'a> Lowerer<'a> {
         if let Some(first) = first {
             let branches = lowered_then.iter().flatten().chain(std::iter::once(&acc));
             let joined = self.join_siblings(first, branches);
+            ty = Some(joined);
             for then in lowered_then.iter_mut() {
                 *then = then.take().map(|e| self.coerce_expr(b, e, joined));
             }
             acc = self.coerce_expr(b, acc, joined);
         }
-        let mut out_ty = lowered_then[0].as_ref().expect("branch").ty;
-        let int = self.int_ty();
-        for branch in lowered_then.iter().flatten().chain(std::iter::once(&acc)) {
-            if branch.ty != out_ty && self.is_int(out_ty) && self.is_int(branch.ty) {
-                out_ty = int;
-            }
+        // Widening Nat to Int needs no IR operation, so a branch can still have
+        // a narrower type than the whole conditional, even inside a container.
+        let mut out_ty = ty.expect("declared or inferred branch type");
+        // Unlike Nat, ranges survive sibling_ty. Widen differing scalar ranges too.
+        if self.is_int(out_ty) {
+            let first = lowered_then[0].as_ref().expect("branch").ty;
+            let mut branches = lowered_then.iter().flatten().chain(std::iter::once(&acc));
+            out_ty = if branches.all(|e| e.ty == first) { first } else { self.int_ty() };
         }
         for ((cond, then), (_, _, span)) in conds.into_iter().zip(lowered_then).zip(branches).rev()
         {
