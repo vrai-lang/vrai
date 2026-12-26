@@ -195,11 +195,11 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_allow_projection: bool,
-    /// Maximum states of a replayed closure and of a search in Lean, 10000 by default and 100000 at
-    /// most. The kernel checks every state, so a proof of tens of thousands can take an hour or more.
+    /// Distinct states for finite search and replay (default 10000). Accepts any positive count
+    /// that fits the platform. The kernel checks every state. Time and memory limits still apply.
     #[cfg(feature = "experimental-source-certificate")]
-    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=i64::from(source_certificate::CEILING)))]
-    experimental_source_limit: Option<u32>,
+    #[arg(long, requires = "experimental_source_certificate")]
+    experimental_source_limit: Option<std::num::NonZeroUsize>,
     /// Seconds of elapsed time after which the run stops and proves nothing. Building the checker's
     /// library, once for every checkout, does not count.
     #[cfg(feature = "experimental-source-certificate")]

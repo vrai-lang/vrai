@@ -21,12 +21,9 @@ open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailu
     for more. -/
 def replayable : Nat := 10000
 
-/-- The most that a request can ask for. A larger model needs a proof that does not list its states. -/
-def ceiling : Nat := 100000
-
 /-- The states that a replayed closure may hold when the request asks for `limit`. A lower limit is one of the
     searches only: a set that is there already is no more work than usual. -/
-def allowed (limit : Nat) : Nat := max replayable (min limit ceiling)
+def allowed (limit : Nat) : Nat := max replayable limit
 
 /-- What the request asks for. -/
 def budget : IO Nat := do
@@ -454,7 +451,6 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (untried : String) (n
   -- The engine passed the budget, so a search would pass it as well.
   if (found.getObjVal? "large").isOk then refuse untried
   let start ← IO.monoMsNow
-  let limit := min limit ceiling
   let ended ← match s.maps with
     | none => pure (.inl (explore s limit))
     | some (maps, _) => searchMaps s maps limit
@@ -846,7 +842,6 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     are bounded like those of any other claim. False leaves the job to the older claims, which leave the symmetry
     out. -/
 def reduced (model : String) (plan : F0.Loading.Plan) (o : F0.V11.OrbitContext) (limit : Nat) : IO Bool := do
-  let limit := min limit ceiling
   unless (← F0.V11.OrbitSearch.main ["graph.json",model,toString limit]) == 0 do return false
   let c ← F0.V11.orbitCertificate "orbit.json"
   if c.failure.isNone && c.count > limit then

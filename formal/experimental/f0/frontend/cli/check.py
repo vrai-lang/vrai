@@ -74,8 +74,6 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
 # The same for a proposal about a model without states, which evaluates the assumptions in the interpreter.
 STATELESS_SECONDS = 1800
-# The most states that a request can ask to replay, as Select.lean has it. Here it only decides what a refusal says.
-CEILING = 100_000
 # A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
 # for each program that writes a certificate. A model without a proof usually ends there.
 ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
@@ -1525,8 +1523,7 @@ def hinting(result: dict, request: dict) -> dict:
     if result["status"] != "unverified" or not (isinstance(found, dict) and "large" in found):
         return result
     said = f"{result['reason']}; its states were not replayed, since there are more than {request['limit']}"
-    if request["limit"] < CEILING:
-        said += f" (--experimental-source-limit allows up to {CEILING})"
+    said += " (raise --experimental-source-limit to try a larger closure)"
     return dict(result, reason=said)
 
 

@@ -1,6 +1,11 @@
 # Can finite checking in Lean cover models up to 100,000 states?
 
-Snapshot on 25 December 2026 at 19:13 UTC. Six finite rows and six temporal trials had published artifacts at inspection. Pending means the row had no artifact in this snapshot. The [F0030](../F0030-proof-direction.md) cap change still requires full measurement and review. A higher bound offers no runtime guarantee.
+Snapshot on 25 December 2026 at 19:13 UTC. Six finite rows and six temporal trials had published artifacts at inspection. Pending means the row had no artifact in this snapshot. The 100,000 states in this experiment were the trial budget.
+
+Later on 25 December, Josh removed the 100,000-state ceiling for experimental finite source checking
+([F0030](../F0030-proof-direction.md)). The default remains 10,000 distinct states. An explicit request can
+be larger, up to the platform’s count range. The adjustable defaults of 10 minutes and 8 GB still apply.
+A larger request guarantees neither completion nor a proof.
 
 - Finite route: run [51825606260](https://github.com/vrai-lang/vrai/actions/runs/51825606260) at `4b2fb5d96e409c259b1f41259c8a10457efe12a9`
 - Temporal properties: run [51831808535](https://github.com/vrai-lang/vrai/actions/runs/51831808535) at `da7ddd3db854d5110b6afd0c8d2d8593ecb7df40`
