@@ -199,6 +199,10 @@ shortcut labels and research notes. The material findings follow.
   proves the existing `SafeQ` statement for persistence and replies forced by
   the first change. It checks every judged duty on the same safety table.
   The certificate is outside the driver and uncounted pending approval.
+* [Experimental direct response](../formal/experimental/f0/frontend/v11_direct_response)
+  uses a fixed fairness clause for each quantified reply. If the goal is
+  false, the action must be enabled and all its changes must answer. This
+  alternative certificate for quantified response is also uncounted.
 
 ## PROPOSED hosted replay budgets
 
