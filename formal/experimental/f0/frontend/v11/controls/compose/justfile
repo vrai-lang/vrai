@@ -2,9 +2,10 @@
 # `out` are directories to create, `lean` is stock Lean 4.37.0, `dump` is surface_ast_dump, `spock` is the Rust
 # engine, built with the feature spock_types/experimental-upstream.
 
-# Compile the modules of this lane and everything they import, warnings as errors.
+# Compile the modules of this lane and everything they import, warnings as errors, with those of ../imports that run.py
+# also audits.
 build build lean:
-    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit V11Refuse CanonicalQuote V11ComposeQuote V11ComposeSearch ComposeStatementV11
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit V11Refuse CanonicalQuote V11ComposeQuote V11ComposeSearch ComposeStatementV11 V11LinkImportsDuty V11LinkImportsQuote V11LinkImportsSearch V11LinkImportsCert V11ElabPredicate
 
 # Search every model, compile and audit the theorems, and break the sources in turn. With the Rust engine as
 # the last argument, compare each model with it. Observed evidence, never a verdict.

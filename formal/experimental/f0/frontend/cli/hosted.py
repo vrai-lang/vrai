@@ -6,9 +6,7 @@ An item is a group of exercise.py, or `rank_controls` or `rank_prove`, the recip
 DEFAULT: the groups that replay a proof by induction, and both recipes. A change to the checker or the writer of ../v11_sym needs
 them, and no other hosted run has them.
 """
-import inspect
 import json
-import re
 import sys
 
 import exercise
@@ -19,15 +17,19 @@ DEFAULT = ("symbolic", "induction", "collisions", "symbolic_boundary", "symbolic
 
 def groups() -> set[str]:
     """The names that exercise.py takes. Its other methods are no groups."""
-    return set(re.findall(r"\bexercise\.(\w+)[,\]]", inspect.getsource(exercise.main)))
+    names = {group.__name__ for batch in exercise.Exercise.groups() for group in batch}
+    if collisions := names.intersection(RANK):
+        raise ValueError(f"duplicate hosted names: {sorted(collisions)}")
+    return names
 
 
 def plan(run: str) -> dict[str, list[str]]:
     word, *items = run.split() or [""]
     if word != "cli":
         raise SystemExit("a run of these starts with `cli`")
-    if unknown := [x for x in items if x not in groups() and x not in RANK]:
-        raise SystemExit(f"unknown: {', '.join(unknown)}. Use {', '.join(sorted(groups()))}, {' or '.join(RANK)}")
+    known = groups()
+    if unknown := [x for x in items if x not in known and x not in RANK]:
+        raise SystemExit(f"unknown: {', '.join(unknown)}. Use {', '.join(sorted(known))}, {' or '.join(RANK)}")
     items = list(dict.fromkeys(items or DEFAULT))
     return dict(groups=[x for x in items if x not in RANK], ranks=[x.removeprefix("rank_") for x in items if x in RANK])
 

@@ -6,17 +6,36 @@ import io
 import json
 import os
 import runpy
+import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import general
 import hosted
 import slots
 import toy
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from suite_files import files, require_unique  # noqa: E402
+
+EXPECTED = Path(__file__).resolve().parent / "hosted_suites"
+
+
+def additional_suites(directory: Path, existing: list[str]) -> list[str]:
+    added = []
+    for path in files(directory, ".txt"):
+        suites = path.read_text(encoding="utf-8").splitlines()
+        if not suites or not all(name.isidentifier() for name in suites):
+            raise ValueError(f"invalid suite list: {path}")
+        added.extend(suites)
+    require_unique([*existing, *added])
+    return added
 
 
 def names(jobs: list) -> list:
@@ -53,12 +72,32 @@ class Plan(unittest.TestCase):
 
     def test_suites_hold_the_proofs_of_other_directories_and_their_controls(self) -> None:
         planned = names(hosted.plan("all suites")["proofs"])
+        expected = []
         for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
                       "progress_auto_controls", "progress_proposed", "past", "past_controls", "branch", "branch_controls",
                       "confined", "confined_controls", "number", "family"):
             self.assertEqual(planned.count(suite), 1, suite)
+            expected.append(suite)
+        for suite in additional_suites(EXPECTED, expected):
+            self.assertEqual(planned.count(suite), 1, suite)
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
+
+    def test_the_controls_of_the_reader_run_with_their_engines(self) -> None:
+        controls = {"generic", "assume", "handle", "imports", "library", "compose"}
+        self.assertEqual(set(hosted.plan("suites")["compared"]), controls)
+        self.assertEqual(hosted.plan("all toy mutants:barriers::six")["compared"], [])
+        self.assertEqual(hosted.plan("generic toy")["compared"], ["generic"])
+        with tempfile.TemporaryDirectory() as holder, mock.patch.dict(os.environ, ENGINES=holder):
+            root = Path(holder).resolve()
+            (root / "spock-upstream").write_text("")
+            self.assertEqual(hosted.engines("generic"), [root / "spock-upstream"])
+            self.assertEqual(hosted.engines("toy"), [])
+            with self.assertRaisesRegex(SystemExit, "no engine spock-narrow"):
+                hosted.engines("imports")
+            with mock.patch.dict(os.environ, ENGINES=""), self.assertRaisesRegex(SystemExit, "nothing would be compared"):
+                hosted.suite(dict.fromkeys(("build", "out", "lean", "dump", "writer"), root / "none"), "generic", [])
+            self.assertFalse((root / "none").exists())
 
     def test_a_measurement_runs_only_by_its_name(self) -> None:
         self.assertFalse(hosted.MEASURES.keys() & set(names(hosted.plan("all suites")["proofs"])))
@@ -99,6 +138,25 @@ class Plan(unittest.TestCase):
             for path in (outside, inside):  # a source is named from the root of the repository, and never by its whole path
                 with self.subTest(path=path), self.assertRaises(SystemExit):
                     hosted.plan(f"auto:{path}::six")
+
+
+class SuiteFiles(unittest.TestCase):
+    def test_new_expectations_extend_the_original_list_once(self) -> None:
+        with tempfile.TemporaryDirectory() as holder:
+            directory = Path(holder)
+            existing = ["family"]
+            self.assertEqual(additional_suites(directory, existing), [])
+            extra = directory / "pair.txt"
+            extra.write_text("toy\ncontrols\n")
+            self.assertEqual(additional_suites(directory, existing), ["toy", "controls"])
+            for contents in ("family", "toy\ntoy", "", "toy\n controls"):
+                extra.write_text(contents)
+                with self.subTest(contents=contents), self.assertRaises(ValueError):
+                    additional_suites(directory, existing)
+            extra.write_text("toy")
+            (directory / "second.txt").write_text("toy")
+            with self.assertRaisesRegex(ValueError, "duplicate name: toy"):
+                additional_suites(directory, existing)
 
 
 class Shares(unittest.TestCase):
@@ -239,6 +297,90 @@ class Slots(unittest.TestCase):
                 small = [pool.submit(checker.module, root, f"Toy{i}", "") for i in range(2)]
             self.assertEqual([job.result() for job in piece], ["", ""])
             self.assertEqual([job.result() for job in small], [(0, ""), (0, "")])
+
+
+class GeneralControls(unittest.TestCase):
+    def run_forms(self, jobs: int, compiler: Callable[[str, int, float], subprocess.CompletedProcess]) -> list[str]:
+        # Use the real generation and pool. Only the external Lean process is replaced.
+        with tempfile.TemporaryDirectory() as holder, mock.patch.dict(os.environ, GITHUB_ACTIONS="true", JOBS=str(jobs)):
+            root = Path(holder)
+            model = hosted.Model(general.row("resting", "window.spock"), dict(out=root))
+            audits = general.Audits(dict(out=root, build=root, lean=root / "lean"))
+            hints = " ".join(f"hint{i}" for i in range(4 * general.EACH))
+            slot = threading.BoundedSemaphore(1)
+
+            def lean(command: list, **options: object) -> subprocess.CompletedProcess:
+                name = command[-1]
+                cap = int(next(arg[2:] for arg in command if str(arg).startswith("-M")))
+                self.assertFalse(slot.acquire(blocking=False), "control escaped the proof memory limit")
+                if name == "FormsWritten.lean":
+                    return subprocess.CompletedProcess(command, 0, f"NAMES {hints}")
+                return compiler(name, cap, options["timeout"])
+
+            with mock.patch.object(slots, "LEAN", slot), mock.patch.object(subprocess, "run", lean):
+                try:
+                    return general.many(audits, model, "Forms", *general.FORMS[1:])[1]
+                finally:
+                    self.assertTrue(slot.acquire(blocking=False), "control leaked the Lean slot")
+
+    def test_hosted_forms_share_one_slot_and_keep_every_module(self) -> None:
+        pair = threading.Barrier(2, timeout=5)
+        lock = threading.Lock()
+        active, peak, checked = 0, 0, []
+        together = threading.Event()
+
+        def compile_one(name: str, cap: int, timeout: float) -> subprocess.CompletedProcess:
+            nonlocal active, peak
+            with lock:
+                active += cap
+                peak = max(peak, active)
+                checked.append(name)
+            try:
+                self.assertLessEqual(active, slots.MEMORY)
+                if cap < slots.MEMORY:
+                    pair.wait()
+                    together.set()
+                return subprocess.CompletedProcess([], 0, "")
+            finally:
+                with lock:
+                    active -= cap
+
+        modules = self.run_forms(4, compile_one)
+        self.assertCountEqual(checked, [f"Forms{i}.lean" for i in range(4)])
+        self.assertEqual(modules, [f"Forms{i}" for i in range(4)])
+        self.assertEqual(peak, slots.MEMORY)
+        self.assertTrue(together.is_set(), "the four controls still ran serially")
+
+    def test_only_memory_exhaustion_retries_with_the_remaining_time(self) -> None:
+        attempts = []
+
+        def compile_one(name: str, cap: int, timeout: float) -> subprocess.CompletedProcess:
+            if name == "Forms0.lean":
+                attempts.append((cap, timeout))
+                if cap < slots.MEMORY:
+                    return subprocess.CompletedProcess([], 1, "excessive memory consumption")
+            return subprocess.CompletedProcess([], 0, "")
+
+        with mock.patch.object(general, "monotonic", side_effect=range(30)):
+            self.run_forms(2, compile_one)
+        self.assertEqual([m for m, _ in attempts], [slots.MEMORY // 2, slots.MEMORY])
+        self.assertLess(attempts[1][1], attempts[0][1])
+        attempts.clear()
+        self.run_forms(1, compile_one)
+        self.assertEqual(attempts, [(slots.MEMORY, 1800)])
+
+    def test_failed_control_still_fails_and_releases_the_slot(self) -> None:
+        failed = []
+
+        def refuse(name: str, cap: int, timeout: float) -> subprocess.CompletedProcess:
+            if name == "Forms0.lean":
+                failed.append(name)
+                return subprocess.CompletedProcess([], 1, "bad theorem")
+            return subprocess.CompletedProcess([], 0, "")
+
+        with self.assertRaisesRegex(SystemExit, "bad theorem"):
+            self.run_forms(4, refuse)
+        self.assertEqual(failed, ["Forms0.lean"])
 
 
 class Assembly(unittest.TestCase):

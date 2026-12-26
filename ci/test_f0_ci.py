@@ -4,6 +4,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -37,6 +38,29 @@ class F0Workflows(unittest.TestCase):
                     job = self.files[f".github/workflows/f0-{workflow}.yml"]["jobs"][name]
                     self.assertIn("!cancelled() && needs.build.result == 'success'", job.get("if", ""))
 
+    def test_daily_and_search_changes_always_run_the_full_corpus(self):
+        import ast
+        from fnmatch import fnmatchcase
+
+        workflow = self.files[".github/workflows/f0-corpus.yml"]
+        events = workflow.get("on", workflow.get("true"))
+        self.assertEqual(events["schedule"], [{"cron": "37 9 * * *"}])
+        self.assertEqual(events["push"]["branches"], ["main"])
+        job = workflow["jobs"]["baseline"]
+        self.assertEqual(job["uses"], "./.github/workflows/f0-baseline.yml")
+        self.assertEqual(job["with"], {"run": "baseline", "sha": "${{ github.sha }}"})
+        self.assertIn("startsWith(inputs.run, 'baseline ')", self.proofs["jobs"]["baseline"]["if"])
+        front = Path("formal/experimental/f0/frontend")
+        sym = front / "v11_sym"
+        policy = ast.parse((sym / "auto/policy.py").read_text())
+        decides, = [ast.literal_eval(n.value) for n in policy.body if isinstance(n, ast.Assign)
+                    and getattr(n.targets[0], "id", None) == "DECIDES"]
+        inputs = [sym / name for name in decides] + [front / "cli/check.py", front / "cli/induction.py",
+                  front / "v11/V11Limits.lean", front / "v11/V11Search.lean",
+                  Path("spock/crates/spock/src/source_certificate/run_limits.rs")]
+        for path in inputs:
+            self.assertTrue(any(fnmatchcase(os.path.normpath(path), p) for p in events["push"]["paths"]), path)
+
     def test_cli_exercise_slots(self):
         cli = self.files[".github/workflows/f0-cli.yml"]["jobs"]
         self.assertEqual(cli["exercise"]["strategy"]["max-parallel"], 20)
@@ -57,7 +81,10 @@ class F0Workflows(unittest.TestCase):
             for step in steps:
                 if step.get("uses") == "./.github/actions/f0-build":
                     self.assertEqual(name, "build")
-                    self.assertEqual(step["if"], "steps.plan.outputs.records == '[]'")
+                    condition = "steps.plan.outputs.records == '[]'"
+                    if step["with"]["product"] == "engines":
+                        condition += " && steps.plan.outputs.compared != '[]'"
+                    self.assertEqual(step["if"], condition)
 
     def test_dispatch_matches_full_case_sensitive_work_and_only_older_attempt_one(self):
         script = self.proofs["jobs"]["request"]["steps"][0]["run"]
@@ -107,9 +134,20 @@ class F0Workflows(unittest.TestCase):
         for files, expected in [(unused, False), (unused * 100, True),
                                 ([dict(filename="README.md", previous_filename=front + "v11_rank/rank.py")], True),
                                 ([dict(filename=front + "review_v11/README.md")], True),
+                                ([dict(filename="spock/crates/spock_engine/src/lib.rs")], True),
                                 ([dict(filename="spock/crates/spock_types/Cargo.toml")], True)]:
             with patch("f0_runs.api", side_effect=[runs, dict(status="ahead", files=files)]):
                 self.assertEqual(f0_runs.scheduled(3, "now"), expected)
+
+    def test_schedule_follows_every_crate_of_the_engine(self):
+        # The reader controls run `spock check --json` and `spock trace`, so any crate in the program can change what they see.
+        crates = Path("spock/crates")
+        linked = tomllib.loads((crates / "spock/Cargo.toml").read_text())["dependencies"]
+        names = {"spock", *(name for name in linked if (crates / name).is_dir())}
+        self.assertLessEqual({"spock", "spock_check", "spock_engine", "spock_report", "spock_trace"}, names)
+        for name in sorted(names):
+            with self.subTest(crate=name):
+                self.assertTrue(f0_runs.relevant(f"spock/crates/{name}/src/lib.rs"))
 
     def test_input_keys_follow_sources_recipes_and_embedded_commit(self):
         script = self.files[".github/actions/f0-build/action.yml"]["runs"]["steps"][0]["run"]
@@ -134,13 +172,18 @@ class F0Workflows(unittest.TestCase):
 
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             change("spock/Cargo.lock")
-            cli, dump, lean = key("spock"), key("dump"), key("proofs")
+            cli, dump, engines, lean = key("spock"), key("dump"), key("engines"), key("proofs")
             change("README.md")
             self.assertNotEqual(cli, key("spock"))
             self.assertEqual(dump, key("dump"))
+            self.assertEqual(engines, key("engines"))
             self.assertEqual(lean, key("proofs"))
             change("spock/.cargo/config.toml")
             self.assertNotEqual(dump, key("dump"))
+            self.assertNotEqual(engines, key("engines"))
+            engines = key("engines")
+            change(f0_runs.FRONT + "v11/controls/imports/justfile")
+            self.assertNotEqual(engines, key("engines"))
             for name in ["formal/Surface/Surface/Json.lean", f0_runs.FRONT + "v11_rank/RankHint.lean",
                          "formal/experimental/f0/cache_build.py", ".github/actions/f0-build/build.sh"]:
                 previous = key("proofs")

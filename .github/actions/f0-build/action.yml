@@ -2,7 +2,7 @@ name: f0-build
 description: Build or restore one model-independent f0 tool or library
 inputs:
   product:
-    description: dump, spock, proofs, baseline or rank
+    description: dump, spock, engines, proofs, baseline or rank
     required: true
 runs:
   using: composite
@@ -18,6 +18,7 @@ runs:
         paths=(.github/actions/f0-build .github/actions/f0-lean .github/actions/lean .github/workflows/f0-*.yml)
         case "$PRODUCT" in
           spock|dump) paths+=(spock formal/experimental/f0/frontend/cli/justfile) ;;
+          engines) paths+=(spock formal/experimental/f0/frontend/v11/controls/{generic,imports}/justfile) ;;
           proofs|baseline|rank) paths+=(formal/Surface formal/experimental/{semantics,scope,f0029,f0}) ;;
           *) exit 1 ;;
         esac
