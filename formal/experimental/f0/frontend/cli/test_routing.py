@@ -152,6 +152,88 @@ class Routing(unittest.TestCase):
         self.assertIn("conflicting evidence", found["reason"])
 
 
+class AttemptReasons(unittest.TestCase):
+    def line(self, result: dict, note: str | None = None, **request: object) -> dict:
+        check = runpy.run_path(str(HERE / "check.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(dict(route="whole")))
+            if note is not None:
+                (job / "selection.json").write_text(note)
+            log = job / "attempts.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                check["logged"](lambda: check["attempt_line"](job, REQUEST | request, {"request": b"x"}, result, None))
+            return json.loads(log.read_text())
+
+    def test_projection_logs_the_settings_without_changing_the_result(self) -> None:
+        result = said("verified-projected", "induction", "fairness", "properties", "inductive")
+        before = json.dumps(result)
+        reason = self.line(result)["reason"]
+        self.assertIn("induction", reason)
+        self.assertIn("fairness@0", reason)
+        self.assertIn("properties@1", reason)
+        self.assertIn("inductive@2", reason)
+        self.assertEqual(json.dumps(result), before)
+
+    def test_only_the_engine_can_report_that_finite_replay_was_too_large(self) -> None:
+        result = said("verified-projected", "induction", "properties", "fairness")
+        self.assertNotIn("2000", self.line(result)["reason"])
+        reason = self.line(result, engine={"large": True})["reason"]
+        self.assertIn("2000", reason)
+        self.assertIn("no property ranking", reason)
+
+    def test_the_size_signal_survives_replacing_the_engine_with_a_proposal(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        proposed = check["Proposed"](fixture=None, covers={}, cost=dict(cpu_s=0.0, peak_mb=0), begun=0.0, large=True)
+        result = said("verified-projected", "induction", "properties")
+        with tempfile.TemporaryDirectory() as tmp:
+            line = check["attempt_line"](Path(tmp), REQUEST | dict(engine={"induction": {}}),
+                                         {"request": b"x"}, result, proposed)
+        self.assertIn("2000", line["reason"])
+
+    def test_only_open_occurrences_and_pending_requests_are_explained(self) -> None:
+        result = said("verified-projected", "finite", "properties", "refines")
+        result["temporal"] = dict(properties=[
+            dict(position=0, index=0, standing="selected", open=False),
+            dict(position=0, index=1, standing={"unsupported": "nested binder"}, open=True),
+        ])
+        result["scope"]["pending"] = [[1, ["target"], ["State", "view"]]]
+        reason = self.line(result)["reason"]
+        self.assertNotIn("properties@0[0]", reason)
+        self.assertIn("properties@0[1]", reason)
+        self.assertIn("nested binder", reason)
+        self.assertIn("State::view", reason)
+
+    def test_a_ranking_has_a_property_position_instead_of_a_list_of_open_properties(self) -> None:
+        result = said("verified-projected", "induction", "rankings", "refines")
+        result["ranking"] = dict(position=0, index=1, properties=3, property="responds", helper="answer", fairness=4)
+        reason = self.line(result)["reason"]
+        self.assertIn("rankings@0[1]", reason)
+        self.assertIn("responds", reason)
+
+    def test_an_incomplete_selection_note_keeps_the_attempt_and_its_omissions(self) -> None:
+        result = said("verified-projected", "finite", "properties")
+        self.assertIn("properties@0", self.line(result, "{")["reason"])
+
+    def test_an_interruption_leaves_a_reason_and_still_ends_the_attempt(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "attempts.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)), self.assertRaises(SystemExit):
+                with mock.patch.dict(check["attempt"].__globals__, propose=mock.Mock(side_effect=SystemExit(1))):
+                    check["attempt"](Path("lean"), Path(tmp), REQUEST, digest="x")
+            line = json.loads(log.read_text())
+            self.assertEqual(line["status"], "unverified")
+            self.assertIn("interrupted", line["reason"])
+
+    def test_completed_attempts_keep_their_existing_reason(self) -> None:
+        for status in ("verified-full", "verified-full-constrained", "refuted", "assumptions-checked"):
+            with self.subTest(status=status):
+                self.assertEqual(self.line(dict(status=status))["reason"], "-")
+        self.assertEqual(self.line(said("unverified"))["reason"], "resource limit")
+        self.assertEqual(self.line(dict(status="verified-projected", reason="existing"))["reason"], "existing")
+
+
 class Proposer(unittest.TestCase):
     """A proposer that crashes, hangs or proposes nothing gives no proof, and leaves a line in the log."""
 

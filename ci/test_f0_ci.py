@@ -1,4 +1,6 @@
 """Contracts outside the proof planners, including the record job allowlist."""
+import ast
+from fnmatch import fnmatchcase
 from hashlib import sha256
 import os
 import re
@@ -39,10 +41,29 @@ class F0Workflows(unittest.TestCase):
                     job = self.files[f".github/workflows/f0-{workflow}.yml"]["jobs"][name]
                     self.assertIn("!cancelled() && needs.build.result == 'success'", job.get("if", ""))
 
-    def test_daily_and_search_changes_always_run_the_full_corpus(self):
-        import ast
-        from fnmatch import fnmatchcase
+    def decides(self):
+        """The files that decide what the automatic proposer proposes and proves, from its own list."""
+        sym = Path("formal/experimental/f0/frontend/v11_sym")
+        policy = ast.parse((sym / "auto/policy.py").read_text())
+        names, = [ast.literal_eval(n.value) for n in policy.body if isinstance(n, ast.Assign)
+                  and getattr(n.targets[0], "id", None) == "DECIDES"]
+        return [os.path.normpath(sym / name) for name in names]
 
+    def test_changes_to_proof_writers_and_audits_check_the_general_form(self):
+        workflow = self.files[".github/workflows/general-form.yml"]
+        paths = workflow.get("on", workflow.get("true"))["pull_request"]["paths"]
+        front = "formal/experimental/f0/frontend/"
+        audits = [front + name for name in ("v11_sym/SymAudit.lean", "v11_sym/SymGeneral.lean", "v11_sym/SymGrammar.lean",
+                                            "v11_sym/SymRead.lean", "v11_sym/SymSpan.lean", "v11_sym/SymTerm.lean",
+                                            "v11_sym/general.py", "v11_cert/V11FastAudit.lean", "v11/V11Audit.lean")]
+        for path in self.decides() + audits + [front + "v11_sym/auto/controls.py"]:
+            with self.subTest(path=path):
+                self.assertTrue(Path(path).is_file())
+                # GitHub's * stops at a slash and fnmatch's does not.
+                self.assertTrue(any(fnmatchcase(path, p) and path.count("/") == p.count("/") for p in paths))
+        self.assertIn('"$F0/tools" needless', workflow["jobs"]["check"]["steps"][-1]["run"])
+
+    def test_daily_and_search_changes_always_run_the_full_corpus(self):
         workflow = self.files[".github/workflows/f0-corpus.yml"]
         events = workflow.get("on", workflow.get("true"))
         self.assertEqual(events["schedule"], [{"cron": "37 9 * * *"}])
@@ -52,13 +73,9 @@ class F0Workflows(unittest.TestCase):
         self.assertEqual(job["with"], {"run": "baseline", "sha": "${{ github.sha }}"})
         self.assertIn("startsWith(inputs.run, 'baseline ')", self.proofs["jobs"]["baseline"]["if"])
         front = Path("formal/experimental/f0/frontend")
-        sym = front / "v11_sym"
-        policy = ast.parse((sym / "auto/policy.py").read_text())
-        decides, = [ast.literal_eval(n.value) for n in policy.body if isinstance(n, ast.Assign)
-                    and getattr(n.targets[0], "id", None) == "DECIDES"]
-        inputs = [sym / name for name in decides] + [front / "cli/check.py", front / "cli/induction.py",
-                  front / "v11/V11Limits.lean", front / "v11/V11Search.lean",
-                  Path("spock/crates/spock/src/source_certificate/run_limits.rs")]
+        inputs = self.decides() + [
+            front / "cli/check.py", front / "cli/induction.py", front / "v11/V11Limits.lean", front / "v11/V11Search.lean",
+            Path("spock/crates/spock/src/source_certificate/run_limits.rs")]
         for path in inputs:
             self.assertTrue(any(fnmatchcase(os.path.normpath(path), p) for p in events["push"]["paths"]), path)
 

@@ -523,6 +523,20 @@ def arcs : Nat := 1250
     all of the budget. It is no time, so that a busy host gives the same claim. -/
 def searchable : Nat := 512
 
+/-- The attempt log can explain a fallback even when the older proof succeeds.
+    This note is outside the evidence. Failure to write it must not stop replay. -/
+private def skipped {α : Type} [ToJson α] (why : String) (entries : List (Occurrence × α)) : IO Bool := do
+  try
+    let properties := entries.map fun (k, standing) => Json.mkObj
+      [("position", toJson k.position), ("index", toJson k.index), ("standing", toJson standing)]
+    write "selection.json" (.mkObj [("why", toJson why), ("properties", toJson properties)])
+  catch _ => pure ()
+  return false
+
+private def noSearch (n : Nat) : String :=
+  if n == 0 then "no state set available for temporal search"
+  else s!"temporal search needs at most {searchable} states, got {n}"
+
 /-- A statewise proof may start the body of an outer always at every state instead of
     tracking that operator from the initial states. Both products have the same arc budget.
     The one-piece behavior checker only accepts the original product. -/
@@ -570,17 +584,20 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
         | _ => none
     if let some l := lasso then
       if ← certifyLasso (refuted j.at_ l) j.at_ l then return true
-  if states.isEmpty then return false
+  if states.isEmpty then return ← skipped (noSearch states.length) c.standings
   if states.length > searchable then
     let holding := c.judged.filter (word ·.at_ == "holds")
-    if holding.isEmpty then return false
+    if holding.isEmpty then
+      return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
     let proof := F0.V11.Search.Linear.layeredProofs c states searchable
     let proofs := holding.filterMap fun j => do
       let p ← proof j
       guard (p.arcs.length ≤ arcs)
       pure (j.at_, p.toJson)
-    if proofs.isEmpty then return false
-    let some ms ← sample s states.toArray | return false
+    if proofs.isEmpty then
+      return ← skipped s!"{noSearch states.length}, no layered proof selected" c.standings
+    let some ms ← sample s states.toArray
+      | return ← skipped "state sample failed before layered replay" c.standings
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
     let s := { s with judged := some ⟨c.standings,.holds (proofs.map (·.1))⟩ }
     certify s ⟨model,none,states⟩ ms
@@ -604,7 +621,8 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
           if ← certifyClause (← claim (.refuted r.refined.at_ i l)) r.refined.at_ i l then return true
   let holding := c.judged.filter (word ·.at_ == "holds")
   let keeping := fair.map fun f => (f, f.judged.filter (fairWord ·.refined.at_ == some "holds"))
-  if holding.isEmpty && !keeping.any (!·.2.isEmpty) then return false
+  if holding.isEmpty && !keeping.any (!·.2.isEmpty) then
+    return ← skipped "no matching temporal verdict" c.standings
   let some ms ← sample s states.toArray | return false
   let mut proofs : List (Occurrence × Json) := []
   let verdict := F0.V11.Search.Linear.verdicts c states
@@ -623,7 +641,8 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
         | .holds p => requests := requests ++ [(r.refined.at_,p.toJson)]
         | .refuted i l => return ← certifyClause (← claim (.refuted r.refined.at_ i l)) r.refined.at_ i l
         | _ => pure ()
-  if proofs.isEmpty && requests.isEmpty then return false
+  if proofs.isEmpty && requests.isEmpty then
+    return ← skipped "no temporal or fair refinement certificate selected" c.standings
   let mut s := s
   if !proofs.isEmpty then
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
@@ -795,7 +814,8 @@ def chanced (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
 def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (found : Json) : IO Bool := do
   let .ok c := F0.V11.readQ g model | return false
-  if c.judged.isEmpty then return false
+  if c.judged.isEmpty then
+    return ← skipped "no property selected by the constrained reader" c.standings
   let .ok asked := F0.V11.placed g model .finite | return false
   let answers := ((said found).map (·.answers)).getD []
   let given := (said found).bind (·.lasso)
@@ -821,12 +841,14 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
   -- The way to a state or a step is found here, from all of the states, and so is a proof from few of them.
-  if states.isEmpty || failing.isEmpty && states.length > searchable then return false
+  if states.isEmpty || failing.isEmpty && states.length > searchable then
+    return ← skipped (noSearch states.length) c.standings
   let trails := F0.V11.Search.trails c.context
   for j in failing do
     if let some tr := F0.V11.Search.exitOf c trails j then
       if ← certifyWithin (claim (.broken j.at_ tr)) then return true
-  if states.length > searchable then return false
+  if states.length > searchable then
+    return ← skipped (noSearch states.length) c.standings
   let some ms ← sample s states.toArray | return false
   let ways := F0.V11.Search.waysQ c states
   let mut kept : List (Occurrence × Json) := []
@@ -837,7 +859,8 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     | .broken tr => return ← certifyWithin (claim (.broken j.at_ tr))
     | .refuted l => return ← certifyWithin (claim (.refuted j.at_ l))
     | _ => pure ()
-  if kept.isEmpty then return false
+  if kept.isEmpty then
+    return ← skipped "no constrained temporal certificate selected" c.standings
   write "confined.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
   let s := claim (.holds (kept.map (·.1)))
   certify s ⟨model,none,ordered s states⟩ ms
@@ -888,7 +911,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let states := match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
-  if states.isEmpty || states.length > searchable then return false
+  if states.isEmpty || states.length > searchable then
+    return ← skipped (noSearch states.length) c.asks
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
       certifyMap (claim (.violation cert.states cert.failure)) cert
@@ -916,7 +940,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
         if c.model.views.isEmpty && r.views.isEmpty then
           if ← certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l then return true
       | _ => pure ()
-  if proofs.isEmpty && requests.isEmpty then return false
+  if proofs.isEmpty && requests.isEmpty then
+    return ← skipped "no temporal or fair refinement certificate selected" c.asks
   if !proofs.isEmpty then
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
   if !requests.isEmpty then

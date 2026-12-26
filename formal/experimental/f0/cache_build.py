@@ -141,7 +141,8 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                             "SymEdge SymRefine SymRead SymSpan SymGrammar SymTerm SymAudit SymGeneral SymHint"),
+                             "SymEdge SymRefine SymRead SymSpan SymGrammar SymTerm SymAudit SymGeneral SymHint "
+                             "SymKeys KeyReplay KeyCycles"),
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (
@@ -149,7 +150,9 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                   "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
                                   "ProgressAudit"),
         ("frontend/v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
-        ("frontend/cli", "Report SymReport Select Release"),
+        ("frontend/v11_sym/synthesis", "Probe"),
+        ("frontend/v11_sym/auto", "Request"),
+        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release"),
     ),
 }
 

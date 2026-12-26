@@ -36,7 +36,8 @@ private def someone : F0.V11.Occurrence := ⟨0, 0⟩
   let outcomes : List (String × Json) := [
     ("progress with steps", named ProgressAudit.steps),
     ("properties hold", named (Release.judgedNeeds (.holds [someone]))),
-    ("the past or a deadline holds", named (Release.recallingNeeds (.holds [] [someone]))),
+    ("the past or a deadline holds by replay", named (Release.recallingNeeds (.holds [] [someone]))),
+    ("all past properties hold by induction", named Release.historyNeeds),
     ("an older property holds beside one", named (Release.recallingNeeds (.holds [someone] [someone]))),
     ("a property of branching time holds", named (Release.forkingNeeds (.holds [] [] [someone]))),
     ("older properties hold beside one", named (Release.forkingNeeds (.holds [someone] [someone] [someone]))),

@@ -9,6 +9,7 @@ use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
 use std::process::{Command, ExitCode, Stdio};
 
+pub(crate) mod prove;
 mod run_limits;
 use run_limits::{Limits, Run};
 
@@ -1702,7 +1703,11 @@ const FRONTEND: &str =
 /// Loads the model as `spock check` does and gives what it says when it won't check it. Lean
 /// accepts some programs that the engine refuses, and those must not get a verdict.
 fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
-    let loaded = spock_types::load_entry(entry, Some(model), Constants::Bound).map_err(|all| {
+    load_with(entry, model, Constants::Bound)
+}
+
+fn load_with(entry: Entry<'_>, model: &str, constants: Constants) -> anyhow::Result<Model> {
+    let loaded = spock_types::load_entry(entry, Some(model), constants).map_err(|all| {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
     })?;
@@ -1816,15 +1821,24 @@ fn agreed(
 
 /// Lean's answer to a request, with the digest of what was sent. A receipt has to name it.
 fn ask(run: &Run, request: &serde_json::Value) -> anyhow::Result<Reply> {
+    let (bytes, digest) = invoke(run, request, "check.py")?;
+    Reply::read(&bytes, digest)
+}
+
+fn invoke(
+    run: &Run,
+    request: &serde_json::Value,
+    script: &str,
+) -> anyhow::Result<(Vec<u8>, String)> {
     let request = serde_json::to_vec(request)?;
     let mut checker = Command::new("python3");
     checker
-        .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
+        .args(["-I", "-B", &format!("{FRONTEND}/cli/{script}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     let output = run.output(&mut checker, &request)?;
     anyhow::ensure!(output.status.success(), "checker failed");
-    Reply::read(&output.stdout, format!("{:x}", Sha256::digest(&request)))
+    Ok((output.stdout, format!("{:x}", Sha256::digest(&request))))
 }
 
 fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
@@ -1868,35 +1882,55 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     );
     let source = std::fs::read_to_string(path)?;
     let root = SourceRoot::infer_on_disk(entry)?;
-    let read = load(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
-    // A model without states has nothing to search, and no answer about its assumptions is a refusal.
-    let stateless = read.program.model.assumptions_only;
-    anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
-    let unmet = if stateless { assume(&read.program)? } else { None };
+    let input = Entry { path: entry, source: &source, root: &root, files: &Disk };
+    let read = load(input, model)?;
     let limit = args.experimental_source_limit.map_or(LIMIT, std::num::NonZeroUsize::get);
     let budget = FiniteBudget::new(limit, args.experimental_source_memory);
-    if !stateless {
-        admit(&read.program, budget)?;
-    }
-    let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
-    let used = spock_types::used_files(&ast, entry, &root, &Disk)
+    selected(run, input, read, budget, hint, args.experimental_allow_projection)
+        .map(|(reply, _)| reply)
+}
+
+fn graph(input: Entry<'_>, model: &str) -> anyhow::Result<serde_json::Value> {
+    let Entry { path: entry, source, root, files: reader } = input;
+    let ast = spock_syntax::parse(source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    let used = spock_types::used_files(&ast, entry, root, reader)
         .map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let mut files = vec![json!({"path":entry,"module":root.module_of(entry),"ast":ast})];
     for (path, imported) in used {
         files.push(json!({"path":path,"module":root.module_of(&path),"ast":imported}));
     }
     let models = spock_types::models(&ast);
-    anyhow::ensure!(models.contains(model), "unknown model");
+    anyhow::ensure!(models.iter().any(|name| name == model), "unknown model");
     // No translation results are supplied to the source reader.
     let graph =
         json!({"entry":entry,"root":root.dir_path(),"files":&files,"models":models,"lowered":{}});
+    Ok(graph)
+}
+
+fn selected(
+    run: &Run,
+    input: Entry<'_>,
+    read: Model,
+    budget: FiniteBudget,
+    hint: serde_json::Value,
+    consent: bool,
+) -> anyhow::Result<(Reply, Option<serde_json::Value>)> {
+    let model = &read.program.model.name;
+    let limit = budget.limit;
+    // A model without states has nothing to search, and no answer about its assumptions is a refusal.
+    let stateless = read.program.model.assumptions_only;
+    anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
+    let unmet = if stateless { assume(&read.program)? } else { None };
+    if !stateless {
+        admit(&read.program, budget)?;
+    }
+    let graph = graph(input, model)?;
     if stateless {
         let said = match unmet {
             None => json!({"assumptions":"checked"}),
             Some(Unmet::False(index)) => json!({"assumptions":"false","index":index}),
             Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
         };
-        let consent = args.experimental_allow_projection;
         let reply = ask(
             run,
             &json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
@@ -1910,7 +1944,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         anyhow::ensure!(reply.attested.inductive.is_none(), "inductive scope drift");
         anyhow::ensure!(reply.attested.hidden.is_none(), "hidden scope drift");
         reply.attests()?;
-        return Ok(reply);
+        return Ok((reply, None));
     }
     // Without a violation from this search, the checker attempts a proof by induction from this source alone.
     let answer = hunt(&read, &read.coverable(), budget)?;
@@ -1963,7 +1997,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
             found["fair"] = json!(all.iter().map(|a| a.word).collect::<Vec<_>>());
         }
     }
-    let mut request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
+    let mut request = json!({"graph":graph,"model":model,"consent":consent,
         "limit":limit,"hint":hint,"engine":found});
     let progress = hint.is_null()
         && read.progress()
@@ -2005,8 +2039,12 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         behaves(result, &read, heard.as_ref(), attended.as_deref(), sent)?;
     }
     if let Some(imports) = &reply.attested.imports {
-        let paths: Vec<&str> =
-            files.iter().filter_map(|file: &serde_json::Value| file["path"].as_str()).collect();
+        let paths: Vec<&str> = graph["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| file["path"].as_str())
+            .collect();
         anyhow::ensure!(sourced(result, imports, &paths), "import drift");
     }
     match result {
@@ -2022,16 +2060,12 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         }
         Disposition::VerifiedProjected { scope, .. } => {
             anyhow::ensure!(constrained != scope.constraints.is_empty(), "constraint drift");
-            anyhow::ensure!(
-                args.experimental_allow_projection && !scope.omitted.is_empty(),
-                "projection drift"
-            );
+            anyhow::ensure!(consent && !scope.omitted.is_empty(), "projection drift");
         }
         Disposition::Refuted { scope, failure, states, .. } => {
             anyhow::ensure!(constrained != scope.constraints.is_empty(), "constraint drift");
             anyhow::ensure!(
-                args.experimental_allow_projection
-                    || (scope.omitted.is_empty() && scope.pending.is_empty()),
+                consent || (scope.omitted.is_empty() && scope.pending.is_empty()),
                 "projection drift"
             );
             anyhow::ensure!(!failure.is_null() && *states > 0, "empty counterexample");
@@ -2048,7 +2082,8 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
             h.words.len() == read.properties().len() && h.words.iter().all(|w| *w == Word::Holds)
         });
     }
-    Ok(reply)
+    let trace = if let Answer::Unsafe(trace) = answer { Some(trace) } else { None };
+    Ok((reply, trace))
 }
 
 /// An ordinary proof covers all source properties with the original fairness strengths.

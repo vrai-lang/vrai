@@ -338,6 +338,21 @@ class Attempts(unittest.TestCase):
                                    [weaker | dict(status=status), second | dict(status=result, statement="-")],
                                    corpus)
 
+    def test_projected_attempt_with_a_diagnostic_keeps_its_route_and_costs_after_a_later_failure(self) -> None:
+        key, claim = next((k, c) for k, c in CLAIMS.items() if c["result"]["status"] == "verified-projected")
+        result = claim["result"]
+        step = dict(cpu_s=2.0)
+        winner = dict(status=result["status"], statement=result["receipt"]["statement"],
+                      route="proposed", proposal=step, replay=step, audit=step)
+        failed = winner | dict(route="slots", status="unverified", statement="-", reason="resource limit",
+                               replay=dict(cpu_s=17.0))
+        for reason in ("-", "projected: properties@2 (induction did not prove a temporal property)"):
+            run = dict(result=result, ordinary=claim["ordinary"], commit=claim["commit"], ms=5,
+                       attempts=[winner | dict(reason=reason), failed])
+            first, last = merge["attempts_of"](key, run, False, corpus)
+            self.assertEqual((first["route"], first["reason"]), ("slots", "resource limit"))
+            self.assertEqual((last["route"], last["replay_cpu_s"], last["reason"]), ("proposed", "2.0", "-"))
+
     def test_each_logged_attempt_is_a_row_and_only_the_last_has_the_costs_of_the_run(self) -> None:
         stage = dict(cpu_s=2.0, processes=1, peak_mb=9)
         log = dict(route="symbolic", status="unverified", reason="resource timeout", statement="-", proposal=stage,

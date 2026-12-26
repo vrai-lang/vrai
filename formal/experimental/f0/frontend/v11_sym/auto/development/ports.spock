@@ -1,0 +1,40 @@
+type Port = 1..=5;
+
+struct State {
+    port: Port,
+    pending: Set<Port>,
+    sent: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any port: Port {
+            State { port, pending: {1, 2, 3, 4, 5}, sent: false }
+        }
+    }
+
+    action send(self) -> State {
+        Self { ..self, pending: self.pending - {self.port}, sent: true }
+    }
+
+    action forget(self) -> State {
+        Self { ..self, sent: true }
+    }
+
+    fn cleared(self) -> Bool {
+        self.sent ==> !(self.port in self.pending)
+    }
+}
+
+model delivered {
+    init = State::init;
+    next = State::send;
+    invariants = [State::cleared];
+    deadlock = false;
+}
+
+model stale {
+    ..delivered;
+    next = State::forget;
+    expect = invariant(State::cleared);
+}

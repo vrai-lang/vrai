@@ -24,6 +24,7 @@ from test_workflow_env import workflows
 
 GATE = ".github/workflows/gate.yml"
 STRICT = ".github/workflows/strict-acceptance.yml"
+PROPS = ".github/workflows/props.yml"
 FREEZE = ".github/workflows/spec-freeze.yml"
 
 # Suites gate.yml keys in ci/memo.py, with the jobs each one decides.
@@ -174,13 +175,13 @@ class Repository(unittest.TestCase):
                        env={**os.environ, **env, "GITHUB_OUTPUT": str(self.output)})
         return dict(line.split("=", 1) for line in self.output.read_text().splitlines())
 
-
-class PassedSuites(Repository):
-    def last_passed(self, workflow, markers):
+    def last_passed(self, workflow, markers, job="changes"):
         with artifacts_api(markers) as url:
-            return self.run_step(step(workflow, "changes", "passed")["run"],
+            return self.run_step(step(workflow, job, "passed")["run"],
                                  {"GITHUB_API_URL": url, "GITHUB_REPOSITORY": "o/r", "GH_TOKEN": "t"})
 
+
+class PassedSuites(Repository):
     def decision(self, suite, before, head, passed_commits):
         """Whether a push of head over before runs the suite, given the commits that passed it."""
         workflow = STRICT if suite == "strict-acceptance" else GATE
@@ -192,13 +193,16 @@ class PassedSuites(Repository):
             passed = found["passed"]
             return self.run_step(step(STRICT, "changes", "filter")["run"],
                                  {**env, "BASE": passed})["strict"]
-        passed = found[f"{suite}-passed"]
-        if suite == "spec-freeze":
-            return self.run_step(step(GATE, "changes", "freeze")["run"],
-                                 {**env, "BASE": passed or before, "PASSED": passed})["changed"]
-        var = "PASSED_" + suite.replace("-", "_")
-        return self.run_step(step(GATE, "changes", "pathspecs")["run"],
-                             {**env, "BASE": before, var: passed})[suite]
+        check = step(GATE, "changes", "freeze" if suite == "spec-freeze" else "pathspecs")
+        context = {"github.event.before": before, "github.event_name": "push",
+                   **{f"steps.passed.outputs.{k}": v for k, v in found.items()}}
+        env.update({k: expression(v, context) for k, v in check["env"].items() if k != "SOURCE"})
+        return self.run_step(check["run"], env)["changed" if suite == "spec-freeze" else suite]
+
+    def test_only_prs_and_merge_groups_use_the_event_path_filter(self):
+        condition = step(GATE, "changes", "filter").get("if", "True")
+        for event in ("pull_request", "merge_group", "push"):
+            self.assertEqual(expression(condition, {"github.event_name": event}), event != "push")
 
     def test_a_failed_check_runs_again_until_its_inputs_pass(self):
         for suite, path in PASSED_SUITES.items():
@@ -212,9 +216,9 @@ class PassedSuites(Repository):
     def test_a_push_without_any_passing_record_runs(self):
         for suite in PASSED_SUITES:
             with self.subTest(suite=suite):
-                before = self.git("rev-parse", "HEAD")
+                # Even an unavailable previous tip must not prevent a full run.
                 head = self.commit("README.md", f"unrelated to {suite}")
-                self.assertEqual(self.decision(suite, before, head, []), "true")
+                self.assertEqual(self.decision(suite, "0" * 40, head, []), "true")
 
     def test_only_records_of_ancestors_from_main_of_this_repository_count(self):
         name = "passed-strict-acceptance"
@@ -237,6 +241,42 @@ class PassedSuites(Repository):
                               {"GITHUB_API_URL": "http://127.0.0.1:9", "GITHUB_REPOSITORY": "o/r",
                                "GH_TOKEN": "t"})
         self.assertEqual(found["passed"], "")
+
+
+class PropertyInventory(Repository):
+    def test_unrelated_push_catches_a_loss_in_the_replaced_push(self):
+        for path in ("ci/elabdiff.py", "ci/props.py", "ci/refusals.py", "ci/props_expected.txt",
+                     "ci/props_explanations.txt", "docs/review/items.toml",
+                     "docs/review/headline-claims.md", "spock/specs/consensus.spock"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, self.repo / path)
+        self.git("add", "-f", ".")
+        path = "ci/props_inventory.txt"
+        inventory = Path(path).read_text()
+        passed = self.commit(path, inventory + "C1 | model | invariant lost | checked | checked | -\n")
+        replaced = self.commit(path, inventory)
+        self.commit("README.md", "unrelated")
+        steps = workflows()[PROPS]["jobs"]["inventory"]["steps"]
+        check, = [s for s in steps if "props-inventory" in s.get("run", "")]
+        upload = steps[-1]
+        self.assertEqual(upload["if"], "github.event_name == 'push'")
+        self.assertTrue(upload["with"]["overwrite"])
+        name = upload["with"]["name"]
+        for base in (passed, "", replaced):
+            with self.subTest(base=base):
+                markers = {name: [marker(name, base)]} if base else {}
+                found = self.last_passed(PROPS, markers, job="inventory")
+                context = {"github.event_name": "push", "github.event.before": replaced,
+                           "steps.passed.outputs.passed": found["passed"]}
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", check["run"]],
+                                        cwd=self.repo, capture_output=True, text=True,
+                                        env={**os.environ, "GITHUB_EVENT_NAME": "push",
+                                             "BASE": expression(check["env"]["BASE"], context)})
+                if base == replaced:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, "lost property was silently accepted")
+                    self.assertIn("unexplained loss: C1 | model | invariant lost", result.stderr)
 
 
 class SpecFreezeManifest(Repository):

@@ -16,7 +16,7 @@ from typing import Any
 
 Value = Any  # as `V.toJson` writes it: a Boolean, an integer, a list, or {"k": tag, "a": arguments}
 Type = tuple[Any, ...]
-BOOL, INT, NAT, RANGE, DATA, OPT, TUPLE, SET, SEQ, MAP = 1, 2, 3, 4, 10, 11, 13, 14, 15, 16
+BOOL, INT, NAT, RANGE, RAT, DATA, OPT, TUPLE, SET, SEQ, MAP = 1, 2, 3, 4, 6, 10, 11, 13, 14, 15, 16
 CAP = 64  # values of a finite observation
 RENAMINGS = 5000  # of the elements of index types
 
@@ -170,9 +170,10 @@ class Language:
         """What a state shows, in the order of the observations."""
         return tuple(self.at(v, o) for o in self.observations)
 
-    def at(self, v: Value, o: Seen) -> Any:
+    def locate(self, v: Value, path: tuple[Any, ...]) -> Value:
+        """Follow a projection shared by the sample. A later state can still lack a key."""
         t = self.state
-        for kind, x, _ in o.path:
+        for kind, x, _ in path:
             if kind == "at":
                 v = next((e["a"][1] for e in v if frozen(e["a"][0]) == x), None)
                 if v is None:
@@ -187,6 +188,10 @@ class Language:
             else:
                 i = [n for n, _ in self.fields(t[1])].index(x)
                 v, t = v["a"][i], self.fields(t[1])[i][1]
+        return v
+
+    def at(self, v: Value, o: Seen) -> Any:
+        v = self.locate(v, o.path)
         if o.member is not None:
             return ("b", any(frozen(e) == o.member for e in v))
         return frozen(v)

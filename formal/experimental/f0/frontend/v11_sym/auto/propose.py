@@ -40,11 +40,11 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
-from language import DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
+from language import DATA, MAP, RANGE, RAT, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws, phases, sequence_laws, windows  # noqa: E402
+from laws import laws, phases, rational_grid, rational_laws, sequence_laws, windows  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -192,7 +192,7 @@ class Auto(Synth):
         p = self.policy
         for part in (1, 10):
             done = self.budget.run([self.paths["native"] / "request", "sample", graph, model, out, int(str(limit)) // part, p.broad // part,
-                                    p.walks // part, seed, p.steps // part], self.dir, p.sample)
+                                    p.walks // part, seed, p.steps // part, p.most], self.dir, p.sample)
             if not done.killed:
                 break
             self.cut = True
@@ -215,7 +215,8 @@ class Auto(Synth):
         found = json.loads((self.dir / "reach.json").read_text())
         if not found["states"]:
             raise Open("unsupported", "no admitted start is known")
-        self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0], self.graph)
+        samples = found["states"] if self.asks["hasMaps"] else found["states"][:1]
+        self.language = Written(json.loads((self.dir / "types.json").read_text()), samples, self.graph)
         self.clausal = Clausal(self.graph, self.asks["owner"], self.policy.parts)
         self.named = self.language.invariants
         self.language.invariants = [x for path in self.named for x in self.clausal.of(path) or [path]]
@@ -230,6 +231,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
+        self.initial_maps = {tuple(path): (shortest, entries) for path, shortest, entries in found["initialMaps"]}
         self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
@@ -310,6 +312,8 @@ class Auto(Synth):
         looks = [(*self.language.look(v), *self.language.sizes(v)) for v in self.sample.states]
         if "#" not in owner:
             rules = laws(self.language, looks, self.policy.terms, self.policy.laws)
+            ratios = rational_laws(self.language, self.sample.states, self.policy.terms)
+            rules.extend(itertools.islice(ratios, self.policy.laws - len(rules)))
             sequences = sequence_laws(self.language, self.sample.states, looks, self.policy.terms, self.policy.room)
             rules.extend(itertools.islice(sequences, self.policy.laws - len(rules)))
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in rules]
@@ -578,6 +582,9 @@ class Auto(Synth):
             rules = phases(w, self.sample.states, policy.terms, policy.laws)
             if not rules and "seq" in self.ways[0]:
                 rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"], policy.terms)
+            if not rules and len(w.rationals) > 1 and "#" not in w.owner:
+                ratios = rational_laws(w, self.sample.states, policy.terms)
+                rules = list(itertools.islice(ratios, policy.laws))
         except Unsupported:
             return False
         if not rules or len(rules) > min(policy.laws, policy.clauses):
@@ -784,7 +791,6 @@ class Auto(Synth):
         return found
 
     def propose(self) -> Proposal:
-        self.read()
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
@@ -818,38 +824,67 @@ class Auto(Synth):
         return self.result(clauses, more, ranks)
 
     def domains(self) -> list[str]:
-        """Try the observed values only where the type has no small enumeration. A missing
-        value at a start or step must still fail the ordinary domain obligation."""
+        """Suggest domains for wide fields, changing map keys and sequences that outgrow the slots.
+        A missing value at a start or step must still fail the ordinary domain obligation."""
         w = self.language
-        found: dict[tuple[int, ...], dict[object, Value]] = {tuple(path): {} for path in self.asks["wide"]}
-        if not found:
+        wide = {tuple(path) for path in self.asks["wide"]}
+        if not wide and not self.asks["hasMaps"] and self.numbers["length"] <= self.policy.room:
             return []
+        domains: list[tuple[tuple[int, ...], list[Value]]] = []
+        most = self.policy.most
 
-        def visit(t: Type, v: Value, path: tuple[int, ...]) -> None:
+        def offer(path: tuple[int, ...], values: list[Value], width: int) -> None:
+            self.asks["listed"] = max(self.asks["listed"], width)
+            domains.append((path, values))
+
+        def visit(t: Type, samples: list[Value], path: tuple[int, ...]) -> None:
+            # Map values share one layout, below the optional entries at the map itself.
             if t[0] == MAP:
-                for entry in v:
-                    visit(t[2], entry["a"][1], path)
-            elif path in found:
-                values = found[path]
-                for x in v if t[0] in (SET, SEQ) else [v]:
-                    values[frozen(x)] = x
-                    if len(values) > self.policy.most:
-                        raise Open("unsupported", f"a part of the state has more than {self.policy.most} observed values")
-            elif t[0] == DATA:
-                fields = w.decls[t[1]]["args"][v["k"]]
-                for i, ((_, u), x) in enumerate(zip(fields, v["a"], strict=True)):
-                    visit(w.typed(u), x, (*path, i))
-            elif t[0] == TUPLE:
-                for i, (u, x) in enumerate(zip(t[1], v["a"], strict=True)):
-                    visit(u, x, (*path, i))
+                keys: dict[object, Value] = {}
+                values = []
+                for row in samples:
+                    for entry in row:
+                        key, value = entry["a"]
+                        if len(keys) <= most:
+                            keys.setdefault(frozen(key), entry)
+                        values.append(value)
+                # A later start can supply a new key or omit a key shared by the sampled starts.
+                shortest, initial = self.initial_maps.get(path, (len(keys), []))
+                for entry in initial:
+                    key, value = entry["a"]
+                    if frozen(key) not in keys:
+                        keys[frozen(key)] = entry
+                        values.append(value)
+                if len(keys) <= most and (shortest < len(keys) or any(len(row) != len(keys) for row in samples)):
+                    offer(path, list(keys.values()), len(keys))
+                visit(t[2], values, (*path, 0))
+                return
+            if t[0] == SEQ and samples:
+                word = max(samples, key=len)
+                if self.policy.room < len(word) < most and all(row == word[:len(row)] for row in samples):
+                    # The element domain stays at path. Its child describes a whole prefix family.
+                    offer((*path, 0), [word], len(word) + 1)
+                    return
+            if path in wide:
+                seen: dict[object, Value] = {}
+                for v in samples:
+                    for x in v if t[0] in (SET, SEQ) else [v]:
+                        seen[frozen(x)] = x
+                        if len(seen) > most:
+                            raise Open("unsupported", f"a part of the state has more than {most} observed values")
+                if not seen:
+                    raise Open("unsupported", "no observed values for a part of the state")
+                domain = list(seen.values())
+                if t[0] == RAT:
+                    domain = rational_grid(domain, most)
+                offer(path, domain, len(domain))
+            elif t[0] == TUPLE or t[0] == DATA and w.decls[t[1]]["kind"] == "struct":
+                fields = t[1] if t[0] == TUPLE else [u for _, u in w.fields(t[1])]
+                for i, u in enumerate(fields):
+                    visit(u, [v["a"][i] for v in samples], (*path, i))
 
-        for state in self.sample.states:
-            visit(w.state, state, ())
-        if not all(found.values()):
-            raise Open("unsupported", "no observed values for a part of the state")
-        self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
-        domains = [(path, list(vs.values())) for path, vs in found.items()]
-        return ["observed=" + json.dumps(domains, separators=(",", ":"))]
+        visit(w.state, self.sample.states, ())
+        return ["observed=" + json.dumps(domains, separators=(",", ":"))] if domains else []
 
     def divide(self) -> None:
         """What the state has of numbers, and the ways to treat them."""
@@ -975,6 +1010,14 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     _proposing.out = str(out) + os.sep
     try:
         auto = Auto(request, {**paths, "out": out}, policy)
+        auto.read()
+        if not prove_it and "keyReplay" in auto.asks:
+            # The command's request reader recognizes a deferred map proof.
+            # It needs no sample, conjectured predicates or writer options.
+            (out / "proposal.json").write_text(json.dumps({"keyReplay": auto.asks["keyReplay"]}))
+            receipt.update(outcome="proposed", scope="full", claim="safety",
+                           discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+            return receipt
         proposal = auto.propose()
         (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",

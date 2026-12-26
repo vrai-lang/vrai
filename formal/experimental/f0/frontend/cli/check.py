@@ -19,7 +19,7 @@ import sys
 import tempfile
 import threading
 from time import monotonic, sleep
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[1]))
@@ -64,7 +64,7 @@ GROUPS = (
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                   "SymEdge SymRefine SymRead SymAudit SymHint"),
+                   "SymEdge SymRefine SymRead SymAudit SymHint SymKeys KeyReplay KeyCycles"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ("../v11_sym", "SymSpan"),  # ProgressSplit
     ("../v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
@@ -73,7 +73,7 @@ GROUPS = (
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
-    (".", "Report SymReport Select Release"),
+    (".", "Report SymReport KeyRequest KeyEvidence Select Release"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
 STATEMENTS = HERE.parent / "statement_v11"
@@ -363,7 +363,7 @@ def library(lean: Path) -> Path:
 # The programs that propose symbolic certificates, by the module that each has its `main` from.
 # The ordinary proposer uses these four. History induction has its own writer.
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
-             "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
+             "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("KeyRequest", "F0.V11.Sym.Make.KeyRequest.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
 WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
@@ -469,6 +469,7 @@ class Fixture(NamedTuple):
     settings: tuple[str, ...] = ()
     # What comes before them. A proposal brings all of its own.
     base: tuple[str, ...] = SETTINGS
+    key_replay: int | Literal["cycle"] | None = None
 
 
 class Proposed(NamedTuple):
@@ -477,6 +478,9 @@ class Proposed(NamedTuple):
     covers: dict
     cost: dict[str, float]
     begun: float
+    # The induction job receives only the proposed coverage in place of the engine
+    # response. Retain its size signal for the attempt log alone.
+    large: bool = False
 
 
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
@@ -484,6 +488,15 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     another writer makes a second certificate from that one."""
     graph, model = json.loads(inputs["graph.json"]), inputs["model"].decode()
     plan = json.loads((job / "plan.json").read_bytes())
+    if fixture is not None and fixture.key_replay is not None:
+        if (not proposing(inputs) or inputs["hint.json"] != b"null" or plan["constrained"]
+                or plan["steps"] != (fixture.key_replay == "cycle")
+                or plan["maps"] or plan["past"] or plan["ranking"] or plan["composed"]):
+            raise Refusal("key proof for wrong statement")
+        evidence = dict(request=inputs["request"].decode(), proof=fixture.key_replay)
+        inputs["key.json"] = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+        (job / "key.json").write_bytes(inputs["key.json"])
+        return
     if plan["past"]:
         written(lean, lib, job, "pasthint", ["graph.json", model, "sym.json", *SETTINGS],
                 {"graph.json": inputs["graph.json"]}, "sym.json")
@@ -1346,7 +1359,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     whole = "def context : Context := contextOf%\n"
     if subject.count(whole) != 1:
         raise Refusal("subject template")
-    if plan["steps"]:
+    if plan["steps"] and "key.json" not in inputs:
         subject = subject.replace(whole, whole + STEPPED + (MAPPED if plan["maps"] else "") +
                                   (BEHAVING if plan["behavior"] else "") +
                                   (JUDGING if plan["temporal"] or plan["past"] or plan["branching"] or plan["chances"]
@@ -1359,7 +1372,18 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
                                   (ENTIRE if plan["safe"] and (plan["fair"] or plan["behavior"]) else ""))
     if plan["route"] != "whole":
         opened, workers = "", SMALL
-        if plan["route"] == "symbolic":
+        if plan["route"] == "symbolic" and "key.json" in inputs:
+            subject = "import KeyCycles\n" + subject.replace(whole, "")
+            evidence = json.loads(inputs["key.json"])["proof"]
+            if evidence == "cycle":
+                proof = "F0.V11.Sym.Cycles.automatic_safe (g := subject) (model := model) (scope := scope) kernel_rfl%"
+            elif type(evidence) is int and evidence >= 0:
+                proof = f"F0.V11.Sym.Keys.source_safe (g := subject) (model := model) (cert := ⟨{evidence}⟩) kernel_rfl%"
+            else:
+                raise Refusal("invalid key evidence")
+            modules = {"Subject": (set(), ""), "Verify": ({"Subject"}, claimed(plan, ".safe", proof))}
+            workers = HEAVY
+        elif plan["route"] == "symbolic":
             cert = json.loads((job / "sym.json").read_bytes())
             rank = json.loads((job / "rank.json").read_bytes()) if plan["ranking"] else None
             modules = symbolic(plan, cert, rank)
@@ -1698,12 +1722,21 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
                 return (None, receipt["outcome"],
                         f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"[:600], cost)
             found = json.loads((job / "proposal/proposal.json").read_bytes())
+            if "keyReplay" in found:
+                proof = found["keyReplay"]
+                if len(found) != 1 or not (proof == "cycle" or type(proof) is int and proof >= 0):
+                    raise Refusal("invalid key proposal")
+                fixture = Fixture(request["graph"], request["model"], key_replay=proof)
+                covers = dict(steps=proof == "cycle", requests=False, ranking=None)
+                return Proposed(fixture, covers, cost, begun), "proposed", "-", cost
             # The plan of the job says where the steps and the requests are.
             options = tuple(x for x in found["options"] if not x.startswith(("edges=", "maps=")))
             covers = dict(steps="step_properties" in found["covers"], requests="refines" in found["covers"],
                           ranking=found["ranking"] if found["claim"] == "ranking" else None)
             fixture = Fixture(found["hint_graph"], found["hint"], options, base=())
-            return Proposed(fixture, covers, cost, begun), "proposed", "-", cost
+            engine = request.get("engine")
+            large = isinstance(engine, dict) and "large" in engine
+            return Proposed(fixture, covers, cost, begun, large), "proposed", "-", cost
     except (Refusal, subprocess.SubprocessError, MemoryError, OSError, ValueError, KeyError, TypeError) as error:
         return None, "open", f"the proposer failed: {type(error).__name__}: {error}"[:600], cost
 
@@ -1889,7 +1922,7 @@ def ended(job: Path, reason: str) -> str:
     """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
     asking again: there is one attempt by induction and no more."""
     lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT, PROPOSAL_OVERSPENT)
-    return f"no symbolic proof: {reason}" if (job / "sym.json").exists() and lost else reason
+    return f"no symbolic proof: {reason}" if lost and any((job / name).exists() for name in ("sym.json", "key.json")) else reason
 
 
 def logged(line: Callable[[], dict]) -> None:
@@ -1904,13 +1937,62 @@ def logged(line: Callable[[], dict]) -> None:
             print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
 
 
+def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
+    """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
+    if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
+        return result.get("reason", "-")
+    scope = result["scope"]
+    left = ", ".join(f"{name}@{position}" for name, position in scope["omitted"])
+    names = {name for name, _ in scope["omitted"]}
+    details: list[str] = []
+    engine = request.get("engine")
+    if (proposed and proposed.large) or (isinstance(engine, dict) and "large" in engine):
+        details.append(f"state count exceeds the finite replay limit of {request['limit']}")
+    if rank := result.get("ranking"):
+        details.append(f"only rankings@{rank['position']}[{rank['index']}] proved {rank['property']}")
+    # Prefer open occurrences in the checked result. The selector leaves a best-effort
+    # note when it falls back to a statement with no temporal receipt.
+    properties = [entry for part in ("behavior", "temporal", "past", "branching", "chances", "confined")
+                  for entry in result.get(part, {}).get("properties", []) if entry["open"]]
+    if "properties" in names or "fairness" in names:
+        if result["engine"] == "induction":
+            if not rank and "properties" in names:
+                details.append("induction covers safety with no property ranking selected")
+            elif not rank:
+                details.append("safety induction does not establish fair continuation")
+        elif not properties:
+            try:
+                selection = json.loads((job / "selection.json").read_bytes())
+                details.append(selection["why"])
+                properties = selection["properties"]
+            except (OSError, ValueError, KeyError, TypeError):
+                if names.isdisjoint({"properties", "refines"}):
+                    details.append("no standalone proof of fair continuation")
+                else:
+                    details.append("no temporal proof selected for replay")
+    for entry in properties:
+        standing = entry["standing"]
+        if isinstance(standing, dict):
+            standing = json.dumps(standing, ensure_ascii=False)
+        details.append(f"properties@{entry['position']}[{entry['index']}] open ({standing})")
+    for position, target, mapping in scope["pending"]:
+        details.append(f"refines@{position} pending for {'::'.join(target)} via {'::'.join(mapping)}")
+    if "inductive" in names:
+        details.append("the proof does not certify the declared predicates as inductive")
+    if "expect" in names:
+        details.append("test expectation outside the claim")
+    if "hidden" in names:
+        details.append("the claim does not cover hiding")
+    return f"projected: {left}" + (" (" + ", ".join(details) + ")" if details else "")
+
+
 def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dict,
                  proposed: Proposed | None) -> dict:
     plan = job / "plan.json"
     stages = costs(job)
     line = dict(model=request["model"], request=inputs["request"].decode(),
                 route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
-                status=result["status"], reason=result.get("reason", "-"),
+                status=result["status"], reason=attempt_reason(job, request, result, proposed),
                 statement=result.get("receipt", {}).get("statement", "-"))
     if proposed is not None:
         # The proposer is part of this attempt, and the route says so.
@@ -1930,7 +2012,9 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest, plain)
-        result = dict(status="unverified")
+        # A signal can unwind the job before either a result or a refusal reaches us.
+        # Only the log in finally sees this value. The interruption still propagates.
+        result = dict(status="unverified", reason="attempt interrupted before a result")
         try:
             try:
                 propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None,

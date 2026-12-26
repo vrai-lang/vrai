@@ -92,6 +92,17 @@ def settles(b: Bench) -> None:
              f"{name}: {r['outcome']} {r.get('scope', '-')} {r.get('covers', '-')} {r['kind']} {r['detail']}")
 
 
+def removals(b: Bench) -> None:
+    """Removing a symbolic key needs no list of its values. Omitting the removal still fails."""
+    for model, outcome in (("delivered", "safe"), ("stale", "violation")):
+        request = b.request(model, {"ports": source("ports")}, model)
+        r = attempt(request, b.paths, model)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"ports::{model}: {r['outcome']} {r['kind']} {r['detail']}")
+    numbers = json.loads((b.paths["out"] / "delivered/strategy.json").read_text())["numbers"]
+    need([n["listed"] for n in numbers] == [False], f"the port stays symbolic: {numbers}")
+
+
 def buffers(b: Bench) -> None:
     """Replay the two sequence laws and check that a stale counter still fails."""
     for file, model, outcome in (("batch", "recorded", "safe"), ("batch", "forgotten", "violation"), ("tray", "packed", "safe")):
@@ -271,20 +282,21 @@ def needless(b: Bench) -> None:
                 made.append(self)
         return Kept
 
-    def judged(at: str) -> tuple[list[Any], str]:
+    def judged(at: str) -> tuple[list[Any], str, list[str]]:
         receipt = attempt(b.request(at, {"parcel": source("parcel")}, "three"), b.paths, at)
         need((receipt["outcome"], receipt.get("scope")) == ("safe", "full"), f"{at}: a proof ({receipt['detail'][:120]})")
         clauses = json.loads((b.paths["out"] / at / "strategy.json").read_text())["invariants"]
-        return clauses, audits.report(made[-1], "General", "Proof", "result")["verdict"]
+        said = audits.report(made[-1], "General", "Proof", "result")
+        return clauses, said["verdict"], said["reasons"]
 
     with mock.patch.object(propose, "prover", prover):
-        clauses, verdict = judged("needed")
+        clauses, verdict, reasons = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
-        need(verdict == "general", f"the proof is general: {verdict}")
+        need(verdict == "general", f"the proof is general: {verdict} {reasons}")
         # Every candidate goes to the writer at once, and what is not needed stays.
         with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
                 mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
-            clauses, verdict = judged("all_kept")
+            clauses, verdict, _ = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
 
@@ -315,6 +327,63 @@ def wide(b: Bench) -> None:
     fields = b.request("fields", {"fields": separate}, "stamped")
     result = attempt(fields, b.paths, "distinct", policy=replace(propose.POLICY, most=2, few=2))
     need(result["outcome"] == "safe", f"two independent tag domains: {result['kind']} {result['detail']}")
+
+
+def initial_keys(b: Bench) -> None:
+    """The sample can miss a key of a later start even when the reader saw the whole initial domain."""
+    text = source("permits")
+    broken = attempt(b.request("broken", {"permits": text}, "broken"), b.paths, "broken")
+    need(broken["outcome"] == "violation", f"issuing a restricted permit: {broken['outcome']} {broken['detail']}")
+    valid = attempt(b.request("valid", {"permits": text}, "valid"), b.paths, "valid")
+    need((valid["outcome"], valid.get("scope"), valid.get("origins")) == ("safe", "full", "declared 1"),
+         f"key first seen at a late start: {valid['outcome']} {valid['detail']}")
+
+    # The union of keys alone would miss a later start that has fewer entries.
+    missing = text.replace("{2 -> false}", "{}")
+    request = b.request("missing", {"permits": missing}, "valid")
+    result = attempt(request, b.paths, "missing", prove_it=False)
+    need((result["outcome"], result.get("origins")) == ("proposed", "declared 1"),
+         f"key absent at a late start: {result['outcome']} {result['detail']}")
+
+
+def growing(b: Bench) -> None:
+    """The sample may suggest keys or prefixes but cannot exclude a later insertion."""
+    for file, model, size in (("registry", "reserved", 2), ("append", "ordered", 10)):
+        request = b.request(file, {file: source(file)}, model)
+        complete = attempt(request, b.paths, f"{file}_full")
+        need((complete["outcome"], complete.get("scope")) == ("safe", "full"),
+             f"{file}: {complete['outcome']} {complete['detail']}")
+        partial = replace(propose.POLICY, states=size, broad=size, walks=0)
+        missed = attempt(request, b.paths, f"{file}_short", policy=partial)
+        need(missed["sample"] == size and missed["outcome"] == "open" and missed["first_failed"] != "-",
+             f"{file}: successor beyond the sample: {missed['outcome']} {missed['detail']}")
+
+    cleared = b.request("cleared", {"registry": source("registry")}, "cleared")
+    result = attempt(cleared, b.paths, "reset")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"removing an initial key: {result['outcome']} {result['detail']}")
+
+
+def ratios(b: Bench) -> None:
+    """Prove a relation through the step, and replay a change that breaks the bound."""
+    text = source("meters")
+    request = b.request("meters", {"meters": text}, "below")
+    result = attempt(request, b.paths, "scaled")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"proportional meters: {result['outcome']} {result['detail']}")
+    drift = text.replace("right + 1.5", "right + 2.0")
+    changed = attempt(b.request("drift", {"drift": drift}, "below"), b.paths, "different")
+    need(changed["outcome"] == "violation", f"faster meter: {changed['outcome']} {changed['detail']}")
+
+    pulses = source("dose")
+    dose = b.request("dose", {"dose": pulses}, "pump")
+    pump = attempt(dose, b.paths, "pulses")
+    need((pump["outcome"], pump.get("scope")) == ("safe", "full"),
+         f"variable amount per pulse: {pump['outcome']} {pump['detail']}")
+    uniform = pulses.replace("{2, 5}", "{2}").replace("self.total <= 3.0", "self.pulses != 3 || self.total == 1.2")
+    fixed = attempt(b.request("fixed", {"fixed": uniform}, "pump"), b.paths, "uniform")
+    need((fixed["outcome"], fixed.get("scope")) == ("safe", "full"),
+         f"constant amount per pulse: {fixed['outcome']} {fixed['detail']}")
 
 
 def division(b: Bench) -> None:
@@ -569,8 +638,9 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, initial_keys, growing, ratios,
+                                                                  division, floating, broken, forged,
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, settles)}
 
 
 def main() -> None:

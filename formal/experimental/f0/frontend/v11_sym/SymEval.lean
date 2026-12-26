@@ -469,9 +469,24 @@ def sToSet (c : Cube) : List Sv → Sr
       | some vs =>
         let us := toSet vs
         (bitsBy (fun u => someIs c u xs) us).bind fun bs => .ok (.pick bs (us.map .val))
-      | none => gen c .toSet [a]
+      | none => match a.elems c with
+        | some [x] => .ok (.list [x])
+        | _ => gen c .toSet [a]
     | _, _, _ => gen c .toSet [a]
   | ss => gen c .toSet ss
+
+/-- Removing elements only filters the left operand. Compare against the right operand
+without fixing the membership bits of the elements that remain. -/
+def withoutItems (c : Cube) (ys : List Sv) : List Item → Sx (List Item)
+  | [] => .ok []
+  | x :: xs => (anySame (c.same sameDepth x.2) ys).bind fun remove =>
+      (withoutItems c ys xs).bind fun rest => .ok (if remove then rest else x :: rest)
+
+def sDiff (c : Cube) : List Sv → Sr
+  | [a, b] => match b.setOf c, b.elems c, a.items c with
+    | none, some ys, some xs => (withoutItems c ys xs).bind fun rest => .ok (itemsSv rest)
+    | _, _, _ => bitwise c .diff (Bit.butNot c) [a, b]
+  | ss => bitwise c .diff (Bit.butNot c) ss
 
 /-! ### Maps with known keys -/
 
@@ -662,7 +677,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .isEmpty => sIsEmpty c
   | .mem => sMem c
   | .union => bitwise c .union (Bit.or c)
-  | .diff => bitwise c .diff (Bit.butNot c)
+  | .diff => sDiff c
   | .get => sGet c
   | .hasKey => sHasKey c
   | .put => sPut c
