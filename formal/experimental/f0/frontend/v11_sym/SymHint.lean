@@ -590,8 +590,16 @@ def contradiction (c : Cube) : Option (List Nat) :=
   if c.facts.isEmpty then none else
   if c.doms.any (fun | .mark .. => true | _ => false) then (contradictionBy c).filter c.refutes else
   let n := c.facts.length
-  let rows := c.facts.zipIdx.map fun (f, i) => Row.mk f.k f.ts ((List.range n).map fun j => if i == j then 1 else 0)
-  let cells := (c.facts.flatMap fun f => f.ts.map (·.2)).eraseDups
+  -- A singleton contributes a constant. Keep the original column of weights because refutes checks
+  -- the combination against the original facts, including the finite domains.
+  let rows := c.facts.zipIdx.filterMap fun (f, i) =>
+    let (k, ts) := f.ts.foldr (init := (f.k, ([] : List (Int × Nat)))) fun (a, j) (k, keep) =>
+      match nth c.doms j with
+      | some (.fin [v]) => (k + a * num v, keep)
+      | _ => (k, (a, j) :: keep)
+    if ts.isEmpty && k ≤ 0 then none else
+      some (Row.mk k ts ((List.range n).map fun j => if i == j then 1 else 0))
+  let cells := (rows.flatMap fun f => f.ts.map (·.2)).eraseDups
   let zero := List.replicate n 0
   let finite := cells.flatMap fun i => match nth c.doms i with
     | some (.fin vs) => [(overDomain 1 vs).map fun h => Row.mk (-h) [(1, i)] zero,
@@ -793,21 +801,15 @@ def pinFor (ev : Cube → Sx Bool) (x : Ctx) : Make (Option Move) := do
     | none => false
   return (ms.find? helps).orElse fun _ => ms.head?
 
-/-- A linear question that a hypothesis answers and the facts do not. To ask it makes the answer a fact, which can be
-added to others. -/
+/-- Ask a hypothesis a question that it answers itself. Testing all the other hypotheses at every
+potential question is expensive. Both branches of the chosen question still go through `dead`. -/
 def lesson (x : Ctx) : Make (Option Move) := do
   let T := (← job).T
   for h in x.hyps do
     let .need (.ask a) := verdict T x.cube h | continue
     let m := Move.ask a
-    let mut alive := 0
-    let mut new := false
     for y in m.cases T x do
-      match ← dead y with
-      | none => alive := alive + 1
-      | some (.vacuous _) => new := new || (contradiction y.cube).isNone
-      | some _ => pure ()
-    if alive ≤ 1 && new then return some m
+      if h.refuted T y.cube && (contradiction y.cube).isNone then return some m
   return none
 
 /-- A tree whose leaves satisfy `ok`. `ev` is what a leaf evaluates. It gives up after `left` cases. With `learn` it
@@ -1656,19 +1658,44 @@ def Own.weight : Own → Nat
   | .live t => Case.weight Live.weight t
   | .inv w => Why.weight w
 
+/-- Sequence presence bits in the skeleton. Sets pick from a list of values, sequences from cells. -/
+partial def lengthCells : Sv → List Nat
+  | .pick gs (.cell _ :: _) => gs.filterMap fun | .cell i => some i | _ => none
+  | .con _ xs | .list xs => xs.flatMap lengthCells
+  | _ => []
+
+/-- A proof by evaluation and moves alone. Such moves can be taken outside a call on the unchanged
+state. No assumption from inside a conditional is available outside it. -/
+partial def byCases : Total → Option (Case Unit)
+  | .leaf => some (.leaf ())
+  | .move m kids => (kids.mapM byCases).map (.move m)
+  | _ => none
+
 /-- An invariant of the model, in cases if the whole is too much for one theorem. -/
 partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let j ← job
+  let branch (m : Move) (ys : List Ctx) : Make (Case Own) := do
+    return Case.move m (← ys.mapM fun y => do
+      match ← dead y with
+      | some d => pure (.move d [])
+      | none => owningOne f y)
+  -- When evaluation needs the length, share the split across the parts of this assertion.
+  let lengths := lengthCells j.h.shape
+  if !lengths.isEmpty then
+    let ev := sev j.c.base.prog x.cube budget [j.h.shape] (.call f [.var 0])
+    if let .need (.split i) := ev.bind (Sv.truth x.cube) then
+      if lengths.contains i then
+        let ys := (Move.split i).cases j.T x
+        if ys.length > 1 then return ← branch (.split i) ys
   let some w ← whyTrue x .model f j.h.shape none none | stop s!"invariant {f} does not follow" x
   if let .case t := w then return t.map fun _ => .inv (.case (.leaf ()))
   if Why.weight w ≤ j.piece then return .leaf (.inv w)
+  if let .parts (.call t) := w then
+    if let some tree := byCases t then return tree.map fun _ => .inv (.case (.leaf ()))
   let some m := often (Why.asks w) | return .leaf (.inv w)
   let ys := m.cases j.T x
   if ys.length < 2 then return .leaf (.inv w)
-  .move m <$> ys.mapM fun y => do
-    match ← dead y with
-    | some d => pure (.move d [])
-    | none => owningOne f y
+  branch m ys
 
 /-- What the state of the hint owes by itself, in the order of `duties`. -/
 def owning (x : Ctx) : Make (List (Case Own)) := do
