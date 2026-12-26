@@ -115,6 +115,19 @@ probe cannot justify skipping the count proof. For example, the same
 probe fails for `barrier::six` even though the count proof succeeds
 for `N=1..16777216`.
 
+After the half-open type bounds in `token_ring::six` are handled, the
+two requests still fail the declared assumption `N <= M + 1`. Varying
+`N` with `M = 6` includes 8. Varying `M` with `N = 6` includes 1.
+Both witnesses use ordinary in-range arithmetic.
+
+The two integer recursion failures are `binary_search::five_values`
+and `quicksort::three_values`. Both allow `MAX_SEQ_LEN = 0`. To sample
+the initial state at that endpoint, the writer calls a sequence
+generator that stops at 1 and otherwise recurs on its argument minus
+one. From zero every successful subtraction takes it farther from 1.
+The writer can reject this sample before unfolding the recursion.
+Both requests stay open. The diagnostic establishes no model violation.
+
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
 fault freedom, conservation and `within_stock`. Both use author-supplied
 `inductive` declarations, reported separately from checked duties.
@@ -180,6 +193,29 @@ The other ten still exit 15. The eight `elevator` requests and one
 `fifo::three_messages` has a state constraint. The comparison covers
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
+
+## Optional state fields
+
+Of the nine requests that stopped at a missing shape, six first encountered
+`Option`, two `Int` and one `Seq`. I reran the nine on Linux with the
+option change based on `c2db710d0`. All nine request digests matched the
+survey. Six advanced past the original refusal and **none newly proved**.
+
+| Source and varying type | Requests | Next obstacle |
+| --- | ---: | --- |
+| `acp_nb_wrong` (Participant), `flash_with_mutex` (Node), `kvstore` (Key) | 3 | Symbolic preservation lacks a kind for constructors with arguments. Cutoff enumeration could not establish a bound for a step. |
+| `key_value_store` (Key, small and medium), `kvstore` (Val) | 3 | A map keyed by a different type |
+| `lost_update` (Proc, one and two processes) | 2 | Still missing an integer shape |
+| `majority` (Value) | 1 | Still missing a sequence shape |
+
+The family reader follows the source type through `Option<T>` using V11's
+constructor order, an empty row for `None` and a single field of shape
+`T` for `Some`. The existing cutoff proof can use these rows directly.
+In the separate [reply map control](../../formal/experimental/f0/frontend/v11_family/controls/optional.spock),
+Lean established a cutoff of two and proved fault freedom and the invariant
+for every positive client count. With a write of `Some(false)`, Spock
+found a violation in two states and the family proof failed preservation.
+The CLI recipe `prove-scopes` exercises both cases.
 
 ## Fixed bindings that name atoms
 

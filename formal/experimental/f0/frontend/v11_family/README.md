@@ -109,6 +109,10 @@ gives the same three theorems. The clauses of the invariant are the declared `in
 its author calls `inductive`. The claim is about `invariants` alone. It names `inductive` as a setting that it does not cover, and the
 clauses there serve only as the witness of the induction. The report says how many there are.
 
+A variant with payloads can be stored in a field or a map. The checker proves that every argument evaluates before it
+treats the result as an opaque constructor. This suffices for fault freedom and for preserving clauses about other fields.
+It does not give a rule for pattern matching or for deciding payload equality from the tag.
+
 `obligations` turns the model into goals: `init` gives a state, each clause holds there, each clause holds after each path of a step, and,
 where deadlock is checked, some step is possible. A goal is a list of formulas that must contradict each other. They speak of two
 things: that a field of the state, or an entry of one of its maps at a *named* element, is one of some constructors, and that two
@@ -220,6 +224,19 @@ Each of these is refused, and none is read wrongly:
   writes them, in `inductive` or, for the cutoff, in `invariants`.
 
 The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
+
+For example, `simple_allocator::three_clients` and
+`scheduling_allocator::refinement` both choose a subset of `Resource` in
+`next`. With 21 fresh resources, `readC` returns a binder budget gap before
+the action can run. That one failed load rules out the every-size claim.
+It says nothing about safety at the size in the file. Varying `Client`
+keeps the resource domain fixed.
+
+If the kernel rejects an equation proposed by the reader, the experimental
+command can identify a failed constant-binding equation or a reachable
+binder over `Set<T>` for the varying type `T`. It diagnoses the binder by
+replaying the failed expression with a stop at that enumeration. This
+replay runs only after failure and supplies no evidence for a verdict.
 
 ## Run it
 
