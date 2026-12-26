@@ -344,6 +344,31 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   or replay. Only a successful audit with matching inputs and packet can
   release a conclusion.
 
+### Limits of a run
+
+A run stops after 10 minutes of elapsed time, or when all its processes together hold 8 GB, whichever comes first. It is then
+unverified, whatever it had found by then, also if a narrower proof had passed:
+
+```text
+not proven: the run reached its limit of 600 seconds (--experimental-source-seconds raises it)
+not proven: the run reached its limit of 8192 MB of memory (--experimental-source-memory raises it)
+```
+
+`--experimental-source-seconds N` and `--experimental-source-memory SIZE` (such as `16G`) change them. These are defaults for a
+user's own machine, and more time or cores can give a proof that they do not. The hosted run of the corpus asks for 7,000 seconds and
+16 GB, as `HOSTED` in [corpus.py](corpus.py) says. Its CPU limits for each process and each attempt are the ones below.
+
+- The first run of a checkout also builds the library and the writers. That took 6 minutes on 4 cores. The time does not count,
+  the memory does.
+- The memory is what the processes hold for themselves. Library files that Lean maps into each of them are left out. It is
+  measured twice a second, so a short peak can pass.
+- At most as many Lean processes start at once as have 2 GB each, which is 4 by default.
+- The checker has a process group of its own. At a limit, and on Ctrl-C, the binary ends all of it and removes its files
+  ([run_limits.rs](../../../../../spock/crates/spock/src/source_certificate/run_limits.rs)). If the binary itself is killed, `check.py`
+  notices within a second, or before it begins, and ends all of it. An empty temporary directory can then stay.
+
+### Limits of a process
+
 Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
 the proof modules and the audit have 120 seconds and 8192 MiB. A symbolic proof
 has 1,800 CPU seconds in all, and each program that writes a certificate for it 600 seconds and 8192 MiB. CPU time keeps a
@@ -603,6 +628,9 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   or the largest that the option takes. A replay of more is also refused for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
   `Select.certify`.
+* **Limits of a run.** A run stopped at any of several times, at 64 MB, or at 1 GB with a model whose Lean process needs more, is
+  unverified and names the limit. So is one whose answer comes at the same moment. No process and no file is left, also after Ctrl-C, and no process if the binary is killed. With
+  higher limits the same model is proved.
 * **Slots and slices.** The kernel rejects a slot that names another state, one
   past the table, a missing or extra slot and an empty list. `Verify` does not
   compile without one of its slices, with a slice used twice or with another

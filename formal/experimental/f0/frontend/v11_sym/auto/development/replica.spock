@@ -51,3 +51,10 @@ model five {
     invariants = [State::behind];
     deadlock = false;
 }
+
+// The same with `same` declared. An entry past the end of the leader would fault, so `same` also says which log is longer.
+// The proof then takes cases below a guard that needs none.
+model told {
+    ..five;
+    invariants = [State::behind, State::same];
+}

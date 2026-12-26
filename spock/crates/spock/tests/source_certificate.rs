@@ -85,3 +85,219 @@ fn a_malformed_hint_is_not_replaced_by_a_search() {
         assert!(reason.starts_with("hint rejected: "), "{reason}");
     }
 }
+
+/// Runs with a checker that is this Python program. It cannot say anything that the binary believes, so what the
+/// reasons tell is which of the two ended the run. Gives the output and what the checker left in `dir`.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn with_checker(dir: &std::path::Path, program: &str, limits: &[&str]) -> std::process::Child {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    std::fs::write(dir.join("checker.py"), program).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let script =
+        format!("#!/bin/sh\nPATH='{path}'\ncd '{0}'\nexec python3 checker.py\n", dir.display());
+    std::fs::write(bin.join("python3"), script).unwrap();
+    std::fs::set_permissions(bin.join("python3"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
+        .args(["check", "spock/specs/lost_update.spock", "--model", "one_proc"])
+        .arg("--experimental-source-certificate")
+        .args(limits)
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .env("TMPDIR", dir.join("tmp"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// The result, after a look that no process of the checker is left and no temporary file.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn ended(dir: &std::path::Path, child: std::process::Child) -> (Option<i32>, Vec<u8>) {
+    let output = child.wait_with_output().unwrap();
+    let pids = std::fs::read_to_string(dir.join("pids")).unwrap();
+    assert!(pids.split_whitespace().count() > 1, "the checker started nothing: {pids}");
+    for pid in pids.split_whitespace() {
+        let alive = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        let state = String::from_utf8(alive.stdout).unwrap();
+        // One that has ended and waits for init to say so is no process any more.
+        assert!(
+            state.trim().is_empty() || state.starts_with('Z'),
+            "{pid} is left: {state} after {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+    let left: Vec<_> = std::fs::read_dir(dir.join("tmp")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    (output.status.code(), output.stdout)
+}
+
+/// It ignores the first signal, starts a process that does so too, and answers late or never.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+const STUBBORN: &str = r#"
+import json, os, pathlib, signal, subprocess, sys, tempfile, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sys.stdin.buffer.read()
+tempfile.mkdtemp()
+other = subprocess.Popen([sys.executable, "-c", "HOLD; import time; time.sleep(600)"], stdout=subprocess.DEVNULL)
+pathlib.Path("pids").write_text(f"{os.getpid()} {other.pid}")
+SETUP
+other.kill() if WAIT < 60 else None
+print(json.dumps(dict(status="unverified", reason="the checker answered")))
+"#;
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn stubborn(hold: &str, wait: u32, setup: bool) -> String {
+    let marker = "marker = pathlib.Path(os.environ['SPOCK_SOURCE_SETUP'])";
+    let wait_ = if setup {
+        format!("{marker}; marker.touch(); time.sleep({wait}); marker.unlink()")
+    } else {
+        format!("time.sleep({wait})")
+    };
+    STUBBORN.replace("HOLD", hold).replace("SETUP", &wait_).replace("WAIT", &wait.to_string())
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn a_run_at_a_limit_proves_nothing_and_leaves_no_process() {
+    let large = "x = bytearray(b'x' * (400 << 20))";
+    let (seconds, memory) = ("--experimental-source-seconds", "--experimental-source-memory");
+    for (hold, wait, setup, limits, why) in [
+        ("0", 600, false, [seconds, "2"], "not proven: the run reached its limit of 2 seconds"),
+        (
+            large,
+            600,
+            false,
+            [memory, "300M"],
+            "not proven: the run reached its limit of 300 MB of memory",
+        ),
+        // The same checkers under higher limits, so nothing but the limit ended those.
+        ("0", 4, false, [seconds, "60"], "the checker answered"),
+        (large, 4, false, [memory, "4G"], "the checker answered"),
+        // What a checkout needs once has no limit of time.
+        ("0", 4, true, [seconds, "2"], "the checker answered"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let begun = std::time::Instant::now();
+        let child = with_checker(dir.path(), &stubborn(hold, wait, setup), &limits);
+        let (code, said) = ended(dir.path(), child);
+        assert!(begun.elapsed().as_secs() < 60, "{limits:?}");
+        let record: serde_json::Value = serde_json::from_slice(&said).unwrap();
+        let reason = record["result"]["reason"].as_str().unwrap();
+        assert_eq!((code, &record["result"]["status"]), (Some(15), &"unverified".into()));
+        assert!(reason.starts_with(why), "{limits:?}: {reason}");
+    }
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn a_run_that_is_interrupted_leaves_no_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = with_checker(dir.path(), &stubborn("0", 600, false), &[]);
+    while !std::fs::read_to_string(dir.path().join("pids")).is_ok_and(|pids| pids.contains(' ')) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();
+    let (code, said) = ended(dir.path(), child);
+    assert_eq!((code, said.is_empty()), (Some(130), true));
+}
+
+/// Whether each of these processes is gone within ten seconds. Those that are not are ended here.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn all_gone(pids: &str) -> bool {
+    let begun = std::time::Instant::now();
+    loop {
+        let left: Vec<_> = pids
+            .split_whitespace()
+            .filter(|pid| {
+                let alive = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+                let state = String::from_utf8(alive.stdout).unwrap();
+                !state.trim().is_empty() && !state.starts_with('Z')
+            })
+            .collect();
+        if left.is_empty() {
+            return true;
+        }
+        if begun.elapsed().as_secs() >= 10 {
+            Command::new("kill").arg("-9").args(&left).status().unwrap();
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// What the file says once it is there. The program writes it in one step.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn told(file: &std::path::Path) -> String {
+    let begun = std::time::Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return text;
+        }
+        assert!(begun.elapsed().as_secs() < 60, "{} is not there", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// The real check.py with another `check`. PREPARE comes before its `main`, and WORK is what it does with a request.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn real_checker(prepare: &str, work: &str) -> String {
+    r#"
+import os, pathlib, subprocess, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, "CLI")
+import check
+def tell(name, text):
+    pathlib.Path(name + ".part").write_text(text)
+    os.rename(name + ".part", name)
+def alone():
+    while os.getppid() == binary:
+        time.sleep(0.01)
+def stubborn():
+    code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(600)"
+    child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    child.stdout.readline()
+    tell("pids", f"{os.getpid()} {child.pid}")
+def work(*_):
+    WORK
+    return dict(status="unverified", reason="the checker answered")
+binary = os.getppid()
+check.check = work
+PREPARE
+check.main()
+"#
+    .replace("CLI", concat!(env!("CARGO_MANIFEST_DIR"), "/../../../formal/experimental/f0/frontend/cli"))
+    .replace("PREPARE", prepare)
+    .replace("WORK", work)
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn a_killed_binary_leaves_no_process_that_ignores_the_first_signal() {
+    for (what, work) in [
+        ("check.py is at work", "stubborn(); time.sleep(600)"),
+        ("check.py ends by itself at that moment", "stubborn(); alone()"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = with_checker(dir.path(), &real_checker("", work), &[]);
+        let pids = told(&dir.path().join("pids"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(all_gone(&pids), "{what}: a process is left");
+    }
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn a_binary_killed_while_the_checker_starts_leaves_no_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let prepare = r#"tell("pids", str(os.getpid())); alone()"#;
+    let program = real_checker(prepare, r#"tell("began", ""); time.sleep(600)"#);
+    let mut child = with_checker(dir.path(), &program, &[]);
+    let pids = told(&dir.path().join("pids"));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(all_gone(&pids), "check.py goes on without the binary");
+    assert!(!dir.path().join("began").exists(), "the check began without the binary");
+}
