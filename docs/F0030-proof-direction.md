@@ -137,9 +137,12 @@ and points to `--vary RM`. Plain SMT keeps its grading and exits. Experimental
 SMT evidence never earns kernel credit.
 
 The checkout build with `experimental-source-certificate` accepts one local
-source and model for an experimental request. A `--vary` request selects the
-kernel unless the user explicitly selects `--backend smt`. SMT can open bare
-names together. The kernel can open one atom type for every positive size or
+source and model for an experimental request. Selecting either backend
+explicitly requires a proof even without `--vary`. For example, an expected
+invariant failure can pass a plain suite run but cannot pass `--backend smt`.
+A `--vary` request selects the kernel unless the user explicitly selects
+`--backend smt`. SMT can open bare names together.
+The kernel can open one atom type for every positive size or
 one integer for an inclusive nonnegative interval. For example, `--vary RM`
 on `tcommit` asks for every positive count. On `barrier`, `--vary N=1..16777216`
 asks for a range. The reader’s upper limit cannot supply a missing bound.
