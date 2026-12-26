@@ -90,7 +90,7 @@ sees the state and no binder. For a spec it reads the image.
 - `reading_older`: what 14T reads is read here as the same clauses. The table is longer and the actions have three steps
   of fuel less. `interp_below`: more fuel and a longer table change no answer. `agreeT`: if the actions of the fairness need
   none of the last three of its steps at the reachable states (`Fairness.settled`, which the kernel evaluates), `SafeT`
-  and `ViolationT` are `SafeB` and `ViolationB`.
+  and `ViolationT` agree with `SafeB` and `ViolationB` at every position judged by 14T.
 - `V11BehaviorTargets` gets the older theorems of the three retained sources back from the new ones by these two.
 
 ## Certificates
@@ -142,9 +142,12 @@ structure Lists where
 
 - Models with constraints or a symmetry, and branching, past and probability stay open here.
   The [constrained reader](../v11_confined/V11Confined.lean) handles models with constraints separately.
-- When the older temporal reader judges no property, this reader can instantiate nonempty finite
-  `all` and `exists` in formulas over state predicates. The older answers stay together otherwise.
-  An instance that reads two successive states requires the separate history semantics.
+- For each property the older reader leaves open, this reader can instantiate nonempty finite
+  `all` and `exists` in formulas over state predicates. An instance that reads two successive
+  states requires the separate history semantics.
+- A requested weak fairness clause can use state predicates when each changing result disables
+  the action (`weakAtom_keeps`). The atom withholds an answer if this fails. A strong clause,
+  a view or a vacant family in the requested property keeps the whole request open.
 - A view must be written as a closure whose parameter is a name. The engine takes a pattern as well.
 - `agreeT` needs its hypothesis. An action that needs the last steps of the fuel has an answer in 14T and a gap here.
 - The search needs the whole state set, up to its limit, and proves nothing about a model that is not machine closed.
