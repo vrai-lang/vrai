@@ -23,8 +23,8 @@ impl State {
     fn checked_first() -> Temporal { always(State::granted ==> once(State::checked)) }
     fn can_be_granted() -> Temporal { possibly(State::granted) }
     fn is_granted() -> Temporal { inevitably(State::granted) }
-    // This one stays open: an operator inside another.
-    fn always_can() -> Temporal { always_branch(possibly(State::granted)) }
+    // This one stays open: it asks for a fair path.
+    fn can_fairly() -> Temporal { possibly_fair(State::granted) }
 }
 
 model all_three {
@@ -44,5 +44,5 @@ model last_fails {
 // The last one is not read, so `properties` stays open.
 model one_open {
     ..all_three;
-    properties = [State::stays_granted, State::can_be_granted, State::always_can];
+    properties = [State::stays_granted, State::can_be_granted, State::can_fairly];
 }

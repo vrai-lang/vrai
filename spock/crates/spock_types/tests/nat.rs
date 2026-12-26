@@ -136,6 +136,36 @@ fn siblings_without_a_declared_type_widen_to_int_instead_of_failing() {
 }
 
 #[test]
+fn mixed_sequence_if_cannot_store_ints_in_a_nat_field() {
+    let source = r#"
+        struct S { x: Int, s: Seq<Nat> }
+        impl S {
+            action init() -> S { S { x: 0, s: [] } }
+            action step(self) -> S {
+                let t = if self.x == 1 { self.s } else { [self.x - 1] };
+                S { ..self, s: t }
+            }
+        }
+        model test { init = S::init; next = S::step; }
+    "#;
+    let message = error(source);
+    assert!(message.contains("expected `Seq<Nat>`, found `Seq<Int>`"), "{message}");
+}
+
+#[test]
+fn mixed_map_if_cannot_narrow_int_keys_to_nat() {
+    let source = SOURCE.replace(
+        "fn literal() -> Nat { 7 }",
+        "fn keys(c: Bool, m: Map<Nat, Bool>, i: Int) -> Map<Nat, Bool> {
+            let t = if c { m } else { {i -> true} };
+            t
+        }",
+    );
+    let message = error(&source);
+    assert!(message.contains("expected `Map<Nat, Bool>`, found `Map<Int, Bool>`"), "{message}");
+}
+
+#[test]
 fn a_value_only_compared_with_nats_may_be_negative() {
     let p = load(SOURCE);
     for name in ["member", "has", "compare"] {
