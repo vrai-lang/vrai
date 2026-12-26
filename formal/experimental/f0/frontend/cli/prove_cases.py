@@ -83,6 +83,27 @@ def main(binary: Path) -> None:
     assert {item.split("@")[0] for item in partial["omissions"]} >= {"properties", "fairness"}
     assert {"State::monotonic_decrease", "State::loop_invariant"} <= set(partial["checked"])
     assert "State::eventually_terminates" not in partial["checked"]
+    # At 2^62, two independently legal choices can overflow before init can reject their sum.
+    overflow = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387904", exit_code=15)
+    assert not overflow["checked"] and "a guard faults in the start obligation" in overflow["result"]["reason"], overflow
+
+    # A candidate at one value cannot refute a mixed domain. On the last two values 2 + RHO always overflows.
+    clock = SPECS / "real_time_hour_clock.spock"
+    mixed = prove(clock, "mc", "RHO", exit_code=15)
+    assert not mixed["checked"] and "witness" not in mixed["result"], mixed
+    assert "a guard faults in the step obligation" in mixed["result"]["reason"], mixed
+    assert "candidate step fault at RHO = 9223372036854775807" in mixed["result"]["reason"], mixed
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / clock.name
+        for rho in (9223372036854775806, 9223372036854775807):
+            source.write_text(clock.read_text().replace("const RHO = 1;", f"const RHO = {rho};"))
+            run = subprocess.run([binary, "check", source, "--model", "mc", "--json", "--no-cache"],
+                                 capture_output=True, text=True)
+            assert run.returncode == 150, (rho, run.stdout, run.stderr)
+            error = json.loads(run.stdout)["outcome"]
+            assert error["kind"] == "error" and "integer overflow" in error["message"], error
+            assert "SECONDS_PER_HOUR + RHO" in source.read_text().splitlines()[error["location"]["line"] - 1], error
+
     for name, fixed_name in (("DNA", "PRIMER"), ("PRIMER", "DNA")):
         single = prove(SPECS / "pcr_clean.spock", "five", name + "=1..2147483647")
         assert single["fixed"][fixed_name] == "5"
