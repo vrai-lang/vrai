@@ -201,7 +201,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Elab.lean": {
    "group": "new",
-   "sha256": "53594e8cc2739bbb31ba4c494291f5b7463eca5889f87c07c402e402e3d22113"
+   "sha256": "aa0bdbd92fdd8c5ad19d8199c0daf8d275aac306878f6a7c713a3cea2bb10237"
   },
   "formal/experimental/f0/frontend/v11/V11Float.lean": {
    "group": "new",
@@ -245,7 +245,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Specialize.lean": {
    "group": "new",
-   "sha256": "710d6e9f234aa99a6ae9b8bf5b8031c6f59ebcef654d503738a83d8224b4c6ec"
+   "sha256": "eb9aa81a97c0c7d2755453bcc6a7cf65fdf96c5d4bf9f35b8e5cf132c61e693c"
   },
   "formal/experimental/f0/frontend/v11/V11SpecializeRead.lean": {
    "group": "new",

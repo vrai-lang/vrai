@@ -494,7 +494,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
 /-- Bring a pattern's names into scope. The last one bound is local 0. -/
 def bindAll (bs : Locals) (ls : Locals) : Locals := bs.foldl (fun ls b => b :: ls) ls
 
-/-- The names that a pattern binds where every name in it binds. The type or the constructor in front of a pattern
+/-- The names that the pattern of a `let`, a binder or a parameter binds, all of them. The type in front of a pattern
 binds nothing, and neither does a field with a pattern of its own. -/
 def patternNames : Nat → Pattern → List String
   | 0, _ => []
@@ -506,13 +506,41 @@ def patternNames : Nat → Pattern → List String
       | none => [bare x.text]
     | .path _ | .wild | .int _ | .bitVec _ | .bool _ => []
 
-/-- The pattern of a `let`, a binder or a parameter. It matches every value, and every name in it binds. `pattern`
-reads the name of a constructor as that constructor, as an arm does. The engine binds it here, so it is refused. -/
+/-- The pattern of a `let`, a binder or a parameter: `bind_pattern` of the engine. A name always binds here, also if a
+constructor has it. `pattern` is for arms, which read such a name as the constructor. What the engine binds nothing with
+(a constructor, a literal, alternatives) is refused, so this matches every value of the type. -/
+def binding (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
+  | 0, _, _ => .error .fuel
+  | n + 1, t, .mk k s => match k with
+    | .wild => pure (.wild, [])
+    | .path ⟨[x], _⟩ => do
+      if x.text == "None" then no "reserved name" s
+      pure (.bind, [(x.text, t)])
+    | .tuple ps => do
+      let .tuple ts := t | no "pattern type" s
+      unless ts.length == ps.length do no "pattern arity" s
+      let rs ← (ts.zip ps).mapM fun (t, p) => binding env n t p
+      pure (.con 0 (rs.map (·.1)), rs.flatMap (·.2))
+    | .named p fs rest => do
+      let .data d := t | no "pattern type" s
+      let .struct decls ← decl env d | no "a pattern that binds no name" s
+      let [x] := p.segments | no "struct pattern" s
+      unless named env x.text == some d do no "struct pattern" s
+      unless distinct (fs.map (·.1.text)) do no "repeated payload field" s
+      for (x, _) in fs do
+        unless decls.any (·.name.text == x.text) do no "unknown payload field" x.span
+      let rs ← (← fieldTypes env decls).mapM fun (x, t) => do
+        match fs.find? (·.1.text == x) with
+        | some (_, some p) => binding env n t p
+        | some (_, none) => pure (Pat.bind, [(bare x, t)])
+        | none => if rest then pure (.wild, []) else no "missing payload field" s
+      pure (.con 0 (rs.map (·.1)), rs.flatMap (·.2))
+    | .path _ | .positional .. | .or _ | .int _ | .bitVec _ | .bool _ => no "a pattern that binds no name" s
+
+/-- `binding`, where no name is bound twice. The engine takes the last one of two. -/
 def letPattern (env : Env) (t : Ty) (p : Pattern) (s : Span) : M (Pat × Locals) := do
-  let (q, bs) ← pattern env depth t p
+  let (q, bs) ← binding env depth t p
   unless distinct (bs.map (·.1)) do no "repeated name" s
-  exhaustive env t [q] s
-  unless (patternNames depth p).all fun x => bs.any (·.1 == x) do no "a constructor where a name binds" s
   pure (q, bs)
 
 /-! ## Expressions -/

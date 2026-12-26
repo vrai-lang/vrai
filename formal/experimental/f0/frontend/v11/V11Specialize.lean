@@ -570,8 +570,8 @@ def Ctx.local_ (_ : Ctx) (ls : Locals) (x : String) : T Unit := do
 def Ctx.pattern (c : Ctx) (ls : Locals) (p : Pattern) (t : Ty) : T Locals := do
   match p with
   | .mk (.path ⟨[x], _⟩) _ => return (x.text, t) :: ls
-  | p => do
-    let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth t p)
+  | .mk k s => do
+    let (_, bs) ← lift "pattern" (letPattern (← c.env) t (.mk k s) s)
     return bindAll bs ls
 
 /-- `lower_closure_expr_hints`. The arm takes the held values and the arguments by the names that the source has
@@ -591,6 +591,8 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
     | none, none => throw "a closure parameter needs a type"
   -- Not `allNames`: the type in front of a pattern hides no local of that name.
   let own := ps.flatMap fun (p, _) => patternNames deep p
+  -- Of two parameters with one name, Rust takes one with a pattern over a plain one, whatever their order.
+  need (distinct own) "a closure binds a name twice"
   let held := (ls.map (·.1)).eraseDups.filterMap fun x =>
     if (used.contains x || (x == selfName && used.contains "self")) && !own.contains x then
       (lookup x ls).map (x, ·) else none

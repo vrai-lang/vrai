@@ -100,6 +100,9 @@ SETTINGS = ["invariants = [State::small]", "inductive = [State::small]", "step_p
 ACCEPTED = {"refines = []": "checked"}
 EXPECTS = ["assumption(no)", "empty_init", "step_property", "invariant(State::small)", "property", "ok()"]
 UNREAD = "refused models: F0.Models.Error."
+# Two types whose method says which one a name stands for. `Un` is the only value of the first.
+KINDS = ("type Color;\ntype U = | Un;\nstruct Z { a: Int }\nimpl U { fn low(self) -> Bool { false } }\n"
+         "impl Z { fn low(self) -> Bool { true } }\n")
 SOURCES: list[Change] = [
     ("the list is empty", "assume", "checked", "assume", listing("[]"), "refused no assumptions", None),
     ("there is no list", "assume", "checked", "assume", [(LIST + "\n", "")], "refused no assumptions", None),
@@ -128,6 +131,14 @@ SOURCES: list[Change] = [
      "refused assumption name", "checked"),
     ("an entry is a call", "assume", "checked", "assume", listing("[yes()]"), "refused assumption name", None),
     ("an entry is a formula", "assume", "checked", "assume", listing("[N == 4]"), "refused assumption name", None),
+    ("a let binds the name of a constructor", "assume", "checked", "assume",
+     [("type Color;\n", KINDS),
+      ("    N + 1 == 5\n", "    let p = (Un, 1); let Un = Z { a: 1 }; let (Un, y) = p; Un.low()\n")],
+     "false 1", None),
+    ("a let binds a name and then a constructor", "assume", "checked", "assume",
+     [("type Color;\n", KINDS.replace("Un;", "un;") + "type V = | un;\n"),
+      ("    N + 1 == 5\n", "    let p = (Z { a: 1 }, U::un); let (un, un) = p; un.low()\n")],
+     "refused repeated name at 789", "false"),
     ("the list is there twice", "assume", "checked", "assume", [(LIST, f"{LIST}\n{LIST}")],
      UNREAD + "duplicateEntry", None),
     ("a constant has no value", "assume", "checked", "assume", [("    const LOW = 3;\n" + LIST, LIST)],

@@ -198,7 +198,8 @@ P = "struct P { a: Int }\nconst P: Int = 0;\n"
 # Two types whose method says which one a name stands for. `Un` is the only value of the first.
 UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(self) -> Bool { false } }\n"
       "impl Z { fn low(self) -> Bool { true } }\n")
-BINDS = "unread gap: a constructor where a name binds at "
+# The same with a constructor of two types, which only the expected type tells apart.
+TWO = UN.replace("| Un;", "| un;") + "type V = | un;\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
@@ -264,24 +265,44 @@ PROGRAMS = [
      "let P = self.n; [P { a: 9 }].all(fn(x: P) { let P { a: q } = x; P < 3 })", FALSE, None),
     ("a pattern binds the name of its type", P,
      "let P = self.n; [P { a: 9 }].all(fn(P { a: P }: P) { P == 9 })",
-     "refused ok: pattern: unknown constructor", "safe 3"),
+     MANY, None),
     ("a pattern binds the name of its type, in lower case", "struct p { a: Int }\n",
      "let p = self.n; [p { a: 9 }].all(fn(p { a: p }: p) { p == 9 })", MANY, None),
     ("a field without a pattern hides a local", P,
      "let a = self.n; [P { a: 9 }].all(fn(P { a }: P) { a == 9 })", MANY, None),
     ("a local has the name of the constructor of a pattern", "type T = Un(Int);\n",
-     "let xs = [Un(1)]; let Un = self.n; xs.all(fn(Un(q): T) { Un < 3 })", FALSE, "refused"),
+     "let xs = [Un(1)]; let Un = self.n; xs.all(fn(Un(q): T) { Un < 3 })", 
+     "refused ok: pattern: a pattern that binds no name", "refused"),
     # a constructor in a place where every name binds: read as an arm reads it, the name would still be the outer local
     ("a let binds the name of a constructor", UN,
-     "let p = (Un, 1); let Un = Z { a: 1 }; let (Un, y) = p; Un.low()", BINDS + "339", "invariant"),
+     "let p = (Un, 1); let Un = Z { a: 1 }; let (Un, y) = p; Un.low()", FALSE, None),
     ("a binder binds the name of a constructor", UN,
-     "let s = {(Un, 1)}; let Un = Z { a: 1 }; all (Un, y) in s { Un.low() }", BINDS + "345", "invariant"),
+     "let s = {(Un, 1)}; let Un = Z { a: 1 }; all (Un, y) in s { Un.low() }", FALSE, None),
     ("a closure binds the name of a constructor", UN,
-     "let xs = [W { u: Un }]; let Un = Z { a: 1 }; xs.all(fn(W { u: Un }: W) { Un.low() })", BINDS + "353",
-     "invariant"),
+     "let xs = [W { u: Un }]; let Un = Z { a: 1 }; xs.all(fn(W { u: Un }: W) { Un.low() })", FALSE, None),
     ("a callback of an option binds the name of a constructor", UN,
-     "let o = Some((Un, 1)); let Un = Z { a: 1 }; o.map(fn((Un, y)) { Un.low() }) == Some(true)", BINDS + "351",
+     "let o = Some((Un, 1)); let Un = Z { a: 1 }; o.map(fn((Un, y)) { Un.low() }) == Some(true)", FALSE, None),
+    ("a let binds a constructor of two types", TWO,
+     "let p = (U::un, 1); let un = Z { a: 1 }; let (un, y) = p; un.low()", FALSE, None),
+    # one name twice, first for a value and then where a constructor has it: the engine takes the last one
+    ("a let binds a name and then a constructor", TWO,
+     "let p = (Z { a: 1 }, U::un); let (un, un) = p; un.low()", "unread gap: repeated name at 345", "invariant"),
+    ("a binder binds a name and then a constructor", TWO,
+     "all (un, un) in {(Z { a: 1 }, U::un)} { un.low() }", "unread gap: repeated name at 320", "invariant"),
+    ("a closure binds a name and then a constructor", TWO,
+     "[(Z { a: 1 }, U::un)].all(fn((un, un): (Z, U)) { un.low() })",
+     "refused ok: a closure binds a name twice", "invariant"),
+    ("a callback of an option binds a name and then a constructor", TWO,
+     "Some((Z { a: 1 }, U::un)).map(fn((un, un)) { un.low() }) == Some(true)",
+     "refused ok: pattern: repeated name", "invariant"),
+    ("a field binds a name and then a constructor", UN + "struct F { Un: Z }\n",
+     "let p = (F { Un: Z { a: 1 } }, Un); let (F { Un }, Un) = p; Un.low()", "unread gap: repeated name at 356",
      "invariant"),
+    ("a pattern of a closure binds the name of a later parameter", "",
+     "[7].fold((1, 5), fn((x, y): (Int, Int), x: Int) { (x, y) }) == (7, 5)",
+     "refused ok: a closure binds a name twice", "invariant"),
+    ("a let has alternatives", UN, "let (Un | Un) = Un; true", "unread gap: a pattern that binds no name at 306",
+     "refused"),
     ("an arm names a constructor", UN, "let u = Un; let Un = Z { a: 1 }; match u { Un => Un.low() }", MANY, None),
     ("the body of a copy has a type error", "fn inc<T>(x: T) -> T { x + 1 }\n", "inc(true)",
      "unread gap: operand types at 23", None),
