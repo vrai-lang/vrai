@@ -21,7 +21,7 @@ and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
   entry and preserves the list in source order, including its position.
   Each shape comes from the declared state type. Each constant must be
   invariant. The existing six-atom limit applies and the product may have
-  at most 720 permutations. Constraints and liveness remain unsupported.
+  at most 720 permutations. This reader excludes constraints and liveness.
 * `Rename.Supplement` is **conditional**. Supply `SafeC` of this graph and
   model to `applySafe` to get the existing `Symmetric` law for every factor.
   `applyRefinement` retains the original `SafeR` judgment in `Combined`,
@@ -51,6 +51,17 @@ and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
   a local to a unary constructor of the witness, in either order. Both
   successful searches must recover the payload of that local. Merely
   finding a first match does not justify renaming a choice.
+
+* `Rename.readFiltered` is a separate reader for state constraints only.
+  It uses the same shape checks and keeps the original program, including
+  the predicate functions from `readC`. Each predicate has to return the
+  same Boolean on related inputs whenever both calls succeed.
+  `Rename.FilteredSupplement` needs safety of this same constrained model.
+  That premise gives successful tests at the start and on each raw edge
+  from an admitted state. `FilterLaw` pairs those edges both ways, including
+  rejected successors, and proves equality of the decision to continue.
+  It does not assume safety beyond the boundary. Step constraints and
+  liveness remain excluded.
 
 These are statements about the unreduced v1.1 semantics. The result does
 not attest to the Rust binary, the number of representatives, or absence of
@@ -89,3 +100,10 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
 * `just guard-controls` takes those same arguments and tests a partial
   match, both orientations of the equality, an ambiguous choice and a
   guard that names an atom.
+* `just filtered` has the same arguments as `just experimental`. Use
+  `--join` to require a separate finite proof of constrained state safety
+  for a joined result. It leaves other omissions and requests untouched.
+* `just filter-controls` takes the same arguments as `just controls`.
+  It compares a two-type grid under a state constraint with Spock, then
+  singles out one cell in the second predicate. The kernel checks that
+  the admission decision changes under a renaming.
