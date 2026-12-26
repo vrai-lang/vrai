@@ -597,6 +597,11 @@ the left binder and compares the two middle components by value, including
 the distinction between signed zeros. Reflexive closure adds the diagonal
 of the supplied nodes to the transitive closure.
 
+The reader evaluates a map once and visits its entries in key order.
+`map_values` receives the value alone. The predicates of `filter`, `any`
+and `all` take the key first and the corresponding value second. As in
+Spock, `any` and `all` stop at the first decisive entry.
+
 The experimental f0 reader uses the scalar indices of Spock's `text.rs`.
 A slice excludes its upper bound and faults on negative, reversed or
 out-of-bounds indices. Concatenation and substring tests keep scalars in

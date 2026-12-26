@@ -919,16 +919,19 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
   | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
-/-- A closure that the reader applies in place: a callback whose payload or collection element has
-type `u`. Only its body is walked. Any other argument is an ordinary one. -/
-def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (u : Ty) : Arg → T Arg
-  | .mk x (.mk (.closure [.mk y t a] body) s) => do
-    let body ← go c ((y.text, ← c.known t) :: ls) none body
-    return .mk x (.mk (.closure [.mk y (c.type t) a] body) s)
-  | .mk x (.mk (.lambda .fn [.mk p t a] ret body) s) => do
-    let ls ← c.pattern ls p ((← t.mapM c.known).getD u)
+/-- Walk the body of a callback applied in place. Map predicates take
+both the key and value. All other callbacks here take one argument. -/
+def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
+  | .mk x (.mk (.closure ps body) s) => do
+    need (ps.length == ts.length) "callback arity"
+    let ls ← ps.foldlM (fun ls (.mk y t _) => do pure ((y.text, ← c.known t) :: ls)) ls
+    let body ← go c ls none body
+    return .mk x (.mk (.closure (ps.map fun | .mk y t a => .mk y (c.type t) a) body) s)
+  | .mk x (.mk (.lambda .fn ps ret body) s) => do
+    need (ps.length == ts.length) "callback arity"
+    let ls ← (ps.zip ts).foldlM (fun ls (.mk p t _, u) => do c.pattern ls p ((← t.mapM c.known).getD u)) ls
     let body ← go c ls (← ret.mapM c.known) body
-    return .mk x (.mk (.lambda .fn [.mk p (t.map c.type) a] (ret.map c.type) body) s)
+    return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
@@ -938,16 +941,20 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | .seq t =>
       if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
       if ["filter", "count", "flat_map", "find"].contains m.text then
-        return .mk (.method r m (← args.mapM (c.applied go ls t))) s
+        return .mk (.method r m (← args.mapM (c.applied go ls [t]))) s
     | .set t =>
       if ["map", "filter", "count", "flat_map"].contains m.text then
-        return .mk (.method r m (← args.mapM (c.applied go ls t))) s
+        return .mk (.method r m (← args.mapM (c.applied go ls [t]))) s
       if m.text == "all" || m.text == "any" then
         let [f] ← positional m.text args | throw s!"{m.text} expects one predicate"
         return ← c.quantified go ls r t m.text f s (indexed := false)
-    | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls u))) s
+    | .map k v =>
+      if ["filter", "all", "any", "map_values"].contains m.text then
+        let ts := if m.text == "map_values" then [v] else [k, v]
+        return .mk (.method r m (← args.mapM (c.applied go ls ts))) s
+    | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls [u]))) s
     | .res u e =>
-      return .mk (.method r m (← args.mapM (c.applied go ls (if m.text == "map_err" then e else u)))) s
+      return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
   return .mk (.method r m (← c.args go ls [] args)) s
 

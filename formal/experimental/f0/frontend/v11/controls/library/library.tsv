@@ -36,10 +36,10 @@ Map	keys	yes
 Map	contains_key	yes
 Map	remove	yes
 Map	update	yes
-Map	map_values	no
-Map	filter	no
-Map	any	no
-Map	all	no
+Map	map_values	yes
+Map	filter	yes
+Map	any	yes
+Map	all	yes
 Seq	len	yes
 Seq	is_empty	yes
 Seq	push	yes

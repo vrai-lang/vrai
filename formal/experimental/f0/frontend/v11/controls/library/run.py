@@ -164,6 +164,26 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("map callbacks see entries in key order", "", """
+        let m = {2 -> 0, 1 -> self.n};
+        m.any(fn(k, v) { k == 1 || 1 / v > 0 }) && !m.all(fn(k, v) { k > 1 && 1 / v > 0 })""", SAFE, None),
+    ("map callbacks see the final value", "", """
+        {1 -> 0}.update(1, self.n).map_values(fn(x) { self.n / x }) == {1 -> 1}""", SAFE, None),
+    ("map callbacks stop on an earlier fault", "", """
+        {2 -> 1, 1 -> 0}.any(fn(k, v) { 1 / v > 0 })""", FAULT, None),
+    ("map callbacks keep key and value distinct", "", """
+        {1 -> 3, 2 -> 0}.filter(fn(k, v) { k > v }) == {1 -> 3}""", FALSE, None),
+    ("map callbacks read captures after the entry", "", """
+        let offset = self.n;
+        {1 -> 3, 2 -> 0}.filter(fn(k, v) { k + offset > v }).map_values(fn(a) { a + offset })[2] == self.n""", SAFE, None),
+    ("map callbacks visit every filtered entry", "", """
+        {1 -> 1, 2 -> 0}.filter(fn(k, v) { k / v > 0 }).is_empty()""", FAULT, None),
+    ("map callbacks skip empty inputs", "", """
+        let m: Map<Int, Int> = {};
+        m.all(fn(k, v) { k / v > 1 }) && !m.any(fn(k, v) { k / v > 1 }) &&
+        m.map_values(fn(x) { 1 / x }).is_empty()""", SAFE, None),
+    ("map callbacks accept named predicates", "fn larger(k: Int, v: Int) -> Bool { k > v }\n", """
+        {1 -> 3, 2 -> 0}.filter(larger) == {2 -> 0}""", SAFE, None),
     ("collection set map removes duplicate images", "", """
         {1, 2, 3}.map(fn(x) { x % self.n }).len() == (if self.n == 2 { 2 } else { 3 })""", SAFE, None),
     ("collection set flat map unions overlaps", "", """

@@ -1136,29 +1136,43 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
 
 Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
 
-/-- The callback of a library method, applied to a payload of type `u` that is local 0. It is `fn(p) { .. }`, whose
-parameter is bound as a `let` binds, or the name of a function. Any other value of a function type is refused. -/
-def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr) : M (Core × Ty) := do
+/-- Local 0 is the payload, or the pair (key, payload) for a map predicate.
+Bind a literal's parameters as a `let` does, or call a named function. -/
+def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr)
+    (key : Option Ty := none) : M (Core × Ty) := do
   let s := SourceSem.exprSpan f
   let finish := fun (want : Option Ty) (c : Core) (t : Ty) => match want with
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
-  let written := fun (p : Pattern) (t ret : Option TypeExpr) (body : Expr) => do
+  let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
+    let (p, t, input) ← match key, ps with
+      | none, [(p, t)] => pure (p, t, u)
+      | some k, [(p, a), (q, b)] => do
+        for (ann, actual) in [(a, k), (b, u)] do
+          if let some ty := ann then
+            unless sameTy depth (← typeOf env depth ty) actual do no "map parameter" s
+        pure (Pattern.mk (.tuple [p, q]) s, none, Ty.tuple [k, u])
+      | _, _ => no "callback" s
     -- No source can write the empty name of the payload.
     let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
     let own ← ret.mapM (typeOf env depth)
-    let (c, t) ← r.inf (("", u) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    let (c, t) ← r.inf (("", input) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
     let some (i, f) := callable env.funcs owner x | no "callback" s
     unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
-    let [.mk _ t _] := f.params | no "argument count" s
-    let arg ← coerce (← typeOf { env with owner } depth t) u (.var 0) s
-    finish want (.call i [arg]) (← result env owner f)
+    let inputs : List (Ty × Core) := match key with
+      | none => [(u, .var 0)]
+      | some k => [(k, .op (.proj 0) [.var 0]), (u, .op (.proj 1) [.var 0])]
+    unless f.params.length == inputs.length do no "argument count" s
+    let args ← (f.params.zip inputs).mapM fun (.mk _ t _, (actual, arg)) => do
+      coerce (← typeOf { env with owner } depth t) actual arg s
+    finish want (.call i args) (← result env owner f)
   match f with
-  | .mk (.closure [.mk x t a] body) _ => written (.mk (.path ⟨[x], a⟩) a) (some t) none body
-  | .mk (.lambda .fn [.mk p t _] ret body) _ => written p t ret body
+  | .mk (.closure ps body) _ =>
+    written (ps.map fun | .mk x t a => (.mk (.path ⟨[x], a⟩) a, some t)) none body
+  | .mk (.lambda .fn ps ret body) _ => written (ps.map fun | .mk p t _ => (p, t)) ret body
   | .mk (.path p) _ => match p.segments.map (·.text) with
     | [x] => do
       if ls.any (·.1 == x) then no "callback" s
@@ -1335,6 +1349,18 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let quant := if m.text == "all" then Core.all else Core.exists_
     pure (quant c body, .bool)
   | .map k _, "keys", [] => one .keys (.set k)
+  | .map k v, "map_values", [f] => do
+    -- A map is already the list of distinct entries in key order. Bind
+    -- the value above its entry, keeping outer captures in scope.
+    let (body, out) ← r.callback env (("", .tuple [k, v]) :: ls) v none f
+    let value := Core.let_ (.op (.proj 1) [.var 0]) body
+    pure (.collect c (.list [.con 0 [.op (.proj 0) [.var 0], value]]), .map k out)
+  | .map k v, "filter", [f] | .map k v, "any", [f] | .map k v, "all", [f] => do
+    let (test, _) ← r.callback env ls v (some .bool) f (some k)
+    match m.text with
+    | "any" => pure (.exists_ c test, .bool)
+    | "all" => pure (.all c test, .bool)
+    | _ => pure (.collect c (.ite test (.list [.var 0]) (.list [])), t)
   | .map k _, "contains_key", [e] => return (mkOp .hasKey [c, ← r.check ls (probe k) e], .bool)
   | .map k _, "remove", [e] => return (mkOp .remove [c, ← r.check ls (probe k) e], t)
   | .map k v, "update", [a, b] => do
