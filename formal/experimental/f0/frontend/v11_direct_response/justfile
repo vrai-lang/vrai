@@ -1,0 +1,6 @@
+# Experimental fixed-clause response proofs
+prove build lean dump entry +models:
+    python3 -B run_direct.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{models}}
+
+controls build lean dump spock:
+    python3 -B check_direct.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}}
