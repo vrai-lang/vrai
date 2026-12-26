@@ -2541,7 +2541,8 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
 same final invariant as the safety certificate, including any added quotients. -/
 def writeWith (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
-    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests) : IO UInt32 := do
+    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests)
+    (adjust : Hint → Hint := id) : IO UInt32 := do
   let graph :: model :: hintGraph :: hintModel :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
   let opts ← match rest.foldlM Options.read {} with
@@ -2557,6 +2558,7 @@ def writeWith (strengthen : Skeleton → Skeleton)
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
+  let h := adjust h
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else

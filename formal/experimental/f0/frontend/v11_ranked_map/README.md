@@ -41,6 +41,15 @@ The automatic proposer gets only that graph and the model name. The first
 readable property ranking in the source is used. The ordinary discovery,
 writer, process and proof budgets still apply.
 
+When discovery finds no invariant, the fallback uses the source's effective
+constraints, invariants and inductive predicates. It splits compound predicates
+with the existing clause generator. [DeclaredIntervals.lean](DeclaredIntervals.lean)
+follows comparisons whose other branch immediately fails or returns false.
+For example, if two balances sum to three and each is at most three, the sum
+supplies a lower bound of zero on each balance. The writer proposes missing
+upper or lower bounds this way. The kernel checks the strengthened invariant
+at every start and on every step. It never assumes the writer's deductions.
+
 `just controls` takes the build directory, a fresh output directory and paths
 to Spock and the exporter. It compares with the engine and checks both
 requests, including an action whose only result after progress is a stutter.
@@ -49,6 +58,10 @@ violation and the kernel must reject reusing the positive evidence. A second
 example alternates between two states. The unused spec action is enabled at
 just one of them. Spock accepts the weak version and refutes the strong one.
 The checker must prove the weak version and leave the strong version open.
+A transfer control exercises the fallback directly. It checks that both lower
+bounds were found, rejects a transfer that loses a unit, and replays the good
+certificate against two false intervals. One excludes a start and the other
+excludes a successor.
 
 The intended consumer is the source certification driver when a ranking proof
 would leave a fair refinement pending. This recipe issues no receipt. It changes
