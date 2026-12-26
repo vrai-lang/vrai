@@ -417,7 +417,7 @@ def postedAsk : Cert Landing :=
 
 /-- Is the setting 0, is it 1, and so on up to `n`? The guard asks for each. -/
 def postedWalk (n : Nat) : Cert Landing :=
-  .fresh (.fresh (.guard ((List.range (n + 1)).foldr (fun k (t : Total) => .move (.ask ⟨-k, [(1, 1)]⟩) [.leaf, t]) .leaf)
+  .fresh (.fresh (.guard ((List.range (n + 1)).foldr (fun (k : Nat) (t : Total) => .move (.ask ⟨-k, [(1, 1)]⟩) [.leaf, t]) .leaf)
     (postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 1] (.leaf ()))))
 
 /-- The start needs no case at all. -/
