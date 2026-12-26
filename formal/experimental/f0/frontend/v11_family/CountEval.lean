@@ -63,6 +63,8 @@ structure Hooks where
   domIs : Lean.Expr
   run : Lean.Expr
   runIs : Lean.Expr
+  /-- What folds an operator, where that is a variable too, and that it is `mkOp`. -/
+  fold : Option (Lean.Expr × Lean.Expr) := none
 
 /-- That `init` runs in one program: the program and the action, their run and the proof of the hypothesis. -/
 structure Start where
@@ -257,6 +259,11 @@ partial def answer (e : Lean.Expr) : Eval (Option (Lean.Expr × Step)) := do
   let (hooks, starts) ← asking
   let (f, args) := (e.getAppFn, e.getAppArgs)
   if f == hooks.cmp && args.size == 2 then return ← compared args[0]! args[1]!
+  if let some (fold, is) := hooks.fold then if f == fold && args.size == 3 then
+    let real := mkAppN (mkConst ``Cmp.mkOp) args
+    let same ← mkExpectedTypeHint (← args.foldlM (fun p x => mkCongrFun p x) is) (← mkEq e real)
+    let (v, p) ← go real
+    return some (v, ← join e real v (some same) p)
   if f == hooks.dom && args.size == 3 then
     let (t, p) ← go args[2]!
     let put := fun t => mkAppN f (args.set! 2 t)

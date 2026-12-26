@@ -24,15 +24,22 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "v11_sym/auto"))
+from guards import projected  # noqa: E402
+from syntax import extended, fresh, taken  # noqa: E402
+
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
-MODULES = "NumberLift NumberPair NumberSafe NumberLoss NumberStatementV11 NumberLoad NumberRead NumberHint".split()
+FAMILY = "WideAbstract FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyStatementV11 FamilyRead CountReader CountStatementV11 CountEval CountRead"
+MODULES = ["NumberStatementV11", *FAMILY.split(), *("NumberLift NumberType NumberPair NumberSafe NumberLoss NumberLoad NumberRead NumberStep "
+                                                    "NumberCount NumberHint").split()]
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 SECONDS, MEMORY = 600, 8000  # CPU seconds and MB for one request, as in v11_sym/auto/policy.py
 TOP = 2**63 - 1
 # Lean's own limit on heartbeats holds for every module here.
-HEADER = """import NumberRead
+HEADER = """import NumberCount
 import SymRead
 set_option maxRecDepth 65536
 open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
@@ -40,6 +47,7 @@ open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
 CERTIFICATES = {
     "safe": {"hint": "Hint", "startFrames": "List Frame", "start": "Cert Landing", "startSubs": "Subs Landing",
              "pick": "List Pick", "step": "StepCert"},
+    "steps": {"tablePick": "List Pick", "table": "Cert Landing", "tableSubs": "Subs Landing", "edges": "EdgeCert"},
     "violation": {"trace": "List Sv", "failure": "SourceSem.Failure", "cases": "Case Unit"},
 }
 KINDS = {0: "step_fault", 2: "invariant", 3: "deadlock"}  # what the engine calls a failure, by its place in the type
@@ -83,6 +91,7 @@ class Result:
     said: str
     cert: dict = field(default_factory=dict)
     omitted: str = "-"
+    derived: int = 0  # how many predicates of the invariant come from `init`, and not from the author
     cpu: float = 0.0
     peak: float = 0.0
 
@@ -112,7 +121,8 @@ class Lab:
 
     def library(self) -> None:
         for module in MODULES:
-            text = (HERE / f"{module}.lean").read_text()
+            home = HERE if (HERE / f"{module}.lean").exists() else FRONTEND / "v11_family"
+            text = (home / f"{module}.lean").read_text()
             run = self.compile(module, text, self.out, self.lib / f"{module}.olean")
             need(run.code == 0 and not run.log.strip(), f"{module}\n{run.log[:4000]}")
             print(f"compiled {module} {run.cpu:.1f} CPU s {run.peak:.0f} MB", flush=True)
@@ -124,18 +134,19 @@ class Lab:
         work.mkdir()
         (work / "graph.json").write_bytes(subprocess.check_output([self.dump, request.source], cwd=ROOT, timeout=60))
         wrote = self.process(["-s65536", "--run", self.out / "write.lean", "graph.json", request.model, request.constant,
-                              str(request.lo), str(request.hi), "cert.json"], work, work / "write.log")
+                              str(request.lo), str(request.hi), "cert.json", *required(work, request.model)], work, work / "write.log")
         if wrote.code:
             return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak)
         cert = json.loads((work / "cert.json").read_text())
-        proof = self.compile("Proof", proof_of(request, cert["outcome"]), work, work / "Proof.olean")
+        counted = "edges" in cert
+        proof = self.compile("Proof", proof_of(request, cert["outcome"], counted), work, work / "Proof.olean")
         need(proof.code == 0, f"{request}: the kernel refuses the certificate\n{proof.log[:4000]}")
-        audit = self.compile("Audit", audit_of(request, cert), work)
+        audit = self.compile("Audit", counted_audit(request, cert, proof.log) if counted else audit_of(request, cert), work)
         found = re.search(r"'result' depends on axioms: \[(.*?)\]", audit.log, re.S)
         need(audit.code == 0 and found is not None and set(re.split(r",\s*", found[1])) <= AXIOMS, f"{request}: audit\n{audit.log[:4000]}")
         runs = (wrote, proof, audit)
         result = Result(cert["outcome"], wrote.log.strip(), cert, " ".join(re.findall(r'\("?(\w+)"?, \d+\)', audit.log)) or "-",
-                        sum(r.cpu for r in runs), max(r.peak for r in runs))
+                        len(cert.get("derived", [])), sum(r.cpu for r in runs), max(r.peak for r in runs))
         need(result.cpu <= SECONDS and result.peak <= MEMORY, f"{request}: {result.cpu:.0f} CPU s, {result.peak:.0f} MB")
         return result
 
@@ -164,15 +175,59 @@ import NumberHint
         return numbers
 
 
+def required(work: Path, model: str) -> list[str]:
+    """What `init` requires of its choices, as the invariants of one more model in a copy of the graph. The search may try them, and the kernel
+    decides. The claim is about the graph as it is."""
+    graph: dict[str, Any] = json.loads((work / "graph.json").read_text())
+    entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
+    models = {i["Model"]["name"]["text"]: i["Model"] for i in entry["ast"]["items"] if "Model" in i}
+    at: str | None = model
+    while at in models:
+        here = models.pop(at)
+        for e in here["entries"]:
+            value = e["Set"]["value"]["kind"] if "Set" in e and e["Set"]["key"]["text"] == "init" else None
+            if value is None:
+                continue
+            path = [s["text"] for s in value["Path"]["segments"]] if isinstance(value, dict) and "Path" in value else []
+            found = projected(graph, (path[0], path[1])) if len(path) == 2 else []
+            if not found:
+                return []
+            used = taken(graph)
+            name = fresh("required", used)
+            (work / "required.json").write_text(json.dumps(extended(graph, model, name, path[0], found, used)))
+            return ["required.json", name]
+        at = here["base"]["text"] if here["base"] else None
+    return []
+
+
 def statement(request: Request, outcome: str, graph: str = "r.graph", owner: str = "r.owner") -> str:
     says = "fun _ => .safe" if outcome == "safe" else "fun n => .violation (statesAt trace n) failure"
     return (f'NumberClaim {graph} "{request.model}" {owner} "{request.constant}" {request.lo} {request.hi} r.scope [] '
             f'(pendingOf r.graph "{request.model}") {says}')
 
 
-def proof_of(request: Request, outcome: str, cert: str = "cert.json") -> str:
+def quoted(kinds: dict[str, str]) -> str:
+    return "".join(f'def {key} : {kind} := sym% "cert.json" "{key}"\n' for key, kind in kinds.items())
+
+
+def proof_of(request: Request, outcome: str, counted: bool = False) -> str:
     """The whole proof. It is the same text for every model but for the request."""
-    data = "".join(f'def {key} : {kind} := sym% "{cert}" "{key}"\n' for key, kind in CERTIFICATES[outcome].items())
+    data = quoted(CERTIFICATES[outcome])
+    if counted:
+        what = f'r "graph.json" "{request.model}" "{request.constant}" {request.lo} {request.hi}'
+        return HEADER + f"""count_read {what}
+count_lift {what}
+{data}{quoted(CERTIFICATES["steps"])}noncomputable def judged : Hint := {{ hint with steps := r.table.judging.prog }}
+theorem shaped : (r.lifted.shaped && (r.table.shaped && r.table.judges r.properties)) = true := kernel_rfl%
+theorem starts : Number.startCheck r.lifted judged {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
+theorem steps : stepCheck r.lifted.wrapped judged step = true := kernel_rfl%
+theorem tabled : Number.startCheck r.table anything {request.lo} {request.hi} [] table tableSubs tablePick = true := kernel_rfl%
+theorem followed : edgeCheck r.lifted.wrapped judged (r.table.overPairs r.properties) edges = true := kernel_rfl%
+theorem safe : ∀ n, {request.lo} ≤ n → n ≤ {request.hi} → Count.SafeFor r.context r.start n :=
+  safe_for r.matched shaped starts steps tabled rfl followed
+theorem result : type_of% (r.claimed safe) := r.claimed safe
+#check @r.claimed
+"""
     shared = "domain r.owned r.once r.reads r.lifts r.described covers shaped assumed"
     if outcome == "safe":
         body = f"""theorem starts : Number.startCheck r.lifted hint {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
@@ -202,6 +257,34 @@ open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
 example : r.graph = {graph} := rfl
 example : {statement(request, cert["outcome"], graph, json.dumps(cert["owner"]))} := result
 #print r.scope
+#print axioms result
+"""
+
+
+def counted_audit(request: Request, cert: dict, log: str) -> str:
+    """The claim with the step properties, written here and not by the command, which only says what is left out of it."""
+    graph = '(inputGraph% "graph.json")'
+    claim = log.partition("CountClaim")[2]
+    deadlock = re.search(r"(true|false)\s*$", claim)
+    need(deadlock is not None, f"{request}: another claim\n{log[:2000]}")
+    omitted = [f'("{key}", {place})' for key, place in re.findall(r'\("(\w+)", (\d+)\)', claim)]
+    scope = f"(.Projected {omitted[0]} [{', '.join(omitted[1:])}])" if omitted else ".Full"
+    listed = re.search(r"position := (\d+),\s*names := \[(.*?)\]", claim, re.S)
+    steps = f"(some ⟨{listed[1]}, [{listed[2]}]⟩)" if listed else "none"
+    rest = f'{scope} [] {steps} (pendingOf {graph} "{request.model}")'
+    own = re.search(r"with (\d+) in the source", log)
+    source = f"""example : StepStatementV11.Claim {graph} "{request.model}" {rest} .safe :=
+  CountStatementV11.at_source result r.once (by decide) (by decide)
+""" if own else ""
+    return f"""import Proof
+import CanonicalQuote
+set_option maxRecDepth 65536
+open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
+example : r.graph = {graph} := rfl
+example : CountStatementV11.CountClaim {graph} "{request.model}" {json.dumps(cert["owner"])} "{request.constant}" {request.lo} {request.hi}
+    {rest} {deadlock[1]} := result
+{source}def omitted : List (String × Nat) := [{', '.join(omitted)}]
+#print omitted
 #print axioms result
 """
 
@@ -306,7 +389,7 @@ def main() -> None:
     else:
         table = csv.DictReader((HERE / "targets.tsv").open(), delimiter="\t")
         rows = [(Request(Path(r["entry"]), r["model"], r["constant"], int(r["lo"]), int(r["hi"])), r["outcome"]) for r in table]
-    fields = "entry model constant lo hi outcome omits cpu_s peak_mb cert_kb trace replayed source_sha256".split()
+    fields = "entry model constant lo hi outcome omits from_init cpu_s peak_mb cert_kb trace replayed source_sha256".split()
     with (lab.out / "results.tsv").open("w") as f:
         writer = csv.DictWriter(f, fields, delimiter="\t", lineterminator="\n")
         writer.writeheader()
@@ -318,7 +401,7 @@ def main() -> None:
                        if engine and result.outcome == "violation" else [])
             cert = lab.out / f"request{i}/cert.json"
             writer.writerow(dict(entry=request.source, model=request.model, constant=request.constant, lo=request.lo, hi=request.hi,
-                                 outcome=result.outcome, omits=result.omitted, cpu_s=f"{result.cpu:.1f}", peak_mb=f"{result.peak:.0f}",
+                                 outcome=result.outcome, omits=result.omitted, from_init=result.derived or "-", cpu_s=f"{result.cpu:.1f}", peak_mb=f"{result.peak:.0f}",
                                  cert_kb=cert.stat().st_size // 1024 if cert.exists() else "-", trace=result.cert.get("length", "-"),
                                  replayed=" ".join(map(str, numbers)) or "-",
                                  source_sha256=hashlib.sha256((ROOT / request.source).read_bytes()).hexdigest()))

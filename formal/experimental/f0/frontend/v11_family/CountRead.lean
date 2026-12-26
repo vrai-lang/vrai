@@ -235,8 +235,10 @@ elab "count_read " p:ident path:str model:str const:str low:num high:num : comma
       toExpr own]
     mkLambdaFVars #[safe] (mkAppN (mkConst ``count_claim) (implicit ++ known))
   declare (ns ++ `claimed) (← mkArrow safe claim) rule true
-  -- Today's reader, at the number of the source.
-  if lo ≤ own' && own' ≤ hi then
+  -- Today's reader, at the number of the source. With a range up to the number that takes a list of its starts, however many they are,
+  -- so it is left out there: `CountStatementV11.at_source` says the same of the claim.
+  let listed := (context.find? (·.isConstOf ``Cmp.mkOp)).isNone
+  if listed && lo ≤ own' && own' ≤ hi then
     let at_ := mkApp (c `context) (numeral own')
     let runs (program : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr × Lean.Expr) := do
       let ran ← Family.head (mkAppN (mkConst ``run) #[mkApp (mkConst ``Program.prog) program, mkConst ``budget, toExpr ([] : List V),
