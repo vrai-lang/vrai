@@ -61,6 +61,18 @@ For a `CountClaim`, `count_read` gives the program of each number, `count_lift` 
 judges each step by `SymEdge` on pairs with one number. A range in the state type is one more invariant (`NumberType`), proved with the
 others. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
 
+### Initial paths
+
+Different inputs can need different choices to get a first state. The writer first tries one path for the whole interval.
+If comparisons with the input block that search, it uses their integer boundaries to partition the interval. Each piece
+needs a path that succeeds throughout it and a certificate for **every** start on that piece. `starts_cover` shows that each
+requested input belongs to a piece checked by `startCheck`. The step proof and invariant still cover the entire request.
+The same rule applies to the step property table.
+
+Only comparisons from the first search supply cuts. This handles a choice between zero and positive inputs over the full
+nonnegative domain. It does not build a new case for each successive unfolding of a recursive function or supply the
+elements of a map with a symbolic value range.
+
 ### Invariants derived from `init`
 
 If the declared invariants and the types are not enough, the search also tries what `init` requires of its choices, found by `guards.py` of
@@ -93,6 +105,9 @@ no other, and then has these refused:
 - by the kernel: a good certificate for another source, another model or a wider domain, and that of `coffee_can` for five of those copies.
 
 A copy of `coffee_can` whose last step builds an equal state has to stay safe.
+
+`initial_paths.spock` checks a choice that depends on the input and a recursive initializer with a step property. The
+negative controls remove the only start at an interior value and try to reuse a certificate beyond its last endpoint.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the
 claim. On GitHub, `just hosted <branch> number` in `v11_sym` runs `check`.

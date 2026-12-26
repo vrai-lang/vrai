@@ -144,6 +144,38 @@ def replayed (graph model : String) (tr : List Sv) (ns : List Int) : IO Unit := 
     unless show_ seen == show_ (statesAt tr n) do
       throw (.userError s!"the engine has another trace at {n}: {show_ seen}, and not {show_ (statesAt tr n)}")
 
+/-- Where the truth of an unanswered comparison with the input changes.
+The number is the only cell on a path through init. -/
+private def cutAt : Want → Option Int
+  | .ask ⟨k, [(a, 0)]⟩ =>
+    if a > 0 then some ((-k) / a)
+    else if a < 0 then some ((k - 1) / (-a))
+    else none
+  | _ => none
+
+/-- First try one witness. If that fails, separate the cases asked for by the
+initial search. Do not unfold a recursive initializer once per possible input.
+All pieces share the original path budget and the same induction hypothesis. -/
+private def initial (j : Job) (init : Nat) (lo hi : Int) : IO (List StartPiece) := do
+  let left ← IO.mkRef 100000
+  let wants ← IO.mkRef []
+  let act := Act.call init [.var 0]
+  let find := fun c => path j.c.base.prog c wants left (fun _ => .ok true) [] budget [.cell 0] act true
+  let pick ← find (domain lo hi)
+  let questions ← wants.get
+  let cuts := if pick.isSome then [] else (questions.filterMap cutAt).filter (fun k => lo ≤ k && k < hi)
+  let mut first := lo
+  let mut out := []
+  for last in cuts.eraseDups.mergeSort (· ≤ ·) ++ [hi] do
+    let c := domain first last
+    let some ps ← (if cuts.isEmpty then pure pick else find c)
+      | throw (.userError s!"init has no path for {first}..{last} in the {j.phase} obligation")
+    let run ← (acting entering ⟨c, []⟩ [] budget [.cell 0] act).run j
+    let (cert, subs, _) := inPieces Land.weight options.piece run
+    out := (last, ps, cert, subs) :: out
+    first := last + 1
+  return out.reverse
+
 /-- `<graph> <model> <constant> <lo> <hi> <out>` writes a certificate of safety, or of a loss if there is none. With `<graph> <model>` once
 more, the invariants of that model are what `init` requires, and they are tried if the declared ones are not enough. -/
 def main (args : List String) : IO UInt32 := do
@@ -187,10 +219,8 @@ def main (args : List String) : IO UInt32 := do
     let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
     let h := if steps then { h with steps := t.judging.prog } else h
     let start_ := start_ labels
-    let some pick ← path c.base.prog dom (← IO.mkRef []) (← IO.mkRef 100000) (fun _ => .ok true) [] budget [.cell 0]
-      (.call l.start [.var 0]) true | throw (.userError "init has no path that is one for the whole domain")
     let first ← start_ "start" h (← IO.mkRef none)
-    let start ← (acting entering ⟨dom, []⟩ [] budget [.cell 0] (.call l.start [.var 0])).run first
+    let start ← initial first l.start lo hi
     let mut h := h
     let mut result := none
     while result.isNone do
@@ -217,23 +247,19 @@ def main (args : List String) : IO UInt32 := do
       | none => pure []
       | some run => do
         -- The table has an `init` of its own.
-        let some pick ← path t.wrapped.base.prog dom (← IO.mkRef []) (← IO.mkRef 100000) (fun _ => .ok true) [] budget [.cell 0]
-          (.call t.start [.var 0]) true | throw (.userError "the init of the table has no path")
         let third := { ← start_ "table" anything (← IO.mkRef none) with c := t.wrapped }
-        let table ← (acting entering ⟨dom, []⟩ [] budget [.cell 0] (.call t.start [.var 0])).run third
-        let (table, tableSubs, _) := inPieces Land.weight options.piece table
+        let table ← initial third t.start lo hi
         let (run, subs, _) := inPieces Keep.weight options.piece run
-        pure [("tablePick", enc pick), ("table", enc table), ("tableSubs", enc tableSubs), ("edges", enc (⟨run, subs⟩ : EdgeCert))]
+        pure [("table", enc table), ("edges", enc (⟨run, subs⟩ : EdgeCert))]
     h := { h with steps := ⟨[], [], []⟩ }
     let frames := (← second.frames.get).toList
     let (run, subs, stepParts) := inPieces Land.weight options.piece run
     let (own, ownSubs, ownParts) := inPieces Own.weight options.piece (.arms (own.map ownCases))
-    let (start, startSubs, startParts) := inPieces Land.weight options.piece start
     let framed := fun (rs : List Frame) => bunches options.piece (rs.map fun r => Case.weight (fun _ => 3) r.tree)
     let startFrames := (← first.frames.get).toList
     let whole : List (String × Json) := [("outcome", "safe"), ("derived", .arr derived.toArray), ("hint", enc h), ("startFrames", enc startFrames), ("startFrameParts", enc (framed startFrames)),
-      ("frameParts", enc (framed frames)), ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts),
-      ("pick", enc pick), ("step", enc (⟨frames, run, subs, own, ownSubs⟩ : StepCert)), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
+      ("frameParts", enc (framed frames)), ("start", enc start),
+      ("step", enc (⟨frames, run, subs, own, ownSubs⟩ : StepCert)), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
     write (judged_ ++ whole)
     IO.println s!"safe\t{(← IO.monoMsNow) - begin_} ms\tcells {h.cube.doms.length}\tpredicates {h.preds.length}"
   let why := fun (q : Lifted) => do

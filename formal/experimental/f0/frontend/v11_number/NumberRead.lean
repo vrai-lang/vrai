@@ -170,17 +170,19 @@ theorem claim_of {n : Int} {out} (dom : domainOk lo hi = true) (low : lo ≤ n) 
   | safe => exact ⟨_, ⟨read, same⟩, ok⟩
   | violation => exact ⟨_, ⟨read, same⟩, ok⟩
 
-theorem safe_claim {h : Sym.Hint} {frames cert subs pick t} (dom : domainOk lo hi = true) (owned : ownerOf g m x = some o)
+theorem safe_claim {h : Sym.Hint} {frames pieces t} (dom : domainOk lo hi = true) (owned : ownerOf g m x = some o)
     (once : values g o x = [v]) (reads : ReadsAs g m o x P l.init l.asms) (lifts : LiftsTo l P)
     (described : DescribedAs g m o x scope pending coverage) (covers : l.base.scope = coverage) (shaped : l.shaped = true)
-    (plain : l.types = none) (assumed : l.assumed lo hi = true) (starts : startCheck l h lo hi frames cert subs pick = true)
+    (plain : l.types = none) (assumed : l.assumed lo hi = true) (starts : startChecks l h hi frames lo pieces = true)
     (body : Sym.stepCheck l.wrapped h t = true) : NumberClaim g m o x lo hi scope [] pending fun _ => .safe where
   natural := (domainOk_iff dom).1
   inhabited := (domainOk_iff dom).2.1
   owned := owned
   once := ⟨v, once⟩
-  every n low high := claim_of dom low high shaped assumed reads lifts described covers
-    (safe_at shaped starts body low high (lifts n) (untyped plain))
+  every n low high := by
+    obtain ⟨_, _, _, _, _, a, b, piece⟩ := starts_cover high low starts
+    exact claim_of dom low high shaped assumed reads lifts described covers
+      (safe_at shaped piece body a b (lifts n) (untyped plain))
 
 theorem loss_claim {tr : List Sym.Sv} {f : Failure} {t : Sym.Case Unit} (dom : domainOk lo hi = true)
     (owned : ownerOf g m x = some o) (once : values g o x = [v]) (reads : ReadsAs g m o x P l.init l.asms)

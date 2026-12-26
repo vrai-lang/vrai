@@ -126,9 +126,9 @@ structure Matches (S : Int → StepContext) (init : Nat) (l t : Lifted) (ks : Li
 
 /-- One invariant over pairs, checked once, gives the states and the steps of each number. -/
 theorem safe_for {S : Int → StepContext} {init l t ks lo hi} (same : Matches S init l t ks lo hi)
-    (shaped : (l.shaped && (t.shaped && t.judges ks)) = true) {h : Hint} {frames cert subs pick c}
-    (starts : startCheck l h lo hi frames cert subs pick = true) (body : stepCheck l.wrapped h c = true)
-    {h' : Hint} {frames' cert' subs' pick'} (table : startCheck t h' lo hi frames' cert' subs' pick' = true)
+    (shaped : (l.shaped && (t.shaped && t.judges ks)) = true) {h : Hint} {frames pieces c}
+    (starts : startChecks l h hi frames lo pieces = true) (body : stepCheck l.wrapped h c = true)
+    {h' : Hint} {frames' pieces'} (table : startChecks t h' hi frames' lo pieces' = true)
     (linked : h.steps = t.judging.prog) {e} (edges : edgeCheck l.wrapped h (t.overPairs ks) e = true) :
     ∀ n, lo ≤ n → n ≤ hi → SafeFor S init n := by
   intro n low high
@@ -136,8 +136,10 @@ theorem safe_for {S : Int → StepContext} {init l t ks lo hi} (same : Matches S
   obtain ⟨shaped, shaped', judges⟩ := shaped
   obtain ⟨d, ty⟩ := same.model n low high
   have d' := same.table n low high
-  obtain ⟨v, vs, ran, safe, inside⟩ := inside_at shaped starts body low high d ty
-  obtain ⟨w, ws, ran', _⟩ := begins_at shaped' table low high d'
+  obtain ⟨_, _, _, _, _, a, b, piece⟩ := starts_cover high low starts
+  obtain ⟨v, vs, ran, safe, inside⟩ := inside_at shaped piece body a b d ty
+  obtain ⟨_, _, _, _, _, a', b', piece'⟩ := starts_cover high low table
+  obtain ⟨w, ws, ran', _⟩ := begins_at shaped' piece' a' b' d'
   have is : (started (S n) (compact (v :: vs)) (compact (w :: ws))).context =
       ⟨{ (S n).context.base with starts := compact (v :: vs) }, []⟩ := by
     simp only [started, same.free n]
