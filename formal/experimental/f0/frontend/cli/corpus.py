@@ -3,6 +3,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from hashlib import sha256
 import json
 from math import ceil
 import os
@@ -71,6 +72,9 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     status = result["status"]
     assert proc.returncode == EXIT[status]
     shaped(result)
+    if "continuation" in result:
+        # Hosted rows also pass through here, before they are saved for a later ledger comparison.
+        parity(key, result)
     row = dict(entry=entry, model=model, ms=ms, result=result)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
@@ -110,7 +114,8 @@ def statement(result: dict, name: str) -> str:
     # A proof by induction also says whose invariants it stands on. An older claim does not.
     whose = receipt.get("invariants")
     assert whose is None or result.get("engine") == "induction" and whose in ("proposed", "declared"), ("no receipt", result)
-    assert set(receipt) - {"invariants"} == {"request", "statement"}, ("no receipt", result)
+    assert ("continuation" in receipt) == ("continuation" in result), ("missing continuation", result)
+    assert set(receipt) - {"invariants", "continuation"} == {"request", "statement"}, ("no receipt", result)
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]
@@ -122,6 +127,7 @@ def lists(value: object, keys: set[str]) -> bool:
 
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
+    "continuation": lambda v: isinstance(v, list) and bool(v),
     "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
     and all(isinstance(name, str) and name for name in v["names"]),
@@ -179,6 +185,18 @@ def parts(result: dict) -> None:
     groups, others = SHAPES[named]
     present = result.keys() & PARTS.keys()
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
+    if "continuation" in present:
+        assert named in {"SourceStatementV11.Claim", "StepStatementV11.Claim", "RefineStatementV11.Claim"}, result
+        assert result["engine"] == "finite" and result["status"] in ("verified-full", "verified-projected"), result
+        assert not present & {"inductive", "hidden"}, result
+        assert all(e["standing"] == "selected" for e in result.get("refinements", [])), result
+        binding = receipt["continuation"]
+        assert isinstance(binding, dict) and set(binding) == {"digest", "files"}, binding
+        assert isinstance(binding["digest"], str) and re.fullmatch(r"[0-9a-f]{64}", binding["digest"]), binding
+        files = binding["files"]
+        assert isinstance(files, list) and files and all(isinstance(path, str) for path in files), binding
+        assert len(set(files)) == len(files), binding
+        others = [*others, "continuation"]
     if "inductive" in present:
         assert not ({"imports", "handlers", "generics"} & present), result
         assert all(name != "inductive" for name, _ in result.get("scope", {}).get("omitted", [])), result
@@ -600,14 +618,47 @@ def judged(want: dict, result: dict) -> dict:
     return dict(want, omitted=omitted, pending=pending)
 
 
-def widened(want: dict, result: dict) -> dict:
+def continued(key: Key, want: dict, result: dict) -> dict:
+    """Match the driver's binding to this entry, its imports and the complete ordered list of instances.
+    The kernel checked one common continuation per reachable state. Only its fairness setting can go."""
+    shaped(result)
+    receipt = result["receipt"]
+    binding = receipt["continuation"]
+    assert binding["files"][0] == key[0], binding
+    sources = []
+    for name in binding["files"]:
+        path = ROOT / name
+        assert path.resolve().is_relative_to(ROOT) and path.suffix == ".spock", name
+        assert path.is_file() and not path.is_symlink(), name
+        sources.append([name, sha256(path.read_bytes()).hexdigest()])
+    clauses = result["continuation"]
+    evidence = [receipt["request"], receipt["statement"], key[1], sources, clauses]
+    encoded = json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    assert sha256(encoded).hexdigest() == binding["digest"], ("stale continuation", key)
+    assert not want["constraints"] and not any(n in ("properties", "symmetry") for n, _ in want["omitted"]), want
+    positions = [pos for n, pos in want["omitted"] if n == "fairness"]
+    assert len(positions) == 1, want
+    previous = -1
+    for clause in clauses:
+        assert set(clause) == {"position", "index", "strong", "names", "values"}, clause
+        assert count(clause["position"]) and clause["position"] == positions[0], clause
+        assert count(clause["index"]) and clause["index"] in (previous, previous + 1), clause
+        assert type(clause["strong"]) is bool and isinstance(clause["names"], list), clause
+        assert isinstance(clause["values"], list) and len(clause["values"]) == len(clause["names"]), clause
+        previous = clause["index"]
+    return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] != "fairness"])
+
+
+def widened(identity: Key, want: dict, result: dict) -> dict:
     """The ledger's conclusion for a claim that checks inductive predicates, steps or symmetry, judges requests of
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
     if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
-                              "ranking", "progress"} & result.keys():
+                              "ranking", "progress", "continuation"} & result.keys():
         return want
+    if "continuation" in result:
+        want = continued(identity, want, result)
     for key in ("inductive", "hidden", "step_properties"):
         if key not in result:
             continue
@@ -656,9 +707,11 @@ def parity(key: Key, result: dict, row: dict[str, str] | None = None) -> None:
     evidenced(result)
     requests(result)
     want = expected(key, row)
+    if "continuation" in result or "continuation" in (result.get("receipt") or {}):
+        assert want and "continuation" in result, ("no standalone fairness setting", key)
     if not want:
         return
-    want = widened(want, result)
+    want = widened(key, want, result)
     assert result["status"] == want["status"], (key, want, result)
     if want["failure"]:
         assert (result["failure"], result["states"]) == (want["failure"], want["states"]), (key, result)
