@@ -266,6 +266,7 @@ pub trait Seen: Inner + Sync {
     }
 
     /// Doubles the table, rehashing every state on up to `threads` threads.
+    /// If rehashing panics, discard the set or retry growth before probing it.
     ///
     /// # Safety
     ///
@@ -957,6 +958,12 @@ mod raw {
                     (0..n).step_by(REHASH_RUN).map(move |at| (worker, at, (at + REHASH_RUN).min(n)))
                 })
                 .collect();
+            // Reserve the replacement first so allocation failure leaves the index intact.
+            // Rehash reads the arenas (and packed spills), never the old slots. Free those
+            // before touching the replacement pages. Leave the index empty on unwind so
+            // no caller can mistake a partial rebuild for a complete set.
+            // SAFETY: the caller has excluded all other users of the set.
+            unsafe { *self.slots.get() = Box::default() };
             in_parallel(threads, runs.len(), |run| {
                 let (worker, from, to) = runs[run];
                 // Batch the destination prefetches, retaining each mode's rehash
@@ -1143,6 +1150,53 @@ mod tests {
             assert_eq!(w.put(&state(i as u32), 0), Inserted::Seen(*id));
         }
         assert_eq!(set.mark(ids[2]), 5, "a mark survives growing");
+    }
+
+    #[test]
+    fn growth_releases_old_slots_before_populating_the_new_table() {
+        let set = PlainSeen::new(2, 4, 1);
+        let mut writer = set.writer(0);
+        let state = [9, 17];
+        let Inserted::New(id) = writer.put(&state, 42) else { panic!("first insert") };
+        let table = set.table();
+        // SAFETY: no concurrent users. The callback reads only the arena and
+        // observes slot storage, without probing the index being rebuilt.
+        unsafe {
+            table.grow(1, &|entry| {
+                assert!(table.slots().0.is_empty(), "old slots still live during rehash");
+                set.rehash(entry)
+            });
+        }
+        assert_eq!(writer.put(&state, 99), Inserted::Seen(id));
+        assert_eq!(set.mark(id), 42);
+    }
+
+    #[test]
+    fn growth_can_retry_after_an_interrupted_rehash() {
+        let set = PlainSeen::new(2, 4, 1);
+        let mut writer = set.writer(0);
+        let states = [[1, 2], [3, 4]];
+        let ids = states.map(|state| match writer.put(&state, 7) {
+            Inserted::New(id) => id,
+            Inserted::Seen(_) => panic!("distinct states"),
+        });
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: no other users of the set.
+            unsafe {
+                set.table().grow(1, &|id| {
+                    assert_ne!(id, ids[1], "interrupt rehash");
+                    set.rehash(id)
+                });
+            }
+        }));
+        assert!(interrupted.is_err());
+        assert!(set.table().slots().0.is_empty());
+        // SAFETY: still exclusive, retry before any lookup.
+        unsafe { set.grow(1) };
+        for (state, id) in states.iter().zip(ids) {
+            assert_eq!(writer.put(state, 8), Inserted::Seen(id));
+            assert_eq!(set.mark(id), 7);
+        }
     }
 
     #[test]

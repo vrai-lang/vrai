@@ -53,6 +53,8 @@ structure Kind where
   sound : Name
   /-- What precedes the table itself in the arguments of all of these. -/
   context : List Expr
+  /-- Maximum states in one reduction, independent of how the files are partitioned. -/
+  batch : Nat := grain
 
 def states : Kind where
   space := `F0.V11.Fast
@@ -86,7 +88,7 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
     | .node l v r => do pure (node (← whole l) ((← parts v).map (·.2)) (← whole r))
   let rec go (at_ : String) (t : Tree) : CommandElabM Unit := do
     let value ← match t with
-      | .node l v r => if t.count ≤ grain then whole t else do
+      | .node l v r => if t.count ≤ k.batch then whole t else do
         go (at_ ++ "0") l
         go (at_ ++ "1") r
         for kind in k.names, (type, value) in ← parts v do define kind at_ type value
@@ -98,6 +100,13 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
 
 /-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `grain` states. -/
 elab "table " path:str : command => states.table path.getString
+
+/-- Constrained steps can check the full invariant on each excluded successor.
+Keep those reductions in separate declarations so the kernel can release its
+cache between states. The same tree and file boundaries still apply. -/
+def perState : Kind := { bounded with batch := 1 }
+
+elab "tablec " path:str : command => perState.table path.getString
 
 /-- Hints for one slice: a list of slots for each state in order, and then, for every slice
 but the last, the slots of the state that separates it from the next. -/
@@ -146,7 +155,7 @@ def Kind.slice (k : Kind) (path at_ : String) : CommandElabM Unit := do
   let rec go (at_ : String) (n : Nat) : StateT (List (List Nat)) CommandElabM Unit := do
     let t := mkConst (piece "t" at_)
     let type := mkAppN (mkConst (k.space ++ `Covered)) (context.push t)
-    if n ≤ grain then
+    if n ≤ k.batch then
       match (shape n).run (← get) with
       | .error e => throwError e
       | .ok (s, rest) =>
@@ -177,6 +186,9 @@ elab "slice " path:str at_:str : command => states.slice path.getString at_.getS
 
 /-- `slicec` is `slice` for a model with constraints. -/
 elab "slicec " path:str at_:str : command => bounded.slice path.getString at_.getString
+
+/-- Replay a slice of a `tablec` one state at a time. -/
+elab "slicec_each " path:str at_:str : command => perState.slice path.getString at_.getString
 
 /-- The hints of a whole small table, as one term. -/
 elab "slots% " path:str : term => do

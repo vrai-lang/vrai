@@ -847,6 +847,7 @@ class Exercise:
         hints = json.loads((job / "slots_1.json").read_text())
         assert hints["slots"][-1] == [0] and hints["slots"][0] != [0], hints
         for name, at, row in [("a step said to be excluded that is not", 0, [0]),
+                              ("a missing successor between two subtrees", 3, []),
                               ("an excluded step sent to a state of the table", -1, hints["slots"][0]),
                               ("another slot within constraints", 0, hints["slots"][1])]:
             rows = list(hints["slots"])

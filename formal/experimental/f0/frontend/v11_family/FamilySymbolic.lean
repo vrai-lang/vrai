@@ -219,7 +219,7 @@ partial def kdOf : Sh → MetaM Kd
   | .table s => return .map (← kdOf s)
   | .data rows => do
     if rows.all (·.isEmpty) then return .enum rows.length
-    let [row] := rows | throwError "the state holds a type with arguments, which has no kind here"
+    let [row] := rows | return .variant
     return .struct (← row.mapM kdOf)
   | .set _ => throwError "the state holds a set, which has no kind here"
 
@@ -397,6 +397,36 @@ private def proveClauses (ns : Name) (m T : String) (task : Asked) : MetaM Unit 
   declare (ns ++ `safe) (← safeGoal P K initE) safe true
   logInfo m!"symbolic-preservation (clauses={t.clauses.length}, inductive={more.length}, goals={goals.length}, moves={(certs.map Cert.size).foldl (· + ·) 0})"
 
+/-- A gap in the reader is enough to prevent an every-size proof. Check
+the actual source with fresh names, including any guards before the choice. -/
+private def setGap (g : Graph) (m T : String) (ls : List Surface.Ident) : Bool :=
+  !ls.isEmpty && fresh g T ls && match readC (withAtoms g m T ls) m with
+    | .error (.gap (.frame "set budget")) => true
+    | _ => false
+
+/-- The obstruction is to loading all sizes. It says nothing about a
+property violation in any successfully loaded model. -/
+private theorem setGap_prevents_family {g m T ls scope ks pending dl}
+    (hit : setGap g m T ls = true) : ¬ FamilyClaim g m T scope ks pending dl := by
+  intro claim
+  simp only [setGap, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hit
+  obtain ⟨⟨nonempty, free⟩, gap⟩ := hit
+  obtain ⟨_, _, _, _, ⟨loaded, _⟩, _, _⟩ := claim.every _ (List.length_pos_iff.mpr nonempty) ls rfl free
+  rw [loaded] at gap
+  cases gap
+
+/-- With at least two values per key, this many keys exceed the streaming
+map budget. The presence of `maps` only selects a probe. Only the kernel's
+evaluation of the resized source can establish a gap, never a violation. -/
+private def checkMapBudget (ns : Name) (g : Graph) (m T : String) (program : Program) : MetaM Unit := do
+  unless ((toExpr program.prog.acts).find? (·.isConstOf ``Op.maps)).isSome ||
+      ((toExpr program.prog.funcs).find? (·.isConstOf ``Op.maps)).isSome do return
+  let size := mostMaps.log2 + 1
+  let names := freshNames g T (domains g m T).flatten size
+  let test ← mkAppM ``setGap #[mkConst (ns ++ `graph), toExpr m, toExpr T, toExpr names]
+  if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+    throwError "the reader exceeds the set budget at {names.length} atoms of {T}"
+
 /-- See the head of this file. -/
 elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
   let (m, T, ns) := (model.getString, T.getString, p.getId)
@@ -405,11 +435,11 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   if new.program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
   unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   if new.program.bounded then
-    Control.prove ns new.program
+    Control.prove ns new.program (checkMapBudget ns g m T new.program)
   else
     let layout ← layoutOf new T
     if layout.hasFixedMap then
-      Control.prove ns new.program (some layout)
+      Control.prove ns new.program (pure ()) (some layout)
     else
       proveClauses ns m T (← taskOf g m T n new layout)
   -- The claims.
