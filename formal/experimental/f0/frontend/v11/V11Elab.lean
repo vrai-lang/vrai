@@ -1189,6 +1189,15 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none, none => no "relation" s
   | .set u, "min", [] => if u.integral then one .min u else no "method" s
   | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .set u, "all", [f] | .set u, "any", [f] => do
+    -- Assumptions without states bypass closure specialization. Bind each element
+    -- at local 0, as for a payload. Spock can fuse a closure over a comprehension
+    -- into the original domain, whose order can differ from the materialized set.
+    if let .op .toSet [.collect ..] := c then
+      unless (match f with | .mk (.path _) _ => true | _ => false) do no "fused set predicate" s
+    let (body, _) ← r.callback env ls u (some .bool) f
+    let quant := if m.text == "all" then Core.all else Core.exists_
+    pure (quant c body, .bool)
   | .map k _, "keys", [] => one .keys (.set k)
   | .map k _, "contains_key", [e] => return (mkOp .hasKey [c, ← r.check ls (probe k) e], .bool)
   | .map k _, "remove", [e] => return (mkOp .remove [c, ← r.check ls (probe k) e], t)
