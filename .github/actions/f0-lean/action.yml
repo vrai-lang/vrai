@@ -13,7 +13,18 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+    - id: just_binary
+      uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      continue-on-error: true
+    - name: Build just from crates.io if the release download fails
+      if: steps.just_binary.outcome == 'failure'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dest=$(mktemp -d "$RUNNER_TEMP/just.XXXXXXXX")
+        cargo install --locked --version 1.50.0 --root "$dest" just
+        "$dest/bin/just" --version
+        echo "$dest/bin" >> "$GITHUB_PATH"
     - uses: ./.github/actions/lean
       with:
         key: f0
