@@ -1,4 +1,4 @@
-import QDelta
+import QStage
 
 namespace F0.V11.QInd
 open Sym
@@ -6,6 +6,7 @@ open Sym
 structure Restriction where
   pairs : List FactPair
   keys : List Nat
+  stages : List Stage
 
 def refineKey (keys : List Nat) (test : Cube → Sx Bool) (c : Cube) : Sx Bool :=
   match test c with
@@ -24,7 +25,8 @@ def refineKey (keys : List Nat) (test : Cube → Sx Bool) (c : Cube) : Sx Bool :
 def Box.seated (b : Box) (c : Cube) (w : Sv) (r : Restriction) : Sx Bool :=
   let σ := extract c sameDepth b.shape w
   if b.dom.facts.isEmpty && delta c σ 0 b.dom.doms σ then
-    .ok (c.fits σ b.shape w && r.pairs.all (keeps c σ r.pairs))
+    .ok (c.fits σ b.shape w && r.pairs.all (keeps c σ r.pairs) &&
+      r.stages.all (fun s => s.kept r.pairs c b.shape w))
   else match (b.dom.doms.zip σ).find? (fun (d,v) => !c.inDom σ d v) with
     | some (_,v) => undecided c [v]
     | _ => .ok false
@@ -41,6 +43,9 @@ only by proving that their source cells violate that restriction. -/
 def Box.region (b : Box) (r : Restriction) (v : V) : Prop :=
   ∃ ρ, b.dom.Sat ρ ∧ Free r.pairs ρ ∧ b.shape.inst ρ = v
 
+def Box.arrives (b : Box) (r : Restriction) (v w : V) : Prop :=
+  b.region r w ∧ Stable r.stages v w
+
 variable {b : Box} {r : Restriction} {p : Program} {f : Fairness}
 
 theorem key_sound {keys test c} (h : refineKey keys test c = .ok true) :
@@ -53,11 +58,13 @@ theorem key_sound {keys test c} (h : refineKey keys test c = .ok true) :
   · assumption
 
 theorem seated_sound {c ρ w} (base : b.dom.Sat ρ) (sat : Cube.Sat c ρ) (free : Free r.pairs ρ)
-    (h : b.seated c w r = .ok true) : b.region r (w.inst ρ) := by
+    (h : b.seated c w r = .ok true) : b.arrives r (b.shape.inst ρ) (w.inst ρ) := by
   simp only [Box.seated] at h
   split at h
   · rename_i seats
-    obtain ⟨fits, step⟩ := Bool.and_eq_true_iff.mp (Sx.ok.inj h)
+    obtain ⟨ok, levels⟩ := Bool.and_eq_true_iff.mp (Sx.ok.inj h)
+    refine ⟨?_,stable sat free levels⟩
+    obtain ⟨fits, step⟩ := Bool.and_eq_true_iff.mp ok
     obtain ⟨empty,dom⟩ := Bool.and_eq_true_iff.mp seats
     exact ⟨_,delta_sound sat base (List.isEmpty_iff.mp empty) dom,kept_free sat free step,fits_sound sat fits⟩
   · split at h <;> try cases h
@@ -65,7 +72,7 @@ theorem seated_sound {c ρ w} (base : b.dom.Sat ρ) (sat : Cube.Sat c ρ) (free 
     split at h <;> contradiction
 
 theorem passed_sound {ρ j q} (sat : b.dom.Sat ρ) (free : Free r.pairs ρ)
-    (ok : b.passed r q j = true) : Good (j.exec q ρ) (b.region r) := by
+    (ok : b.passed r q j = true) : Good (j.exec q ρ) (b.arrives r (b.shape.inst ρ)) := by
   obtain ⟨c,sc,h⟩ := verified sat ok
   dsimp only at h
   split at h

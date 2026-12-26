@@ -77,7 +77,7 @@ variable {b : Box} {r : Restriction} {a : MatchPlan} {p : Program} {f : Fairness
 
 theorem checked_next (sat : b.dom.Sat ρ) (free : Free r.pairs ρ)
     (ok : (b.next p).zipIdx.all (b.runAt r p f a) = true) :
-    Good (runs (Job.exec p.prog ρ) (b.next p)) (b.region r) := by
+    Good (runs (Job.exec p.prog ρ) (b.next p)) (b.arrives r (b.shape.inst ρ)) := by
   apply good_runs
   intro t m
   obtain ⟨i,mem⟩ := List.mem_iff_getElem?.mp m

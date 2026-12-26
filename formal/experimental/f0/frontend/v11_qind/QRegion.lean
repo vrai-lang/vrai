@@ -34,18 +34,25 @@ theorem region_closed (basic : b.basic p j = true)
     (tables : common p.prog f.table = common f.table p.prog)
     (ok : (b.next p).zipIdx.all (b.runAt r p f a) = true)
     (links : Aligned (b.next p) a.fuel (b.grouped f) a.links) :
-    Closed b p f (b.region r) := by
+    Closed b p f (b.region r) ∧
+    (∀ v, b.region r v → ∀ w ∈ p.edges v, Stable r.stages v w) := by
   simp only [Box.basic, Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none,
     List.all_eq_true] at basic
   obtain ⟨⟨⟨⟨⟨bound,term⟩,_⟩,init⟩,slots⟩,_⟩ := basic
   have edges : ∀ ρ, b.dom.Sat ρ → Free r.pairs ρ → ∃ ws,
-      runs (Job.exec p.prog ρ) (b.next p) = .done ws false ∧ (∀ w ∈ ws, b.region r w) ∧
+      runs (Job.exec p.prog ρ) (b.next p) = .done ws false ∧ (∀ w ∈ ws, b.arrives r (b.shape.inst ρ) w) ∧
       p.edges (b.shape.inst ρ) = dedup ws := by
     intro ρ sat free
     obtain ⟨ws,ran,each⟩ := checked_next sat free ok
     refine ⟨ws,ran,each,?_⟩
     rw [Box.next,jobs_eq] at ran
     exact edges_eq ran (slots_defined sat bound slots) term
+  have landing : ∀ v, b.region r v → ∀ w ∈ p.edges v, b.arrives r v w := by
+    rintro _ ⟨ρ,sat,free,rfl⟩ w m
+    obtain ⟨_,_,each,eq⟩ := edges ρ sat free
+    rw [eq] at m
+    exact each _ (mem_dedup.mp m)
+  refine ⟨?_,fun v hv w hw => (landing v hv w hw).2⟩
   constructor
   · rintro _ ⟨ρ,sat,_,rfl⟩
     exact ⟨ρ,sat,rfl⟩
@@ -55,10 +62,7 @@ theorem region_closed (basic : b.basic p j = true)
     refine ⟨_, seats_sound sat seat, ?_, fits_sound sat fit⟩
     have empty : Free [] (fun _ => v) := by intro _ h; cases h
     exact fun x mx => exclude_sound sat empty (List.all_eq_true.mp (List.all_eq_true.mp start v m) x mx)
-  · rintro _ ⟨ρ,sat,free,rfl⟩ w m
-    obtain ⟨_,_,each,eq⟩ := edges ρ sat free
-    rw [eq] at m
-    exact each _ (mem_dedup.mp m)
+  · exact fun v hv w hw => (landing v hv w hw).1
   · rintro _ ⟨ρ,sat,free,rfl⟩ k m
     obtain ⟨ws,ran,_,eq⟩ := edges ρ sat free
     obtain ⟨us,action,each⟩ := checked_fair sat free tables ok links ran m
@@ -75,7 +79,7 @@ theorem region_holds {t : TemporalContext}
     (ok : (b.next t.base).zipIdx.all (b.runAt r t.base t.fairness a) = true)
     (links : Aligned (b.next t.base) a.fuel (b.grouped t.fairness) a.links) :
     (TwoContext.mk t [j]).Holds j := by
-  have valid := region_closed (Bool.and_eq_true_iff.mp pre).1 start tables ok links
+  obtain ⟨valid,_⟩ := region_closed (Bool.and_eq_true_iff.mp pre).1 start tables ok links
   apply respond pre valid
   intro x y m v i _ _ w edge
   exact covered_sound covered (valid.inside (valid.step v i w edge)) m

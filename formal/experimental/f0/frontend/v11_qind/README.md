@@ -145,10 +145,41 @@ invariant and proves existence of fair continuations in that region.
 For `flash_with_mutex::live`, nine such exclusions suffice to check 4.4
 (`rp_progress`). The replay covers 60 next branches and 44 fairness branches
 after splitting guarded groups. Spock accepts the model with nothing
-unchecked. Requests 4.0, 4.2 and 4.3 remain open.
+unchecked.
 
 The independent [delivery control](controls/payload.spock) requires a
 recipient while a delivery is pending. Spock reports a failed choice if the
 recipient is missing at the start or after a send. Applying the original
 exclusion to each changed source fails in the kernel at the corresponding
 obligation. Both cases remain open for the property checker.
+
+## A fair action with several stages
+
+[QLearn](QLearn.lean) looks for a field whose value determines the response.
+It assigns level zero to goal values. For each candidate fair action it
+first looks for values that must advance to zero, then values that must
+advance to a lower level already found. [QPairs](QPairs.lean) propagates
+possible pairs of cell values through symbolic updates to propose exclusions.
+The writer keeps those needed to rule out faults, prove progress or justify
+another exclusion. This search has no role in the soundness argument.
+
+[QStage](QStage.lean) checks that a positive level cannot increase on any
+step. [QStages](QStages.lean) checks that level zero implies the requested
+goal and that the original fair action is enabled at every positive level
+and strictly decreases it on every outcome. This proves recurrence of zero,
+which suffices for the response regardless of when its premise holds.
+When the writer splits on a potential map key, every original start must
+be covered. Each case must be closed under every step. No restriction on
+future states or fairness is assumed.
+
+For `flash_with_mutex::live`, this proves 4.3 (`inv_progress`). A pending
+invalidation can turn into an acknowledgment before the message clears.
+The two cases for the home node use 43 exclusions each. Requests 4.0 and
+4.2 remain open. The independent [phase control](controls/phases.spock)
+passes. Starting blocked or cycling back to the first stage produces a
+Spock violation and a checked counterexample. The kernel also refuses
+the original certificate on each changed source.
+
+The search currently needs to match all fairness jobs to next jobs for
+this rule. Different amounts of unfolding of nested calls can prevent a
+match even for equivalent actions. Such a failure leaves the request open.

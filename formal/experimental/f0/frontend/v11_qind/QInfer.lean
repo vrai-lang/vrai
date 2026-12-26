@@ -102,7 +102,7 @@ def restrict (b : Box) (p : Program) : Option Restriction := do
     if need.length == more.length then break
     need := more
   guard (!need.isEmpty)
-  return ⟨need,keys⟩
+  return ⟨need,keys,[]⟩
 
 def pairJobs (b : Box) (p : Program) (f : Fairness) : Option MatchPlan := do
   let js := b.next p

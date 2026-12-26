@@ -1,6 +1,5 @@
 import QWindows
-import QInfer
-import QRegion
+import QLearn
 import QTrace
 import V11TwoQuote
 import SymHint
@@ -90,6 +89,12 @@ def propose (b : Box) (f : Fairness) : Plan := Id.run do
         break
   return ⟨hs, ms⟩
 
+def encodeStages (ds : List Infer.Proposal) : Lean.Json := Lean.Json.mkObj <|
+  [("cases",enc ds.length)] ++ ds.zipIdx.flatMap fun (d,i) =>
+    let ranks := d.region.stages.map fun s => at_ 0 [enc s.path,enc s.levels,enc s.clause]
+    [(s!"dom{i}",enc d.dom), (s!"pairs{i}",enc d.region.pairs), (s!"stages{i}",Lean.toJson ranks),
+     (s!"links{i}",enc d.jobs.links), (s!"fuel{i}",enc d.jobs.fuel)]
+
 def main (args : List String) : IO Unit := do
   let [file, model, out] := args | throw (.userError "usage: graph model out")
   let g ← graphFile file
@@ -128,6 +133,9 @@ def main (args : List String) : IO Unit := do
       if let some l := (paths.getD []).find? (c.refutes j) then
         properties := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("lasso", l.toJson)]) :: properties
         IO.println s!"counterexample\t{k.position}\t{k.index}"
+      else if let some ds := Infer.proposeStages (fields sameDepth b.shape) b t j then
+        IO.FS.writeFile s!"stages{k.position}_{k.index}.json" (encodeStages ds).compress
+        IO.println s!"staged\t{k.position}\t{k.index}"
       else IO.println s!"open\t{k.position}\t{k.index}"
   IO.FS.writeFile out (Lean.Json.mkObj (region ++ [("shape", enc s), ("dom", enc b.dom),
     ("plan", at_ 0 [enc plan.holders, enc plan.measures]), ("properties", Lean.Json.mkObj properties)])).compress

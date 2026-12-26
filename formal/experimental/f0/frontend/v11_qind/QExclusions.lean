@@ -20,7 +20,7 @@ def forces (c : Cube) (a b : Sv) (v w : V) (x : Nat × V) : Bool :=
 
 def disjoint (c : Cube) (a : Sv) (v : V) : Bool :=
   match a.fields c,v with
-  | some (i,_),.con j _ => i != j
+  | some (i,_),.con j _ => i != j || (a.known c).any (!v.same ·)
   | _,_ => (a.known c).any (!v.same ·)
 
 def exclude (c : Cube) (σ : List Sv) (ps : List FactPair) (x : FactPair) : Bool :=
@@ -48,20 +48,25 @@ theorem forces_sound (sat : c.Sat ρ) (left : a.inst ρ = v) (right : b.inst ρ 
   · exact (equal_sound sat eq).symm.trans (left.trans (same_iff.mp s))
   · exact (equal_sound sat eq).symm.trans (right.trans (same_iff.mp s))
 
+theorem known_apart (sat : c.Sat ρ) (h : (a.known c).any (!v.same ·) = true) : a.inst ρ ≠ v := by
+  cases e : a.known c <;> rw [e] at h <;> try contradiction
+  rw [known_sound sat e]
+  intro bad
+  subst_vars
+  change (!V.same _ _) = true at h
+  rw [same_iff.mpr rfl] at h
+  contradiction
+
 theorem disjoint_sound (sat : c.Sat ρ) (h : disjoint c a v = true) : a.inst ρ ≠ v := by
   unfold disjoint at h
   split at h
   · rename_i i vs j ws eq
-    rw [fields_sound sat eq]
-    intro bad
-    simp [(V.con.inj bad).1] at h
-  · cases e : a.known c <;> rw [e] at h <;> try contradiction
-    rw [known_sound sat e]
-    intro bad
-    subst_vars
-    change (!V.same _ _) = true at h
-    rw [same_iff.mpr rfl] at h
-    contradiction
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · rw [fields_sound sat eq]
+      intro bad
+      simp [(V.con.inj bad).1] at h
+    · exact known_apart sat h
+  · exact known_apart sat h
 
 theorem exclude_sound {σ : List Sv} {z : FactPair} (sat : c.Sat ρ) (free : Free ps ρ)
     (ok : exclude c σ ps z = true) :

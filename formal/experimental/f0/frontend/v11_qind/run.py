@@ -17,8 +17,8 @@ MODULES = {
     TWO: ["V11Two", "V11TwoCert", "V11TwoQuote"],
     PROGRESS: ["Progress", "ProgressSchedule"],
     HERE: ["QActions", "QRead", "QType", "QOp", "QTotal", "QCheck", "QProof", "QQuote",
-           "QBranches", "QShared", "QExclusions", "QDelta", "QRestricted", "QGrouped", "QRegion", "QInfer",
-           "QDrain", "QWindows", "QFall", "QRecur", "QPlan", "QTrace", "QWriter"],
+           "QBranches", "QShared", "QExclusions", "QDelta", "QDrain", "QStage", "QRestricted", "QGrouped", "QRegion", "QInfer",
+           "QStages", "QPairs", "QLearn", "QWindows", "QFall", "QRecur", "QPlan", "QTrace", "QWriter"],
 }
 NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo"]
 ROOT_NAME = "F0.V11.QInd.Result.result"
@@ -52,8 +52,58 @@ def copies(links: list[int | None]) -> str:
     return f"theorem copies : Copies b p f fair [{indices}] := {term}"
 
 
+def alignment(links: list[int | None]) -> str:
+    if None in links:
+        raise ValueError("expected every fairness branch to be linked")
+    term = "True.intro"
+    for _ in links:
+        term = f"⟨⟨kernel_rfl%,kernel_rfl%,kernel_rfl%⟩,{term}⟩"
+    return term
+
+
+def stage_proof(header: str, request: str, steps: int, path: Path) -> str:
+    proposal = json.loads(path.read_text())
+    file = json.dumps(path.name)
+    source = "import QStages\n" + header + """
+theorem tables : common p.prog f.table = common f.table p.prog := kernel_rfl%
+"""
+    cases = range(proposal["cases"])
+    for i in cases:
+        source += f"""
+def b{i} : Box := ⟨b.shape, sym% {file} "dom{i}"⟩
+namespace Case{i}
+def q := (slice pair.1 b{i}).base
+def r : Restriction := ⟨sym% {file} "pairs{i}", [], sym% {file} "stages{i}"⟩
+def a : MatchPlan := ⟨sym% {file} "fuel{i}", sym% {file} "links{i}"⟩
+theorem basic : b{i}.basic q j = true := kernel_rfl%
+theorem start : q.starts.all (b{i}.initial r) = true := kernel_rfl%
+theorem linked : Aligned (b{i}.next q) a.fuel (b{i}.grouped f) a.links :=
+  {alignment(proposal[f"links{i}"])}
+theorem advances : b{i}.staged f r j = true := kernel_rfl%
+def indexed := (b{i}.next q).zipIdx
+def valid := b{i}.runAt r q f a
+{parts("indexed", "valid", steps)}
+theorem holds : (TwoContext.mk (slice pair.1 b{i}) [j]).Holds j :=
+  stage_holds (t:=slice pair.1 b{i}) (b:=b{i}) (j:=j) (a:=a) basic start tables indexed_all linked advances
+end Case{i}
+"""
+    term = "fun _ m => nomatch m"
+    for i in reversed(cases):
+        term = f"List.forall_mem_cons.mpr ⟨Case{i}.holds,{term}⟩"
+    boxes = ", ".join(f"b{i}" for i in cases)
+    return source + f"""
+def boxes := [{boxes}]
+theorem cover : p.starts.all (fun v => boxes.any fun d => d.accepts blank (.val v)) = true :=
+  kernel_rfl%
+theorem each : ∀ d ∈ boxes, (TwoContext.mk (slice pair.1 d) [j]).Holds j := {term}
+theorem result : Holds {request} :=
+  ⟨pair.1,pair.2,bound,kernel_rfl%,by_cases_of_start (t:=pair.1) cover each⟩
+end F0.V11.QInd.Result
+"""
+
+
 def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None,
-          broken: bool, links: list[int | None] | None, region: bool) -> str:
+          broken: bool, links: list[int | None] | None, region: bool, stages: Path | None) -> str:
     literal = json.dumps(model, ensure_ascii=False)
     request = f'(inputGraph% "input.json") {literal} ⟨{pos},{index}⟩'
     header = f"""import QQuote
@@ -79,14 +129,14 @@ def j := pair.2
 def next := b.next p
 def fair := b.fairJobs f
 """
+    if stages is not None:
+        return stage_proof(header, request, steps, stages)
     if region:
-        if links is None or None in links:
-            raise ValueError("expected every fairness branch to be linked")
-        term = "True.intro"
-        for _ in links:
-            term = f"⟨⟨kernel_rfl%,kernel_rfl%,kernel_rfl%⟩,{term}⟩"
+        if links is None:
+            raise ValueError("missing fairness links")
+        term = alignment(links)
         return "import QRegion\n" + header + f"""
-def r : Restriction := ⟨sym% "box.json" "exclusions", sym% "box.json" "keys"⟩
+def r : Restriction := ⟨sym% "box.json" "exclusions", sym% "box.json" "keys", []⟩
 def a : MatchPlan := ⟨sym% "box.json" "fuel", sym% "box.json" "links"⟩
 theorem setup : b.setup p f j = true := kernel_rfl%
 theorem cover : b.covered j = true := kernel_rfl%
@@ -157,7 +207,7 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
         if tag == "open":
             statuses[k] = "open"
             continue
-        if tag not in ("candidate", "ranked", "counterexample", "shared", "region"):
+        if tag not in ("candidate", "ranked", "counterexample", "shared", "region", "staged"):
             raise SystemExit(f"unexpected writer result {tag}")
         broken = tag == "counterexample"
         count = int(ranks) if tag == "ranked" else None
@@ -169,7 +219,8 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
         elif tag == "shared":
             props = json.loads((d / "box.json").read_text())["properties"]
             links = props[f"{k[0]}.{k[1]}"]["links"]
-        source = proof(model, *k, int(n), int(m), count, broken, links, tag == "region")
+        stages = d / f"stages{k[0]}_{k[1]}.json" if tag == "staged" else None
+        source = proof(model, *k, int(n), int(m), count, broken, links, tag == "region", stages)
         try:
             code, log = lane.compile(d, name, source, seconds=240)
         except subprocess.TimeoutExpired:
@@ -182,7 +233,10 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
             route = ["F0.V11.TwoContext.refutes_sound"]
         else:
             route = ["F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
-            if tag == "region":
+            if tag == "staged":
+                route += ["F0.V11.QInd.stage_holds", "F0.V11.QInd.by_cases_of_start",
+                          "F0.V11.QInd.advance_sound", "F0.V11.QInd.stable"]
+            elif tag == "region":
                 route += ["F0.V11.QInd.region_holds", "F0.V11.QInd.kept_free", "F0.V11.QInd.checked_fair"]
             elif links is not None:
                 route += ["F0.V11.QInd.shared_holds", "F0.V11.Sym.interp_extends"]
