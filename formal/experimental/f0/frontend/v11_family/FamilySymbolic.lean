@@ -60,7 +60,7 @@ abbrev Found := Except (Array Known) (Tree × List Nat × List Nat)
 
 def sameHyp (h k : Hyp) : Bool := toString (repr' h) == toString (repr' k)
 where
-  repr' (h : Hyp) : String := form h.names h.form 
+  repr' (h : Hyp) : String := form h.names h.form
   form (σ : List Nat) : Form → String
     | .tt => "tt"
     | .ff => "ff"
