@@ -197,6 +197,18 @@ slots. The candidate includes the width so the writer must also prove that each 
 Both rules use the remaining space for laws after the linear candidates. The sample proposes each
 relation. The kernel still checks the starts, preservation and the original assertions.
 
+## Sets inside a variant
+
+For a positional constructor with a single set argument, ask whether each possible
+element belongs to that set. Other constructors contribute no members. The generated
+predicate matches on the constructor so it never takes an argument from the wrong
+case. This needs a finite element type without numeric quantities. It does not list
+the possible sets.
+
+In `roster::independent` the coordinator cannot be on the team. A vacant roster
+has no team members. The broken variant `roster::conflict` assigns the coordinator
+and fails inspection.
+
 ## Intervals and comparisons on parts of a sequence
 
 For a pair of fields averaged in the source, try both orders. Also try inclusive endpoints that
