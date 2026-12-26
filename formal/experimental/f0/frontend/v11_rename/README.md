@@ -47,6 +47,13 @@ and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
   silently drop a value. `RenameMatch` pairs the fields of an unguarded
   constructor pattern in binder order or skips the arm on both sides.
 
+* `RenameSequence` checks sequence positions pointwise. `RenameRecursion`
+  proves direct self-calls by induction on evaluator fuel. The body,
+  argument shapes and result must agree, including in set iteration.
+  Termination and successful evaluation still need the safety proof.
+  For `enabled`, both evaluations must finish without a fault and have
+  matching successor sets.
+
 These are statements about the unreduced v1.1 semantics. The result does
 not attest to the Rust binary, the number of representatives, or absence of
 additional errors from the stricter symmetric evaluator in
@@ -81,3 +88,6 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   It checks a set filter, a table with renamed keys and values, and
   constructor matches. A sequence comprehension that would expose the
   iteration order must be refused.
+* `just recursion-controls` takes the same arguments. It checks a
+  recursive set of words, recursion over a sequence and an enabled
+  action. Naming a letter in either recursion must change successors.

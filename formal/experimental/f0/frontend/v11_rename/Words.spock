@@ -1,0 +1,41 @@
+// Two recursions, one building words and one extending them.
+type Letter;
+
+fn words(n: Int) -> Set<Seq<Letter>> {
+    if n == 0 { {[]} }
+    else { { w ++ [x] for w in words(n - 1), x: Letter } }
+}
+
+fn extend(a: Seq<Letter>, x: Letter, n: Int) -> Seq<Letter> {
+    if a.len() < n { extend(a.push(x), x, n) } else { a }
+}
+
+struct State {
+    text: Seq<Letter>,
+}
+
+impl State {
+    action init() -> State {
+        Self { text: [] }
+    }
+
+    action next(self) -> State {
+        any w in words(2) {
+            let prefix = w.slice(0, 1);
+            let filled = extend(prefix, w[1], 3);
+            Self { text: filled.update(2, w[0]) }
+        }
+    }
+
+    fn valid(self) -> Bool {
+        enabled(self.next()) && (self.text.len() == 0 || self.text[0] == self.text[2])
+    }
+}
+
+model words_test {
+    type Letter = {l1, l2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::valid];
+    symmetry = [Letter];
+}
