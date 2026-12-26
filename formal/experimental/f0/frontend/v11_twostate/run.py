@@ -26,7 +26,7 @@ import runpy
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -270,8 +270,10 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
         return [[name, "", "inconclusive: search budget"]]
     paired = [x.split("\t")[1] for x in lines if x.startswith("paired\t")]
     if not paired:
+        # What becomes of each property in the older reader, such as `unfair`, and why the model was refused.
+        standing = [" ".join([x.split("\t")[1], x.split("\t")[2].split()[0]]) for x in lines if x.startswith("property\t")]
         other = [x for x in lines if not x.startswith("property\t")]
-        return [[name, "", ("nothing judged here: " + " / ".join(other))[:200]]]
+        return [[name, "", ("nothing judged here: " + " / ".join(standing + other))[:200]]]
     rows = []
     for k in paired:
         found = said.get(k)
@@ -290,9 +292,10 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
                     f'(lasso% "c.cert.json" "{k}") := violationTwo bound kernel_rfl%\n')
         else:
             body = ('def all : Tree := tree% "c.cert.json"\n'
+                    'theorem starts : c.base.starts.all all.has = true := kernel_rfl%\n'
+                    'theorem body : clean c.base all all = true := kernel_rfl%\n'
                     f'theorem result : ∃ j ∈ c.judged, j.at_ = {at} ∧ c.Holds j :=\n'
-                    f'  provesTwo_sound (ps := proofs% "c.cert.json" "{k}")\n'
-                    '    (reached_mem (all := all) kernel_rfl% (show Clean _ _ _ from kernel_rfl%)) kernel_rfl%\n')
+                    f'  provesTwo_sound (ps := proofs% "c.cert.json" "{k}") (reached_mem starts body) kernel_rfl%\n')
         module = "Check" + k.replace(".", "_")
         try:
             code, out = lane.compile(d, module, head + body + "end F0.V11.Sweep\n", seconds=240)
@@ -323,7 +326,8 @@ def sweep(lane: Lane) -> None:
     with (lane.out / "sweep.tsv").open("w") as f, ThreadPoolExecutor(limited(4)) as pool:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["model", "property", "result"])
-        for rows in pool.map(lambda job: swept(lane, d, *job), jobs):
+        for done in as_completed([pool.submit(swept, lane, d, *job) for job in jobs]):
+            rows = done.result()
             writer.writerows(rows)
             f.flush()
             for row in rows:

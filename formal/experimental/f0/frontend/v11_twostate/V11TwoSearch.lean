@@ -111,6 +111,7 @@ def mainTwo (args : List String) : IO UInt32 := do
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   for (k, s) in c.temporal.standings do IO.println s!"property\t{occurrenceKey k}\t{askedText s}"
   for j in c.judged do IO.println s!"paired\t{occurrenceKey j.at_}\t{j.atoms.length}"
+  if c.judged.isEmpty then return 0
   let states ← match exploreR c.temporal.refined limit.toNat! with
     | .closed vs => pure vs
     | .state _ _ => IO.println "older\tstate"; return 1
