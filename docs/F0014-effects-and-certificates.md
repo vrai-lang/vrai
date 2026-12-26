@@ -538,6 +538,13 @@ instead searches for rankings on admitted steps and stutters. Safety still check
 starts and exits. Fairness tests raw enabledness and requires an admitted fair continuation
 from every reachable state. It adds no engine certificate or coverage record.
 
+The [experimental symbolic check](../formal/experimental/f0/frontend/v11_ranked_map/README.md)
+can also use an existing proof of a ranked leads-to property. Whenever a weakly
+fair spec action can change the image, the property must be waiting for its
+conclusion. Reaching the conclusion then disables the action. The kernel checks
+this for every instance on the invariant used for the ranking and maps.
+This draft statement is separate from the installed ranking claim.
+
 ### What is trusted
 
 - The Lean IR evaluator renders Spock's semantics (`formal/SpockIR`; tested by the walk diff in

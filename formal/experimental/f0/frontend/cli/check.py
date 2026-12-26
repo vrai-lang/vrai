@@ -981,9 +981,15 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> dict[str, tupl
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
     more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
     says where to cut. The joins hold only if the pieces cover everything."""
-    stepping, count = "edges" in cert, len(cert["mapParts"]) if plan["maps"] else 0
+    count = len(cert["mapParts"]) if plan["maps"] else 0
     named = ", ".join(f"refined{i}" for i in range(count))
     asking = f"theorem requests : AroundR subject model .finite requested [{named}] := aroundR kernel_rfl%\n"
+    return symbolic_parts(plan, cert, rank, asking)
+
+
+def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> dict[str, tuple[set[str], str]]:
+    """Generate the proof pieces. The surrounding proof binds the requests to its source reading."""
+    stepping, count = "edges" in cert, len(cert["mapParts"]) if plan["maps"] else 0
     modules = {"Subject": (set(), ""), "Bound": ({"Subject"}, """theorem around : AroundC subject model context place :=
   aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%

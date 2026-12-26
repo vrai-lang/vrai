@@ -1,0 +1,9 @@
+# Experimental. Supply a separate build directory and a fresh directory per proof.
+build out jobs="2":
+    python3 -B build.py {{quote(out)}} {{quote(jobs)}}
+
+prove build out dump source model:
+    python3 -B ranked.py --experimental-ranked-map {{quote(build)}} {{quote(out)}} {{quote(dump)}} {{quote(source)}} {{quote(model)}}
+
+controls build out spock dump:
+    python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}}
