@@ -1,15 +1,17 @@
 """Prove models safe for every number of elements of one type, and check that changed models are refused.
 
-    python3 -B run.py BUILD OUT LEAN DUMP [FILE::MODEL TYPE=1..]
+    python3 -B run.py BUILD OUT LEAN DUMP [FILE::MODEL TYPE=1.. | FILE::MODEL CONSTANT=LOW..HIGH]
 
-BUILD holds the library that `just build` makes, and OUT must not exist yet. A request names a source, a model, the type that varies
-and the numbers of its elements. These are all numbers from 1 up, and no other domain is accepted: an upper bound would be another
-claim. Nothing else about a model is given to Lean, and the source is not changed. The two methods are tried in turn. A request ends
-as `safe`, with the method and its size, or as `open`, with the reason of each.
+BUILD holds the library that `just build` makes, and OUT must not exist yet. A request names a source, a model, and what varies with its
+domain. A type varies in the number of its atoms, and the domain is every number from 1 up. A constant varies in its value, and the domain has
+two ends, because the reader has a limit there. Such a claim is about the numbers of the domain and no others, and it is printed with its
+ends and listed apart. Nothing else about a model is given to Lean, and the source is not changed. The two methods are tried in turn for
+a type, and the first of them for a constant. A request ends as `safe`, with the method and its size, or as `open`, with the reason of each.
 
 Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: the method that
-proves the model, or `read` if only the reader's part is proved, and whether the claim covers deadlock, and the settings that the
-claim names as not covered, with their places. The source is the pinned one of the census. If it has
+proves the model, or `read` if only the reader's part is proved, and whether the claim covers deadlock, the settings that the
+claim names as not covered, with their places, the place and the names of the step properties, and `counts`: `every` for a claim about every
+number, and `admitted` for one about all admitted counts, which is listed apart and is in no other total. The source is the pinned one of the census. If it has
 a `base`, then an author wrote more clauses into a copy of that pinned source, and such a proof is no automatic one.
 
 OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
@@ -27,12 +29,15 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilySymbolic").split()
+           "FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "CountSymbolic").split()
+HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 READ, SAFE = "varies described reads today claimed".split(), "safe every source".split()
 # The heartbeat limit is Lean's default.
 HEADER = "import FamilySymbolic\nimport FamilyBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Family\n"
+COUNT = "import CountSymbolic\nimport CountBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Count\n"  # for a constant, in the same way
 LIMIT = (600, 8000)  # CPU seconds and MB for a target
 COMMIT = ("spock/specs/tcommit.spock", "three_rms", "RM")
 GUARD = " && self.can_commit()"
@@ -46,6 +51,62 @@ CLAUSES = {
     "aborting": "consistency does not hold after a step", "undecided": "taken_over does not hold after a step",
     "taken_over": "undecided does not hold after a step", "finished": STUCK, "waits": STUCK,
 }
+# A constant that varies: the model of the controls, its constant and every number that the reader takes for it.
+BARRIER = ("spock/specs/barrier.spock", "six", "N", "1 16777216")
+MOST = 1 << 24  # the values of a range that the reader takes
+COUNTED = "owned once reads described claimed safe every".split()  # and `today source` if the number of the source is in the domain
+BROKEN = "barrier_property does not hold of a step"
+ARRIVES, OPENS = "require self.pc[p] == B0;", "        require all p: Proc { self.pc[p] == B1 };\n"
+# Changed copies that fail at the number of the source: how, and why there is no proof.
+FAILING = {
+    "blocked": (ARRIVES, "require self.pc[p] == B0 && exists q: Proc { q != p && self.pc[q] == B0 };", "deadlock", STUCK),
+    "shut": ("            self.b1(),\n", "", "deadlock", STUCK),
+    "unguarded": (OPENS, "", "stepPropertyFalse 0", BROKEN),
+    "backwards": ("==> next.pc[q] == B1", "==> next.pc[q] == B0", "stepPropertyFalse 0", BROKEN),
+    "beyond": ("==> next.pc[q] == B1", "==> (next.pc[q + 1] == B1 || next.pc[q + 1] == B0)", "stepPropertyFault 0", "barrier_property may have a fault"),
+}
+FIELD, LEAVES = "    pc: Map<Proc, Pc>,\n", "        State { pc: { p -> B0 for p: Proc } }\n    }\n\n    action next"
+STARTS = "        State { pc: { p -> B0 for p: Proc } }\n    }\n\n    action b0"
+KEEPS = LEAVES.replace("State { pc", "Self { ..self, pc")
+LISTED, SAYS = "    step_properties = [State::barrier_property];", "    // No process leaves"
+KNOWN = "    fn known(self) -> Bool {\n        all p: Proc { %s }\n    }\n\n" + SAYS
+
+
+def beside(field: str, start: str, declared: str = "") -> list[tuple[str, str]]:
+    """Barrier with one more field in its state, which no step changes."""
+    return [(FIELD, f"{FIELD}    {field},\n"), (STARTS, STARTS.replace(" } }", f" }}, {start} }}", 1)), (LEAVES, KEEPS),
+            ("type Proc = 1..=N;", f"type Proc = 1..=N;{declared}")]
+
+
+# Copies that are read and that the method does not cover, with the reason and the domain if it is another.
+UNCOVERED = {
+    "short": (beside("late: Map<Late, Pc>", "late: { p -> B0 for p: Late }", "\n\ntype Late = 1..=3;"), "a map from another range", None),
+    "late": (beside("late: Map<Late, Pc>", "late: { p -> B0 for p: Late }", "\n\ntype Late = 2..=N;"), "depends on N beside its N elements", "3 16777216"),
+    "number": (beside("last: 0..=9", "last: 0"), "a number that is no element", None),
+    "after": ([(ARRIVES, "require self.pc[p] == B0 && p + 1 > 0;")], "an expression of the model has no kind here", None),
+    "order": ([(ARRIVES, "require self.pc[p] == B0 && all q: Proc { q < p ==> self.pc[q] == B1 };")],
+              "an expression of the model has no kind here", None),
+    "first": ([(ARRIVES, "require self.pc[p] == B0 && self.pc[1] == B0;")], "an expression of the model has no kind here", None),
+    "wrong": ([(LISTED, f"{LISTED}\n    invariants = [State::known];"), (SAYS, KNOWN % "self.pc[p] == B0")],
+              "known does not hold after a step", None),
+    "claimed": ([(LISTED, f"{LISTED}\n    inductive = [State::known];"), (SAYS, KNOWN % "self.pc[p] == B0")],
+                "a list called inductive is not covered here", None),
+}
+# Copies that are safe: a step to the same state is a step, the elements may start at 0, and an invariant may be declared.
+COVERED = {
+    "idle": [("self.pc.update(p, B1)", "self.pc.update(p, B0)")],
+    "zero": [("type Proc = 1..=N;", "type Proc = 0..N;")],
+    "known": [(LISTED, f"{LISTED}\n    invariants = [State::known];"), (SAYS, KNOWN % "self.pc[p] == B0 || self.pc[p] == B1")],
+}
+# The range check decides on the table of types, and the kind of a map of the elements fits no other range.
+RANGES = '''open Family (Kd) in
+example : fits [[[.map everyNumber .never]]] 64 (.data 0) (.struct [.map (.enum 2)]) = true ∧
+    fits [[[.map (.range 1 3) .never]]] 64 (.data 0) (.struct [.map (.enum 2)]) = false ∧
+    fits [[[.map (.range 2 97) .never]]] 64 (.data 0) (.struct [.map (.enum 2)]) = false ∧
+    fits [[[.range 0 9]]] 64 (.data 0) (.struct [.name]) = false ∧
+    fits [[[.range 0 9]]] 64 (.data 0) (.struct [.enum 10]) = false ∧
+    fits [[[everyNumber]]] 64 (.data 0) (.struct [.bool]) = false := by decide
+'''
 # A certificate closes its own goal and no other, and the one for the changed action does not close the goal of the changed source.
 CERTIFICATES = '''open Lean Meta in
 run_meta do
@@ -61,6 +122,21 @@ run_meta do
   let left ← (broken.goals.zip certs).mapM fun (g, c) => closes broken g c
   unless broken.goals.length == certs.length && left.count false == 1 do throwError "the certificates of another source: {left}"
 '''
+# The same for the goals of a constant, and for the goal about the step that the changed copy lets through.
+COUNT_CERTIFICATES = '''open Lean Meta in
+run_meta do
+  let load (path : String) : MetaM Family.Asked := do pure (← wantedOf (← Family.graphAt path) "six" "six" "N").asked
+  let (whole, broken) := (← load "barrier.json", ← load "unguarded.json")
+  let certs ← whole.prove "six" "N"
+  let closes (t : Family.Asked) (g : Family.Goal) (c : Family.Cert) : MetaM Bool := do
+    match Kernel.whnf (← getEnv) {} (← mkAppM ``Family.Goal.closes #[toExpr t.script.S, toExpr g, toExpr c]) with
+    | .ok e => if e.isConstOf ``true then pure true else if e.isConstOf ``false then pure false else throwError "no value"
+    | .error _ => throwError "no value"
+  for (g, i) in whole.goals.zipIdx do for (c, j) in certs.zipIdx do
+    unless (← closes whole g c) == (i == j) do throwError "certificate {j} for goal {i}"
+  let left ← (broken.goals.zip certs).mapM fun (g, c) => closes broken g c
+  unless broken.goals.length == certs.length && left.contains false do throwError "the certificates of another source: {left}"
+'''
 
 
 def need(ok: bool, what: str) -> None:
@@ -72,16 +148,42 @@ def need(ok: bool, what: str) -> None:
 class Request:
     source: Path  # from the root of the repository, or absolute
     model: str
-    kind: str
+    kind: str  # a type, or a constant
+    low: int
+    high: int | None  # none for a type
 
     @classmethod
     def read(cls, target: str, domain: str) -> "Request":
         source, _, model = target.rpartition("::")
         found = re.fullmatch(r"(\w+)=(\d+)\.\.(\d*)", domain)
-        need(bool(source and re.fullmatch(r"\w+", model)) and found is not None, "a request is FILE::MODEL TYPE=1..")
-        need(not found[3], f"{domain}: a proof for every size has no upper bound")
-        need(int(found[2]) == 1, f"{domain}: only the numbers from 1 up are covered")
-        return cls(Path(source), model, found[1])
+        need(bool(source and re.fullmatch(r"\w+", model)) and found is not None, "a request is FILE::MODEL TYPE=1.. or CONSTANT=LOW..HIGH")
+        low, high = int(found[2]), int(found[3]) if found[3] else None
+        need(high is not None or low == 1, f"{domain}: a type of atoms has every number from 1 up, and a constant needs both ends")
+        need(high is None or 1 <= low <= high, f"{domain}: a proof here is about positive numbers, and there must be one")
+        return cls(Path(source), model, found[1], low, high)
+
+    @property
+    def domain(self) -> str:
+        return f"{self.kind}={self.low}..{'' if self.high is None else self.high}"
+
+
+@dataclass(frozen=True)
+class Said:
+    """What a claim about a constant says beside its domain. `steps` has the place of the step properties and their names."""
+    deadlock: str
+    scope: str
+    steps: str
+    source: bool  # is the number of the source in the domain?
+
+    @classmethod
+    def read(cls, name: str, log: str) -> "Said":
+        """From the answer to `#check @NAME.claimed`."""
+        claim = log.partition("CountClaim")[2]
+        deadlock = re.search(r"(true|false)\s*$", claim)
+        need(deadlock is not None, f"{name}: another claim\n{log[:2000]}")
+        steps = re.search(r"position := (\d+),\s*names := \[(.*?)\]", claim, re.S)
+        return cls(deadlock[1], scope_of(claim), " ".join([steps[1], *re.findall(r'"(\w+)"', steps[2])]) if steps else "-",
+                   re.search(r"with \d+ in the source", log) is not None)
 
 
 @dataclass
@@ -127,29 +229,39 @@ class Family:
     def safe(self, name: str, model: str, kind: str, method: str = "cutoff-enumeration") -> str:
         return self.read(name, model, kind) + f'{METHODS[method]} {name} "{name}.json" "{model}" "{kind}"\n'
 
+    def count(self, name: str, request: Request, *commands: str) -> str:
+        """These commands about a constant."""
+        r = request
+        return "".join(f'{c} {name} "{name}.json" "{r.model}" "{r.kind}" {r.low} {r.high}\n' for c in commands)
+
     def symbolic(self, name: str, model: str, kind: str) -> str:
         return self.safe(name, model, kind, "symbolic-preservation")
 
     def changed(self, name: str, text: str, old: str, new: str = "") -> None:
         """The graph of a source with one place changed."""
-        need(text.count(old) == 1, f"{name}: the text to change has moved")
-        (self.out / f"{name}.spock").write_text(text.replace(old, new))
+        self.edited(name, text, [(old, new)])
+
+    def edited(self, name: str, text: str, edits: list[tuple[str, str]]) -> None:
+        for old, new in edits:
+            need(text.count(old) == 1, f"{name}: the text to change has moved")
+            text = text.replace(old, new)
+        (self.out / f"{name}.spock").write_text(text)
         self.graph(name, self.out / f"{name}.spock")
 
-    def refused(self, name: str, text: str, why: str) -> None:
-        ran = self.compile(name, HEADER + text)
+    def refused(self, name: str, text: str, why: str, header: str = HEADER) -> None:
+        ran = self.compile(name, header + text)
         errors = re.findall(r"error[^:]*: (.*)", ran.log)
         need(ran.code == 1 and len(errors) == 1 and why in ran.log, f"{name}: expected one error with {why!r}, got\n{ran.log[:2000]}")
         print(f"refused  {name}: {why}", flush=True)
 
-    def proved(self, name: str, text: str, roots: list[str]) -> Ran:
+    def proved(self, name: str, text: str, roots: list[str], header: str = HEADER) -> Ran:
         """Compile, and allow only Lean's three axioms under these theorems."""
-        ran = self.compile(name, self.whole(text, roots))
+        ran = self.compile(name, self.whole(text, roots, header))
         need(ran.code == 0, f"{name}\n{ran.log[:4000]}")
         return self.audited(name, ran, roots)
 
-    def whole(self, text: str, roots: list[str]) -> str:
-        return HEADER + text + "".join(f"#print axioms {r}\n" for r in roots)
+    def whole(self, text: str, roots: list[str], header: str = HEADER) -> str:
+        return header + text + "".join(f"#print axioms {r}\n" for r in roots)
 
     def audited(self, name: str, ran: Ran, roots: list[str]) -> Ran:
         found = re.findall(r"depends on axioms: \[(.*?)\]", ran.log, re.S)
@@ -157,11 +269,33 @@ class Family:
         return ran
 
 
-def described(name: str, model: str, scope: str) -> str:
-    """What a claim says beside the outcome. SCOPE is `-`, or the settings that are not covered, as `fairness@6`."""
+def scope_of(log: str) -> str:
+    return " ".join(f"{key}@{place}" for key, place in re.findall(r'\("(\w+)", (\d+)\)', log)) or "-"
+
+
+def covers(scope: str) -> str:
+    """SCOPE is `-`, or the settings that are not covered, as `fairness@6`."""
     left = [f'("{key}", {place})' for key, _, place in (s.partition("@") for s in scope.split() if s != "-")]
-    covers = f"(.Projected {left[0]} [{', '.join(left[1:])}])" if left else ".Full"
-    return f'{covers} [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+    return f"(.Projected {left[0]} [{', '.join(left[1:])}])" if left else ".Full"
+
+
+def described(name: str, model: str, scope: str) -> str:
+    """What a claim says beside the outcome."""
+    return f'{covers(scope)} [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+
+
+def counts(name: str, request: Request, said: Said) -> str:
+    """The claims about a constant, written here and not by the command. The one about the programs has no upper bound."""
+    place, *names = said.steps.split()
+    quoted = ", ".join('"' + n + '"' for n in names)
+    listed = "none" if said.steps == "-" else f"(some ⟨{place}, [{quoted}]⟩)"
+    rest = f'{covers(said.scope)} []\n      {listed} (SourceStatementV11.pendingOf {name}.graph "{request.model}")'
+    text = (f"example (N : Nat) (positive : 0 < N) : SafeFor {name}.context {name}.start (Int.ofNat N) := {name}.safe N positive\n"
+            f'example : CountStatementV11.CountClaim {name}.graph "{request.model}" {name}.owner "{request.kind}" {request.low} {request.high}\n'
+            f"      {rest} {said.deadlock} := {name}.every\n")
+    if said.source:
+        text += f'example : StepStatementV11.Claim {name}.graph "{request.model}" {rest} .safe := {name}.source\n'
+    return text
 
 
 def stated(name: str, model: str, kind: str, deadlock: str = "false", scope: str = "-") -> str:
@@ -197,23 +331,129 @@ def strengthened(base: str, text: str) -> bool:
     return True
 
 
+def outside(family: Family, name: str, request: Request) -> list[int]:
+    """Which of the numbers just outside does the reader refuse? This runs it on them, if a run is cheap or ends at the reader's limit."""
+    tried = [n for n in (request.low - 1, request.high + 1) if n in (0, MOST + 1)]
+    ran = family.compile(f"Outside_{name}", COUNT + f'''open Lean NumberStatementV11 in
+run_meta do
+  let .ok g := Json.parse (← IO.FS.readFile "{name}.json") >>= Surface.decodeGraph | throwError "graph"
+  let some o := ownerOf g "{request.model}" "{request.kind}" | throwError "owner"
+  for n in ({tried} : List Int) do
+    if let .error _ := readS (withNumber g o "{request.kind}" n) "{request.model}" then logInfo m!"refused {{n}}"
+''')
+    need(ran.code == 0, f"{name}: the numbers outside\n{ran.log[:2000]}")
+    return [int(n) for n in re.findall(r"refused (\d+)", ran.log)]
+
+
+def report(family: Family, name: str, label: str, request: Request, said: Said, ran: Ran) -> None:
+    """A proof about a constant, with what it covers and what not."""
+    x, refused, how = request.kind, outside(family, name, request), method(ran)
+    place, *steps = said.steps.split()
+    checked = ([f"step_properties@{place}: {', '.join(steps)}"] if steps else []) + (["invariants"] if "clauses=0" not in how else [])
+    checked += (["deadlock"] if said.deadlock == "true" else []) + ["faults"]
+    below, above = request.low - 1, request.high + 1
+    left = [f"{x}={below}{' (the reader refuses it)' if below in refused else ''}" if below == 0 else f"{x} below {request.low} (not asked for)",
+            f"{x} from {above} ({f'the reader refuses {above}' if above in refused else 'not asked for'})"]
+    left += (["deadlock"] if said.deadlock == "false" else []) + ([said.scope] if said.scope != "-" else [])
+    listed = "all admitted counts" if refused == [0, above] else "only the counts asked for"
+    print(f"safe     {label} {request.domain}\n"
+          f"  listed    {listed}, {x} from {request.low:,} to {request.high:,}\n"
+          f"  proof     {how}\n"
+          f"  checked   {'; '.join(checked)}\n"
+          f"  not said  {'; '.join(left)}\n"
+          f"  programs  safe for every {x} > 0, no upper bound\n"
+          f"  cost      {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+
+
+def counted(family: Family) -> None:
+    """Changed copies of barrier: some fail, some are not covered, and some are safe."""
+    source, model, constant, domain = BARRIER
+    text = (ROOT / source).read_text()
+
+    def asks(domain: str = domain, constant: str = constant) -> Request:
+        return Request(Path(source), model, constant, *map(int, domain.split()))
+
+    def read(name: str, domain: str = domain, constant: str = constant) -> str:
+        return family.count(name, asks(domain, constant), "count_read")
+
+    def both(name: str, domain: str = domain) -> str:
+        return family.count(name, asks(domain), "count_read", "count_symbolic")
+
+    low, high = domain.split()
+    for name, (old, new, how, why) in FAILING.items():
+        family.changed(name, text, old, new)
+        family.refused(f"Count_{name}", both(name), why, COUNT)
+        breaks = family.count(name, asks(), "count_read", "count_breaks") + f"#check @{name}.broken\n"
+        ran = family.proved(f"Count_{name}_trace", breaks, [f"{name}.broken", f"{name}.refuted"], COUNT)
+        need(how in ran.log, f"{name}: another failure\n{ran.log[:2000]}")
+        print(f"replayed {name}: {how}, so there is no claim for {constant}={low}..{high}", flush=True)
+    for name, (edits, why, other) in UNCOVERED.items():
+        family.edited(name, text, edits)
+        family.refused(f"Count_{name}", both(name, other or domain), why, COUNT)
+    for name, edits in COVERED.items():
+        family.edited(name, text, edits)
+        said = Said("true", "-", "3 barrier_property", True)
+        ran = family.proved(f"Count_{name}", both(name) + counts(name, asks(), said), [f"{name}.{p}" for p in COUNTED], COUNT)
+        print(f"safe     barrier.spock, changed as {name}, {method(ran)}", flush=True)
+    family.graph("barrier", Path(source))
+    family.refused("CountSwapped", read("barrier") + read("blocked") + "attribute [local irreducible] ReadsAs in\n"
+                   f'example : ReadsAs blocked.graph "{model}" "{model}" "{constant}" {low} {high} barrier.context barrier.start :=\n'
+                   "  blocked.reads\n", "Type mismatch", COUNT)
+    ran = family.compile("CountCertificates", COUNT + COUNT_CERTIFICATES)
+    need(ran.code == 0, f"certificates\n{ran.log[:2000]}")
+    print("refused  every certificate of barrier for another goal, and those of barrier for unguarded.spock", flush=True)
+    ran = family.compile("CountRanges", COUNT + RANGES)
+    need(ran.code == 0, f"ranges\n{ran.log[:2000]}")
+    print("refused  a kind for a range with other ends", flush=True)
+    family.refused("CountHolds", family.count("barrier", asks(), "count_read", "count_breaks"), "no failure at N=6", COUNT)
+    family.refused("CountZero", read("barrier", "0 16777216"), "the reader compares 1 with n", COUNT)
+    family.refused("CountOver", read("barrier", "1 16777217"), "a range may have over 16777216 values", COUNT)
+    family.refused("CountNone", read("barrier", "9 2"), "N has no value from 9 to 2", COUNT)
+    family.refused("CountOther", read("barrier", constant="M"), "model six gives M no value", COUNT)
+    family.graph("tcommit", Path(COMMIT[0]))
+    family.refused("CountAtoms", 'count_read tcommit "tcommit.json" "three_rms" "RM" 1 4096\n', "model three_rms gives RM no value", COUNT)
+    family.changed("twice", text, "const N = 6;", "const N = 6; const N = 7;")
+    family.refused("CountTwice", read("twice"), "gives N more than one value", COUNT)
+    # The evaluator has no proof for this sum, and the kernel lets nothing else through.
+    family.changed("sum", text, ARRIVES, "require self.pc[p] == B0 && p < N + 1;")
+    family.refused("CountSum", read("sum"), "(kernel) application type mismatch", COUNT)
+    # What the reader makes of this copy is of another form up to 3, so one text covers only the numbers above.
+    family.changed("forms", text, ARRIVES, "require self.pc[p] == B0 && N > 3;")
+    family.refused("CountForms", read("forms"), "the reader compares 3 with n", COUNT)
+    family.proved("CountAbove", read("forms", "4 16777216"), ["forms.reads"], COUNT)
+
+
+def proof_of(family: Family, name: str, run: str, request: Request, said: Said) -> Ran:
+    """Everything about one constant: the proof, and the claims as they are written here."""
+    roots = [f"{name}.{p}" for p in COUNTED + (["today", "source"] if said.source else [])]
+    return family.proved(run, family.count(name, request, "count_read", "count_symbolic") + counts(name, request, said), roots, COUNT)
+
+
 def asked(family: Family, request: Request) -> None:
     """Answer one request."""
     name, model, kind = "request", request.model, request.kind
     path = family.graph(name, request.source)
     need(path.stat().st_size > 0, f"{request.source}: no graph")
-    roots = [f"{name}.{p}" for p in READ + SAFE]
-    label = f"{request.source}::{model} {kind}=1.."
+    label = f"{request.source}::{model}"
 
     def done(ran: Ran) -> Ran:
         why = re.search(r"error[^:]*: (.*)", ran.log)
-        need(ran.code == 0, f"open     {label}: {why[1] if why else ran.log[:2000]}")
+        need(ran.code == 0, f"open     {label if request.high is None else f'{label} {request.domain}'}: {why[1] if why else ran.log[:2000]}")
         return ran
 
+    if request.high is not None:
+        ran = done(family.compile("Read", COUNT + family.count(name, request, "count_read") + f"#check @{name}.claimed\n"))
+        said = Said.read(name, ran.log)
+        done(family.compile("Prove", COUNT + family.count(name, request, "count_read", "count_symbolic")))
+        ran = proof_of(family, name, "Request_symbolic", request, said)
+        need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"open     {label}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
+        return report(family, name, label, request, said, ran)
+    label += f" {request.domain}"
+    roots = [f"{name}.{p}" for p in READ + SAFE]
     ran = done(family.compile("Read", HEADER + family.read(name, model, kind) + f"#check @{name}.claimed\n"))
     deadlock = re.search(r"(true|false)\s*$", ran.log)
     need(deadlock is not None, f"{label}: another claim\n{ran.log}")
-    scope = " ".join(f"{key}@{place}" for key, place in re.findall(r'\("(\w+)", (\d+)\)', ran.log)) or "-"
+    scope = scope_of(ran.log)
     reasons = []
     for by in METHODS:
         text = family.safe(name, model, kind, by) + stated(name, model, kind, deadlock[1], scope)
@@ -226,9 +466,9 @@ def asked(family: Family, request: Request) -> None:
         raise SystemExit("\n".join([f"open     {label}", *reasons]))
     family.audited(name, ran, roots)
     need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"open     {label}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
-    covers = "deadlock included" if deadlock[1] == "true" else "deadlock is not checked"
-    covers += "" if scope == "-" else f", without {scope}"
-    print(f"safe     {label}, {method(ran)}, {covers}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+    how = "deadlock included" if deadlock[1] == "true" else "deadlock is not checked"
+    how += "" if scope == "-" else f", without {scope}"
+    print(f"safe     {label}, {method(ran)}, {how}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
 def main() -> None:
@@ -237,7 +477,8 @@ def main() -> None:
     request = Request.read(*sys.argv[5:]) if len(sys.argv) == 7 else None
     family = Family(build, out, lean, dump)
     for module in MODULES:
-        ran = family.compile(module, (HERE / f"{module}.lean").read_text(), olean=True)
+        home = FRONTEND / HOMES[module] if module in HOMES else HERE
+        ran = family.compile(module, (home / f"{module}.lean").read_text(), olean=True)
         need(ran.code == 0 and not ran.log.strip(), f"{module}\n{ran.log[:4000]}")
         print(f"compiled {module} {ran.cpu:.1f} CPU s", flush=True)
 
@@ -250,6 +491,7 @@ def main() -> None:
         request = Request.read(f"{entry}::{row['model']}", row["domain"])
         model, kind = request.model, request.kind
         need(proof in (*METHODS, "read") and row["deadlock"] in ("true", "false"), f"{entry}: {row}")
+        need(row["counts"] == ("every" if request.high is None else "admitted"), f"{entry}: {row}")
         name, origin = Path(entry).stem, entry if base == "-" else base
         path = family.graph(name, Path(entry))  # the graph holds the path as given
         need(hashlib.sha256((ROOT / origin).read_bytes()).hexdigest() == pinned[origin]["source_sha256"], f"{origin}: source drift")
@@ -257,6 +499,14 @@ def main() -> None:
             need(hashlib.sha256(path.read_bytes().rstrip(b"\n")).hexdigest() == pinned[entry]["graph_sha256"], f"{entry}: graph drift")
         else:
             need(strengthened((ROOT / base).read_text(), (ROOT / entry).read_text()), f"{entry} is not {base} with more invariants")
+        if request.high is not None:
+            need(proof == "symbolic-preservation" and base == "-", f"{entry}: {row}")
+            said = Said(row["deadlock"], row["scope"], row["steps"], True)
+            ran = proof_of(family, name, f"Target_{name}_count", request, said)
+            need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"{name}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
+            need(outside(family, name, request) == [0, request.high + 1], f"{entry}: the reader admits another number")
+            report(family, name, f"{entry}::{model}", request, said, ran)
+            continue
         if proof in METHODS:
             text, parts = family.safe(name, model, kind, proof) + stated(name, model, kind, row["deadlock"], row["scope"]), READ + SAFE
         else:
@@ -271,7 +521,8 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
-    for domain in ("RM=1..4096", "RM=0..", "RM=3..", "RM"):
+    counted(family)
+    for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
         try:
             Request.read(f"{COMMIT[0]}::{COMMIT[1]}", domain)
         except SystemExit as why:

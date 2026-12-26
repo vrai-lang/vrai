@@ -39,6 +39,29 @@ class F0Workflows(unittest.TestCase):
                     job = self.files[f".github/workflows/f0-{workflow}.yml"]["jobs"][name]
                     self.assertIn("!cancelled() && needs.build.result == 'success'", job.get("if", ""))
 
+    def test_daily_and_search_changes_always_run_the_full_corpus(self):
+        import ast
+        from fnmatch import fnmatchcase
+
+        workflow = self.files[".github/workflows/f0-corpus.yml"]
+        events = workflow.get("on", workflow.get("true"))
+        self.assertEqual(events["schedule"], [{"cron": "37 9 * * *"}])
+        self.assertEqual(events["push"]["branches"], ["main"])
+        job = workflow["jobs"]["baseline"]
+        self.assertEqual(job["uses"], "./.github/workflows/f0-baseline.yml")
+        self.assertEqual(job["with"], {"run": "baseline", "sha": "${{ github.sha }}"})
+        self.assertIn("startsWith(inputs.run, 'baseline ')", self.proofs["jobs"]["baseline"]["if"])
+        front = Path("formal/experimental/f0/frontend")
+        sym = front / "v11_sym"
+        policy = ast.parse((sym / "auto/policy.py").read_text())
+        decides, = [ast.literal_eval(n.value) for n in policy.body if isinstance(n, ast.Assign)
+                    and getattr(n.targets[0], "id", None) == "DECIDES"]
+        inputs = [sym / name for name in decides] + [front / "cli/check.py", front / "cli/induction.py",
+                  front / "v11/V11Limits.lean", front / "v11/V11Search.lean",
+                  Path("spock/crates/spock/src/source_certificate/run_limits.rs")]
+        for path in inputs:
+            self.assertTrue(any(fnmatchcase(os.path.normpath(path), p) for p in events["push"]["paths"]), path)
+
     def test_cli_exercise_slots(self):
         cli = self.files[".github/workflows/f0-cli.yml"]["jobs"]
         self.assertEqual(cli["exercise"]["strategy"]["max-parallel"], 20)

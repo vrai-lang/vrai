@@ -9,7 +9,11 @@ F0 = HERE.parents[1]
 GOALS = ["StartFree", "StartFreeAudit", "CanonicalQuote", "V11Refuse", "V11Search", "V11Hint"]
 
 if __name__ == "__main__":
+    sys.path.append(str(HERE.parent))
+    from suite_files import targets
+
+    goals = targets(HERE.name, GOALS)
     v11 = runpy.run_path(str(HERE.parent / "v11/build.py"))
     v11["ROOTS"][:0] = [HERE, HERE.parent / "v11_sym", HERE.parent / "v11_cert"]
     v11["ROOTS"].append(F0 / "generic")
-    v11["build"](Path(sys.argv[1]), Path(sys.argv[2]), GOALS)
+    v11["build"](Path(sys.argv[1]), Path(sys.argv[2]), goals)

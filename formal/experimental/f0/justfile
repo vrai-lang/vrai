@@ -198,3 +198,9 @@ cache-select layer="cli" base="origin/main" head="HEAD" *args="":
 
 cache-bench layer="cli" workers="4" *args="":
     python3 -B cache_build.py bench --layer {{quote(layer)}} --workers {{quote(workers)}} {{args}}
+
+# Add one control or build target without changing the lists of other lanes.
+suite-files-test:
+    cd frontend/cli && python3 -B -m unittest -v test_hosted
+    cd frontend/v11_sym && python3 -B -m unittest -v test_hosted.Plan test_hosted.SuiteFiles
+    cd frontend && python3 -B -m unittest -v test_suite_files

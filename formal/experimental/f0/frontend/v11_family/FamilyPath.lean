@@ -14,6 +14,10 @@ it pass, and the state that it gives (`Path`). `paths_sound` says that each next
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 /-- A formula, and the names that stand for its first ones. -/
 structure Hyp where
   names : List Nat

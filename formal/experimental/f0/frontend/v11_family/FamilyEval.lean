@@ -70,7 +70,7 @@ private def known (facts : List Fact) (e : Lean.Expr) : MetaM (Option (Lean.Expr
   return none
 
 /-- Is this a value, as far as its head goes? -/
-private def isValue (e : Lean.Expr) : MetaM Bool := do
+def isValue (e : Lean.Expr) : MetaM Bool := do
   if e.isLambda || e.isForall || e.isSort || e.isLit then return true
   let .const n _ := e.getAppFn | return false
   return (← getEnv).find? n matches some (.ctorInfo _)
@@ -87,7 +87,7 @@ private def waits (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → L
   | _ => return none
 
 /-- Reduce the head of `e` as long as that takes no definition and no evaluation of another term. -/
-private partial def plain (e : Lean.Expr) : MetaM Lean.Expr := do
+partial def plain (e : Lean.Expr) : MetaM Lean.Expr := do
   let e := e.headBeta
   let args := e.getAppArgs
   match e.getAppFn with

@@ -16,6 +16,10 @@ for the names satisfy the formulas.
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 inductive Cert where
   | take (h : Nat) (c : Cert)
   | use (h j : Nat) (c : Cert)

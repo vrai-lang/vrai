@@ -17,12 +17,16 @@ GOALS = ["SymInduct", "SymEdge", "SymRefine", "StepStatementV11", "RefineStateme
          "RankHint", "RankAudit", "RankingStatementV11"]  # for auto/, which also proposes rankings
 
 if __name__ == "__main__":
+    sys.path.append(str(HERE.parent))
+    from suite_files import targets
+
+    goals = targets(HERE.name, GOALS)
     sys.path.append(str(F0))
     import cache_build
     from receipts import asked_trust
 
     try:
-        cache_build.build_layer(out=Path(sys.argv[1]).resolve(), layer="v11-sym", lean=Path(sys.argv[2]), goals=GOALS,
+        cache_build.build_layer(out=Path(sys.argv[1]).resolve(), layer="v11-sym", lean=Path(sys.argv[2]), goals=goals,
                                 workers=6, trust=asked_trust())
     except cache_build.CacheError as e:
         raise SystemExit(f"error: {e}")

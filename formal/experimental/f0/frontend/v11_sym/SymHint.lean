@@ -236,6 +236,33 @@ partial def valuesOf (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
     if 2 ^ vs.length ≤ cap then some ((subsets vs).map id) else none
   | _ => none
 
+/-- A set of records or tuples can have a membership bit for each row and column even
+when a cell cannot list the whole product. Take the longest prefix of fields that fits
+one axis. The remaining fields must fit the other, under the same cap. -/
+def membershipAxes (env : Env) (cap : Nat) (e : Ty) : Option (List (List V) × List (List V)) := do
+  let fields ← match e with
+    | .tuple ts => some ts
+    | .data d => do
+      let [fs] ← (typed (signature env d)).toOption | none
+      some (fs.map (·.2))
+    | _ => none
+  let domains ← fields.mapM (valuesOf env cap)
+  let mut rows := 1
+  let mut split := 0
+  for vs in domains do
+    if rows * vs.length > cap then break
+    rows := rows * vs.length
+    split := split + 1
+  let (left, right) := domains.splitAt split
+  guard (!left.isEmpty && !right.isEmpty && right.foldl (fun n vs => n * vs.length) 1 ≤ cap)
+  return (product left, product right)
+
+/-- The keys of the membership bits. Only the bits, never the product, become cells. -/
+def membershipKeys (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
+  if let some vs := valuesOf env cap e then return vs
+  let (rows, cols) ← membershipAxes env cap e
+  return rows.flatMap fun row => cols.map fun col => V.con 0 (row ++ col)
+
 structure Skeleton where
   doms : Array Dom := #[]
   facts : Array Atom := #[]
@@ -314,7 +341,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       newCell .int name fun i => [⟨a, [(-1, i)]⟩, ⟨-b, [(1, i)]⟩]
   | .set e, _ => do
     fix e
-    match valuesOf env cap t, valuesOf env cap e with
+    match valuesOf env cap t, membershipKeys env cap e with
     | none, some us => do
       let us := F0.V11.toSet us
       pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
@@ -387,7 +414,16 @@ partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (en
     | .ok ss => match knowns c ss with
       | some vs => vs.flatMap fun v => go (wrap ∘ .let_ (.lit v)) (.val v :: env) b
       | none => [wrap e]
-    | _ => [wrap e]
+    -- The set varies, but the cell lists every set it can be. Give each possible member its
+    -- own clause so a step at one member need not prove the others all over again.
+    -- Test membership outside the new binder: d still refers to the enclosing environment.
+    | .need _ => Id.run do
+      let .ok s := ev d | return [wrap e]
+      let some vs := s.range c | return [wrap e]
+      let some sets := vs.mapM (fun | V.list xs => some xs | _ => none) | return [wrap e]
+      return (F0.V11.toSet sets.flatten).flatMap fun v =>
+        go (fun body => wrap (.ite (.op .mem [.lit v, d]) (.let_ (.lit v) body) yes)) (.val v :: env) b
+    | .fault => [wrap e]
   | .let_ a b => match ev a with
     | .ok s => go (wrap ∘ .let_ a) (s :: env) b
     | _ => [wrap e]

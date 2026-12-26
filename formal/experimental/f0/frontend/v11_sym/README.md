@@ -404,7 +404,7 @@ just hosted <branch> "<items>" [full-sha]
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
 `past_controls` of [`v11_past`](../v11_past/README.md), `branch`, `branch_controls` of
-[`v11_branch`](../v11_branch/README.md), `confined`, `confined_controls` of
+[`v11_branch`](../v11_branch/README.md), `prob`, `prob_controls` of [`v11_prob`](../v11_prob/README.md), `confined`, `confined_controls` of
 [`v11_confined`](../v11_confined/README.md), `number` of [`v11_number`](../v11_number/README.md), and `generic`, `assume`, `handle`, `imports`, `library`, `compose` of
 [`v11/controls`](../v11/controls), which compare Lean with the Rust engine), `mutants:file::model`,
 `general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the
@@ -446,9 +446,12 @@ assembly imports the `.olean` files of the other jobs of the same run, which Lea
 reaches the memory limit in its job, that job checks its pieces alone and the assembly takes those. Hosted runs use no receipts.
 
 One Lean process may use 8,000 MB. Of the processes that one script starts, only as many run at once as fit in the
-memory of the machine at that cap (`slots.py`), whatever `JOBS` says. A runner has 16 GB, so its job checks one at a
-time. `JOBS` in the environment is an upper limit for the workers of every script here and in the other directories of
-`frontend` ([`worker_limit.py`](../worker_limit.py)). It covers builds and certificate writers, which `slots.py` does not count.
+memory of the machine at that cap (`slots.py`), whatever `JOBS` says. A 16 GB runner has one such slot.
+In the hosted `general` controls, two independent Lean processes can share it at 4,000 MB each.
+A control that exhausts its half runs again alone with the original 8,000 MB and the time left.
+The proofs of the source models still run at the full cap. `JOBS` in the environment is an upper limit for
+the workers of every script here and in the other directories of `frontend` ([`worker_limit.py`](../worker_limit.py)).
+It covers builds and certificate writers, which `slots.py` does not count.
 
 ## Commands
 
