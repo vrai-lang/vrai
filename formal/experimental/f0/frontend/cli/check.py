@@ -3,6 +3,7 @@ import atexit
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
+import errno
 import fcntl
 from graphlib import TopologicalSorter
 from hashlib import sha256
@@ -315,7 +316,13 @@ def library(lean: Path) -> Path:
             build(lean, lib)
             seal = inventory(lib, lean)
             (stage / "seal.json").write_text(json.dumps(seal))
-            stage.rename(cache)
+            try:
+                stage.rename(cache)
+            except OSError as error:
+                # Another first check can publish while we build. Discard our
+                # stage and validate the winning directory exactly as on a cache hit.
+                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
     lib = cache / "lib"
     if (cache.is_symlink() or not (cache / "seal.json").is_file()
             or json.loads((cache / "seal.json").read_text()) != inventory(lib, lean)):
