@@ -224,12 +224,17 @@ def functionBody (go : Infer n p) (choices : List Shape) (k j : Nat) {b}
       let r : Signature := ⟨ss, b, t⟩
       (pick (under go r j e k ss.reverse b) t).map fun h => ⟨t, recursive (r := r) h.down⟩
 
+/-- Extra sets are needed for recursive results. A program with no
+direct self-call need not branch over those shapes at every literal. -/
+def literals (choices : List Shape) (p : Prog) : List Shape :=
+  if p.funcs.zipIdx.any (fun (body, j) => callsSelf j body) then candidates choices else choices
+
 def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
   | 0 => fun _ _ => []
   | k+1 => fun Γ e =>
     let go := infer choices n p k
     unique <| match e with
-    | .lit x => (candidates choices).filterMap fun s =>
+    | .lit x => (literals choices p).filterMap fun s =>
       if s.isPlain then some ⟨.plain, literalPlain⟩ else
       if f : fixed n s x then some ⟨s, literal f⟩ else none
     | .var j => match h : nth Γ j with
