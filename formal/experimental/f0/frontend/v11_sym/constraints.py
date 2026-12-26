@@ -39,6 +39,7 @@ MODELS = [
     (LONE, "lone", "safe"), (GATES, "pair", "violation"), (GATES, "hidden_by_state", "safe"),
     (GATES, "hidden_by_step", "safe"), (GATES, "wide_first", "gap"),
     (TCP, "opens", "safe"), (TCP, "opens_free", "violation"), (GUARDS, "stops", "safe"), (GUARDS, "passes", "violation"),
+    (GUARDS, "opposite_guards", "violation"),
 ]
 # The certificate of the first model does not prove the second.
 SWAPS = [(LONE, "lone", "pair"), (GATES, "hidden_by_step", "wide_first"), (STEPPED, "falling", "stutters"),
@@ -71,6 +72,10 @@ def one(paths: dict[str, Path], place: tuple[str, str, str, str], name: str, wan
     record = model.attempt()
     if want != "safe":
         need(record["outcome"] == "open" and not (model.dir / "cert.json").exists(), f"{name}: the writer gave a certificate")
+        if place == GUARDS:
+            found = model.diagnosis()
+            need(found is not None and found["cti"] is not None and found["cti"]["successor"] is not None,
+                 f"{name}: no enabled step past the limit in the diagnosis")
         return model, f"refused\t{name}: {want} in the search; {record['detail']}"
     need(record["outcome"] == "safe" and record["audit_roots"] == 1, f"{name}: {record['detail']}")
     agree(model, prove["HEADER"])
