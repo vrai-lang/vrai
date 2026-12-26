@@ -218,6 +218,8 @@ structure World where
   observers : List String
   /-- Actions that no setting or function of this model can reach. -/
   unused : List String
+  /-- Whether a named choice domain is known to contain a value in this model. -/
+  inhabited : TypeExpr → Bool
 
 /-- The names that nothing but the rules below may write. -/
 def World.secret (w : World) : List String := w.owner :: w.effects.map (·.name) ++ w.handlers
@@ -486,6 +488,10 @@ def World.maker? (w : World) : Expr → Option (String × Ident × List Arg)
     if w.effects.any (·.name == i.text) then some (i.text, c, xs) else none
   | _ => none
 
+private def nonemptyLiteral : Expr → Bool
+  | .mk (.set (_ :: _)) _ => true
+  | _ => false
+
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
   | .require c _ => do
     ensure (!s.after) "a guard after an operation"
@@ -540,7 +546,9 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
     match e with
     | .mk (.call (.mk (.path ⟨[f], _⟩) _) xs) _ =>
       if f.text == "one_of" then
-        ensure (!s.after) "a choice after an operation"
+        if s.after then
+          let [.mk none set] := xs | throw "a choice after an operation"
+          ensure (nonemptyLiteral set) "a choice after an operation"
         for .mk _ x in xs do s.pure w "a choice" (.expr x)
       else s.pure w "a value" (.expr e)
     | _ => s.pure w "a value" (.expr e)
@@ -617,11 +625,12 @@ def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
         s.pure w "a pattern" (.pattern p)
         Walk.tail w init n (← (written deep p).foldlM Walk.bind s) b
     | .any bs body => do
-      -- Spock's effects walk accepts a named type even when it could be
-      -- empty. Its dynamic check can only be vacuous in unused code.
+      -- Match Spock's restriction on set syntax. For named types, also
+      -- discharge the dynamic commit check before erasing the effect.
       if s.after then
         ensure (bs.all fun
-          | .mk _ (.type (.mk (.path _ _) _)) _ => s.unused
+          | .mk _ (.in_ e) _ => nonemptyLiteral e
+          | .mk _ (.type (t@(.mk (.path _ _) _))) _ => s.unused || w.inhabited t
           | _ => false) "a choice after an operation"
       let s ← bs.foldlM (fun s b => do
         for x in ofBinder b do s.pure w "a choice" x
@@ -834,6 +843,14 @@ def isLocal (items : List Item) (r : Refinement) : Bool :=
 def traitsOf (items : List Item) : List TraitItem :=
   items.filterMap fun | .trait t => some t | _ => none
 
+/-- Use the same type and size readers as the binder, including the selected
+model's constants. An unresolved domain gives no permission to drop a result. -/
+private def inhabitedDomain (items : List Item) (es : List ModelEntry) (t : TypeExpr) : Bool := Id.run do
+  let .ok (_, env) := environment items es | return false
+  let .ok ty := typeOf env depth t | return false
+  let .ok n := size env depth ty | return false
+  return n != 0
+
 /-- What the file declares, as this model reads it. -/
 def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let traits := traitsOf items
@@ -880,7 +897,8 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
           then some (h, t) else none
       | _ => none
     observers := observersOf methods (actions ++ steps)
-    unused := unusedActions methods x.entries }
+    unused := unusedActions methods x.entries
+    inhabited := inhabitedDomain items x.entries }
 
 /-! ## The substitution -/
 

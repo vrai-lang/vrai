@@ -80,9 +80,15 @@ an operation on one unkeyed instance. The probe leaves the instance in place.
 An action or step predicate cannot reach this probe through a helper.
 
 Spock checks a choice from a named type after an operation at run time.
-The reader refuses that choice if the selected model can call the action.
-It follows references from the settings and every state function, including
-probes. Unused actions still undergo the ownership and guard checks.
+The experimental f0 reader requires a nonempty domain in the selected model
+whenever the action can run. It follows references from the settings and every
+state function, including probes. Unused actions still undergo the ownership
+and guard checks. For a set, `any` and `one_of` require a nonempty literal.
+The compiled check proves that the choice still has a branch after duplicate
+removal and that each continuation makes progress. This extends choices in
+the client only. A later operation whose own implementation chooses from a
+domain still fails the progress check. Evaluation faults and unsupported
+operations still propagate.
 
 Following Spock's `lower/generics.rs`, the reader allows extra methods in an
 effect implementation. They remain private to the handler. The client can
