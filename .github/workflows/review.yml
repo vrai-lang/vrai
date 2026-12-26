@@ -8,9 +8,11 @@ on:
       JOG_TOKEN:
         required: false
 
+# Only standalone pushes share the main group. Gate's calls keep their own groups.
 concurrency:
   group: >-
     review-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' && github.workflow == 'review' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
     github.run_attempt == '1' &&
     (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))

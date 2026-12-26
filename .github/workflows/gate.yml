@@ -32,6 +32,7 @@ on:
 concurrency:
   group: >-
     gate-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
     github.run_attempt == '1' &&
     (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
@@ -154,8 +155,7 @@ jobs:
       - name: Compare the formal tree
         id: freeze
         env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || steps.passed.outputs.spec-freeze-passed || github.event.before }}
-          PASSED: ${{ steps.passed.outputs.spec-freeze-passed }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || steps.passed.outputs.spec-freeze-passed }}
           SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
@@ -173,7 +173,14 @@ jobs:
             [[ "$start" =~ ^[0-9a-f]{40}$ ]]
           fi
           inputs=(formal)
-          [[ "$GITHUB_EVENT_NAME" != push ]] || inputs+=(.github/workflows/spec-freeze.yml)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # A waiting push may have been replaced. Without a passing base, run in full.
+            if [[ -z "$BASE" ]]; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            inputs+=(.github/workflows/spec-freeze.yml)
+          fi
           unchanged() {
             git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- \
               "${inputs[@]}"
@@ -184,15 +191,13 @@ jobs:
             test "$?" -eq 1
             changed=true
           fi
-          # On a push, BASE is the last commit that passed the freeze. None means run it.
-          [[ "$GITHUB_EVENT_NAME" != push || -n "${PASSED:-}" ]] || changed=true
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
       # dorny/paths-filter ORs patterns (predicate-quantifier: some), so `!` exclusions
       # cannot be expressed there. Compute suites with exclusions via git pathspecs.
       - name: Compare suites with git pathspec exclusions
         id: pathspecs
         env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           PASSED_invocation_cover: ${{ steps.passed.outputs.invocation-cover-passed }}
           PASSED_spock_perf: ${{ steps.passed.outputs.spock-perf-passed }}
           SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
@@ -325,9 +330,10 @@ jobs:
         run: python3 -m unittest discover -s ci -p 'test_*.py'
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
+        if: github.event_name != 'push'
         with:
           # Compare the entire queue group, including earlier PRs in it.
-          # Empty on PRs and pushes, retaining the action's event defaults.
+          # PRs retain the action's event defaults.
           base: ${{ github.event.merge_group.base_sha }}
           ref: ${{ github.event.merge_group.head_sha }}
           filters: |

@@ -48,11 +48,16 @@ CACHE_VAR = re.compile(r"\b(?:JOG_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN
                        r"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE|TURBO_TOKEN)\b", re.I)
 
 
-# The only workflows whose pushes to main share a group: one runs, the newest waits, and a commit
-# in between gets no run. Each runs after the merge, gates none, and checks its commit's whole
-# tree, so the newer run covers the one it replaces.
+# Only first-attempt pushes to main share a group here. One runs and the newest waits.
+# Each checks the current tree or compares with a passing ancestor, so an intervening
+# push needs no run of its own. PR and merge-group checks are independent.
 POST_MERGE = {
+    "f0-corpus": "runs the full baseline at the pushed SHA",
     "f0-smoke": "smoke-tests the F0 tools built from its commit",
+    "gate": "checks head inputs against passing memos or the last pass of each suite",
+    "props": "compares with a passing inventory and reconciles all temporal requests",
+    "review": "checks the entire packet and all sign-offs",
+    "spock-oracles": "compares every TLC pair and runs the fixed push seeds",
     "strict-acceptance": "accepts an installation of its commit, and records only a run that passed",
     "verdicts": "runs the whole corpus at its commit; Gate's call of it keeps its own group",
 }
@@ -88,7 +93,7 @@ class WorkflowEnvironment(unittest.TestCase):
                 shared = ""
                 if stem in POST_MERGE:
                     # A reusable call has the caller's github.workflow, so Gate's stays apart.
-                    called = "github.workflow == 'verdicts' && " if "workflow_call" in events else ""
+                    called = f"github.workflow == '{stem}' && " if "workflow_call" in events else ""
                     shared = ("github.run_attempt == '1' && " + called + "github.event_name == 'push' && "
                               "github.ref == 'refs/heads/main' && 'main' || ")
                 group = (stem + "-${{ github.workflow }}-${{ github.ref }}-${{ " + shared

@@ -228,10 +228,10 @@ class FragmentBuild(unittest.TestCase):
         # The nightly build stays unconditional.
         self.assertNotIn("memo.py", Path(".github/workflows/fragment.yml").read_text())
 
-    def test_a_newer_main_push_does_not_cancel_an_older_run(self):
+    def test_a_newer_main_push_does_not_interrupt_a_running_gate(self):
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\nconcurrency:\n")[1].split("\npermissions:", 1)[0]
-        # Only lane branches share a group or cancel; every main run gets its own.
+        # Main shares a group, but only lanes cancel a running job.
         lanes = ("(startsWith(github.head_ref || github.ref_name, 'codex/') || "
                  "startsWith(github.head_ref || github.ref_name, 'claude/'))")
         flat = " ".join(block.split())

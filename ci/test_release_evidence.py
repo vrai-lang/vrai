@@ -58,6 +58,8 @@ cat "$FIXTURES/${path//\//_}"
                 run["status"] = "in_progress"
             elif case == "api_error":
                 continue
+        if workflow == "spock-oracles" and case == "superseded_oracles":
+            run["conclusion"] = "cancelled"
         if workflow == "spock-oracles" and case == "no_oracles":
             jobs.pop()
         if workflow == "lean-full" and case in ("memo_only", "pipeline"):
@@ -96,7 +98,7 @@ class ReleaseEvidence(unittest.TestCase):
 
     def test_release_fails_closed(self):
         for case in ("missing", "failure", "cancelled", "skipped", "pending", "other_sha",
-                     "quick", "old_full", "memo_only", "no_oracles", "api_error"):
+                     "quick", "old_full", "memo_only", "no_oracles", "superseded_oracles", "api_error"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 result = dry_run(Path(tmp), case)
                 self.assertNotEqual(result.returncode, 0)
