@@ -40,6 +40,10 @@ already proves safety for every positive count on Pipeline.
   that large is eligible. Only a complete closure can prove safety by replay.
   The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
   Time, memory and separate temporal limits still apply.
+  The experimental [temporal quotient](https://github.com/vrai-lang/vrai/pull/878)
+  reduces only the search. A result still requires finite replay on the source
+  graph. An abstract cycle supplies no counterexample. A property without
+  a proof stays open along with its fairness.
 * The [26 December decision](#proof-scope-approved-26-december-2026)
   revises how the command identifies what varies. The model file stays unchanged.
 * **What counts as an every-size proof.** The theorem quantifies over the whole
