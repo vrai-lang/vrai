@@ -45,7 +45,7 @@ inductive Cert (δ : Type) where
   | move (m : Move) (kids : List (Cert δ))
   /-- One for each branch of `arms`. -/
   | arms (kids : List (Cert δ))
-  /-- One for each element of a domain whose length is known. -/
+  /-- One for each element of a domain or candidate for a minimum. -/
   | any (kids : List (Cert δ))
   /-- One new cell stands for every element of a domain that is known. -/
   | fresh (kid : Cert δ)
@@ -135,6 +135,31 @@ def Ctx.between (c : Ctx) (x y : Atom) : Ctx :=
   let i := c.cube.doms.length
   { c with cube := ((c.cube.add [.int]).know (x.sub (.cell i))).know ((Atom.cell i).sub y) }
 
+/-- The integer terms of a list, only when every element has a linear form. -/
+def formsOf (c : Cube) : List Sv → Option (List Atom)
+  | [] => some []
+  | s :: ss => match s.form c, formsOf c ss with
+    | some a, some as => some (a :: as)
+    | _, _ => none
+
+/-- The case where `a` attains the minimum. Ties may satisfy several cases. -/
+def minimumCase (x : Ctx) (as : List Atom) (a : Atom) : Ctx × Sv :=
+  let facts := as.map (fun b => a.sub b) ++ x.cube.facts
+  ({ x with cube := { x.cube with facts } }, a.term)
+
+/-- Split on the result of a minimum instead of the comparison history. Evaluate the whole
+list at its original fuel, two operators below the binding. An empty set has no minimum. -/
+def minimumCases (p : Prog) (x : Ctx) (n : Nat) (env : List Sv) (e : Core) : Option (List (Ctx × Sv)) :=
+  match n, e with
+  | m + 2, .op .min [.op .toSet [arg]] => match sev p x.cube m env arg with
+    | .ok r => match r.elems x.cube with
+      | some ss => match formsOf x.cube ss with
+        | some (a :: as) => some ((a :: as).map (minimumCase x (a :: as)))
+        | _ => none
+      | none => none
+    | _ => none
+  | _, _ => none
+
 section
 variable {δ : Type} (T : Tables) (goal : Ctx → Sv → δ → Bool)
 
@@ -207,7 +232,12 @@ def checkAct (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
       | _ => false
   | .let_ e a => match sev (T .model) x.cube n env e with
     | .ok v => rec x s n (v :: env) a t
-    | _ => false
+    | .need _ => match t with
+      | .any kids => match minimumCases (T .model) x n env e with
+        | some cs => zipAll (fun y kid => rec y.1 s n (y.2 :: env) a kid) cs kids
+        | none => false
+      | _ => false
+    | .fault => false
   | .ite e a b => match (sev (T .model) x.cube n env e).bind (Sv.truth x.cube) with
     | .ok true => rec x s n env a t
     | .ok false => rec x s n env b t
@@ -476,6 +506,71 @@ theorem rangeOf_sound {p : Prog} {c : Cube} {n env d x y ρ} (sat : c.Sat ρ) (h
     · rintro ⟨z, rfl, l, r⟩
       exact ⟨(z - x.eval ρ).toNat, by omega, by rw [show x.eval ρ + ((z - x.eval ρ).toNat : Int) = z by omega]⟩
 
+theorem formsOf_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ss as}, formsOf c ss = some as →
+    insts ρ ss = as.map (fun a => V.int (a.eval ρ))
+  | [], _, h => by cases h; rfl
+  | _ :: _, _, h => by
+    simp only [formsOf] at h
+    split at h <;> try contradiction
+    rename_i a as ha has
+    cases h
+    simp only [insts, form_sound sat ha, formsOf_sound sat has, List.map_cons]
+
+/-- The first value of the ordered set comes from an input and is at most every input. -/
+theorem minimum_attained (ρ : Nat → V) (a : Atom) (as : List Atom) :
+    ∃ b ∈ a :: as, orFault (toSet ((a :: as).map fun d => V.int (d.eval ρ))).head? = .ok (.int (b.eval ρ)) ∧
+      ∀ d ∈ a :: as, b.eval ρ ≤ d.eval ρ := by
+  let vs := (a :: as).map fun d => V.int (d.eval ρ)
+  have mem : ∀ d ∈ a :: as, V.int (d.eval ρ) ∈ toSet vs :=
+    fun d hd => mem_toSet.mpr (List.mem_map.mpr ⟨d, hd, rfl⟩)
+  have asc := toSet_ascending vs
+  change ∃ b ∈ a :: as, orFault (toSet vs).head? = _ ∧ _
+  cases e : toSet vs with
+  | nil =>
+    have h := mem a List.mem_cons_self
+    rw [e] at h
+    cases h
+  | cons v ws =>
+    have hv : v ∈ toSet vs := by rw [e]; exact List.mem_cons_self
+    obtain ⟨b, hb, rfl⟩ := List.mem_map.mp (mem_toSet.mp hv)
+    refine ⟨b, hb, rfl, fun d hd => ?_⟩
+    have h := mem d hd
+    rw [e] at h asc
+    rcases List.mem_cons.mp h with same | tail
+    · exact Int.le_of_eq (V.int.inj same).symm
+    · exact Int.le_of_lt (icmp_lt.mp (asc.1 _ tail))
+
+theorem minimumCases_sound {T : Tables} {x : Ctx} {ρ n env e cs} (v : x.Valid T ρ)
+    (h : minimumCases (T .model) x n env e = some cs) :
+    ∃ y ∈ cs, y.1.Valid T ρ ∧ eval (T .model) n (env.map (Sv.inst ρ)) e = .ok (y.2.inst ρ) := by
+  unfold minimumCases at h
+  split at h <;> try contradiction
+  rename_i m arg
+  split at h <;> try contradiction
+  rename_i r he
+  split at h <;> try contradiction
+  rename_i ss hs
+  split at h <;> try contradiction
+  rename_i a as ha
+  cases h
+  obtain ⟨b, hb, val, le⟩ := minimum_attained ρ a as
+  refine ⟨minimumCase x (a :: as) b, List.mem_map.mpr ⟨b, hb, rfl⟩, ?_, ?_⟩
+  · refine ⟨⟨v.sat.1, fun f hf => ?_⟩, v.hyps⟩
+    rcases List.mem_append.mp hf with new | old
+    · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp new
+      simp only [Atom.Holds, sub_eval]
+      exact Int.sub_nonpos_of_le (le d hd)
+    · exact v.sat.2 f old
+  · have argVal := sev_ok v.sat he
+    rw [elems_sound v.sat hs, formsOf_sound v.sat ha] at argVal
+    have setVal : eval (T .model) (m + 1) (env.map (Sv.inst ρ)) (.op .toSet [arg]) =
+        .ok (.list (toSet ((a :: as).map fun d => V.int (d.eval ρ)))) := by
+      change (evals (eval (T .model) m _) [arg]).bind (apply .toSet) = _
+      simp only [evals, argVal, Res.bind, apply, opList]
+    change (evals (eval (T .model) (m + 1) _) [.op .toSet [arg]]).bind (apply .min) = .ok (b.term.inst ρ)
+    simp only [evals, setVal, Res.bind, apply, opList, term_inst]
+    exact val
+
 theorem valid_between {T : Tables} {x : Ctx} {s env u v z ρ} (valid : x.Valid T ρ) (closed : x.closed s env = true)
     (hu : x.cube.terms u.ts = true) (hv : x.cube.terms v.ts = true) (low : u.eval ρ ≤ z) (high : z ≤ v.eval ρ) :
     (x.between u v).Valid T (extend ρ x.cube.doms.length [.int z]) := by
@@ -664,11 +759,18 @@ theorem act_sound (sound : GoalSound T goal Q) {rec : Checker δ} (ih : Checks T
       · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact good_none
   | let_ e a =>
     simp only [checkAct] at h
-    split at h <;> try contradiction
-    rename_i r k
     change Good (Run.after (eval (T .model) n _ e) _) _
-    rw [sev_ok v.sat k]
-    exact ih (env := r :: env) v h
+    split at h <;> try contradiction
+    · rename_i r k
+      rw [sev_ok v.sat k]
+      exact ih (env := r :: env) v h
+    · split at h <;> try contradiction
+      split at h <;> try contradiction
+      rename_i cs found
+      obtain ⟨y, m, valid, val⟩ := minimumCases_sound v found
+      obtain ⟨kid, k⟩ := zipAll_mem h y m
+      rw [val]
+      exact ih (env := y.2 :: env) valid k
   | ite e a b =>
     simp only [checkAct] at h
     change Good (onBool (eval (T .model) n _ e) (fun _ => run (T .model) n _ a)
@@ -831,9 +933,16 @@ theorem act_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n
   | let_ e a =>
     simp only [checkAct] at *
     split at h₁ <;> try contradiction
-    rename_i e
-    simp only [e] at h₂ ⊢
-    exact m h₁ h₂
+    · rename_i eq
+      simp only [eq] at h₂ ⊢
+      exact m h₁ h₂
+    · rename_i eq
+      simp only [eq] at h₂ ⊢
+      split at h₁ <;> try contradiction
+      split at h₁ <;> try contradiction
+      rename_i found
+      simp only [found] at h₂ ⊢
+      exact zipAll_meet m h₁ h₂
   | ite e a b =>
     simp only [checkAct] at *
     split at h₁ <;> try contradiction

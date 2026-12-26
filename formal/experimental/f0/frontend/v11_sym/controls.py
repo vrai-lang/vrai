@@ -294,6 +294,16 @@ CHECKS = [
     ("a fresh cell whose index a hypothesis uses",
      "runs (ctx [ints] [] [says .model 0 (.cell 1)]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
      "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", False),
+    # A minimum can be attained by either input, including a tie.
+    ("minimum at most the first", "minimum (rel .le (.var 0) (.var 1)) [.done (), .done ()]", True),
+    ("minimum at most the second", "minimum (rel .le (.var 0) (.var 2)) [.done (), .done ()]", True),
+    ("minimum strictly below the first", "minimum (rel .lt (.var 0) (.var 1)) [.done (), .done ()]", False),
+    ("missing minimum case", "minimum (bool true) [.done ()]", False),
+    ("extra minimum case", "minimum (bool true) [.done (), .done (), .done ()]", False),
+    ("minimum of an empty set", "minimum (bool true) [] []", False),
+    ("fault in the last element", "minimum (bool true) [.done (), .done (), .done ()] "
+     "[.var 0, .var 1, .call 1 [int 0]]", False),
+    ("minimum without fuel for its elements", "minimum (bool true) [.done (), .done ()] (fuel := 4)", False),
     # An integer of a range with unknown ends.
     ("a pick is at most the last integer", "picked [] (rel .le (.var 0) (.var 2)) (.range (.done ()))", True),
     ("a pick is below the last integer, which skips it", "picked [] (rel .lt (.var 0) (.var 2)) (.range (.done ()))", False),
