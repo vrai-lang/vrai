@@ -66,8 +66,8 @@ theorem checkBits_sound {c : Context} {h : Hint} {i} {j : JudgedP} {f p raw} {ct
     intro v reached
     refine covered free (inside v ?_)
     induction reached with
-    | start m => exact .start m (allowed free)
-    | step _ m ih => exact .step ih m (allowed free)
+    | start m => exact .start m (allowed (c := startAt c raw) free)
+    | step _ m ih => exact .step ih m (allowed (c := startAt c raw) free)
   have still : ∀ v, Reached ctx.base v → j.Answers v ∧ Keeps j f (inv j p.guard f) v v := by
     intro v reached
     obtain ⟨ρ, rfl, valid⟩ := valid v reached
