@@ -42,13 +42,15 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
   let listed := fun (vs : Option (List V)) => match vs with
     | some xs => modify fun s => { s with listed := max s.listed xs.length }
     | none => modify fun s => { s with wide := path :: s.wide }
-  let rows : Ty → Bool → StateM Shape Unit := fun e isSet => do
-    let some fields := rowFields env most e isSet | listed none
+  let domain : RowDomain → StateM Shape Unit := fun
+    | .fin vs => listed (some vs)
+    | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
+    | .int => modify fun s => { s with unbounded := true }
+  let rows : Option (List RowField) → StateM Shape Unit := fun fields => do
+    let some fields := fields | listed none
     for f in fields do
       modify fun s => { s with listed := max s.listed (f.keys.getD []).length }
-      match f.dom with
-      | .fin vs => listed (some vs)
-      | _ => modify fun s => { s with unbounded := true }
+      domain f.dom
   match t with
   | .data d => match signature env d with
     | .ok [fs@(_ :: _)] => for ((_, t), i) in fs.zipIdx do shape env most t (path ++ [i])
@@ -65,17 +67,23 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
   | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
   | .set e =>
     if let .range .. := e then modify fun s => { s with keyed := true }
-    if let some (rows, cols) := membershipAxes env most e then
+    let fields := rowFields env most e true
+    if (wideRange most e).isSome then shape env most e path
+    else if (boundedRows fields).isSome then rows fields
+    else if let some (rows, cols) := membershipAxes env most e then
       modify fun s => { s with listed := max s.listed (max rows.length cols.length) }
     else if let some vs := valuesOf env most e <|> constantMembers env most e then listed (some vs)
-    else rows e true
+    else rows fields
   | .seq e =>
     modify fun s => { s with sequences := true }
+    if let some variants := queueCases env most e then
+      modify fun s => { s with listed := max s.listed variants.length }
+      return ← variants.flatten.forM domain
     match e with
     | .int => modify fun s => { s with integers := true }
     | e => match cellValues env most e with
       | some vs => listed (some vs)
-      | none => rows e false
+      | none => if (wideRange most e).isSome then shape env most e path else rows (rowFields env most e false)
   | t => listed (cellValues env most t)
 
 def isBool : TypeExpr → Bool

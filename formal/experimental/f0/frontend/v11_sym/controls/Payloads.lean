@@ -18,3 +18,22 @@ def main (args : List String) : IO Unit := do
     throw (.userError "a payload inside the interval did not fit")
   if accepts (-3) || accepts 4 then throw (.userError "an out-of-domain payload fit")
   if let .ok _ := make 6 then throw (.userError "the option exceeded the cap")
+  -- A queue can alternate constructors and repeat a tag. Constants do not bound Int.
+  let t := Ty.seq (.opt .int)
+  let (queue, cells) ← IO.ofExcept ((skeleton env 8 1 2 0 t (.list []) "s").run {})
+  let empty := V.con 0 []
+  let low := V.con 1 [.int (-3)]
+  let high := V.con 1 [.int 4]
+  let seats := fun xs => fits queue cells (.list xs)
+  unless [[], [low], [empty, high], [low, empty], [high, low]].all seats do
+    throw (.userError "a queue dropped a tag or bounded an integer by the constants")
+  if [[low, empty, high], [.con 2 []], [.con 1 []], [.con 1 [.bool true]]].any seats then
+    throw (.userError "an overlong queue or malformed payload fit")
+  let (_, layout) := (Request.shape env 8 t).run {}
+  unless layout.unbounded && layout.wide.isEmpty && layout.listed == 2 do
+    throw (.userError "the proposer still lists an integer interval for tagged slots")
+  let bounded := Ty.seq (.opt (.range 3 10))
+  let (p, sk) ← IO.ofExcept ((skeleton env 2 1 2 0 bounded (.list []) "s").run {})
+  let accepts := fun n => fits p sk (.list [empty, .con 1 [.int n]])
+  unless fits p sk (.list []) && accepts 3 && accepts 10 && !accepts 2 && !accepts 11 do
+    throw (.userError "a tagged slot lost its declared bounds or required an absent payload")

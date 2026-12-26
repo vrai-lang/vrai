@@ -364,11 +364,21 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
   modify fun s => { s with doms := s.doms.push d, facts := s.facts ++ (facts i).toArray, names := s.names.push name }
   pure (.cell i)
 
+/-- A wide range needs one integer cell, with bounds conditional on the row being present. -/
+inductive RowDomain where
+  | fin (vs : List V)
+  | int
+  | range (lo hi : Int)
+
+def wideRange (cap : Nat) : Ty → Option (Int × Int)
+  | .range a b => if b - a + 1 > cap then some (a, b) else none
+  | _ => none
+
 /-- A row field has one cell, or one per key for a proposed total map. -/
 structure RowField where
   name : String
   keys : Option (List V)
-  dom : Dom
+  dom : RowDomain
 
 /-- An empty collection has no sample element. Derive a row from its type.
 For sets, keep membership bits for ordinary finite products. Use rows only
@@ -381,11 +391,12 @@ def rowFields (env : Env) (cap : Nat) (e : Ty) (isSet : Bool) : Option (List Row
       some fs
     | _ => none
   guard (!fields.isEmpty)
-  if isSet then guard (fields.any fun (_, t) => t matches .map .. | .int)
+  if isSet then guard (fields.any fun (_, t) => (t matches .map .. | .int) || (wideRange cap t).isSome)
   fields.mapM fun (name, t) => do
     let (keys, v) ← match t with
       | .map k v => do pure (some (F0.V11.toSet (← valuesOf env cap k)), v)
       | _ => pure (none, t)
+    if let some (a, b) := wideRange cap v then return ⟨name, keys, .range a b⟩
     if let .int := v then
       if isSet && env.consts.any (fun | (_, .set .int, _) => true | _ => false) then
         return ⟨name, keys, .fin (← constantMembers env cap v)⟩
@@ -394,20 +405,42 @@ def rowFields (env : Env) (cap : Nat) (e : Ty) (isSet : Bool) : Option (List Row
     guard (!vs.isEmpty)
     return ⟨name, keys, .fin vs⟩
 
-/-- Split a sum too large for one map value cell by constructor. Each argument
-must still have an exact finite domain within the cell cap. -/
-def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+/-- A set constant can name just a few points of a wider axis. Prefer the
+declared bounds when every field can be represented in a row. -/
+def boundedRows (rows : Option (List RowField)) : Option (List RowField) :=
+  rows.filter fun fields => fields.any fun f => f.dom matches .range ..
+
+def variantFields (env : Env) (cap : Nat) (v : Ty) : Option (List (List Ty)) := do
   let variants ← match v with
     | .opt u => some [[], [u]]
     | .data d => do
       let rows ← (typed (signature env d)).toOption
       some (rows.map fun fs => fs.map (·.2))
     | _ => none
-  guard (variants.length > 1 && variants.length ≤ cap && (valuesOf env cap v).isNone)
+  guard (variants.length > 1 && variants.length ≤ cap)
+  return variants
+
+/-- Split a sum too large for one map value cell by constructor. Each argument
+must still have an exact finite domain within the cell cap. -/
+def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+  let variants ← variantFields env cap v
+  guard (valuesOf env cap v).isNone
   variants.mapM fun ts => ts.mapM fun t => do
     let vs ← valuesOf env cap t
     guard (!vs.isEmpty)
     return vs
+
+/-- Constants in the source need not bound the numbers carried by a queue.
+Keep a numeric payload in its own cell, alongside exact finite fields. -/
+def queueCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
+  let variants ← variantFields env cap e
+  guard (variants.any fun ts => ts.any fun t => (t matches .int) || (wideRange cap t).isSome)
+  variants.mapM fun ts => ts.mapM fun t => do
+    if let .int := t then return .int
+    if let some (a, b) := wideRange cap t then return .range a b
+    let vs ← valuesOf env cap t
+    guard (!vs.isEmpty)
+    return .fin vs
 
 /-- One entry per sample key. The two inequalities force exactly one constructor
 to be present for that key, independent of the other keys. -/
@@ -433,13 +466,45 @@ def taggedMap (variants : List (List (List V))) (ps : List V) (name : String) :
     modify fun s => { s with facts := (s.facts.push lower).push upper }
   return .pick gs.toList xs.toList
 
-def rowSlot (fields : List RowField) (name : String) : StateT Skeleton (Except String) Sv := do
+/-- For a presence bit g and a range a..b, require a*g ≤ x ≤ b*g.
+An absent integer slot is seated at zero, even if zero lies outside the range. -/
+def slotCell (dom : RowDomain) (g : Nat) (name : String) : StateT Skeleton (Except String) Sv :=
+  match dom with
+  | .fin vs => newCell (.fin vs) name
+  | .int => newCell .int name
+  | .range a b => newCell .int name fun i =>
+    [⟨0, addTerm a g [(-1, i)]⟩, ⟨0, addTerm (-b) g [(1, i)]⟩]
+
+/-- Each position contributes at most one constructor. Bounding each sum of
+tag bits by the previous sum (initially one) also enforces prefix order. -/
+def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String) :
+    StateT Skeleton (Except String) Sv := do
+  let mut gs := #[]
+  let mut xs := #[]
+  let mut prev : List Nat := []
+  for i in List.range count do
+    let mut tags : List Nat := []
+    for (args, tag) in variants.zipIdx do
+      let label := s!"{name}[{i}].{tag}"
+      let .cell j ← newCell (.fin [.bool false, .bool true]) label | throw "bit"
+      tags := j :: tags
+      gs := gs.push (Bit.cell j)
+      let fields ← args.zipIdx.mapM fun (d, k) => slotCell d j s!"{label}.{k}"
+      xs := xs.push (Sv.con tag fields)
+    tags := tags.reverse
+    let terms : List (Int × Nat) := prev.map (fun j => (-1, j)) ++ tags.map (fun j => (1, j))
+    let bound : Atom := ⟨if prev.isEmpty then -1 else 0, terms⟩
+    modify fun s => { s with facts := s.facts.push bound }
+    prev := tags
+  return .pick gs.toList xs.toList
+
+def rowSlot (fields : List RowField) (g : Nat) (name : String) : StateT Skeleton (Except String) Sv := do
   return .con 0 (← fields.mapM fun f => do
     let field := s!"{name}.{f.name}"
     match f.keys with
-    | none => newCell f.dom field
+    | none => slotCell f.dom g field
     | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
-        return .con 0 [.val k, ← newCell f.dom s!"{field}[{i}]"]))
+        return .con 0 [.val k, ← slotCell f.dom g s!"{field}[{i}]"]))
 
 /-- A term with one cell for each part that can change. Maps with changing keys can use an optional
 row per key. A sequence of prefixes can use one finite cell. Sets use membership bits or up to `cap` rows. Sequences
@@ -469,17 +534,17 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       skeleton env cap span seq ints t v s!"{name}.{x}" (path ++ [i])))
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
-    pure (Bit.cell i)
-  let slots := fun (count : Nat) (slot : String → StateT Skeleton (Except String) Sv) => do
-    let gs : List Bit ← (List.range count).mapM fun i => bit s!"{name} has {i}"
+    pure i
+  let slots := fun (count : Nat) (slot : Nat → String → StateT Skeleton (Except String) Sv) => do
+    let gs ← (List.range count).mapM fun i => bit s!"{name} has {i}"
     -- Present elements form a prefix, in the order of the source list.
-    for (g, h) in gs.zip (gs.drop 1) do
-      if let (.cell i, .cell j) := (g, h) then
-        modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
-    return Sv.pick gs (← (List.range count).mapM fun i => slot s!"{name}[{i}]")
+    for (i, j) in gs.zip (gs.drop 1) do
+      modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
+    return Sv.pick (gs.map Bit.cell) (← gs.zipIdx.mapM fun (g, i) => slot g s!"{name}[{i}]")
   let membership := fun (keys : List V) => do
     let us := F0.V11.toSet keys
-    pure (Sv.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
+    let gs ← us.mapM fun u => bit s!"{u.toJson.compress} in {name}"
+    pure (Sv.pick (gs.map Bit.cell) (us.map .val))
   match t, sample with
   | .data d, .con _ vs => match typed (signature env d) with
     | .ok [fs@(_ :: _)] => row fs vs
@@ -494,13 +559,16 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     if let some entries := candidate then
       let keys := F0.V11.toSet entries
       let gs ← keys.mapM fun p => bit s!"{p.toJson.compress} present in {name}"
-      return .pick gs (← keys.zipIdx.mapM fun (p, i) => entry p i)
+      return .pick (gs.map Bit.cell) (← keys.zipIdx.mapM fun (p, i) => entry p i)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
         return ← taggedMap variants ps name
     if ps.isEmpty then
       if let .int := v then
+        if let some (a, b) := wideRange cap k then
+          let fields := [RowField.mk "key" none (.range a b), RowField.mk "value" none .int]
+          return ← slots cap (rowSlot fields)
         if let some ks := valuesOf env cap k then
           let fields := [RowField.mk "key" none (.fin ks), RowField.mk "value" none .int]
           return ← slots ks.length (rowSlot fields)
@@ -514,11 +582,14 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       newCell .int name fun i => [⟨a, [(-1, i)]⟩, ⟨-b, [(1, i)]⟩]
   | .set e, _ => do
     fix e
+    if let some (a, b) := wideRange cap e then return ← slots cap (slotCell (.range a b))
+    let rows := rowFields env cap e true
+    if let some fields := boundedRows rows then return ← slots cap (rowSlot fields)
     match valuesOf env cap t, membershipKeys env cap e with
     | none, some us => do
       membership us
     | none, none => do
-      if let some fields := rowFields env cap e true then return ← slots cap (rowSlot fields)
+      if let some fields := rows then return ← slots cap (rowSlot fields)
       let some us := candidate | throw s!"no skeleton for {name}"
       membership us
     | some _, _ => flat ()
@@ -528,15 +599,18 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     if let some (_, [.list word]) := observed.find? (·.1 == path ++ [0]) then
       if seq < word.length && word.length + 1 ≤ cap then
         return ← newCell (.fin ((List.range (word.length + 1)).map fun n => .list (word.take n))) name
+    if seq > 0 then
+      if let some (a, b) := wideRange cap e then return ← slots seq (slotCell (.range a b))
+      if let some variants := queueCases env cap e then return ← taggedQueue variants seq name
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => cellValues env cap e
     (match seq, some_ with
-    | n + 1, some us => slots (n + 1) fun at_ => newCell (.fin us) at_
+    | n + 1, some us => slots (n + 1) (slotCell (.fin us))
     | n + 1, none => do
       if let some fields := rowFields env cap e false then return ← slots (n + 1) (rowSlot fields)
       let some us := candidate | throw s!"no skeleton for {name}"
-      slots (n + 1) fun at_ => newCell (.fin us) at_
+      slots (n + 1) (slotCell (.fin us))
     | 0, _ => flat ())
   | _, _ => flat ()
 
@@ -1410,6 +1484,11 @@ def keyedEntries : List Sv → Bool
   | .con 0 [.val _, _] :: _ => true
   | _ => false
 
+/-- Only tagged sequences have consecutive alternatives 0, 1, ... at each position. -/
+def queueWidth : List Sv → Option Nat
+  | .con 0 _ :: .con 1 _ :: rest => some (2 + rest.findIdx (· matches .con 0 _))
+  | _ => none
+
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
 partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array (Option Sv)) :=
   let all := fun (ps ss : List Sv) => if ps.length != ss.length then .fault else
@@ -1446,6 +1525,20 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
         | some (h, _) => Bit.ask c h
         | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
       | none => undecided c [s]
+    else if let some width := queueWidth xs then match s.elems c with
+      | none => undecided c [s]
+      | some ss =>
+        let slots := (gs.zip xs).toArray
+        if ss.length * width > slots.size then .fault else
+        let σ := gs.foldl (fun σ g => put σ g (bool false)) σ
+        ss.zipIdx.foldl (init := .ok σ) fun r (y, i) => r.bind fun σ =>
+          match y.fields c with
+          | none => undecided c [y]
+          | some (tag, _) =>
+            if tag ≥ width then .fault else
+            match slots[i * width + tag]? with
+            | some (g, x) => fitting c x y (put σ g (bool true))
+            | none => .fault
     else if keyedEntries xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
@@ -2134,7 +2227,7 @@ def Own.weight : Own → Nat
 
 /-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs xs => if keyedEntries xs || xs.all (· matches .val _) then []
+  | .pick gs xs => if keyedEntries xs || (queueWidth xs).isSome || xs.all (· matches .val _) then []
     else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
