@@ -1021,10 +1021,18 @@ deriving instance BEq, Hashable for Dom
 deriving instance BEq, Hashable for Atom
 deriving instance BEq, Hashable for Cube
 
+/-- How to test a source hypothesis for refutation. Keep a slot even for a
+hypothesis that always holds, since vacuity moves use its original index. -/
+inductive SourceTest where
+  | holds
+  | guarded (i : Nat) (v : V) (h : Hyp)
+  | full (h : Hyp)
+
 /-- Scoped to a single step search. The last `count` hypotheses are the source invariant.
 The same cube can come up in many predicates of a successor and in different action arms. -/
 structure SourceChecks where
   count : Nat
+  tests : List SourceTest
   saved : IO.Ref (Std.HashMap Cube (Option Move))
 
 structure Job where
@@ -1127,9 +1135,38 @@ def stop {α} (what : String) (x : Ctx) (place : Option Nat := none) : Make α :
       ("branch", .arr (j.trail.reverse.map Json.str).toArray), ("known", ← describe x)], x))
   throw (.userError s!"{what}\n  at {← describe x}")
 
+def verdict (T : Tables) (c : Cube) (h : Hyp) : Sx Bool :=
+  (sev (T h.table) c h.fuel h.env h.body).bind (Sv.truth c)
+
+/-- Classify each source hypothesis once, before exploring the step.
+If one answer to its first binary question makes it hold unconditionally,
+there is no need to try it while that answer is still possible. For example,
+a condition on a member holds when the member is absent. Keep the full test
+if a mark or a fact could tie the cell to another choice. -/
+def sourceTest (T : Tables) (c : Cube) (h : Hyp) : SourceTest := Id.run do
+  match verdict T c h with
+  | .ok b => return if b == h.value then .holds else .full h
+  | .need (.split i) =>
+    let some (.fin [a, b]) := nth c.doms i | return .full h
+    if c.doms.any (fun | .mark j _ => j == i | _ => false) then return .full h
+    let holds := fun v => match verdict T (c.fix i v) h with
+      | .ok r => r == h.value
+      | _ => false
+    let some v := [a, b].find? holds | return .full h
+    return .guarded i v h
+  | _ => return .full h
+
+def SourceTest.refuted (T : Tables) (c : Cube) : SourceTest → Bool
+  | .holds => false
+  | .full h => h.refuted T c
+  | .guarded i v h =>
+    match nth c.doms i with
+    | some (.fin vs) => (!mem v vs || c.facts.any (·.ts.any (·.2 == i))) && h.refuted T c
+    | _ => h.refuted T c
+
 /-- Has this context no assignment, by one hypothesis or by the facts? -/
-def disproved (T : Tables) (c : Cube) (hs : List Hyp) : Option Move :=
-  match hs.findIdx? (Hyp.refuted T c) with
+def disproved {α} (c : Cube) (hs : List α) (refuted : α → Bool) : Option Move :=
+  match hs.findIdx? refuted with
   | some i => some (.vacuous i)
   | none => (contradiction c).map .absurd
 
@@ -1138,13 +1175,13 @@ reuse the source check only on an equal cube, including its ordered facts. A vac
 move names a hypothesis by its position in the full context. -/
 def dead (x : Ctx) : Make (Option Move) := do
   let j ← job
-  let some checks := j.checks | return disproved j.T x.cube x.hyps
+  let some checks := j.checks | return disproved x.cube x.hyps (Hyp.refuted j.T x.cube)
   let n := x.hyps.length - checks.count
   if let some i := (x.hyps.take n).findIdx? (Hyp.refuted j.T x.cube) then return some (.vacuous i)
   let d ← match (← checks.saved.get)[x.cube]? with
     | some d => pure d
     | none => do
-      let d := disproved j.T x.cube (x.hyps.drop n)
+      let d := disproved x.cube checks.tests (SourceTest.refuted j.T x.cube)
       -- Bound storage by the existing case budget. Eviction only repeats work.
       checks.saved.modify fun old => if old.size ≥ j.limit then {} else old.insert x.cube d
       pure d
@@ -1153,9 +1190,6 @@ def dead (x : Ctx) : Make (Option Move) := do
   | _ => return d
 
 def _root_.F0.V11.Sym.Move.cases (T : Tables) (x : Ctx) (m : Move) : List Ctx := (m.open T x).getD []
-
-def verdict (T : Tables) (c : Cube) (h : Hyp) : Sx Bool :=
-  (sev (T h.table) c h.fuel h.env h.body).bind (Sv.truth c)
 
 /-- Cases that all contradict a hypothesis or the facts. It takes the question that leaves the fewest
 cases open. A case in which every hypothesis holds is a real one, so the search ends there. -/
@@ -3141,7 +3175,7 @@ def writeFor (strengthen : Skeleton → Skeleton)
     let x := source c h
     if let some m ← (dead x).run second then
       throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-    let checks := SourceChecks.mk x.hyps.length (← IO.mkRef {})
+    let checks := SourceChecks.mk x.hyps.length (x.hyps.map (sourceTest second.T x.cube)) (← IO.mkRef {})
     let run ← match tabulatedStep c h x with
       | some t => pure t
       | none =>
