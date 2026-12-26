@@ -458,6 +458,13 @@ CHECKS = [
     ("maps past what the engine goes over",
      "runs (ctx []) [] (maps (many 20) (many 10)) (.maps (.done (.case (.leaf ()))))", False),
     # Frames.
+    ("reuse a quantified hypothesis with symbolic sequence membership and payloads", "maskedHistory", True),
+    ("reuse a quantified hypothesis across an unrelated write",
+     "preserved (int 0) (pair (.list [.con 1 [val 1]]) (val 2))", True),
+    ("a sequence gains an invalid element",
+     "preserved (int 0) (pair (.list [.con 1 [val 1], .con 0 []]) (val 0))", False),
+    ("a match arm reads the changed bound through three binders",
+     "preserved (.op (.proj 1) [.var 3]) (pair (.list [.con 1 [val 1]]) (val 2))", False),
     ("a frame that reads what it shows", "Frame.decides fields shown", True),
     ("a frame that hides what it reads", "Frame.decides fields (frame .any ints)", False),
     ("a frame with a case left out",
