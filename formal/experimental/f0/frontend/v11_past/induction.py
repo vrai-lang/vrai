@@ -16,6 +16,8 @@ MUTATIONS = (
 
 # Expected results are test oracles only. The proposer reads one exported graph and its model name.
 CASES = (
+    ("history_idioms", "clean_native", 4),
+    ("history_idioms", "unhold_ship_native", 1),
     ("signed_release", "reviewed_release", 1),
     ("shipping_history", "signed_orders", 1),
     ("previous", "first_weak", 1),
@@ -23,6 +25,9 @@ CASES = (
     ("induction", "switch_history", 4),
 )
 REJECT = (
+    ("history_idioms", "skip_native", "clean_native"),
+    ("history_idioms", "revise_ready_native", "clean_native"),
+    ("history_idioms", "ship_held_native", "clean_native"),
     ("signed_release", "unsigned_release", "reviewed_release"),
     ("shipping_history", "missing_signoff", "signed_orders"),
     ("previous", "first_strong", "first_weak"),
@@ -44,7 +49,7 @@ def place : Nat := initPlace% "graph.json" "MODEL"
 def asked : List Filter := asked% "graph.json" "MODEL"
 def js : List JudgedP := (timely graph model).toOption.getD []
 def hint : Hint := sym% "safety.json" "hint"
-def proofs : List PastInduct.Proof := sym% "bits.json" "proofs"
+def proofs : List PastInduct.Proof := sym% "safety.json" "proofs"
 """
 
 RESULT = """
@@ -59,7 +64,7 @@ theorem around : AroundC graph model context place := aroundC asked kernel_rfl% 
 theorem result : SafeP graph model context.base.scope [] (js.map (·.at_)) :=
   PastInduct.safeP (js := js) (frames := frames) (cert := start) (subs := subs) (pick := pick)
     (t := step) (proofs := proofs) hint around kernel_rfl% kernel_rfl% kernel_rfl%
-    (stepFree_sound kernel_rfl%) (refineFree_sound kernel_rfl%) kernel_rfl% kernel_rfl%
+    kernel_rfl% (refineFree_sound kernel_rfl%) kernel_rfl% kernel_rfl%
 """
 
 AUDIT = """import Lean.Elab.Command
@@ -72,7 +77,11 @@ import SymAudit
 
 REFUSAL = """
 theorem count : js.length = 1 := kernel_rfl%
-theorem refused : zipAll (PastInduct.verify context hint place) js proofs = false := kernel_rfl%
+theorem unproved : proofs.length = 0 := kernel_rfl%
+def donor : List PastInduct.Proof := sym% "donor.json" "proofs"
+theorem available : donor.isEmpty = false := kernel_rfl%
+theorem refused : donor.any (fun p => zipAll (PastInduct.verify context hint place) js [p]) = false :=
+  kernel_rfl%
 """
 
 
@@ -90,8 +99,8 @@ def main() -> None:
         print(f"building {name}", flush=True)
         compile_lean(lane, lane.lib, name, (HERE / f"{name}.lean").read_text())
     writer = lane.lib / "Safety.lean"
-    writer.write_text("import SymHint\ndef main := F0.V11.Sym.Make.main\n")
-    for file, model, count in CASES:
+    writer.write_text("import V11PastPropose\ndef main := F0.V11.PastInduct.Propose.run\n")
+    for file, model, expected in CASES + REJECT:
         d = lane.out / model
         d.mkdir()
         if file in PLACES:
@@ -100,21 +109,20 @@ def main() -> None:
             path = (HERE / "controls" / f"{file}.spock").relative_to(ROOT)
             (d / "graph.json").write_bytes(subprocess.run(
                 [lane.dump, path], cwd=ROOT, check=True, capture_output=True, timeout=60).stdout)
-        for program, args in ((writer, ["graph.json", model, "safety.json"]),
-                              (lane.lib / "V11PastPropose.lean", ["bits.json"])):
-            subprocess.run([lane.lean, "-j1", "--run", program, "graph.json", model, *args],
-                           cwd=d, env=lane.environment(d), check=True, timeout=600)
-        compile_lean(lane, d, "Replay", DATA.replace("MODEL", model) + RESULT.replace("COUNT", str(count)))
-        compile_lean(lane, d, "Audit", AUDIT)
-        print(f"{file}::{model} checked {count}", flush=True)
-    for file, model, donor in REJECT:
-        d = lane.out / model
-        d.mkdir()
-        lane.export(d, file, "graph.json")
-        for name in ("safety.json", "bits.json"):
-            (d / name).write_bytes((lane.out / donor / name).read_bytes())
-        compile_lean(lane, d, "Refusal", DATA.replace("MODEL", model) + REFUSAL)
-        print(f"{file}::{model} rejected transferred certificate", flush=True)
+        subprocess.run([lane.lean, "-j1", "--run", writer, "graph.json", model, "safety.json"],
+                       cwd=d, env=lane.environment(d), check=True, timeout=600)
+        data = DATA.replace("MODEL", model)
+        if isinstance(expected, int):
+            compile_lean(lane, d, "Replay", data + RESULT.replace("COUNT", str(expected)))
+            compile_lean(lane, d, "Audit", AUDIT)
+            print(f"{file}::{model} checked {expected}", flush=True)
+        else:
+            (d / "donor.json").write_bytes((lane.out / expected / "safety.json").read_bytes())
+            compile_lean(lane, d, "Refusal", data + REFUSAL)
+            print(f"{file}::{model} no proof, rejected each transferred certificate", flush=True)
+    compile_lean(lane, lane.out / "clean_native", "Steps", """import Replay
+theorem realSteps : F0.V11.PastInduct.noSteps graph "clean" = false := kernel_rfl%
+""")
     for mutation in MUTATIONS:
         for name, status, detail in rule(lane, mutation, HERE):
             print(name, status, detail, flush=True)

@@ -12,13 +12,15 @@ state compared for `prev_distinct`.
 namespace F0.V11.PastInduct
 open Sym
 
-/-- For an implication, require its consequent as soon as a field differs from
-a given value (or equals it). Even an arbitrary proposal must pass all three checks. -/
-abbrev Guard := Option (Nat × V × Bool)
+/-- For an implication, require its consequent while a field belongs to a set
+of values (or its complement). Even an arbitrary proposal must pass all three checks. -/
+abbrev Guard := Option (Nat × List V × Bool)
 
 def condition : Guard → Core
   | none => .lit (.bool false)
-  | some (i, v, eq) => .op (if eq then .eq else .ne) [.op (.proj i) [.var 0], .lit v]
+  | some (i, vs, inside) =>
+    let test := Core.op .mem [.op (.proj i) [.var 0], .lit (.list vs)]
+    if inside then test else .op .not [test]
 
 def reads (p : Prog) (c : Cube) (s : Sv) (e : Core) : Sx Bool :=
   (sev p c budget [s] e).bind (Sv.truth c)

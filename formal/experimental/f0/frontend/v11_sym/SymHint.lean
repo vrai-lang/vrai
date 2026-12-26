@@ -2359,8 +2359,10 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
     | _ => none
   pure (branch.mergeObj (.mkObj [("lost", from_ place), ("cti", cti), ("refutes_model", false)]))
 
-/-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
-def main (args : List String) : IO UInt32 := do
+/-- A second obligation can strengthen the proposed skeleton and use exactly the
+same final invariant as the safety certificate, including any added quotients. -/
+def writeWith (strengthen : Skeleton → Skeleton)
+    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String) : IO UInt32 := do
   let graph :: model :: hintGraph :: hintModel :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
   let opts ← match rest.foldlM Options.read {} with
@@ -2375,7 +2377,7 @@ def main (args : List String) : IO UInt32 := do
   let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single } with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
+  let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
@@ -2512,8 +2514,12 @@ def main (args : List String) : IO UInt32 := do
     ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts), ("pick", enc pick),
     ("step", enc step), ("stepParts", enc stepParts), ("ownParts", enc ownParts),
     ("mapParts", enc mapParts), ("requests", enc (placed.map fun r => (r.at_.position, r.at_.index)))]
-  let j := Json.mkObj (parts ++ more ++ mapped)
+  let additional ← extra g model init second
+  let j := Json.mkObj (parts ++ more ++ mapped ++ additional)
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
+
+/-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
+def main : List String → IO UInt32 := writeWith id (fun _ _ _ _ => pure [])
 
 end F0.V11.Sym.Make
