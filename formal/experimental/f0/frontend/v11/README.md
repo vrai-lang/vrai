@@ -245,6 +245,15 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 
 - Set comprehensions, and binders over finite types, sets, ranges and
   subsets.
+- Collection callbacks on sequences and sets (`map`, `flat_map`, `filter`,
+  `count`, `any`, `all`), sequence `find` and the existing specialized `fold`.
+  Map `filter`, `any` and `all` pass the key first, then its value. Map
+  `map_values` passes only the value. A sequence keeps order and duplicates.
+  `find` and the quantifiers stop as soon as the result is determined.
+- State patterns in temporal predicates. The reader binds the arguments
+  first, then destructures them as in a `let`. This applies to two-state
+  predicates too. [The experimental controls](controls/predicates/justfile)
+  compare with Spock and include an edge leaving a constraint.
 - `require let`, grouped alternatives, guards, and patterns on named and
   positional payloads.
 - Methods chosen by the receiver's type, on model types and collections.

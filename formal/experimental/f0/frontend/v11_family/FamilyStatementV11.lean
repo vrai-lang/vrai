@@ -44,16 +44,28 @@ def domains (g : Graph) (m T : String) : List (List Ident) :=
       else []
     | _ => []
 
-/-- The names that a new atom of `T` could be confused with: those of the declarations, of the
-constructors, and of the atoms of other types. -/
-def taken (g : Graph) (T : String) : List String :=
-  g.files.flatMap fun f => f.ast.items.flatMap fun
+/-- The single-file reader can accept declarations outside the module grammar. -/
+private def localNames (items : List Item) : List String :=
+  items.flatMap fun
     | .const c => [c.name.text]
     | .struct s => [s.name.text]
     | .fn f => [f.name.text]
     | .type t => t.name.text :: match t.def_ with
       | .variant cs => cs.map (·.name.text)
       | _ => []
+    | .spec s => [s.name.text]
+    | .model m => [m.name.text]
+    | _ => []
+
+/-- The keys and aliases checked by `Link.apart` at the entry, plus the atoms of other types.
+Compute the scope on the original files, without resolving a model or testing whether a
+renaming loads. An unopened declaration in an import does not reserve its local spelling. -/
+def taken (g : Graph) (T : String) : List String :=
+  let items := ((g.files.find? (·.path == g.entry)).map (·.ast.items)).getD []
+  let keys := match (Link.scopes g true).toOption.bind (·.getLast?) with
+    | some root => root.visible.map (·.key) ++ root.imports.filterMap (·.alias)
+    | none => localNames items
+  keys ++ items.flatMap fun
     | .model x => x.entries.flatMap fun
       | .atoms t xs _ => if t.text == T then [] else xs.map (·.text)
       | _ => []
@@ -61,8 +73,9 @@ def taken (g : Graph) (T : String) : List String :=
 
 /-- The names are distinct, and free in the source. -/
 def fresh (g : Graph) (T : String) (ls : List Ident) : Bool :=
+  let reserved := taken g T
   distinct (ls.map (·.text)) &&
-    ls.all fun x => !(taken g T).contains x.text && !builtinNames.contains x.text
+    ls.all fun x => !reserved.contains x.text && !builtinNames.contains x.text
 
 /-! ## The claim -/
 

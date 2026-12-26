@@ -1,0 +1,43 @@
+// The same constructor receives either a bounded expression or a fault.
+const LAST: Int;
+
+struct State {
+    n: Int,
+    saved: Option<Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0, saved: None }
+    }
+
+    action largest() -> State {
+        State { n: 9223372036854775807, saved: None }
+    }
+
+    action save(self) -> State {
+        Self { ..self, saved: Some(self.n + 1) }
+    }
+
+    fn bounded(self) -> Bool {
+        0 <= self.n && self.n < LAST
+    }
+
+    fn at_max(self) -> Bool {
+        self.n == 9223372036854775807
+    }
+}
+
+model bounded {
+    const LAST = 5;
+    init = State::init;
+    next = State::save;
+    invariants = [State::bounded];
+    deadlock = false;
+}
+
+model overflow {
+    ..bounded;
+    init = State::largest;
+    invariants = [State::at_max];
+}

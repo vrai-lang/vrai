@@ -1520,17 +1520,19 @@ def tally (c : Cube) (ms : List Move) : String :=
   let new := count fun | .split i => i ≥ c.doms.length | _ => false
   s!"{asks}\t{values}\t{new}"
 
-/-- The question asked most often. -/
-def often (ms : List Move) : Option Move :=
+/-- The question asked most often, breaking ties in order of first use. -/
+def often (ms : List Move) (least : Nat := 1) : Option Move :=
   let keys := ms.filterMap fun m => match m with
     | .split _ | .ask _ => some ((enc m).compress, m)
     | _ => none
+  let counts := keys.foldl (init := ({} : Std.HashMap String Nat)) fun acc (k, _) =>
+    acc.insert k (acc.getD k 0 + 1)
   let most := keys.foldl (init := (none : Option (Nat × Move))) fun best (k, m) =>
-    let n := (keys.filter (·.1 == k)).length
+    let n := counts.getD k 0
     match best with
     | some (o, _) => if n > o then some (n, m) else best
     | none => some (n, m)
-  most.map (·.2)
+  most.bind fun (n, m) => if n ≥ least then some m else none
 
 /-! ## Landing -/
 
@@ -1705,17 +1707,20 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
       unless x.cube.inDom cells d s do
         match frees x.cube [s] with
         | some i => return ← branch (.split i) "domain"
-        | none => match d, s.form x.cube with
-          | .fin vs, some a =>
-            -- An integer that leaves its domain does so at one end.
-            for v in [overDomain 1 vs, overDomain (-1) vs].zipIdx do
-              if let some h := v.1 then
-                let side := (if v.2 == 0 then a else a.scale (-1)).sub (.const h)
-                unless x.cube.entails side do
-                  if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
-                  return ← branch (.ask side) "domain"
-            return ← closed "a cell leaves its domain"
-          | _, _ => return ← closed "a cell leaves its domain"
+        | none =>
+          let .fin vs := d | return ← closed "a cell leaves its domain"
+          let sides := match x.cube.slotBounds s vs with
+            | some (low, high) => [high, low]
+            | none => match s.form x.cube with
+              | some a =>
+                [(overDomain 1 vs).map (fun n => a.sub (.const n)),
+                 (overDomain (-1) vs).map (fun n => (a.scale (-1)).sub (.const n))].filterMap id
+              | none => []
+          for side in sides do
+            unless x.cube.entails side do
+              if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
+              return ← branch (.ask side) "domain"
+          return ← closed "a cell leaves its domain"
     for a in j.h.cube.facts do
       match x.cube.formOf cells a.k a.ts with
       | none => stop "a fact does not apply" x
@@ -1988,6 +1993,15 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
+/-- Restore a start proof's frames and diagnostic when choosing another certificate. -/
+private def saveStart : Make (IO Unit) := do
+  let j ← job
+  let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
+  return do
+    j.frames.set frames
+    j.known.set known
+    j.failed.set failed
+
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     (saved : Option (Cube → Sr) := none) : Make (Cert (Case δ)) := do
   let j ← job
@@ -2049,9 +2063,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       let kid ← acting x s k env a
       if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
-    | .fault => closed "a guard faults"
+    | .fault => closed s!"a guard faults in the {j.phase} obligation"
     | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
-  | .let_ e a => on (ev e) "binding" fun v => acting x s k (v :: env) a
+  | .let_ e a =>
+    let r := ev e
+    if let .need (.ask _) := r then
+      if let some cs := minimumCases (T .model) x k env e then
+        return ← .any <$> cs.mapM fun (y, v) => do
+          match ← dead y with
+          | some d => pure (.move d [])
+          | none => acting y s k (v :: env) a
+    on r "binding" fun v => acting x s k (v :: env) a
   | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) "condition" fun b' => acting x s k env (if b' then a else b)
   | .any d a =>
     if j.sets && x.cube.doms.isEmpty && x.hyps.isEmpty && isSet d then
@@ -2070,29 +2092,40 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       let y := x.add (ks.map fun _ => .fin vs)
       .maps <$> acting y s k (.list (entries x.cube.doms.length ks) :: env) a
     | none =>
+    let interval := fun u v => do
+      let y := x.between u v
+      let kid ← match ← dead y with
+        | some d => pure (.move d [])
+        | none => acting y s k (.cell x.cube.doms.length :: env) a
+      pure (Cert.range kid)
     let elements := sElements x.cube (ev d)
-    -- A range that nothing lists: neither the ends nor a case of them says how many integers it has.
     if let .need w := elements then
-      if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then
-        let y := x.between u v
-        let kid ← match ← dead y with
-          | some d => pure (.move d [])
-          | none => acting y s k (.cell x.cube.doms.length :: env) a
-        return .range kid
+      if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then return ← interval u v
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
         let cell := x.cube.doms.length
         let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
         let listed := .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
+        -- Keep a single finite cell when possible: general replay understands
+        -- that certificate. Only replace a split on this choice itself.
+        if j.opening && vs.length > j.fresh then
+          if let some (u, v) := rangeOf (T .model) x.cube k env d then
+            if u.ts.isEmpty && v.ts.isEmpty then
+              let reset ← saveStart
+              let finite ← whole
+              if !finite.splits cell then return finite
+              let restore ← saveStart
+              reset
+              try return ← interval u v catch _ =>
+                restore
+                return finite
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
         if !j.opening || vs.length < 2 then return ← listed
         -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
-        let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
+        let reset ← saveStart
         let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
         if let some t := found then if !t.splits cell then return t
-        j.frames.set frames
-        j.known.set known
-        j.failed.set failed
+        reset
         listed
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
@@ -2129,12 +2162,13 @@ def termsAt (ks : List V) : Sv → Option (List Sv)
 /-- The first path whose end satisfies `ok`. `wants` collects what kept a path from being followed. A choice that
 no single value makes may be one of the terms `near`, which are parts of the end that is looked for. -/
 partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.Ref Nat) (ok : Sv → Sx Bool)
-    (s : Stack) (n : Nat) (env : List Sv) (a : Act) (sets : Bool := false) (near : List Sv := []) :
+    (s : Stack) (n : Nat) (env : List Sv) (a : Act) (sets : Bool := false) (near : List Sv := [])
+    (initial : Bool := false) :
     IO (Option (List Pick)) := do
   if (← left.get) == 0 then return none
   left.modify (· - 1)
   let k + 1 := n | return none
-  let go := fun s n env a => path p c wants left ok s n env a sets near
+  let go := fun s n env a => path p c wants left ok s n env a sets near initial
   let ev := sev p c k env
   let on := fun {α} (r : Sx α) (f : α → IO (Option (List Pick))) => match r with
     | .ok a => f a
@@ -2165,6 +2199,16 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
           for is in all do
             let some v := pickMap p c k env d is | continue
             if let some ps ← go s k (.val v :: env) a then return some (.map is :: ps)
+          return none
+    -- Witness nonemptiness in the original order, without constructing
+    -- the entire range to justify a single index in the kernel.
+    if initial then
+      if let some (u, v) := rangeOf p c k env d then
+        if u.ts.isEmpty && v.ts.isEmpty then
+          for i in [0:(v.k + 1 - u.k).toNat] do
+            if (← left.get) == 0 then return none
+            let t := Sv.val (.int (u.k + i))
+            if let some ps ← go s k (t :: env) a then return some (.within t :: ps)
           return none
     let elements := sElements c (ev d)
     if let .need w := elements then
@@ -2308,6 +2352,31 @@ partial def byCases : Total → Option (Case Unit)
   | .move m kids => (kids.mapM byCases).map (.move m)
   | _ => none
 
+/-- Both sides of a conjunction and each instance of a quantifier have
+separate proofs. Keep alternatives under a case split together. -/
+private partial def conjunctQuestions : Total → List (List Move)
+  | .call t | .let_ t | .flip t | .match_ t => conjunctQuestions t
+  | .each ts => ts.flatMap conjunctQuestions
+  | .know _ a b => conjunctQuestions a ++ conjunctQuestions b
+  | t => [Total.asks t]
+
+/-- Splitting a local cell outside the assertion repeats every unrelated
+proof. Prefer a question that occurs in several parts, counting it only
+once per part however many branches inside that part ask it. -/
+private def sharedQuestion (w : Why) : Option Move := do
+  let .parts t := w | none
+  let parts := conjunctQuestions t
+  guard (parts.length > 1)
+  let mut questions := #[]
+  for part in parts do
+    let mut seen : Std.HashSet String := {}
+    for m in part do
+      let key := (enc m).compress
+      if seen.contains key then continue
+      seen := seen.insert key
+      questions := questions.push m
+  often questions.toList 2
+
 /-- An invariant of the model, in cases if the whole is too much for one theorem. -/
 partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let j ← job
@@ -2329,7 +2398,7 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   if Why.weight w ≤ j.piece then return .leaf (.inv w)
   if let .parts (.call t) := w then
     if let some tree := byCases t then return tree.map fun _ => .inv (.case (.leaf ()))
-  let some m := often (Why.asks w) | return .leaf (.inv w)
+  let some m := ((sharedQuestion w).orElse fun _ => often (Why.asks w)) | return .leaf (.inv w)
   let ys := m.cases j.T x
   if ys.length < 2 then return .leaf (.inv w)
   branch m ys
@@ -2714,6 +2783,7 @@ def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) :=
     | some v => holds (c.lets none v)
     | none => false
   let some ps ← path c.base.prog nil (← IO.mkRef []) (← IO.mkRef 10000000) ok [] budget [] (.call init []) sets
+      (initial := true)
     | throw (.userError "init has no path")
   let some v := (F0.V11.Sym.follow c.base.prog nil deep [] budget [] (.call init []) ps).bind (·.known nil)
     | throw (.userError "init: the path was refused")
@@ -2985,18 +3055,10 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
 
 /-- A second obligation can strengthen the proposed skeleton and use exactly the
 same final invariant as the safety certificate, including any added quotients. -/
-def writeWith (strengthen : Skeleton → Skeleton)
-    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
-    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests)
-    (adjust : Hint → Hint := id) : IO UInt32 := do
-  let graph :: model :: hintGraph :: hintModel :: out :: rest := args
-    | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
-  let opts ← match rest.foldlM Options.read {} with
-    | .ok o => pure o
-    | .error e => throw (.userError s!"option {e}")
-  let g ← graphFile graph
-  let c ← stubOf g model
-  let q ← stubOf (← graphFile hintGraph) hintModel
+def writeFor (strengthen : Skeleton → Skeleton)
+    (extra : Graph → String → Nat → Job → IO (List (String × Json)))
+    (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
+    (requestsOf : Graph → String → Options → IO (List Refined)) (adjust : Hint → Hint) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
@@ -3140,6 +3202,20 @@ def writeWith (strengthen : Skeleton → Skeleton)
   let j := Json.mkObj (parts ++ more ++ mapped ++ additional)
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
+
+def writeWith (strengthen : Skeleton → Skeleton)
+    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
+    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests)
+    (adjust : Hint → Hint := id) : IO UInt32 := do
+  let graph :: model :: hintGraph :: hintModel :: out :: rest := args
+    | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
+  let opts ← match rest.foldlM Options.read {} with
+    | .ok o => pure o
+    | .error e => throw (.userError s!"option {e}")
+  let g ← graphFile graph
+  let c ← stubOf g model
+  let q ← stubOf (← graphFile hintGraph) hintModel
+  writeFor strengthen extra g model c q out opts requestsOf adjust
 
 /-- Both CLI writers must apply the same transformation to the same predicates. -/
 def declaredArgs : List String → (Hint → Hint) × List String

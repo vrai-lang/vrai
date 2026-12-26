@@ -23,6 +23,27 @@ class F0Workflows(unittest.TestCase):
         cls.files = workflows()
         cls.proofs = cls.files[".github/workflows/f0-proofs.yml"]
 
+    def test_just_download_failure_requires_a_working_install(self):
+        steps = self.files[".github/workflows/review-index.yml"]["jobs"]["index"]["steps"]
+        downloads = [s for s in steps if s.get("uses", "").startswith("extractions/setup-just@")]
+        self.assertEqual(len(downloads), 1, "the index needs its own just setup to recover from a download failure")
+        download, = downloads
+        self.assertTrue(download.get("continue-on-error"), "a release download failure stops the index before setup")
+        fallback, = [s for s in steps if s.get("if") == f"steps.{download['id']}.outcome == 'failure'"]
+        self.assertFalse(fallback.get("continue-on-error"))
+        # An old just on PATH must not mask a failed or incomplete install.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = root / "paths"
+            for status in (1, 0):
+                with self.subTest(installer_exit=status):
+                    paths.write_text("")
+                    script = f"cargo() {{ return {status}; }}\njust() {{ return 0; }}\n" + fallback["run"]
+                    result = subprocess.run(["bash", "-ec", script], cwd=root, capture_output=True,
+                                            env=dict(os.environ, GITHUB_PATH=str(paths), RUNNER_TEMP=temp))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(paths.read_text(), "")
+
     def test_full_run_only_by_hand_or_every_four_hours(self):
         events = self.proofs.get("on", self.proofs.get("true"))
         self.assertEqual(set(events), {"workflow_dispatch", "schedule"})

@@ -62,13 +62,37 @@ def other := get update (.var 1)
 
 -- A gap in the key interval, no range proof, malformed entries, or
 -- too little fuel must not yield a decided success.
-def hole := get (.lit (.list [slot 1 off, slot 3 off])) (.var 0)
+def sparse := Core.lit (.list [slot 1 off, slot 3 off])
+def hole := get sparse (.var 0)
 #guard pending (check hole)
 #guard selects hole 2 1 none
 #guard pending (check (get (table off) (.var 1)))
 #guard fault (check (get (.lit (.list [])) (.var 0)))
 #guard pending (check (get (write (.lit (.list [off])) (.var 0) (.lit on)) (.var 0)))
 #guard pending (checked prog cube 2 env (get update (.var 0)))
+
+-- The key is a remainder x - 3*q. Neither x nor q is fixed by the two
+-- bounds, but together they put the remainder at the middle slot.
+def residue : List Sv := [.lin 0 [(1, 0), (-3, 1)]]
+def bounds : Cube := ⟨[.int, .int], [⟨-2, [(1, 0), (-3, 1)]⟩, ⟨2, [(-1, 0), (3, 1)]⟩]⟩
+def atResidue := sev prog bounds 8 residue
+#guard gives on (atResidue mixed)
+#guard gives (.bool true) (atResidue (.op .hasKey [table on, .var 0]))
+#guard gives on (atResidue (get update (.lit (.int 2))))
+#guard gives off (atResidue (get update (.lit (.int 3))))
+-- An absent key faults on lookup, even though an update can insert it.
+#guard fault (atResidue hole)
+#guard gives (.bool false) (atResidue (.op .hasKey [sparse, .var 0]))
+def inserted := write sparse (.var 0) (.lit on)
+#guard gives on (atResidue (get inserted (.lit (.int 2))))
+#guard gives (.bool true) (atResidue (.op .eq [inserted, table on]))
+#guard (sev prog { bounds with facts := [] } 8 residue mixed matches .need (.ask _))
+
+-- A symbolic vertex can also be the stored key, with no enumeration of either domain.
+def sorted : Cube := ⟨[.int, .int], [⟨1, [(1, 0), (-1, 1)]⟩]⟩
+def singleMap := write (.lit (.list [])) (.var 1) (.lit off)
+#guard fault (sev prog sorted 8 env (get singleMap (.var 0)))
+#guard gives off (sev prog sorted 8 env (get singleMap (.var 1)))
 
 -- A proved distinct query skips the new value, preserving a hit or a miss.
 def outside := Core.lit (.int 4)

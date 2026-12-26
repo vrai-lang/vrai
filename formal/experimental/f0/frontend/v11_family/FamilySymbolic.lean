@@ -1,11 +1,13 @@
 import FamilyInduct
 import FamilyProve
+import FamilyControls
 
 /-!
 # The proof from an inductive invariant as one command
 
 `family_symbolic p "graph.json" "model" "T"` comes after `family_read` with the same arguments, and takes nothing else. It declares what
-`family_safe` does, `p.safe`, `p.every` and `p.source`, by the other method: it looks at no state of any size.
+`family_safe` does, `p.safe`, `p.every` and `p.source`, with the size left symbolic.
+For bounded state fields, `Control.prove` splits the finite controls and leaves data symbolic too.
 
 The clauses are the declared invariants and the list that the author calls `inductive` in the source, if there is one. The search for
 certificates is not trusted and nothing in it looks at a name of the source. The kernel compares the text to `p.program` with
@@ -280,12 +282,8 @@ structure Asked where
   say : Hyp → String
 
 /-- Read the obligations of a model, or say why there are none. -/
-def taskOf (g : Graph) (m T : String) : MetaM Asked := do
-  let (n, new) ← markedParts g m T
+def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) : MetaM Asked := do
   let program := new.program
-  if program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
-  if program.bounded then throwError "the state type has bounds, which are not covered"
-  unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
   let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
   -- The kind of a state.
@@ -329,11 +327,7 @@ def Asked.prove (t : Asked) (m T : String) : MetaM (List Cert) := do
 
 /-! ## The command -/
 
-/-- See the head of this file. -/
-elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
-  let (m, T, ns) := (model.getString, T.getString, p.getId)
-  let g ← graphAt path.getString
-  let task ← taskOf g m T
+private def proveClauses (ns : Name) (m T : String) (task : Asked) : MetaM Unit := do
   let certs ← task.prove m T
   let { script := t, next, invariants, more, goals, .. } := task
   let textE := ns ++ `text
@@ -382,6 +376,18 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   let safe := mkAppN (mkConst ``safe_symbolic) #[mkConst ``atomElems, P, K, tE, nextE, initE, invs, uniform, free, settled]
   declare (ns ++ `safe) (← safeGoal P K initE) safe true
   logInfo m!"symbolic-preservation (clauses={t.clauses.length}, inductive={more.length}, goals={goals.length}, moves={(certs.map Cert.size).foldl (· + ·) 0})"
+
+/-- See the head of this file. -/
+elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
+  let (m, T, ns) := (model.getString, T.getString, p.getId)
+  let g ← graphAt path.getString
+  let (n, new) ← markedParts g m T
+  if new.program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
+  unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
+  if new.program.bounded then
+    Control.prove ns new.program
+  else
+    proveClauses ns m T (← taskOf g m T n new)
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true

@@ -15,6 +15,8 @@ private def name : TermElabM (TSyntax `str) := return Syntax.mkStrLit (← model
 elab "stubOf%" : term => do elabTerm (← `(contextStub% "graph.json" $(← name):str)) none
 /-- The place of `init` among the actions. -/
 elab "initOf%" : term => do elabTerm (← `(initPlace% "graph.json" $(← name):str)) none
+/-- The first choice for checking a fault or violation at a start in pieces. -/
+elab "firstChoice%" : term => do elabTerm (← `(choice% "graph.json" $(← name):str)) none
 /-- The constraints as the source names them. -/
 elab "askedOf%" : term => do elabTerm (← `(asked% "graph.json" $(← name):str)) none
 /-- The step properties and the table that they run on, without its starts. -/

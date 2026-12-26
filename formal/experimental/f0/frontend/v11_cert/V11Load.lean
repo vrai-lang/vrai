@@ -295,6 +295,53 @@ theorem ran {p c i} {all : List V} {n k : Nat} (at_ : focus p budget [] [] (.cal
   rw [List.drop_zero, List.drop_zero, ← hn, ← hk, List.take_length, List.take_length] at whole
   exact this.trans whole
 
+/-! ## A failure at a start, without a literal of all the starts -/
+
+/-- This piece runs without fault or gap. It must produce every requested witness. -/
+def Starts (p : Prog) (c : Choice) (i n : Nat) (want : List V) : Prop :=
+  ∃ vs, c.run p ((c.values.drop i).take n) = .done vs false ∧ ∀ v ∈ want, v ∈ vs
+
+def found (want : List V) : Run → Bool
+  | .done vs false => want.all fun v => mem v vs
+  | _ => false
+
+theorem starts {p c i n want}
+    (h : found want (Choice.run p c ((c.values.drop i).take n)) = true) : Starts p c i n want := by
+  unfold found at h
+  split at h
+  · rename_i vs e
+    exact ⟨vs, e, fun v hv => mem_iff.mp (List.all_eq_true.mp h v hv)⟩
+  · cases h
+
+theorem Starts.join {p c i n k a b} (x : Starts p c i n a) (y : Starts p c (i + n) k b) :
+    Starts p c i (n + k) (a ++ b) := by
+  obtain ⟨vs, left, hv⟩ := x
+  obtain ⟨ws, right, hw⟩ := y
+  refine ⟨vs ++ ws, ?_, ?_⟩
+  · unfold Choice.run
+    rw [List.take_add, List.drop_drop, runs_append]
+    exact resume_join left right
+  · intro v h
+    exact List.mem_append.mpr ((List.mem_append.mp h).imp (hv v) (hw v))
+
+/-- The slices must cover the entire first choice in order. Even a failure at the
+first start needs a successful load, including the choices after that start. -/
+theorem initialViolation {g m scope i c n tr f} {p : Program}
+    (around : Around g m p i) (same : p.scope = scope)
+    (at_ : focus p.prog budget [] [] (.call i []) = some c)
+    (whole : Starts p.prog c 0 n tr) (all : Nat.beq c.values.length n = true)
+    (one : tr.length = 1) (bad : broken {p with starts := tr} tr f = true) :
+    Violation g m scope tr f := by
+  obtain ⟨vs, run, includes⟩ := whole
+  rw [List.drop_zero, ← Nat.eq_of_beq_eq_true all, List.take_length] at run
+  have ran : initial p.prog i = .done vs false := (focus_run at_).trans run
+  obtain ⟨v, rfl⟩ := List.length_eq_one_iff.mp one
+  have hv := includes v (by simp)
+  have nonempty : vs.isEmpty = false := by simpa using List.ne_nil_of_mem hv
+  refine violation (p := {p with starts := compact vs}) (bound around ran nonempty rfl same) ?_
+  simp only [broken, Bool.and_eq_true] at bad ⊢
+  exact ⟨bad.1, mem_iff.mpr (mem_compact.mpr hv)⟩
+
 /-! ## Terms for proof files -/
 
 deriving instance ToExpr for Choice

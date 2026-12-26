@@ -1,0 +1,46 @@
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action pick_branch(self) -> State {
+        require self.x == 0;
+        any { State { x: 1 }, State { x: 2 } }
+    }
+    action leave(self) -> State {
+        require self.x == 2;
+        State { x: 1 }
+    }
+    action next(self) -> State { any { self.pick_branch(), self.leave(), self } }
+    action blocked(self) -> State { any { self.pick_branch(), self } }
+    action fault(self) -> State { State { x: 1 / (2 - self.x) } }
+    action outside_one(self) -> State { require self.x == 1; State { x: 3 } }
+    action outside_two(self) -> State { require self.x == 2; State { x: 3 } }
+    action switch_side(self) -> State {
+        any { self.pick_branch(), { require self.x > 0; State { x: 3 - self.x } } }
+    }
+    fn safe(self) -> Bool { self.x <= 2 }
+}
+
+model both {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::pick_branch), strongly_fair(State::leave)];
+    invariants = [State::safe];
+}
+
+// One branch can stay at 1 forever. From 2 every legal continuation ignores leave.
+model trapped { ..both; next = State::blocked; }
+model faulty { ..both; fairness = [weakly_fair(State::fault)]; }
+model more { ..both; expect = ok; }
+
+// Either strong clause alone permits settling on the other side. Together
+// they rule out both sides recurring, and weak fairness forces departure from 0.
+model incompatible {
+    ..both;
+    next = State::switch_side;
+    fairness = [
+        weakly_fair(State::pick_branch),
+        strongly_fair(State::outside_one),
+        strongly_fair(State::outside_two),
+    ];
+}

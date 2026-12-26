@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "FamilyControls FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
@@ -110,7 +110,10 @@ example : fits [[[.map everyNumber .never]]] 64 (.data 0) (.struct [.map (.enum 
 # A certificate closes its own goal and no other, and the one for the changed action does not close the goal of the changed source.
 CERTIFICATES = '''open Lean Meta in
 run_meta do
-  let load (path : String) : MetaM Asked := do taskOf (← graphAt path) "three_rms" "RM"
+  let load (path : String) : MetaM Asked := do
+    let g ← graphAt path
+    let (n, parts) ← markedParts g "three_rms" "RM"
+    taskOf g "three_rms" "RM" n parts
   let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
   let certs ← whole.prove "three_rms" "RM"
   let closes (t : Asked) (g : Goal) (c : Cert) : MetaM Bool := do
@@ -471,6 +474,85 @@ def asked(family: Family, request: Request) -> None:
     print(f"safe     {label}, {method(ran)}, {how}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
+def assumption_controls(family: Family) -> None:
+    """Both tests pass at the source and marker sizes. Only one holds for a singleton."""
+    text = (HERE / "controls/plain.spock").read_text()
+    for name, condition in (("populatedDomain", "!{x for x: RM}.is_empty()"), ("needsTwo", "{x for x: RM}.len() >= 2")):
+        family.edited(name, text, [
+            ("struct State", f"fn enough() -> Bool {{ {condition} }}\n\nstruct State"),
+            ("    init =", "    assumptions = [enough];\n    init ="),
+        ])
+    family.proved("Populated", family.read("populatedDomain", "three", "RM"), ["populatedDomain.reads"])
+    witness = family.compile("Singleton", HEADER + """
+open Surface FamilyStatementV11
+def needsTwo : Graph := inputGraph% "needsTwo.json"
+example : (readC needsTwo "three").toOption.isSome = true := rfl
+example : fresh needsTwo "RM" [⟨"free", default⟩] = true := rfl
+example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three" =
+    .error (.stop (.assumptionFalse 0)) := rfl
+""")
+    need(witness.code == 0, witness.log[:2000])
+    family.refused("NeedsTwo", family.read("needsTwo", "three", "RM"), "(kernel) application type mismatch")
+
+
+def linker_controls(family: Family) -> None:
+    """Check the boundary of the entry scope and both linkers on real source graphs."""
+    # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
+    # Check the reader's conditional result, leaving safety as a hypothesis.
+    family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))
+    text = family.read("voucher", "three_vouchers", "Voucher")
+    family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
+                  [f"voucher.{p}" for p in READ])
+    # Temporal built-ins must stay unshadowed for every fresh list of clients.
+    family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
+    family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
+                  [f"allocator.{p}" for p in READ])
+    family.graph("imports", ROOT / "spock/specs/par_reach.spock")
+    family.graph("aliased", ROOT / "spock/specs/braf.spock")
+    text = (HERE / "controls/plain.spock").read_text()
+    actions = "    init = State::init;\n    next = State::next;"
+    for name, spec in (("linked", "main"), ("shared", "three"), ("dependent", "main"), ("refined", "main")):
+        edits = [(actions, f"    spec = {spec};"), ("model three", f"spec {spec} {{\n{actions}\n}}\nmodel three")]
+        if name == "linked":
+            edits += [("type RM;", "type RM;\ntype Flag = | Off | On"), ("rm -> false", "rm -> Off == On")]
+        if name == "dependent":
+            # The original loads. A fresh list without r1 leaves the model's binding unresolved.
+            edits += [("type RM;", "type RM;\nconst LEADER: RM;"), ("rm -> false", "rm -> rm == LEADER"),
+                      ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    const LEADER = r1;")]
+        if name == "refined":
+            # Loading a refinement matches the linker result again with a dependent failure branch.
+            edits += [("    fn known", "    fn identity(self) -> State { self }\n    fn known"),
+                      ("    deadlock", "    refines = [main via State::identity];\n    deadlock")]
+        family.edited(name, text, edits)
+    family.proved("RefinedRead", family.read("refined", "three", "RM"), [f"refined.{p}" for p in READ])
+    checks = family.compile("Free", HEADER + """
+open Surface FamilyStatementV11
+def linked : Graph := inputGraph% "linked.json"
+example : fresh linked "RM" [⟨"main", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"three", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"Off", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"leads_to", default⟩] = false := rfl
+example : prepare (withAtoms linked "three" "RM" [⟨"main", default⟩]) "three" = .error "modules: ambiguous atom" := rfl
+def imported : Graph := inputGraph% "imports.json"
+example : fresh imported "Proc" [⟨"reachable", default⟩] = false := rfl
+example : fresh imported "Proc" [⟨"n1", default⟩] = false := rfl
+-- reachable's spec and function are only available under qualification.
+example : fresh imported "Proc" [⟨"main", default⟩, ⟨"reachable_from", default⟩] = true := rfl
+def aliased : Graph := inputGraph% "aliased.json"
+example : fresh aliased "Symbol" [⟨"raf", default⟩] = false := rfl
+example : fresh aliased "Symbol" [⟨"random_access_file", default⟩, ⟨"small", default⟩] = true := rfl
+def dependent : Graph := inputGraph% "dependent.json"
+example : (readC dependent "three").toOption.isSome = true := rfl
+example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
+example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
+""")
+    need(checks.code == 0, checks.log[:2000])
+    for name in ("linked", "shared"):
+        family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
+                      [f"{name}.every", f"{name}.source"])
+    family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
+
+
 def main() -> None:
     need(len(sys.argv) in (5, 7), __doc__ or "")
     build, out, lean, dump = (Path(p).resolve() for p in sys.argv[1:5])
@@ -521,6 +603,8 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
+    assumption_controls(family)
+    linker_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
         try:

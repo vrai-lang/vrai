@@ -15,6 +15,7 @@ import ProgressStatementV11
 import OmissionStatementV11
 import InductiveStatementV11
 import HiddenStatementV11
+import ContinuationStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
@@ -546,6 +547,7 @@ structure Packet where
   omissions : Option (List OmissionStatementV11.Omission) := none
   inductive_ : Option F0.V11.Listing := none
   hidden : Option F0.V11.Listing := none
+  continuation : Option (List F0.V11.Instance) := none
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -553,7 +555,7 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, chances,
-      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _hidden, _failure, _states⟩ =>
+      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _hidden, _continuation, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
       (.branching,branching.isSome), (.chances,chances.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
@@ -857,12 +859,25 @@ def hiddenRoles (scope : Scope) : IO (Option F0.V11.Listing) := do
   let .ordinary ← form | return none
   return HiddenStatementV11.listing (← source) (← model)
 
+/-- This wrapper uses the original graph and its finite closure. -/
+def standalone (scope : Scope) : IO (Option (List F0.V11.Instance × F0.V11.TemporalContext)) := do
+  unless scope.omitted.any (·.1 == "fairness") do return none
+  let .ordinary ← form | return none
+  if (← expanded).isSome || (← hiddenRoles scope).isSome then return none
+  return ContinuationStatementV11.read (← source) (← model)
+
+def continuation (scope : Scope) : IO (Option (List F0.V11.Instance)) := do
+  unless ← System.FilePath.pathExists "continuation.json" do return none
+  return (← standalone scope).map Prod.fst
+
 /-- The same scope with everything at its place in the source, as `ComposeStatementV11.Placed` has it. -/
 def settled (s : Scope) : IO Scope := do
   if let some (_, listed) ← expanded then
     return { s with omitted := ← placed "inductive" (InductiveStatementV11.remaining listed s.omitted) }
   if let some roles ← hiddenRoles s then
     return { s with omitted := ← placed "hidden" (HiddenStatementV11.remaining roles s.omitted) }
+  if let some instances ← continuation s then
+    return { s with omitted := ← placed "fairness" (ContinuationStatementV11.remaining instances s.omitted) }
   let some n ← composed | return s
   return ⟨← placed "an omitted setting" (s.omitted.mapM (ComposeStatementV11.omissionAt n)),
     ← placed "a constraint" (s.constraints.mapM n.setting),
@@ -886,6 +901,8 @@ def sourced (p : Packet) : IO Packet := do
     return { p with inductive_ := some listed, scope := ← settled p.scope }
   if let some roles ← hiddenRoles p.scope then
     return { p with hidden := some roles, scope := ← settled p.scope }
+  if let some instances ← continuation p.scope then
+    return { p with continuation := some instances, scope := ← settled p.scope }
   let some n ← composed | return p
   let refinements ← p.refinements.mapM (·.mapM fun e => return { e with at_ := ← placed "a request" (n.request e.at_) })
   let failure ← match p.failure with
@@ -1491,6 +1508,20 @@ elab "judgingOf% " r:term : term => do
   return mkApp4 (mkConst ``F0.V11.TemporalContext.mk)
     (← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext))) (toExpr c.fairness) (toExpr c.standings)
     (toExpr c.judged)
+elab "continuingOf% " r:term : term => do
+  let some (_, c) ← standalone (← claimed) | throwError "no standalone fairness"
+  return mkApp4 (mkConst ``F0.V11.TemporalContext.mk)
+    (← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext))) (toExpr c.fairness) (toExpr c.standings)
+    (toExpr c.judged)
+
+elab "fairInstances%" : term => do
+  let some instances ← continuation (← claimed) | throwError "no continuation"
+  return toExpr instances
+
+elab "continuationWays%" : term => do
+  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile "continuation.json"))
+  return toExpr (← IO.ofExcept (F0.V11.Map.ofJson F0.V11.Way.ofJson j))
+
 private def behaviorContext : Elab.Term.TermElabM F0.V11.BehaviorContext := do
   readable "behavior" (F0.V11.readB (← input) (← model))
 /-- `behavingOf% r`: the one fairness, every property and every request, beside what `r` says of the refinements. -/
@@ -1759,3 +1790,23 @@ elab "leaves% " first:num last:num : command => Elab.Command.liftCoreM do
   F0.V11.Piece.leaves `Job.context (← assumed) (← foundPieces) first.getNat last.getNat
 
 end Report
+
+namespace ContinuationStatementV11
+open F0.V11
+
+def good (c : TemporalContext) (ways : Map Way) (v : V) : Bool :=
+  c.fairness.answered v && c.goesOn ways v
+
+theorem checked {c : TemporalContext} {ways} {all : Tree}
+    (reached : ∀ v, Reached c.base v → all.Mem v) (each : EachState (good c ways) all) : Checked c := by
+  have both := fun v (r : Reached c.base v) => Bool.and_eq_true_iff.mp
+    (show (c.fairness.answered v && c.goesOn ways v) = true from Tree.every_mem each (reached v r))
+  have on : ∀ v, Reached c.base v → c.goesOn ways v = true := fun v r => (both v r).2
+  intro v r
+  refine ⟨Fairness.answered_iff.mp (both v r).1, ?_⟩
+  have here := on v r
+  cases found : ways.find v with
+  | none => simp [TemporalContext.goesOn, found] at here
+  | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+
+end ContinuationStatementV11

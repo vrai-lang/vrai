@@ -75,14 +75,34 @@ For both effects and plain traits, a declared `&self` read borrows the current i
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
 
+A client action in experimental f0 can bind the state returned by another
+action, alone or paired with data. Binding the whole state moves every
+instance to the new name. Earlier names can still supply data fields. Only
+the current name can supply an instance, serve as an update base or return
+the state. A move requires all instances back in place. Returning a pair
+moves the state before checking the data, so the second component cannot
+borrow a returned instance. Calling a method on `self` passes every plain
+trait field, so each must still be live. After a move, the reader only
+allows helpers that cannot reach a handler read. Direct data projections
+remain available. The reader treats each bound action as a possible commit
+and still checks compiled progress.
+A parameterless function returning `self` directly can remain in the file
+if no state method or selected model setting references it.
+
 In experimental f0, an observer can use `enabled` to test a state action or
 an operation on one unkeyed instance. The probe leaves the instance in place.
 An action or step predicate cannot reach this probe through a helper.
 
 Spock checks a choice from a named type after an operation at run time.
-The reader refuses that choice if the selected model can call the action.
-It follows references from the settings and every state function, including
-probes. Unused actions still undergo the ownership and guard checks.
+The experimental f0 reader requires a nonempty domain in the selected model
+whenever the action can run. It follows references from the settings and every
+state function, including probes. Unused actions still undergo the ownership
+and guard checks. For a set, `any` and `one_of` require a nonempty literal.
+The compiled check proves that the choice still has a branch after duplicate
+removal and that each continuation makes progress. This extends choices in
+the client only. A later operation whose own implementation chooses from a
+domain still fails the progress check. Evaluation faults and unsupported
+operations still propagate.
 
 Following Spock's `lower/generics.rs`, the reader allows extra methods in an
 effect implementation. They remain private to the handler. The client can

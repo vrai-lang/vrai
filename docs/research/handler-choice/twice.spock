@@ -1,0 +1,35 @@
+type Id = 0..2;
+effect Clock {
+    action new() -> Self;
+    action idle(self) -> Self;
+    action tick(self) -> Self;
+}
+struct Counter { n: Int }
+impl Clock for Counter {
+    action new() -> Counter { Counter { n: 0 } }
+    action idle(self) -> Counter { any q: Id { self } }
+    action tick(self) -> Counter { Counter { n: self.n + 1 } }
+}
+struct State { other: any Clock, clock: any Clock, done: Bool }
+impl State {
+    action init() -> State {
+        let clock = Clock::new();
+        let other = Clock::new();
+        State { clock, other, done: false }
+    }
+    action step(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        let a = self.other.idle();
+        let b = c.tick();
+        State { ..self, other: a, clock: b, done: true }
+    }
+    fn twice(self) -> Bool { self.clock.n <= 2 }
+}
+model m {
+    type Clock = Counter;
+    init = State::init;
+    next = State::step;
+    deadlock = false;
+    invariants = [State::twice];
+}

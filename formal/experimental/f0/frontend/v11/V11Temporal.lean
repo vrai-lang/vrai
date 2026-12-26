@@ -121,6 +121,34 @@ def predicateAt (env : Env) (state : Nat) (p : Path) (s : Span) : M Nat := do
   | .bool => pure i
   | _ => no "predicate of one state" s
 
+/-- The parameter that a pattern reads. No source can write this name. -/
+def stateName (i : Nat) (at_ : Span) : Ident := ⟨"state?" ++ toString i, at_⟩
+
+/-- As for the engine's lifted predicate, name every state before binding
+any pattern. The ordinary let reader checks that the pattern is total. -/
+def stateParam (i : Nat) : ClosureParam → Ident × Option TypeExpr × List Stmt
+  | .mk (.mk (.path ⟨[x], _⟩) _) t _ => (x, t, [])
+  | .mk p t a =>
+    let x := stateName i a
+    (x, t, [.let_ p none (.mk (.path ⟨[x], a⟩) a) a])
+
+def predicateBody (lets : List Stmt) (body : Expr) : Expr :=
+  match lets, body with
+  | [], _ => body
+  | _, .mk _ a => .mk (.block (.mk lets body a)) a
+
+def statePredicate {α : Type} (read : Ident → Option TypeExpr → Option TypeExpr → Expr → α)
+    (p : ClosureParam) (ret : Option TypeExpr) (body : Expr) : α :=
+  let (x, t, lets) := stateParam 0 p
+  read x t ret (predicateBody lets body)
+
+def stepPredicate {α : Type}
+    (read : Ident → Ident → Option TypeExpr → Option TypeExpr → Option TypeExpr → Expr → α)
+    (p q : ClosureParam) (ret : Option TypeExpr) (body : Expr) : α :=
+  let (x, t, first) := stateParam 0 p
+  let (y, u, second) := stateParam 1 q
+  read x y t u ret (predicateBody (first ++ second) body)
+
 /-- A predicate written in place, as a function. Its name cannot be written in source. It joins the functions
 at the end, so no name finds another function than before. -/
 def inlined (env : Env) (state : Nat) (owner : String) (x : Ident) (t ret : Option TypeExpr) (body : Expr)
@@ -183,7 +211,7 @@ def formula (env : Env) (state : Nat) : Nat → Nat → String → List Callable
     | .binary .implies a b => two .implies a b
     | .block (.mk [] e _) => one id e
     | .closure [.mk x t _] body => inline x (some t) none body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _] ret body => inline x t ret body
+    | .lambda .fn [p] ret body => statePredicate inline p ret body
     | _ => no "temporal formula" s
 
 /-- One entry of `properties`. A path must name a function to `Temporal`: a predicate alone is no property. -/
