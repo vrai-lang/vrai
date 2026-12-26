@@ -6,6 +6,7 @@ of the file, so that none is taken for a node of the source.
 """
 import copy
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -136,15 +137,25 @@ def taken(graph: Node) -> set[str]:
 
 
 def imported(graph: Node) -> dict[str, str]:
-    """The files that the entry imports itself, by what it calls them."""
+    """Shortest visible module paths from the entry, following aliases as V11Link.symbol does."""
     entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
-    found = {}
-    for use in (i["Use"] for i in entry["ast"]["items"] if "Use" in i):
-        name = use["module"]["file"]["text"]
-        end = "/".join([x["text"] for x in use["module"]["dirs"]] + [f"{name}.spock"])
-        for f in graph["files"]:
-            if f["path"] == end or f["path"].endswith(f"/{end}"):
-                found[f["path"]] = use["alias"]["text"] if use["alias"] else name
+    modules = {f["module"]: f for f in graph["files"] if f["module"] is not None}
+    found: dict[str, str] = {}
+    pending = deque([(entry, "")])
+    while pending:
+        unit, prefix = pending.popleft()
+        for item in unit["ast"]["items"]:
+            use = item.get("Use")
+            if not use or use["imports"] != "Path":
+                continue  # importing items does not open the module as a namespace
+            module = use["module"]
+            name = module["file"]["text"]
+            target = modules.get("::".join([d["text"] for d in module["dirs"]] + [name]))
+            if target is None or target is entry or target["path"] in found:
+                continue
+            path = prefix + (use["alias"]["text"] if use["alias"] else name)
+            found[target["path"]] = path
+            pending.append((target, path + "::"))
     return found
 
 
@@ -187,7 +198,7 @@ class Written(Language):
         self.syntax = Syntax()
 
     def path(self, name: str) -> str:
-        """The name in the entry of what another file declares. If the entry does not import that file it has none."""
+        """The qualified name of a declaration reachable through module imports."""
         unit, mark, x = name.rpartition("#")
         if not mark:
             return name

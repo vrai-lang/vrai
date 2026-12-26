@@ -130,6 +130,17 @@ def invariance(b: Bench) -> None:
          "an unsorted queue gives the same region comparisons after renaming")
 
 
+def forwarded(b: Bench) -> None:
+    """The lease proof needs the stage of each client, even when a second module declares the stages."""
+    local = source("lease")
+    stage = next(line for line in local.splitlines() if line.startswith("type Stage ="))
+    files = {"desk": local.replace(stage, "use protocol as api;\ntype Stage = api::Stage;"),
+             "protocol": "use states as detail;\ntype Stage = detail::Stage;", "states": stage}
+    r = attempt(b.request("through_aliases", files, "six"), b.paths, "forwarded")
+    need((r["outcome"], r.get("scope")) == ("safe", "full"),
+         f"lease through two module aliases: {r['outcome']} {r['kind']} {r['detail']}")
+
+
 def keyed(b: Bench) -> None:
     """A policy that knows a name is caught by the control above."""
     honest = propose.splits
@@ -396,7 +407,7 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, forwarded, keyed, numbers, needless, broken, forged,
                                                                   kernel, partial, environment, spent, ranking, unaudited, dealt, settles)}
 
 

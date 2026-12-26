@@ -81,6 +81,11 @@ The other six are open for the reasons above.
    Otherwise it needs a fresh one because even a failed attempt can remove the original.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
 
+When a clause mentions an imported constructor, the proposer follows the entry's
+module imports and uses the shortest path through their aliases. A module that
+imports individual items does not open a namespace for that file. The `forwarded`
+control moves a client state type behind two aliases and checks the lease proof again.
+
 ## The rule for numbers
 
 A number of the state with a range, such as `level: 0..=5`, can be a term with two bounds or a list of six values. A proof over the
