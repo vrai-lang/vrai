@@ -35,7 +35,7 @@ structure Holds (c : ConfinedContext) (qs : List Request) : Prop where
   closed : ∀ v, c.context.Within v → c.Continues v
   owed : ∀ σ, c.context.Behaves σ → c.fairness.Fair σ → ∀ q ∈ qs, q.Owed σ
 
-private def predicate (env : Env) (o : String) (state : Nat) (ls : Locals) (e : Expr) : Option Core := do
+def predicate (env : Env) (o : String) (state : Nat) (ls : Locals) (e : Expr) : Option Core := do
   let one := fun (x : Ident) t ret body s => do
     let _ ← (inlined env state o x t ret body s).toOption
     guard (!ls.any (·.1 == x.text))
