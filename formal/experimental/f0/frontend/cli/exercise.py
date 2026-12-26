@@ -3362,10 +3362,17 @@ print(json.dumps(result))
             assert bad["failure"] == broken(at, len(asks) - 1) and bad["states"] == count and recalled(bad) == asks, bad
             assert bad["engine"] == "finite" and bad["chances"]["failing"] == dict(start=start), bad
             assert ["properties", at] in bad["scope"]["omitted"] or len(asks) == 1, bad
-        # Written for the reader of the language, in the old form of a closure.
-        old, new = "|s: State| s.value >= 2", "fn(s: State) { s.value >= 2 }"
-        name = self.mutate("faces.spock", "tools/surface/cases/case0011.spock", (old, new))
-        assert recalled(run(name, "sample", "verified-full", cwd=self.home)) == [surely, always, somehow]
+        # Written for the reader of the language, in the old form of a closure. As it is it stops at 3, which refutes it before any
+        # question. Without that check 4 is a trap: two draws of a face can miss 3.
+        old, new, ask = "|s: State| s.value >= 2", "fn(s: State) { s.value >= 2 }", "properties = [State::as_"
+        case = "tools/surface/cases/case0011.spock"
+        stops = run(self.mutate("stops.spock", case, (old, new)), "sample", "refuted", CONSENT, cwd=self.home)
+        assert stops["failure"] == "deadlock" and "chances" not in stops, stops
+        assert ["properties", 2] in stops["scope"]["omitted"], stops
+        faces = self.mutate("faces.spock", case, (old, new), (ask, "deadlock = false; " + ask))
+        bad = run(faces, "sample", "refuted", CONSENT, cwd=self.home)
+        assert recalled(bad) == [surely, (always, "open"), (somehow, "open")] and bad["states"] == 5, bad
+        assert bad["chances"]["failing"] == dict(start=dict(value=0)), bad
         # Two arms in place of one draw, a trap, and one of two starts.
         for model in ("two_arms_surely", "two_arms_all", "may_trap_surely", "one_bad_start", "never_there"):
             assert set(run(DRAWS, model, "refuted", CONSENT)["chances"]["failing"]) == {"start"}, model
