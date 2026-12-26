@@ -582,9 +582,14 @@ class Auto(Synth):
                 rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"], policy.terms)
         except Unsupported:
             return False
-        if not rules or len(rules) > min(policy.laws, policy.clauses):
+        candidates = [(name, node, ["law", name]) for name, node in rules]
+        if not candidates and not w.invariants:
+            # Without state assertions, the queue shape itself can be enough.
+            # Check it before strengthening optional predicates from the source.
+            candidates = [(name, node, ["once", name]) for name, node, _ in self.distinct]
+        if not candidates or len(candidates) > min(policy.laws, policy.clauses):
             return False
-        return self.try_basis([(name, node, ["law", name]) for name, node in rules], 0) == "closed"
+        return self.try_basis(candidates, 0) == "closed"
 
     def try_basis(self, candidates: list[tuple[str, Any, Any]], way: int, most: float | None = None) -> str:
         """The writer checks this set in place of the declared invariants, then derives the declarations from it."""

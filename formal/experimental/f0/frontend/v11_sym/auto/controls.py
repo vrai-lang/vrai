@@ -44,6 +44,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
         "tickets::assigned": ("safe", "full"), "tickets::overlap": ("violation", "-"),
+        "line::moving": ("safe", "full"), "line::blocked": ("violation", "-"),
         "orders::checked": ("safe", "full"), "orders::missing": ("violation", "-"),
         "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}

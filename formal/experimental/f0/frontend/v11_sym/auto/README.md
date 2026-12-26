@@ -252,6 +252,10 @@ clears the labels without emptying the queue breaks the check in `dispatch::miss
 When a partial sample suggests that every key occurs at most once, the writer can reserve
 one place per possible key if they fit in the existing sequence limit. A short sample
 may never fill a queue. The checker still requires every start and kept step to fit.
+If there are no declared state invariants and no phase or interval rules, try the
+no-repeats clauses on their own before considering other source predicates. In
+`line::moving` this suffices to check that the line keeps moving. Without
+departures, `line::blocked` deadlocks.
 
 For a numeric map indexed by the same keys, look for a single value that holds whenever
 a key occurs in the queue. Try all keys first, then each named subset from the source.
