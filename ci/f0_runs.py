@@ -13,7 +13,7 @@ FRONT = "formal/experimental/f0/frontend/"
 ROOTS = (".github/actions/lean/", ".github/actions/f0-", ".github/workflows/f0-proofs.yml",
          "ci/f0_", "formal/Surface/", "formal/experimental/f0/", "formal/experimental/semantics/",
          "formal/experimental/scope/", "formal/experimental/f0029/", "spock/.cargo/", "spock/Cargo.",
-         "spock/rust-toolchain.toml", "spock/crates/spock_ir/", "spock/crates/spock_syntax/",
+         "spock/rust-toolchain.toml", "spock/crates/spock_check/", "spock/crates/spock_engine/", "spock/crates/spock_ir/", "spock/crates/spock_syntax/",
          "spock/crates/spock_types/", "spock/examples/", "spock/specs/")
 # Only f0-cli and f0-baseline run these. These guides describe the hosted commands.
 UNUSED = (FRONT + "cli/", FRONT + "ledger/")
