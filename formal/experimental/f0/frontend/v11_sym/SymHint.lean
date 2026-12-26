@@ -1151,7 +1151,11 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     if s.wanted c want then .ok true else if want.isNone then undecided c [s] else
       (s.truth c).bind fun _ => .ok false
   let quick := fun (k : Nat) => do pure ((← casesUpTo k leaf x).map Case.total)
-  if let some t ← quick 24 then return some t
+  -- Evaluate a binding once before making cases for its body. A flat case tree
+  -- would re-evaluate the binding at every leaf.
+  match e with
+  | .let_ .. => if let .ok true := leaf x.cube then return some .leaf
+  | _ => if let some t ← quick 24 then return some t
   let j ← job
   if j.own > 0 && j.phase == "own" && want.isSome then
     let whole := match e with
@@ -1297,6 +1301,10 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
         if w.check T (← j.frames.get).toList x tb f true s then return some (.same i r [])
         if j.log then (← IO.getStderr).putStrLn "  its frame does not apply"
       else if j.log then (← IO.getStderr).putStrLn "  it has no frame"
+  -- A predicate starting with a binding can share it across the parts of
+  -- the proof. Enter the unary call with the same argument and fuel as Total.check.
+  if let some body@(.let_ ..) := nth (T tb).funcs f then
+    if let some t ← total tb (some true) x (budget - 1) [s] body then return some (.parts (.call t))
   if let some t ← casesUpTo 200 ev x then return some (.case t)
   if j.log then (← IO.getStderr).putStrLn "  not in 200 cases"
   return (← total tb (some true) x budget [s] (.call f [.var 0])).map .parts

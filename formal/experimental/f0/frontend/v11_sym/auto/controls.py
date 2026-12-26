@@ -159,6 +159,21 @@ def keyed(b: Bench) -> None:
 
 def numbers(b: Bench) -> None:
     """A number has its values listed only where a proof needs that, and the receipt says what fails without."""
+    text = source("thermostat")
+    r = attempt(b.request("stations", {"thermostat": text}, "display"), b.paths, "stations")
+    need((r["outcome"], r.get("scope")) == ("safe", "full"), f"all temperature differences fit: {r['outcome']} {r['detail'][:120]}")
+    plan = json.loads((b.paths["out"] / "stations/strategy.json").read_text())
+    # Two comparisons per update and one per station on shutdown.
+    step = plan["cases"]["step"]
+    need(step["compared"] <= 3 * 6 and not step["values"], f"compare the six stations independently: {step}")
+    smaller = text.replace("<= 60", "<= (if self.online { 60 } else { 59 })")
+    r = attempt(b.request("shutdown", {"thermostat": smaller}, "display"), b.paths, "shutdown")
+    outside = r["outcome"] == "open" and "outside the constraints" in r.get("last_failed", "")
+    need(outside or r["outcome"] == "violation", f"shutdown still owes the display assertion: {r['outcome']} {r.get('last_failed')}")
+    visible = smaller.replace("constraints = [State::working];", "")
+    r = attempt(b.request("visible", {"thermostat": visible}, "display"), b.paths, "visible")
+    need(r["outcome"] == "violation", f"the same fault on an admitted step has a replayed run: {r['outcome']}")
+
     honest, request = propose.splits, b.request("gauge", {"gauge": source("gauge")}, "five")
 
     def treated(at: str, ways: Callable[[list[dict[str, int]]], list[dict[str, int]]]) -> dict[str, Any]:
