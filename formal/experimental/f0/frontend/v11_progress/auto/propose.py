@@ -10,7 +10,8 @@ and the name of the model, and on the numbers of policy.py.
 2. **Safety.** The certificate for the declared invariants, as they are. If there is none and `proposed.py` runs this, the invariants
    and the split of the state come from the proposer of ../../v11_sym/auto. Otherwise nothing is added to them.
 3. **Measures.** For each part that something comes true later, the first of these guesses that the writer can close. The
-   region is the whole invariant. The rank is zero and then each of `terms.ranks`, and for each rank the helper is each clause.
+   region is the whole invariant. Try zero with each clause, then each strong action with another fair action
+   that can enable it, then the ranks from `terms.ranks` with the remaining helpers.
 4. **Prove.** The kernel checks the `Full` claim, and the audits decide, as in ../check.py.
 
 Nothing here is trusted, and no state is listed or sampled. `won` means that a proof of the whole claim passed. `open` says nothing
@@ -49,7 +50,7 @@ prove, Progress = check["prove"], check["Progress"]
 FIELDS = ("entry", "model", "outcome", "blame", "invariant", "region", "rank", "helper", "guesses", "hint_cpu_s", "search_cpu_s", "proof_cpu_s",
           "peak_mb", "policy", "detail")
 MORE = (*FIELDS, "proposer", "origins", "propose_cpu_s")  # of a run that may ask the proposer
-PLACE = re.compile(r"(entry|rest|near|fall|duty)(\d+)x(\d+)")
+PLACE = re.compile(r"(entry|rest|near|fall|duty|ready|open|finish)(\d+)x(\d+)")
 
 
 class Open(RuntimeError):
@@ -71,6 +72,7 @@ class Request:
 class Guess:
     rank: Node | None  # none is the rank zero
     helper: int
+    opener: int | None = None  # when present, prove a recurring opportunity instead of a rank
 
 
 class Auto(Progress):
@@ -188,8 +190,9 @@ class Auto(Progress):
     def proposal(self, measures: list[tuple[dict[str, Any], Guess]]) -> None:
         names = self.source([g.rank for _, g in measures] + [None] * (len(self.later) - len(measures)))
         entries = [dict(property=d["property"], part=d["part"], rank=0 if g.rank is None else name, helper=g.helper)
-                   for (d, g), name in zip(measures, names)]
-        (self.dir / "proposal.json").write_text(json.dumps(dict(measures=entries)) + "\n")
+                   for (d, g), name in zip(measures, names) if g.opener is None]
+        windows = [[d["property"], d["part"], g.helper, g.opener] for d, g in measures if g.opener is not None]
+        (self.dir / "proposal.json").write_text(json.dumps(dict(measures=entries, windows=windows)) + "\n")
 
     def attempt(self, budget: Budget, measures: list[tuple[dict[str, Any], Guess]]) -> str | None:
         """What the writer cannot close with these measures, or nothing if it wrote every certificate."""
@@ -218,6 +221,10 @@ class Auto(Progress):
             for d in later:
                 done.append((d, self.first(budget, d, done, guessed, clauses)))
             self.record.update(region="guessed", rank="guessed", helper="guessed")
+            if any(g.opener is not None for _, g in done):
+                self.record["helper"] = "window" if all(g.opener is not None for _, g in done) else "mixed"
+                if self.record["helper"] == "window":
+                    self.record.update(rank="-", region="-")
         except Exhausted as e:
             raise Open(self.furthest(), f"the search ended at {e}; {self.summary()}") from e
         finally:
@@ -229,8 +236,11 @@ class Auto(Progress):
         here, helpers = (d["property"], d["part"]), list(clauses)
         self.record.update(region="missing", rank="missing", helper="missing")
         for rank in guessed:
-            for k in list(helpers):
-                guess = Guess(rank, k)
+            candidates = [Guess(rank, k) for k in helpers]
+            if rank is None:
+                candidates += [Guess(None, k, l) for k in clauses if self.asks["asked"]["clauses"][k]
+                               for l in clauses if k != l]
+            for guess in candidates:
                 self.guesses += 1
                 said = self.attempt(budget, [*before, (d, guess)])
                 at = PLACE.match(said) if said else None
@@ -247,8 +257,8 @@ class Auto(Progress):
                 if at is None and step != "limit" and "does not compile" not in said:
                     raise Open("writer", said)
                 self.tried[f"{step}: {said.split(': ', 1)[-1]}"] += 1
-                if rank is None and step == "rest":
-                    helpers.remove(k)  # the rank zero is never negative, so this clause may change nothing
+                if rank is None and step == "rest" and guess.opener is None:
+                    helpers.remove(guess.helper)  # the rank zero is never negative, so this clause may change nothing
         raise Open(self.furthest(), self.summary())
 
     @staticmethod
@@ -260,7 +270,7 @@ class Auto(Progress):
     def furthest(self) -> str:
         """The step that no guess came past. `near` and `fall` are only looked at for an enabled clause."""
         steps = {x.split(":")[0] for x in self.tried}
-        if steps & {"near", "fall"}:
+        if steps & {"near", "fall", "finish"}:
             return "descent"
         return "enabledness" if "rest" in steps else "replay" if "limit" in steps else "descent"
 

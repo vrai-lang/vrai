@@ -29,7 +29,7 @@ STEPPED = ["F0.V11.Sym.safeS", "F0.V11.Sym.edge_sound", "F0.V11.readS"]  # and i
 NAMES = ("build", "out", "lean", "dump", "writer")
 P = "F0.V11.Progress"
 MAIN = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
-GOALS = ["ProgressProve", "ProgressStatementV11", MAIN[0]]
+GOALS = ["ProgressProve", "ProgressWindowSym", "ProgressStatementV11", MAIN[0]]
 
 
 def library(paths: dict[str, Path], goals: list[str]) -> None:
@@ -127,13 +127,19 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
             lines += [f"def wanted{n} : F0.V11.JudgedT := property% {at} {n}", certificate(f"answer{n}", "(List Total)")]
             for m, d in enumerate(p["duties"]):
                 name = f"{n}x{m}"
-                lines += [f"def duty{name} : {P}.Duty := duty% {at} {n} {m}", certificate(f"entry{name}", f"{P}.Opening")]
+                lines.append(f"def duty{name} : {P}.Duty := duty% {at} {n} {m}")
+                if "window" in d:
+                    lines.extend(certificate(f"{step}{name}", f"{P}.Opportunity") for step in ("ready", "open"))
+                    lines.append(certificate(f"finish{name}", f"{P}.Reason"))
+                    continue
+                lines.append(certificate(f"entry{name}", f"{P}.Opening"))
                 if d["later"]:
                     region, rank, helper = d["measure"][1:]
                     lines += [f"def measure{name} : {P}.Measure := ⟨{region}, {rank}, {helper}⟩",
                               certificate(f"rest{name}", f"{P}.Rest"), certificate(f"near{name}", f"{P}.Reason"),
                               *(certificate(f"fall{name}x{k}", f"{P}.Reason") for k in clauses)]
-        return text.replace("import CanonicalQuote\n", "import CanonicalQuote\nimport ProgressProve\n", 1) + "\n".join(lines) + "\n"
+        imports = "import CanonicalQuote\nimport ProgressProve\nimport ProgressWindowSym\n"
+        return text.replace("import CanonicalQuote\n", imports, 1) + "\n".join(lines) + "\n"
 
     def done(self, name: str, task: str) -> str:
         """Prove a run in pieces. Returns the term for the whole of it."""
@@ -168,6 +174,15 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
     def clauses(self) -> list[str]:
         return [f"⟨{str(strong).lower()}, {act}⟩" for strong, act in self.found["clauses"]]
 
+    def window(self, name: str, n: int, clauses: list[str], u: int, v: int) -> str:
+        k, l = clauses[u], clauses[v]
+        args = f"context rule fairness wanted{n} duty{name}.goal {k}"
+        ready = self.done(f"ready{name}", f"readyTask {args} {l}")
+        opens = self.done(f"open{name}", f"openTask {args} {l}")
+        ends = self.done(f"finish{name}", f"finishTask {args}")
+        return (f"(.window rfl {k} {l} ({P}.window_of kernel_rfl% served {u} {v} rfl rfl rfl "
+                f"{ready} {opens} {ends}))")
+
     def progress(self) -> None:
         """Prove the properties from the certificates, and the claim about the source."""
         clauses, before = self.clauses(), self.cpu
@@ -179,9 +194,12 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
             duties = "(List.forall_mem_nil _)"
             for m in reversed(range(len(p["duties"]))):
                 name, later = f"{n}x{m}", p["duties"][m]["later"]
-                region = f"(some measure{name}.region)" if later else "none"
-                entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} {region}")
-                if later:
+                window = p["duties"][m].get("window")
+                if window is not None:
+                    check = self.window(name, n, clauses, *window)
+                elif later:
+                    region = f"(some measure{name}.region)"
+                    entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} {region}")
                     about = f"duty{name}.goal measure{name}"
                     falls = ".nil"
                     for k in reversed(range(len(clauses))):
@@ -191,6 +209,7 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
                     near = self.done(f"near{name}", f"nearTask context rule wanted{n} {about}")
                     check = f"(.later rfl measure{name} entry{name} rest{name} near{name} {entry} {rest} {near} {falls})"
                 else:
+                    entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} none")
                     check = f"(.now rfl entry{name} {entry})"
                 body += f"""
 theorem checked{name} : {P}.DutyCheck context rule place fairness wanted{n} duty{name} := {check}

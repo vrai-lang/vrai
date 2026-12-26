@@ -75,7 +75,7 @@ The proposal is small, and an automatic proposer has to give nothing else:
 
     {"measures": [{"property": 0, "part": 0, "region": "State::f", "rank": "State::g", "helper": "State::h"}]}
 
-There is one measure for each part of a property that comes true later. `region` is a Boolean function of a state, `rank` an
+For a ranked proof there is one measure for each part of a property that comes true later. `region` is a Boolean function of a state, `rank` an
 integer one, and `helper` says which clause of the fairness helps there. A number in the place of a name is the same
 everywhere. `progresshint` (`ProgressHint.lean`, untrusted) finds the case analysis for it. The kernel then evaluates the
 source on states with unknown parts, and checks for any state of the invariant:
@@ -129,10 +129,37 @@ Spock reports 12,002 states. Fairness for the whole step instead lets the light 
 counterexample for that change. Removing the tick from `next` while still requiring it to be fair leaves no fair
 continuation at the start, so the writer must refuse the proof. These are controls and earn no coverage.
 
+### Intermittent enablement
+
+The experimental automatic search can also prove progress when an opportunity comes and goes.
+After trying rank zero it tries each strong clause with each other fair clause in source order.
+For such a duty the proposal supplies a `windows` entry with the property, conjunct and two clause indices.
+The kernel still checks `answer` and `serve`. [ProgressWindowSym.lean](ProgressWindowSym.lean) checks
+the indices against the source, the strength of the first clause and three obligations on the invariant.
+
+| Check | Required before the goal |
+| --- | --- |
+| `ready` | At least one of the two actions has a path to a different state. |
+| `open` | Each change by the second action reaches the goal or enables the first action at one end of the step. |
+| `finish` | Each change by the first action reaches the goal. |
+
+If a fair run avoids the goal forever, the first action is never taken. Strong fairness would then disable
+it permanently from some point on. That leaves the second action continuously enabled. Even weak fairness
+forces it to run, contradicting `open`. [ProgressWindow.lean](ProgressWindow.lean) proves this from any point
+on a fair run, which suffices for both `eventually` and `leads_to`.
+
+In `just auto`, `tide_ferry::recurring_windows` now passes in three guesses. Its weak variant
+`windows_missed` still has a counterexample. These three-state cases already have finite results.
+The default historical cohort in `requests.tsv` is unchanged. `just auto-controls` exercises the same rule
+on [a printer reservation](auto/controls/windows.spock) with 12,004 states in Spock. Weakening fairness, keeping the printer busy,
+offering only an unchanged state, or allowing the strong action to bypass the reservation each has to
+give a checked fair counterexample. Two additional tests substitute the wrong action in the proof of
+`ready` or `finish`. The control models earn no coverage.
+
 What it does not do:
 
-- a helper that is only intermittently enabled. Even under strong fairness the rank rule needs the helper to stay
-  enabled until the rank falls or the goal holds. The continuation proof alone gives no progress on arbitrary fair runs;
+- a strong action that needs several intermittent opportunities to reach the goal. The window rule needs
+  one change to suffice, and the ranked rule needs the helper enabled until the rank falls or the goal holds;
 - constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
 - `eventually(always(p))`, `p ==> always(q)`, a rank with several levels, or one that needs the past;
 - fairness of an action with arguments or of a named list, which `answers` refuses.
