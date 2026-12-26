@@ -226,13 +226,16 @@ partial def kdOf : Sh → MetaM Kd
 /-- What a cell is called in the source, and its constructors. For the report only. -/
 partial def cellName (env : Env) (t : Ty) : List Nat → String × Option Ty
   | [] => ("", some t)
-  | i :: path => match t with
-    | .data d => match signature env d with
-      | .ok [row] => match nth row i with
-        | some (x, u) => let (rest, u) := cellName env u path; (if path.isEmpty then x else s!"{x}.{rest}", u)
-        | none => ("?", none)
-      | _ => ("?", none)
-    | _ => ("?", none)
+  | i :: path =>
+    let field := match t with
+      | .data d => match signature env d with
+        | .ok [row] => nth row i
+        | _ => none
+      | .tuple ts => (nth ts i).map fun u => (toString i, u)
+      | _ => none
+    match field with
+    | some (x, u) => let (rest, u) := cellName env u path; (if path.isEmpty then x else s!"{x}.{rest}", u)
+    | none => ("?", none)
 
 def constructors (env : Env) : Ty → List String
   | .bool => ["false", "true"]
