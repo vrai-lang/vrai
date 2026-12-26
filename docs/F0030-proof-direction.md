@@ -116,6 +116,13 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+In the [kernel family survey](research/2026-12-26-kernel-families.md),
+declared state ranges blocked 12 unbounded requests at the proof stage.
+Symbolic preservation can now split finite control fields while keeping
+the data and its domain size symbolic. The kernel checks that initialization
+enters the cases and that every branch preserves them, including the
+declared ranges, invariants and requested deadlock check.
+
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),
 `backend`, `method`, `varying` with anchors and domains, checked duties,
