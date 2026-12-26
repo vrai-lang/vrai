@@ -98,49 +98,60 @@ theorem safe (P : Nat → Program) (K : Nat → List Constraint) (init : Nat) (c
 /-- Only used to parameterize cases. A malformed argument still produces
 a case for which all obligations must hold. -/
 private def payload (i : Nat) : V → V
-  | .con _ vs => (nth vs i).getD (.bool false)
+  | .con _ vs | .list vs => (nth vs i).getD (.bool false)
   | _ => .bool false
 
 open Lean Meta
 
-/-- Enumerate only the declared controls, checking the normal heartbeat
-budget while constructing the product. Erased fields carry arbitrary data. -/
-private def valuesOf (defs : Defs) (x : Expr) : Nat → Ty → MetaM (List Expr)
-  | 0, _ => throwError "the control type is recursive or too deep"
-  | _ + 1, .never => pure [x]
-  | _ + 1, .range lo hi => do
-    let mut vs := []
-    for i in [0:(hi - lo + 1).toNat] do
-      Core.checkSystem "control cases"
-      vs := toExpr (V.int (lo + i)) :: vs
-    return vs
-  | n + 1, t => do
+private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do
+  Core.checkSystem "control elements"
+  let xs ← head xs
+  if xs.isAppOf ``List.nil then return []
+  unless xs.isAppOfArity ``List.cons 3 do throwError "symbolic container spine"
+  return xs.appFn!.appArg! :: (← elementsOf xs.appArg!)
+
+/-- Read a single control case from a returned value. Only the constructor,
+container spine and ranged integers are fixed. Erased positions are independent
+projections, including map values and individual sequence elements. -/
+private def caseOf (defs : Defs) : Nat → Ty → Expr → Expr → MetaM Expr
+  | 0, _, _, _ => throwError "the control type is recursive or too deep"
+  | _ + 1, .never, _, x => pure x
+  | _ + 1, .range lo hi, v, _ => do
+    let v ← head v
+    unless v.isAppOfArity ``V.int 1 do throwError "expected a ranged integer"
+    let z ← head v.appArg!
+    unless z.isAppOfArity ``Int.ofNat 1 || z.isAppOfArity ``Int.negSucc 1 do
+      throwError "symbolic control integer"
+    let some k := (← head z.appArg!).rawNatLit? | throwError "symbolic control magnitude"
+    let i := if z.isAppOf ``Int.ofNat then Int.ofNat k else Int.negSucc k
+    unless lo ≤ i && i ≤ hi do throwError "a returned state is outside the declared control cases"
+    return toExpr (V.int i)
+  | n + 1, t, v, x => do
+    let v ← head v
+    let fields (ts : List Ty) (vs : List Expr) : MetaM Expr := do
+      unless ts.length == vs.length do throwError "control arity"
+      let args ← (ts.zip vs).zipIdx.mapM fun ((field, value), i) =>
+        caseOf defs n field value (mkApp2 (mkConst ``payload) (mkRawNatLit i) x)
+      mkListLit (mkConst ``V) args
+    if v.isAppOfArity ``V.list 1 then
+      let elem ← match t with
+        | .set a | .seq a => pure a
+        | .map k a => pure (Ty.tuple [k, a])
+        | _ => throwError "unexpected control list"
+      let vs ← elementsOf v.appArg!
+      return mkApp (mkConst ``V.list) (← fields (List.replicate vs.length elem) vs)
+    unless v.isAppOfArity ``V.con 2 do throwError "symbolic control constructor"
+    let some tag := (← head v.appFn!.appArg!).rawNatLit? | throwError "symbolic control tag"
     let rows ← match t with
       | .data d => match nth defs d with
         | some rows => pure rows
         | none => throwError "no constructors for the control type"
       | .tuple ts => pure [ts]
-      | _ => throwError "bounded state is not a product of scalar controls"
-    let mut vs := []
-    for (row, tag) in rows.zipIdx do
-      let mut args := [[]]
-      for (field, i) in row.zipIdx.reverse do
-        let arg := mkApp2 (mkConst ``payload) (mkRawNatLit i) x
-        let mut next := []
-        for v in ← valuesOf defs arg n field do
-          for rest in args do
-            Core.checkSystem "control cases"
-            next := (v :: rest) :: next
-        args := next
-      for fields in args do
-        vs := mkApp2 (mkConst ``V.con) (mkRawNatLit tag) (← mkListLit (mkConst ``V) fields) :: vs
-    return vs
-
-/-- The cases, the symbolic size and its positivity proof. -/
-private structure Goal where
-  cs : Expr
-  N : Expr
-  pos : Expr
+      | .opt a => pure [[], [a]]
+      | .res a b => pure [[a], [b]]
+      | _ => throwError "unexpected control constructor"
+    let some row := nth rows tag | throwError "unknown control constructor"
+    return mkApp2 (mkConst ``V.con) (mkRawNatLit tag) (← fields row (← elementsOf v.appArg!))
 
 private def matchesValue (v w : Expr) : MetaM Bool := do
   match Kernel.isDefEq (← getEnv) (← getLCtx) v w with
@@ -157,53 +168,83 @@ private partial def cover (cs : Expr) (v : Expr) : MetaM Expr := do
 
 /-- Split choices before reducing the joins. In particular an unknown list
 of atoms is never evaluated at a concrete length. -/
-private partial def close (g : Goal) (r : Expr) : MetaM (Bool × Expr) := do
+private inductive Branch where
+  | join (a b : Expr)
+  | choose (f : Expr)
+  | empty
+  | singleton (v : Expr)
+  deriving Inhabited
+
+private partial def branch (N r : Expr) : MetaM Branch := do
   let r ← plain r
-  let join (a b : Expr) : MetaM (Bool × Expr) := do
-    let (i, h) ← close g a
-    let (j, k) ← close g b
-    return (i || j, mkAppN (mkConst ``combine) #[g.cs, toExpr i, toExpr j, a, b, h, k])
-  if r.isAppOfArity ``Run.join 2 then return ← join r.appFn!.appArg! r.appArg!
+  if r.isAppOfArity ``Run.join 2 then return .join r.appFn!.appArg! r.appArg!
   if r.isAppOfArity ``runs 3 then
     let f := r.appFn!.appArg!
     let domain := r.appArg!
-    if ← matchesValue domain (mkApp2 (mkConst ``atoms) (mkConst ``atomElems) g.N) then
-      return ← withLocalDeclD `x (mkConst ``V) fun x => do
-        let (b, h) ← close g (mkApp f x)
-        return (b, mkAppN (mkConst ``choose) #[g.cs, toExpr b, g.N, g.pos, f, ← mkLambdaFVars #[x] h])
+    if ← matchesValue domain (mkApp2 (mkConst ``atoms) (mkConst ``atomElems) N) then
+      return .choose f
     let ds ← head domain
     if ds.isAppOfArity ``List.cons 3 then
-      return ← join (mkApp f ds.appFn!.appArg!) (mkApp r.appFn! ds.appArg!)
+      return .join (mkApp f ds.appFn!.appArg!) (mkApp r.appFn! ds.appArg!)
   let t ← head r
   if t.isAppOfArity ``Run.done 2 then
     unless (← head t.appArg!).isConstOf ``Bool.false do throwError "a control branch may fault"
     let vs ← head t.appFn!.appArg!
-    if vs.isAppOf ``List.nil then return (false, mkApp (mkConst ``empty) g.cs)
+    if vs.isAppOf ``List.nil then return .empty
     if vs.isAppOfArity ``List.cons 3 && (← head vs.appArg!).isAppOf ``List.nil then
       let v := vs.appFn!.appArg!
-      return (true, mkApp3 (mkConst ``singleton) g.cs v (← cover g.cs v))
+      return .singleton v
   if t.isAppOf ``Run.gap then throwError "a control branch has a gap"
   if let some (x, put) ← stuckOn r then
     let y ← head x
-    if ← isValue y then return ← close g (put y)
-  if let some next ← delta? r then return ← close g next
+    if ← isValue y then return ← branch N (put y)
+  if let some next ← delta? r then return ← branch N next
   throwError "cannot split the control branch at {r.getAppFn}"
+
+/-- Traverse the same branches as the certificate, recording only the control
+cases encountered. A container can change length. No size cutoff is assumed. -/
+private partial def collect (program : Program) (N r : Expr) (cases : Array Expr) : MetaM (Array Expr) := do
+  Core.checkSystem "control branches"
+  match ← branch N r with
+  | .empty => return cases
+  | .join a b => collect program N b (← collect program N a cases)
+  | .choose f => withLocalDeclD `x (mkConst ``V) fun x => collect program N (mkApp f x) cases
+  | .singleton v =>
+    let f ← withLocalDeclD `x (mkConst ``V) fun x => do
+      mkLambdaFVars #[x] (← caseOf program.prog.defs depth program.state v x)
+    return if cases.contains f then cases else cases.push f
+
+private partial def close (cs N pos r : Expr) : MetaM (Bool × Expr) := do
+  match ← branch N r with
+  | .empty => return (false, mkApp (mkConst ``empty) cs)
+  | .singleton v => return (true, mkApp3 (mkConst ``singleton) cs v (← cover cs v))
+  | .join a b =>
+    let (i, h) ← close cs N pos a
+    let (j, k) ← close cs N pos b
+    return (i || j, mkAppN (mkConst ``combine) #[cs, toExpr i, toExpr j, a, b, h, k])
+  | .choose f => withLocalDeclD `x (mkConst ``V) fun x => do
+    let (b, h) ← close cs N pos (mkApp f x)
+    return (b, mkAppN (mkConst ``choose) #[cs, toExpr b, N, pos, f, ← mkLambdaFVars #[x] h])
 
 def prove (ns : Name) (program : Program) : MetaM Unit := do
   let (P, K, init) := (mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
   let ty := mkConst ``V
-  let cases ← withLocalDeclD `x ty fun x => do
-    let vs ← valuesOf program.prog.defs x depth program.state
-    vs.mapM fun v => mkLambdaFVars #[x] v
   let fn ← mkArrow ty ty
-  let cs ← mkListLit fn cases
-  let proof ← withLocalDeclD `N (mkConst ``Nat) fun N => do
+  let (proof, count) ← withLocalDeclD `N (mkConst ``Nat) fun N => do
     withLocalDeclD `pos (← mkAppM ``LT.lt #[mkNatLit 0, N]) fun pos => do
-      let g : Goal := ⟨cs, N, pos⟩
       let p := mkApp P N
       let start ← mkAppM ``Act.call #[init, toExpr ([] : List Core)]
       let runInit ← mkAppM ``run #[mkApp (mkConst ``Program.prog) p, mkConst ``budget, toExpr ([] : List V), start]
-      let (live, first) ← close g runInit
+      let mut cases ← collect program N runInit #[]
+      let mut i := 0
+      while h : i < cases.size do
+        Core.checkSystem "control cases"
+        let f := cases[i]
+        cases ← withLocalDeclD `x ty fun x =>
+          collect program N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
+        i := i + 1
+      let cs ← mkListLit fn cases.toList
+      let (live, first) ← close cs N pos runInit
       unless live do throwError "no initial state for every size"
       let mut all := mkApp2 (mkConst ``nil) p cs
       let mut tail ← mkListLit fn []
@@ -212,16 +253,17 @@ def prove (ns : Name) (program : Program) : MetaM Unit := do
           let v := mkApp f x
           let holds ← mkAppM ``nice #[mkApp (mkConst ``Program.prog) p, mkApp (mkConst ``Program.invariants) p, v]
           unless (← head holds).isConstOf ``Bool.true do throwError "invariants not established for a control case"
-          let (b, h) ← close g (mkApp2 (mkConst ``Program.transition) p v)
+          let (b, h) ← close cs N pos (mkApp2 (mkConst ``Program.transition) p v)
           if program.deadlock && !b then throwError "a control case may deadlock"
           let withinOk := mkApp2 (mkConst ``SourceSem.Res.ok) (mkConst ``Bool) (toExpr true)
           mkLambdaFVars #[x] (mkAppN (mkConst ``step) #[p, cs, v, toExpr b,
             ← mkEqRefl withinOk, ← mkEqRefl (toExpr true), ← mkEqRefl (toExpr false), h])
         all := mkAppN (mkConst ``cons) #[p, cs, f, tail, h, all]
         tail := mkApp3 (mkConst ``List.cons [0]) fn f tail
-      mkLambdaFVars #[N, pos] (mkAppN (mkConst ``safe) #[P, K, init, cs, N,
+      let proof ← mkLambdaFVars #[N, pos] (mkAppN (mkConst ``safe) #[P, K, init, cs, N,
         ← mkEqRefl (toExpr ([] : List Constraint)), ← mkEqRefl (toExpr (none : Option Nat)), first, all])
+      return (proof, cases.size)
   declare (ns ++ `safe) (← safeGoal P K init) proof true
-  logInfo m!"symbolic-preservation (control cases={cases.length})"
+  logInfo m!"symbolic-preservation (control cases={count})"
 
 end F0.V11.Family.Control
