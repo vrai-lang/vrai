@@ -18,6 +18,18 @@ Scope = frozenset[str]
 Lets = dict[str, tuple[Node, "Lets", Scope]]  # by name: the value, and what was in scope there
 
 
+def simple(e: Node) -> bool:
+    """A value or a test of values. Never move a call, index or arithmetic operation ahead of its guard."""
+    k, v = kind(e)
+    if k in ("Path", "SelfValue", "Int", "Bool"):
+        return True
+    if k == "Field":
+        return simple(v["base"])
+    if k == "Unary":
+        return v["op"] == "Not" and simple(v["operand"])
+    return k == "Binary" and v["op"] in ("Eq", "Ne") and simple(v["lhs"]) and simple(v["rhs"])
+
+
 class Clausal:
     def __init__(self, graph: Node, owner: str, most: int) -> None:
         self.syntax, self.owner, self.most = Syntax(), owner, most
@@ -62,7 +74,13 @@ class Clausal:
                 found = [s.two("Implies", v["lhs"], b) for b in right]
             else:
                 left = self.parts(v["lhs"], lets, scope, calls, below)
-                found = [*left, *right] if v["op"] == "And" else [s.two("Or", a, b) for a in left for b in right]
+                if v["op"] == "And":
+                    found = [*left, *right]
+                elif len(left) > 1 and len(right) == 1 and simple(right[0]):
+                    # A shared guard may decide every clause before the writer needs the individual tests.
+                    found = [s.two("Or", right[0], a) for a in left]
+                else:
+                    found = [s.two("Or", a, b) for a in left for b in right]
                 found = found if below or len(found) > 2 else [e]
         elif k == "Quant" and v["quant"] == "All":
             names = [variable(b["pattern"]) for b in v["binders"]]
