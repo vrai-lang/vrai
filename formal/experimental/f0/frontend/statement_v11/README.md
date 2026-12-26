@@ -132,7 +132,7 @@ Every proof that ends in it lists the states of the model, so each result is fin
 ## With properties of branching time
 
 `BranchStatementV11.lean` covers `possibly`, `always_branch`, `inevitably`, `potentially_always` and `possibly_next` over formulas
-about one state, one inside another too, and Boolean combinations of all of those. It takes `PastStatementV11` as it is and adds `branched`, the places of the
+about one state, one inside another too, the first three also within a bound, and Boolean combinations of all of those. It takes `PastStatementV11` as it is and adds `branched`, the places of the
 properties that are judged here. Its outcomes are the older ones, `holds ks ps bs` with the properties of each kind that are
 proved, and `refuted k e` with a start, a path or a run that shows the failure. Both new ones include that the model is safe.
 

@@ -29,6 +29,7 @@ Change, Rule, HEADER, slug, failing = (past[x] for x in ("Change", "Rule", "HEAD
 STAY = "potentially_always(State::offline)"
 MUST = "inevitably(State::serving)"
 PARK = "possibly(State::parked)"
+LAST = "possibly(fn(s: State) { s.phase == 3 })"
 WAY = "always_branch(possibly(State::serving))"
 BACK = "StandbySync => any { State { route: PrimaryDown }, State { route: Serving } },"
 SPLIT = "0 => any { self.move_to(1), self.move_to(2) },"
@@ -79,11 +80,21 @@ SOURCES = [
              "possibly_next(State::completed && State::withdrew)")], "3.0 branching refuted start"),
     park("always_branch around possibly", f"always_branch({PARK})", "3.0 branching refuted path 2"),
     park("always around possibly", f"always({PARK})", "3.0 branching refuted path 2"),
+    # A bound
+    park("a bound", f"within(1) {{ {PARK} }}", HOLDS),
+    park("no change at all", f"within(0) {{ {PARK} }}", "3.0 branching refuted start"),
+    park("a bound inside", f"always_branch(within(1) {{ {PARK} }})", "3.0 branching refuted path 2"),
+    park("two changes", f"within(2) {{ {LAST} }}", HOLDS),
+    park("one change too few", f"within(1) {{ {LAST} }}", "3.0 branching refuted start"),
+    park("a bound on all along", "within(1) { always_branch(fn(s: State) { s.phase < 3 }) }", HOLDS),
+    park("one change too many", "within(2) { always_branch(fn(s: State) { s.phase < 3 }) }", "3.0 branching refuted path 3"),
+    park("a deadline to an operator", f"within(1) {{ leads_to(State::repaired, {PARK}) }}", "3.0 branching refuted path 2"),
     # What stays open
-    park("a bound inside", f"always_branch(within(1) {{ {PARK} }})", OPEN),
+    park("possibly_fair within a bound", "within(1) { possibly_fair(State::parked) }", OPEN),
+    park("a bound on potentially_always", "within(1) { potentially_always(State::parked) }", OPEN),
+    park("a bound on the past", "within(1) { once(State::parked) }", OPEN),
     park("possibly_fair inside", "possibly(possibly_fair(State::parked))", OPEN),
     park("eventually deep inside", "possibly(possibly(eventually(State::parked)))", OPEN),
-    park("a bound", f"within(1) {{ {PARK} }}", OPEN),
     park("possibly_fair", "possibly_fair(State::parked)", OPEN),
     park("eventually inside", "possibly(eventually(State::parked))", OPEN),
     park("eventually beside", f"{PARK} && eventually(State::parked)", OPEN),
@@ -124,13 +135,26 @@ RULES = [
          "(steps v).any fun w => !w.same v && f.value steps A m w", "(steps v).any fun w => f.value steps A m w",
          "Branch.value_iff"),
     Rule("the numbers are not compared with the steps", "V11BranchCert",
-         "all.every (nears steps r (f.value steps A m))", "all.every (fun v => true || nears steps r (f.value steps A m) v)",
+         "| .possibly f, .ranked r m => f.fits steps A all m && all.every (nears steps r (f.value steps A m))",
+         "| .possibly f, .ranked r m => f.fits steps A all m && all.every (fun v => true || nears steps r (f.value steps A m) v)",
          "Branch.value_iff"),
     Rule("one start is enough", "V11BranchCert", "c.base.starts.all (j.value c m)", "c.base.starts.any (j.value c m)",
          "holdsW_in"),
-    Rule("a run that waits shows a failure", "V11BranchCert", "goesOn c.base l &&", "true &&", "BranchContext.shown_sound"),
+    Rule("a run that waits shows a failure", "V11BranchCert", "&& goesOn c.base l) &&", "&& true) &&", "BranchContext.shown_sound"),
     Rule("a predicate may have no value", "V11BranchCert", "all.every j.answered && j.form.fits", "true && j.form.fits",
          "holdsW_in"),
+    Rule("a number may be too high for a path", "V11BranchCert",
+         "(steps v).all fun w => match r.find w with | some m => Nat.ble n (m + 1)",
+         "(steps v).all fun w => match r.find w with | some m => Nat.ble n (m + 2)", "nears_least"),
+    Rule("a goal may have a number that is not 0", "V11BranchCert", "(!Q v || Nat.beq n 0) &&", "(!Q v || true) &&",
+         "nears_least"),
+    Rule("a number may be too high for every run", "V11BranchCert",
+         "(steps v).any fun w => !w.same v && match r.find w with | some m => Nat.ble n (m + 1)",
+         "(steps v).any fun w => !w.same v && match r.find w with | some m => Nat.ble n (m + 2)", "forces_least"),
+    Rule("one change more than the bound", "V11BranchCert", "| some n => Nat.ble n k |", "| some n => Nat.ble n (k + 1) |",
+         "soon_near"),
+    Rule("a path past the bound shows a failure", "V11BranchCert", "Nat.ble rest.length k &&", "(Nat.ble rest.length k || true) &&",
+         "BranchContext.shown_sound"),
     # The meaning
     Rule("possibly asks for a whole run", "V11Branch", "∃ σ, p.Onward v σ ∧ ∃ n, f.At p P (σ n)",
          "∃ σ, p.Onward v σ ∧ ∀ n, f.At p P (σ n)", "Branch.possibly_iff"),
@@ -138,25 +162,37 @@ RULES = [
          "∃ σ, p.Onward v σ ∧ ∃ n, f.At p P (σ n)", "Branch.potentiallyAlways_iff"),
     Rule("possibly_next asks for any step", "V11Branch", "∃ w ∈ p.edges v, w ≠ v ∧ f.At p P w",
          "∃ w ∈ p.edges v, w = w ∧ f.At p P w", "Branch.no_next"),
+    Rule("always_branch within a bound stops a change early", "V11Branch",
+         "∀ σ, p.Onward v σ → ∀ n, changed σ 0 n ≤ k →", "∀ σ, p.Onward v σ → ∀ n, changed σ 0 n < k →", "Failing.Shows.start"),
+    Rule("inevitably has one change more", "V11Branch", "∀ σ, p.Onward v σ → ∃ n, changed σ 0 n ≤ k ∧",
+         "∀ σ, p.Onward v σ → ∃ n, changed σ 0 n ≤ k + 1 ∧", "Failing.Shows.start"),
+    Rule("a path that waits is as long as the bound", "V11Branch", "k < tr.length ∧ Changing tr ∧", "k < tr.length ∧ True ∧",
+         "Failing.Shows.start"),
     Rule("a property holds at one start", "V11Branch", "sat : ∀ v ∈ c.base.starts, j.At c.base v",
          "sat : ∃ v ∈ c.base.starts, j.At c.base v", "exclusiveW"),
     Rule("a property of the past is read twice", "V11Branch",
          "a.asked.unread && past.all (fun j => !decide (j.at_ = a.query.at_))", "a.asked.unread && past.all (fun _ => true)",
          "further_some"),
 ]
-ONE = "let (p, extra) ← branchFormula env state n d owner extra e\n      pure (f p, extra)"
+ONE = "let (p, extra) ← branchFormula env state n d bound owner extra e\n      pure (f p, extra)"
 READINGS = [
-    # What the reader does instead, and the first theorem of V11BranchPlain or V11BranchNested that fails.
-    ("possibly as always_branch", '"possibly" then one .possibly e', '"possibly" then one .alwaysBranch e', "road_said"),
+    # What the reader does instead, and the first theorem that fails of the module that SAID has for it, or V11BranchPlain.
+    ("possibly as always_branch", '"possibly" then bounded .possibly', '"possibly" then bounded .alwaysBranch', "road_said"),
     ("possibly_next as possibly", '"possibly_next" then one .possiblyNext e', '"possibly_next" then one .possibly e', "road_said"),
-    ("inevitably as possibly", '"inevitably" then one .inevitably e', '"inevitably" then one .possibly e', "road_said"),
+    ("inevitably as possibly", '"inevitably" then bounded .inevitably', '"inevitably" then bounded .possibly', "road_said"),
     ("potentially_always as always_branch", '"potentially_always" then one .potentiallyAlways e',
      '"potentially_always" then one .alwaysBranch e', "road_said"),
-    ("always as possibly", '"always" then one .alwaysBranch e', '"always" then one .possibly e', "road_said"),
+    ("always as possibly", '"always" then bounded .alwaysBranch', '"always" then bounded .possibly', "road_said"),
     ("an operator around possibly is left out", ONE, ONE.replace("f p,", "match p with | .possibly _ => p | _ => f p,"), "all_said"),
     ("possibly around an operator is left out", ONE,
      ONE.replace("f p,", "match f p with | .possibly (.alwaysBranch q) => .alwaysBranch q | q => q,"), "all_said"),
+    ("a bound is left out", "one (bound.elim f g) e", "one (bound.elim f fun i => (fun _ => f) (g i)) e", "near_said"),
+    ("the outer bound counts", "branchFormula env state n d (some i) owner extra e",
+     "branchFormula env state n d (some (bound.getD i)) owner extra e", "near_said"),
+    ("a deadline from the start only", "two (fun p q => .alwaysBranch (.implies p (.inevitablyWithin i q))) a b",
+     "two (fun p q => .implies p (.inevitablyWithin i q)) a b", "near_said"),
 ]
+SAID = {"all_said": "V11BranchNested", "near_said": "V11BranchBounded"}
 
 
 def data(model: str) -> str:
@@ -247,7 +283,7 @@ def reading(lane: Lane, what: str, old: str, new: str, first: str) -> list[Row]:
         code, out = lane.compile(d, module, source)
         if code:
             return [(name, "FAILED", f"{module}: {out[:300]}")]
-    module = "V11BranchNested" if first == "all_said" else "V11BranchPlain"
+    module = SAID.get(first, "V11BranchPlain")
     source = (HERE / f"{module}.lean").read_text()
     code, out = lane.compile(d, module, source)
     return [verdict(name, module, source, code, out, first)]
@@ -266,9 +302,10 @@ def main() -> None:
     lane.library()
     d = lane.out / "models"
     rows = run["models"](lane, d)
-    code, out = lane.compile(d, "V11BranchPlain", (HERE / "V11BranchPlain.lean").read_text())
-    if code:
-        raise SystemExit(out)
+    for module in ("V11BranchPlain", "V11BranchBounded"):
+        code, out = lane.compile(d, module, (HERE / f"{module}.lean").read_text())
+        if code:
+            raise SystemExit(out)
     rows += run["proofs"](lane, d, "V11BranchControls", "F0.V11.BranchControls")
     with ThreadPoolExecutor(limited(4)) as pool:
         jobs = [*(pool.submit(changed, lane, x) for x in SOURCES), *(pool.submit(rule, lane, x) for x in RULES),

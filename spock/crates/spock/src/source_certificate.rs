@@ -147,8 +147,16 @@ enum Asks {
     Past,
     /// At most how many steps that change the state.
     Within(u32),
-    /// Operators of branching time, none inside another one and none with a bound.
+    /// Operators of branching time, one inside another too, with or without a bound. None asks for a fair path.
     Branching,
+}
+
+impl Asks {
+    /// Whether Lean may say this of a property of which the engine's formula says `self`. A deadline over plain
+    /// predicates is the same formula there whether the source writes `leads_to` or the operators of branching time.
+    fn reads_as(self, said: Self) -> bool {
+        self == said || matches!((self, said), (Self::Within(_), Self::Branching))
+    }
 }
 
 /// A behavior that ends in a loop: its states ([`named_state`]), first state first, and the place of the one
@@ -1266,39 +1274,22 @@ fn asks(formula: &spock_ir::Temporal) -> Option<Asks> {
     match formula {
         Always(p) if matches!(**p, Past(_)) => Some(Asks::Past),
         Branch(p) => {
-            if plain(p) {
-                return Some(Asks::Branching);
+            if p.path_ops().any(|op| matches!(op, BranchOp::PossiblyFair(_))) {
+                return None;
             }
-            let BranchFormula::Paths(BranchOp::Always(None), p) = &**p else { return None };
-            let BranchFormula::Implies(_, q) = &**p else { return None };
-            match &**q {
-                BranchFormula::Paths(BranchOp::Inevitably(Some(k)), _) => Some(Asks::Within(*k)),
-                _ => None,
-            }
+            Some(deadline(p).map_or(Asks::Branching, Asks::Within))
         }
         _ => None,
     }
 }
 
-/// Whether no operator has a bound, and none asks for a fair path.
-fn plain(formula: &BranchFormula) -> bool {
-    match formula {
-        BranchFormula::State(_) => true,
-        BranchFormula::Not(p) => plain(p),
-        BranchFormula::And(p, q) | BranchFormula::Or(p, q) | BranchFormula::Implies(p, q) => {
-            plain(p) && plain(q)
-        }
-        BranchFormula::Paths(op, p) => {
-            let unbounded = match op {
-                BranchOp::Possibly(k) | BranchOp::Always(k) | BranchOp::Inevitably(k) => {
-                    k.is_none()
-                }
-                BranchOp::PotentiallyAlways | BranchOp::PossiblyNext => true,
-                BranchOp::PossiblyFair(_) => false,
-            };
-            unbounded && plain(p)
-        }
-    }
+/// The bound of a deadline over predicates of one state, as `within(k) { leads_to(p, q) }` is lowered.
+fn deadline(formula: &BranchFormula) -> Option<u32> {
+    let BranchFormula::Paths(BranchOp::Always(None), body) = formula else { return None };
+    let BranchFormula::Implies(p, q) = &**body else { return None };
+    let BranchFormula::Paths(BranchOp::Inevitably(Some(k)), goal) = &**q else { return None };
+    let still = |f: &BranchFormula| f.path_ops().next().is_none();
+    (still(p) && still(goal)).then_some(*k)
 }
 
 /// What an outcome says of such a property that was added to a safe model.
@@ -1651,8 +1642,13 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
                 && closed
                 && matches!(word, Word::Holds | Word::Fails)
             {
-                let field = if asks == Asks::Branching { "branching" } else { "past" };
-                found[field] = json!(true);
+                // A deadline can be written with the operators of branching time as well. Lean tells them apart.
+                if asks != Asks::Past {
+                    found["branching"] = json!(true);
+                }
+                if asks != Asks::Branching {
+                    found["past"] = json!(true);
+                }
             }
         }
     }
@@ -2073,7 +2069,7 @@ fn newer<'a>(
             // A newer reader takes only what the older ones have no meaning for.
             let read = match entry.asks {
                 Some(asks) => {
-                    model.asks(*property) == Some(asks)
+                    model.asks(*property).is_some_and(|asked| asked.reads_as(asks))
                         && (branching || asks != Asks::Branching)
                         && matches!(entry.standing, Judging::Unsupported(_))
                 }
@@ -2158,10 +2154,16 @@ fn forked(
     let shaped = match (failing, &all.failing) {
         (None, None) | (Some(_), Some(Failing::Start(_))) => true,
         (Some(_), Some(Failing::Path(states))) => {
-            !states.is_empty() && matches!(operator, Some(BranchOp::Always(None)))
+            let steps = states.len().checked_sub(1).and_then(|n| u32::try_from(n).ok());
+            steps.is_some_and(|steps| match operator {
+                Some(BranchOp::Always(k)) => k.is_none_or(|k| steps <= k),
+                // The state changes at each step, as often as the bound allows.
+                Some(BranchOp::Inevitably(Some(k))) => steps >= k,
+                _ => false,
+            })
         }
         (Some(_), Some(Failing::Run(lasso))) => {
-            lasso.closes() && matches!(operator, Some(BranchOp::Inevitably(None)))
+            lasso.closes() && matches!(operator, Some(BranchOp::Inevitably(_)))
         }
         _ => false,
     };
@@ -3391,12 +3393,13 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             // A deadline is a formula of branching time there, and no loop comes with its failure.
             (at("spock/examples/lease_deadline", "two_changes"), vec![Holds], None),
             (at("spock/examples/lease_deadline", "one_change"), vec![Fails], None),
-            // The rest of branching time has a word too, but not a bound or a fair path.
+            // The rest of branching time has a word too, with a bound too, but not a fair path.
             (at("spock/examples/recovery_routes", "can_wait_forever"), vec![Holds], None),
             (at("spock/examples/recovery_routes", "recovery_not_inevitable"), vec![Fails], None),
             (at("spock/examples/recovery_routes", "every_site_recoverable"), vec![Holds], None),
-            (at("spock/specs/recovery_choices", "recoverable"), vec![Holds, Unknown], None),
-            (at("spock/specs/recovery_choices", "no_rollback"), vec![Fails, Unknown], None),
+            (at("spock/specs/recovery_choices", "recoverable"), vec![Holds, Holds], None),
+            (at("spock/specs/recovery_choices", "no_rollback"), vec![Fails, Holds], None),
+            (at("spock/examples/snapshot_order", "both_orders_reachable"), vec![Holds], None),
             (branching("one_open"), vec![Holds, Holds, Unknown], None),
             (judging("faulty"), vec![Unknown], None),
             // The engine shows only the way to a state that is enough.
@@ -3707,6 +3710,9 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             BranchOp::Inevitably(None),
             BranchOp::PotentiallyAlways,
             BranchOp::PossiblyNext,
+            BranchOp::Possibly(Some(1)),
+            BranchOp::Always(Some(1)),
+            BranchOp::Inevitably(Some(1)),
         ] {
             assert_eq!(asked(paths(op)), Some(Asks::Branching), "{op:?}");
             assert_eq!(asked(Not(Box::new(paths(op)))), Some(Asks::Branching), "{op:?}");
@@ -3721,13 +3727,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             let below = Not(Box::new(Or(state(), Box::new(paths(op)))));
             assert_eq!(asked(on(op, below)), Some(Asks::Branching), "{op:?}");
         }
-        for op in [
-            BranchOp::Possibly(Some(1)),
-            BranchOp::Always(Some(1)),
-            BranchOp::Inevitably(Some(1)),
-            BranchOp::PossiblyFair(None),
-            BranchOp::PossiblyFair(Some(1)),
-        ] {
+        for op in [BranchOp::PossiblyFair(None), BranchOp::PossiblyFair(Some(1))] {
             assert_eq!(asked(paths(op)), None, "{op:?}");
             assert_eq!(asked(And(Box::new(paths(op)), state())), None, "{op:?}");
             // Around a plain one, inside it, and two deep.
@@ -3736,9 +3736,20 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert_eq!(asked(on(BranchOp::Always(None), inside.clone())), None, "{op:?}");
             assert_eq!(asked(inside), None, "{op:?}");
         }
-        // A deadline is no property of branching time here, though the front end writes it as one.
-        let due = Implies(state(), Box::new(paths(BranchOp::Inevitably(Some(2)))));
-        assert_eq!(asked(on(BranchOp::Always(None), due)), Some(Asks::Within(2)));
+        // A deadline over predicates is the front end's form of `leads_to`, and a source can write that form too.
+        let due = |p, q| Implies(Box::new(p), Box::new(on(BranchOp::Inevitably(Some(2)), q)));
+        let always = |body| asked(on(BranchOp::Always(None), body));
+        assert_eq!(always(due(*state(), *state())), Some(Asks::Within(2)));
+        let kinds = [Asks::Past, Asks::Within(2), Asks::Within(3), Asks::Branching];
+        for (a, b) in kinds.iter().flat_map(|a| kinds.map(|b| (*a, b))) {
+            let written = matches!((a, b), (Asks::Within(_), Asks::Branching));
+            assert_eq!(a.reads_as(b), a == b || written, "{a:?} {b:?}");
+        }
+        // With an operator on either side `leads_to` is no deadline of the older reader.
+        assert_eq!(always(due(paths(BranchOp::PossiblyNext), *state())), Some(Asks::Branching));
+        let near = paths(BranchOp::Possibly(Some(2)));
+        assert_eq!(always(due(*state(), near)), Some(Asks::Branching));
+        assert_eq!(always(due(*state(), paths(BranchOp::PossiblyFair(None)))), None);
     }
 
     #[test]
@@ -3796,18 +3807,24 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let (start, path) = (json!({"start":{}}), json!({"path":[{},{}]}));
         let run = json!({"run":{"states":[{},{}],"back":0}});
         let plain = |model: &str| control("v11_branch/controls/plain", model);
+        let bounded = |model: &str| control("v11_branch/controls/bounded", model);
         for (read, position, right) in [
             (plain("not_possible"), 5, vec![&start]),
             (plain("not_always"), 5, vec![&start, &path]),
             (plain("not_inevitable"), 5, vec![&start, &run]),
             (plain("not_both"), 5, vec![&start]),
+            (bounded("too_soon"), 3, vec![&start]),
+            (bounded("not_away_for_two"), 3, vec![&start, &path]),
+            // One change, where the bound has five and then one.
+            (bounded("round_for_five"), 3, vec![&start, &run]),
+            (bounded("too_slow"), 3, vec![&start, &path, &run]),
         ] {
             let name = read.program.model.name.clone();
             let heard = hear(&read).unwrap();
             assert_eq!(heard.words, [Word::Fails], "{name}");
             let said = |failing: &serde_json::Value| {
                 json!({"status":"refuted","engine":"finite","semantics":"v1.1","states":4,
-                    "scope":{"omitted":[["expect",6]],"constraints":[],"pending":[]},
+                    "scope":{"omitted":[["expect",position + 1]],"constraints":[],"pending":[]},
                     "failure":{"propertyFalse":{"position":position,"index":0}},
                     "branching":{"request":"sent","failing":failing,"properties":[{"position":position,"index":0,
                         "standing":{"unsupported":"temporal"},"asks":"branching","open":false}]}})
