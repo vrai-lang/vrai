@@ -271,9 +271,9 @@ SOURCES += [
      "inductive = [State::none];", "invalid or unsupported: inductive"),
     own_ok("a Result beside an own Ok", "known", "self.reply != Some(Missing)",
            "{ let r: Result<Int, Int> = Err(1); self.reply != Some(Missing) }", "reserved name"),
-    own_ok("a question mark beside an own Ok", "answered", REPLY,
-           "fn first(s: Seq<Int>) -> Option<Int> {\n    let x = Some(s[0])?;\n    Some(x)\n}\n\n"
-           f"{REPLY}\n    let y = first([1]);", "expression"),
+    own_ok("a Result question mark beside an own Ok", "answered", REPLY,
+           "fn pass(r: Result<Int, Int>) -> Result<Int, Int> { let x = r?; r }\n\n"
+           f"{REPLY}\n    let y = pass(Err(1));", "reserved name"),
     own_ok("a match without the own Err", "answered", "| Missing | Failed(Int)", "| Missing | Err | Failed(Int)",
            "match is not exhaustive"),
     ("a Result beside an own Err", CONTROLS / "reading.spock", "r0", "fn half(",

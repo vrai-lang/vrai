@@ -177,7 +177,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Elab.lean": {
    "group": "new",
-   "sha256": "acd87834fe7d2b78824781c329b1b9881132cf3313fab0dbd65016761ad2d4fb"
+   "sha256": "196d79150bd656b3fd39c5462720e2065f5d10dd31302f6e2fef37fb6abff4ba"
   },
   "formal/experimental/f0/frontend/v11/V11Float.lean": {
    "group": "new",

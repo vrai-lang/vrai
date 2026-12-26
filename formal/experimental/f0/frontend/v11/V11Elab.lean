@@ -1060,6 +1060,7 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
 
 /-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
+  let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
   let value := fun (d, j, (load : Payload)) => match load with
     | .none => pure (Core.lit (.con j []), Ty.data d)
     | _ => no "constructor arguments" s
@@ -1069,21 +1070,25 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
-    if x.text == "None" then
-      return (.lit (.con 0 []), match hint with | some (.opt t) => .opt t | _ => .opt .never)
+    if x.text == "None" then return absent
     if let some r := ctorNamed env hint x.text then return ← value r
     let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
       | .atoms ls => (position (· == x.text) ls).map (i, ·)
       | _ => none
     let [(d, j)] := atoms | throw (.name x.text)
     return (.lit (.con j []), .data d)
-  | [_, x] => match ctorPath env hint p with
+  | [owner, x] => do
+    if owner.text == "?" && x.text == "None" then return absent
+    match ctorPath env hint p with
     | some r => value r
     | none => throw (.name x.text)
   | _ => no "path" s
 
 def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
+  let failure := fun e => do
+    let some (.res t u) := hint | no "result type" s
+    pure (mkCon 1 [← r.check ls u e], Ty.res t u)
   let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
     unless f.selfParam.isNone do no "function receiver" s
     pure (Core.call i (← r.arguments env owner ls f args s), ← result env owner f)
@@ -1105,9 +1110,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | "Ok", [e] => do
       let some (.res t u) := hint | no "result type" s
       return (mkCon 0 [← r.check ls t e], .res t u)
-    | "Err", [e] => do
-      let some (.res t u) := hint | no "result type" s
-      return (mkCon 1 [← r.check ls u e], .res t u)
+    | "Err", [e] => failure e
     | "maps", [k, v] => do
       let (ck, .set tk) ← r.inf ls none k | no "maps" s
       let (cv, .set tv) ← r.inf ls none v | no "maps" s
@@ -1126,6 +1129,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
+  | ["?", "Err"], [e] => failure e
   | ["Option", "Some"], [e] => do
     -- Spock infers this qualified form from the payload only.
     if let some (.opt _) := hint then no "call" s
@@ -1841,7 +1845,9 @@ private def leadingTry : Nat → Expr → Option (Expr × Expr)
     | _ => none
 
 /-- Only the success arm runs the remaining statements after `let p = e?;`.
-The payload name cannot be written in source. -/
+The patterns resolve against the scrutinee type. For expressions use a
+payload binder and a constructor qualifier that source cannot spell, so
+no binding in scope can capture the generated references. -/
 private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
   | [], tail => match leadingTry depth tail with
     | none => ([], tail)
@@ -1859,18 +1865,18 @@ where
     let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
     let arm := fun (c : String) (body : Expr) =>
       Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
+    let builtin := fun (ctor : String) => Expr.mk (.path ⟨[⟨"?", s⟩, ⟨ctor, s⟩], s⟩) s
     if opt then
       let absent : Path := ⟨[⟨"None", s⟩], s⟩
-      .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (.mk (.path absent) s) s]) s
+      .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (builtin "None") s]) s
     else
       .mk (.match_ e [arm "Ok" body,
-        arm "Err" (.mk (.call (.mk (.path ⟨[⟨"Err", s⟩], s⟩) s) [.mk none name]) s)]) s
+        arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
 
-def functionBody (env : Env) (ls : Locals) (ret : Ty) (f : FnItem) : Expr :=
+def functionBody (env : Env) (ret : Ty) (f : FnItem) : Expr :=
   let .mk ss tail s := f.body
-  -- Keep generated constructors clear of source declarations and parameters.
   let (ss, tail) := match ret with
-    | .opt _ => if ls.any (·.1 == "None") then (ss, tail) else early true ss tail
+    | .opt _ => early true ss tail
     | .res .. => if env.ownOk then (ss, tail) else early false ss tail
     | _ => (ss, tail)
   .mk (.block (.mk ss tail s)) f.span
@@ -1880,7 +1886,7 @@ def compileFn (env : Env) (c : Callable) : M Core := do
   unless c.item.typeParams.isEmpty do throw (.frame "generic function")
   let ls ← parameters env c
   let ret ← typeOf env depth c.item.ret
-  (elaborator elabFuel env).check ls ret (functionBody env ls ret c.item)
+  (elaborator elabFuel env).check ls ret (functionBody env ret c.item)
 
 def compileAct (env : Env) (c : Callable) : M Act := do
   let env := scopeOf env c

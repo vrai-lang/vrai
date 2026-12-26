@@ -622,7 +622,10 @@ The qualified constructor `Option::Some(x)` can infer its type from `x`.
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from the first operand of a call, unary or binary expression in a
 top-level binding or return. It never moves a later operand ahead of an
-earlier one or out of a short-circuit branch.
+earlier one or out of a short-circuit branch. The generated match uses
+the scrutinee type for its patterns and an internal qualifier for the
+returned constructor. Local names cannot replace the propagated `None`
+or `Err` value.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between

@@ -258,7 +258,7 @@ def compiled (env : Env) (bounds : Bool) (x : String) (t : Ty) (c : Callable) : 
   let u ← typeOf env depth c.item.ret
   match c.item.kind with
   | .action => .inr <$> r.act ls u (.mk (.block c.item.body) c.item.span)
-  | .fn => .inl <$> r.check ls u (functionBody env ls u c.item)
+  | .fn => .inl <$> r.check ls u (functionBody env u c.item)
 
 def raiseProg (env : Env) (bounds : Bool) (x : String) (ar : Arity) (p : Prog) : M Prog := do
   let some (_, t, _) := env.consts.find? (·.1 == x) | throw (.name x)

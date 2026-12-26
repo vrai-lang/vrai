@@ -81,9 +81,9 @@ impl State {
         (0..13).subsets().len() > 0
     }
 
-    // The v1.1 elaborator does not read an order of strings.
+    // The v1.1 elaborator does not admit strings as set elements.
     fn worded(self, next: State) -> Bool {
-        "a" < "b"
+        {"a", "b"}.len() == 2
     }
 
     // More subsets than the engine goes over, or Lean.

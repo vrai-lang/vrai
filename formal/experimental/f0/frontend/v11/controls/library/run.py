@@ -163,7 +163,37 @@ OK, ERR = "let r: Result<Int, Int> = Ok(", "let r: Result<Int, Int> = Err("
 TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
+SHADOW_NONE = """
+fn pass(opt: Option<Int>) -> Option<Int> {
+    let None: Option<Int> = Some(42);
+    let x = opt?;
+    Some(x)
+}
+"""
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("try ignores local None on absence", SHADOW_NONE, "pass(None) == None", SAFE, None),
+    ("try cannot return a local Some for absence", SHADOW_NONE, "pass(None) == Some(42)", FALSE, None),
+    ("try ignores constructor names bound by parameters", """
+fn pass(None: Option<Int>, Some: Int, opt: Option<Int>) -> Option<Int> {
+    let x = opt?;
+    opt
+}
+""", "pass(Some(42), 0, None) == None", SAFE, None),
+    ("try keeps an error despite local constructor names", """
+fn pass(r: Result<Int, Int>) -> Result<Int, Int> {
+    let Err = 0;
+    let Ok = 1;
+    let x = r?;
+    r
+}
+""", "let r: Result<Int, Int> = Err(7); pass(r) == r", SAFE, None),
+    ("Option question mark beside an own Ok", """
+type Reply = | Ok | Missing
+fn first(s: Seq<Int>) -> Option<Int> {
+    let x = Some(s[0])?;
+    Some(x)
+}
+""", "first([self.n]) == Some(self.n)", SAFE, None),
     ("scalar Int receiver", "impl Int { fn dbl(self) -> Int { self * 2 } }\n",
      "self.n.dbl() == self.n * 2", SAFE, None),
     ("scalar Bool receiver inverts", "impl Bool { fn flip(self) -> Self { !self } }\n",
