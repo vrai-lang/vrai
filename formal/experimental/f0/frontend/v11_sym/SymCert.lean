@@ -151,7 +151,8 @@ that may fault or lacks fuel gives nothing. The range may be empty. -/
 def rangeOf (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) : Option (Atom × Atom) :=
   match n, d with
   | _ + 1, .lit (.list (.int z :: vs)) =>
-    if consecutive (z + 1) vs then some (.const z, .const (z + vs.length)) else none
+    -- A singleton has no split to avoid and keeps its finite certificate.
+    if !vs.isEmpty && consecutive (z + 1) vs then some (.const z, .const (z + vs.length)) else none
   | m + 1, .op (.range inclusive) args => match sEvals (sev p c m env) args with
     | .ok [a, b] => match a.form c, b.form c with
       | some x, some y => some (x, if inclusive then y else y.sub (.const 1))
@@ -487,7 +488,8 @@ theorem rangeOf_sound {p : Prog} {c : Cube} {n env d x y ρ} (sat : c.Sat ρ) (h
     rename_i rest
     cases h
     refine ⟨.int z :: vs, rfl, fun w => ?_⟩
-    have all : consecutive z (.int z :: vs) = true := by simp [consecutive, rest]
+    simp only [Bool.and_eq_true] at rest
+    have all : consecutive z (.int z :: vs) = true := by simp [consecutive, rest.2]
     rw [consecutive_mem all, const_eval, const_eval, List.length_cons]
     rw [show z + ((vs.length + 1 : Nat) : Int) - 1 = z + vs.length by omega]
   rename_i m inclusive args
