@@ -201,11 +201,14 @@ the event. Those that are false of the state that refuted the first one are left
 
 ## When the writer needs long
 
-The writer goes through all branches in order, so a failure can be behind many that close. It first gets 10 CPU s. If that is not
-enough, single changes of known states are tried, which mostly finds a failure in a second or two. If that finds none either, all
-candidates that speak of every state are used at once, except the laws, and only when none of them is left does the writer get its
-whole time. If time is all that was missing, the next way to treat numbers goes on with the same candidates. A bound that takes the
-place of a refuted one is used at once.
+The writer goes through branches in order, so a failure can be behind many that close. It first gets 10 CPU s. If that is
+too short, discovery tries changes to known states and stops at the first failure of induction. After a success it tries
+this search first for the same way of treating numbers. A search that finds nothing returns to the writer and restores
+the original order. Only the writer can produce a certificate.
+
+If neither attempt settles the question, all candidates that speak of every state are used at once, except the laws, and
+only when none of them is left does the writer get its whole time. If time is all that was missing, the next way to treat
+numbers goes on with the same candidates. A bound that takes the place of a refuted one is used at once.
 
 ## What a certificate keeps
 
@@ -274,7 +277,7 @@ stays that the proof does not need, and that the audit for general proofs refuse
 that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
-`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away.
+`spent` checks recovery after a writer timeout and a violation without time to replay it, and `unaudited` takes the audit of a ranking away.
 `ranking` checks that discovery writes one safety certificate for a ranking alone and still proves the ranking after a step property fails.
 `dealt` starts from every way to give each key a value, and the audit must find
 one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.

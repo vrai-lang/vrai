@@ -141,6 +141,7 @@ class Auto(Synth):
         self.log = Log(self.dir / "log.jsonl")
         self.ways: list[dict[str, int]] = []  # how numbers can be treated, and the place of the way that is used
         self.way = 0
+        self.nearby_way: int | None = None  # split on which probing found a failure after the writer timed out
         self.options: list[str] = []
         self.needs: dict[str, list[str]] = {}  # what is listed of the numbers, and what fails without
         self.cases: dict[str, dict[str, int]] = {}  # by phase: what the last certificate asks about numbers
@@ -424,16 +425,22 @@ class Auto(Synth):
     # The writer
 
     def quick(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
-        """The writer goes through all branches in order, and a failure may be behind many that close. So it first gets a little
-        time. If that is not enough, single changes of known states are tried. `Slow` says that neither came to an answer."""
-        try:
-            return self.ask_writer(clauses, name, more, self.policy.leash)
-        except Open as e:
-            if e.kind != "timeout":
-                raise
-        self.stopped = False
-        for x in self.nearby(clauses, [])["own"]:
-            return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+        """Try both the writer on a short leash and single changes of known states. Once the latter finds a failure
+        after a timeout, try it first on this split until it misses. Only the writer can close the frame."""
+        first = self.nearby_way == self.way
+        for search in (first, not first):
+            if search:
+                for x in self.nearby(clauses, [], first=True)["own"]:
+                    self.nearby_way = self.way
+                    return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+                self.nearby_way = None
+                continue
+            try:
+                return self.ask_writer(clauses, name, more, self.policy.leash)
+            except Open as e:
+                if e.kind != "timeout":
+                    raise
+                self.stopped = False
         raise Slow
 
     def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:

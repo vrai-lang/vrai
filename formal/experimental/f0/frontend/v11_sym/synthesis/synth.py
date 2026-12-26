@@ -275,13 +275,13 @@ class Synth:
             self.log.say("question-stopped", by=done.killed, left=missing)
         return lines + [{"status": "unknown", "why": "timeout" if done.killed else "skipped"}] * missing
 
-    def nearby(self, assumed: list[Clause], goals: list[Cube]) -> dict[str, Any]:
-        """A bounded search for failures of induction next to known states: some for the frame, and the first for each goal."""
+    def nearby(self, assumed: list[Clause], goals: list[Cube], *, first: bool = False) -> dict[str, Any]:
+        """Find failures of induction next to known states. With no goals, `first` asks for only one frame failure."""
         graph = self.hint([c.text for c in assumed] + [self.language.clause(g) for g in goals])
         (self.dir / "near.json").write_text(json.dumps(self.met * 20 + self.sample.states))
         done = self.probe("nearby", "graph.json", self.name, graph, "synth", "near.json", f"tries={NEARBY}",
                           f"assumed={len(self.language.invariants) + len(assumed)}", f"seed={self.random.randrange(1 << 30)}",
-                          *self.options)
+                          f"first={int(first)}", *self.options)
         self.drop(graph)
         lines = [json.loads(x) for x in done.said.splitlines() if x.startswith("{")]
         found = lines[0] if lines else {"tried": 0, "inside": 0, "own": [], "lost": []}

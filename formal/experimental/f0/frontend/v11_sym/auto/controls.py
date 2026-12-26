@@ -20,6 +20,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import propose  # noqa: E402
+from limits import Done  # noqa: E402
 from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E402
 
 MODELS = HERE / "development"
@@ -360,7 +361,30 @@ def environment(b: Bench) -> None:
 
 
 def spent(b: Bench) -> None:
-    """A run that fails, found when no CPU time is left to replay it. That is no refutation, and no crash."""
+    """A stopped writer can still leave time for search. A stopped replay cannot establish a violation."""
+    # Simulate only the first writer timeout. The real probe must find the failure and the writer must
+    # still certify the strengthened frame when the probe finds no more failures.
+    run = propose.Budget.run
+    attempts: list[bytes] = []
+
+    def slow(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
+        if command[0] == b.paths["writer"] and command[5] == "discovery.json":
+            attempts.append((cwd / str(command[3])).read_bytes())
+            if len(attempts) == 1:
+                return Done(-9, "", 0, 0, "cpu")
+        return run(budget, command, cwd, most)
+
+    with mock.patch.object(propose.Budget, "run", slow):
+        r = attempt(b.request("slow", {"lease": source("lease")}, "six"), b.paths, "slow", prove_it=False)
+    log = b.paths["out"] / "slow" / "request_six" / "log.jsonl"
+    probes = [x for x in map(json.loads, log.read_text().splitlines()) if x["event"] == "nearby"]
+    need(bool(probes) and bool(probes[0]["own"]) and 0 < probes[0]["tried"] < propose.synth.NEARBY,
+         f"the search stops on its first witness: {[x['tried'] for x in probes]} trials")
+    need(r["outcome"] == "proposed" and len(attempts) > 1 and attempts.count(attempts[0]) == 1,
+         f"after a timeout the writer gets a stronger frame: {r['outcome']}, {len(set(attempts))} distinct of {len(attempts)}")
+    need(not probes[-1]["own"] and probes[-1]["tried"] == propose.synth.NEARBY,
+         "without a witness the search still uses all trials")
+
     honest = Auto.load
 
     def load(auto: Auto) -> None:
