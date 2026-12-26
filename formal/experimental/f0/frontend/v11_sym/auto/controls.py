@@ -271,20 +271,21 @@ def needless(b: Bench) -> None:
                 made.append(self)
         return Kept
 
-    def judged(at: str) -> tuple[list[Any], str]:
+    def judged(at: str) -> tuple[list[Any], str, list[str]]:
         receipt = attempt(b.request(at, {"parcel": source("parcel")}, "three"), b.paths, at)
         need((receipt["outcome"], receipt.get("scope")) == ("safe", "full"), f"{at}: a proof ({receipt['detail'][:120]})")
         clauses = json.loads((b.paths["out"] / at / "strategy.json").read_text())["invariants"]
-        return clauses, audits.report(made[-1], "General", "Proof", "result")["verdict"]
+        said = audits.report(made[-1], "General", "Proof", "result")
+        return clauses, said["verdict"], said["reasons"]
 
     with mock.patch.object(propose, "prover", prover):
-        clauses, verdict = judged("needed")
+        clauses, verdict, reasons = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
-        need(verdict == "general", f"the proof is general: {verdict}")
+        need(verdict == "general", f"the proof is general: {verdict} {reasons}")
         # Every candidate goes to the writer at once, and what is not needed stays.
         with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
                 mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
-            clauses, verdict = judged("all_kept")
+            clauses, verdict, _ = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
 

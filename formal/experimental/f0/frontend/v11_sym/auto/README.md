@@ -337,6 +337,10 @@ just controls BUILD OUT LEAN DUMP TOOLS
 Hosted, from `..`: `just hosted <branch> "auto"` runs the controls, and `just hosted <branch> "auto:PATH.spock::model ..."` takes
 requests, one job for each. PATH is from the root of the repository. An open request fails its job.
 
+A pull request that changes the proposer, a certificate writer or an audit runs `needless` by itself
+(`.github/workflows/general-form.yml`). It fails if the audit for general proofs does not call a fresh proof general. It is
+no gate and counts nothing.
+
 ## Controls
 
 `controls.py` checks that a proposal cannot read the repository; that names, places, layout and comments change nothing; that a
