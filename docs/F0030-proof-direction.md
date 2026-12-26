@@ -185,6 +185,11 @@ shortcut labels and research notes. The material findings follow.
   and [Veil](https://github.com/vrai-lang/vrai/issues/600) for executable correspondence.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
+* [Experimental conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence)
+  uses a local check over a finite safety closure when every change on a suffix
+  must satisfy a family of action predicates. It requires a fair extension from
+  each reachable state. The implication can hold with an impossible antecedent.
+  This draft statement is outside the certification driver and the ledger.
 
 ## PROPOSED hosted replay budgets
 

@@ -1,0 +1,6 @@
+# Experimental, outside the certification driver and the ledger.
+prove build lean dump entry +models:
+    python3 -B run.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{models}}
+
+controls build lean dump spock:
+    python3 -B controls.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}}
