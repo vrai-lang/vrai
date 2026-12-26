@@ -72,6 +72,8 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
 # The same for a proposal about a model without states, which evaluates the assumptions in the interpreter.
 STATELESS_SECONDS = 1800
+# The most states that a request can ask to replay, as Select.lean has it. Here it only decides what a refusal says.
+CEILING = 100_000
 # A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
 # for each program that writes a certificate. A model without a proof usually ends there.
 ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
@@ -1438,6 +1440,17 @@ def stopped(error: BaseException) -> str:
     return "checker unavailable or malformed evidence"
 
 
+def hinting(result: dict, request: dict) -> dict:
+    """A refusal of a model past the cap also says that its states were not replayed, and how to ask for more."""
+    found = request.get("engine")
+    if result["status"] != "unverified" or not (isinstance(found, dict) and "large" in found):
+        return result
+    said = f"{result['reason']}; its states were not replayed, since there are more than {request['limit']}"
+    if request["limit"] < CEILING:
+        said += f" (--experimental-source-limit allows up to {CEILING})"
+    return dict(result, reason=said)
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """One routing for every model: a violation that the search found, else a proof from the proposer, and the finite
     route unless that proof is full. A model with more states than a replay may hold has no finite route but the proof
@@ -1445,7 +1458,7 @@ def check(request: dict, digest: str | None = None) -> dict:
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
-        return searched(lean, lib, request, digest)
+        return hinting(searched(lean, lib, request, digest), request)
     digest = digest or digest_of(request)
     try:
         induction, violated = induced(lean, lib, request, digest)
@@ -1468,7 +1481,7 @@ def check(request: dict, digest: str | None = None) -> dict:
         named = past and not result["reason"].startswith("limit: state count")
         route = "from the declared invariants" if named else "on the finite route"
         result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
-    return result
+    return hinting(result, request)
 
 
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:

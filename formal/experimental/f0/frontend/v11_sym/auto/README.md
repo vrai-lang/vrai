@@ -72,7 +72,8 @@ The other six are open for the reasons above.
    - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)
    - clauses from the counterexamples to induction, by the loop of [`../synthesis`](../synthesis/README.md)
 
-   A candidate that a step does not keep is dropped. When a certificate closes, clauses that it does not need are left out, below.
+   A candidate waits until a failure asks for it, below, and one that a step does not keep is dropped. When a certificate closes,
+   clauses that it does not need are left out, below.
 4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least. The checker's rule for a
    refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
@@ -108,6 +109,19 @@ contradicts. If a step loses a bound, the next number is offered, and after a fe
 No bound is assumed. It is an invariant like any other, and overflow stays a possible outcome in the claim. Three controls hold it to
 that: an integer that grows without end stays open, one that overflows after three steps is refuted, and the kernel refuses the
 certificate of the guarded model for the one without its guard.
+
+## When a candidate is used
+
+Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the writer starts with
+the declared invariants. A failure of induction has a state from which a step fails. The first waiting candidate that is false of
+that state is used, and the writer tries again. The order is: predicates of the source, what `init` requires, pairs, bounds, laws. If
+the failure has no state, the next kind is used as a whole. Only when no candidate excludes the state is one dropped or a new clause
+searched for. The questions of that search still assume every candidate, because each is about one step only.
+
+A sample can miss a late event altogether, such as a commit that needs every participant. The candidate is then that it never
+happens, and a step refutes that. What the candidate says of the states that do have the event can still be true, so in its place
+come the clauses "where it has happened, that other thing is not so", one for each value that no known state shows together with
+the event. Those that are false of the state that refuted the first one are left out.
 
 ## What a certificate keeps
 

@@ -89,11 +89,20 @@ class Routing(unittest.TestCase):
         finite, induction = said("unverified"), dict(said("unverified"), reason="no symbolic proof: language")
         proposer = "; by the proposer: no symbolic proof: language"
         self.assertEqual(self.route(induction, finite)["reason"], "resource limit (on the finite route)" + proposer)
+        past = ("; its states were not replayed, since there are more than 2000"
+                " (--experimental-source-limit allows up to 100000)")
         self.assertEqual(self.route(induction, finite, engine={"large": True})["reason"],
-                         "resource limit (from the declared invariants)" + proposer)
+                         "resource limit (from the declared invariants)" + proposer + past)
         limit = dict(finite, reason="limit: state count, without an attempt by induction: no rule")
         self.assertEqual(self.route(induction, limit, engine={"large": True})["reason"],
-                         limit["reason"] + " (on the finite route)" + proposer)
+                         limit["reason"] + " (on the finite route)" + proposer + past)
+        # At the ceiling there is nothing more to ask for. A failing behavior keeps the proposer out, and says it too.
+        lasso = dict(large=True, temporal=dict(answers=["fails"], lasso={}))
+        for limit, engine in [(100_000, {"large": True}), (100_000, lasso), (2000, lasso)]:
+            said_ = self.route(induction, finite, engine=engine, limit=limit)["reason"]
+            self.assertEqual(said_.endswith(f"; its states were not replayed, since there are more than {limit}"),
+                             limit == 100_000)
+            self.assertEqual(said_.endswith(past), limit == 2000)
         self.assertEqual(self.route(induction, finite, engine={"trace": []}), finite)
 
     def test_a_route_that_raises_keeps_the_reason_of_the_other_and_stops_neither(self) -> None:

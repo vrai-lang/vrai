@@ -1,0 +1,51 @@
+// A capsule lifts off when control has heard from all of its crew. Until then each of them may still leave, so few of the runs that
+// are drawn at random come to a lift-off, and a small sample has none. Many clauses are true here, and six of them are a proof.
+type Crew;
+type Mode = | Waiting | Ready | Flying | Gone
+
+struct State {
+    mode: Map<Crew, Mode>,
+    said: Set<Crew>,
+    heard: Set<Crew>,
+    lifted: Bool,
+}
+
+impl State {
+    action empty() -> State {
+        State { mode: { c -> Waiting for c: Crew }, said: {}, heard: {}, lifted: false }
+    }
+    action sit(self, c: Crew) -> State {
+        require self.mode[c] == Waiting;
+        Self { ..self, mode: self.mode.update(c, Ready), said: self.said | {c} }
+    }
+    action leave(self, c: Crew) -> State {
+        require self.mode[c] == Waiting;
+        Self { ..self, mode: self.mode.update(c, Gone) }
+    }
+    action hear(self, c: Crew) -> State {
+        require c in self.said;
+        Self { ..self, heard: self.heard | {c} }
+    }
+    action lift(self) -> State {
+        require self.heard == { c for c: Crew };
+        Self { ..self, lifted: true }
+    }
+    action fly(self, c: Crew) -> State {
+        require self.lifted && self.mode[c] != Flying;
+        Self { ..self, mode: self.mode.update(c, Flying) }
+    }
+    action next(self) -> State {
+        any { any c: Crew { any { self.sit(c), self.leave(c), self.hear(c), self.fly(c) } }, self.lift() }
+    }
+
+    fn together(self) -> Bool {
+        all a: Crew, b: Crew { !(self.mode[a] == Flying && self.mode[b] == Gone) }
+    }
+    // Wrong: the others may still wait to be told to fly.
+    fn at_once(self) -> Bool {
+        all a: Crew, b: Crew { !(self.mode[a] == Flying && self.mode[b] == Ready) }
+    }
+}
+
+model five { type Crew = {c1, c2, c3, c4, c5}; init = State::empty; next = State::next; deadlock = false; invariants = [State::together]; }
+model hasty { type Crew = {c1, c2, c3, c4, c5}; init = State::empty; next = State::next; deadlock = false; invariants = [State::at_once]; }
