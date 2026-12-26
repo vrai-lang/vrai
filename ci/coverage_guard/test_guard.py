@@ -152,7 +152,7 @@ class Guard(unittest.TestCase):
         checker = observe.load(guard.ROOT / guard.CHECKER)
         directory = f"{guard.FRONTEND}/statement_v11/"
         pins = {directory + name for name in (*checker.MANIFESTS.values(), checker.OMISSION[1],
-                                              checker.INDUCTIVE[1], checker.HIDDEN[1])}
+                                              checker.INDUCTIVE[1], checker.HIDDEN[1], checker.CONTINUATION[1])}
         code = guard.route(guard.READS | guard.library())
         self.assertEqual({path for path in code if path.startswith(directory) and path.endswith(".json")}, pins)
         trace = [f'1 open("{guard.ROOT / path}", O_RDONLY) = 3' for path in pins]

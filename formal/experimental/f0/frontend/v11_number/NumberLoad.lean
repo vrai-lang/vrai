@@ -17,13 +17,13 @@ open SourceSem (Gap Res)
 
 /-! ## The constant -/
 
-theorem fits {n : Int} (low : 0 ≤ n) (high : n ≤ highest true 64) : fit true 64 n = .ok (.int n) := by
+theorem fits {n : Int} (low : lowest true 64 ≤ n) (high : n ≤ highest true 64) : fit true 64 n = .ok (.int n) := by
   unfold fit
-  rw [Sym.ile_iff.mpr (show lowest true 64 ≤ n from Int.le_trans (by decide) low), Sym.ile_iff.mpr high]
+  rw [Sym.ile_iff.mpr low, Sym.ile_iff.mpr high]
   rfl
 
 /-- A literal that fits is its own value, where an integer is declared. -/
-theorem closed_number {env : Env} {t : Ty} {n : Int} {s} (is : t = .int ∨ t = .nat) (low : 0 ≤ n)
+theorem closed_number {env : Env} {t : Ty} {n : Int} {s} (is : t = .int ∨ (t = .nat ∧ 0 ≤ n)) (low : lowest true 64 ≤ n)
     (high : n ≤ highest true 64) : closed env t (.mk (.int n) s) = .ok (.ok (.int n)) := by
   have lit : ∀ h, h = some .int ∨ h = some .nat →
       (elaborator elabFuel env).inf [] h (.mk (.int n) s) = .ok (.lit (.int n), .int) := by
@@ -32,21 +32,38 @@ theorem closed_number {env : Env} {t : Ty} {n : Int} {s} (is : t = .int ∨ t = 
     change Rec.expr (elaborator 11999 env) env [] h (.mk (.int n) s) = _
     unfold Rec.expr
     rcases k with rfl | rfl <;> simp only [fits low high] <;> rfl
-  have neg : isNeg n = false := by
-    unfold isNeg
-    cases e : ilt n 0 with
-    | false => rfl
-    | true => exact absurd (Sym.ilt_iff.mp e) (by omega)
   have checked : (elaborator elabFuel env).check [] t (.mk (.int n) s) = .ok (.lit (.int n)) := by
     unfold Rec.check
-    rcases is with rfl | rfl
+    rcases is with rfl | ⟨rfl, nonneg⟩
     · rw [lit _ (.inl rfl)]; rfl
     · rw [lit _ (.inr rfl)]
       change (if isNeg n then _ else _) = _
+      have neg : isNeg n = false := by
+        unfold isNeg
+        cases e : ilt n 0 with
+        | false => rfl
+        | true => exact absurd (Sym.ilt_iff.mp e) (by omega)
       rw [neg]; rfl
   unfold closed
   rw [checked]
   rfl
+
+-- The parser folds the minimum into a literal. Negative literals cannot initialize a Nat.
+example (env : Env) (s) :
+    closed env .int (.mk (.int (-9223372036854775808)) s) = .ok (.ok (.int (-9223372036854775808))) :=
+  closed_number (.inl rfl) (by decide) (by decide)
+
+example (env : Env) (s) : closed env .nat (.mk (.int (-1)) s) = .ok .fault := by rfl
+
+-- Ordinary negative source expressions use unary negation. Negating the minimum must still fault.
+example (env : Env) (s) :
+    closed env .int (.mk (.unary .neg (.mk (.int 1) s)) s) = .ok (.ok (.int (-1))) := by rfl
+
+example (env : Env) (s) :
+    closed env .int (.mk (.unary .neg (.mk (.int (-9223372036854775808)) s)) s) = .ok .fault := by rfl
+
+example : arith .add true 64 (-9223372036854775808) 1 = .ok (.int (-9223372036854775807)) := by rfl
+example : arith .add true 64 9223372036854775807 1 = .fault := by rfl
 
 /-- The pass over the constants, where the value of `x` is known to be `n`. -/
 def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given → Load (Env × List Given)
@@ -115,9 +132,10 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
         · rename_i named
           obtain ⟨s, e⟩ := here named
           rw [e]
+          have bottom : lowest true 64 ≤ n := Int.le_trans (by decide) low
           split
-          · rw [closed_number (.inl rfl) low high]
-          · rw [closed_number (.inr rfl) low high]
+          · rw [closed_number (.inl rfl) bottom high]
+          · rw [closed_number (.inr ⟨rfl, low⟩) bottom high]
           · rfl
         · rfl
     unfold constPassK constPass

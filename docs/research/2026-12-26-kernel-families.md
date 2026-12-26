@@ -137,3 +137,24 @@ The other ten still exit 15. The eight `elevator` requests and one
 `fifo::three_messages` has a state constraint. The comparison covers
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
+
+## Fixed bindings that name atoms
+
+At `294e59d17`, after the [free name rule](../F0030-proof-direction.md#free-atom-names-approved-26-december-2026)
+changed, all 21 environment failures reproduced with the same request hashes.
+They cover 17 models in 16 files. Each has a fixed binding that names an
+atom of the type being varied. For example, `die_harder::three_and_five`
+gives `Jug` the atoms `{j1, j2}` and binds `CAPACITY` to `{j1 -> 3, j2 -> 5}`.
+Replacing just `j1` with `atom0` leaves the map looking for `j1`.
+
+For each request, Lean checked that replacing the missing atom alone with
+`atom0` preserves the original size, passes `fresh` and makes `readC` fail
+on the original name. This contradicts the load required by
+`FamilyClaim.every` before safety is considered. Renaming the fixed
+bindings too would change the requested family.
+
+The reader now checks a single free renaming before reporting this cause.
+Its temporary names avoid even the original atoms, so an atom named
+`atom0` cannot hide the dependency. No request in this group can advance
+to a safety method under the current claim. A failed load earns no proof
+and supplies no reachable violation.

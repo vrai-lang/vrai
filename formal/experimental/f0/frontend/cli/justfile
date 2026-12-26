@@ -38,7 +38,7 @@ receipt-test:
 
 # Check the binary against the same contract as the corpus judge, before generating an index.
 contract-test:
-    cd ../../../../../spock && cargo test --locked -p spock-cli --bin spock --features experimental-source-certificate the_contract_has_the_same_parts_for_every_statement
+    cd ../../../../../spock && cargo test ${JOBS:+--jobs "$JOBS"} --locked -p spock-cli --bin spock --features experimental-source-certificate the_contract_has_the_same_parts_for_every_statement
 
 # All 294 identities. Absolute path to a feature-enabled binary, fresh output directory.
 corpus binary out cold_workers="4" other_workers="4":

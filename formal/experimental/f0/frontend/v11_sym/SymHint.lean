@@ -1520,17 +1520,19 @@ def tally (c : Cube) (ms : List Move) : String :=
   let new := count fun | .split i => i ≥ c.doms.length | _ => false
   s!"{asks}\t{values}\t{new}"
 
-/-- The question asked most often. -/
-def often (ms : List Move) : Option Move :=
+/-- The question asked most often, breaking ties in order of first use. -/
+def often (ms : List Move) (least : Nat := 1) : Option Move :=
   let keys := ms.filterMap fun m => match m with
     | .split _ | .ask _ => some ((enc m).compress, m)
     | _ => none
+  let counts := keys.foldl (init := ({} : Std.HashMap String Nat)) fun acc (k, _) =>
+    acc.insert k (acc.getD k 0 + 1)
   let most := keys.foldl (init := (none : Option (Nat × Move))) fun best (k, m) =>
-    let n := (keys.filter (·.1 == k)).length
+    let n := counts.getD k 0
     match best with
     | some (o, _) => if n > o then some (n, m) else best
     | none => some (n, m)
-  most.map (·.2)
+  most.bind fun (n, m) => if n ≥ least then some m else none
 
 /-! ## Landing -/
 
@@ -1705,17 +1707,20 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
       unless x.cube.inDom cells d s do
         match frees x.cube [s] with
         | some i => return ← branch (.split i) "domain"
-        | none => match d, s.form x.cube with
-          | .fin vs, some a =>
-            -- An integer that leaves its domain does so at one end.
-            for v in [overDomain 1 vs, overDomain (-1) vs].zipIdx do
-              if let some h := v.1 then
-                let side := (if v.2 == 0 then a else a.scale (-1)).sub (.const h)
-                unless x.cube.entails side do
-                  if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
-                  return ← branch (.ask side) "domain"
-            return ← closed "a cell leaves its domain"
-          | _, _ => return ← closed "a cell leaves its domain"
+        | none =>
+          let .fin vs := d | return ← closed "a cell leaves its domain"
+          let sides := match x.cube.slotBounds s vs with
+            | some (low, high) => [high, low]
+            | none => match s.form x.cube with
+              | some a =>
+                [(overDomain 1 vs).map (fun n => a.sub (.const n)),
+                 (overDomain (-1) vs).map (fun n => (a.scale (-1)).sub (.const n))].filterMap id
+              | none => []
+          for side in sides do
+            unless x.cube.entails side do
+              if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
+              return ← branch (.ask side) "domain"
+          return ← closed "a cell leaves its domain"
     for a in j.h.cube.facts do
       match x.cube.formOf cells a.k a.ts with
       | none => stop "a fact does not apply" x
@@ -2316,6 +2321,31 @@ partial def byCases : Total → Option (Case Unit)
   | .move m kids => (kids.mapM byCases).map (.move m)
   | _ => none
 
+/-- Both sides of a conjunction and each instance of a quantifier have
+separate proofs. Keep alternatives under a case split together. -/
+private partial def conjunctQuestions : Total → List (List Move)
+  | .call t | .let_ t | .flip t | .match_ t => conjunctQuestions t
+  | .each ts => ts.flatMap conjunctQuestions
+  | .know _ a b => conjunctQuestions a ++ conjunctQuestions b
+  | t => [Total.asks t]
+
+/-- Splitting a local cell outside the assertion repeats every unrelated
+proof. Prefer a question that occurs in several parts, counting it only
+once per part however many branches inside that part ask it. -/
+private def sharedQuestion (w : Why) : Option Move := do
+  let .parts t := w | none
+  let parts := conjunctQuestions t
+  guard (parts.length > 1)
+  let mut questions := #[]
+  for part in parts do
+    let mut seen : Std.HashSet String := {}
+    for m in part do
+      let key := (enc m).compress
+      if seen.contains key then continue
+      seen := seen.insert key
+      questions := questions.push m
+  often questions.toList 2
+
 /-- An invariant of the model, in cases if the whole is too much for one theorem. -/
 partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let j ← job
@@ -2337,7 +2367,7 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   if Why.weight w ≤ j.piece then return .leaf (.inv w)
   if let .parts (.call t) := w then
     if let some tree := byCases t then return tree.map fun _ => .inv (.case (.leaf ()))
-  let some m := often (Why.asks w) | return .leaf (.inv w)
+  let some m := ((sharedQuestion w).orElse fun _ => often (Why.asks w)) | return .leaf (.inv w)
   let ys := m.cases j.T x
   if ys.length < 2 then return .leaf (.inv w)
   branch m ys
