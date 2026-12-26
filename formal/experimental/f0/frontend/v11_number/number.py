@@ -45,9 +45,8 @@ set_option maxRecDepth 65536
 open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
 """
 CERTIFICATES = {
-    "safe": {"hint": "Hint", "startFrames": "List Frame", "start": "Cert Landing", "startSubs": "Subs Landing",
-             "pick": "List Pick", "step": "StepCert"},
-    "steps": {"tablePick": "List Pick", "table": "Cert Landing", "tableSubs": "Subs Landing", "edges": "EdgeCert"},
+    "safe": {"hint": "Hint", "startFrames": "List Frame", "start": "List StartPiece", "step": "StepCert"},
+    "steps": {"table": "List StartPiece", "edges": "EdgeCert"},
     "violation": {"trace": "List Sv", "failure": "SourceSem.Failure", "cases": "Case Unit"},
 }
 KINDS = {0: "step_fault", 2: "invariant", 3: "deadlock"}  # what the engine calls a failure, by its place in the type
@@ -229,9 +228,9 @@ def proof_of(request: Request, outcome: str, counted: bool = False) -> str:
 count_lift {what}
 {data}{quoted(CERTIFICATES["steps"])}noncomputable def judged : Hint := {{ hint with steps := r.table.judging.prog }}
 theorem shaped : (r.lifted.shaped && (r.table.shaped && r.table.judges r.properties)) = true := kernel_rfl%
-theorem starts : Number.startCheck r.lifted judged {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
+theorem starts : Number.startChecks r.lifted judged {request.hi} startFrames {request.lo} start = true := kernel_rfl%
 theorem steps : stepCheck r.lifted.wrapped judged step = true := kernel_rfl%
-theorem tabled : Number.startCheck r.table anything {request.lo} {request.hi} [] table tableSubs tablePick = true := kernel_rfl%
+theorem tabled : Number.startChecks r.table anything {request.hi} [] {request.lo} table = true := kernel_rfl%
 theorem followed : edgeCheck r.lifted.wrapped judged (r.table.overPairs r.properties) edges = true := kernel_rfl%
 theorem safe : ∀ n, {request.lo} ≤ n → n ≤ {request.hi} → Count.SafeFor r.context r.start n :=
   safe_for r.matched shaped starts steps tabled rfl followed
@@ -240,7 +239,7 @@ theorem result : type_of% (r.claimed safe) := r.claimed safe
 """
     shared = "domain r.owned r.once r.reads r.lifts r.described covers shaped rfl assumed"
     if outcome == "safe":
-        body = f"""theorem starts : Number.startCheck r.lifted hint {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
+        body = f"""theorem starts : Number.startChecks r.lifted hint {request.hi} startFrames {request.lo} start = true := kernel_rfl%
 theorem steps : stepCheck r.lifted.wrapped hint step = true := kernel_rfl%
 theorem result : {statement(request, outcome)} :=
   safe_claim {shared} starts steps
@@ -374,6 +373,15 @@ def controls(lab: Lab) -> None:
             "a negative stock": Request(STOCK, "conserved", "STOCK", -1, TOP),
             "a can for no beans": Request(BEANS.source, "hundred_beans", "MAX_BEAN_COUNT", 0, MOST),
             "a can whose beans no Int counts": Request(BEANS.source, "hundred_beans", "MAX_BEAN_COUNT", 1, MOST + 1)}
+    paths = HERE / "initial_paths.spock"
+    selected = Request(paths, "selected", "SIZE", 0, TOP)
+    padded = Request(paths, "padded", "SIZE", 0, 1)
+    missing = Request(paths, "missing", "SIZE", 0, TOP)
+    wide["a start at both ends but none at 1"] = missing
+    for name, request in (("selected", selected), ("padded", padded)):
+        result = lab.attempt(name, request)
+        need(result.outcome == "safe" and result.omitted == "-", f"{request}: {result.outcome} {result.omitted}\n{result.said}")
+        print(f"safe     {request}", flush=True)
     weak = {"a false invariant": ("Weak", WHOLE, "{ self.free >= 0 && self.held >= 0 }", "{ self.free >= 1 && self.held >= 0 }"),
             "an invariant that is not inductive": ("Loose", WHOLE, "inductive = [State::conservation, State::nonnegative];",
                                                    "inductive = [State::within_stock];"),
@@ -418,9 +426,13 @@ def controls(lab: Lab) -> None:
     good = {"safe": lab.out / "whole", "tickets": lab.out / "tickets", "loss": lab.out / "loss", "beans": lab.out / "beans"}
     for name, request in zip(good.values(), (WHOLE, TICKETS, LOST, BEANS)):
         need(lab.attempt(name.name, request).outcome != "open", f"{request}: open")
+    good["selected"] = lab.out / "selected"
+    good["padded"] = lab.out / "padded"
     held = changed(lab, "HeldAgain", WHOLE, "require self.held > 0;\n", "\n")
     cases = [("a certificate of another source", "steps", "safe", held, "safe"),
              ("a certificate of another model", "steps", "safe", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "safe"),
+             ("a missing interior start", "starts", "safe", missing, "selected"),
+             ("an uncovered upper endpoint", "starts", "safe", Request(paths, "padded", "SIZE", 0, 2), "padded"),
              ("a capacity of 0 as well", "starts", "safe", Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP), "tickets"),
              ("a loss at 0 as well", "lost", "violation", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "loss"),
              ("a loss with the credit", "lost", "violation", Request(STOCK, "conserved", "STOCK", 1, TOP), "loss"),
@@ -437,7 +449,7 @@ def controls(lab: Lab) -> None:
         work.mkdir()
         (work / "graph.json").write_bytes(subprocess.check_output([lab.dump, request.source], cwd=ROOT, timeout=60))
         (work / "cert.json").write_bytes((good[cert] / "cert.json").read_bytes())
-        text = proof_of(request, outcome, cert == "beans")
+        text = proof_of(request, outcome, cert in ("beans", "padded"))
         run = lab.compile("Proof", text, work)
         line = next(k for k, s in enumerate(text.splitlines(), 1) if s.startswith(f"theorem {theorem} "))
         first = re.search(r"Proof\.lean:(\d+):\d+: error: (.*)", run.log)
