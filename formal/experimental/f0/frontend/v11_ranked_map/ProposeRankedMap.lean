@@ -1,5 +1,6 @@
 import RankedMapCert
 import RankHint
+import DeclaredIntervals
 
 /-! Untrusted. Make a case tree for each fair request on the same invariant as
 the map and the ranking. The first readable ranking is the CLI's choice. -/
@@ -17,7 +18,10 @@ partial def connecting (r : Ranked) (f : FairRefined) (x : Ctx) : Make (Case Uni
   | e => more (needs e)
 
 def proposeRankedMap (args : List String) : IO UInt32 := do
-  if let "rank" :: rest := args then return ← rankMain rest
+  let (adjust, args) := match args with
+    | "declared" :: rest => (declaredIntervals, rest)
+    | _ => (id, args)
+  if let "rank" :: rest := args then return ← rankWith rest adjust
   let graph :: model :: _ := args | throw (.userError "expected a graph and a model")
   let g ← graphFile graph
   let some a := WithinRank.read g model | throw (.userError "no fair reading")
@@ -26,7 +30,7 @@ def proposeRankedMap (args : List String) : IO UInt32 := do
   let some k := (List.range rs.entries.length).find? (fun i => (rankSource p model rs i).isOk)
     | throw (.userError "no leads-to ranking")
   let .ok (_, r) := rankedOf g model k | throw (.userError "ranking does not load")
-  writeWith args (fun _ _ _ => pure a.all) fun j => do
+  writeWith args adjust (fun _ _ _ => pure a.all) fun j => do
     let j := { j with h := { j.h with steps := r.table }, phase := "fairness" }
     let ts ← a.judged.mapM fun f => (connecting r f (source j.c j.h)).run j
     return [("links", enc ts), ("index", enc k)]

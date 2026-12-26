@@ -204,7 +204,8 @@ def breachMain (args : List String) : IO UInt32 := do
   IO.FS.writeFile out ((Json.mkObj ([("states", states), ("all", .bool all), ("kinds", .mkObj (found.map one))])).compress ++ "\n")
   return 0
 
-def rankMain (args : List String) : IO UInt32 := do
+/-- The ranking must use the same invariant as the safety writer. -/
+def rankWith (args : List String) (adjust : Hint → Hint) : IO UInt32 := do
   if let "breach" :: rest := args then return ← breachMain rest
   let graph :: model :: hintGraph :: hintModel :: cert :: number :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel cert ranking out [option=number ...]")
@@ -230,6 +231,7 @@ def rankMain (args : List String) : IO UInt32 := do
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, _) := hintOf c.base q.base shape sk opts.marks
+  let h := adjust h
   -- The safety proof may have quotients, which are its own.
   let plain := fun (j : Json) => match j with
     | .arr xs => Json.arr (xs.extract 0 5)
@@ -282,5 +284,7 @@ def rankMain (args : List String) : IO UInt32 := do
     ("nearParts", enc nearParts), ("helpParts", enc helpParts)]
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
+
+def rankMain (args : List String) : IO UInt32 := rankWith args id
 
 end F0.V11.Sym.Make
