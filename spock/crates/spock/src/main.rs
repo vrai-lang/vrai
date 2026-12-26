@@ -200,6 +200,15 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..))]
     experimental_source_limit: Option<u32>,
+    /// Seconds of elapsed time after which the run stops and proves nothing. Building the checker's
+    /// library, once for every checkout, does not count.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "N", requires = "experimental_source_certificate", default_value_t = 600, value_parser = clap::value_parser!(u32).range(1..))]
+    experimental_source_seconds: u32,
+    /// Memory at which the run stops and proves nothing, for all its processes together, such as 16G.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "SIZE", requires = "experimental_source_certificate", default_value = "8G", value_parser = spock_engine::memory::parse_size)]
+    experimental_source_memory: u64,
     /// Untrusted v1.1 certificate, or a report of `spock check --json` with a trace, for the
     /// kernel to replay instead of searching.
     #[cfg(feature = "experimental-source-certificate")]
