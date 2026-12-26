@@ -46,6 +46,10 @@ native build out lean:
 # Fit the first start and its successors to the writer's skeleton on real sets of products.
 set-skeletons build lean dump: (skeleton-control build lean dump "SetSkeletons")
 
+# Check the writer's case budget with the tools from synthesis/native or auto/native.
+case-budget build lean tools:
+    LEAN_PATH="{{build}}/lib:{{tools}}" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run controls/CaseBudget.lean
+
 # Give two models a true invariant that is not inductive. The writer and the kernel must both refuse.
 weak build out lean dump writer:
     python3 -B weak.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"

@@ -1064,13 +1064,28 @@ def lesson (x : Ctx) : Make (Option Move) := do
       if h.refuted T y.cube && (contradiction y.cube).isNone then return some m
   return none
 
-/-- A tree whose leaves satisfy `ok`. `ev` is what a leaf evaluates. It gives up after `left` cases. With `learn` it
-first asks what the hypotheses answer. -/
-partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false) :
+/-- A solved child needs no refutation. Charge it provisionally and keep its
+context only until we know whether the case budget suffices. -/
+structure CaseBudget where
+  left : IO.Ref Nat
+  pending : IO.Ref (List Ctx)
+  prune : Bool
+
+/-- Only a child that `dead` would have skipped can pay for another case. -/
+def CaseBudget.spend (b : CaseBudget) : Make Bool := do
+  if (← b.left.get) > 0 then
+    b.left.modify (· - 1)
+    return true
+  for y in ← b.pending.get do
+    b.pending.modify List.tail
+    if (← dead y).isSome then return true
+  return false
+
+/-- A tree whose leaves pass `ev`. With `learn` it first asks what the hypotheses answer. -/
+partial def cases (b : CaseBudget) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool) (answer : Sx Bool) :
     Make (Option (Case Unit)) := do
-  if (← left.get) == 0 then return none
-  left.modify (· - 1)
-  match ev x.cube with
+  unless ← b.spend do return none
+  match answer with
   | .ok true => return some (.leaf ())
   | .need w =>
     -- moveFor can request a quotient even when a lesson takes priority.
@@ -1081,16 +1096,27 @@ partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn :
     | some m =>
       let mut out := []
       for y in m.cases (← job).T x do
+        let r := ev y.cube
+        if let .ok true := r then
+          if !b.prune && (← b.left.get) > 0 then
+            b.left.modify (· - 1)
+            b.pending.modify (y :: ·)
+            out := .leaf () :: out
+            continue
         match ← dead y with
         | some d => out := .move d [] :: out
         | none =>
-          let some t ← cases left ev y learn | return none
+          let some t ← cases b ev y learn r | return none
           out := t :: out
       return some (.move m out.reverse)
   | _ => return (← close x).map Case.into
 
-def casesUpTo (n : Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false) : Make (Option (Case Unit)) := do
-  cases (← IO.mkRef n) ev x learn
+/-- Callers collecting values from the leaves still need impossible branches pruned. -/
+def casesUpTo (n : Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false) (prune : Bool := false) :
+    Make (Option (Case Unit)) := do
+  if n == 0 then return none
+  let b : CaseBudget := ⟨← IO.mkRef n, ← IO.mkRef [], prune⟩
+  cases b ev x learn (ev x.cube)
 
 /-- The term is a Boolean, and the wanted one. Small terms are evaluated case by case, larger ones go
 part by part. -/
@@ -2063,7 +2089,7 @@ def celled (q : Prog) (x : Ctx) (n : Nat) (ea eb : List Sv) (e : Core) : Make (O
       | some v => .ok v
       | none => undecided c [s]
     (one ea).bind fun v => (one eb).bind fun w => .ok (v, w)
-  let some first ← casesUpTo j.limit (fun c => (values c).bind fun _ => .ok true) x | return none
+  let some first ← casesUpTo j.limit (fun c => (values c).bind fun _ => .ok true) x (prune := true) | return none
   let pairs := fun (t : Case Unit) => (leavesOf j.T x t).foldl (init := ([] : List (V × V))) fun vs y =>
     match values y.cube with
     | .ok (v, w) => if vs.any (fun (v', w') => v.same v' && w.same w') then vs else vs ++ [(v, w)]
