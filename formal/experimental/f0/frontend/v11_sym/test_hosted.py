@@ -18,6 +18,22 @@ import hosted
 import slots
 import toy
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from suite_files import files, require_unique  # noqa: E402
+
+EXPECTED = Path(__file__).resolve().parent / "hosted_suites"
+
+
+def additional_suites(directory: Path, existing: list[str]) -> list[str]:
+    added = []
+    for path in files(directory, ".txt"):
+        suites = path.read_text(encoding="utf-8").splitlines()
+        if not suites or not all(name.isidentifier() for name in suites):
+            raise ValueError(f"invalid suite list: {path}")
+        added.extend(suites)
+    require_unique([*existing, *added])
+    return added
+
 
 def names(jobs: list) -> list:
     return [j["name"] for j in jobs]
@@ -53,9 +69,13 @@ class Plan(unittest.TestCase):
 
     def test_suites_hold_the_proofs_of_other_directories_and_their_controls(self) -> None:
         planned = names(hosted.plan("all suites")["proofs"])
+        expected = []
         for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
                       "progress_auto_controls", "progress_proposed", "past", "past_controls", "branch", "branch_controls",
                       "confined", "confined_controls", "number", "family"):
+            self.assertEqual(planned.count(suite), 1, suite)
+            expected.append(suite)
+        for suite in additional_suites(EXPECTED, expected):
             self.assertEqual(planned.count(suite), 1, suite)
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
@@ -99,6 +119,25 @@ class Plan(unittest.TestCase):
             for path in (outside, inside):  # a source is named from the root of the repository, and never by its whole path
                 with self.subTest(path=path), self.assertRaises(SystemExit):
                     hosted.plan(f"auto:{path}::six")
+
+
+class SuiteFiles(unittest.TestCase):
+    def test_new_expectations_extend_the_original_list_once(self) -> None:
+        with tempfile.TemporaryDirectory() as holder:
+            directory = Path(holder)
+            existing = ["family"]
+            self.assertEqual(additional_suites(directory, existing), [])
+            extra = directory / "pair.txt"
+            extra.write_text("toy\ncontrols\n")
+            self.assertEqual(additional_suites(directory, existing), ["toy", "controls"])
+            for contents in ("family", "toy\ntoy", "", "toy\n controls"):
+                extra.write_text(contents)
+                with self.subTest(contents=contents), self.assertRaises(ValueError):
+                    additional_suites(directory, existing)
+            extra.write_text("toy")
+            (directory / "second.txt").write_text("toy")
+            with self.assertRaisesRegex(ValueError, "duplicate name: toy"):
+                additional_suites(directory, existing)
 
 
 class Shares(unittest.TestCase):
