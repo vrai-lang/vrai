@@ -46,6 +46,12 @@ def main(binary: Path) -> None:
     assert jugs["scope"] == "every" and not jugs["checked"], jugs
     assert "renaming Jug atom j1 to " in jugs["result"]["reason"], jugs
 
+    # The linker, before environment construction, can lose a fixed reference too.
+    reach = prove(SPECS / "par_reach.spock", "mc", "Node", exit_code=15)
+    assert reach["scope"] == "every" and not reach["checked"], reach
+    assert "renaming Node atom n1 to " in reach["result"]["reason"], reach
+    assert "at size 4" in reach["result"]["reason"] and "modules: unresolved name n1" in reach["result"]["reason"], reach
+
     ledger = EXAMPLES / "stock_ledger.spock"
     commit = SPECS / "tcommit.spock"
     fixed = prove(commit, "three_rms")
