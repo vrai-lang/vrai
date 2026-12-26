@@ -78,6 +78,13 @@ read moves the field, and neither gives access to its internals. The binding tab
 trait with an empty list of F0014 operations. The implementation must keep specification
 methods out of the call graph of every ordinary method and action.
 
+An effect implementation can call its own private functions and actions.
+Only the declared operations are available through the client slot. Plain
+traits still require an exact match between declaration and implementation.
+An update may write `logs: self.logs`, including for a keyed field, if no
+instance of that field has been taken. A different field or an old copy
+after a move is refused.
+
 For both effects and plain traits, the reader also accepts a declared `action` with
 `&self` in a `let`. A borrow may use the current local after a move. It cannot use the
 old receiver. A borrowed action contributes no operation mark. After an effect operation,
@@ -143,7 +150,6 @@ of the Rust corpus.
 - Effects in more than one file, imports, a model with a base, `refines`, and a handler that serves two effects.
 - An observer that compares whole handlers, reads a handler through a keyed slot or takes the state
   as a parameter.
-- A handler with undeclared helpers in the `impl` of an effect.
 - A choice with a binder after an operation in a reachable action, even from a type that has values.
   `any { a, b }` is accepted.
 - `let s = self.step();` in the client, and steps that write every field without `..self`.

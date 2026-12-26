@@ -84,6 +84,11 @@ The reader refuses that choice if the selected model can call the action.
 It follows references from the settings and every state function, including
 probes. Unused actions still undergo the ownership and guard checks.
 
+Following Spock's `lower/generics.rs`, the reader allows extra methods in an
+effect implementation. They remain private to the handler. The client can
+explicitly return an unchanged handler field, even a map of instances, if
+it has taken no instance from that field.
+
 The same name cannot bind both kinds in one scope, including through imports. Distinct
 qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.

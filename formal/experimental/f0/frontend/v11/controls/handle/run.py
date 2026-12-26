@@ -64,10 +64,6 @@ STRICTER = {
     "ok_bind_then_op": "step: a value reads a handler, a state or an action",
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
-    "ok_handler_helper_action": "impl Net for Bag: other operations",
-    "ok_helper_ctor": "impl Net for Bag: other operations",
-    "ok_helper_fn_ctor": "impl Net for Bag: other operations",
-    "ok_keyed_whole": "write: logs takes an instance",
     "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
     "ok_two_ret": "step: a value reads a handler, a state or an action",
@@ -225,6 +221,15 @@ SOURCES = [
          "        State { ..self")],
      "refused stamp: c hides an instance", None),
     # keys
+    ("unchanged handlers keep their original keys", "keyed_log", "mem", [
+        ("let h = self.logs[k].append(self.round + 1);\n"
+         "        State { ..self, round: self.round + 1, logs: self.logs.update(k, h) }",
+         "State { ..self, round: self.round + 1, logs: self.logs }"),
+        ("self.write(k),\n            self.read(k),\n            self.bump(k)", "self.write(k), self.read(k)")],
+     "safe 4", None),
+    ("unchanged handlers cannot replace a moved instance", "keyed_log", "mem", [
+        ("round: self.round + 1, logs: self.logs.update(k, h)", "round: self.round + 1, logs: self.logs")],
+     "refused write: logs keeps a stale instance", None),
     ("the instance goes back at another key", "keyed_log", "mem", [
         ("logs: self.logs.update(k, h) }\n"
          "    }\n"
@@ -339,12 +344,25 @@ SOURCES = [
     ("a handler lacks an operation", "post", "slot", [
         ("    action tick(self) -> Wrap { Wrap { t: (self.t + 1) % 3 } }\n",
          "")],
+     "refused impl Clock for Wrap: no tick", None),
+    ("private action supplies a constructor", "post", "slot", [
+        ("action new() -> Wrap { Wrap { t: 0 } }",
+         "action new() -> Wrap { Wrap::empty() }\n    action empty() -> Wrap { Wrap { t: 0 } }")],
+     "safe 32", None),
+    ("private function changes the initial state", "post", "slot", [
+        ("action new() -> Wrap { Wrap { t: 0 } }",
+         "action new() -> Wrap { Wrap { t: Wrap::start() } }\n    fn start() -> Int { 1 }"),
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { self.sent > 0 || self.clock.t == 1 }")],
+     'violation ["false",1]', None),
+    ("private action is no client operation", "post", "slot", [
+        ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action skip(self) -> Wrap { self }"),
+        ("let d = c.tick();\n        State { clock:", "let d = c.skip();\n        State { clock:")],
+     "refused init: Clock has no skip", None),
+    ("private actions are forbidden on plain traits", "post", "slot", [
+        ("effect Clock {", "trait Clock {"),
+        ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action skip(self) -> Wrap { self }")],
      "refused impl Clock for Wrap: other operations", None),
-    ("a handler has one action more", "post", "slot", [
-        ("    action now(self) -> (Wrap, Int)",
-         "    action skip(self) -> Wrap { self }\n"
-         "    action now(self) -> (Wrap, Int)")],
-     "refused impl Clock for Wrap: other operations", "safe 32"),
     ("a handler takes another type", "post", "slot", [
         ("action send(self, to: Id) -> (Slot, Sent)",
          "action send(self, to: Int) -> (Slot, Sent)")],

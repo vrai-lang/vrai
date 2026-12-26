@@ -332,7 +332,10 @@ def implements (handler : String) (m : TraitMethod) (f : FnItem) : Bool :=
 def conforms (t : TraitItem) (i : ImplItem) : Check Unit := do
   let what := s!"impl {t.name.text} for {i.ty.text}"
   ensure (i.typeParams.isEmpty && i.bounds.isEmpty && i.traitArgs.isEmpty && i.tyArgs.isEmpty) s!"generic {what}"
-  ensure (distinct (i.items.map (·.name.text)) && i.items.length == t.items.length) s!"{what}: other operations"
+  -- Only effects admit private helpers. The client and commit checks still
+  -- look up operations in the declaration, never in this implementation.
+  ensure (distinct (i.items.map (·.name.text)) &&
+    (t.keyword == .effect || i.items.length == t.items.length)) s!"{what}: other operations"
   for m in t.items do
     let some f := i.items.find? (·.name.text == m.name.text) | throw s!"{what}: no {m.name.text}"
     ensure (implements i.ty.text m f) s!"{what}: signature of {m.name.text}"
@@ -581,7 +584,13 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
   for (f, e) in fs do
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
-    | some slot => s ← s.give slot value
+    | some slot =>
+      -- Explicitly carrying a field forward is the same as omitting it
+      -- from an update. This also covers a whole map of keyed instances.
+      if let .mk (.field (.mk .selfValue _) src) _ := value then
+        ensure (!init && src.text == slot.field) s!"{slot.field} takes an instance"
+        ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
+      else s ← s.give slot value
     | none => s.pure w "a field" (.expr value)
   for slot in w.slots do
     unless fs.any (·.1.text == slot.field) do
