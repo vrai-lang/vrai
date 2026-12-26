@@ -28,7 +28,7 @@ def counted : Nat := match Rename.read graph model with
   | .ok (q, fs) => (layer q (keyOf fs) rounds).length
   | .error _ => 0
 
-#eval counted
+#eval _root_.counted
 """)
     count = int(tools.run(out, "Keys"))
     (out / "Reduction.lean").write_text(f"""import Keys
