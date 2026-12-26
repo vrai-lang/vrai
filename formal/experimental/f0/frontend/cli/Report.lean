@@ -19,6 +19,8 @@ import PastStatementV11
 import V11PastQuote
 import BranchStatementV11
 import V11BranchQuote
+import ProbStatementV11
+import V11ProbQuote
 import ConfinedStatementV11
 import V11ConfinedQuote
 
@@ -185,13 +187,17 @@ instance : ToJson Past where
 inductive Asks where
   | timed (k : F0.V11.Kind)
   | branching
+  | chance (q : F0.V11.Question)
 
 instance : ToJson Asks where
   toJson
     | .timed k => toJson k
     | .branching => "branching"
+    | .chance .almostSurely => "almost-surely"
+    | .chance .positivelyAll => "positively-all"
+    | .chance .positivelyExists => "positively-exists"
 
-/-- An entry of `properties` in a claim that decides one of branching time. The rest is as in `Recalled`. -/
+/-- An entry of `properties` in a claim that decides one of branching time or one about chances. The rest is as in `Recalled`. -/
 structure Forked where
   entry : Property
   asks : Option Asks
@@ -342,6 +348,18 @@ def Forking.failure (f : Forking) : Option Fault :=
   | .refuted k _ => some (.property k)
   | _ => none
 
+/-- The same with the ones about chances, each with its question. No other property of such a model is judged. -/
+structure Chancing where
+  answers : List (Occurrence × AskedT)
+  places : List (Occurrence × F0.V11.Question)
+  out : ProbStatementV11.Outcome
+
+/-- The property that fails. The model is safe then too. -/
+def Chancing.failure (c : Chancing) : Option Fault :=
+  match c.out with
+  | .refuted k _ => some (.property k)
+  | _ => none
+
 /-- The same for a model with constraints: `answers` has why the older statement judges none, and `bounds` what becomes of
     each here. -/
 structure Confining where
@@ -394,7 +412,7 @@ instance : ToJson Imports where
     the evidence, and the proposal, the final theorem and the gate all ask it. `review_v11/index.json` has a row for
     each. -/
 inductive Statement where
-  | assumptions | source | step | refine | temporal | past | branch | confined | fairRefine | behavior | compose | imports
+  | assumptions | source | step | refine | temporal | past | branch | prob | confined | fairRefine | behavior | compose | imports
   | placedBehavior | orbit | ranking
   deriving BEq
 
@@ -407,6 +425,7 @@ def Statement.claim : Statement → Name
   | .temporal => ``TemporalStatementV11.Claim
   | .past => ``PastStatementV11.Claim
   | .branch => ``BranchStatementV11.Claim
+  | .prob => ``ProbStatementV11.Claim
   | .confined => ``ConfinedStatementV11.Claim
   | .fairRefine => ``FairRefineStatementV11.Claim
   | .behavior => ``BehaviorStatementV11.Claim
@@ -419,18 +438,18 @@ def Statement.claim : Statement → Name
 def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
-  [.assumptions, .source, .step, .refine, .temporal, .past, .branch, .confined, .fairRefine, .behavior, .compose, .imports,
-    .placedBehavior, .orbit, .ranking]
+  [.assumptions, .source, .step, .refine, .temporal, .past, .branch, .prob, .confined, .fairRefine, .behavior, .compose,
+    .imports, .placedBehavior, .orbit, .ranking]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
-  | steps | refinements | temporal | past | branching | confined | fair | behavior | handlers | generics | imports | symmetry
+  | steps | refinements | temporal | past | branching | chances | confined | fair | behavior | handlers | generics | imports | symmetry
   | ranking
   deriving BEq
 
 def Part.all : List Part :=
-  [.steps, .refinements, .temporal, .past, .branching, .confined, .fair, .behavior, .handlers, .generics, .imports,
-    .symmetry, .ranking]
+  [.steps, .refinements, .temporal, .past, .branching, .chances, .confined, .fair, .behavior, .handlers, .generics,
+    .imports, .symmetry, .ranking]
 
 def Part.name : Part → String
   | .steps => "step_properties"
@@ -438,6 +457,7 @@ def Part.name : Part → String
   | .temporal => "temporal"
   | .past => "past"
   | .branching => "branching"
+  | .chances => "chances"
   | .confined => "confined"
   | .fair => "fair"
   | .behavior => "behavior"
@@ -465,6 +485,7 @@ def Statement.shape : Statement → Shape
   | .temporal => ⟨[[.temporal]],[.steps, .refinements]⟩
   | .past => ⟨[[.past]],[.steps, .refinements]⟩
   | .branch => ⟨[[.branching]],[.steps, .refinements]⟩
+  | .prob => ⟨[[.chances]],[.steps, .refinements]⟩
   | .confined => ⟨[[.confined]],[.steps, .refinements]⟩
   | .fairRefine => ⟨[[.fair], [.refinements]],[.steps, .temporal]⟩
   | .behavior => ⟨[[.behavior]],[.steps, .refinements]⟩
@@ -489,7 +510,8 @@ structure Receipt where
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
     claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
     is null for any other claim. `past` is there instead if it decides one about the past or a deadline,
-    `branching` if it decides one of branching time, and `confined` if it decides one within constraints. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
+    `branching` if it decides one of branching time, `chances` if it decides one about chances, and `confined` if it decides
+    one within constraints. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
     a symbolic proof. `omissions` has each setting that was dropped unjudged, with the reason, and is null if there is
     none. `imports` has the places of a source that was made one file, `behavior` is there instead of
     `temporal` and `fair` if one reading of the fairness decides both, `symmetry` if the claim covers that setting, and
@@ -507,6 +529,7 @@ structure Packet where
   temporal : Option Temporal := none
   past : Option Past := none
   branching : Option Branching := none
+  chances : Option Branching := none
   confined : Option Confined := none
   fair : Option Fair := none
   imports : Option Imports := none
@@ -520,10 +543,10 @@ structure Packet where
 
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
-  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, confined,
-      fair, imports, behavior, symmetry, ranking, _omissions, _failure, _states⟩ =>
+  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, chances,
+      confined, fair, imports, behavior, symmetry, ranking, _omissions, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
-      (.branching,branching.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
+      (.branching,branching.isSome), (.chances,chances.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
         fun (p, there) => if there then some p else none
 
@@ -653,6 +676,12 @@ def scopeP (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Ob
 def scopeW (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (f : Forking) : Scope :=
   let left := RefineStatementV11.leaves f.out.below.below.older asked
   ⟨BranchStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left f.answers f.out,
+    SourceStatementV11.slots filters, left.map (line ·.pending)⟩
+
+/-- The same for one that decides a property about chances. If it fails the model is safe too. -/
+def scopeD (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (c : Chancing) : Scope :=
+  let left := RefineStatementV11.leaves c.out.below.below.below.older asked
+  ⟨ProbStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left c.answers c.out,
     SourceStatementV11.slots filters, left.map (line ·.pending)⟩
 
 /-- The same for one that decides a property within constraints. -/
@@ -910,6 +939,10 @@ def lasso : IO (Occurrence × Loop V) := do
     `past.json` and `temporal.json` belong to the same claim. -/
 def forks : IO Bool := System.FilePath.pathExists "branch.json"
 
+/-- Whether the evidence is about a property about chances: `odds.json` beside a closed set of states. No proof about another
+    property goes with it. -/
+def deals : IO Bool := System.FilePath.pathExists "odds.json"
+
 /-- Whether the evidence is about a property of the past or a deadline: `miss.json`, or `past.json` beside a closed set of
     states. Then `temporal.json` belongs to the same claim. -/
 def recalls : IO Bool := do
@@ -984,6 +1017,32 @@ def forking : IO (Option Forking) := do
     return some ⟨answers, timed, places,
       .refuted k (← F0.V11.entry "branch.json" (F0.V11.occurrenceKey k) "failing" F0.V11.Failing.ofJson)⟩
 
+/-- Every property about chances that is judged, with its question. -/
+def questioned : IO (List (Occurrence × F0.V11.Question)) := do
+  match F0.V11.questions (← input) (← model) with
+  | .ok js => return js.map fun j => (j.at_,j.ask)
+  | .error _ => throw (IO.userError "chances have no meaning")
+
+/-- What the evidence says of those: some hold, or one fails. An entry of `odds.json` with `start` is about one that fails, and
+    then the file has no other. -/
+def chancing : IO (Option Chancing) := do
+  unless ← deals do return none
+  if (← broadly).isSome || (← composed).isSome then throw (IO.userError "chances by another reading")
+  for name in ["temporal.json", "past.json", "branch.json", "fair.json"] do
+    if ← System.FilePath.pathExists name then throw (IO.userError "other proofs beside chances")
+  unless (← evidence) matches .replay do throw (IO.userError "proofs without a closure")
+  if (← F0.V11.certificate "cert.json").failure.isSome then throw (IO.userError "proofs beside a trace")
+  let (answers, places) := (← answers, ← questioned)
+  let ks ← proved "odds.json" (places.map (·.1))
+  let file ← F0.V11.fileJson "odds.json"
+  let fails := ks.filter fun k =>
+    (file.getObjVal? "properties" >>= (·.getObjVal? (F0.V11.occurrenceKey k)) >>= (·.getObjVal? "start")).isOk
+  match fails with
+  | [] => return some ⟨answers, places, .holds ks⟩
+  | k :: _ =>
+    unless ks.length == 1 do throw (IO.userError "proofs beside a failure")
+    return some ⟨answers, places, .refuted k (← F0.V11.entry "odds.json" (F0.V11.occurrenceKey k) "start" F0.V11.V.ofJson)⟩
+
 /-- Every property of a model with constraints, with what becomes of it. -/
 def bounds : IO (List (Occurrence × F0.V11.AskedQ)) := do
   match F0.V11.confined (← input) (← model) with
@@ -1032,7 +1091,7 @@ def confining : IO (Option Confining) := do
 /-- What the evidence says of the properties: one fails (`lasso.json`), or some hold (`temporal.json`, beside a closed
     set of states). Else the claim is an older one, and leaves all of them open. -/
 def judged : IO (Option Judged) := do
-  if (← broadly).isSome || (← recalls) || (← forks) then return none
+  if (← broadly).isSome || (← recalls) || (← forks) || (← deals) then return none
   let proofs ← System.FilePath.pathExists "temporal.json"
   -- The statements about a normal form that are not of the one reading say nothing of the properties.
   if (← composed).isSome then
@@ -1191,13 +1250,19 @@ def branching (f : Forking) (failing : Option Json) : IO Branching := do
     ⟨⟨k,a,left.contains k⟩, if f.places.contains k then some .branching else
       (f.timed.find? fun x => decide (x.1 = k)).map (.timed ·.2)⟩, failing⟩
 
-/-- The outcome that the evidence shows, and the number of its states. Of a property of branching time that fails, these
-    are all states of the model. -/
+/-- The same if it decides one about chances. -/
+def chances (c : Chancing) (failing : Option Json) : IO Branching := do
+  let left := ProbStatementV11.leaves c.out c.answers
+  return ⟨← IO.FS.readFile "request", c.answers.map fun (k, a) =>
+    ⟨⟨k,a,left.contains k⟩, (c.places.find? fun x => decide (x.1 = k)).map (.chance ·.2)⟩, failing⟩
+
+/-- The outcome that the evidence shows, and the number of its states. Of a property of branching time or about chances that
+    fails, these are all states of the model. -/
 def shown : IO (Option Fault × Nat) := do
   match ← evidence with
   | .replay =>
     let c ← F0.V11.certificate "cert.json"
-    let failure := (← forking).bind (·.failure)
+    let failure := ((← forking).bind (·.failure)).or ((← chancing).bind (·.failure))
     return (failure.or (c.failure.map .state), c.states.length)
   | .edge =>
     let c ← F0.V11.stepCertificate "edge.json"
@@ -1266,7 +1331,7 @@ def steps : IO (Option F0.V11.Listing) := do
     of them is not `judgeable`. A claim that decides a property or a fair request always has them, also if there are none, and so has one by way of a normal form. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
-  let all := (← judged).isSome || (← recalling).isSome || (← forking).isSome || (← confining).isSome || (← fairly).isSome ||
+  let all := (← judged).isSome || (← recalling).isSome || (← forking).isSome || (← chancing).isSome || (← confining).isSome || (← fairly).isSome ||
     (← behaving).isSome || (← composed).isSome
   if plan.pending.isEmpty && !all then return none
   if (← evidence) matches .orbit then return none
@@ -1292,6 +1357,7 @@ def claimed : IO Scope := do
   | none => return scope plan filters (← steps).isSome
   | some os =>
     if let some f ← forking then return scopeW plan filters os f
+    if let some c ← chancing then return scopeD plan filters os c
     if let some r ← recalling then return scopeP plan filters os r
     if let some r ← confining then return scopeC plan filters os r
     match ← behaving, ← fairly, ← judged with
@@ -1310,6 +1376,7 @@ def statement : IO Statement := do
   if (← behaving).isSome then return if form matches .composed .. then .placedBehavior else .behavior
   if let .composed flat _ := form then return if flat.isSome then .imports else .compose
   if (← forking).isSome then return .branch
+  if (← chancing).isSome then return .prob
   if (← recalling).isSome then return .past
   if (← confining).isSome then return .confined
   if (← fairly).isSome then return .fairRefine
@@ -1482,6 +1549,26 @@ private def forkFailing : Elab.Term.TermElabM (Occurrence × F0.V11.Failing) := 
   return (k,e)
 elab "forkFailing%" : term => return toExpr (← forkFailing).1
 elab "forkShown%" : term => return toExpr (← forkFailing).2
+/-- `chancesOf% w`: the properties about chances, beside what `w` says of those of branching time. -/
+elab "chancesOf% " w:term : term => do
+  let c ← readable "chances" (F0.V11.readD (← input) (← model))
+  return mkApp2 (mkConst ``F0.V11.ProbContext.mk) (← Elab.Term.elabTerm w (some (mkConst ``F0.V11.BranchContext)))
+    (toExpr c.judged)
+elab "chancePlaces%" : term => return toExpr ((← questioned).map (·.1))
+/-- Those that hold, and the one at a place among them. -/
+private def chanceHolding : Elab.Term.TermElabM (List Occurrence) := do
+  let some ⟨_, _, .holds qs⟩ ← chancing | throwError "no property about chances holds"
+  return qs
+elab "chanceHolding%" : term => return toExpr (← chanceHolding)
+elab "chanceAt% " i:num : term => do
+  let some k := (← chanceHolding)[i.getNat]? | throwError "no such property"
+  return toExpr k
+/-- The one that fails, and the start where it does. -/
+private def chanceFailing : Elab.Term.TermElabM (Occurrence × V) := do
+  let some ⟨_, _, .refuted k v⟩ ← chancing | throwError "no property about chances fails"
+  return (k,v)
+elab "chanceFailing%" : term => return toExpr (← chanceFailing).1
+elab "chanceStart%" : term => return toExpr (← chanceFailing).2
 /-- `confiningOf% r`: the one fairness and every property, beside what `r` says of the refinements. -/
 elab "confiningOf% " r:term : term => do
   let c ← readable "properties within constraints" (F0.V11.readQ (← input) (← model))

@@ -23,16 +23,16 @@ def asks (g : Surface.Graph) (m : String) : List (Occurrence × Question × Stri
 
 /-- The states, the starts and the steps are safe, by the check of the older lanes. -/
 macro "safe% " bound:term:max all:term:max : term =>
-  `((safeQ_nil $bound).mpr (closedP (all := $all) (boundP_of_boundW (boundW_of_boundQ $bound)) ⟨rfl, rfl⟩ kernel_rfl%
+  `((safeD_nil $bound).mpr (closedP (all := $all) (boundP_of_boundW (boundW_of_boundD $bound)) ⟨rfl, rfl⟩ kernel_rfl%
     (show clean _ _ _ = true from kernel_rfl%) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)))
 
 /-- And then one more property by its certificate. -/
 macro "yes% " bound:term:max all:term:max older:term:max x:term:max : term =>
-  `(holdsQ (all := $all) (x := $x) $bound $older kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
+  `(holdsD (all := $all) (x := $x) $bound $older kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
 
 /-- Or one property fails. -/
 macro "no% " bound:term:max all:term:max safe:term:max x:term:max : term =>
-  `(violationQ (all := $all) (x := $x) $bound (safeP_of_safeQ $safe) kernel_rfl%
+  `(violationD (all := $all) (x := $x) $bound (safeP_of_safeD $safe) kernel_rfl%
     (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
 
 end F0.V11.ProbHelp

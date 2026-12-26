@@ -106,7 +106,8 @@ struct Past {
 }
 
 /// The same if it decides one of branching time. The proof lists the states of the model also if one fails, so then the
-/// model is safe and every refinement that is judged holds.
+/// model is safe and every refinement that is judged holds. A claim that decides one about chances says the same, of entries
+/// that are all about chances, and a start shows a failure.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Branching {
@@ -149,9 +150,44 @@ enum Asks {
     Within(u32),
     /// Operators of branching time, one inside another too, with or without a bound. None asks for a fair path.
     Branching,
+    /// What the chance to reach a state is, for all positive weights and every scheduler, or some.
+    AlmostSurely,
+    PositivelyAll,
+    PositivelyExists,
+}
+
+/// Which statement judges a property that the oldest reader has no meaning for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reader {
+    Past,
+    Branching,
+    Chances,
+}
+
+impl Reader {
+    /// Whether a claim by this one may decide what `other` judges. A model with a property about chances has no other kind.
+    fn takes(self, other: Self) -> bool {
+        self == other || self == Self::Branching && other == Self::Past
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::Past => "the past",
+            Self::Branching => "branching time",
+            Self::Chances => "chances",
+        }
+    }
 }
 
 impl Asks {
+    fn reader(self) -> Reader {
+        match self {
+            Self::Past | Self::Within(_) => Reader::Past,
+            Self::Branching => Reader::Branching,
+            Self::AlmostSurely | Self::PositivelyAll | Self::PositivelyExists => Reader::Chances,
+        }
+    }
+
     /// Whether Lean may say this of a property of which the engine's formula says `self`. A deadline over plain
     /// predicates is the same formula there whether the source writes `leads_to` or the operators of branching time.
     fn reads_as(self, said: Self) -> bool {
@@ -498,6 +534,7 @@ enum Part {
     Temporal,
     Past,
     Branching,
+    Chances,
     Confined,
     Fair,
     Behavior,
@@ -533,6 +570,7 @@ enum Statement {
     Temporal,
     Past,
     Branch,
+    Prob,
     Confined,
     FairRefine,
     Behavior,
@@ -544,7 +582,7 @@ enum Statement {
 }
 
 impl Statement {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -552,6 +590,7 @@ impl Statement {
         Self::Temporal,
         Self::Past,
         Self::Branch,
+        Self::Prob,
         Self::Confined,
         Self::FairRefine,
         Self::Behavior,
@@ -572,6 +611,7 @@ impl Statement {
             Self::Temporal => "TemporalStatementV11.Claim",
             Self::Past => "PastStatementV11.Claim",
             Self::Branch => "BranchStatementV11.Claim",
+            Self::Prob => "ProbStatementV11.Claim",
             Self::Confined => "ConfinedStatementV11.Claim",
             Self::FairRefine => "FairRefineStatementV11.Claim",
             Self::Behavior => "BehaviorStatementV11.Claim",
@@ -595,6 +635,7 @@ impl Statement {
             Self::Temporal => (&[&[Temporal]], &[Steps, Refinements]),
             Self::Past => (&[&[Past]], &[Steps, Refinements]),
             Self::Branch => (&[&[Branching]], &[Steps, Refinements]),
+            Self::Prob => (&[&[Chances]], &[Steps, Refinements]),
             Self::Confined => (&[&[Confined]], &[Steps, Refinements]),
             Self::FairRefine => (&[&[Fair], &[Refinements]], &[Steps, Temporal]),
             Self::Behavior => (&[&[Behavior]], &[Steps, Refinements]),
@@ -616,6 +657,8 @@ struct Reply {
     attested: Attested,
     /// The digest of what was sent.
     sent: String,
+    /// Set only by the CLI, outside the checker's reply and proof receipt.
+    engine_unanswered: bool,
 }
 
 impl Reply {
@@ -629,7 +672,31 @@ impl Reply {
             attested: serde_json::from_value(serde_json::Value::Object(beside))?,
             result: serde_json::from_value(serde_json::Value::Object(said))?,
             sent,
+            engine_unanswered: false,
         })
+    }
+
+    /// Use the same search for the disagreement check and the notice, including any narrower retry.
+    fn with_comparison(mut self, answer: &Answer) -> anyhow::Result<Self> {
+        if let Some(why) = contradiction(&self.result, answer) {
+            anyhow::bail!("engine disagrees: {why}");
+        }
+        self.engine_unanswered = self.result.claimed().is_some()
+            && matches!(answer, Answer::Unknown | Answer::Large { safe: false });
+        Ok(self)
+    }
+
+    fn reported(&self) -> serde_json::Value {
+        let mut result = json!(self.result);
+        if let (Some(result), serde_json::Value::Object(beside)) =
+            (result.as_object_mut(), json!(self.attested))
+        {
+            result.extend(beside);
+        }
+        if self.engine_unanswered {
+            result["engine_comparison"] = json!("not-compared");
+        }
+        result
     }
 
     /// The statement that makes a conclusion with just these parts. None for no conclusion. It is worked out here
@@ -668,6 +735,7 @@ impl Reply {
                 temporal,
                 past,
                 branching,
+                chances,
                 confined,
                 fair,
                 behavior,
@@ -681,6 +749,7 @@ impl Reply {
                 (Part::Temporal, temporal.is_some()),
                 (Part::Past, past.is_some()),
                 (Part::Branching, branching.is_some()),
+                (Part::Chances, chances.is_some()),
                 (Part::Confined, confined.is_some()),
                 (Part::Fair, fair.is_some()),
                 (Part::Behavior, behavior.is_some()),
@@ -709,8 +778,8 @@ impl Reply {
 /// them are pending. `temporal` is there if the claim decides an entry of `properties`, and `fair` if it
 /// decides one of `refines` whose spec states a fairness. `behavior` is there instead of both if one reading of the
 /// fairness decides them, and `past` instead of `temporal` if an entry about the past or a deadline is decided.
-/// `branching` is there instead of either if one of branching time is. A model with constraints has none of the five, and
-/// `confined` if one of its properties is decided.
+/// `branching` is there instead of either if one of branching time is, and `chances` if one about chances is. A model with
+/// constraints has none of the six, and `confined` if one of its properties is decided.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
 enum Disposition {
@@ -731,6 +800,8 @@ enum Disposition {
         past: Option<Past>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branching: Option<Branching>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chances: Option<Branching>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -771,6 +842,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branching: Option<Branching>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        chances: Option<Branching>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         confined: Option<Confined>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
@@ -795,6 +868,8 @@ enum Disposition {
         past: Option<Past>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branching: Option<Branching>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chances: Option<Branching>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confined: Option<Confined>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -831,6 +906,7 @@ struct Claimed<'a> {
     temporal: Option<&'a Temporal>,
     past: Option<&'a Past>,
     branching: Option<&'a Branching>,
+    chances: Option<&'a Branching>,
     confined: Option<&'a Confined>,
     fair: Option<&'a Fair>,
     behavior: Option<&'a Behavior>,
@@ -851,6 +927,7 @@ impl Disposition {
                 temporal,
                 past,
                 branching,
+                chances,
                 fair,
                 behavior,
                 handlers,
@@ -863,6 +940,7 @@ impl Disposition {
                     temporal.as_ref(),
                     past.as_ref(),
                     branching.as_ref(),
+                    chances.as_ref(),
                     fair.as_ref(),
                     behavior.as_ref(),
                 ),
@@ -881,7 +959,7 @@ impl Disposition {
             } => (
                 step_properties,
                 refinements,
-                (None, None, None, None, None),
+                (None, None, None, None, None, None),
                 confined.as_ref(),
                 (handlers, generics),
                 Some(scope),
@@ -892,6 +970,7 @@ impl Disposition {
                 temporal,
                 past,
                 branching,
+                chances,
                 confined,
                 fair,
                 behavior,
@@ -906,6 +985,7 @@ impl Disposition {
                 temporal,
                 past,
                 branching,
+                chances,
                 confined,
                 fair,
                 behavior,
@@ -920,6 +1000,7 @@ impl Disposition {
                     temporal.as_ref(),
                     past.as_ref(),
                     branching.as_ref(),
+                    chances.as_ref(),
                     fair.as_ref(),
                     behavior.as_ref(),
                 ),
@@ -931,13 +1012,14 @@ impl Disposition {
             | Self::AssumptionsRefuted { .. }
             | Self::Unverified { .. } => return None,
         };
-        let (temporal, past, branching, fair, behavior) = decided;
+        let (temporal, past, branching, chances, fair, behavior) = decided;
         Some(Claimed {
             steps: steps.as_ref(),
             refinements: refinements.as_deref(),
             temporal,
             past,
             branching,
+            chances,
             confined,
             fair,
             behavior,
@@ -1344,11 +1426,15 @@ fn attend(model: &Model, covered: &[usize]) -> Option<Vec<Attended>> {
     Some(fair.iter().map(ask).collect())
 }
 
-/// What a formula asks that the oldest reader has no meaning for: of the past, by when, or of branching time. The front
+/// What a formula asks that the oldest reader has no meaning for: of the past, by when, of branching time, or of chances. The front
 /// end lowers `always(p)` with a past in `p` and `within(k) { leads_to(p, q) }` so. None for every other form.
 fn asks(formula: &spock_ir::Temporal) -> Option<Asks> {
-    use spock_ir::Temporal::{Always, Branch, Past};
+    use spock_ir::ProbabilityOp::{AlmostSurely, PositivelyAll, PositivelyExists};
+    use spock_ir::Temporal::{Always, Branch, Past, Probability};
     match formula {
+        Probability(AlmostSurely, _) => Some(Asks::AlmostSurely),
+        Probability(PositivelyAll, _) => Some(Asks::PositivelyAll),
+        Probability(PositivelyExists, _) => Some(Asks::PositivelyExists),
         Always(p) if matches!(**p, Past(_)) => Some(Asks::Past),
         Branch(p) => {
             if p.path_ops().any(|op| matches!(op, BranchOp::PossiblyFair(_))) {
@@ -1378,7 +1464,7 @@ fn bare_word(outcome: &Outcome) -> Word {
     }
 }
 
-/// Whether a formula is about one behavior at a time and its future. [`asks`] has three forms of the others.
+/// Whether a formula is about one behavior at a time and its future. [`asks`] has forms of the others.
 fn linear(formula: &spock_ir::Temporal) -> bool {
     use spock_ir::Temporal::{Branch, Probability};
     !matches!(formula, Branch(_) | Probability(..)) && !formula.contains_past()
@@ -1761,6 +1847,10 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
                 && !read.constrained()
                 && matches!(word, Word::Holds | Word::Fails)
             {
+                if asks.reader() == Reader::Chances {
+                    found["chances"] = json!(true);
+                    continue;
+                }
                 // A deadline can be written with the operators of branching time as well. Lean tells them apart.
                 if asks != Asks::Past {
                     found["branching"] = json!(true);
@@ -1795,6 +1885,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         judged(result, &read, heard.as_ref(), sent)?;
         recalled(result, &read, heard.as_ref(), sent)?;
         forked(result, &read, heard.as_ref(), sent)?;
+        chanced(result, &read, heard.as_ref(), sent)?;
         confines(result, &read, heard.as_ref(), sent)?;
         fairly(result, &read, attended.as_deref(), sent)?;
         behaves(result, &read, heard.as_ref(), attended.as_deref(), sent)?;
@@ -1836,10 +1927,8 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         }
         Disposition::Unverified { .. } => {}
     }
-    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, budget)?) {
-        anyhow::bail!("engine disagrees: {why}");
-    }
-    Ok(reply)
+    let answer = same_scope(result, answer, &read, budget)?;
+    reply.with_comparison(&answer)
 }
 
 /// Whether a conclusion says why each test expectation that it drops unjudged is no part of the check, and says it of
@@ -1883,6 +1972,7 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     let judged = claimed.temporal.is_some()
         || claimed.past.is_some()
         || claimed.branching.is_some()
+        || claimed.chances.is_some()
         || claimed.confined.is_some()
         || claimed.fair.is_some()
         || claimed.behavior.is_some();
@@ -2075,8 +2165,12 @@ fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
     let decided = |entry: &Refinement| {
         (entry.standing == Standing::Selected || entry.standing == Standing::Fair && settled(entry))
             && match (result, failing) {
-                // The model is safe if a property of branching time fails, and so is each of them.
-                (Disposition::Refuted { branching: Some(_), .. }, None) => true,
+                // The model is safe if a property of branching time or about chances fails, and so is each of them.
+                (
+                    Disposition::Refuted { branching: Some(_), .. }
+                    | Disposition::Refuted { chances: Some(_), .. },
+                    None,
+                ) => true,
                 (Disposition::Refuted { .. }, None) if entry.standing == Standing::Fair => true,
                 (Disposition::Refuted { .. }, None) => false,
                 (_, None) => true,
@@ -2110,9 +2204,10 @@ fn judged(
     let Some(temporal) = claimed.temporal else {
         // An older statement judges none, and says so.
         let silent = failing.is_none() && (omitted || model.properties().is_empty());
-        // [`recalled`], [`forked`], [`confines`] and [`behaves`] have the newer ones.
+        // [`recalled`], [`forked`], [`chanced`], [`confines`] and [`behaves`] have the newer ones.
         let newer = claimed.past.is_some()
             || claimed.branching.is_some()
+            || claimed.chances.is_some()
             || claimed.confined.is_some()
             || claimed.behavior.is_some();
         anyhow::ensure!(silent || newer, "property drift");
@@ -2169,14 +2264,14 @@ fn judged(
 }
 
 /// The same as [`judged`] for a conclusion that decides a property of a newer reader. What each entry asks is read from the
-/// engine's own model, and the result has to be one by a list of states. It decides one of branching time if `branching`,
-/// and else it has none that asks for that. Gives the entry that fails, if the conclusion is a refutation.
+/// engine's own model, and the result has to be one by a list of states. It decides one that `reader` judges, and
+/// none that is for a later one. Gives the entry that fails, if the conclusion is a refutation.
 fn newer<'a>(
     result: &Disposition,
     model: &Model,
     heard: Option<&Heard>,
     entries: &'a [Recalled],
-    branching: bool,
+    reader: Reader,
 ) -> anyhow::Result<Option<&'a Recalled>> {
     let finite = matches!(
         result,
@@ -2184,8 +2279,7 @@ fn newer<'a>(
             | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
             | Disposition::Refuted { engine: Engine::Finite, .. }
     );
-    let about = if branching { "branching time" } else { "the past" };
-    anyhow::ensure!(finite, "a claim about {about} that is not finite");
+    anyhow::ensure!(finite, "a claim about {} that is not finite", reader.about());
     let (Some(claimed), Some(heard)) = (result.claimed(), heard) else {
         anyhow::bail!("property drift")
     };
@@ -2197,15 +2291,18 @@ fn newer<'a>(
             let read = match entry.asks {
                 Some(asks) => {
                     model.asks(*property).is_some_and(|asked| asked.reads_as(asks))
-                        && (branching || asks != Asks::Branching)
+                        && reader.takes(asks.reader())
                         && matches!(entry.standing, Judging::Unsupported(_))
                 }
-                None => model.older(*property, &entry.standing, entry.open),
+                // Every property is about chances if one is.
+                None => {
+                    reader != Reader::Chances && model.older(*property, &entry.standing, entry.open)
+                }
             };
             entry.index == i && entry.position == entries[0].position && read
         });
     let decided: Vec<&Recalled> = entries.iter().filter(|entry| !entry.open).collect();
-    let own = |asks: Asks| (asks == Asks::Branching) == branching;
+    let own = |asks: Asks| asks.reader() == reader;
     anyhow::ensure!(
         same && decided.iter().any(|entry| entry.asks.is_some_and(own)),
         "property drift"
@@ -2246,7 +2343,7 @@ fn recalled(
 ) -> anyhow::Result<()> {
     let Some(past) = result.claimed().and_then(|claimed| claimed.past) else { return Ok(()) };
     anyhow::ensure!(past.request == sent, "stale temporal receipt");
-    let failing = newer(result, model, heard, &past.properties, false)?;
+    let failing = newer(result, model, heard, &past.properties, Reader::Past)?;
     let shaped = match (failing, &past.lasso, result) {
         (None, None, _) => true,
         (Some(_), Some(lasso), Disposition::Refuted { states, .. }) => {
@@ -2353,7 +2450,7 @@ fn forked(
 ) -> anyhow::Result<()> {
     let Some(all) = result.claimed().and_then(|claimed| claimed.branching) else { return Ok(()) };
     anyhow::ensure!(all.request == sent, "stale temporal receipt");
-    let failing = newer(result, model, heard, &all.properties, true)?;
+    let failing = newer(result, model, heard, &all.properties, Reader::Branching)?;
     let operator = failing.and_then(|entry| {
         let property = *model.properties().get(entry.index)?;
         match &model.program.model.properties.get(property)?.formula {
@@ -2380,6 +2477,22 @@ fn forked(
         }
         _ => false,
     };
+    anyhow::ensure!(shaped, "failure drift");
+    Ok(())
+}
+
+/// The same for one about chances. No single behavior shows such a failure, only the start.
+fn chanced(
+    result: &Disposition,
+    model: &Model,
+    heard: Option<&Heard>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(all) = result.claimed().and_then(|claimed| claimed.chances) else { return Ok(()) };
+    anyhow::ensure!(all.request == sent, "stale temporal receipt");
+    let failing = newer(result, model, heard, &all.properties, Reader::Chances)?;
+    let shaped =
+        matches!((failing, &all.failing), (None, None) | (Some(_), Some(Failing::Start(_))));
     anyhow::ensure!(shaped, "failure drift");
     Ok(())
 }
@@ -2630,10 +2743,12 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
             _,
         )
         | (_, Answer::Unknown | Answer::Large { safe: false }) => None,
-        // Unlike the others, one of branching time that fails says so of a safe model.
-        (Disposition::Refuted { branching: Some(_), .. }, Answer::Unsafe(_)) => {
-            Some("it found a violation")
-        }
+        // Unlike the others, one of branching time or about chances that fails says so of a safe model.
+        (
+            Disposition::Refuted { branching: Some(_), .. }
+            | Disposition::Refuted { chances: Some(_), .. },
+            Answer::Unsafe(_),
+        ) => Some("it found a violation"),
         // [`judged`] and [`fairly`] compare these. That the states are safe says nothing against them.
         (Disposition::Refuted { .. }, _) if result.apart() => None,
         (
@@ -2654,6 +2769,7 @@ fn unverified(reason: String) -> Reply {
         result: Disposition::Unverified { reason, scope: None },
         attested: Attested::default(),
         sent: String::new(),
+        engine_unanswered: false,
     }
 }
 
@@ -2688,12 +2804,7 @@ fn report(model: Option<&str>, reply: &Reply) -> u8 {
         Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
         Disposition::Unverified { .. } => UNVERIFIED,
     };
-    let mut result = json!(reply.result);
-    if let (Some(result), serde_json::Value::Object(beside)) =
-        (result.as_object_mut(), json!(reply.attested))
-    {
-        result.extend(beside);
-    }
+    let result = reply.reported();
     println!(
         "{}",
         json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
@@ -3030,6 +3141,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             confined: None,
             fair: None,
             behavior: None,
@@ -3098,6 +3210,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             confined: None,
             fair: None,
             behavior: None,
@@ -3113,6 +3226,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             confined: None,
             fair: None,
             behavior: None,
@@ -3158,6 +3272,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -3191,6 +3306,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -3204,6 +3320,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             confined: None,
             fair: None,
             behavior: None,
@@ -3222,6 +3339,7 @@ mod tests {
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             confined: None,
             fair: None,
             behavior: None,
@@ -3294,6 +3412,7 @@ model counter {{
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             fair: None,
             behavior: None,
             engine: Engine::Induction,
@@ -3384,6 +3503,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -3507,6 +3627,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 temporal: None,
                 past: None,
                 branching: None,
+                chances: None,
                 fair: None,
                 behavior: None,
                 engine: engine(),
@@ -3530,6 +3651,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 temporal: None,
                 past: None,
                 branching: None,
+                chances: None,
                 confined: None,
                 fair: None,
                 behavior: None,
@@ -3546,6 +3668,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             temporal: None,
             past: None,
             branching: None,
+            chances: None,
             confined: None,
             fair: None,
             behavior: None,
@@ -3564,15 +3687,36 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // What says that every state is safe, and what leaves some states out.
         let decided = [Answer::Safe, Answer::Closed(json!([])), Answer::Large { safe: true }];
         let open = [Answer::Unknown, Answer::Large { safe: false }];
-        for result in &safe {
-            assert!(contradiction(result, &unsafe_).is_some());
-            assert!(decided.iter().chain(&open).all(|a| contradiction(result, a).is_none()));
+        let reported = |result: &Disposition, answer: &Answer| {
+            reply(&json!(result)).with_comparison(answer).map(|reply| reply.reported())
+        };
+        for result in safe.iter().chain([&refuted]) {
+            let mut labelled = json!(result);
+            labelled["engine_comparison"] = json!("not-compared");
+            for answer in &open {
+                assert_eq!(reported(result, answer).unwrap(), labelled);
+            }
+            // A checker cannot supply the CLI's comparison notice.
+            assert!(Reply::read(&serde_json::to_vec(&labelled).unwrap(), String::new()).is_err());
         }
-        assert!(decided.iter().all(|a| contradiction(&refuted, a).is_some()));
-        assert!(contradiction(&refuted, &unsafe_).is_none());
-        assert!(open.iter().all(|a| contradiction(&refuted, a).is_none()));
+        for result in &safe {
+            assert_eq!(
+                reported(result, &unsafe_).unwrap_err().to_string(),
+                "engine disagrees: it found a violation"
+            );
+            for answer in &decided {
+                assert_eq!(reported(result, answer).unwrap(), json!(result));
+            }
+        }
+        for answer in &decided {
+            assert_eq!(
+                reported(&refuted, answer).unwrap_err().to_string(),
+                "engine disagrees: it found no violation"
+            );
+        }
+        assert_eq!(reported(&refuted, &unsafe_).unwrap(), json!(refuted));
         for answer in decided.iter().chain(&open).chain([&unsafe_]) {
-            assert!(contradiction(&unverified, answer).is_none());
+            assert_eq!(reported(&unverified, answer).unwrap(), json!(unverified));
         }
     }
 
@@ -4223,6 +4367,82 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         assert!(serde_json::from_value::<Failing>(json!({"start":{},"path":[{}]})).is_err());
     }
 
+    /// Why the binary withholds a conclusion about chances.
+    fn unlikely(said: &serde_json::Value, read: &Model, heard: &Heard) -> Option<String> {
+        let result: Disposition = serde_json::from_value(said.clone()).unwrap();
+        judged(&result, read, Some(heard), "sent")
+            .and_then(|()| forked(&result, read, Some(heard), "sent"))
+            .and_then(|()| chanced(&result, read, Some(heard), "sent"))
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_property_about_chances_is_decided_only_as_the_source_and_the_engine_have_it() {
+        let entry = |index: usize, asks: &str, open: bool| json!({"position":4,"index":index,"standing":{"unsupported":"temporal"},"asks":asks,"open":open});
+        let read = at("spock/specs/retrying_delivery", "retry");
+        let heard = hear(&read).unwrap();
+        assert_eq!(heard.words, [Word::Holds; 2]);
+        let good = json!({"status":"verified-full","engine":"finite","semantics":"v1.1","chances":{"request":"sent",
+            "properties":[entry(0, "almost-surely", false), entry(1, "positively-all", false)]}});
+        assert_eq!(unlikely(&good, &read, &heard), None);
+        for (at, why, value) in [
+            ("/engine", "a claim about chances that is not finite", json!("induction")),
+            ("/chances/request", "stale temporal receipt", json!("another")),
+            ("/chances/properties", "property drift", json!([])),
+            // One question is not another, and none is about branching time.
+            ("/chances/properties/0/asks", "property drift", json!("positively-all")),
+            ("/chances/properties/1/asks", "property drift", json!("almost-surely")),
+            ("/chances/properties/1/asks", "property drift", json!("positively-exists")),
+            ("/chances/properties/1/asks", "property drift", json!("branching")),
+            ("/chances/properties/1/asks", "property drift", json!(null)),
+            ("/chances/properties/1/standing", "property drift", json!("selected")),
+            ("/chances/properties/1/index", "property drift", json!(0)),
+            ("/chances/properties/1/open", "property scope drift", json!(true)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(unlikely(&bad, &read, &heard).as_deref(), Some(why), "{at}");
+        }
+        let mut other = good.clone();
+        other["branching"] = other["chances"].take();
+        other.as_object_mut().unwrap().remove("chances");
+        assert_eq!(unlikely(&other, &read, &heard).as_deref(), Some("property drift"));
+        let mut shown = good.clone();
+        shown["chances"]["failing"] = json!({"start":{}});
+        assert_eq!(unlikely(&shown, &read, &heard).as_deref(), Some("failure drift"));
+        let fails = Heard { words: vec![Word::Holds, Word::Fails], lasso: None };
+        let why = unlikely(&good, &read, &fails).unwrap();
+        assert!(why.starts_with("engine disagrees"), "{why}");
+
+        // One fails, and leaves the other open although it holds.
+        let read = at("spock/specs/retrying_delivery", "may_park");
+        let heard = hear(&read).unwrap();
+        assert_eq!(heard.words, [Word::Holds, Word::Fails]);
+        let bad = json!({"status":"refuted","engine":"finite","semantics":"v1.1","states":4,
+            "scope":{"omitted":[["properties",4],["expect",5]],"constraints":[],"pending":[]},
+            "failure":{"propertyFalse":{"position":4,"index":1}},
+            "chances":{"request":"sent","failing":{"start":{}},"properties":
+                [entry(0, "positively-exists", true), entry(1, "positively-all", false)]}});
+        assert_eq!(unlikely(&bad, &read, &heard), None);
+        for failing in
+            [json!(null), json!({"path":[{},{}]}), json!({"run":{"states":[{},{}],"back":0}})]
+        {
+            let mut other = bad.clone();
+            other["chances"]["failing"] = failing;
+            assert_eq!(unlikely(&other, &read, &heard).as_deref(), Some("failure drift"));
+        }
+        let mut both = bad.clone();
+        both["chances"]["properties"][0]["open"] = json!(false);
+        assert_eq!(unlikely(&both, &read, &heard).as_deref(), Some("property drift"));
+        let result: Disposition = serde_json::from_value(bad).unwrap();
+        assert_eq!(contradiction(&result, &Answer::Closed(json!({}))), None);
+        assert_eq!(
+            contradiction(&result, &Answer::Unsafe(json!([]))),
+            Some("it found a violation")
+        );
+    }
+
     /// Unlike every other refutation of a property, one of branching time says that each refinement holds.
     #[test]
     fn a_failure_of_branching_time_decides_every_refinement() {
@@ -4242,7 +4462,9 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             serde_json::from_value::<Disposition>(said).unwrap()
         };
         let expected = || [Expected { spec: "main", map: "State::as_main", fair: false }];
-        for (part, decided) in [("branching", true), ("temporal", false), ("past", false)] {
+        for (part, decided) in
+            [("branching", true), ("chances", true), ("temporal", false), ("past", false)]
+        {
             assert_eq!(inventoried(&said(part, false), &expected()), decided, "{part}");
             assert_eq!(inventoried(&said(part, true), &expected()), !decided, "{part}");
         }
@@ -4559,6 +4781,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             ),
             (full, vec![("past", temporal.clone())], "PastStatementV11.Claim"),
             (full, vec![("branching", temporal.clone())], "BranchStatementV11.Claim"),
+            (full, vec![("chances", temporal.clone())], "ProbStatementV11.Claim"),
             (
                 "verified-full-constrained",
                 vec![("scope", limited), ("confined", temporal.clone())],
@@ -4617,12 +4840,13 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     const STEPS: &str = "step_properties";
-    const PARTS: [&str; 14] = [
+    const PARTS: [&str; 15] = [
         STEPS,
         "refinements",
         "temporal",
         "past",
         "branching",
+        "chances",
         "confined",
         "fair",
         "behavior",
@@ -4640,13 +4864,14 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
 
     /// The parts of a conclusion by each statement about states, written out apart from the table that is tested: any
     /// one of the lists in the middle, with whatever there is of the last one. Nothing else is a conclusion.
-    const ACCEPTED: [Row; 14] = [
+    const ACCEPTED: [Row; 15] = [
         ("SourceStatementV11.Claim", &[&[]], &[]),
         ("StepStatementV11.Claim", &[&[STEPS]], &[]),
         ("RefineStatementV11.Claim", &[&["refinements"]], &[STEPS]),
         ("TemporalStatementV11.Claim", &[&["temporal"]], &[STEPS, "refinements"]),
         ("PastStatementV11.Claim", &[&["past"]], &[STEPS, "refinements"]),
         ("BranchStatementV11.Claim", &[&["branching"]], &[STEPS, "refinements"]),
+        ("ProbStatementV11.Claim", &[&["chances"]], &[STEPS, "refinements"]),
         ("ConfinedStatementV11.Claim", &[&["confined"]], &[STEPS, "refinements"]),
         ("FairRefineStatementV11.Claim", &[&["fair", "refinements"]], &[STEPS, "temporal"]),
         ("BehaviorStatementV11.Claim", &[&["behavior"]], &[STEPS, "refinements"]),
@@ -4673,7 +4898,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         match name {
             STEPS => json!({"position":5,"names":["State::rises"]}),
             "refinements" | "handlers" => json!([]),
-            "temporal" | "past" | "branching" | "confined" => {
+            "temporal" | "past" | "branching" | "chances" | "confined" => {
                 json!({"request":"sent","properties":[]})
             }
             "fair" => json!({"request":"sent","requests":[],"fairness":[],"vacant":[]}),
@@ -4772,6 +4997,13 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             &["fair", "refinements", "branching"],
             &["branching", "handlers"],
             &["branching", "imports"],
+            &["chances", "temporal"],
+            &["chances", "past"],
+            &["chances", "branching"],
+            &["chances", "behavior"],
+            &["fair", "refinements", "chances"],
+            &["chances", "handlers"],
+            &["chances", "imports"],
             &["fair", "refinements", "behavior", "imports"],
             &["symmetry", "ranking"],
             &["symmetry", "handlers"],
@@ -4820,6 +5052,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Temporal => "temporal",
                     Part::Past => "past",
                     Part::Branching => "branching",
+                    Part::Chances => "chances",
                     Part::Confined => "confined",
                     Part::Fair => "fair",
                     Part::Behavior => "behavior",

@@ -182,6 +182,7 @@ class Written(Language):
 
     def __init__(self, types: dict[str, Any], sample: Any, graph: Node) -> None:
         self.units = imported(graph)
+        self.sequence_paths: set[tuple[Any, ...]] = set()
         super().__init__(types, sample)
         self.trees: dict[str, Node] = {}
         self.syntax = Syntax()
@@ -229,6 +230,14 @@ class Written(Language):
             return
         if t[0] == SEQ or t[0] == SET and self.values(self.typed(t[1])) is None:
             self.sized = [*getattr(self, "sized", []), Seen(path, None, None, t)]
+        if t[0] == SEQ:
+            # Observe membership without fixing a position or enumerating quantities.
+            element = self.typed(t[1])
+            if not self.numbered(element):
+                self.sequence_paths.add(path)
+                for member in self.values(element) or []:
+                    self.offer(Seen(path, member, element, (BOOL,)))
+                return
         super().walk(t, v, path)
 
     def sizes(self, v: Any) -> tuple[int, ...]:
@@ -306,6 +315,9 @@ class Written(Language):
         s, e = self.syntax, self.syntax.expr("SelfValue")
         for kind, x, t in o.path:
             e = s.field(e, x) if kind == "field" else s.part(e, x) if kind == "part" else s.index(e, self.value(x, t, names))
+        if o.member is not None and o.path in self.sequence_paths:
+            # Membership counts distinct elements. The size observation still uses the sequence itself.
+            return s.expr({"Method": {"receiver": e, "method": s.ident("elements"), "args": []}})
         return e
 
     def seen(self, o: Seen, names: dict[Any, str]) -> Node:

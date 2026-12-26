@@ -11,7 +11,8 @@ BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist y
   the modules below them;
 - checks that the statement rests on no certificate, no quoting and no search, and that this check notices one.
 
-The CLI does not dispatch to this yet, so nothing here counts as automatic coverage.
+The theorems here are written out for each model, so nothing in this run counts as automatic coverage. What the CLI decides from
+the source alone is in ../cli, and its controls are the groups `chances*` of ../cli/exercise.py.
 """
 import hashlib
 import runpy
@@ -74,10 +75,10 @@ MODELS = {
 # The modules with theorems about models, each compiled beside the graphs and the certificates.
 PROVED = {"V11ProbTargets": "F0.V11.ProbTargets", "V11ProbControls": "F0.V11.ProbControls"}
 # What a theorem of those modules must go through, by the end of its name.
-NEEDS = {"_bound": ["F0.V11.readQ"], "_safe": ["F0.V11.readQ", "F0.V11.closedP"],
-         "_holds": ["F0.V11.readQ", "F0.V11.provesQ", "F0.V11.closedP"],
-         "_fails": ["F0.V11.readQ", "F0.V11.failsQ", "F0.V11.closedP"],
-         "_claim": ["F0.V11.readQ", "F0.V11.questions", "ProbStatementV11.describes"]}
+NEEDS = {"_bound": ["F0.V11.readD"], "_safe": ["F0.V11.readD", "F0.V11.closedP"],
+         "_holds": ["F0.V11.readD", "F0.V11.provesD", "F0.V11.closedP"],
+         "_fails": ["F0.V11.readD", "F0.V11.failsD", "F0.V11.closedP"],
+         "_claim": ["F0.V11.readD", "F0.V11.questions", "ProbStatementV11.describes"]}
 # The modules that give the claim its meaning.
 MEANING = [*branch["MEANING"], "V11Chance", "V11Prob"]
 
@@ -92,7 +93,7 @@ class Lane(branch["Lane"]):
             if code:
                 raise SystemExit(f"{name} does not compile\n{out}")
             print(f"built\t{name}\t{time.monotonic() - started:.1f} s", flush=True)
-        (self.lib / "Run.lean").write_text("import V11ProbSearch\ndef main := F0.V11.Search.mainQ\n")
+        (self.lib / "Run.lean").write_text("import V11ProbSearch\ndef main := F0.V11.Search.mainD\n")
 
     def export(self, d: Path, file: str, out: str, edits: list[tuple[str, str]] | None = None) -> None:
         """The graph of a source, held to its pin if it is one of the corpus, or of the source with these changes."""

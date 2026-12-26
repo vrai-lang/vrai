@@ -1228,3 +1228,56 @@ model blink {
     invariants = [Blink::lit];
     deadlock = false;
 }
+
+// One comparison of the source is needed to show that a step exists.
+struct Dial {
+    tick: 0..=19,
+}
+
+impl Dial {
+    action init() -> Dial {
+        Dial { tick: 0 }
+    }
+
+    action turn(self) -> Dial {
+        Dial { tick: if self.tick < 19 { self.tick + 1 } else { 0 } }
+    }
+
+    // The certificate picks a step only at zero, although the step works at one too.
+    action advance(self) -> Dial {
+        require self.tick < 2;
+        Dial { tick: self.tick + 1 }
+    }
+
+    fn resting(self) -> Bool { self.tick > 0 }
+
+    // The witness chooses an arm before either comparison is reached.
+    action choose_turn(self) -> Dial {
+        any {
+            { require self.tick < 19; Dial { tick: self.tick + 1 } },
+            { require self.tick >= 19; Dial { tick: 0 } },
+        }
+    }
+}
+
+model dial {
+    const MAX = 0;
+    const LOW = 0;
+    init = Dial::init;
+    next = Dial::turn;
+}
+
+model nearby {
+    const MAX = 0;
+    const LOW = 0;
+    init = Dial::init;
+    next = Dial::advance;
+    terminal = Dial::resting;
+}
+
+model chosen_guard {
+    const MAX = 0;
+    const LOW = 0;
+    init = Dial::init;
+    next = Dial::choose_turn;
+}

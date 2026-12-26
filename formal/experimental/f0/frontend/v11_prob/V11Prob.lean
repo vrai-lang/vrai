@@ -168,21 +168,21 @@ def questionOf (env : Env) (state : Nat) : Nat → Nat → String → Expr → M
     | _ => no "temporal formula" s
 
 /-- A property that is judged here, with a table of its own as in `JudgedT`. -/
-structure JudgedQ where
+structure JudgedD where
   at_ : Occurrence
   table : Prog
   ask : Question
   goal : Nat
 
 /-- One entry of `properties`, as in `property`. -/
-def judgedOfQ (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedQ := do
+def judgedOfD (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedD := do
   let (ask, goal, extra) ← questionOf env state elabFuel 0 "" q.written
   let t ← link { env with funcs := env.funcs ++ extra } [(false, goal)]
   pure ⟨q.at_, { t with defs }, ask, goal⟩
 
 /-- The properties that are judged here, in source order: all of the model or none. `readW` gives the program, and the older
 readers must have left every property open. -/
-def questions (g : Graph) (m : String) : Except Refusal (List JudgedQ) :=
+def questions (g : Graph) (m : String) : Except Refusal (List JudgedD) :=
   match readW g m, answers g m, prepare g m with
   | .error e, _, _ | _, .error e, _ => .error e
   | _, _, .error e => .error (.admission e)
@@ -195,7 +195,7 @@ def questions (g : Graph) (m : String) : Except Refusal (List JudgedQ) :=
         | none => .error (.gap (.name owner))
         | some state =>
           if chancy env plan m c.base then
-            match as.mapM fun a => judgedOfQ env defs state a.query with
+            match as.mapM fun a => judgedOfD env defs state a.query with
             | .ok js => .ok js
             | .error _ => .ok []
           else .ok []
@@ -205,10 +205,10 @@ structure ProbContext where
   /-- What `readW` gives. It alone decides the states, the steps, the refinements and every property that it reads. -/
   older : BranchContext
   /-- The properties that are judged here, in source order. -/
-  judged : List JudgedQ
+  judged : List JudgedD
 
 /-- The entry point for a model whose properties about chances are judged. -/
-def readQ (g : Graph) (m : String) : Except Refusal ProbContext :=
+def readD (g : Graph) (m : String) : Except Refusal ProbContext :=
   match readW g m with
   | .error e => .error e
   | .ok c => match questions g m with
@@ -218,37 +218,37 @@ def readQ (g : Graph) (m : String) : Except Refusal ProbContext :=
 /-! ## What holds, and what fails -/
 
 /-- The value of the goal, by the evaluator of `JudgedT`. -/
-def JudgedQ.truth (j : JudgedQ) (v : V) : Res Bool := JudgedT.truth ⟨j.at_, j.table, .atom j.goal⟩ j.goal v
+def JudgedD.truth (j : JudgedD) (v : V) : Res Bool := JudgedT.truth ⟨j.at_, j.table, .atom j.goal⟩ j.goal v
 
-def JudgedQ.Goal (j : JudgedQ) (v : V) : Prop := j.truth v = .ok true
+def JudgedD.Goal (j : JudgedD) (v : V) : Prop := j.truth v = .ok true
 
 /-- The goal has a value at `v`, without a fault. -/
-def JudgedQ.Answers (j : JudgedQ) (v : V) : Prop := ∃ b, j.truth v = .ok b
+def JudgedD.Answers (j : JudgedD) (v : V) : Prop := ∃ b, j.truth v = .ok b
 
 abbrev ProbContext.base (c : ProbContext) : Program := c.older.base
 
 /-- The property holds: at every start and for all weights, and the goal has a value at every reachable state. -/
-structure ProbContext.Holds (c : ProbContext) (j : JudgedQ) : Prop where
+structure ProbContext.Holds (c : ProbContext) (j : JudgedD) : Prop where
   answers : ∀ v, Reached c.base v → j.Answers v
   sat : ∀ v ∈ c.base.starts, j.ask.Always c.base.choices j.Goal v
 
 /-- The property fails at this start, and it does so for all weights. The engine shows no more than the start either: no single
 run shows a chance. The goal has a value at every reachable state here too. -/
-structure ProbContext.Fails (c : ProbContext) (j : JudgedQ) (v : V) : Prop where
+structure ProbContext.Fails (c : ProbContext) (j : JudgedD) (v : V) : Prop where
   answers : ∀ v, Reached c.base v → j.Answers v
   start : v ∈ c.base.starts
   never : j.ask.Never c.base.choices j.Goal v
 
-def BoundQ (g : Graph) (m : String) (scope : Coverage) (c : ProbContext) : Prop :=
-  readQ g m = .ok c ∧ c.base.scope = scope
+def BoundD (g : Graph) (m : String) (scope : Coverage) (c : ProbContext) : Prop :=
+  readD g m = .ok c ∧ c.base.scope = scope
 
 /-- The model is safe, and each property in `qs` holds. No older reader judges a property of a model with one of these. -/
-def SafeQ (g : Graph) (m : String) (scope : Coverage) (qs : List Occurrence) : Prop :=
-  ∃ c, BoundQ g m scope c ∧ SafeP g m scope [] [] ∧ ∀ k ∈ qs, ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j
+def SafeD (g : Graph) (m : String) (scope : Coverage) (qs : List Occurrence) : Prop :=
+  ∃ c, BoundD g m scope c ∧ SafeP g m scope [] [] ∧ ∀ k ∈ qs, ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j
 
 /-- The model is safe, and the property at `k` fails at the start `v`. -/
-def ViolationQ (g : Graph) (m : String) (scope : Coverage) (k : Occurrence) (v : V) : Prop :=
-  ∃ c, BoundQ g m scope c ∧ SafeP g m scope [] [] ∧ ∃ j ∈ c.judged, j.at_ = k ∧ c.Fails j v
+def ViolationD (g : Graph) (m : String) (scope : Coverage) (k : Occurrence) (v : V) : Prop :=
+  ∃ c, BoundD g m scope c ∧ SafeP g m scope [] [] ∧ ∃ j ∈ c.judged, j.at_ = k ∧ c.Fails j v
 
 /-! ## The choices are the steps -/
 
@@ -351,8 +351,8 @@ theorem Program.choices_none {p : Program} {v ws f} (h : p.look v = .ok (ws, f))
 
 /-! ## The older semantics is unchanged -/
 
-theorem readQ_parts {g m c} (h : readQ g m = .ok c) : readW g m = .ok c.older ∧ questions g m = .ok c.judged := by
-  unfold readQ at h
+theorem readD_parts {g m c} (h : readD g m = .ok c) : readW g m = .ok c.older ∧ questions g m = .ok c.judged := by
+  unfold readD at h
   split at h <;> try contradiction
   rename_i t read
   split at h <;> try contradiction
@@ -360,31 +360,31 @@ theorem readQ_parts {g m c} (h : readQ g m = .ok c) : readW g m = .ok c.older �
   cases h
   exact ⟨read, all⟩
 
-theorem boundW_of_boundQ {g m scope c} (h : BoundQ g m scope c) : BoundW g m scope c.older :=
-  ⟨(readQ_parts h.1).1, h.2⟩
+theorem boundW_of_boundD {g m scope c} (h : BoundD g m scope c) : BoundW g m scope c.older :=
+  ⟨(readD_parts h.1).1, h.2⟩
 
 /-- **Projection.** Judging more properties never makes a model safe that was not. -/
-theorem safeP_of_safeQ {g m scope qs} : SafeQ g m scope qs → SafeP g m scope [] []
+theorem safeP_of_safeD {g m scope qs} : SafeD g m scope qs → SafeP g m scope [] []
   | ⟨_, _, safe, _⟩ => safe
 
-theorem safeP_of_violationQ {g m scope k v} : ViolationQ g m scope k v → SafeP g m scope [] []
+theorem safeP_of_violationD {g m scope k v} : ViolationD g m scope k v → SafeP g m scope [] []
   | ⟨_, _, safe, _⟩ => safe
 
 /-- With no property judged here it says that the model is safe. -/
-theorem safeQ_nil {g m scope c} (bound : BoundQ g m scope c) : SafeQ g m scope [] ↔ SafeP g m scope [] [] :=
-  ⟨safeP_of_safeQ, fun s => ⟨c, bound, s, by simp⟩⟩
+theorem safeD_nil {g m scope c} (bound : BoundD g m scope c) : SafeD g m scope [] ↔ SafeP g m scope [] [] :=
+  ⟨safeP_of_safeD, fun s => ⟨c, bound, s, by simp⟩⟩
 
 /-! ## Each property is the one that the source writes -/
 
 /-- `j` runs what `q` says, read against `env`. -/
-structure JudgedQ.Reads (j : JudgedQ) (env : Env) (state : Nat) (q : Query) : Prop where
+structure JudgedD.Reads (j : JudgedD) (env : Env) (state : Nat) (q : Query) : Prop where
   place : j.at_ = q.at_
   form : ∃ extra, questionOf env state elabFuel 0 "" q.written = .ok (j.ask, j.goal, extra) ∧ ∃ defs linked, defsOf env = .ok defs ∧
     link { env with funcs := env.funcs ++ extra } [(false, j.goal)] = .ok linked ∧ j.table = { linked with defs }
 
-theorem judgedOfQ_reads {env defs state q j} (types : defsOf env = .ok defs)
-    (h : judgedOfQ env defs state q = .ok j) : j.Reads env state q := by
-  simp only [judgedOfQ, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+theorem judgedOfD_reads {env defs state q j} (types : defsOf env = .ok defs)
+    (h : judgedOfD env defs state q = .ok j) : j.Reads env state q := by
+  simp only [judgedOfD, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   split at h <;> try contradiction
   rename_i x read
   obtain ⟨ask, goal, extra⟩ := x
@@ -394,8 +394,8 @@ theorem judgedOfQ_reads {env defs state q j} (types : defsOf env = .ok defs)
   cases h
   exact ⟨rfl, extra, read, defs, t, types, linked, rfl⟩
 
-theorem judged_reads {env defs state} (types : defsOf env = .ok defs) : ∀ {as : List Answer} {js : List JudgedQ},
-    as.mapM (fun a => judgedOfQ env defs state a.query) = .ok js →
+theorem judged_reads {env defs state} (types : defsOf env = .ok defs) : ∀ {as : List Answer} {js : List JudgedD},
+    as.mapM (fun a => judgedOfD env defs state a.query) = .ok js →
       js.map (·.at_) = as.map (·.query.at_) ∧ ∀ j ∈ js, ∃ a ∈ as, j.Reads env state a.query
   | [], js, h => by
     simp only [List.mapM_nil, Pure.pure, Except.pure] at h
@@ -409,7 +409,7 @@ theorem judged_reads {env defs state} (types : defsOf env = .ok defs) : ∀ {as 
     rename_i js r
     cases h
     obtain ⟨places, all⟩ := judged_reads types r
-    have one := judgedOfQ_reads types e
+    have one := judgedOfD_reads types e
     refine ⟨by rw [List.map_cons, List.map_cons, one.place, places], fun i hi => ?_⟩
     rcases List.mem_cons.mp hi with rfl | hi
     · exact ⟨a, List.mem_cons_self, one⟩
@@ -463,7 +463,7 @@ theorem questions_distinct {g m js} (h : questions g m = .ok js) : (js.map (·.a
     rwa [List.map_map] at this
 
 /-- So a place names one of them. -/
-theorem questions_unique {js : List JudgedQ} (h : (js.map (·.at_)).Nodup) {i j} (hi : i ∈ js) (hj : j ∈ js)
+theorem questions_unique {js : List JudgedD} (h : (js.map (·.at_)).Nodup) {i j} (hi : i ∈ js) (hj : j ∈ js)
     (same : i.at_ = j.at_) : i = j := by
   induction js with
   | nil => cases hi
@@ -476,8 +476,8 @@ theorem questions_unique {js : List JudgedQ} (h : (js.map (·.at_)).Nodup) {i j}
     · exact ih h.2 a b
 
 /-- A property that is not judged here neither holds nor fails here. -/
-theorem unquestioned {g m c k} (h : readQ g m = .ok c) (none : ∀ j ∈ c.judged, j.at_ ≠ k) :
-    (∀ scope qs, k ∈ qs → ¬ SafeQ g m scope qs) ∧ ∀ scope v, ¬ ViolationQ g m scope k v := by
+theorem unquestioned {g m c k} (h : readD g m = .ok c) (none : ∀ j ∈ c.judged, j.at_ ≠ k) :
+    (∀ scope qs, k ∈ qs → ¬ SafeD g m scope qs) ∧ ∀ scope v, ¬ ViolationD g m scope k v := by
   constructor
   · rintro scope qs mem ⟨d, hd, _, holds⟩
     cases Except.ok.inj (h.symm.trans hd.1)
@@ -495,12 +495,12 @@ theorem ProbContext.unanswered {c : ProbContext} {j v} (r : Reached c.base v) (n
 /-! ## Never both -/
 
 /-- No property holds and fails: there are weights for the choices of every model. -/
-theorem exclusiveQ {g m scope scope' qs k v} (safe : SafeQ g m scope qs) (mem : k ∈ qs) : ¬ ViolationQ g m scope' k v := by
+theorem exclusiveD {g m scope scope' qs k v} (safe : SafeD g m scope qs) (mem : k ∈ qs) : ¬ ViolationD g m scope' k v := by
   rintro ⟨d, hd, _, i, hi, place, bad⟩
   obtain ⟨c, hc, _, holds⟩ := safe
   cases Except.ok.inj (hc.1.symm.trans hd.1)
   obtain ⟨j, hj, place', h⟩ := holds k mem
-  cases questions_unique (questions_distinct (readQ_parts hc.1).2) hi hj (place.trans place'.symm)
+  cases questions_unique (questions_distinct (readD_parts hc.1).2) hi hj (place.trans place'.symm)
   exact Question.apart (fun _ => Program.choices_live) (h.sat v bad.start) bad.never
 
 end F0.V11

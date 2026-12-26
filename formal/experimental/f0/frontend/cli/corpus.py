@@ -92,7 +92,10 @@ def shaped(result: dict) -> None:
         statement(result, "AssumeStatementV11.Claim")
     else:
         assert (result["engine"], result["semantics"]) in (("finite", "v1.1"), ("induction", "v1.1")), result
-        assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states"} | PARTS.keys()
+        if "engine_comparison" in result:
+            assert result["engine_comparison"] == "not-compared", result
+        assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states",
+                                 "engine_comparison"} | PARTS.keys()
         assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
         if "scope" in result:
             scope = result["scope"]
@@ -125,6 +128,7 @@ PARTS = {
     "temporal": lambda v: isinstance(v, dict),
     "past": lambda v: isinstance(v, dict),
     "branching": lambda v: isinstance(v, dict),
+    "chances": lambda v: isinstance(v, dict),
     "confined": lambda v: isinstance(v, dict),
     "fair": lambda v: isinstance(v, dict),
     "behavior": lambda v: isinstance(v, dict),
@@ -145,6 +149,7 @@ SHAPES = {
     "TemporalStatementV11.Claim": ([["temporal"]], ["step_properties", "refinements"]),
     "PastStatementV11.Claim": ([["past"]], ["step_properties", "refinements"]),
     "BranchStatementV11.Claim": ([["branching"]], ["step_properties", "refinements"]),
+    "ProbStatementV11.Claim": ([["chances"]], ["step_properties", "refinements"]),
     "ConfinedStatementV11.Claim": ([["confined"]], ["step_properties", "refinements"]),
     "FairRefineStatementV11.Claim": ([["fair"], ["refinements"]], ["step_properties", "temporal"]),
     "BehaviorStatementV11.Claim": ([["behavior"]], ["step_properties", "refinements"]),
@@ -168,7 +173,7 @@ def parts(result: dict) -> None:
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
     assert present <= {*others, *(part for group in groups for part in group)}, ("a part that it cannot have", result)
     assert all(PARTS[name](result[name]) for name in present), ("a part that says nothing", result)
-    for name in present & {"temporal", "past", "branching", "confined", "fair", "behavior"}:
+    for name in present & {"temporal", "past", "branching", "chances", "confined", "fair", "behavior"}:
         assert result[name].get("request") == request, ("evidence of another request", result)
 
 
@@ -206,7 +211,8 @@ def way(failure: object) -> str:
 
 def evidenced(result: dict) -> None:
     """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
-    status, blocks = result["status"], [result[n] for n in ("temporal", "past", "branching", "confined", "behavior") if n in result]
+    status = result["status"]
+    blocks = [result[n] for n in ("temporal", "past", "branching", "chances", "confined", "behavior") if n in result]
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
     if status == "assumptions-refuted":
         failure = result.get("failure")
@@ -237,7 +243,7 @@ def evidenced(result: dict) -> None:
     decided = [e for e in entries if e.get("open") is False]
     assert [dict(position=e.get("position"), index=e.get("index")) for e in decided] == [result["failure"][name]] and (
         readable(decided[0], "confined" in result)), ("the failure is of no property", result)
-    if "branching" in result:
+    if {"branching", "chances"} & result.keys():
         assert lasso is None and shown(result), ("no failure", result)
         return
     trace = blocks[0].get("trace")
@@ -253,12 +259,12 @@ def evidenced(result: dict) -> None:
 
 
 def shown(result: dict) -> tuple[str, list]:
-    """What a claim says shows that a property of branching time fails, and its states: a start, a path or a run. The proof
-    lists every state of the model, so these are not the ones that the claim counts."""
-    failing = result["branching"].get("failing")
+    """What a claim says shows that a property of branching time fails, and its states: a start, a path or a run. Of one about
+    chances it is a start. The proof lists every state of the model, so these are not the ones that the claim counts."""
+    failing = about_properties(result).get("failing")
     assert isinstance(failing, dict) and len(failing) == 1, ("no failure", result)
     (kind, value), = failing.items()
-    assert kind in ("start", "path", "run"), ("no failure", result)
+    assert kind in (("start",) if "chances" in result else ("start", "path", "run")), ("no failure", result)
     if kind == "run":
         assert isinstance(value, dict) and set(value) == {"back", "states"}, ("no run", result)
     states = value["states"] if kind == "run" else [value] if kind == "start" else value
@@ -339,14 +345,19 @@ def property_failure(result: dict) -> dict | None:
 
 def about_properties(result: dict) -> dict:
     """The block of a claim that decides a property: `temporal`, `past` if it decides one of the past or a deadline,
-    `branching` if it decides one of branching time, `confined` in a model with constraints, or `behavior` if one reading
+    `branching` if it decides one of branching time, `chances` if it decides one about chances, `confined` in a model with constraints, or `behavior` if one reading
     of the fairness decides the properties and the requests."""
-    return next(result[name] for name in ("behavior", "branching", "past", "confined", "temporal") if name in result)
+    return next(result[name] for name in ("behavior", "branching", "chances", "past", "confined", "temporal")
+                if name in result)
+
+
+# What a property about chances asks.
+CHANCES = ("almost-surely", "positively-all", "positively-exists")
 
 
 def readable(entry: dict, within: bool = False) -> bool:
-    """Whether a decided property is one that its reader judges. The ones of the past and of deadlines, and of branching
-    time, take what the oldest one has no meaning for. The one of models with constraints, `within`, says what each part
+    """Whether a decided property is one that its reader judges. The ones of the past and of deadlines, of branching time and
+    of chances take what the oldest one has no meaning for. The one of models with constraints, `within`, says what each part
     of the property is about."""
     asks, standing = entry.get("asks"), entry["standing"]
     if within:
@@ -355,15 +366,15 @@ def readable(entry: dict, within: bool = False) -> bool:
     if asks is None:
         return standing == "selected"
     timed = isinstance(asks, dict) and set(asks) == {"within"} and type(asks["within"]) is int
-    return (asks in ("past", "branching") or timed) and isinstance(standing, dict) and set(standing) == {"unsupported"}
+    return (asks in ("past", "branching", *CHANCES) or timed) and isinstance(standing, dict) and set(standing) == {"unsupported"}
 
 
 def temporal(want: dict, result: dict) -> dict:
     """The same for a claim that decides a property. Both settings are open as long as one property is, and the
     fairness as long as a request is or a clause of it is without an instance, too."""
     said = about_properties(result)
-    # A proof about the past, a deadline, branching time or within constraints lists every state. It is never a general one.
-    newer = {"past", "branching", "confined"} & result.keys()
+    # A proof about the past, a deadline, branching time, chances or within constraints lists every state. It is never a general one.
+    newer = {"past", "branching", "chances", "confined"} & result.keys()
     if newer:
         assert result["engine"] == "finite" and len(newer) == 1, result
         assert not {"temporal", "behavior", "fair"} & result.keys(), result
@@ -376,10 +387,12 @@ def temporal(want: dict, result: dict) -> dict:
     assert "past" not in result or all(e["asks"] != "branching" for e in decided), result
     assert "past" not in result or any(e["asks"] is not None for e in decided), result
     assert "branching" not in result or any(e["asks"] == "branching" for e in decided), result
+    # A model with a property about chances has no other kind, and no other claim decides one.
+    assert all(("chances" in result) == (e.get("asks") in CHANCES) for e in entries if "chances" in result or e.get("asks")), result
     assert (failed is None) == (result["status"] != "refuted") == (not {"lasso", "failing", "trace"} & said.keys()), result
     if failed is not None:
         assert [dict(position=e["position"], index=e["index"]) for e in decided] == [failed], result
-        if "branching" in result:
+        if {"branching", "chances"} & result.keys():
             shown(result)
             assert result["states"] == want["states"], (want, result)
         else:
@@ -401,7 +414,8 @@ def reduced(want: dict, result: dict) -> dict:
 
 
 # Such a claim is about the states alone.
-NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "branching", "confined", "fair", "behavior", "ranking"}
+NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "branching", "chances", "confined", "fair", "behavior",
+                     "ranking"}
 
 
 def ranked(want: dict, result: dict) -> dict:
@@ -502,8 +516,8 @@ def requests(result: dict) -> None:
     named = 0
     for at, e in enumerate(entries):
         verdict = "verified"
-        # Each request holds beside a property of branching time that fails: the proof has every state.
-        if result["status"] == "refuted" and "branching" not in result:
+        # Each request holds beside a property of branching time or about chances that fails: the proof has every state.
+        if result["status"] == "refuted" and not {"branching", "chances"} & result.keys():
             fails = failed is not None and failed[1] == dict(position=e["position"], index=e["index"])
             named += fails
             verdict = "it fails" if fails else "another fails"
@@ -531,7 +545,8 @@ def widened(want: dict, result: dict) -> dict:
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "past", "branching", "confined", "behavior", "symmetry", "ranking"} & result.keys():
+    if steps is None and not {"refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
+                              "ranking"} & result.keys():
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
@@ -539,7 +554,7 @@ def widened(want: dict, result: dict) -> dict:
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:
         want = judged(want, result)
-    if {"temporal", "past", "branching", "confined"} & result.keys() or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
+    if {"temporal", "past", "branching", "chances", "confined"} & result.keys() or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
         want = temporal(want, result)
     if "symmetry" in result:
         want = reduced(want, result)
@@ -626,7 +641,7 @@ def stock_property(key: Key, result: dict) -> str:
                           capture_output=True, timeout=60)
     answer = json.loads(proc.stdout)
     kind, length = answer["outcome"]["kind"], len(answer["trace"])
-    if "branching" in result:
+    if {"branching", "chances"} & result.keys():
         # It shows the shortest way, and only a run has a loop. A start may come with a way to somewhere else.
         way, states = shown(result)
         same = kind in ("property", "invariant") and ("back_to" in answer) <= (way == "run")
@@ -852,7 +867,7 @@ def report() -> None:
         "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
         "fails" if map_failure(r) else "holds" for r, e in maps))
     asked = [(row["result"], e) for row in runs.values()
-             for e in (about_properties(row["result"]) if {"behavior", "branching", "confined", "past", "temporal"} & row["result"].keys() else {}).get(
+             for e in (about_properties(row["result"]) if {"behavior", "branching", "chances", "confined", "past", "temporal"} & row["result"].keys() else {}).get(
                  "properties", [])]
     print("properties", len(asked), Counter(
         "open" if e["open"] else "fails" if property_failure(r) else "holds" for r, e in asked))

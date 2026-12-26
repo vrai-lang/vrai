@@ -13,14 +13,14 @@ Nothing here is imported by a proof, and what it writes is checked again.
 namespace F0.V11.Search
 open Lean (Json)
 
-inductive FoundQ where
+inductive FoundD where
   | holds (x : Odds)
   | fails (x : Odds) (start : V)
   /-- The goal has no value there. -/
   | undefined (at_ : V)
   | failed (why : String)
 
-def oddsOf (c : ProbContext) (states : List V) (j : JudgedQ) : Odds :=
+def oddsOf (c : ProbContext) (states : List V) (j : JudgedD) : Odds :=
   let choices := c.base.choices
   let draws := ranks states j.reads fun has v => let cs := choices v; !cs.isEmpty && cs.all (·.any has)
   let leads (T G : V → Bool) := ranks states T fun has v => G v && (choices v).any (·.any has)
@@ -29,7 +29,7 @@ def oddsOf (c : ProbContext) (states : List V) (j : JudgedQ) : Odds :=
   | .positivelyExists => ⟨.leaf, leads j.reads fun _ => true⟩
   | .almostSurely => ⟨draws, leads (fun v => (draws.find v).isNone) (!j.reads ·)⟩
 
-def judgeQ (c : ProbContext) (states : List V) (j : JudgedQ) : FoundQ :=
+def judgeD (c : ProbContext) (states : List V) (j : JudgedD) : FoundD :=
   match states.find? (!j.answered ·) with
   | some v => .undefined v
   | none =>
@@ -42,9 +42,9 @@ def judgeQ (c : ProbContext) (states : List V) (j : JudgedQ) : FoundQ :=
 /-- `search <graph> <model> <limit> <certificate>` prints every property with what the oldest reader says of it, then those
 that this one judges, and one tab-separated line for each of them. It exits with 0 only if each has a certificate. What
 only an older reader judges is left to its own search. -/
-def mainQ (args : List String) : IO UInt32 := do
+def mainD (args : List String) : IO UInt32 := do
   let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate")
-  let c ← match readQ (← graphFile graph) model with
+  let c ← match readD (← graphFile graph) model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   let old := c.older.older.older
@@ -60,7 +60,7 @@ def mainQ (args : List String) : IO UInt32 := do
   let mut code := 0
   for j in c.judged do
     let key := occurrenceKey j.at_
-    match judgeQ c states j with
+    match judgeD c states j with
     | .holds x => entries := entries ++ [(key, .mkObj [("odds", x.toJson)])]; IO.println s!"holds\t{key}"
     | .fails x v =>
       entries := entries ++ [(key, .mkObj [("odds", x.toJson), ("start", v.toJson)])]
