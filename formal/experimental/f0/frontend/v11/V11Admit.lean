@@ -9,7 +9,9 @@ only a setting that no safety claim reads:
 
 - an excluded setting with an empty list, as in `step_properties = []`;
 - `fairness` of any shape, which v1.0 reads in two shapes only;
-- `rankings`, which guide a liveness proof, and `hidden`, which only trace checking reads.
+- `rankings`, which guide a liveness proof, and `hidden`, which only trace checking reads;
+- a test expectation, `expect = ok`, `deadlock` or `empty_init`. It says what a test run should find. A claim
+  that drops one says why in `OmissionStatementV11`.
 
 Their values are not read, and each is listed among the omissions of the claim, an empty list too.
 `terminal` is no omission. It stays in the graph, and `loadWith` reads it like `deadlock`.
@@ -36,9 +38,36 @@ def unread : ModelEntry → Bool
   | .set k (.mk (.seq []) s) t => omits (.set k (.mk (.seq []) s) t)
   | e => sets ["fairness", "rankings", "hidden"] e
 
-/-- What the v1.0 validator still judges. -/
-def judged (e : ModelEntry) : Bool :=
-  !unread e && !isTerminal e && match e with | .refines .. => false | _ => true
+/-- What a test run is expected to find. -/
+inductive Expectation where
+  | ok | deadlock | emptyInit
+  deriving DecidableEq, Repr
+
+/-- The value of an `expect` that is a bare word of the three. Every other value stays with the v1.0 validator. -/
+def expectationOf : ModelEntry → Option Expectation
+  | .set k v _ => if k.text != "expect" then none else match SourceSem.bare v with
+    | some x => if x.text == "ok" then some .ok else if x.text == "deadlock" then some .deadlock
+        else if x.text == "empty_init" then some .emptyInit else none
+    | none => none
+  | _ => none
+
+/-- `deadlock = false`. -/
+def deadlockOff : ModelEntry → Bool
+  | .set k (.mk (.bool b) _) _ => k.text == "deadlock" && !b
+  | _ => false
+
+/-- The test expectation of a model, with its place. The model sets `expect` once. A second one stays with the
+validator, which refuses it, and so does `expect = deadlock` in a model that does not check for one. -/
+def testExpectation (es : List ModelEntry) : Option (Nat × Expectation) :=
+  match es.zipIdx.filter (sets ["expect"] ·.1) with
+  | [(e, i)] => (expectationOf e).bind fun x =>
+      if x == .deadlock && es.any deadlockOff then none else some (i, x)
+  | _ => none
+
+/-- What the v1.0 validator still judges, in a model with entries `es`. -/
+def judged (es : List ModelEntry) (e : ModelEntry) : Bool :=
+  !unread e && !isTerminal e && !((testExpectation es).isSome && sets ["expect"] e) &&
+    match e with | .refines .. => false | _ => true
 
 def parts (es : List ModelEntry) : Metadata :=
   ⟨es.zipIdx.filter (!omits ·.1), es.zipIdx.filter (omits ·.1)⟩
@@ -61,7 +90,7 @@ def planOf (g : Graph) (linked : Link.Linked) (flat : Graph) (m : String) (items
       let .ok r := linked.result g m | throw "refinement link"
       rs.mapM (obligation items r.specs (← endpoints items es) i)
     | _ => throw "duplicate refinement setting"
-  validate items (rest.filter judged)
+  validate items (rest.filter (judged es))
   return ⟨g, flat, ⟨viewOf base m rest, parts es⟩, pending⟩
 
 /-- What the linker decided, the composed graph, its items, and the entries of model `m`. -/

@@ -11,6 +11,7 @@ import TemporalStatementV11
 import PlacedBehaviorStatementV11
 import OrbitStatementV11
 import RankingStatementV11
+import OmissionStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
@@ -31,6 +32,19 @@ deriving instance ToJson for SourceSem.Failure
 deriving instance ToJson for F0.V11.StepFailure
 deriving instance ToJson for F0.V11.Listing
 deriving instance ToJson for F0.V11.Occurrence
+deriving instance ToExpr for F0.V11.Expectation
+deriving instance ToExpr for OmissionStatementV11.Reason
+deriving instance ToExpr for OmissionStatementV11.Omission
+
+instance : ToJson F0.V11.Expectation where
+  toJson
+    | .ok => "ok"
+    | .deadlock => "deadlock"
+    | .emptyInit => "empty_init"
+
+instance : ToJson OmissionStatementV11.Omission where
+  toJson o := .mkObj [("setting",toJson o.setting), ("reason", match o.reason with
+    | .testExpectation x => .mkObj [("test-expectation",toJson x)])]
 
 /-- What fails: a state, the last step of a trace, a request of `refines` where a trace ends, a property on a
     behavior that ends in a loop, or on one a clause of the fairness that a request asks for. Each kind has slots of
@@ -476,7 +490,8 @@ structure Receipt where
     claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
     is null for any other claim. `past` is there instead if it decides one about the past or a deadline,
     `branching` if it decides one of branching time, and `confined` if it decides one within constraints. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
-    a symbolic proof. `imports` has the places of a source that was made one file, `behavior` is there instead of
+    a symbolic proof. `omissions` has each setting that was dropped unjudged, with the reason, and is null if there is
+    none. `imports` has the places of a source that was made one file, `behavior` is there instead of
     `temporal` and `fair` if one reading of the fairness decides both, `symmetry` if the claim covers that setting, and
     `ranking` if it proves one. -/
 structure Packet where
@@ -498,6 +513,7 @@ structure Packet where
   behavior : Option Behavior := none
   symmetry : Option Symmetry := none
   ranking : Option Ranks := none
+  omissions : Option (List OmissionStatementV11.Omission) := none
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -505,7 +521,7 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, confined,
-      fair, imports, behavior, symmetry, ranking, _failure, _states⟩ =>
+      fair, imports, behavior, symmetry, ranking, _omissions, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
       (.branching,branching.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
@@ -793,8 +809,20 @@ def settled (s : Scope) : IO Scope := do
     ← placed "a constraint" (s.constraints.mapM n.setting),
     ← placed "a request" (s.pending.mapM fun (i, spec, map) => (n.position i).map (·, spec, map))⟩
 
+/-- The settings that are dropped unjudged, at their places in the source. A claim about the assumptions has none:
+    its own statement lists every setting that it drops. -/
+def omissions : IO (List OmissionStatementV11.Omission) := do
+  match ← form with
+  | .assumptions _ => return []
+  | .ordinary => return OmissionStatementV11.unjudged (← source) (← model)
+  | .composed _ n =>
+    let found := OmissionStatementV11.placed n.graph (← model) (ComposeStatementV11.omissionAt n)
+    placed "an omitted setting" found
+
 /-- The same packet with everything at its place in the source. The proposal and the audit both write this one. -/
 def sourced (p : Packet) : IO Packet := do
+  let dropped ← omissions
+  let p := { p with omissions := if dropped.isEmpty then none else some dropped }
   let some n ← composed | return p
   let refinements ← p.refinements.mapM (·.mapM fun e => return { e with at_ := ← placed "a request" (n.request e.at_) })
   let failure ← match p.failure with
@@ -1302,6 +1330,7 @@ def eligible (filters : List F0.V11.Filter) : Bool := filters.all (·.kind match
 /-! Literals for the statement, each read from the inputs of the job. -/
 
 elab "modelName%" : term => return toExpr (← model)
+elab "omissions%" : term => return toExpr (← omissions)
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
 private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do
