@@ -1,6 +1,6 @@
 """Compare the reader with the Rust engine: each verdict, and each witness in both directions.
 
-    python3 -B engine.py BUILD OUT LEAN DUMP SPOCK
+    python3 -B engine.py BUILD OUT LEAN DUMP SPOCK [families]
 
 SPOCK is the spock binary. BUILD, LEAN and DUMP are as for run.py, and OUT must not exist yet. It compares
 
@@ -15,6 +15,9 @@ reader here judges:
 - the lasso that Lean gives must break the property for the engine. The engine cannot be given a lasso, so it checks a
   model that has exactly that behavior: the states of the lasso in order, with weak fairness of its one action;
 - the trace that the engine gives must break the property for Lean (`V11TwoSearch replay`).
+
+With `families` it compares clocks under weak and strong families of fair actions instead. The kernel checks
+the controls in V11TwoFamilyControls.
 
 What Lean leaves open is not compared: no claim is about it. What either side says is observed evidence and no verdict;
 the kernel checks the controls in V11TwoControls.
@@ -31,7 +34,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 run = runpy.run_path(str(HERE / "run.py"))
-Lane, ROOT, GRAPHS, MODELS, limited, models = (run[x] for x in ("Lane", "ROOT", "GRAPHS", "MODELS", "limited", "models"))
+Lane, ROOT, GRAPHS, limited, models = (run[x] for x in ("Lane", "ROOT", "GRAPHS", "limited", "models"))
 SPOCK = Path(sys.argv[5]).resolve()
 # The kinds by which the engine says that a property fails. A part without a temporal operator is checked as safety.
 BROKEN = ("property", "invariant", "step_property")
@@ -250,7 +253,7 @@ def generated(chunk: list[str]) -> str:
 
 
 def main() -> None:
-    lane = Lane(sys.argv[1:5])
+    lane = Lane(sys.argv[1:5], families=sys.argv[6:] == ["families"])
     lane.library()
     d = lane.out / "compare"
     d.mkdir()
@@ -262,7 +265,7 @@ def main() -> None:
         if row[1] != "ok":
             print(*row, sep="\t")
             wrong.append(" ".join(row))
-    for (graph, model, cert, stutterless), _ in MODELS.items():
+    for graph, model, cert, stutterless in lane.cases:
         if stutterless:
             continue
         # What the search did answer, which run.py holds to `want`.
@@ -274,6 +277,20 @@ def main() -> None:
         count += seen
     controls, wrong_controls = dict(count), len(wrong)
     print(f"controls\t{controls}\t{wrong_controls} differences", flush=True)
+
+    if lane.families:
+        for message in wrong:
+            print(message)
+        rows = run["proofs"](lane, certs, "V11TwoFamilyControls", "F0.V11.FamilyControls")
+        rows.append(("engine agreement", "FAILED" if wrong else "ok", str(controls)))
+        # Exercise the same generated theorems as the corpus sweep, including both
+        # the per-conjunct proof and the source-bound lasso case.
+        for (graph, model, _, _), want in lane.cases.items():
+            results = run["swept"](lane, d, GRAPHS[graph][0], model)
+            checked = {k: r.removesuffix(", checked") for _, k, r in results if r.endswith(", checked")}
+            ok = run["as_wanted"](checked, want)
+            rows.append((f"generated: {model}", "ok" if ok else "FAILED", str(results)))
+        run["report"](lane, rows)
 
     all_formulas = formulas()
     chunks = [all_formulas[i:i + CHUNK] for i in range(0, len(all_formulas), CHUNK)]

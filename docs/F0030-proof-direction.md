@@ -130,6 +130,9 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
+   The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)
+   checks each quantified property under every instance of the model's fairness.
+   It gives individual property results outside the CLI.
 
 ## Order for proofs across sizes (accepted 25 December 2026)
 

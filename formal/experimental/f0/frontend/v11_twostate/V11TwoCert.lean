@@ -204,14 +204,18 @@ theorem TwoContext.at_some {c : TwoContext} {k j} (h : c.at_ k = some j) : j ∈
 def brokenTwo (c : TwoContext) (k : Occurrence) (l : Loop V) : Bool :=
   match c.at_ k with | some j => c.refutes j l | none => false
 
-theorem violationTwo {g m scope c k l} (bound : BoundTwo g m scope c) (h : brokenTwo c k l = true) :
-    ViolationTwo g m scope k l := by
+theorem brokenTwo_sound {c k l} (h : brokenTwo c k l = true) :
+    ∃ j ∈ c.judged, j.at_ = k ∧ c.Refutes j l.run := by
   unfold brokenTwo at h
   split at h
   · rename_i j e
     obtain ⟨mem, place⟩ := TwoContext.at_some e
-    exact ⟨c, bound, j, mem, place, TwoContext.refutes_sound h⟩
+    exact ⟨j, mem, place, TwoContext.refutes_sound h⟩
   · cases h
+
+theorem violationTwo {g m scope c k l} (bound : BoundTwo g m scope c) (h : brokenTwo c k l = true) :
+    ViolationTwo g m scope k l :=
+  ⟨c, bound, brokenTwo_sound h⟩
 
 /-- The product of `f` has no fair run that breaks it. `p` is a `Proof` as for `V11TemporalCert`, without its ways. -/
 def TwoContext.part (c : TwoContext) (j : JudgedTwo) (f : Form Nat) (p : Proof) : Bool :=
@@ -251,6 +255,33 @@ def provesTwo (c : TwoContext) (k : Occurrence) (all : Tree) (ps : List Proof) :
   match c.at_ k with
   | none => false
   | some j => all.every (c.answered j) && closes c.temporal all (waysFirst ps) && c.parts j j.form.conjuncts ps
+
+/-- Check one conjunct per kernel reduction. The remainder still has to pass, so a missing
+or extra proof cannot disappear at a cut. -/
+theorem TwoContext.parts_step {c : TwoContext} {j : JudgedTwo} {fs ps i}
+    (first : c.parts j ((List.drop i fs).take 1) ((List.drop i ps).take 1) = true)
+    (rest : c.parts j (fs.drop (i + 1)) (ps.drop (i + 1)) = true) :
+    c.parts j (fs.drop i) (ps.drop i) = true := by
+  rw [← List.drop_drop (l := fs), ← List.drop_drop (l := ps)] at rest
+  cases h : fs.drop i <;> cases e : ps.drop i <;> rw [h, e] at first rest
+  · rfl
+  · cases first
+  · cases first
+  · rename_i f fs' p ps'
+    change (c.part j f p && true) = true at first
+    exact Bool.and_eq_true_iff.mpr ⟨(Bool.and_eq_true_iff.mp first).1, rest⟩
+
+theorem TwoContext.parts_zero {c : TwoContext} {j : JudgedTwo} {fs ps}
+    (checked : c.parts j (List.drop 0 fs) (List.drop 0 ps) = true) :
+    c.parts j fs ps = true := by
+  simpa only [List.drop_zero] using checked
+
+/-- Reassemble the very same check from the state, continuation and conjunct checks. -/
+theorem provesTwo_of_parts {c : TwoContext} {k} {all : Tree} {ps j} (found : c.at_ k = some j)
+    (answers : all.every (c.answered j) = true)
+    (closed : closes c.temporal all (waysFirst ps) = true)
+    (parts : c.parts j j.form.conjuncts ps = true) : provesTwo c k all ps = true := by
+  simp [provesTwo, found, answers, closed, parts]
 
 theorem provesTwo_sound {c : TwoContext} {k all ps} (reached : ∀ v, Reached c.base v → all.Mem v)
     (h : provesTwo c k all ps = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by

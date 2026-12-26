@@ -16,3 +16,11 @@ engine build out lean dump spock:
 # Read every model of the corpus that has properties, and have the kernel check what the search proposes.
 sweep build out lean dump:
     python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" sweep
+
+# Check quantified properties under families of fair actions and compare the controls with Spock.
+families build out lean dump spock:
+    python3 -B engine.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}" families
+
+# Apply the same experimental reader and certificate check to every model with properties.
+family-sweep build out lean dump:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" family-sweep
