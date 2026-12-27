@@ -41,6 +41,52 @@ fn explicit_options_never_fall_back_to_suite_grading() {
     }
 }
 
+#[cfg(feature = "experimental-source-certificate")]
+#[test]
+fn profile_matches_action_guard_support_in_the_linked_type_checker() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("guard.spock");
+    std::fs::write(
+        &file,
+        "struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        match self.n { k if k == 0 => State { n: 1 }, _ => State { n: 0 }, }
+    }
+    fn small(self) -> Bool { self.n <= 1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::small]; }",
+    )
+    .unwrap();
+    let ordinary = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .args(["check", "--no-cache", "--json", "--model", "m"])
+        .arg(file)
+        .output()
+        .unwrap();
+    if ordinary.status.success() {
+        let report: serde_json::Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+        assert_eq!(report["outcome"]["kind"], "ok");
+    } else {
+        let diagnostic = String::from_utf8_lossy(&ordinary.stderr);
+        assert!(diagnostic.contains("unsupported action match guards"), "{ordinary:?}");
+    }
+
+    // No source is needed to read the build profile, even when Lean is unavailable.
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .args(["check", "--experimental-source-certificate", "--model", "m"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(15));
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let profile = record["profile"].as_array().unwrap();
+    assert_eq!(
+        profile.iter().any(|feature| feature == "experimental-action-guards"),
+        ordinary.status.success(),
+        "{record}"
+    );
+}
+
 /// These stop before Lean starts, so they need no toolchain.
 #[cfg(feature = "experimental-source-certificate")]
 fn unverified(source: &str, model: &str, extra: &[&str]) -> String {

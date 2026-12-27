@@ -9,7 +9,9 @@ with `spock check spock/specs/lost_update.spock --model one_proc --experimental-
 This path bypasses suite grading and rejects other explicit check options.
 It emits a single unsigned experimental JSON result and persists no receipt.
 `profile` in it names the language features that the build reads beyond the
-default ones, the same for every request. With `experimental-source-certificate`
+default ones, the same for every request. The list comes from `spock_types`,
+so it includes features enabled through another package in the same build,
+such as `experimental-action-guards`. With `experimental-source-certificate`
 it always has `experimental-ghost-carriers`, so `#field` ghost fields are
 state fields, to the engine and to Lean. That feature also makes the loader take
 `covers`, whose goals neither searches: `spock check` in this build refuses a
