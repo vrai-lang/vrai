@@ -721,6 +721,11 @@ annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
 The receiver value in `..self` remains a capture.
 
+For `==` and `!=`, the operand that supplies a type can determine a
+generic call in its partner. In `last_of[i] != missing()`, the map
+value supplies the type. In `Ok(missing()) == leaf`, the result type of
+`leaf` determines the payload. Both expressions retain source order.
+
 When a generic call supplies a positional constructor argument, the
 experimental reader uses that field's declared type to specialize the
 call. For `Some`, `Ok` and `Err` it reads the corresponding payload type

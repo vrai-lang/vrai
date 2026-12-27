@@ -1158,9 +1158,21 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .component e i a => do pure (.component (← sub e) i a)
       | .index a b => do pure (.index (← sub a) (← sub b))
       | .unary o e => do pure (.unary o (← sub e))
-      | .binary o a b => do
-        let h := match o with | .and | .or | .implies => some Ty.bool | _ => none
-        pure (.binary o (← go c ls h a) (← go c ls h b))
+      | .binary o a b => match o with
+        | .and | .or | .implies => do
+          pure (.binary o (← go c ls (some .bool) a) (← go c ls (some .bool) b))
+        | .eq | .ne => do
+          -- Follow Rec.pair's type direction, keeping the original operand order.
+          let right := (untyped a && !untyped b) || (needsContext depth a && !needsContext depth b)
+          let (first, second) := if right then (b, a) else (a, b)
+          let first ← sub first
+          let want ← if every c.free.unnamed deep (.expr second) then pure none else do
+            match (elaborator elabFuel (← c.env)).inf ls none first with
+            | .ok (_, t) => pure (some (if right then t else sibling depth t))
+            | _ => pure none
+          let second ← go c ls want second
+          pure (if right then .binary o second first else .binary o first second)
+        | _ => do pure (.binary o (← sub a) (← sub b))
       | .range a b i => do pure (.range (← sub a) (← sub b) i)
       | .if_ a t e => do pure (.if_ (← go c ls (some .bool) a) (← body go c ls hint t) (← e.mapM (go c ls hint)))
       | .match_ e as => do
