@@ -5815,19 +5815,34 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         // This rewrite discards the integer result. Require a positive proof that
         // it fits. Otherwise the ordinary Len encoder must compute and check it
         // exactly, or report unsupported. Never infer safety from missing builders.
-        let need_typeok = match self.enc.p.tys[coll.ty.index()] {
+        enum Bound {
+            Known,
+            TypeOk,
+            Injection(Ty),
+        }
+        let bound = match self.enc.p.tys[coll.ty.index()] {
             Type::Set(k) | Type::Map(k, _) if !self.length_fits(coll, k) => {
                 // A narrowed type on an intermediate value is only a candidate
                 // bound. Require a VC for the actual value before using it.
-                if !self.enc.ty_needs_typeok(coll.ty)
-                    || type_size(self.enc.p, &self.enc.const_ints, k, true, &mut Vec::new()).max
-                        >= I64_CARD_CAP
+                if self.enc.ty_needs_typeok(coll.ty)
+                    && type_size(self.enc.p, &self.enc.const_ints, k, true, &mut Vec::new()).max
+                        < I64_CARD_CAP
                 {
+                    Bound::TypeOk
+                } else if matches!(coll.kind, ExprKind::Field(..))
+                    && matches!(self.enc.p.tys[coll.ty.index()], Type::Set(_))
+                    && matches!(
+                        self.enc.p.tys[k.index()],
+                        Type::Seq(_) | Type::Tuple(_) | Type::Set(_)
+                    )
+                    && matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty)
+                {
+                    Bound::Injection(k)
+                } else {
                     return Ok(None);
                 }
-                true
             }
-            Type::Set(_) | Type::Map(..) | Type::Seq(_) => false,
+            Type::Set(_) | Type::Map(..) | Type::Seq(_) => Bound::Known,
             _ => return Ok(None),
         };
         // Keep quantifier-free exact summation when a small finite domain is already available
@@ -5855,11 +5870,35 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
         }
         let sc = self.expr(coll)?;
-        if need_typeok {
-            self.emit_eval_check(
+        match bound {
+            Bound::Known => {}
+            Bound::TypeOk => self.emit_eval_check(
                 "collection length requires a finite key domain",
                 format!("(typeok_{} {sc})", coll.ty.0),
-            );
+            ),
+            Bound::Injection(key) => {
+                // The state may contain fewer members than the entire sort.
+                // Require an injective numbering into [0, i64::MAX). This is
+                // an obligation under this use's guards, never an assumption.
+                let sort = self.enc.sort(key);
+                let x = self.enc.fresh("x");
+                let y = self.enc.fresh("y");
+                let rank = self.enc.fresh("rank");
+                let i = format!("(select {rank} {x})");
+                let fits = format!(
+                    "(exists (({rank} (Array {sort} Int))) \
+                     (forall (({x} {sort})) (=> (select {sc} {x}) \
+                     (and (<= 0 {i}) (< {i} 9223372036854775807) \
+                     (forall (({y} {sort})) (=> (and (select {sc} {y}) \
+                     (= {i} (select {rank} {y}))) (= {x} {y})))))))"
+                );
+                // A constant rank suffices on an empty set or singleton.
+                // Expose this witness without quantifying over arrays.
+                let singleton = format!(
+                    "(forall (({x} {sort}) ({y} {sort})) (=> (and (select {sc} {x}) (select {sc} {y})) (= {x} {y})))"
+                );
+                self.emit_eval_check(INT_OVERFLOW, format!("(or {singleton} {fits})"));
+            }
         }
         let ty = self.enc.p.tys[coll.ty.index()].clone();
         match ty {

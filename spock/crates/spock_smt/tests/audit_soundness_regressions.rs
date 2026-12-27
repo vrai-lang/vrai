@@ -2326,3 +2326,38 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn compound_set_emptiness_still_requires_a_size_bound() {
+    let check = |value: &str, assertion: &str| {
+        let source = format!(
+            r#"
+            struct State {{ pending: Set<Seq<Int>> }}
+            impl State {{
+                action init() -> State {{ State {{ pending: {value} }} }}
+                action next(self) -> State {{ State {{ pending: {value} - {{[0]}} }} }}
+                fn ok(self) -> Bool {{ {assertion} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let empty = "self.pending.is_empty()";
+    assert_eq!(check("{}", empty), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(
+        check("{[1]}", "!self.pending.is_empty()"),
+        (ProveOutcome::Proved, SymbolicOutcome::Ok)
+    );
+    let (pr, sym) = check("{[1]}", empty);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Both ranges individually fit. Their disjoint images have 2^63 members.
+    let too_many = "{ [i] for i in 0..=9223372036854775806 } | {[-1]}";
+    let (pr, sym) = check(too_many, "!self.pending.is_empty()");
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
