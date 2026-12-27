@@ -1107,6 +1107,11 @@ def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (ar
     pure (Arm.mk p (← go c ls hint b) s, ← g.mapM (go c ls (some .bool)))
   return (e, rows)
 
+private def Ctx.siblingType (c : Ctx) (ls : Locals) (e : Expr) : T (Option Ty) := do
+  match (elaborator elabFuel (← c.env)).inf ls none e with
+  | .ok (_, t) => pure (some (sibling depth t))
+  | _ => pure none
+
 /-- Spock's same_type reads the first independent item once. Its type
 guides generic calls on either side, without moving the item. -/
 private def Ctx.items (go : Go) (c : Ctx) (ls : Locals) (elem : Option Ty)
@@ -1116,10 +1121,7 @@ private def Ctx.items (go : Go) (c : Ctx) (ls : Locals) (elem : Option Ty)
   let (before, rest) := xs.span (needsContext depth)
   let first :: after := rest | return ← xs.mapM (go c ls none)
   let first ← go c ls none first
-  let want := match (elaborator elabFuel (← c.env)).inf ls none first with
-    | .ok (_, t) => some (sibling depth t)
-    | _ => none
-  let other := go c ls want
+  let other := go c ls (← c.siblingType ls first)
   return (← before.mapM other) ++ first :: (← after.mapM other)
 
 def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
@@ -1185,7 +1187,21 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
         let h := match o with | .and | .or | .implies => some Ty.bool | _ => none
         pure (.binary o (← go c ls h a) (← go c ls h b))
       | .range a b i => do pure (.range (← sub a) (← sub b) i)
-      | .if_ a t e => do pure (.if_ (← go c ls (some .bool) a) (← body go c ls hint t) (← e.mapM (go c ls hint)))
+      | .if_ a t e => do
+        let a ← go c ls (some .bool) a
+        match hint, t, e with
+        | none, .mk _ tail u, some other =>
+          if needsContext depth tail && !needsContext depth other then
+            let other ← sub other
+            let want ← if every c.free.unnamed deep (.expr tail) then pure none else c.siblingType ls other
+            pure (.if_ a (← body go c ls want t) (some other))
+          else
+            let t ← body go c ls none t
+            -- Infer the whole block so the tail can refer to its local bindings.
+            let want ← if every c.free.unnamed deep (.expr other) then pure none
+              else c.siblingType ls (.mk (.block t) u)
+            pure (.if_ a t (some (← go c ls want other)))
+        | _, _, _ => pure (.if_ a (← body go c ls hint t) (← e.mapM (go c ls hint)))
       | .match_ e as => do
         let (e, rows) ← c.arms go ls hint e (as.map (·, none))
         pure (.match_ e (rows.map (·.1)))
