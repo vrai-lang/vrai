@@ -621,7 +621,10 @@ For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
 bound. Application uses the same generated variants and dispatch as
-generic callbacks. An escaping closure still gives no verdict.
+generic callbacks. A method that applies a callback can also take a
+locally bound function. For example, a set can reuse a predicate in
+`filter` and `count`, and a map can apply a captured function to its values
+with `map_values`. An escaping closure still gives no verdict.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
@@ -632,7 +635,12 @@ there faults only on those branches.
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
-no verdict. In a function returning `Option`, a top-level `let p = e?;`
+no verdict. For concrete actions, `State::step(s, x)` supplies `s` for
+a declared `self`. Conversely, `s.step(x)` can fill the first explicit
+parameter of an associated action when its type matches the receiver
+exactly. Both forms evaluate the receiver once, before the remaining arguments.
+
+In a function returning `Option`, a top-level `let p = e?;`
 runs the remaining statements only for `Some` and returns `None` otherwise.
 The qualified constructor `Option::Some(x)` can infer its type from `x`.
 In a function returning `Option` or `Result`, the reader can also propagate
@@ -855,6 +863,14 @@ exercises that difference.
 spec sets it" is stale) need `Model` and `Safe` extensions (F0018 cost table: 50–100 lines each).
 Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
+
+For stateful models the experimental f0 v1.1 reader accepts a single path
+in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
+a list of one, following Rust's `Lowerer::list`. The usual owner and signature
+checks still apply. A hidden action must be reachable from `next`.
+Bare `invariant` and `step_property` expectations stay outside the claim
+like their named forms. A model may have implicit range invariants.
+It must list a step property before it can expect a step property failure.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and
