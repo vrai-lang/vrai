@@ -61,6 +61,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
   factor must be constant for this rule to apply. `sClamp` splits at the signed or unsigned bounds and
   keeps the linear result between them. `saturating_agrees` checks this against the canonical evaluator.
   The CLI exercise `saturation` checks a [counter](../cli/saturation.spock) over all 65,536 levels.
+- For `wrapping_add`, `wrapping_sub` and multiplication by a constant (`wrapping_mul`), `sWrap`
+  takes the low bits of the linear result as a Euclidean remainder modulo `2^w`. A signed result
+  with its high bit set loses one modulus. `wrapping_agrees` proves agreement with `wrap`.
+  The CLI exercise `wrapping` compares a [16-bit sequence counter](../cli/wrapping.spock) with
+  the Rust engine through a full cycle, including the transition from 65,535 to zero.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `sInter_agrees`, `disjoint_agrees`, `subset_agrees`, `mem_agrees` and `sameSet_tells` check
