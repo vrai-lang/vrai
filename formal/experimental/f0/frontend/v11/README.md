@@ -335,8 +335,7 @@ over it. They stay, and are not proved again.
   covers every graph.
 - That the evaluator means what the Rust engine does is tested, not proved.
 - v1.1 accepts a few programs that the Rust engine refuses, such as a struct
-  pattern in a `let`, ghost fields, `let n: Nat = e?;` where `e` holds an `Int`,
-  or a malformed `fairness`.
+  pattern in a `let`, ghost fields, or a malformed `fairness`.
 - A declaration may not take a built-in name, such as `one_of` or `Result`,
   except `Ok`, `Char` and `Rational` as described above.
 

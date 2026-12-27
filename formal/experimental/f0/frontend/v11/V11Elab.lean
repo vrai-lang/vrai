@@ -66,32 +66,6 @@ def Ty.integral : Ty → Bool
 
 def isame (a b : Int) : Bool := match icmp a b with | .eq => true | _ => false
 
-/-- The common type of two uses, or nothing if they cannot meet. Different integer types meet
-at `Int`. -/
-def unify : Nat → Ty → Ty → Option Ty
-  | 0, _, _ => none
-  | n + 1, a, b => match a, b with
-    | .never, t | t, .never => some t
-    | .bool, .bool => some .bool
-    | .rat, .rat => some .rat
-    | .char, .char => some .char
-    | .text, .text => some .text
-    | .float w, .float w' => if Nat.beq w w' then some (.float w) else none
-    | .nat, .nat => some .nat
-    | .range a b, .range c d => some (if isame a c && isame b d then .range a b else .int)
-    | .bits s w, .bits s' w' => if s == s' && w == w' then some (.bits s w) else none
-    | .data i, .data j => if i == j then some (.data i) else none
-    | .opt a, .opt b => (unify n a b).map .opt
-    | .res t e, .res t' e' => do pure (.res (← unify n t t') (← unify n e e'))
-    | .set a, .set b => (unify n a b).map .set
-    | .seq a, .seq b => (unify n a b).map .seq
-    | .map k v, .map k' v' => do pure (.map (← unify n k k') (← unify n v v'))
-    | .tuple as, .tuple bs =>
-      if as.length == bs.length then
-        ((as.zip bs).mapM fun (a, b) => unify n a b).map .tuple
-      else none
-    | a, b => if a.integral && b.integral then some .int else none
-
 /-- How deep a type or a pattern may nest: as deep as the engine lets an expression (`MAX_EXPR_DEPTH` in
 `spock_syntax/src/parser.rs`). Past it the source is refused. `patDepth` and `typeDepth` are more than this. -/
 def depth : Nat := 12000
@@ -111,6 +85,32 @@ def sameTy : Nat → Ty → Ty → Bool
     | .tuple as, .tuple bs =>
       Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => sameTy n a b
     | _, _ => false
+
+/-- The common type of two uses, or nothing if they cannot meet. Different integer types meet
+at `Int`. Like Spock's `compatible`, `Result` is invariant in both parameters. -/
+def unify : Nat → Ty → Ty → Option Ty
+  | 0, _, _ => none
+  | n + 1, a, b => match a, b with
+    | .never, t | t, .never => some t
+    | .bool, .bool => some .bool
+    | .rat, .rat => some .rat
+    | .char, .char => some .char
+    | .text, .text => some .text
+    | .float w, .float w' => if Nat.beq w w' then some (.float w) else none
+    | .nat, .nat => some .nat
+    | .range a b, .range c d => some (if isame a c && isame b d then .range a b else .int)
+    | .bits s w, .bits s' w' => if s == s' && w == w' then some (.bits s w) else none
+    | .data i, .data j => if i == j then some (.data i) else none
+    | .opt a, .opt b => (unify n a b).map .opt
+    | .res t e, .res t' e' => if sameTy n t t' && sameTy n e e' then some (.res t e) else none
+    | .set a, .set b => (unify n a b).map .set
+    | .seq a, .seq b => (unify n a b).map .seq
+    | .map k v, .map k' v' => do pure (.map (← unify n k k') (← unify n v v'))
+    | .tuple as, .tuple bs =>
+      if as.length == bs.length then
+        ((as.zip bs).mapM fun (a, b) => unify n a b).map .tuple
+      else none
+    | a, b => if a.integral && b.integral then some .int else none
 
 def anyIn (p : Ty → Bool) : Nat → Ty → Bool
   | 0, _ => true
@@ -1086,9 +1086,6 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
 
 def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
-  let failure := fun e => do
-    let some (.res t u) := hint | no "result type" s
-    pure (mkCon 1 [← r.check ls u e], Ty.res t u)
   let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
     unless f.selfParam.isNone do no "function receiver" s
     pure (Core.call i (← r.arguments env owner ls f args s), ← result env owner f)
@@ -1110,7 +1107,9 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | "Ok", [e] => do
       let some (.res t u) := hint | no "result type" s
       return (mkCon 0 [← r.check ls t e], .res t u)
-    | "Err", [e] => failure e
+    | "Err", [e] => do
+      let some (.res t u) := hint | no "result type" s
+      return (mkCon 1 [← r.check ls u e], .res t u)
     | "maps", [k, v] => do
       let (ck, .set tk) ← r.inf ls none k | no "maps" s
       let (cv, .set tv) ← r.inf ls none v | no "maps" s
@@ -1135,7 +1134,16 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | some (.opt .bool) => pure (mkCon 1 [.lit (.bool b)], .opt .bool)
     | some (.res .bool u) => pure (mkCon 0 [.lit (.bool b)], .res .bool u)
     | _ => no "Boolean try operand" s
-  | ["?", "Err"], [e] => failure e
+  | ["?", "Ok"], [e] => do
+    let some want := hint | no "try result type" s
+    let (c, got) ← r.inf ls none e
+    unless sameTy depth want got do no "type mismatch" s
+    pure (c, want)
+  | ["?", "Err"], [e] => do
+    let some (.res t u) := hint | no "result type" s
+    let (c, got) ← r.inf ls none e
+    unless sameTy depth u got do no "error type" s
+    pure (mkCon 1 [c], Ty.res t u)
   | ["Option", "Some"], [e] => do
     -- Spock infers this qualified form from the payload only.
     if let some (.opt _) := hint then no "call" s
@@ -1245,8 +1253,12 @@ private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
     let (rest, tail) := early opt rest tail
     match leadingTry depth value with
     | none => (.let_ p ann value u :: rest, tail)
-    | some (e, value) =>
-      let body := Expr.mk (.block (.mk (.let_ p ann value u :: rest) tail u)) u
+    | some (e, inner) =>
+      let inner := match opt, ann, value with
+        | false, some _, .mk (.try_ _) s =>
+          Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
+        | _, _, _ => inner
+      let body := Expr.mk (.block (.mk (.let_ p ann inner u :: rest) tail u)) u
       ([], tryMatch opt e body u)
   | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
 where
