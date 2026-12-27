@@ -16,6 +16,7 @@ def controls(cases: dict) -> None:
             require(outcome(key, case, *args) == ("checked", ""), f"missing control for {key}")
             observations.append((key, args, case))
 
+    require(observations, "no candidate controls")
     for key, args, case in observations:
         def reject(change, label):
             altered = deepcopy(case)

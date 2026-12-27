@@ -210,6 +210,12 @@ class Refresh(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 render(data)
 
+    def test_candidate_controls_require_a_candidate(self):
+        baseline = snapshot()["cases"]["option.present"]
+        for cases in ({}, {"option.present": baseline}):
+            with self.subTest(keys=list(cases)), self.assertRaisesRegex(ValueError, "no candidate controls"):
+                controls(cases)
+
     def test_registered_refinement_receipts(self):
         key = "ModelEntry.Refines"
         saved = json.loads((PAIRS / "middle/receipts.json").read_text())
