@@ -717,6 +717,12 @@ For an action result bound by a pattern, the reader follows Spock's `lower_step_
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
 
+With experimental struct lets, the f0 module linker resolves the name in
+`let bits::Pair { right, left } = pair;` as a type. The elaborator checks
+that the value has that struct type and binds the fields by name. The
+`linked_struct_lets` group of `just exercise-some` checks a transition and
+refutes an invariant that denies its effect.
+
 When the entry file directly imports the same leaf module with different givens,
 the experimental f0 linker gives each use its own declarations, as in Spock's
 `lower.rs`. A refinement map for one instance cannot stand in for the map of a

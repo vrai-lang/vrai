@@ -7,6 +7,7 @@ The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, 
 again and also accepts:
 
 - a tuple pattern;
+- a struct binding across modules;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
 - separate parameters on direct imports of the same leaf module;
@@ -265,7 +266,7 @@ def isCtor (s : Scope) (x : String) : Bool := s.types.constructors.any (·.key =
 def slot (i : Nat) : String := String.ofList (List.replicate (i + 1) '.')
 
 /-- A pattern with its constructors renamed, and the scope of what it covers. `binding` holds for a
-`let` and a binder. The engine takes only names and tuples there, and every name binds, so a name that
+`let` and a binder. A named binding takes a struct apart. Every name binds, so a name that
 some type has as a constructor is refused inside a tuple. In an arm or a `require let`, such a name is
 a constructor. Its type is the one that the position expects, or it must be the only one. -/
 def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
@@ -324,7 +325,8 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
         env := next
       return (.mk (.positional path out.reverse) span, env)
     | .named q fs rest =>
-      let path ← ctorPath s q
+      -- A struct binding names its type. A match arm or require let names a constructor.
+      let path ← if binding then path s q [.ty] else ctorPath s q
       let [owner] := path.segments | throw "unsupported qualified pattern"
       distinct (fs.map (·.1.text)) "duplicate pattern field"
       let mut env := s
@@ -334,8 +336,10 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
           | throw "unknown pattern field"
         match sub with
         | none =>
-          require (!isCtor s id.text) ("ambiguous name " ++ id.text)
-          env := env.bind id.text ty
+          -- A shorthand ghost field binds the name without its leading #.
+          let name := if binding && id.text.startsWith "#" then (id.text.drop 1).toString else id.text
+          require (!isCtor s name) ("ambiguous name " ++ name)
+          env := env.bind name ty
           out := (id, none) :: out
         | some sub =>
           require (!binding) "nested pattern"
