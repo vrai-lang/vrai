@@ -671,6 +671,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .le a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .div a b) _ => Extension.binary .int .int (arg a) (arg b)
   | .mk (.binary .rem a b) _ => Extension.binary .int .int (arg a) (arg b)
+  | .mk (.binary .add a b) _ => Extension.binary .int .int (arg a) (arg b)
   | .mk (.binary .mul a b) _ => Extension.binary .int .int (arg a) (arg b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -828,6 +829,9 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
         fun scope Φ => (Extension.arithmeticResult (sp := sp) .rem
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
         fun rel => Extension.arithmeticResult .rem (pa.uniform rel) (pb.uniform rel)⟩
+      | refine ⟨.add ta tb,?_,
+        fun scope Φ => ((pa.uniform h).add (pb.uniform h) sp).infer scope Φ,
+        fun rel => (pa.uniform rel).add (pb.uniform rel) sp⟩
       | refine ⟨.times ta tb,?_,
         fun scope Φ => (Extension.arithmeticResult (sp := sp) .mul
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
