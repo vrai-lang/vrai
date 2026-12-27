@@ -1,4 +1,4 @@
-import FamilyWindow
+import FamilyReturns
 
 /-!
 # Steps on a view
@@ -133,16 +133,16 @@ def Wa.lim (w : Wa) : Ev → Nat
 
 /-- A branch or an operand can suggest a shape when the result is
 ambiguous. The whole expression must check at that shape. -/
-def bindingShape (n : Nat) (Γ : List Sh) (e : Core) : Option Sh :=
+def bindingShape (fs : List Core) (n : Nat) (Γ : List Sh) (e : Core) : Option Sh :=
   let hint := match e with
     | .ite _ a b => inf n Γ a <|> inf n Γ b
     | .op _ es => inf n Γ e <|> es.findSome? (inf n Γ)
     | _ => inf n Γ e
-  hint.filter (chk n Γ e)
+  hint.filter (chk fs n Γ e)
 
-theorem bindingShape_rel {N is p q n Γ e s} (W : Win N is) (h : bindingShape n Γ e = some s) :
+theorem bindingShape_rel {N is p q n Γ e s} {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (W : Win N is) (h : bindingShape fs n Γ e = some s) :
     Agree N is p q Γ n e s :=
-  chk_rel W (Option.filter_eq_some_iff.mp h).2
+  chk_rel W hp hq (Option.filter_eq_some_iff.mp h).2
 
 def widArms (f : Act → Option Wa) : List Act → Option Wa
   | [] => some ⟨0, 0⟩
@@ -151,9 +151,9 @@ def widArms (f : Act → Option Wa) : List Act → Option Wa
     | _, _ => none
 
 /-- A choice may range over all workers or a local set of workers. -/
-def workerDomain (n : Nat) (Γ : List Sh) : Core → Bool
+def workerDomain (fs : List Core) (n : Nat) (Γ : List Sh) : Core → Bool
   | everyAtom => true
-  | d => chk n Γ d (.set .atom)
+  | d => chk fs n Γ d (.set .atom)
 
 /-- Run membership, unlike a short-circuiting fold, needs no order on a set. -/
 private def Members (N : Nat) (is : List Nat) (xs ys : List V) : Prop :=
@@ -161,7 +161,7 @@ private def Members (N : Nat) (is : List Nat) (xs ys : List V) : Prop :=
   ∀ i j, is[j]? = some i → (atomV i ∈ xs ↔ atomV j ∈ ys)
 
 private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
-    (h : workerDomain n Γ d = true) (le : n ≤ k + 1)
+    {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (h : workerDomain fs n Γ d = true) (le : n ≤ k + 1)
     (W : Win N is) (R : RelAll N is Γ env env') :
     SameR (Members N is) (elements (eval p (k+1) env (fill N d)))
       (elements (eval q (k+1) env' (fill is.length d))) := by
@@ -171,7 +171,7 @@ private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
     refine ⟨fun _ m => m, fun _ m => m, fun i j at_ => ?_⟩
     exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)
       (List.mem_map.mpr ⟨j, List.mem_range.mpr (List.getElem?_eq_some_iff.mp at_).1, rfl⟩)
-  · have r := chk_rel (p := p) (q := q) W h (k+1) le env env' R
+  · have r := chk_rel (p := p) (q := q) W hp hq h (k+1) le env env' R
     generalize eval p (k+1) env (fill N d) = x at r ⊢
     generalize eval q (k+1) env' (fill is.length d) = y at r ⊢
     cases x <;> cases y <;> first | exact r.elim | trivial | skip
@@ -181,17 +181,17 @@ private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
 /-- Try the inferred shape first. If the argument does not determine its
 shape (e.g. a constructor), try local shapes, checking the whole call at
 each candidate. Never assume that a constructor tag identifies its type. -/
-def withArgs {α} (n : Nat) (Γ : List Sh) : List Core → (List Sh → Option α) → Option α
+def withArgs {α} (fs : List Core) (n : Nat) (Γ : List Sh) : List Core → (List Sh → Option α) → Option α
   | [], check => check []
   | e :: es, check =>
     let choices := match inf n Γ e with
       | some s => [s]
       | none => .bool :: localShapes Γ
     choices.findSome? fun s =>
-      if chk n Γ e s then withArgs n Γ es (fun ss => check (s :: ss)) else none
+      if chk fs n Γ e s then withArgs fs n Γ es (fun ss => check (s :: ss)) else none
 
-private theorem withArgs_spec {α n Γ} {v : α} : ∀ {es check},
-    withArgs n Γ es check = some v → ∃ ss, chks (chk n Γ) es ss = true ∧ check ss = some v
+private theorem withArgs_spec {α fs n Γ} {v : α} : ∀ {es check},
+    withArgs fs n Γ es check = some v → ∃ ss, chks (chk fs n Γ) es ss = true ∧ check ss = some v
   | [], _, h => ⟨[], rfl, h⟩
   | e :: es, check, h => by
     rw [withArgs] at h
@@ -200,22 +200,22 @@ private theorem withArgs_spec {α n Γ} {v : α} : ∀ {es check},
     obtain ⟨ss, ok, found⟩ := withArgs_spec (es := es) hs
     exact ⟨s :: ss, Bool.and_eq_true_iff.mpr ⟨by assumption, ok⟩, found⟩
 
-private theorem args_rel {N is} {p q : Prog} (W : Win N is) {n Γ k env env' es ss}
-    (le : n ≤ k) (R : RelAll N is Γ env env') (h : chks (chk n Γ) es ss = true) :
+private theorem args_rel {N is} {p q : Prog} {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (W : Win N is) {n Γ k env env' es ss}
+    (le : n ≤ k) (R : RelAll N is Γ env env') (h : chks (chk fs n Γ) es ss = true) :
     SameR (RelAll N is ss) (evals (eval p k env) (fills N es))
       (evals (eval q k env') (fills is.length es)) := by
   rw [evals_fills, evals_fills]
-  exact evals_rel (fun _ _ _ ok => chk_rel W ok k le env env' R) h
+  exact evals_rel (fun _ _ _ ok => chk_rel W hp hq ok k le env env' R) h
 
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
   | n + 1, Γ, a => match a with
-    | .ret e => if chk n Γ e S then some ⟨0, 0⟩ else none
+    | .ret e => if retChk fs n Γ e S then some ⟨0, if chk fs n Γ e S then 0 else 1⟩ else none
     | .require c a => match wid fs n Γ c, widA fs ts S n Γ a with
       | some c, some a => some ⟨c.t.getD 0 + a.to, max c.x (c.t.getD 0 + a.x)⟩
       | _, _ => none
-    | .let_ e a => match bindingShape n Γ e with
+    | .let_ e a => match bindingShape fs n Γ e with
       | some s => widA fs ts S n (s :: Γ) a
       | none => none
     | .ite c a b => match wid fs n Γ c, widA fs ts S n Γ a, widA fs ts S n Γ b with
@@ -223,14 +223,14 @@ def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act →
           max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))⟩
       | _, _, _ => none
     | .any (.lit (.list vs)) a => withFixed Γ vs fun s => widA fs ts S n (s :: Γ) a
-    | .any d a => if workerDomain n Γ d then
+    | .any d a => if workerDomain fs n Γ d then
         (widA fs ts S n (.atom :: Γ) a).map fun w => ⟨w.to + 1, w.x + 1⟩
       else match fixedDomain n Γ d with
         | some s => widA fs ts S n (s :: Γ) a
         | none => none
     | .arms bs => widArms (widA fs ts S n Γ) bs
     | .call f es => match nth ts f with
-      | some b => withArgs n Γ es fun ss => widA fs ts S n ss.reverse b
+      | some b => withArgs fs n Γ es fun ss => widA fs ts S n ss.reverse b
       | none => none
     | _ => none
 
@@ -303,6 +303,10 @@ theorem branch_seen {n Γ c wc} (hc : Shows P N Γ n c wc) {k env e} (le : n ≤
       simp only [onBool, hgap]
       exact shown_gap trivial
 
+private theorem ret_width {r : Res V} {e : Ev}
+    (h : Has (Run.after r fun v => .done [v] false) e) : failureCost r ≤ Wa.lim ⟨0, 1⟩ e := by
+  cases r <;> cases e <;> first | exact Nat.le_refl _ | exact Nat.zero_le _ | cases h
+
 theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {n Γ a w}, widA fs ts S n Γ a = some w →
     ShowsA P N S Γ n a w
   | 0, _, _, _, h => by cases h
@@ -315,9 +319,13 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
     · rename_i c
       split at h <;> cases h
       rename_i ok
-      refine .always fun is env' W R => ?_
-      have r := chk_rel (p := P N) (q := P is.length) W ok k le env env' R
       change Has (Run.after (eval (P N) k env (fill N c)) fun v => .done [v] false) e at H
+      have seen : Seen N Γ env (some (Wa.lim ⟨0, if chk fs n Γ c S then 0 else 1⟩ e)) fun is env' =>
+          SameR (Rel N is S) (eval (P N) k env (fill N c)) (eval (P is.length) k env' (fill is.length c)) := by
+        split
+        · exact .always fun is env' W R => chk_rel W (T.funcs N) (T.funcs _) (by assumption) k le env env' R
+        · exact (ret_seen (N := N) T ok k le env).mono (.nat (ret_width H)) fun _ _ _ _ r => r
+      refine seen.mono (.refl _) fun is env' W R r => ?_
       change Shown N is S (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => .done [v] false) e
       generalize eval (P N) k env (fill N c) = x at H r
       generalize eval (P is.length) k env' (fill is.length c) = y at r ⊢
@@ -349,7 +357,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i s i
       have rel : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        bindingShape_rel (p := P N) (q := P is.length) W i k le env env' R
+        bindingShape_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) W i k le env env' R
       change Has (Run.after (eval (P N) k env (fill N c)) fun v => run (P N) k (v :: env) (fillA N a)) e at H
       change Seen _ _ _ _ fun is env' => Shown N is S
         (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => run (P is.length) k (v :: env') (fillA is.length a)) e
@@ -410,7 +418,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
           have : n ≠ 0 := by rintro rfl; cases hu
           omega⟩
         have see := fun is env' (W : Win N is) (R : RelAll N is Γ env env') =>
-          workerDomain_rel (p := P N) (q := P is.length) dom le W R
+          workerDomain_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) dom le W R
         change Has (Run.after (elements (eval (P N) (k+1) env (fill N d)))
           (runs fun v => run (P N) (k+1) (v :: env) (fillA N a))) e at H
         change Seen _ _ _ _ fun is env' => Shown N is S (Run.after
@@ -511,7 +519,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         rfl
       simp only [step] at H ⊢
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        args_rel (p := P N) (q := P is.length) W le R e1
+        args_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) W le R e1
       generalize evals (eval (P N) k env) (fills N es) = r at args H
       cases r with
       | ok vs =>
@@ -582,7 +590,7 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
     | .require c a => match wid fs n Γ c, widB fs ts n Γ a with
       | some c, some a => some (lmax (lplus c.t a) (lplus c.f (some 0)))
       | _, _ => none
-    | .let_ e a => match bindingShape n Γ e with
+    | .let_ e a => match bindingShape fs n Γ e with
       | some s => widB fs ts n (s :: Γ) a
       | none => none
     | .ite c a b => match wid fs n Γ c, widB fs ts n Γ a, widB fs ts n Γ b with
@@ -590,7 +598,7 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
       | _, _, _ => none
     | .any (.lit (.list vs)) a => withFixed Γ vs fun s =>
       if n = 0 then none else widAll (fun _ => widB fs ts n (s :: Γ) a) vs
-    | .any d a => if workerDomain n Γ d then
+    | .any d a => if workerDomain fs n Γ d then
         match widB fs ts n (.atom :: Γ) a with
         | none | some (some (_ + 1)) => none
         | _ => some (some 0)
@@ -599,7 +607,7 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
         | none => none
     | .arms bs => widAll (widB fs ts n Γ) bs
     | .call f es => match nth ts f with
-      | some b => withArgs n Γ es fun ss => widB fs ts n ss.reverse b
+      | some b => withArgs fs n Γ es fun ss => widB fs ts n ss.reverse b
       | none => none
     | _ => none
 
@@ -703,7 +711,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i s i
       have rel : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        bindingShape_rel (p := P N) (q := P is.length) W i k le env env' R
+        bindingShape_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) W i k le env env' R
       change Run.after (eval (P N) k env (fill N c)) (fun v => run (P N) k (v :: env) (fillA N a)) = _ at H
       change Seen _ _ _ _ fun is env' => Idle
         (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => run (P is.length) k (v :: env') (fillA is.length a))
@@ -751,7 +759,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
           have : n ≠ 0 := by rintro rfl; cases e
           omega⟩
         have see := fun is env' (W : Win N is) (R : RelAll N is Γ env env') =>
-          workerDomain_rel (p := P N) (q := P is.length) dom le W R
+          workerDomain_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) dom le W R
         change Run.after (elements (eval (P N) (k+1) env (fill N d)))
           (runs fun v => run (P N) (k+1) (v :: env) (fillA N a)) = _ at H
         generalize elements (eval (P N) (k+1) env (fill N d)) = x at see H
@@ -828,7 +836,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         rfl
       simp only [step] at H ⊢
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        args_rel (p := P N) (q := P is.length) W le R e1
+        args_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) W le R e1
       generalize evals (eval (P N) k env) (fills N es) = r at args H
       cases r with
       | ok vs =>

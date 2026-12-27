@@ -91,36 +91,8 @@ theorem Seen.keep {i k} (hi : i < N) (h : Seen N (.atom :: Γ) (atomV i :: env) 
   exact ⟨_, _, _, _, rfl, rfl, ⟨j, i, hj, rfl, rfl⟩, r⟩
 end
 
-def infs (i : Core → Option Sh) : List Core → Option (List Sh)
-  | [] => some []
-  | e :: es => match i e, infs i es with
-    | some s, some ss => some (s :: ss)
-    | _, _ => none
-
 /-- The programs of a family: one text, filled with each number of atoms. -/
 structure Text (P : Nat → Prog) (fs : List Core) : Prop where
   funcs : ∀ N, (P N).funcs = fills N fs
-
-theorem nth_fills {N f b} : ∀ {fs : List Core}, nth fs f = some b → nth (fills N fs) f = some (fill N b)
-  | [], h => by cases h
-  | e :: es, h => by
-    cases f with
-    | zero => cases h; rfl
-    | succ f => exact nth_fills (fs := es) h
-
-theorem infs_rel {N is} {p q : Prog} (W : Win N is) {n Γ k env env'} (le : n ≤ k) (R : RelAll N is Γ env env') :
-    ∀ {es ss}, infs (inf n Γ) es = some ss →
-      SameR (RelAll N is ss) (evals (eval p k env) (fills N es)) (evals (eval q k env') (fills is.length es))
-  | [], _, h => by cases h; exact ⟨rfl, rfl⟩
-  | e :: es, ss, h => by
-    unfold infs at h
-    split at h <;> cases h
-    rename_i e1 e2
-    simp only [fills, evals_cons]
-    have a := inf_rel (p := p) (q := q) W (by first | exact e1 | exact e2) k le env env' R
-    have b := infs_rel (p := p) (q := q) W le R (by first | exact e2 | exact e1)
-    refine a.bind fun v w r => ?_
-    refine b.bind fun vs ws rs => ?_
-    exact ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
 
 end F0.V11.Family

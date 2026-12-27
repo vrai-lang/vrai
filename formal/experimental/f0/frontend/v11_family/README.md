@@ -294,6 +294,54 @@ in the source.
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
 
+### Rebuilding a map over fixed keys
+
+A comprehension may compute a different entry for each fixed key.
+The input list must contain the constructors in order and the pair
+must reuse the bound key unchanged. Lean checks the value expression
+with that key added to the local frame. It follows the evaluator's
+ordered collection of pairs up to a fault or gap, or proves that the
+result is a total table with related entries at every key. This
+requires keeping all keys.
+
+In `controls/catalog.spock` each verified editor can publish a selected
+entry and sign the catalog. The invariant says a signed catalog has
+at least one published entry. The `prove-cutoff` recipe rejects a copy
+in which an unverified editor can sign an empty catalog.
+
+### Rebuilding the worker map
+
+In a returned state, a comprehension can emit a pair for each worker.
+Its key must be the bound worker, and its value must pass the local
+expression check in that worker's environment. On success, every view
+computes the corresponding entries for the workers it retains. If a row
+faults or hits a gap, the view needs to keep the first failing worker.
+Restriction preserves order, so all earlier retained rows still succeed
+and evaluation stops with the same kind of failure. A constructor also
+stops at the first failing field. This costs at most one extra worker
+for a failure across all fields and none for a successful return.
+
+The CLI recipe `prove-cutoff` checks both a call that initializes every
+member's report (`controls/reports.spock`) and an update that depends
+on which clerk is issuing a form (`controls/filings.spock`). It rejects
+one copy that lets a member sign a blank report based on another
+member's work, and another that lets a clerk issue a receipt using
+another clerk's registration.
+
+### Function calls inside values
+
+The local expression checker follows a call when it can infer the shape
+of every argument. Lean checks the function lookup in the same program
+text for each population size. It evaluates the arguments in the caller
+and the body with just the arguments in reverse order. The check spends
+one level of fuel for the call. A gap or fault in an argument is still a
+gap or fault, even when the function ignores it.
+
+In `controls/worker_inspections.spock` a nullary function clears a fixed map
+at initialization and after each inspection. A two-argument function
+updates a worker's result. The `prove-cutoff` recipe also checks that
+a worker cannot sign off using another worker's result.
+
 ### Comparing entire maps
 
 A difference at a fixed key survives a view if equality at that key
