@@ -115,9 +115,13 @@ def soundness(lane: Lane) -> list[Row]:
     """Audit every theorem of the modules below, whatever model it is applied to."""
     d = lane.out / "soundness"
     d.mkdir()
+    # The flat theorem scanner misses the nested namespace of this
+    # suffix proof. Keep the audit on its actual declaration.
+    nested = {("V11ConfinedFast", "rest_halves"): "SuffixQ.rest_halves"}
     return [row for name, (place, space) in MODULES.items() if space
             for row in lane.audit(d, f"{name}Audit", [name],
-                                  {f"{space}.{n}": [] for n in past["theorems"](place / f"{name}.lean")})]
+                                  {f"{space}.{nested.get((name, n), n)}": []
+                                   for n in past["theorems"](place / f"{name}.lean")})]
 
 
 def statement(lane: Lane) -> list[Row]:
