@@ -440,7 +440,9 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
 def ctorPath (env : Env) (hint : Option Ty) (p : Path) : Option (Nat × Nat × Payload) :=
   match p.segments with
   | [x] => ctorNamed env hint x.text
-  | [t, x] => (named env t.text).bind fun i =>
+  -- A qualified constructor names its declaration, even one called Self.
+  -- Only fall back to aliases and the receiver when no declaration matches.
+  | [t, x] => (declAt env t.text <|> named env t.text).bind fun i =>
     match ctorNamed env (some (.data i)) x.text with
     | some (j, r) => if i == j then some (j, r) else none
     | none => none
