@@ -1239,6 +1239,10 @@ private def leadingTry : Nat → Expr → Option (Expr × Expr)
   | n + 1, .mk k s => do
     match k with
     | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .if_ test yes no =>
+      -- Only the condition precedes the choice of branch.
+      let (e, test) ← leadingTry n test
+      return (e, .mk (.if_ test yes no) s)
     | .tuple (a :: rest) =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.tuple (a :: rest)) s)

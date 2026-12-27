@@ -676,6 +676,11 @@ bound. In `Some({read(n)? -> value(n)})`, a missing key returns `None`
 without evaluating `value(n)`. A `?` in a later element still gives
 no verdict.
 
+In `if discounted(order)? { ... } else { ... }`, a missing value or
+error returns from the enclosing function before either branch runs.
+A successful Boolean selects just one branch. This also applies when
+the conditional supplies the value of a `let`.
+
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
 produces a successful false result without evaluating `b`. A true `b`
