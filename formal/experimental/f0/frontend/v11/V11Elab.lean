@@ -143,7 +143,7 @@ def probe : Ty → Ty
   | t => t
 
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
-declarations and aliases? `cmp` compares rationals by numerator and strings by length first. A
+declarations and aliases? `cmp` compares strings by length first. A
 name on the way here is being searched already. A type this cannot read counts as holding one. -/
 def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | 0, _, _ => true
@@ -151,7 +151,6 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
     let go := disordered env n
     match k with
     | .path ⟨[x], _⟩ ts => x.text == "String" || ts.any (go seen) ||
-      (x.text == "Rational" && !env.ownRational) ||
       (!seen.contains x.text &&
         let seen := x.text :: seen
         match lookup x.text env.decls, lookup x.text env.aliases with
@@ -172,11 +171,12 @@ def disorderedDecls (env : Env) : List Nat :=
     if disordered env depth [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
     else none
 
-/-- Nothing that holds a rational or a string can be a key or an element: `choose` and a fault
-under a quantifier depend on the order. Floats can: `Ieee.cmp_toV` says that theirs is the engine's. -/
+/-- Nothing that holds a string can be a key or an element: `choose` and a fault
+under a quantifier depend on the order. For rationals and floats see
+`ratTag_lt` and `Ieee.cmp_toV`. -/
 def ordered (env : Env) (t : Ty) : Bool :=
   !anyIn (fun
-    | .rat | .text => true
+    | .text => true
     | .data i => env.disordered.contains i
     | _ => false) depth t
 
@@ -720,7 +720,7 @@ def decimal (raw : String) (s : Span) : M (Core × Ty) := do
   if Nat.beq places 0 && exponent.isNone then no "literal" s
   let e := exponent.getD 0
   let .ok _ := fit true 32 e | no "literal" s
-  if Nat.beq n 0 then return (.lit (.con 0 [.int 0, .int 1]), .rat)
+  if Nat.beq n 0 then return (.lit (ratValue 0 1), .rat)
   let (n, places) := trimFraction places n
   let scale := e - Int.ofNat places
   -- Rational::parse_decimal forms the magnitude and power of ten in i128.
@@ -1567,7 +1567,7 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .rat, "den", [] => one (.proj 1) .int
   | .rat, "is_int", [] => pure (mkOp .eq [mkOp (.proj 1) [c], .lit (.int 1)], .bool)
   | .rat, "abs", [] =>
-    let zero := Core.lit (.con 0 [.int 0, .int 1])
+    let zero := Core.lit (ratValue 0 1)
     let neg := Core.op (.ratRel .lt) [.var 0, zero]
     pure (.let_ c (.ite neg (.op (.ratArith .sub) [zero, .var 0]) (.var 0)), .rat)
   | .rat, "trunc", [] =>
@@ -1786,7 +1786,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       match t with
       | .bits sg w => pure (mkOp (.neg sg w) [c], t)
       | .float w => pure (mkOp (.float w .neg) [c], t)
-      | .rat => pure (mkOp (.ratArith .sub) [.lit (.con 0 [.int 0, .int 1]), c], .rat)
+      | .rat => pure (mkOp (.ratArith .sub) [.lit (ratValue 0 1), c], .rat)
       | t => if t.integral then pure (mkOp (.neg true 64) [c], .int) else no "negation" s
     | .binary op a b => r.binary ls hint op a b s
     | .range a b inc =>

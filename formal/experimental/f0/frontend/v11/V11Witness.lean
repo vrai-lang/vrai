@@ -36,11 +36,17 @@ def readBits (signed : Bool) (width : Nat) (j : Json) : Except String V := do
   let .ok v := fit signed width z | throw "fixed-width integer out of range"
   pure v
 
+/-- Rebuild the order tag only for an already reduced, in-range pair. -/
+def readRatPair (n d : Int) : Except String V := do
+  let .ok v := ratMk n d | throw "rational"
+  unless v.same (ratValue n d) do throw "rational"
+  return v
+
 /-- `n` or `n/d`. -/
 def readRational (x : String) : Except String V :=
   match (x.splitOn "/").map String.toInt? with
-  | [some n] => pure (.con 0 [.int n, .int 1])
-  | [some n, some d] => pure (.con 0 [.int n, .int d])
+  | [some n] => readRatPair n 1
+  | [some n, some d] => readRatPair n d
   | _ => throw "rational"
 
 /-- `serde` writes a payload as the type it would be: one value bare, several in an array, named
@@ -109,7 +115,7 @@ partial def encodeValue (env : Env) (t : Ty) (v : V) : Except String Json := do
     let some w := floatWidth w | throw "float width"
     let some b := Ieee.ofV w v | throw "float"
     pure (Ieee.writeFloat w b)
-  | .rat, .con 0 [.int n, .int d] => pure (.str (if d == 1 then toString n else s!"{n}/{d}"))
+  | .rat, .con _ [.int n, .int d] => pure (.str (if d == 1 then toString n else s!"{n}/{d}"))
   | .char, v => do pure (.str (String.ofList (← text [v])))
   | .text, .list vs => do pure (.str (String.ofList (← text vs)))
   | .tuple ts, .con 0 vs => do pure (many (← all ts vs))

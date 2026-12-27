@@ -213,13 +213,44 @@ def mostSubsetsOf : Nat := 54
 to `MAX_ELEMENTS`, `2 ^ 24`. Past this there is a gap. -/
 def mostMaps : Nat := 36028797018963967
 
-/-! ## Rationals: `con 0 [numerator, denominator]` in lowest terms -/
+/-! ## Rationals in lowest terms -/
+
+/-- The tag puts the pair in numeric order under V.cmp. A signed 64-bit numerator
+and a positive signed 64-bit denominator keep the shifted quotient nonnegative. -/
+def ratTag (n d : Int) : Nat := (2^189 + n * 2^126 / d).toNat
+
+/-- Cross multiplication is the order in Spock. Each strict step spans at least
+one unit after scaling since the denominator product is at most 2^126. -/
+theorem ratTag_lt {a b c d : Int} (ha : -(2^63) ≤ a)
+    (hb : 0 < b) (hbMax : b < 2^63) (hd : 0 < d) (hdMax : d < 2^63)
+    (h : a * d < c * b) : ratTag a b < ratTag c d := by
+  have floor : -(2^189) ≤ a * 2^126 / b := by
+    apply (Int.le_ediv_iff_mul_le hb).mpr
+    omega
+  have cap : b * d ≤ 2^126 :=
+    Int.mul_le_mul (Int.le_of_lt hbMax) (Int.le_of_lt hdMax) (by omega) (by decide)
+  have step : a * 2^126 / b + 1 ≤ c * 2^126 / d := by
+    apply (Int.le_ediv_iff_mul_le hd).mpr
+    apply Int.le_of_mul_le_mul_right _ hb
+    have hq := Int.mul_le_mul_of_nonneg_right
+      (Int.ediv_mul_le (a * 2^126) (b := b) (by omega)) (show 0 ≤ d by omega)
+    have gap := Int.mul_le_mul_of_nonneg_right (show a * d + 1 ≤ c * b by omega)
+      (show (0 : Int) ≤ 2^126 by decide)
+    simp only [Int.add_mul, Int.one_mul] at gap ⊢
+    simp only [Int.mul_assoc, Int.mul_comm, Int.mul_left_comm] at hq gap cap ⊢
+    omega
+  unfold ratTag
+  omega
+
+def ratValue (n d : Int) : V := .con (ratTag n d) [.int n, .int d]
 
 def ratMk (n d : Int) : Res V :=
   if isZero d then .fault else
   let (n, d) := if ilt d 0 then (-n, -d) else (n, d)
   let g := Int.ofNat (Nat.gcd n.natAbs d.natAbs)
-  (fit true 64 (n / g)).bind fun a => (fit true 64 (d / g)).bind fun b => .ok (.con 0 [a, b])
+  let a := n / g
+  let b := d / g
+  (fit true 64 a).bind fun _ => (fit true 64 b).bind fun _ => .ok (ratValue a b)
 
 def ratArith (o : Arith) (a b c d : Int) : Res V :=
   match o with
@@ -476,7 +507,7 @@ def apply : Op → List V → Res V
   | .proj i => opProj i
   | .floatArith _ => fun _ => bad "float operator"
   | .ratNew => opInts ratMk
-  | .ratOf => opInt fun a => .ok (.con 0 [.int a, .int 1])
+  | .ratOf => opInt fun a => .ok (ratValue a 1)
   | .ratArith o => opRats (ratArith o)
   | .ratRel o => opRats fun a b c d => .ok (.bool (rel o (a * d) (c * b)))
   | .ratFloor => opRat fun a b => .ok (.int (a / b))
