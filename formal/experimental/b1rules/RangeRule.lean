@@ -138,67 +138,101 @@ private theorem literalBound {a : Int} (fit : Lex.fits a = true) (p) :
   have bounds := of_decide_eq_true fit
   simp [Machine.literalBound,Raw.literal,bounds]
 
-private theorem sourceBounds {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true) (i j) :
-    SourceSem.boundOf (.mk (.int a) i) (.mk (.int b) j) true = .ok (a,b) := by
+def lastValue (b : Int) (inc : Bool) := if inc then b else b - 1
+
+def typedTerm (i j : Span) (a b : Int) (inc : Bool) :=
+  let upper := Flat.raw (.mk (.int b) j)
+  Machine.Term.range (Flat.raw (.mk (.int a) i))
+    (if inc then upper else .sub upper (.int 1))
+
+private theorem sourceBounds {a b : Int} {inc : Bool} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (top : Lex.fits (lastValue b inc) = true) (i j) :
+    SourceSem.boundOf (.mk (.int a) i) (.mk (.int b) j) inc = .ok (a,lastValue b inc) := by
   have ok {z} (fit : Lex.fits z = true) : SourceSem.inRange z = true := by
     have bounds := of_decide_eq_true fit
     simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
-  simp only [SourceSem.boundOf,SourceSem.literalInt,ok ha,ok hb,ite_true] <;> rfl
+  cases inc
+  · change Lex.fits (b-1) = true at top
+    simp only [SourceSem.boundOf,SourceSem.literalInt,ok ha,ok hb,Bool.false_eq_true,ite_false,
+      ite_true,bind,SourceSem.Res.bind,SourceSem.checkedInt,ok top] <;> rfl
+  · simp only [SourceSem.boundOf,SourceSem.literalInt,ok ha,ok hb,ite_true] <;> rfl
 
-theorem typedChoice {x : Ident} {p q r i j k u sp} {a b : Int}
-    (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+theorem typedChoice {x : Ident} {p q r i j k u sp} {a b : Int} {inc : Bool}
+    (ha : Lex.fits a = true) (hb : Lex.fits b = true) (top : Lex.fits (lastValue b inc) = true)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
     (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
     (body : Sequence cs ctx (push l x.text none)
       {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
       (fun c ys => Machine.walk hs true d c ys e) ss e) :
     Walks cs ctx hs l env.vars (d+1) (max 2 fuel + 1)
-      (.mk (.any [typedBinder x p q r i j k a b true] (.block (.mk ss e u))) sp) := by
+      (.mk (.any [typedBinder x p q r i j k a b inc] (.block (.mk ss e u))) sp) := by
   obtain ⟨code,hit,typed,go⟩ := body
   obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
-  refine ⟨.over x.text (rangeTerm i j a b) code,?_,?_,?_⟩
+  refine ⟨.over x.text (typedTerm i j a b inc) code,?_,?_,?_⟩
   · have it : Machine.iterations Machine.expression l true (Flat.names env.vars)
-        [typedBinder x p q r i j k a b true] =
+        [typedBinder x p q r i j k a b inc] =
         some (push l x.text none,x.text :: Flat.names env.vars,
-          [⟨x.text,rangeTerm i j a b,[]⟩]) := by
+          [⟨x.text,typedTerm i j a b inc,[]⟩]) := by
       have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
-      simp [typedBinder,Machine.iterations,Machine.binder,literalBound ha,literalBound hb,
-        valid,notEmpty,Machine.distinct,guard,push,rangeTerm,Flat.raw] <;> rfl
+      cases inc
+      · have safe : b > -9223372036854775808 := by
+          change Lex.fits (b-1) = true at top
+          have := of_decide_eq_true top
+          omega
+        simp [typedBinder,Machine.iterations,Machine.binder,literalBound ha,literalBound hb,
+          valid,notEmpty,Machine.distinct,guard,push,safe,typedTerm,Flat.raw] <;> rfl
+      · simp [typedBinder,Machine.iterations,Machine.binder,literalBound ha,literalBound hb,
+          valid,notEmpty,Machine.distinct,guard,push,typedTerm,Flat.raw] <;> rfl
     rw [Machine.walk]
     simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,it,bind,Option.bind_some]
     change (do
       let act ← Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
         ss (push l x.text none) (Flat.names (⟨x.text,x.span,.int⟩ :: env.vars))
-      return Machine.Step.over x.text (rangeTerm i j a b) act) = _
+      return Machine.Step.over x.text (typedTerm i j a b inc) act) = _
     rw [hit]; rfl
   · intro Γ scope
     obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
     have lit (z : Int) (p : Span) :
         Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int z) p)) .int :=
       .piece (.raw (t := .scalar .int) rfl rfl (.int z (.inl rfl)))
-    exact ⟨.over _ (.range (lit a i) (lit b j)) inner⟩
+    cases inc
+    · exact ⟨.over _ (.range (lit a i) (.sub (lit b j) (lit 1 default))) inner⟩
+    · exact ⟨.over _ (.range (lit a i) (lit b j)) inner⟩
   · intro s ρ rel n enough depth
     obtain ⟨n,rfl⟩ : ∃ j, n = j+3 := ⟨n-3,by omega⟩
-    have one (z : Int) := go (rel.enter step (.int z) (.range a b) (.inl rfl) []) (n+2) (by omega) depth
+    have one (z : Int) := go (rel.enter step (.int z) (.range a (lastValue b inc)) (.inl rfl) []) (n+2) (by omega) depth
     have domain : SourceSem.domain (n+2) ctx s
-        (.type (.mk (.range (.mk (.int a) i) (.mk (.int b) j) true) r)) =
-        .ok ((intervalValues a b).map SourceSem.Val.int) := by
-      simp [SourceSem.domain,SourceSem.typeDomain,SourceSem.rangeDomain,sourceBounds ha hb,
+        (.type (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r)) =
+        .ok ((intervalValues a (lastValue b inc)).map SourceSem.Val.int) := by
+      simp [SourceSem.domain,SourceSem.typeDomain,SourceSem.rangeDomain,sourceBounds ha hb top,
         SourceSem.ascending,intervalValues,SourceSem.Res.bind,Bind.bind,Pure.pure,Function.comp_def]
-    have ty : SourceSem.ofType ctx (.mk (.range (.mk (.int a) i) (.mk (.int b) j) true) r) =
-        some (.range a b) := by
-      simp [SourceSem.ofType,SourceSem.ofTypeAt,sourceBounds ha hb]
-    have target : (rangeTerm i j a b).eval depth ρ = .ok (.set (TypedTLA.makeRangeSet a b)) := by
-      have lo := of_decide_eq_true ha
-      have hi := of_decide_eq_true hb
-      simp only [rangeTerm,Machine.Term.eval,Machine.Term.evalIn,Flat.raw,Machine.Site.eval,
-        Raw.observeRaw,Raw.literal,lo,hi] <;> rfl
+    have ty : SourceSem.ofType ctx (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r) =
+        some (.range a (lastValue b inc)) := by
+      simp [SourceSem.ofType,SourceSem.ofTypeAt,sourceBounds ha hb top]
+    have target : (typedTerm i j a b inc).eval depth ρ = .ok (.set (TypedTLA.makeRangeSet a (lastValue b inc))) := by
+      have lit {z : Int} (fit : Lex.fits z = true) (p : Span) :
+          (Flat.raw (.mk (.int z) p)).evalIn depth (fun _ => none) ρ = .ok (.int z) := by
+        have bounds := of_decide_eq_true fit
+        simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,
+          Raw.literal,bounds] <;> rfl
+      cases inc
+      · change Lex.fits (b-1) = true at top
+        have pred := of_decide_eq_true top
+        have dec : (Machine.Term.sub (Flat.raw (.mk (.int b) j)) (.int 1)).evalIn
+            depth (fun _ => none) ρ = .ok (.int (b-1)) := by
+          rw [Machine.Term.evalIn,lit hb]
+          change Raw.literal (b-1) = _
+          simp [Raw.literal,pred]
+        rw [Machine.Term.eval,typedTerm,Machine.Term.evalIn,lit ha]
+        simp only [Bool.false_eq_true,ite_false,dec] <;> rfl
+      · rw [Machine.Term.eval,typedTerm,Machine.Term.evalIn,lit ha]
+        simp only [ite_true,lit hb] <;> rfl
     dsimp only
     rw [SourceSem.run,Machine.Step.run,target]
     simp only [typedBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
       domain,SourceSem.domainTyWith,ty,intervalOrder]
-    have bound := bindAll (intervalValues a b) s x.text (some (.range a b))
+    have bound := bindAll (intervalValues a (lastValue b inc)) s x.text (some (.range a (lastValue b inc)))
     simp only [bind,SourceSem.Res.bind,bound]
-    exact runAll (intervalValues a b) one
+    exact runAll (intervalValues a (lastValue b inc)) one
 
 end B1.V1.Actions.Rules

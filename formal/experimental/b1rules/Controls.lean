@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def exclusiveType : Graph := graph% "exclusiveType"
+def exclusiveTypeCtx := ((ready exclusiveType "toggle").get (by decide +kernel)).1
+
+theorem exclusiveType_translates : Translates exclusiveType "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce exclusiveType "toggle").get (by decide +kernel)) (by rfl')
+theorem exclusiveType_masked : SourceSem.step exclusiveTypeCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem exclusiveType_fault : SourceSem.step exclusiveTypeCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
 def typedDraw : Graph := graph% "typedDraw"
 def typedDrawCtx := ((ready typedDraw "toggle").get (by decide +kernel)).1
 
@@ -505,5 +516,8 @@ theorem intChoice_ordered : SourceSem.step intChoiceCtx (bit true) =
     .done [bit false,bit false,bit true,bit false] false := by rfl'
 theorem intChoice_fault : SourceSem.step intChoiceCtx (bit false) =
     .done [bit true,bit true,bit true] true := by rfl'
+
+theorem exclusiveMin_refused : accepted (graph% "exclusiveMin") "toggle" = false := by
+  decide +kernel
 
 end B1.V1.Actions.Rules.Controls
