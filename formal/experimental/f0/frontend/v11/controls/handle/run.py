@@ -88,6 +88,10 @@ PLAIN_CLOCK = [
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn ready(&self) -> Bool { self.t < 3 }\n"
      "    spec fn reading(&self) -> Int { self.t }"),
 ]
+PRIVATE_CLOCK = [
+    *PLAIN_CLOCK,
+    ("struct Wrap { t: Int }", "struct Wrap { t: Int }\nimpl Wrap { fn secret(&self) -> Int { self.t } }"),
+]
 NOW = "let (c, t) = self.clock.now();"
 PEEK = [
     ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
@@ -384,6 +388,15 @@ SOURCES = [
         *PLAIN_CLOCK, (NOW, f"let ready = self.clock.ready(); require ready; {NOW}")], "safe 32", None),
     ("trait read in a guard", "post", "slot", [
         *PLAIN_CLOCK, (NOW, f"require self.clock.ready(); {NOW}")], "safe 32", None),
+    ("unused inherent read beside a spec", "post", "slot", PRIVATE_CLOCK, "safe 32", None),
+    ("unused inherent read leaves a failing invariant", "post", "slot", [
+        *PRIVATE_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
+    ("inherent read through a trait slot", "post", "slot", [
+        *PRIVATE_CLOCK, ("self.sent <= 2", "self.clock.secret() == 0")],
+     "refused inherent methods beside a trait or spec read on Wrap", None),
+    ("inherent read called by the implementation", "post", "slot", [
+        *PRIVATE_CLOCK, ("self.t < 3", "self.secret() < 3")],
+     "refused inherent methods beside a trait or spec read on Wrap", "safe 32"),
     ("trait spec in an invariant", "post", "slot", [
         *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
     ("trait spec in a guard", "post", "slot", [
