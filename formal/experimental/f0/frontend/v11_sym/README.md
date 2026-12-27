@@ -279,14 +279,16 @@ from sequences in any order.
 These are for an index that a proof does not know, such as the midpoint of a search.
 
 - `x / d` and `x % d`, for a linear form `x` and a constant `d ≥ 1`, use a cell `q` with `d * q <= x <= d * q + d - 1`
-  (`Cube.quot`, `sQuot`). The rule asks for `0 <= x`, because `/` rounds toward zero. `quot_value` compares it with the
-  canonical `tdiv` and `tmod`. The result is checked for its width like any other.
+  for nonnegative dividends. For negative dividends, `sQuot` asks for the quotient of `-x` and negates it.
+  This rounds toward zero and gives the remainder `x - d * q` the sign of the dividend when nonzero.
+  The magnitude is a mathematical expression, so the least signed input is allowed. The result still
+  has to fit its source width. `sQuot_agrees` proves agreement with `tdiv` and `tmod`.
 - `Hint.quots` lists the forms that get such a cell in the source state. `Hint.room` adds the cells and their facts, and
   `room_sat` shows that every state of the hint has them, so this assumes nothing.
 - The quotient of a form that differs from the listed one may be the same cell or one more. The facts decide
   which, and otherwise the writer splits. So the parity of `white - 2` follows from that of `white`.
-- A divisor that is zero, negative or unknown, and a dividend that can be negative, have no rule. They are evaluated on
-  known values only. There a zero faults, and for the least number and -1 `rem` faults and `intRem` gives 0.
+- A zero, negative or unknown divisor falls back to evaluation on known values only. A zero divisor faults.
+  For the least signed number and -1, `rem` faults and `intRem` gives 0.
 - An element at an unknown place (`sPlace`) asks for `0 <= i`, then `i <= 0`, `i <= 1` and so on. An index below zero or
   past the end is a fault, as in `interp`.
 - A quantifier over `a..=b` with unknown ends (`sOver`, `sSpan`) goes through the integers from the least `a` to the greatest

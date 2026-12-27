@@ -311,14 +311,17 @@ def sDivide (c : Cube) (o : Arith) (s : Bool) (w : Nat) (x z : Atom) (d : Int) (
   | .intRem => c.fit s w (x.sub (z.scale d))
   | _ => other
 
-/-- Division and remainder of a linear form that is not negative, by a positive constant. Both round toward zero,
-so below zero the quotient would be another number. `other` is what there is without this rule. -/
+/-- Division and remainder by a positive constant truncate toward zero. Below zero, negate the
+quotient of the magnitude. Both negations are on mathematical forms, even for the least signed
+input. Only the operations in the source have width checks. -/
 def sQuot (c : Cube) (o : Arith) (s : Bool) (w : Nat) (x y : Atom) (other : Sr) : Sr :=
   match y.ts, x.ts with
   | [], _ :: _ => if ile 1 y.k then match c.quot x y.k with
       | some z => (c.le (.const 0) x).bind fun
         | true => z.bind fun z => sDivide c o s w x z y.k other
-        | false => other
+        | false => match c.quot (x.scale (-1)) y.k with
+          | some magnitude => magnitude.bind fun q => sDivide c o s w x (q.scale (-1)) y.k other
+          | none => other
       | none => other
     else other
   | _, _ => other
