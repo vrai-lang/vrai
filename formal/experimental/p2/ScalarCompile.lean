@@ -136,7 +136,7 @@ private theorem derive
           obtain ⟨tg,rg,pg⟩ := guardRead j (by omega) none (by decide)
           obtain ⟨ta,ra,pa⟩ := yes j (by omega) w nw
           obtain ⟨tb,rb,pb⟩ := no j (by omega) w nw
-          refine ⟨.select tg ta tb,?_,conditionalResult pg pa pb hx⟩
+          refine ⟨.select tg ta tb,?_,conditionalResult pg pa pb (closedArm hx)⟩
           erw [Flat.branch_read nw rg ra rb]
           simp [Flat.useInline,separate l _ sep]
     · simp only [negate,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok

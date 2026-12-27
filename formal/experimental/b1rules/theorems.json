@@ -147,6 +147,7 @@
       "B1.V1.Actions.Rules.scalarAtCompile",
       "B1.V1.Actions.Rules.operandCompile",
       "B1.V1.Actions.Rules.siblingSafe",
+      "B1.V1.Actions.Rules.independentArm",
       "B1.V1.Actions.Rules.quantifiedDirect",
       "B1.V1.Actions.Rules.quantifiedCompile"
     ],
@@ -441,6 +442,9 @@
       "B1.V1.Actions.Rules.Controls.quantElse_fault",
       "B1.V1.Actions.Rules.Controls.quantElse_masked",
       "B1.V1.Actions.Rules.Controls.quantElse_translates",
+      "B1.V1.Actions.Rules.Controls.quantThen_fault",
+      "B1.V1.Actions.Rules.Controls.quantThen_masked",
+      "B1.V1.Actions.Rules.Controls.quantThen_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

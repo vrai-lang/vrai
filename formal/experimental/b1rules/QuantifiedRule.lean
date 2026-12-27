@@ -637,14 +637,28 @@ private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Sha
   unfold Machine.operandHint
   split <;> first | decide | assumption
 
+-- The source infers a conditional from the first arm unless it needs
+-- contextual typing. Check only the shape used for that decision.
+private def independent : Expr → Bool
+  | .mk (.int _) _ | .mk (.bool _) _ | .mk (.path ⟨[_],_⟩) _
+  | .mk (.field (.mk .selfValue _) _) _ | .mk (.quant ..) _
+  | .mk (.binary ..) _ | .mk (.unary ..) _ => true
+  | _ => false
+
+private theorem independentArm (ok : independent e = true) :
+    Direct l e ∧ ∀ i, SourceSem.needsContext i e = false := by
+  unfold independent at ok
+  split at ok <;> first
+    | contradiction
+    | exact ⟨⟨rfl,rfl,fun _ _ => rfl⟩,fun i => by cases i <;> rfl⟩
+
 private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   let arg := operand (n+3) child env
   match e with
   | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ => do
     guard (Extension.computed g || Extension.computed a || Extension.computed b)
-    let x ← Extension.read env [] false 127 a
-    guard (decide (x.2.height ≤ n+3))
-    Extension.conditional (arg g) (some x) (arg b)
+    guard (independent a)
+    Extension.conditional (arg g) (arg a) (arg b)
   | .mk (.unary .not a) _ => Extension.negate (arg a)
   | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
     Extension.singleMembership (arg a) (operand (n+2) item env b)
@@ -670,16 +684,16 @@ private def nested : Nat → Reads × Reads
 def quantified := (nested 253).1
 
 theorem quantifiedDirect {v}
-    (arm : ∀ {g a b p q r sp x size}, Extension.read env [] false 127 a = some (x,size) →
+    (arm : ∀ {g a b p q r sp}, Direct l a →
       Direct l (Flat.branch g a b p q r sp))
     (hit : quantified env e = some (v,u)) : Direct l e := by
   change layer 252 (nested 252).1 (nested 252).2 env e = _ at hit
   unfold layer at hit
   dsimp only at hit
   split at hit <;> try exact ⟨rfl,rfl,fun _ _ => rfl⟩
-  · simp only [bind,Option.bind_eq_some_iff] at hit
-    obtain ⟨_,_,⟨x,size⟩,hx,_⟩ := hit
-    exact arm hx
+  · simp only [bind,Option.bind_eq_some_iff,guard_ok] at hit
+    obtain ⟨_,_,_,ok,_⟩ := hit
+    exact arm (independentArm ok).1
   · exact quantifiedAtDirect hit
 
 private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
@@ -701,18 +715,18 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     next g a p b q r sp =>
       simp only [Extension.conditional,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at hit
-      obtain ⟨_,sep,⟨x,size⟩,hx,_,room,⟨guarded,c⟩,hg,_,kg,_,same,⟨y,z⟩,hy,_,kind,eq⟩ := hit
-      cases same
+      obtain ⟨_,sep,_,ok,⟨guarded,c⟩,hg,_,kg,⟨x,size⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := hit
+      have closed := (independentArm (l := l) ok).2
       cases eq
       obtain ⟨tg,pg⟩ := operandCompile fields h ih hg none (by decide)
-      obtain ⟨ta,pa⟩ := Extension.compile (mode := .method cs) fields h hx (of_decide_eq_true room) safe
+      obtain ⟨ta,pa⟩ := operandCompile fields h ih hx w safe
       obtain ⟨tb,pb⟩ := operandCompile fields h ih hy w safe
       rw [eq_of_beq kg] at pg
       rw [← eq_of_beq kind] at pb
       refine ⟨.select tg ta tb,?_,
         fun scope Φ => (Extension.conditionalResult (sp := sp) (p := p) (q := q) (r := r)
-          (pg.uniform h) (pa.uniform h) (pb.uniform h) hx).infer scope Φ,
-        fun rel => Extension.conditionalResult (pg.uniform rel) (pa.uniform rel) (pb.uniform rel) hx⟩
+          (pg.uniform h) (pa.uniform h) (pb.uniform h) closed).infer scope Φ,
+        fun rel => Extension.conditionalResult (pg.uniform rel) (pa.uniform rel) (pb.uniform rel) closed⟩
       erw [Flat.branch_read safe pg.read pa.read pb.read]
       simp [Flat.useInline,Extension.separate l _ sep]
     next a sp =>
