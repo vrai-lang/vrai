@@ -1,0 +1,23 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn selected(self) -> Bool {
+        let q = Rational::new(3 * self.n - 2, 2);
+        match q {
+            -1 => self.n == 0,
+            0 | 1 | 2 => false,
+            _ => self.n != 0,
+        }
+    }
+}
+
+model selected_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::selected];
+}
+model selected_bad { ..selected_ok; next = State::jump; }
