@@ -134,7 +134,12 @@ private theorem quantDomain_rel {N is n Γ d env env' k} {p q : Prog}
   unfold quantDomain at h
   split at h
   · change Rel N is (.set .atom) (.list (atoms N)) (.list (atoms is.length))
-    have valid : ∀ M, ValidSet M .atom (atoms M) := fun _ => ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, by intro o; cases o⟩
+    have valid : ∀ M, ValidSet M .atom (atoms M) := by
+      intro M
+      refine ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, fun v m => ⟨rfl, fun n le => ?_⟩⟩
+      obtain ⟨i, hi, rfl⟩ := List.mem_map.mp m
+      have lt := Nat.lt_of_lt_of_le (List.mem_range.mp hi) le
+      exact ⟨i, i, List.getElem?_range lt, rfl, rfl⟩
     refine ⟨_, _, rfl, rfl, valid _, valid _, ?_⟩
     rintro _ _ ⟨j, i, at_, rfl, rfl⟩
     exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)
