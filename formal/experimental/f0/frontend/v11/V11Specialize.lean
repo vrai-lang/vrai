@@ -1097,20 +1097,33 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | _, _ => pure []
   return .mk (.method r m (← c.args go ls wants args)) s
 
-def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :
-    T (Expr × List (Arm × Option Expr)) := do
-  let e ← go c ls none e
-  let t ← c.infer ls none e
-  let rows ← arms.mapM fun (.mk p b s, g) => do
-    let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth t p)
-    let ls := bindAll bs ls
-    pure (Arm.mk p (← go c ls hint b) s, ← g.mapM (go c ls (some .bool)))
-  return (e, rows)
-
 private def Ctx.siblingType (c : Ctx) (ls : Locals) (e : Expr) : T (Option Ty) := do
   match (elaborator elabFuel (← c.env)).inf ls none e with
   | .ok (_, t) => pure (some (sibling depth t))
   | _ => pure none
+
+def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :
+    T (Expr × List (Arm × Option Expr)) := do
+  let e ← go c ls none e
+  let t ← c.infer ls none e
+  let read := fun (want : Option Ty) (row : Arm × Option Expr) => do
+    let (.mk p b s, g) := row
+    let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth t p)
+    let inner := bindAll bs ls
+    let body ← go c inner want b
+    return ((Arm.mk p body s, ← g.mapM (go c inner (some .bool))), inner)
+  let body := fun (row : Arm × Option Expr) => match row.1 with | .mk _ b _ => b
+  let visit := fun (want : Option Ty) (rows : List (Arm × Option Expr)) =>
+    rows.mapM fun row => do return (← read want row).1
+  if hint.isSome || arms.all (fun row => every c.free.unnamed deep (.expr (body row))) then
+    return (e, ← visit hint arms)
+  -- Infer the first independent body with its own pattern in scope.
+  -- Only its result type is available to the other arms.
+  let (before, rest) := arms.span (needsContext depth ∘ body)
+  let first :: after := rest | return (e, ← visit none arms)
+  let (first, inner) ← read none first
+  let want ← c.siblingType inner (body first)
+  return (e, (← visit want before) ++ first :: (← visit want after))
 
 /-- Spock's same_type reads the first independent item once. Its type
 guides generic calls on either side, without moving the item. -/
@@ -1183,9 +1196,27 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
           | _ => pure none
         pure (.index a (← go c ls key b))
       | .unary o e => do pure (.unary o (← sub e))
-      | .binary o a b => do
-        let h := match o with | .and | .or | .implies => some Ty.bool | _ => none
-        pure (.binary o (← go c ls h a) (← go c ls h b))
+      | .binary o a b => match o with
+        | .eq | .ne => do
+          -- Follow Rec.pair's type direction, keeping the original operand order.
+          let right := (untyped a && !untyped b) || (needsContext depth a && !needsContext depth b)
+          let (first, second) := if right then (b, a) else (a, b)
+          let first ← sub first
+          let want ← if every c.free.unnamed deep (.expr second) then pure none else do
+            match (elaborator elabFuel (← c.env)).inf ls none first with
+            | .ok (_, t) => pure (some (if right then t else sibling depth t))
+            | _ => pure none
+          let second ← go c ls want second
+          pure (if right then .binary o second first else .binary o first second)
+        | _ => do
+          -- As in Rec.binary, subtraction and intersection can discard
+          -- negative elements before the result crosses a Nat boundary.
+          let h := match o, hint with
+            | .and, _ | .or, _ | .implies, _ => some Ty.bool
+            | .concat, some (.seq _) | .union, some (.set _) => hint
+            | .sub, some (.set _) | .intersect, some (.set _) => hint.map probe
+            | _, _ => none
+          pure (.binary o (← go c ls h a) (← go c ls h b))
       | .range a b i => do pure (.range (← sub a) (← sub b) i)
       | .if_ a t e => do
         let a ← go c ls (some .bool) a
