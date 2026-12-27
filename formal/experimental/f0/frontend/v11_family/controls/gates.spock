@@ -1,0 +1,48 @@
+// A gate can issue one of several passes or cancel one already issued.
+type Gate;
+type Pass = | NoneIssued | Local | Express | Student | Staff | Visitor
+
+struct State {
+    issued: Map<Gate, Pass>,
+    recorded: Map<Gate, Pass>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            issued: { g -> NoneIssued for g: Gate },
+            recorded: { g -> NoneIssued for g: Gate },
+        }
+    }
+
+    action serve(self, g: Gate, h: Gate) -> State {
+        any {
+            any ticket: Pass {
+                require g == h;
+                State { issued: self.issued.update(g, ticket), recorded: self.recorded.update(h, ticket) }
+            },
+            {
+                require self.issued[g] != NoneIssued;
+                State {
+                    issued: self.issued.update(g, NoneIssued),
+                    recorded: self.recorded.update(g, NoneIssued),
+                }
+            },
+        }
+    }
+
+    action next(self) -> State {
+        any g: Gate, h: Gate { self.serve(g, h) }
+    }
+
+    fn accounted(self) -> Bool {
+        all g: Gate { self.issued[g] == self.recorded[g] }
+    }
+}
+
+model gates {
+    type Gate = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::accounted];
+}

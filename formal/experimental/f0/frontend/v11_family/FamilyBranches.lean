@@ -257,6 +257,11 @@ theorem shared_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
   exact done
 
 def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
+  -- A helper can contain a choice whose alternatives need different cells.
+  | n + 1, env, .call f es =>
+    match nth p.prog.acts f, sEvals (sev p.prog c n env) es with
+    | some body, .ok args => branches p s c n (sFrame args []) body
+    | _, _ => focus (fun d => admittedPart p s d (n+1) env (.call f es)) steps steps c
   | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
   | n + 1, env, .any d a => match shared p s c n env d a with
     | some live => .ok live
@@ -277,6 +282,22 @@ theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
     intro env a live h
     cases a <;>
       try exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
+    case call f es =>
+      rw [branches] at h
+      split at h
+      · rename_i body args ea ev
+        have m := evals_agrees (es := es) ((mirror (p := p.prog) sat n).ev env)
+        change sEvals ((sinterp p.prog c n).ev env) es = _ at ev
+        rw [ev] at m
+        change Passed p (Run.after (evals (eval p.prog n (insts ρ env)) es) fun vs =>
+          match nth p.prog.acts f with
+          | some b => run p.prog n (frame vs []) b
+          | none => .gap (.frame "action")) live
+        rw [show evals (eval p.prog n (insts ρ env)) es = .ok (insts ρ args) from m, ea]
+        change Passed p (run p.prog n (frame (insts ρ args) []) body) live
+        rw [show ([] : List V) = insts ρ [] from rfl, frame_insts]
+        exact ih h
+      · exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
     case arms alts =>
       rw [branches] at h
       change Passed p (runs (run p.prog n (insts ρ env)) alts) live
