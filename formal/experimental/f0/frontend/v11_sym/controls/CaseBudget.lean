@@ -124,6 +124,25 @@ private def rows (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved every unconstrained row true")
 
+  -- A step turns on every lamp. Each previous value is independent.
+  -- Reuse the source rows, taking three so the flat proof also fits.
+  let old := Core.op .get [.var 2, .var 0]
+  let rule := Core.all (.lit (.list (ids.take 3))) (.ite old read yes)
+  let steps : Prog := ⟨[rule], [], []⟩
+  let edge ← Probe.jobOf c { h with steps } {} {} "edges"
+  let lights := fun (on_ : Bool) => Sv.list (ids.zipIdx.map fun (key, i) =>
+    .con 0 [.val key, .val (.bool (i != 2 || on_))])
+  let call := Core.call 0 [.var 0, .var 1]
+  let env := [shape, lights true]
+  let some proof ← (total .steps (some true) x budget env call).run edge
+    | throw (.userError "lost the step property")
+  unless proof.check edge.T .steps deep (some true) x budget env call do
+    throw (.userError "the step property did not replay")
+  if proof.check edge.T .steps deep (some true) x budget [shape, lights false] call then
+    throw (.userError "missed the last lamp going out")
+  let asks := (Total.asks proof).length
+  if asks > 3 then throw (.userError s!"asked {asks} questions for three independent step rows")
+
 -- The empty branch needs no element proof. The present branch needs a
 -- Boolean split, so swapping the two children breaks replay.
 private def optionalRow (c : Context) : IO Unit := do
