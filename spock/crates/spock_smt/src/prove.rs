@@ -1822,7 +1822,25 @@ fn build_tasks(
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = eval_bodies(&prefix, &wd_prefix, ev);
+                let mut fast_bodies = eval_bodies(&prefix, &wd_prefix, ev);
+                // A negated existential (e.g. a disabled action) may imply
+                // definedness by itself. Try the stronger, simplified check
+                // for an arbitrary successor, omitting all step hypotheses.
+                // No local choices need declaring. As with other fast bodies
+                // only UNSAT proves anything, and SAT falls through.
+                if sk.is_empty()
+                    && !enc.has_abstract_model()
+                    && ev.smt.contains("(not (exists ")
+                    && let Some(simple) = ev.simple_smt.as_deref()
+                {
+                    fast_bodies.insert(
+                        0,
+                        format!(
+                            "(declare-const s_next {})\n(assert (not {simple}))\n",
+                            enc.state_sort
+                        ),
+                    );
+                }
                 let mut body = wd_prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -4337,6 +4355,46 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
                 assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
             }
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn testing_adjacent_pairs_preserves_checked_arithmetic() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/span_tree_test.spock");
+        let source = std::fs::read_to_string(path).expect("read SpanTreeTest");
+        let program =
+            spock_types::load_all(path, &source, Some("four_nodes")).expect("SpanTreeTest");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1800),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label == "State::next / State::safety evaluation well-defined: integer overflow"
+        });
+        assert_eq!(tasks.len(), 6);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert_eq!(results.iter().filter(|r| matches!(r, VcResult::Failed(_))).count(), 2);
+        assert_eq!(
+            results.iter().filter(|r| matches!(r, VcResult::Proved(_))).count(),
+            4,
+            "expected the other four checks to prove, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

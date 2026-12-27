@@ -38,6 +38,57 @@ fn z3_gave_up(what: &str, unknown: bool) -> bool {
 }
 
 #[test]
+fn post_state_checks_keep_disabled_action_failures_and_overflow() {
+    let source = r#"
+type Key;
+const LIMIT: Int;
+struct State { done: Bool, values: Map<Key, Int> }
+impl State {
+    action init() -> State { State { done: false, values: { k -> 0 for k: Key } } }
+    action finish(self) -> State {
+        any k: Key {
+            require !self.done && self.values[k] == 0;
+            Self { done: true, values: { j -> LIMIT for j: Key } }
+        }
+    }
+    fn correct(self) -> Bool {
+        !enabled(self.finish()) ==> all k: Key { self.values[k] + 1 == 42 }
+    }
+}
+model good {
+    type Key = {a, b};
+    const LIMIT = 41;
+    init = State::init;
+    next = State::finish;
+    invariants = [State::correct];
+    deadlock = false;
+}
+model wrong { ..good; const LIMIT = 40; }
+model overflow { ..good; const LIMIT = 9223372036854775807; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::correct")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+    let overflow = prove(&load_inline(source, Some("overflow")), &opts);
+    assert!(
+        matches!(&overflow.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::WellDefined
+            && f.label.contains("State::finish / State::correct")
+            && f.label.ends_with("integer overflow")
+            && f.cti.post.is_some())),
+        "{overflow:?}"
+    );
+}
+
+#[test]
 fn nonempty_inner_maps_can_be_required_to_refute_induction() {
     let source = r#"
 type Shard;
