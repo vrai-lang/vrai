@@ -82,6 +82,8 @@ EXERCISES = {
     "constrained.fair.visits": ("visits", "bounded", "The constraint excludes the jump to 2. The admitted toggle visits 1. The broken cycle alternates between 0 and -1."),
     "option.try-callback": ("callbacks", "optional", "At 0 the callback returns None before division and map keeps the outer Some. At 1 it yields Some(2), at 2 only Some(1)."),
     "result.try-callback": ("callbacks", "fallible", "At 0 the callback propagates Err(7) before division. Dividing by 1 yields Ok(2), but dividing by 2 yields Ok(1)."),
+    "PatternKind.Char": ("text_patterns", "letter", "The alternatives match a and lowercase lambda. The jump yields uppercase lambda."),
+    "PatternKind.Str": ("text_patterns", "word", "The arms match the empty string and café. The jump drops the accent and falls through."),
 }
 
 
