@@ -1239,31 +1239,33 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
     let follow := fun (a : Expr) (resume : Expr → ExprKind) => do
       let (before, e, inner) ← leadingTry id n a
       return (before, e, Expr.mk (resume inner) s)
+    let strictPair := fun (a b : Expr) (resume : Expr → Expr → ExprKind) => do
+      if let some step := follow a (fun x => resume x b) then return step
+      let (before, e, rhs) ← leadingTry id n b
+      if plainOperand a then return (before, e, Expr.mk (resume a rhs) s)
+      let span := SourceSem.exprSpan a
+      let path : Path := ⟨[⟨id ++ "." ++ toString n, span⟩], span⟩
+      let bind := Stmt.let_ (.mk (.path path) span) none a span
+      return (bind :: before, e, Expr.mk (resume (.mk (.path path) span) rhs) s)
     match k with
     | .try_ e => return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
     | .tuple (a :: rest) => follow a fun x => .tuple (x :: rest)
     | .seq (a :: rest) => follow a fun x => .seq (x :: rest)
     | .set (a :: rest) => follow a fun x => .set (x :: rest)
     | .map ((key, value) :: rest) => follow key fun x => .map ((x, value) :: rest)
-    | .range lo hi inclusive => follow lo fun x => .range x hi inclusive
+    | .range lo hi inclusive => strictPair lo hi fun x y => .range x y inclusive
+    | .index a i => strictPair a i ExprKind.index
     | .binary op a b =>
-      if let some step := follow a (fun x => .binary op x b) then return step
       match op with
       | .and | .or | .implies =>
+        if let some step := follow a (fun x => .binary op x b) then return step
         let e ← guardedTry (n + 1) (.mk k s)
         return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
-      | _ =>
-        let (before, e, rhs) ← leadingTry id n b
-        if plainOperand a then return (before, e, .mk (.binary op a rhs) s)
-        let span := SourceSem.exprSpan a
-        let path : Path := ⟨[⟨id ++ "." ++ toString n, span⟩], span⟩
-        let bind := Stmt.let_ (.mk (.path path) span) none a span
-        return (bind :: before, e, .mk (.binary op (.mk (.path path) span) rhs) s)
+      | _ => strictPair a b (ExprKind.binary op)
     | .unary op a => follow a fun x => .unary op x
     | .method a m args => follow a fun x => .method x m args
     | .field a f => follow a fun x => .field x f
     | .component a i u => follow a fun x => .component x i u
-    | .index a i => follow a fun x => .index x i
     | .call (.mk (.path p) u) (.mk none a :: args) =>
       follow a fun x => .call (.mk (.path p) u) (.mk none x :: args)
     | _ => none

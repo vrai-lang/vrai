@@ -299,6 +299,15 @@ fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
 fn read(n: Int) -> Option<Int> { Some(n) }
 fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
 """, "calc(self.n).is_some()", FAULT, None),
+    ("index try propagates None from the subscript", HELP + """
+fn calc(n: Int) -> Option<Int> { Some([0, 1, 2][half(n)?]) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("index try evaluates the sequence before None", HELP + """
+fn calc(n: Int) -> Option<Int> { Some([8 / (n - 3), 1, 2][half(n)?]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("range try returns the error from the upper bound", HELP + """
+fn calc(n: Int) -> Result<Set<Int>, Int> { Ok((n - 1)..=low(n)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok({1, 2}) } else { Err(self.n) })", SAFE, None),
     ("literal try skips a map value on None", HELP + """
 fn calc(n: Int) -> Option<Map<Int, Int>> { Some({half(n)? -> 8 / (n - 3)}) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some({self.n / 2 -> 8 / (self.n - 3)}) })",
