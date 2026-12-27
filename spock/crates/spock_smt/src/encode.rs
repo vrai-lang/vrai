@@ -691,6 +691,14 @@ impl<'p> Encoder<'p> {
         }
         let mut initial_props = Vec::new();
         self.extract_temporal_safety(&mut initial_props, &mut invariants, &mut step_properties)?;
+        // F0019 S4b: each refinement's spec must step without error from the image of every
+        // state (`r.images(r.map(s))`). Adding it to `invariants` checks well-definedness on
+        // inductive states, excluded states, and bounded symbolic traces.
+        for r in &self.p.model.refinements {
+            if let Some(images_fid) = r.images {
+                invariants.push(self.encode_refinement_images(r.map, images_fid, "s_cur")?);
+            }
+        }
 
         // Encode constraints and step_constraints for `--symbolic`.
         let mut constraints = Vec::new();
@@ -1544,6 +1552,38 @@ impl<'p> Encoder<'p> {
         writeln!(self.preamble, "(define-fun fn_{} ({params}) {ret_sort} {body})", fid.0);
         self.fn_defined.insert(fid);
         Ok(())
+    }
+
+    fn encode_refinement_images(
+        &mut self,
+        map_fid: FnId,
+        images_fid: FnId,
+        state_var: &str,
+    ) -> Result<NamedPred, EncodeError> {
+        let map_ret = self.p.fns[map_fid.index()].ret;
+        let images_fn = &self.p.fns[images_fid.index()];
+        let name = images_fn.name.clone();
+        let ret = images_fn.ret;
+        let span = images_fn.span;
+        let state_ty = self.state_ty()?;
+        let self_expr = Expr { kind: ExprKind::Local(LocalId(0)), ty: state_ty, span };
+        let mapped = Expr { kind: ExprKind::Call(map_fid, vec![self_expr]), ty: map_ret, span };
+        let call = Expr { kind: ExprKind::Call(images_fid, vec![mapped]), ty: ret, span };
+        let mut env = FxHashMap::default();
+        env.insert(LocalId(0), state_var.to_owned());
+        let mut tok = FxHashSet::default();
+        tok.insert(LocalId(0));
+        let locals = &self.p.fns[map_fid.index()].locals;
+        let mut ctx = ExprCtx::with_typeok(self, locals, env, &tok, &FxHashMap::default());
+        let smt = ctx.expr(&call)?;
+        Ok(NamedPred {
+            name,
+            smt,
+            skolems: ctx.skolems,
+            axioms: ctx.axioms,
+            choose_defined: ctx.choose_defined,
+            eval_checks: ctx.eval_checks,
+        })
     }
 
     fn encode_state_pred(
@@ -4610,6 +4650,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         }
                     }
                 }
+                // The engine runs `enabled()` exhaustively (every branch, no short-circuit)
+                // under symmetry and for a refinement's spec checks (`Refinement::exhaustive`,
+                // i.e. `init_to` and `next_any`), so every branch's errors are real errors even
+                // when an earlier branch succeeds.
+                let exhaustive = !self.enc.p.model.symmetry.is_empty()
+                    || self.enc.p.model.refinements.iter().any(|r| r.exhaustive.contains(aid));
                 let mut disj = Vec::with_capacity(branches.len());
                 for b in branches {
                     if b.has_unbounded_choose {
@@ -4624,13 +4670,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                             Some(e.span),
                         ));
                     }
-                    // Soundness: `enabled()` evaluates branches in order and short-circuits
-                    // once an earlier branch yields, so branch `b` is reached only when no
-                    // earlier branch succeeded. Emit `b.eval_checks` and `b.choose_defined`
-                    // under that reachability guard so partial ops / empty `choose` inside
-                    // `enabled()` are never silently dropped.
-                    let reached_guard =
-                        (!disj.is_empty()).then(|| format!("(not {})", smt_or(&disj)));
+                    // Soundness: ordinary `enabled()` evaluates branches in order and
+                    // short-circuits once an earlier branch yields, so branch `b` is reached
+                    // only when no earlier branch succeeded. Under exhaustive `enabled()`,
+                    // every branch runs unconditionally.
+                    let reached_guard = (!exhaustive && !disj.is_empty())
+                        .then(|| format!("(not {})", smt_or(&disj)));
                     let mut emit_branch_check = |reason: &str, formula: &str| {
                         let inner = if b.axioms.is_empty() {
                             formula.to_owned()
