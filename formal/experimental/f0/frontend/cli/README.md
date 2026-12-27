@@ -699,7 +699,8 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
 2. When the engine reports only that the state count exceeds the cap and the selected model
    has a nonempty `inductive` list, try the declared proof first. This includes a list inherited
    in the entry file. A checked result covering the list can end the check. Any remaining omissions
-   still require projection consent. A failed attempt leaves the proposer its turn.
+   still require projection consent. A module resolution error ends the check because
+   both routes load the same source. Other failures leave the proposer its turn.
 3. When the engine supplies a complete state set and every reported property or
    fair refinement answer is positive, try finite replay first. Only a full proof
    (including one within constraints) or a checked refutation can finish here.

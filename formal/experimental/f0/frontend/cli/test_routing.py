@@ -197,6 +197,15 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         self.assertIs(self.route(full, said("unverified"), **args), full)
         self.assertEqual(self.asked, ["finite", "induction"])
         self.asked.clear()
+        reason = "unsupported source: modules: unresolved name previously"
+        rejected = dict(status="unverified", reason=reason, scope=None)
+        result = self.route(said("unverified"), rejected, **args)
+        self.assertEqual(self.asked, ["finite"])
+        self.assertEqual(result["status"], "unverified")
+        self.assertTrue(result["reason"].startswith(reason))
+        self.assertIn("more than 2000", result["reason"])
+        self.assertNotIn("by the proposer", result["reason"])
+        self.asked.clear()
         args["graph"]["files"][0]["ast"]["items"][1]["Model"]["entries"] = [
             {"Set": {"key": {"text": "inductive"}, "value": {"kind": {"Seq": []}}}}]
         self.assertIs(self.route(full, declared, **args), full)
