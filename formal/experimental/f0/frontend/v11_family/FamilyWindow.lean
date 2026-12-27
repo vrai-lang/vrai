@@ -39,7 +39,9 @@ end
 /-- Infer one shape from the local environment. Every literal must be its
 own view at that shape, and the body is checked at the very same shape. -/
 def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
-  (.bool :: localShapes Γ).find? fun s => vs.all s.still
+  let shapes := .bool :: localShapes Γ
+  -- A fixed set can draw its element type from e.g. the keys of a map.
+  (shapes ++ shapes.map Sh.set).find? fun s => vs.all s.still
 
 theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
     (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :

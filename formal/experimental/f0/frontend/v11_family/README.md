@@ -432,6 +432,18 @@ The `prove-cutoff` recipe checks both quantifiers in a screening policy.
 Allowing a rejected visitor to pass because another visitor was never
 rejected breaks the invariant with two visitors.
 
+### Choosing a fixed set
+
+A list of groups can be literal even when no state field holds a
+group. The checker also tries sets of the same local shapes after
+its original candidates. It still checks that each literal is its
+own view before using the shape for the body.
+
+In [teams](controls/teams.spock) a desk indexes a table of workers.
+A team is a fixed set of desks. An action chooses a team and the
+invariant quantifies over the teams. The CLI recipe `prove-cutoff`
+also tries counting another worker's signature.
+
 ### Quantifying over a fixed list
 
 For `all` and `exists` over a literal list Lean checks the same condition
