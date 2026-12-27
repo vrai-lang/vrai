@@ -147,6 +147,50 @@ model partial { init = State::partial; next = State::next; invariants = [State::
 }
 
 #[test]
+fn record_payload_can_require_a_noninitial_atom() {
+    let source = r#"
+type Key;
+type Mode;
+const ACTIVE: Mode;
+struct Entry { key: Key, mode: Mode }
+struct State { data: Set<Entry>, tripped: Bool }
+impl State {
+    action init() -> State {
+        State { data: { Entry { key: k, mode: ACTIVE } for k: Key }, tripped: false }
+    }
+    action trip(self) -> State {
+        require exists e in self.data { e.mode == ACTIVE };
+        Self { ..self, tripped: true }
+    }
+    fn quiet(self) -> Bool { !self.tripped }
+}
+model second {
+    type Key = {left, right};
+    type Mode = {idle, running};
+    const ACTIVE = running;
+    init = State::init;
+    next = State::trip;
+    invariants = [State::quiet];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, Some("second"));
+    let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::quiet")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
 fn record_set_witness_preserves_nonuniform_counterexamples() {
     let source = r#"
 type Key;

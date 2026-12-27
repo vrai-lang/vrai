@@ -2590,7 +2590,10 @@ fn check_restarting<'t>(
         let mut samples = Vec::new();
         if task.kind == ObligationKind::StepInductive {
             samples.push(short_queue_witness(enc).map(restrict));
-            samples.push(uniform_record_witness(enc, &task.body));
+            if let Some((query, pins)) = uniform_record_witness(enc, &task.body) {
+                let fixed = (!pins.is_empty()).then(|| format!("{query}{pins}"));
+                samples.extend([Some(query), fixed]);
+            }
         }
         if matches!(
             task.kind,
@@ -2670,14 +2673,16 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
 /// their payload. Give a record with an atom key one entry per key and
 /// other records a singleton. For records stored in atom-keyed maps,
 /// try a shared record at every key and leave separate record sets
-/// empty. No cardinality bound transfers to a proof.
-fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
+/// empty. The second result optionally pins atom payloads for one more
+/// SAT-only trial. No cardinality bound transfers to a proof.
+fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<(String, String)> {
     use spock_ir::{Type, TypeDefKind};
 
     let p = enc.program;
     let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
     let mut out = Source::default();
     let mut members = Vec::with_capacity(fields.len());
+    let mut pins = Source::default();
     let record_maps = fields.iter().any(|field| {
         let Type::Map(key, val) = p.tys[field.ty.index()] else { return false };
         let (Type::Def(k), Type::Def(v)) = (&p.tys[key.index()], &p.tys[val.index()]) else {
@@ -2715,6 +2720,14 @@ fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
             for (j, part) in payload.iter().enumerate() {
                 let value = format!("same_{i}_{j}");
                 writeln!(out, "(declare-const {value} {})", enc.sort(part.ty));
+                // Collapse the payload choices without fixing keys or action arguments.
+                // The source may distinguish atoms, so keep the unpinned trial too.
+                if let Type::Def(t) = p.tys[part.ty.index()]
+                    && let TypeDefKind::Atoms(atoms) = &p.types[t.index()].kind
+                    && atoms.len() > 1
+                {
+                    writeln!(pins, "(assert (= {value} T_{}_a0))", t.0);
+                }
                 args.push(value);
             }
             let args = args.join(" ");
@@ -2748,7 +2761,7 @@ fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
         members.join(" ")
     );
     out.push_str(rest);
-    Some(out.into_string())
+    Some((out.into_string(), pins.into_string()))
 }
 
 /// Pick a small queue length appearing in a source predicate. It is
@@ -3698,9 +3711,16 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn proposal_creation_can_violate_the_inductive_invariant() {
+        for model in ["three_acceptors", "three_ballots"] {
+            check_proposal_creation(model);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn check_proposal_creation(model: &str) {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
         let source = std::fs::read_to_string(path).expect("read Paxos");
-        let program = spock_types::load_all(path, &source, Some("three_ballots")).expect("Paxos");
+        let program = spock_types::load_all(path, &source, Some(model)).expect("Paxos");
         let options = ProveOptions {
             timeout: Duration::from_millis(1500),
             no_cache: true,
@@ -3725,7 +3745,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         .expect("solver pool");
         for (task, result) in tasks.iter().zip(results) {
             let VcResult::Failed(failure) = result else {
-                panic!("{}: {:?}", task.label, result.progress_outcome());
+                panic!("{model} {}: {:?}", task.label, result.progress_outcome());
             };
             assert_eq!(failure.kind, ObligationKind::StepInductive);
             assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
