@@ -1,0 +1,38 @@
+effect Counter {
+    action new() -> Self;
+    action tick(self, top: Int) -> (Self, Int);
+}
+
+struct Cell { value: Int }
+impl Counter for Cell {
+    action new() -> Cell { Cell { value: 0 } }
+    action tick(self, top: Int) -> (Cell, Int) {
+        let next_value = top - self.value;
+        (Cell { value: next_value }, next_value)
+    }
+}
+
+struct State { counter: any Counter, seen: Int }
+impl State {
+    action init() -> State {
+        let counter = Counter::new();
+        State { counter, seen: 0 }
+    }
+    action toggle(self) -> State {
+        let (counter, seen) = self.counter.tick(1);
+        State { ..self, counter, seen }
+    }
+    action jump(self) -> State {
+        let (counter, seen) = self.counter.tick(2);
+        State { ..self, counter, seen }
+    }
+    fn small(self) -> Bool { self.seen <= 1 }
+}
+
+model unit_tick {
+    type Counter = Cell;
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::small];
+}
+model double_tick { ..unit_tick; next = State::jump; }
