@@ -972,17 +972,18 @@ fn build_tasks(
     for fact in enc.scalar_i64_facts("s_cur") {
         writeln!(pre_block, "(assert {fact})");
     }
+    // The typed pre-state, before adding any conjuncts or constraints.
+    let pre_core = pre_block.clone();
     // Field types often follow from just the typed state and the transition.
     // Try that before introducing the model's quantified predicates. Keep
     // abstract queries on their original finite cross-check path.
-    let type_pre = (enc.abstract_sorts.is_empty()
-        && (!enc.inductive.is_empty() || !enc.constraints.is_empty()))
-    .then(|| pre_block.clone());
+    let type_pre = enc.abstract_sorts.is_empty()
+        && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
     // Save the typed pre-state before adding constraints and induction hypotheses.
     // Bound this extra attempt. Session::reset restores the ordinary query timeout.
     let eval_pre = (options.solver == Solver::Z3
         && !options.timeout.is_zero()
-        && type_pre.is_some())
+        && type_pre)
     .then(|| {
         let ms = options.timeout.as_millis().clamp(1, 500);
         format!("(set-option :timeout {ms})\n{pre_block}")
@@ -1493,7 +1494,7 @@ fn build_tasks(
                             .map(|goal| format!("{step_prefix}(assert (not {goal}))\n"))
                             .into_iter()
                             .collect(),
-                        relaxed: type_pre.as_ref().map(|pre| format!("{pre}{branch_str}{goal}")),
+                        relaxed: type_pre.then(|| format!("{pre_core}{branch_str}{goal}")),
                         body: format!("{step_prefix}{goal}"),
                         has_pre: true,
                         has_post: true,
@@ -1590,7 +1591,23 @@ fn build_tasks(
             let (sk, ax, post_smt, post_choose, post_evals) = at_next(ind);
             let mut prefix = Source::from(format!("{step_prefix}{step_in}"));
             let mut wd_prefix = Source::from(format!("{step_prefix_with_wd}{step_in}"));
-            let mut relaxed = relaxed_prefix.clone().map(Source::from);
+            // For alternating quantifiers, unrelated invariants can make
+            // instantiation expensive. Try preservation from this conjunct
+            // alone before the full query. Only UNSAT can discharge the goal.
+            let mut relaxed = relaxed_prefix.clone().map(Source::from).or_else(|| {
+                if enc.inductive.len() < 2
+                    || !enc.abstract_sorts.is_empty()
+                    || !ind.smt.contains("(forall ")
+                    || !ind.smt.contains("(exists ")
+                {
+                    return None;
+                }
+                let mut isolated = pre_core.clone();
+                declare(&mut isolated, &ind.skolems, &ind.axioms);
+                writeln!(isolated, "(assert {})", ind.smt);
+                isolated.push_str(&branch_str);
+                Some(isolated)
+            });
             for s in &sk {
                 s.declare(&mut prefix);
                 s.declare(&mut wd_prefix);
@@ -2970,6 +2987,50 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn preserves_quantified_message_invariant_across_acceptor_steps() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(4),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        // The acceptor steps update ballots or votes without changing the proposals.
+        tasks.retain(|task| {
+            matches!(
+                task.label.as_str(),
+                "State::phase1b preserves State::inv3#2" | "State::phase2b preserves State::inv3#2"
+            )
+        });
+        assert_eq!(tasks.len(), 2);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
     }
 
     #[test]
