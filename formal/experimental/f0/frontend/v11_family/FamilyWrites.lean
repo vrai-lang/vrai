@@ -281,33 +281,33 @@ private theorem unchanged {ts ss} (ta : p.acts = fillAs N ts) (hi : i < N) (miss
     · cases h
 
 /-- Only a successful successor may omit the acting worker. -/
-def cost (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
+private def singleCost (n : Nat) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
   match a, S with
   | .any everyAtom b, .data [ss] =>
-    if localWrites ts ss 999 [.actor, .state] b then w.to - 1 else w.to
+    if localWrites ts ss n [.actor, .state] b then w.to - 1 else w.to
   | _, _ => w.to
 
 /-- A retained actor gives the usual transition. An omitted actor gives
 the very same projection as the input, which already passed the filter. -/
-theorem successor {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
+private theorem single {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
     (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts)
-    (hw : widA fs ts S 1000 Γ a = some w) (le : 1000 ≤ k)
+    (hw : widA fs ts S (n+2) Γ a = some w) (le : n+2 ≤ k)
     (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
     (step : Has (run (P N) k env (fillA N a)) (.to u)) :
-    Seen N Γ env (some (cost ts S a w)) fun is vs =>
+    Seen N Γ env (some (singleCost (n+1) ts S a w)) fun is vs =>
       Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u) ∨
       ∃ y ∈ vs, Rel N is S u y := by
   have plain := (widA_seen T ta hw k le env (.to u) step).mono (.refl _) (Q := fun is vs =>
     Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u) ∨
       ∃ y ∈ vs, Rel N is S u y) fun _ _ _ _ h => .inl h
-  unfold cost
+  unfold singleCost
   split <;> try exact plain
   rename_i b ss
   split <;> try exact plain
   rename_i writes
   rcases input with ⟨_, e⟩ | ⟨v, rfl, rfl⟩
   · cases e
-  change (widA fs ts (.data [ss]) 999 [.atom, .data [ss]] b).map (fun w => Wa.mk (w.to + 1) (w.x + 1)) = some w at hw
+  change (widA fs ts (.data [ss]) (n+1) [.atom, .data [ss]] b).map (fun w => Wa.mk (w.to + 1) (w.x + 1)) = some w at hw
   obtain ⟨width, body, rfl⟩ := Option.map_eq_some_iff.mp hw
   obtain ⟨k, rfl⟩ : ∃ j, k = j + 2 := ⟨k - 2, by omega⟩
   change Has (runs (fun x => run (P N) (k+1) (x :: [v]) (fillA N b)) (atoms N)) (.to u) at step
@@ -327,6 +327,45 @@ theorem successor {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
   · obtain ⟨_, y, _, _, e, rfl, r, _, rfl⟩ := R
     cases e
     exact .inr ⟨y, List.mem_cons_self, unchanged (ta N) hi has r writes (.cons rfl (.cons rfl .nil)) H⟩
+
+/-- Each alternative has its own actor and write check. Other
+alternatives still pay their full cost for a successor. -/
+private def alternative (fs : List Core) (ts : List Act) (S : Sh) (a : Act) : Option Wa :=
+  (widA fs ts S 999 [S] a).map fun w => { w with to := singleCost 998 ts S a w }
+
+def cost (fs : List Core) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
+  match a with
+  | .arms bs => match widArms (alternative fs ts S) bs with
+    | some u => u.to
+    | none => w.to
+  | a => singleCost 999 ts S a w
+
+theorem successor {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
+    (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts)
+    (hw : widA fs ts S 1000 Γ a = some w) (le : 1000 ≤ k)
+    (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
+    (step : Has (run (P N) k env (fillA N a)) (.to u)) :
+    Seen N Γ env (some (cost fs ts S a w)) fun is vs =>
+      Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u) ∨
+      ∃ y ∈ vs, Rel N is S u y := by
+  unfold cost
+  split
+  · rename_i bs
+    split
+    · rename_i width h
+      rcases input with ⟨_, impossible⟩ | ⟨v, rfl, rfl⟩
+      · cases impossible
+      obtain ⟨k, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+      change Has (runs (run (P N) k [v]) (fillAs N bs)) (.to u) at step
+      obtain ⟨_, m, act⟩ := has_runs step
+      obtain ⟨a, ma, rfl⟩ := mem_fillAs m
+      obtain ⟨_, wa, lim⟩ := widArms_mem h ma
+      obtain ⟨w', body, rfl⟩ := Option.map_eq_some_iff.mp wa
+      have seen := single (n := 997) T ta body (by omega) (.inr ⟨v, rfl, rfl⟩) act
+      refine seen.mono (.nat (lim (.to u))) fun is vs _ _ result => ?_
+      exact result.imp_left (shown_runs (f := run (P is.length) k vs) (fillAs_mem ma))
+    · exact single (n := 998) T ta hw le input step
+  · exact single (n := 998) T ta hw le input step
 
 end Writes
 end F0.V11.Family

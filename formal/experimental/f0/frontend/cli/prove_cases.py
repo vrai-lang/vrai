@@ -131,6 +131,29 @@ model m {
             return
 
     if group != "sets":
+        backup = SPECS / "two_phase_btm.spock"
+        projected = prove(backup, "three_rms", "RM", exit_code=15)
+        need(projected["scope"] == "every" and projected["status"] == "incomplete", projected)
+        need(projected["method"] == "cutoff-enumeration" and projected["omissions"] == ["fairness@6"], projected)
+        need(set(projected["checked"]) == {"fault freedom", "deadlock freedom", "State::consistency"}, projected)
+        result = projected["result"]
+        print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
+        need(result["detail"] == "cutoff-enumeration (bound=3)", projected)
+        need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, projected)
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "unguarded.spock"
+            text = backup.read_text()
+            condition = "require self.tm_state == Commit;"
+            need(text.count(condition) == 1, backup)
+            broken.write_text(text.replace(condition, "require true;"))
+            run = subprocess.run([binary, "check", broken, "--model", "three_rms", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+            need(report["outcome"]["name"] == "State::consistency" and report["trace"], report)
+            refused = prove(broken, "three_rms", "RM", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
         tickets = stages.with_name("tickets.spock")
         meeting = stages.with_name("meeting.spock")
@@ -156,7 +179,7 @@ model m {
             (stages.with_name("kits.spock"), "kits", "Workshop", "2", "equipped",
              "require Hammer in self.kits[w];", "require exists j: Workshop { Hammer in self.kits[j] };", 1),
             (stages.with_name("bins.spock"), "bins", "Node", "2", "clear",
-             "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 2),
+             "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 1),
             (stages.with_name("leases.spock"), "leases", "Station", "2", "exclusive",
              "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 2),
             (reservations, "seats", "Person", "2", "exclusive",

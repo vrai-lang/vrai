@@ -91,9 +91,9 @@ def filterWidth (rows : Replay) (i : Nat) : Nat := match rows with
   | .workers _ => 1
   | .pairs _ => 2
 
-def nextCost (ts : List Act) (S : Sh) (next : Nat) (w : Wa) : Nat :=
+def nextCost (fs : List Core) (ts : List Act) (S : Sh) (next : Nat) (w : Wa) : Nat :=
   match nth ts next with
-  | some a => Writes.cost ts S a w
+  | some a => Writes.cost fs ts S a w
   | none => w.to
 
 def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) (rows : Replay) : Option Nat :=
@@ -101,7 +101,7 @@ def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : Li
   | some i, some w, some d, some (.ret e) => match widA fs ts S 1000 [] (.ret e) with
     | some u =>
       let f := filterWidth rows i
-      some (max (max (max 1 d) i) (max (max (nextCost ts S next w + f) w.x) (max (u.to + f) u.x)))
+      some (max (max (max 1 d) i) (max (max (nextCost fs ts S next w + f) w.x) (max (u.to + f) u.x)))
     | none => none
   | _, _, _, _ => none
 
@@ -424,7 +424,7 @@ theorem pool_view {keep m} (locality : LocalFilter S keep m) (whole : S.whole = 
 
 /-- What holds of the states that a run gives, if no view on a few atoms goes wrong. -/
 theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).prog.acts = fillAs N ts) (whole : S.whole = true) (pos : 0 < N) {Γ a w i env keep}
-    (hw : widA fs ts S 1000 Γ a = some w) (locality : LocalFilter S keep i) {b} (one : 1 ≤ b) (to : Writes.cost ts S a w + i ≤ b) (x : w.x ≤ b)
+    (hw : widA fs ts S 1000 Γ a = some w) (locality : LocalFilter S keep i) {b} (one : 1 ≤ b) (to : Writes.cost fs ts S a w + i ≤ b) (x : w.x ≤ b)
     (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
     (own : RelAll N (List.range N) Γ env env)
     (small : ∀ is, Win N is → ∀ k, k < b → is.length = k + 1 → ∃ env', RelAll N is Γ env env' ∧ env'.all (keep is.length) = true ∧
