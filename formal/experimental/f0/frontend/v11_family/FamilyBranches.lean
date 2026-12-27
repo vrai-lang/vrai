@@ -256,18 +256,45 @@ theorem shared_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
     show extend ρ c.doms.length [v] c.doms.length = v by simp [extend, nth]] at done
   exact done
 
+/-- A split requested inside a local case can depend on earlier choices.
+When the local allowance runs out, try the first input requested by
+the action on the full group. All children check the entire step. -/
+private def localCases (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Sx Bool :=
+  match focus (fun d => admittedPart p s d n env a) steps steps c with
+  | .need w => match (sinterp p.prog c n).rn env a with
+    | .need first => match refineRequest c first with
+      | .split i => match nth c.doms i with
+        | some (.fin (_ :: _ :: _)) => .need (.split i)
+        | _ => .need w
+      | _ => .need w
+    | _ => .need w
+  | r => r
+
+private theorem localCases_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true)
+    (h : localCases p s c n env a = .ok live) :
+    Passed p (run p.prog n (insts ρ env) a) live := by
+  apply focus_ok (f := fun d => admittedPart p s d n env a)
+    (n := steps) (room := steps) (fun _ _ d => admittedPart_ok d pre) sat
+  unfold localCases at h
+  split at h
+  · split at h <;> try cases h
+    split at h <;> try cases h
+    split at h <;> cases h
+  · exact h
+
 def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
   -- A helper can contain a choice whose alternatives need different cells.
   | n + 1, env, .call f es =>
     match nth p.prog.acts f, sEvals (sev p.prog c n env) es with
     | some body, .ok args => branches p s c n (sFrame args []) body
-    | _, _ => focus (fun d => admittedPart p s d (n+1) env (.call f es)) steps steps c
+    | _, _ => localCases p s c (n+1) env (.call f es)
   | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
   | n + 1, env, .any d a => match shared p s c n env d a with
     | some live => .ok live
     | none => (sElements c (sev p.prog c n env d)).bind fun xs =>
       combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
-  | n, env, a => focus (fun d => admittedPart p s d n env a) steps steps c
+  | n, env, a => localCases p s c n env a
 
 theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
@@ -277,11 +304,11 @@ theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
   induction n with
   | zero =>
     intro env a live h
-    exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
+    exact localCases_ok sat pre h
   | succ n ih =>
     intro env a live h
     cases a <;>
-      try exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
+      try exact localCases_ok sat pre h
     case call f es =>
       rw [branches] at h
       split at h
@@ -297,7 +324,7 @@ theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
         change Passed p (run p.prog n (frame (insts ρ args) []) body) live
         rw [show ([] : List V) = insts ρ [] from rfl, frame_insts]
         exact ih h
-      · exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
+      · exact localCases_ok sat pre h
     case arms alts =>
       rw [branches] at h
       change Passed p (runs (run p.prog n (insts ρ env)) alts) live

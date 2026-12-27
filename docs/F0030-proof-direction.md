@@ -180,7 +180,9 @@ check the body. Lean verifies freshness, coverage and the guarantee
 of a successor, if used. This also applies inside a called action when
 Lean can evaluate the arguments and check the body with those bindings
 at the remaining depth. Each alternative can split several inputs independently,
-dividing a fixed allowance among the children at each split. Lean
+dividing a fixed allowance among the children at each split. If a
+local case still needs a split, the outer proof can first split on
+the input requested by the action in the original group. Lean
 checks all cases for safety. When deadlock freedom is requested, at least one
 alternative must guarantee a successor in all its cases. When that choice
 depends on a common input, Lean can check a different guarantee for
