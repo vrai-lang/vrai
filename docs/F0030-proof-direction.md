@@ -156,6 +156,11 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
+For `voucher_life_cycle::three_vouchers`, the acting voucher and a witness
+to a failed invariant suffice. Lean checks fault freedom and the published
+`consistent` invariant for all positive counts, with deadlock checking off.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

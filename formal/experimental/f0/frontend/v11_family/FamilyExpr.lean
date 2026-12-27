@@ -30,6 +30,7 @@ def fill (N : Nat) : Core → Core
   | .list es => .list (fills N es)
   | .ite c a b => .ite (fill N c) (fill N a) (fill N b)
   | .let_ a b => .let_ (fill N a) (fill N b)
+  | .match_ e arms => .match_ (fill N e) (fillArms N arms)
   | .call f es => .call f (fills N es)
   | .all d b => .all (fill N d) (fill N b)
   | .exists_ d b => .exists_ (fill N d) (fill N b)
@@ -38,6 +39,10 @@ def fill (N : Nat) : Core → Core
 def fills (N : Nat) : List Core → List Core
   | [] => []
   | e :: es => fill N e :: fills N es
+def fillArms (N : Nat) : List (Pat × Option Core × Core) → List (Pat × Option Core × Core)
+  | [] => []
+  | (p, none, b) :: rest => (p, none, fill N b) :: fillArms N rest
+  | (p, some g, b) :: rest => (p, some (fill N g), fill N b) :: fillArms N rest
 end
 
 /-! ## Results on both sides -/
@@ -253,6 +258,11 @@ def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o :
   | .toMap, [.collect everyAtom (.list [.con 0 [.var 0, .lit v]])], .table s => deep && s.still v
   | _, _, _ => false
 
+/-- These patterns inspect only the tag and introduce no locals. -/
+def chkArm (c : Core → Sh → Bool) (S : Sh) : Pat × Option Core × Core → Bool
+  | (.wild, none, b) | (.con _ [], none, b) => c b S
+  | _ => false
+
 def chk : Nat → List Sh → Core → Sh → Bool
   | 0, _, _, _ => false
   | n + 1, Γ, e, S => (match inf (n + 1) Γ e with | some s => s.same S | none => false) || match e with
@@ -267,6 +277,9 @@ def chk : Nat → List Sh → Core → Sh → Bool
       | _ => false
     | .ite c a b => chk n Γ c .bool && (chk n Γ a S && chk n Γ b S)
     | .op o es => chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S
+    | .match_ e arms => match inf n Γ e with
+      | some (.data rows) => rows.all List.isEmpty && arms.all (chkArm (chk n Γ) S)
+      | _ => false
     | _ => false
 
 /-! ## It is sound -/
@@ -489,6 +502,41 @@ theorem ite_rel {c a b : Core} {S k env env'}
   · trivial
   · trivial
 
+theorem enum_empty : ∀ {rows : List (List Sh)} {t vs ws}, rows.all List.isEmpty = true →
+    RelAt N is rows t vs ws → vs = [] ∧ ws = []
+  | [], _, _, _, _, r => r.elim
+  | [] :: _, 0, _, _, _, r => r
+  | (_ :: _) :: _, 0, _, _, h, _ => by cases h
+  | _ :: rows, t + 1, _, _, h, r => enum_empty (rows := rows) (t := t) (Bool.and_eq_true_iff.mp h).2 r
+
+/-- The continuation of `evMatch`, including the gap if no arm applies. -/
+def runArm (ev : Eval) (env : List V) (t : Nat) (arms : List (Pat × Option Core × Core)) : Res V :=
+  (select ev (.con t []) env arms).bind fun
+    | some (locals, b) => ev locals b
+    | none => bad "match"
+
+/-- Related enum values have the same tag. The evaluator takes the first matching arm on both sides. -/
+theorem arms_rel {c : Core → Sh → Bool} {ev ev' : Eval} {env env' S}
+    (see : ∀ {b}, c b S = true → SameR (Rel N is S) (ev env (fill N b)) (ev' env' (fill is.length b))) (t : Nat) :
+    ∀ {arms}, arms.all (chkArm c S) = true →
+      SameR (Rel N is S) (runArm ev env t (fillArms N arms)) (runArm ev' env' t (fillArms is.length arms))
+  | [], _ => trivial
+  | a :: rest, h => by
+    have h := Bool.and_eq_true_iff.mp h
+    have ok := h.1
+    unfold chkArm at ok
+    split at ok
+    · exact see ok
+    · rename_i j _ _
+      have tag (xs : List V) : matches_ patDepth (.con j []) (.con t []) xs =
+          (if Nat.beq j t then some xs else none) := rfl
+      by_cases eq : Nat.beq j t = true
+      · simp only [runArm, fillArms, select, tag, eq, ite_true]
+        exact see ok
+      · simp only [runArm, fillArms, select, tag, eq]
+        exact arms_rel see t (arms := rest) h.2
+    · cases ok
+
 theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N is p q Γ n e S
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, S, h => by
@@ -519,6 +567,14 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       exact ⟨vs, ws, rfl, rfl, relAll_mem W h.1 r⟩
     · simp only [Bool.and_eq_true] at h
       exact ite_rel (see h.1) (see h.2.1) (see h.2.2)
+    · split at h <;> try cases h
+      rename_i rows info
+      have h := Bool.and_eq_true_iff.mp h
+      simp only [fill, evalAt, evalStep, evMatch]
+      refine (inf_rel (p := p) (q := q) W info k (Nat.le_of_succ_le_succ le) env env' R).bind fun v w r => ?_
+      obtain ⟨t, vs, ws, rfl, rfl, r⟩ := r
+      obtain ⟨rfl, rfl⟩ := enum_empty h.1 r
+      exact arms_rel (ev := eval p k) (ev' := eval q k) (env := env) (env' := env') (fun h => see h) t h.2
     · cases h
 end
 
