@@ -1,6 +1,7 @@
 {
   "p2": {
     "ScalarExtension": [
+      "B1.V1.Receiver.Extension.notRange",
       "B1.V1.Receiver.Extension.intType",
       "B1.V1.Receiver.Extension.arithmeticResult",
       "B1.V1.Receiver.Extension.closedArm",
@@ -512,6 +513,9 @@
       "B1.V1.Actions.Rules.Controls.quantChoicePair_fault",
       "B1.V1.Actions.Rules.Controls.quantChoicePair_masked",
       "B1.V1.Actions.Rules.Controls.quantChoicePair_translates",
+      "B1.V1.Actions.Rules.Controls.conditionalPair_fault",
+      "B1.V1.Actions.Rules.Controls.conditionalPair_masked",
+      "B1.V1.Actions.Rules.Controls.conditionalPair_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

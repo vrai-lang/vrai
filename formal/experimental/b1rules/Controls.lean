@@ -510,6 +510,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def conditionalPair : Graph := graph% "conditionalPair"
+def conditionalPairCtx := ((ready conditionalPair "toggle").get (by decide +kernel)).1
+
+theorem conditionalPair_translates : Translates conditionalPair "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce conditionalPair "toggle").get (by decide +kernel)) (by rfl')
+theorem conditionalPair_masked : SourceSem.step conditionalPairCtx (bit true) =
+    .done [bit false,bit true,bit false,bit false] false := by rfl'
+theorem conditionalPair_fault : SourceSem.step conditionalPairCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def quantChoicePair : Graph := graph% "quantChoicePair"
 def quantChoicePairCtx := ((ready quantChoicePair "toggle").get (by decide +kernel)).1
 
