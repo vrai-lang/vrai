@@ -125,6 +125,60 @@ model wrong { init = State::init; next = State::step; invariants = [State::limit
 }
 
 #[test]
+fn a_partial_table_can_be_required_for_a_failed_read_and_a_false_property() {
+    let source = r#"
+type Key;
+const A: Key;
+const B: Key;
+struct State { flags: Map<Key, Bool>, queues: Map<Key, Seq<Int>>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { flags: { k -> true for k in {A} }, queues: { k -> [] for k: Key }, seen: false }
+    }
+    action mark(self) -> State {
+        require A in self.flags.keys() && !(B in self.flags.keys());
+        Self { ..self, seen: true }
+    }
+    action read(self) -> State {
+        require A in self.flags.keys();
+        Self { ..self, seen: self.flags[B] }
+    }
+    fn empty(self) -> Bool { all k: Key { self.queues[k].len() == 0 } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good {
+    type Key = {a, b};
+    const A = a;
+    const B = b;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::empty];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::empty, State::unseen]; }
+model missing { ..good; next = State::read; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::unseen")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+    let missing = prove(&load_inline(source, Some("missing")), &opts);
+    assert!(
+        matches!(&missing.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::WellDefined
+            && f.label.contains("State::read") && f.cti.pre.is_some())),
+        "{missing:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
