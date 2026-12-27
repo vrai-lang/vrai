@@ -427,6 +427,34 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("rational minimum rounds exactly", "", """let n = 0 - 9223372036854775807 - 1;
         Rational::from_int(n).round() == n""", SAFE, None),
     ("rational zero denominator still faults", "", "Rational::new(1, self.n - 2).den() > 0", FAULT, None),
+    ("text set picks the first scalar before length", "", """
+        let first = choose s in {"z", "ab", "é"} { true };
+        first == "ab" """, SAFE, None),
+    ("text set rejects a length first choice", "", """
+        let first = choose s in {"z", "ab"} { true };
+        first == "z" """, FALSE, None),
+    ("text conversion keeps character sequences in length order", "", """
+        let first = choose cs in {"z".chars(), "ab".chars()} { true };
+        first == ['z']""", SAFE, None),
+    ("text set keeps prefixes and deduplicates computed elements", "", """
+        let s = if self.n == 2 { "a" } else { "" };
+        let xs = {s, "a", "", "a🦀".slice(0, 1)};
+        xs.len() == 2 && s in xs && (choose x in xs { true }) == "" """, SAFE, None),
+    ("text set compares nested record fields", "struct Box { r: String }", """
+        let b = choose x in {Box { r: "水" }, Box { r: "éa" }} { true };
+        b.r == "éa" """, SAFE, None),
+    ("text set allows a user record named Rational", "struct Rational { name: String }", """
+        Rational { name: "a" } in {Rational { name: "a" }}""", SAFE, None),
+    ("text map visits the lexically first key before a fault", "", """
+        let m = {"z" -> 0, "ab" -> self.n};
+        m.any(fn(k, v) { k == "ab" || self.n / v > 0 })""", SAFE, None),
+    ("text map cannot skip a fault on the first key", "", """
+        let m = {"z" -> self.n, "ab" -> 0};
+        m.any(fn(k, v) { k == "z" || self.n / v > 0 })""", FAULT, None),
+    ("text map updates and removes computed keys", "", """
+        let m = {"aé" -> 0, "z" -> 1}.update("a" ++ "é", self.n);
+        let k = String::from_chars(['a', 'é']);
+        m.len() == 2 && m[k] == self.n && m.remove(k).keys() == {"z"}""", SAFE, None),
     ("text indexes count scalars", "", """let s = "é水🦀a";
         s[self.n - 1] == s.chars()[self.n - 1] && s.slice(1, 3) == "水🦀" """, SAFE, None),
     ("text index past the end", "", '"é"[1] == \'a\'', FAULT, None),

@@ -29,7 +29,7 @@ inductive Ty where
   | rat
   /-- A character, as its code. -/
   | char
-  /-- A string, as the list of its characters. -/
+  /-- A string, as constructor zero with a field per Unicode scalar. -/
   | text
   /-- `f8`, `f16`, `f32` or `f64`, by its bits. A value is the key of its bits: see `Ieee.toV`. -/
   | float (width : Nat)
@@ -44,6 +44,10 @@ inductive Ty where
   | map (k v : Ty)
 
 instance : Inhabited Ty := ⟨.never⟩
+
+/-- Constructor fields compare lexicographically, including when one is a prefix.
+Lists compare by length first, as required for sequences but not strings. -/
+def V.ofString (s : String) : V := .con 0 (s.toList.map fun c => .int c.toNat)
 
 inductive Pat where
   | wild
@@ -84,6 +88,7 @@ inductive Op where
   | shr (signed : Bool) (width : Nat)
   | wrappingShl (signed : Bool) (width : Nat)
   | wrappingShr (signed : Bool) (width : Nat)
+  | textOfChars | textChars
 
 mutual
 inductive Core where
@@ -473,6 +478,10 @@ def apply : Op → List V → Res V
   | .tail => opList opTail
   | .slice => opSlice
   | .concat => opLists fun xs ys => .ok (.list (xs ++ ys))
+  | .textOfChars => opList fun xs => .ok (.con 0 xs)
+  | .textChars => fun
+    | [.con 0 xs] => .ok (.list xs)
+    | _ => bad "operand shape"
   | .proj i => opProj i
   | .floatArith _ => fun _ => bad "float operator"
   | .ratNew => opInts ratMk
@@ -547,7 +556,8 @@ def within (defs : Defs) : Nat → Ty → V → Res Bool
   | n + 1, .map k v, .list ps => allOk (within defs n (.tuple [k, v])) ps
   | _ + 1, .bool, .bool _ | _ + 1, .int, .int _ | _ + 1, .nat, .int _ => .ok true
   | _ + 1, .bits _ _, .int _ | _ + 1, .rat, .con _ _ => .ok true
-  | _ + 1, .char, .int _ | _ + 1, .float _, .int _ | _ + 1, .text, .list _ => .ok true
+  | _ + 1, .char, .int _ | _ + 1, .float _, .int _ => .ok true
+  | _ + 1, .text, .con tag _ => if Nat.beq tag 0 then .ok true else bad "value shape"
   | _ + 1, _, _ => bad "value shape"
 
 def typeDepth : Nat := 12032

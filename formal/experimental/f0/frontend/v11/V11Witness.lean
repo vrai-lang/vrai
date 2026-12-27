@@ -59,7 +59,7 @@ partial def decodeValue (env : Env) (t : Ty) (j : Json) : Except String V := do
   | .char, .str x => match x.toList with
     | [c] => pure (.int c.toNat)
     | _ => throw "character"
-  | .text, .str x => pure (.list (x.toList.map fun c => .int c.toNat))
+  | .text, .str x => pure (.ofString x)
   | .tuple ts, .arr js => do pure (.con 0 (← all ts js.toList))
   | .set t, .arr js | .seq t, .arr js => do pure (.list (← js.toList.mapM (decodeValue env t)))
   | .map k v, .arr js => do pure (.list (← js.toList.mapM fun
@@ -111,7 +111,7 @@ partial def encodeValue (env : Env) (t : Ty) (v : V) : Except String Json := do
     pure (Ieee.writeFloat w b)
   | .rat, .con 0 [.int n, .int d] => pure (.str (if d == 1 then toString n else s!"{n}/{d}"))
   | .char, v => do pure (.str (String.ofList (← text [v])))
-  | .text, .list vs => do pure (.str (String.ofList (← text vs)))
+  | .text, .con 0 vs => do pure (.str (String.ofList (← text vs)))
   | .tuple ts, .con 0 vs => do pure (many (← all ts vs))
   | .set t, .list vs | .seq t, .list vs => do pure (many (← vs.mapM (encodeValue env t)))
   | .map k t, .list vs => do pure (many (← vs.mapM fun

@@ -272,10 +272,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   the default of `unwrap_or` in the caller's scope. Only `None` and `Err`
   evaluate it. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
-- `Char` as a Unicode scalar and `String` as a list of scalars. Indexing,
+- `Char` as a Unicode scalar and `String` as constructor zero with one field per scalar. Indexing,
   slicing and `len` count scalars. `bytes`, `byte_len` and `len_utf8` use
   UTF-8. String comparisons use the first differing scalar, then length
-  when one is a prefix. A string still cannot be a set element or a map key.
+  when one is a prefix. Sets and map keys use the same string order.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
   comparisons, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()` and
   `neg_inf()`. See [TASKS_FLOAT.md](TASKS_FLOAT.md). `==` is the standard's
@@ -328,8 +328,8 @@ over it. They stay, and are not proved again.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
 - A float quotient or remainder, any other float method, a conversion and `f8` are refused.
-- Nothing that holds a rational or a string can be a set element or a
-  table key. Their internal order differs from the engine's.
+- Nothing that holds a rational can be a set element or a table key.
+  The internal rational order differs from the engine's.
 - There is no symmetry reduction. The state count is that of the full graph.
 - Agreement with v1.0 is proved model by model. There is no theorem that
   covers every graph.

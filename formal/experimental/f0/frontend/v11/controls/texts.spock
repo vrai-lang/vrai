@@ -1,5 +1,5 @@
 // Strings, characters, floats and tables with several keys. A model that ends in `_bad`
-// is violated. A model under "No verdict" uses something v1.1 has no rule for.
+// is violated. The words_set model checks membership for empty and nonempty strings.
 
 type Key = | A | B | C;
 
@@ -182,7 +182,7 @@ model melt { init = State::init; next = State::melt; invariants = [State::always
 model square { init = State::init; next = State::square; invariants = [State::always]; }
 model flip { init = State::init; next = State::flip; invariants = [State::always]; }
 
-// No verdict.
+// Text and numeric operations.
 model words_order { init = State::init; next = State::next; invariants = [State::words_order]; deadlock = false; }
 model words_joined { init = State::init; next = State::next; invariants = [State::words_joined]; deadlock = false; }
 model words_set { init = State::init; next = State::next; invariants = [State::words_set]; deadlock = false; }

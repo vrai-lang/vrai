@@ -143,14 +143,14 @@ def probe : Ty → Ty
   | t => t
 
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
-declarations and aliases? `cmp` compares rationals by numerator and strings by length first. A
+declarations and aliases? `cmp` compares rationals by numerator first. A
 name on the way here is being searched already. A type this cannot read counts as holding one. -/
 def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | 0, _, _ => true
   | n + 1, seen, .mk k _ =>
     let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => x.text == "String" || ts.any (go seen) ||
+    | .path ⟨[x], _⟩ ts => ts.any (go seen) ||
       (x.text == "Rational" && !env.ownRational) ||
       (!seen.contains x.text &&
         let seen := x.text :: seen
@@ -172,11 +172,11 @@ def disorderedDecls (env : Env) : List Nat :=
     if disordered env depth [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
     else none
 
-/-- Nothing that holds a rational or a string can be a key or an element: `choose` and a fault
+/-- Nothing that holds a rational can be a key or an element: `choose` and a fault
 under a quantifier depend on the order. Floats can: `Ieee.cmp_toV` says that theirs is the engine's. -/
 def ordered (env : Env) (t : Ty) : Bool :=
   !anyIn (fun
-    | .rat | .text => true
+    | .rat => true
     | .data i => env.disordered.contains i
     | _ => false) depth t
 
@@ -926,9 +926,13 @@ def arithOf : BinaryOp → Option Arith
 def relOf : BinaryOp → Option Rel
   | .lt => some .lt | .le => some .le | .gt => some .gt | .ge => some .ge | _ => none
 
-/-! Spock indexes a string by Unicode scalar. The core already stores exactly
-this list. Only `bytes`, `byte_len` and `len_utf8` need its UTF-8 encoding. -/
+/-! Spock indexes a string by Unicode scalar. Use a sequence for operations on
+characters, and restore string order when the result is a string. -/
 namespace TextCore
+
+def chars (x : Core) : Core := mkOp .textChars [x]
+def ofChars (x : Core) : Core := mkOp .textOfChars [x]
+def concat (x y : Core) : Core := ofChars (mkOp .concat [chars x, chars y])
 
 private def num (n : Nat) : Core := .lit (.int n)
 private def intOp (o : Arith) (a b : Core) : Core := .op (.arith o true 64) [a, b]
@@ -1037,7 +1041,8 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | .set _, .intersect => return (mkOp .inter [x, y], t)
   | .set _, .sub => return (mkOp .diff [x, y], t)
   | .set _, .le => return (mkOp .subset [x, y], .bool)
-  | .seq _, .concat | .text, .concat => return (mkOp .concat [x, y], t)
+  | .seq _, .concat => return (mkOp .concat [x, y], t)
+  | .text, .concat => return (TextCore.concat x y, t)
   | _, _ => match arithOf op, relOf op, t with
     | some o, _, .bits sg w => return (mkOp (.arith o sg w) [x, y], t)
     | some .rem, _, .rat => no "operator" s
@@ -1060,7 +1065,7 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       return (mkOp (.arith o true 64) [x, y], out)
     | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
     | _, some o, .bits _ _ | _, some o, .char => return (mkOp (.rel o) [x, y], .bool)
-    | _, some o, .text => return (TextCore.compare o x y, .bool)
+    | _, some o, .text => return (TextCore.compare o (TextCore.chars x) (TextCore.chars y), .bool)
     | _, some o, .float w => return (mkOp (.float w (floatRel o)) [x, y], .bool)
     | _, some o, t => do
       unless t.integral do no "operator" s
@@ -1192,7 +1197,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     return (TextCore.fromCode (← r.check ls .int a), .opt .char)
   | ["String", "from_chars"], [a] => do
     if env.ownChar then no "reserved name" s
-    return (← r.check ls (.seq .char) a, .text)
+    return (TextCore.ofChars (← r.check ls (.seq .char) a), .text)
   | ["Rational", "new"], [a, b] => do
     if env.ownRational then no "reserved name" s
     return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
@@ -1457,18 +1462,19 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .opt _, name, _ | .res _ _, name, _ => r.payloadMethod env ls c t name args s
   | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
   | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
-  | .text, "len", [] => one .len .int
-  | .text, "is_empty", [] => one .isEmpty .bool
-  | .text, "chars", [] => pure (c, .seq .char)
-  | .text, "concat", [a] => return (mkOp .concat [c, ← r.check ls .text a], .text)
+  | .text, "len", [] => pure (mkOp .len [TextCore.chars c], .int)
+  | .text, "is_empty", [] => pure (mkOp .isEmpty [TextCore.chars c], .bool)
+  | .text, "chars", [] => pure (TextCore.chars c, .seq .char)
+  | .text, "concat", [a] => return (TextCore.concat c (← r.check ls .text a), .text)
   | .text, "contains", [a] | .text, "starts_with", [a] | .text, "ends_with", [a] =>
-    return (TextCore.search m.text c (← r.check ls .text a), .bool)
-  | .text, "bytes", [] => pure (.collect c TextCore.utf8, .seq (.bits false 8))
-  | .text, "byte_len", [] => pure (.op .len [.collect c TextCore.utf8], .int)
+    let other ← r.check ls .text a
+    return (TextCore.search m.text (TextCore.chars c) (TextCore.chars other), .bool)
+  | .text, "bytes", [] => pure (.collect (TextCore.chars c) TextCore.utf8, .seq (.bits false 8))
+  | .text, "byte_len", [] => pure (.op .len [.collect (TextCore.chars c) TextCore.utf8], .int)
   | .char, "code", [] => pure (c, .int)
   | .char, "is_ascii", [] => pure (mkOp (.rel .lt) [c, .lit (.int 128)], .bool)
   | .char, "len_utf8", [] => pure (.let_ c (.op .len [TextCore.utf8]), .int)
-  | .char, "to_string", [] => pure (mkList [c], .text)
+  | .char, "to_string", [] => pure (mkCon 0 [c], .text)
   | .set _, "subsets", [] => one .subsets (.set t)
   | .set (.set u), "flatten", [] => one .flatten (.set u)
   | .set (.tuple [a, b]), "domain", [] | .set (.tuple [a, b]), "range", []
@@ -1572,7 +1578,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .seq u, "head", [] => one .head u
   | .seq _, "tail", [] => one .tail t
   | .seq u, "elements", [] => do one .toSet (← setOf env u s)
-  | .seq _, "slice", [a, b] | .text, "slice", [a, b] =>
+  | .text, "slice", [a, b] =>
+    return (TextCore.ofChars (mkOp .slice [TextCore.chars c, ← r.check ls .int a, ← r.check ls .int b]), t)
+  | .seq _, "slice", [a, b] =>
     return (mkOp .slice [c, ← r.check ls .int a, ← r.check ls .int b], t)
   | .rat, "num", [] => one (.proj 0) .int
   | .rat, "den", [] => one (.proj 1) .int
@@ -1694,7 +1702,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       else pure (.lit (.int (Int.ofNat c.toNat)), .char)
     | .strLit x =>
       if env.ownChar then no "reserved name" s
-      else pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
+      else pure (.lit (.ofString x), .text)
     | .selfValue => match position (· == "self") (ls.map (·.1)) with
       | some i => match nth ls i with
         | some (_, t) => pure (.var i, t)
@@ -1784,7 +1792,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       match t with
       | .map k v => return (mkOp .get [c, ← r.check ls k i], v)
       | .seq u => pure (mkOp .at [c, ← r.check ls .int i], u)
-      | .text => pure (mkOp .at [c, ← r.check ls .int i], .char)
+      | .text => pure (mkOp .at [TextCore.chars c, ← r.check ls .int i], .char)
       | _ => no "index" s
     | .unary .not e => return (mkOp .not [← r.check ls .bool e], .bool)
     | .unary .neg e => do
