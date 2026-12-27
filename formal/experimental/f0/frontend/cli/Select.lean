@@ -238,9 +238,34 @@ def startPieces (s : Subject) (cert : Certificate) : Option Json := do
   guard found
   pure (toJson parts)
 
+/-- Cut a large initializer at the first choice. Each piece records the
+number of alternatives and the number of starts they produce. Only use
+the existing literal for the raw output when compaction removed nothing. -/
+def loadPieces (s : Subject) : Option Json := do
+  let p := s.context.base
+  guard (s.listing.isSome && p.starts.length > 1024)
+  let (_, c) ← (F0.V11.Loads.choiceOf s.graph s.model p).toOption
+  let mut parts := #[]
+  let mut size := 0
+  let mut count := 0
+  let mut total := 0
+  for x in c.values do
+    let .done vs false := c.run p.prog [x] | none
+    size := size + vs.length
+    count := count + 1
+    if size >= 512 then
+      parts := parts.push (count, size)
+      total := total + size
+      size := 0
+      count := 0
+  if count > 0 then parts := parts.push (count, size)
+  guard (total + size == p.starts.length && parts.size > 1)
+  pure (toJson parts)
+
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
-def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false) : IO Unit := do
+def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false)
+    (suffixCandidates : List (Occurrence × Json) := []) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
@@ -250,14 +275,32 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole => finish (("layeredBehavior", toJson layeredBehavior) ::
-      (startPieces s cert).toList.map fun pieces => ("starts", pieces))
+  | .whole =>
+    -- Only hints for dividing replay. Keep the products and actual paths in temporal.json.
+    let suffixes := suffixCandidates.filter fun (_, p) => (p.getObjVal? "suffixes").isOk
+    let suffixKeys := suffixes.map fun (k, _) => F0.V11.occurrenceKey k
+    let loopSizes := suffixes.flatMap fun (_, p) =>
+      let ways := ((p.getObjVal? "ways").bind Json.getArr?).toOption.getD #[]
+      ways.toList.zipIdx.filterMap fun (row, i) => do
+        let loop ← (row.getArrVal? 1).toOption
+        let states ← ((loop.getObjVal? "states").bind Json.getArr?).toOption
+        guard (states.size > 1)
+        return (i, states.size)
+    let parts := (startPieces s cert).toList.map fun pieces => ("starts", pieces)
+    let parts := if s.behaving.isSome then
+      ("suffixKeys", toJson suffixKeys) :: ("loopSizes", toJson loopSizes) :: parts else parts
+    finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
-    finish [("depth",toJson depth)]
+    let more := [("depth",toJson depth)]
+    if depth > 0 then
+      if let some cuts := loadPieces s then
+        -- The proof reads the choice from the source graph itself.
+        if (← Report.composed).isNone then return ← finish (("loads", cuts) :: more)
+    finish more
 
 /-- A trace whose last step fails. It has a file and a statement of its own. -/
 def certifyStep (s : Subject) (cert : StepCertificate) : IO Unit := do
@@ -272,15 +315,19 @@ def certifyMap (s : Subject) (cert : RefineCertificate) : IO Unit := do
   finish (← s.packet (some (.map cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.map.name)]
 
 /-- What a file has for some `properties` or `requests`, by their places. -/
-def forPlaces (s : Subject) (field : String) (all : List (Occurrence × List (String × Json))) : Json :=
-  .mkObj [("policy",F0.V11.policy), ("model",s.model),
-    (field,.mkObj (all.map fun (k, more) => (F0.V11.occurrenceKey k, .mkObj more)))]
+def forPlaces (s : Subject) (field : String) (all : List (Occurrence × List (String × Json)))
+    (views : Option Certificate := none) : Json :=
+  let header := match views with
+    | none => Json.mkObj [("policy",F0.V11.policy), ("model",s.model)]
+    | some cert => cert.toJson
+  header.setObjVal! field (.mkObj (all.map fun (k, more) => (F0.V11.occurrenceKey k, .mkObj more)))
 
 /-- A fair behavior on which a property fails. `s` has the claim about it. False if it cannot be reported by name. -/
-def certifyLasso (s : Subject) (k : Occurrence) (l : Loop V) : IO Bool := do
+def certifyLasso (s : Subject) (k : Occurrence) (l : Loop V) (views : Option Certificate := none) : IO Bool := do
   let .ok named := F0.V11.lassoReport s.graph s.model l | return false
-  write "lasso.json" (forPlaces s "properties" [(k,[("lasso",l.toJson)])])
-  finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0 [("route",toJson Report.Route.lasso.name)]
+  write "lasso.json" (forPlaces s "properties" [(k,[("lasso",l.toJson)])] views)
+  finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0
+    [("route",toJson Report.Route.lasso.name), ("viewClosure",toJson views.isSome)]
   return true
 
 /-- The same for a property of the past or a deadline, with the place where it fails. -/
@@ -305,11 +352,11 @@ def certifyWithin (s : Subject) : IO Bool := do
   | _ => return false
 
 /-- The same for a clause of the fairness that a request asks for. -/
-def certifyClause (s : Subject) (k : Occurrence) (i : Nat) (l : Loop V) : IO Bool := do
+def certifyClause (s : Subject) (k : Occurrence) (i : Nat) (l : Loop V) (views : Option Certificate := none) : IO Bool := do
   let .ok named := F0.V11.lassoReport s.graph s.model l | return false
-  write "clause.json" (forPlaces s "requests" [(k,[("lasso",l.toJson), ("clause",i)])])
+  write "clause.json" (forPlaces s "requests" [(k,[("lasso",l.toJson), ("clause",i)])] views)
   finish (← { s with lasso := some named }.packet (some (.clause k i)) l.states.length) 0
-    [("route",toJson Report.Route.clause.name)]
+    [("route",toJson Report.Route.clause.name), ("viewClosure",toJson views.isSome)]
   return true
 
 inductive Proposal where
@@ -645,10 +692,7 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
     Each such choice therefore needs at least the stutter arc at every reachable state. -/
 private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
   let parts := f.conjuncts
-  if parts.all (fun
-    | .always (.eventually q) => q.still
-    | .leadsTo p q => p.still && q.still
-    | _ => false) then
+  if parts.all (fun f => (F0.V11.Search.Linear.responseGoal f).isSome) then
     (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
   else 0
 
@@ -671,9 +715,7 @@ private def layered (c : TemporalContext) (states : List V) (holding : List F0.V
     every judged map, and reconstructs every clause's marked graph. -/
 private def quotientRequests (f : F0.V11.FairContext) (states : List V)
     (rs : List F0.V11.FairRefined) : List (Occurrence × Json) :=
-  rs.filterMap fun r => do
-    let p ← F0.V11.Search.quotientFair f states searchable r
-    pure (r.refined.at_, p.toJson)
+  F0.V11.Search.quotientFair f states searchable rs
 
 private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List V) (ms : Nat)
     (proofs requests : List (Occurrence × Json)) : IO Bool := do
@@ -689,6 +731,20 @@ private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List 
     then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
   certify s ⟨s.model,none,states⟩ ms
   return true
+
+/-- The ordinary temporal claim can check one always body from every
+state. A cycle may have no decreasing layers, but admit a bounded
+quotient after stopping the walk at the response goal. -/
+private def groupedCycles (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT) :
+    List (Occurrence × Json) := Id.run do
+  let eligible := holding.filter fun j => (F0.V11.Search.Linear.responseGoal j.form).isSome
+  if eligible.isEmpty then return []
+  let some space := F0.V11.Search.Linear.spaceOf c states | return []
+  let some ways := F0.V11.Search.Linear.waysOf c space true | return []
+  return eligible.filterMap fun j => do
+    let p ← F0.V11.Search.Linear.responseProof c space ways j j.form searchable
+    guard (p.arcs.length ≤ arcs)
+    pure (j.at_, p.toJson.setObjVal! "suffix" (toJson true))
 
 /-- A claim that decides a property or a request whose spec states a fairness, if there is one to be had: a fair
     behavior on which the first of them fails, or a proof for each that holds. Only one that the engine has the same
@@ -737,6 +793,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     let requests := match keeping with
       | some (f, rs) => quotientRequests f states rs
       | none => []
+    let proofs := if proofs.isEmpty && keeping.isNone then groupedCycles c states holding else proofs
     if proofs.isEmpty && requests.isEmpty then
       let why := if keeping.any (!·.2.isEmpty) then "no layered proof or fair quotient selected"
         else "no layered proof selected"
@@ -1040,7 +1097,7 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
 /-- Check each recurring duty from every state. The bound is for the sum
 over the original property, including all the instances of a binder. -/
 private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Space) (ways : F0.V11.Map F0.V11.Way)
-    (j : F0.V11.JudgedT) (grouped : Bool) : Option Json := do
+    (encoded : Thunk Json) (j : F0.V11.JudgedT) (grouped : Bool) : Option Json := do
   -- Several enabled actions may give the same marked step, including a
   -- stutter. Replay still checks every concrete successor with Product.tight.
   let space := { space with next := space.next.map fun row => row.toList.eraseDups.toArray }
@@ -1055,7 +1112,7 @@ private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Spac
     guard (p.arcs.length ≤ left)
     left := left - p.arcs.length
     parts := parts.push (Json.mkObj [("nodes", p.nodes.toJson toJson), ("empty", p.empty.toJson)])
-  return Json.mkObj [("ways", ways.toJson F0.V11.Way.toJson), ("suffixes", .arr parts)]
+  return Json.mkObj [("ways", encoded.get), ("suffixes", .arr parts)]
 
 /-- Prove every conjunct from the initial states. The arc budget belongs
     to the source occurrence, not to each of its parts. -/
@@ -1071,8 +1128,21 @@ private def separateProducts (verdict : F0.V11.JudgedT → F0.V11.Search.FoundT)
     proofs := proofs.push p.toJson
   return .arr proofs
 
-/-- The same for a source whose claim goes by the one reading of the fairness. A clause that watches a part of the state
-    has no failing behavior in a claim here, so what fails in a model with one stays open. -/
+/-- A watched view must answer even off the counterexample. Check the proposed state set
+before writing it for kernel replay. A plain lasso still needs no closure. -/
+private def withViews (model : String) (c : F0.V11.BehaviorContext) (states : Thunk (List V))
+    (goal : Option F0.V11.Goal) (emit : Option Certificate → IO Bool) : IO Bool := do
+  if c.model.views.isEmpty && goal.all (·.views.isEmpty) then return ← emit none
+  let states := states.get
+  if states.isEmpty then return false
+  let sorted := (states.toArray.qsort fun v w => v.cmp w == .lt).toList
+  let tree := F0.V11.build sorted
+  unless c.program.starts.all tree.has && F0.V11.clean c.program tree tree && c.sees tree do return false
+  if let some f := goal then
+    unless c.goalSees f.refined.at_ tree do return false
+  emit (some ⟨model, none, sorted⟩)
+
+/-- Properties and fair requests under a single reading of the model's fairness. -/
 def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : Json)
     (supplied : Option (Nat × Json)) : IO Bool := do
   let .ok c := F0.V11.readB s.graph s.model | return false
@@ -1086,20 +1156,22 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let words := ((lists.asked.map (·.1)).zip answers) ++ ((owing.map (·.request.at_)).zip heard)
   let word := fun (k : Occurrence) => ((words.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
   let claim := fun (out : BehaviorStatementV11.Outcome) => { s with behaving := some ⟨lists,out⟩ : Subject }
-  -- A fair violation needs only its own states. Recheck the source occurrence,
-  -- every edge including the closing one, and the expanded fairness before proposing it.
+  -- Recheck the source occurrence, every edge including the closing one, and the expanded fairness.
   let witness : Option (Occurrence × Loop V) := do
     let (i, raw) ← supplied
-    guard (c.model.views.isEmpty && answers[i]? == some "fails")
+    guard (answers[i]? == some "fails")
     let (k, _) ← lists.asked[i]?
     let l ← (F0.V11.engineLasso s.graph s.model raw).toOption
     guard (F0.V11.brokenT c.temporal k l)
     pure (k, l)
-  if let some (k, l) := witness then
-    if ← certifyLasso (claim (.refuted k l)) k l then return true
-  let states := match F0.V11.Hint.engineStates s.graph s.model found with
+  -- Plain supplied loops do not need the state set, even when the engine has one.
+  let closure := Thunk.mk fun _ => match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
+  let property := fun k l => withViews s.model c closure none (certifyLasso (claim (.refuted k l)) k l ·)
+  if let some (k, l) := witness then
+    if ← property k l then return true
+  let states := closure.get
   -- Mixed histories and pending refinements keep their existing routes.
   let recurring := lists.owed.isEmpty && lists.asked.all (·.2.judged)
   let responses := recurring && c.judged.any fun j =>
@@ -1113,21 +1185,25 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     let requests := quotientRequests c.fair states rs
     let holding := c.judged.filter (word ·.at_ == "holds")
     let proofs := if holding.isEmpty then [] else layered c.temporal states holding (byEnabled := true)
-    if proofs.isEmpty && requests.isEmpty then
+    if !proofs.isEmpty || !requests.isEmpty then
+      let some ms ← sample s states.toArray | return false
+      if !proofs.isEmpty then
+        write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+      if !requests.isEmpty then
+        write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+      let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
+      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty) proofs
+      return true
+    -- A cycle need not have a fair stutter. If layers gave no proof,
+    -- try the same bounded suffix search as for an explicit leads_to.
+    unless recurring && holding.any (fun j =>
+        j.form.conjuncts.all fun f => (F0.V11.Search.Linear.responseGoal f).isSome) do
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
       let why := if holding.isEmpty && rs.isEmpty then noSearch states.length
         else if !holding.isEmpty && !rs.isEmpty then s!"{noSearch states.length}, no layered proof or fair quotient selected"
         else if !holding.isEmpty then s!"{noSearch states.length}, no layered proof selected"
         else s!"{noSearch states.length}, no fair quotient selected"
       return ← skipped (unread s.plan s.model why ks) c.asks
-    let some ms ← sample s states.toArray | return false
-    if !proofs.isEmpty then
-      write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
-    if !requests.isEmpty then
-      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
-    let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
-    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
-    return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
       certifyMap (claim (.violation cert.states cert.failure)) cert
@@ -1137,6 +1213,10 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let found := do
     let space ← F0.V11.Search.Linear.spaceOf c.temporal states
     pure (space, ← F0.V11.Search.Linear.waysOf c.temporal space large)
+  -- The same path table appears in every successful suffix proof.
+  -- Encode it once, only if a complete set of suffixes fits.
+  let suffixes := found.map fun (space, paths) =>
+    (space, paths, Thunk.mk fun _ => paths.toJson F0.V11.Way.toJson)
   let verdict := F0.V11.Search.Linear.inSpace c.temporal found fun j =>
     F0.V11.Search.judge c.temporal states ways.get j
   let reached := Thunk.mk fun _ => match F0.V11.Search.exploreR c.refined searchable with
@@ -1151,18 +1231,18 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     -- closure. Its cycles cannot establish a counterexample.
     if large then
       if word j.at_ == "holds" then
-        if let some (space, paths) := found then
-          if let some proof := suffixProof c.temporal space paths j true then
+        if let some (space, paths, encoded) := suffixes then
+          if let some proof := suffixProof c.temporal space paths encoded j true then
             proofs := proofs ++ [(j.at_, proof)]
       continue
     if word j.at_ == "holds" then
       let least := requiredArcs j.form reached
       if recurring && least > 0 && j.form.conjuncts.length > 1 then
-        if let some (space, paths) := found then
+        if let some (space, paths, encoded) := suffixes then
           -- A recurrence has its own goal to group by, even without a
           -- leads_to sibling. Replay still checks every concrete step.
-          let proof := suffixProof c.temporal space paths j false <|>
-            suffixProof c.temporal space paths j true
+          let proof := suffixProof c.temporal space paths encoded j false <|>
+            suffixProof c.temporal space paths encoded j true
           if let some proof := proof then
             proofs := proofs ++ [(j.at_, proof)]
             continue
@@ -1187,8 +1267,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
       else gaps := s!"{key}: product needs {p.arcs.length} arcs, limit {arcs}" :: gaps
     | .refuted l =>
-      if c.model.views.isEmpty then
-        if ← certifyLasso (claim (.refuted j.at_ l)) j.at_ l then return true
+      if ← property j.at_ l then return true
     | _ => pure ()
   let mut requests : List (Occurrence × Json) := []
   -- Every judged request has to be safe for any of them to hold.
@@ -1198,8 +1277,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       match F0.V11.Search.judgeF c.fair states ways.get r.fair with
       | .holds p => requests := requests ++ [(r.refined.at_,p.toJson)]
       | .refuted i l =>
-        if c.model.views.isEmpty && r.views.isEmpty then
-          if ← certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l then return true
+        if ← withViews s.model c closure (some r)
+            (certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l ·) then return true
       | _ => pure ()
   let left := c.asks.filter fun (k, _) => !proofs.any (·.1 == k)
   let ks := (left.filter (·.2 matches .unsupported _)).map (·.1)
@@ -1217,6 +1296,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
   -- A search tree must be in order.
   certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
+    (suffixCandidates := proofs)
   return true
 
 /-- A claim that covers the symmetry of the model, by one representative of each orbit. The states that they stand for

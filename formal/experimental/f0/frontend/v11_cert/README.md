@@ -75,8 +75,12 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   A constraint can exclude a successor from the table, so the full checks still run on those raw steps.
   Starts are checked separately.
 - `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
-  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. On an unconstrained
-  slot table the [CLI](../cli/TASKS_W14C.md) checks the transitions without repeating range and invariant checks.
+  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice.
+  `temporalTable` names subtrees down to individual states. On an unconstrained mapped table
+  with several slices, `alongslice` checks closure, fair paths and the first product together at each
+  state. The join projects the closure and the paired checks separately. Further products use
+  `eachslice` on the same table. The [CLI](../cli/TASKS_W14C.md) can then check transitions
+  without repeating range and invariant checks.
   `Fast.each_steps` uses the closure proof on that same table to recover the checks with `legal.steps`.
   A loop witness may leave the table, so it still gets the full check.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It

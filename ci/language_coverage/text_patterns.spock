@@ -1,0 +1,31 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn letter(self) -> Bool {
+        let symbol = if self.n == 0 { 'a' } else if self.n == 1 { 'λ' } else { 'Λ' };
+        match symbol { 'a' | 'λ' => true, _ => false }
+    }
+
+    fn word(self) -> Bool {
+        let label = if self.n == 0 { "" } else if self.n == 1 { "café" } else { "cafe" };
+        match label { "" => true, "café" => true, _ => false }
+    }
+}
+
+model letter_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::letter];
+}
+model letter_bad { ..letter_ok; next = State::jump; }
+
+model word_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::word];
+}
+model word_bad { ..word_ok; next = State::jump; }

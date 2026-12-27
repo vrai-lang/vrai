@@ -1,0 +1,17 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // Builtin.RangeSetExcl
+    fn below_end(self) -> Bool { self.n in (0..2) }
+}
+
+model below_end_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::below_end];
+}
+model below_end_bad { ..below_end_ok; next = State::jump; }

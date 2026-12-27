@@ -1,0 +1,32 @@
+// ModelEntry.Type
+effect Limit {
+    action init() -> Self;
+    fn value(&self) -> Int;
+}
+struct One { n: Int }
+struct Two { n: Int }
+impl Limit for One {
+    action init() -> One { One { n: 1 } }
+    fn value(&self) -> Int { self.n }
+}
+impl Limit for Two {
+    action init() -> Two { Two { n: 2 } }
+    fn value(&self) -> Int { self.n }
+}
+
+struct State { n: Int, limit: any Limit }
+impl State {
+    action init() -> State {
+        let limit = Limit::init();
+        State { n: 0, limit }
+    }
+    action next(self) -> State { State { ..self, n: self.limit.value() } }
+    fn within_limit(self) -> Bool { self.n <= 1 }
+}
+model within_limit_ok {
+    type Limit = One;
+    init = State::init;
+    next = State::next;
+    invariants = [State::within_limit];
+}
+model within_limit_bad { ..within_limit_ok; type Limit = Two; }

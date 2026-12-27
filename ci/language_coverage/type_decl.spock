@@ -1,0 +1,21 @@
+type Level = | Low | High(Int)
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn valid_tag(self) -> Bool {
+        let level = if self.n == 0 { Low } else { High(self.n) };
+        match level { Low => true, High(n) => n == 1 }
+    }
+}
+
+model valid_tag_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::valid_tag];
+}
+model valid_tag_bad { ..valid_tag_ok; next = State::jump; }

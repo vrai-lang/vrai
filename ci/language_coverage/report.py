@@ -8,7 +8,7 @@ from cases import HERE
 from expansion import EXERCISES
 from history import history_lines, snapshot
 from inventory import inventory, require, symbols
-from validate import ALL, TARGET, evaluate
+from validate import ALL, TARGET, evaluate, source_expression
 
 REPORT = Path("docs/research/language-coverage.md")
 STATEMENT = "../../formal/experimental/f0/frontend/statement_v11/"
@@ -88,7 +88,7 @@ def render(data):
         status, cause = outcomes[key]
         name = TARGET[key][1]
         witness = WITNESSES[key] if key in WITNESSES else EXERCISES[key][2]
-        lines.extend(["", "### " + key, "", f"**{status}**. {rows[key][1]} (`State::{name}`). {cause}",
+        lines.extend(["", "### " + key, "", f"**{status}**. {rows[key][1]} (`{source_expression(name)}`). {cause}",
                       "", witness, "",
                       "| Source | Rust default / experimental | Ordinary | f0 |",
                       "|---|---|---|---|"])

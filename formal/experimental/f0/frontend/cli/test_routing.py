@@ -307,11 +307,28 @@ class TemporalSlices(unittest.TestCase):
                     composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
         modules = check["slices"](plan, {})
         # Two passes over four slices. The ways share one of those passes.
-        self.assertEqual(sum(body.count("eachslice ") for _, body in modules.values()), 8)
+        self.assertEqual(sum(body.count("eachslice ") + body.count("alongslice paired ") for _, body in modules.values()), 8)
         proof = modules["Verify"][1]
         for i in range(2):
             self.assertIn(f"w_ j{i}_ begins{i}", proof)
             self.assertIn(f" judged{i})", proof)
+
+
+class ClosureProducts(unittest.TestCase):
+    def test_one_product_uses_the_closure_parts_and_both_are_required(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],
+                    listedSteps=False, constrained=False, temporal=True, behavior=False,
+                    fair=False, past=False, branching=False, chances=False, confined=False,
+                    composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+        modules = check["slices"](plan, {})
+        parts = {f"Part{at}" for at in ("00", "01", "10", "11")}
+        self.assertEqual(modules["Product0"][0], parts)
+        for part in parts:
+            self.assertIn("Product0Data", modules[part][0])
+            self.assertNotIn("Product1Data", modules[part][0])
+        self.assertEqual(len(modules["Product1"][0]), len(parts))
+        self.assertTrue({"Product0", "Product1"} <= modules["Verify"][0])
 
 
 class FiniteFallback(unittest.TestCase):
@@ -825,6 +842,19 @@ print(tracemalloc.get_traced_memory()[1])
                         loser.result()
 
 
+class SuffixReplay(unittest.TestCase):
+    def test_read_each_suffix_occurrence_once_across_subject_and_join(self) -> None:
+        closure = runpy.run_path(str(HERE / "check.py"))["closure"]
+        plan = dict(route="whole", states=540, ms=0, steps=True, maps=True, behavior=True,
+                    layeredBehavior=False, composed=False, constrained=False, temporal=False,
+                    past=False, branching=False, chances=False, confined=False, fair=False,
+                    forked=False, unlikely=False, within=[], recalled=[], odds=[], forks=[],
+                    keeping=[], holding=["3.0", "3.1", "3.2"], suffixes=[1, 2])
+        subject, _, join = closure(plan)
+        for i in plan["suffixes"]:
+            self.assertEqual((subject + join).count(f"holdingAt% {i}"), 1)
+
+
 class Imports(unittest.TestCase):
     def test_what_the_proposer_loads_opens_no_file_later(self) -> None:
         """It may open none while it proposes, so a helper that is loaded on its first use stops it."""
@@ -846,12 +876,54 @@ class Imports(unittest.TestCase):
 
 
 class SlotBatching(unittest.TestCase):
+    def test_response_join_imports_all_checked_slices_after_resource_split(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slotsC", depth=4, safe=True, composed=False, steps=True, listedSteps=False,
+                    maps=True, past=False, constrained=True, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=True, responsePieces=True, forked=False,
+                    unlikely=False, forks=[], odds=[], holding=[], within=["8.0", "8.1", "8.2"], recalled=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            inputs: dict[str, bytes] = {}
+            refused = set()
+
+            def compile_part(lean: Path, lib: Path, where: Path, name: str, **_: object) -> float:
+                text = (where / f"{name}.lean").read_text()
+                if 'waiting1 "0001"' in text and text.count("eachslice") > 1:
+                    refused.add(name)
+                    raise check["Refusal"]("resource limit")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=compile_part):
+                check["prove"](Path("lean"), job, job, inputs)
+            self.assertTrue(refused, "no multi-slice response module reached the resource split")
+            for name in refused:
+                self.assertNotIn(f"{name}.lean", inputs)
+            # Check a split and an intact sibling independently of how
+            # the first response is scheduled alongside the closure.
+            for i in (1, 2):
+                join = inputs[f"Confine{i}.lean"].decode()
+                imports = [line.split()[1] for line in join.splitlines() if line.startswith("import ")]
+                self.assertLess(len(imports), 16)
+                parts = [inputs[f"{name}.lean"].decode() for name in imports]
+                for part in parts:
+                    self.assertIn(f"import Confine{i}Data\n", part)
+                for path in check["turns"](4):
+                    self.assertEqual("".join(parts).count(f'eachslice q{i} u{i} waiting{i} "{path}"'), 1)
+
     def test_split_keeps_every_slice_and_step_in_the_final_imports(self) -> None:
+        self.check_split(temporal=False)
+
+    def test_split_keeps_product_data_and_joins_only_successful_closure_parts(self) -> None:
+        self.check_split(temporal=True)
+
+    def check_split(self, temporal: bool) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         plan = dict(route="slots", depth=4, safe=True, composed=False, steps=True, listedSteps=True,
-                    maps=False, past=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    maps=temporal, past=False, constrained=False, behavior=False, fair=False, temporal=temporal,
                     branching=False, chances=False, confined=False, forked=False, unlikely=False,
-                    forks=[], odds=[], holding=[], within=[], recalled=[])
+                    forks=[], odds=[], holding=["4.0"] if temporal else [], within=[], recalled=[])
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp)
             (job / "plan.json").write_text(json.dumps(plan))
@@ -860,7 +932,7 @@ class SlotBatching(unittest.TestCase):
 
             def compile_part(lean: Path, lib: Path, where: Path, name: str, *, charge: None = None) -> float:
                 text = (where / f"{name}.lean").read_text()
-                if 'slots_0001.json' in text and text.count("heldslice") > 1:
+                if 'slots_0001.json' in text and text.count("alongslice" if temporal else "heldslice") > 1:
                     refused.add(name)
                     raise check["Refusal"]("resource limit")
                 return 0.5
@@ -874,10 +946,18 @@ class SlotBatching(unittest.TestCase):
             for name in refused:
                 self.assertNotIn(name, imports)
                 self.assertNotIn(f"{name}.lean", inputs)
+            if temporal:
+                joined = [line.split()[1] for line in inputs["Product0.lean"].decode().splitlines()
+                          if line.startswith("import Part")]
+                self.assertCountEqual(joined, imports)
+                for part in joined:
+                    self.assertIn(b"import Product0Data\n", inputs[f"{part}.lean"])
             bodies = "".join(inputs[f"{name}.lean"].decode() for name in imports)
             for path in check["turns"](4):
-                self.assertEqual(bodies.count(f'slice "slots_{path}.json" "{path}"'), 1)
-                self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
+                verb = "alongslice paired" if temporal else "slice"
+                self.assertEqual(bodies.count(f'{verb} "slots_{path}.json" "{path}"'), 1)
+                if not temporal:
+                    self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
 
 
 class AssumptionBatching(unittest.TestCase):
@@ -910,6 +990,20 @@ class AssumptionBatching(unittest.TestCase):
             self.assertCountEqual([i for name in imports for i in compiled[name]], range(9))
             for name in imports:
                 self.assertEqual(inputs[f"{name}.lean"], (job / f"{name}.lean").read_bytes())
+
+
+class LayeredReplay(unittest.TestCase):
+    def test_additional_products_use_the_same_closure_parts(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="whole", states=540, ms=0, steps=True, maps=True, behavior=True,
+                    layeredBehavior=True, composed=False, constrained=False, temporal=False,
+                    past=False, branching=False, chances=False, confined=False, fair=False,
+                    forked=False, unlikely=False, within=[], recalled=[], odds=[], forks=[], keeping=[])
+        _, one, _ = check["closure"](dict(plan, holding=["3.0"]))
+        _, two, combined = check["closure"](dict(plan, holding=["3.0", "3.2"]))
+        self.assertGreater(len(one), 1)
+        self.assertEqual(list(one), list(two))
+        self.assertEqual(combined.count("checkedPropertyB"), 2)
 
 
 class SymbolicBatching(unittest.TestCase):
@@ -999,6 +1093,32 @@ class SymbolicBatching(unittest.TestCase):
             "stepRun context hint step 1 2 1 2 = true",
         ):
             self.assertIn(expected, part_text)
+
+        # Four large fills can keep two heavy reductions live at once.
+        # Only pair them when there is a substantial common run to reuse.
+        cert["step"][3] = [([0], [[1] * 1200, [2] * 1200])] * 2
+        for top, expected_reductions in [([7], 4), ([7] * 1000, 2)]:
+            cert["step"][2] = top
+            modules, _ = symbolic(plan, cert)
+            text = modules["Part0"][1]
+            steps = [d for d in text.split("theorem ") if "kernel_rfl%" in d and "stepRun" in d]
+            self.assertEqual(len(steps), expected_reductions)
+            self.assertEqual(sum(d.count("kernel_rfl%") for d in steps), 4)
+
+        # A single heavy frame has no gap between frames where the driver can cut.
+        # Only its proof should change, even when retrying it outside its original batch.
+        leaf = [0, 0]
+        branch = [1, [0, 1], [leaf] * 300]
+        tree = [1, [0, 0], [leaf, leaf, branch, branch]]
+        cert["step"][1][1] = [0, 0, 0, [], [], tree, [], False]
+        modules, batches = symbolic(plan, cert)
+        frames = [c for batch in batches.values() for c in batch if c.name.startswith("frame")]
+        self.assertEqual([c.name for c in frames], ["frame0", "frame1"])
+        self.assertNotIn("decided_halves", self.check["render_claims"](frames[:1]))
+        retry = self.check["render_claims"](frames[1:])
+        self.assertIn("decided_halves 3", retry)
+        self.assertIn("step.frames 1 2 = true", retry)
+        self.assertIn("(decided_join frame0 frame1)", modules["Verify"][1])
 
     def test_large_reduction_can_split_inside_a_padded_range(self) -> None:
         plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,

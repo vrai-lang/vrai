@@ -1,0 +1,47 @@
+id	file	model	negative	omitted_ok	omitted_bad
+expect.empty_init	expectations	empty	empty_init	expect	expect
+expect.invariant	expectations	invariant	invariant:State::small	expect	expect
+expect.ok	expectations	success	invariant:State::small	expect	expect
+expect.property	expectations	property	property:State::bounded	expect	expect
+expect.step_property	expectations	step	step_property:State::unit	expect	expect
+fairness.changes	schedule	changes	property:State::visits	-	properties fairness
+fairness.strong	schedule	strong	property:State::visits	-	-
+handler.binding	handler	binding	invariant:State::small	-	-
+model.assumptions_only	assumptions	alone	assumption:positive	-	-
+setting.assumptions	assumptions	admitted	assumption:positive	-	-
+setting.constraints	cuts	state_cut	invariant:State::small	-	-
+setting.environment	trace	environment	invariant:State::small	inputs environment	inputs environment
+setting.fairness	schedule	scheduled	property:State::reaches_two	-	-
+setting.hidden	trace	hidden	invariant:State::small	-	-
+setting.inductive	duties	induction	invariant:State::small	-	-
+setting.inputs	trace	inputs	invariant:State::small	inputs	inputs
+setting.log	trace	log	invariant:State::small	log	log
+setting.properties	duties	monitored	property:State::safe	-	-
+setting.rankings	rank	ranked	property:State::finishes	rankings	rankings
+setting.step_constraints	cuts	step_cut	invariant:State::small	-	-
+setting.step_properties	duties	unit	step_property:State::unit	-	-
+setting.symmetry	atoms	orbit	invariant:State::fits	-	-
+setting.view	duties	viewed	invariant:State::small	-	-
+BranchFormula.And	paths	both	property:State::both	-	-
+BranchFormula.Implies	paths	implies_goal	property:State::implies_goal	-	-
+BranchFormula.Not	paths	avoids	property:State::avoids	-	-
+BranchFormula.Or	paths	either	property:State::either	-	-
+BranchFormula.State	paths	at_goal	property:State::at_goal	-	-
+BranchOp.Always	paths	stays_small	property:State::stays_small	-	-
+BranchOp.Inevitably	paths	must_visit	property:State::must_visit	-	-
+BranchOp.Possibly	paths	can_visit	property:State::can_visit	-	-
+BranchOp.PossiblyFair	continuation	extendible	property:State::extendible	fairness properties	fairness properties
+BranchOp.PossiblyNext	paths	immediate	property:State::immediate	-	-
+BranchOp.PotentiallyAlways	paths	safe_cycle	property:State::safe_cycle	-	-
+ProbabilityOp.AlmostSurely	chances	certain	property:State::certain	-	-
+ProbabilityOp.PositivelyAll	chances	every_choice	property:State::every_choice	-	-
+ProbabilityOp.PositivelyExists	chances	some_choice	property:State::some_choice	-	-
+Temporal.Step	two_state	unit_steps	step_property:State::unit_steps	properties	properties
+bounded.binary	paths	both_soon	property:State::both_soon	-	-
+bounded.possibly	paths	before_limit	property:State::before_limit	-	-
+bounded.possibly_fair	continuation	prompt	property:State::prompt	fairness properties	fairness properties
+steps_to	paths	follows_toggle	step_property:State::follows_toggle	-	-
+TypeDef.Atoms	atoms	seats	invariant:State::fits	-	-
+TypeDefKind.Abstract	abstract	abstract	unbound	-	-
+TypeExprKind.AnyTrait	handler	receiver	invariant:State::small	-	-
+TypeExprKind.Fn	callback	callback	invariant:State::bounded	-	-

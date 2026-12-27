@@ -1,0 +1,17 @@
+use limits as cap;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn qualified(self) -> Bool { self.n <= cap::ceiling }
+}
+
+model qualified_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::qualified];
+}
+model qualified_bad { ..qualified_ok; next = State::jump; }

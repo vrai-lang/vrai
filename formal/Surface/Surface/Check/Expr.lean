@@ -26,7 +26,7 @@ def opText : BinaryOp → String
 
 /-- A pattern as `lower.rs` lowers it, for the exhaustiveness check. -/
 inductive IPat where
-  | wild | bind | int | bv
+  | wild | bind | int | bv | scalar
   | bool (b : Bool)
   | ctor (index : Nat) (subs : List IPat)
   | tuple (subs : List IPat)
@@ -2624,6 +2624,18 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         unless isInt t do bad span s!"expected a {← showQ t} pattern, found a number"
         return .int
       | .mk (.bitVec raw) _ =>
+        -- The wire codec shares this slot with fixed-width numerals. Only the
+        -- static differential has types for the other three literal tags.
+        if raw.startsWith "'" || raw.startsWith "\"" || raw.startsWith "F" then
+          unless (← get).staticOnly do bad span "unsupported character, string or float pattern"
+          let lt ← if raw.startsWith "'" then pure Ty.char
+            else if raw.startsWith "\"" then pure Ty.str
+            else do
+              let some ft := decimalType? (raw.drop 1).toString (some t)
+                | err span "invalid decimal pattern"
+              pure ft
+          expectTy lt t span
+          return .scalar
         let some lt := bvLiteral? raw | err span "expected a fixed-width integer type (u8..u64 or i8..i64)"
         expectTy lt t span
         return .bv

@@ -1,0 +1,17 @@
+// constrained.property
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { any { self, State { n: 2 } } }
+    fn small(self) -> Bool { self.n < 2 }
+    fn includes_two(self) -> Bool { self.n <= 2 }
+    fn safe() -> Temporal { always(eventually(State::small)) }
+}
+
+model admitted_ok {
+    init = State::init;
+    next = State::next;
+    constraints = [State::small];
+    properties = [State::safe];
+}
+model admitted_bad { ..admitted_ok; constraints = [State::includes_two]; }

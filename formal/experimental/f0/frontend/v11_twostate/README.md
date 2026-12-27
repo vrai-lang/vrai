@@ -30,6 +30,24 @@ The controls:
 - eleven of the twelve hour proofs are not enough, nor is one of them twice;
 - `steps.spock` has what a stutter satisfies under each operator and under a negation, and four forms that stay open.
 
+## Replay one source request
+
+`just request` takes the same build directory, fresh output directory, Lean and exporter as `just prove`,
+then a source path from the repository root and a model name. It writes a theorem in
+`request/Request.lean` under the existing unsigned `TwoStatementV11.Claim` and audits that root.
+The Rust parser and graph export remain outside the theorem. This runs separately from the installed
+checker, with no installed receipt or coverage credit.
+
+The search considers only occurrences unsupported by the older temporal reader. A failure needs one
+checked lasso. Otherwise every selected success needs all its conjuncts and the source safety checks.
+The output gives the decided setting positions and indices, omitted settings and open property occurrences.
+Even a proved property leaves its setting omitted if another occurrence there is open. A search with
+no decision, failed replay, failed audit or exhausted budget gives no verdict.
+
+`just request-controls` takes the same arguments as `just engine`. It compares the temporal step pair,
+a mixed list, a stuttering run, a cycle with one bad closing edge and the original hour clock with Rust.
+It also tests missing self arcs and exchanging occurrences or sources.
+
 ## Omissions
 
 - Both readers leave constraints and symmetry open. The original reader also leaves fairness outside

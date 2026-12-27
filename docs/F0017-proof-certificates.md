@@ -412,6 +412,10 @@ When a map groups a state’s records by one field over a small atom type and re
 
 For a step that chooses a record, the prover can try the chosen record as an instance of a universal hypothesis and use step arguments and record fields as witnesses for positive existential goals. This weakens the premise and strengthens the goal. Only an unsatisfiable counterexample query proves the original obligation. Any other result leaves the full query to run. The existing restart budget and all separate evaluation obligations still apply.
 
+**Pointwise induction in experimental SMT**
+
+For a universal invariant that contains an existential, Z3 can try proving `P(s, x) ⇒ P(s', x)` for every `x` under the typed pre-state and the transition. Both predicates keep their own domain guards, so the check includes new members of a changing set. This attempt uses at most 500 ms and leaves all evaluation obligations in place. Only an unsatisfiable counterexample query proves preservation. A proof may need the precondition at a different member, so any other answer falls back to the usual induction queries.
+
 **Bounded symbolic transitions in Z3**
 
 When several alternatives construct a concrete state, the unrolling can use one successor equality per step. Each alternative must copy at least as many fields as it writes, and at least one must copy more. Each field selects its update by the same action tag that selects the guard and branch axioms. A branch that copies a field gets its previous value. Initialization, opaque successors, abstract models and counterexample triage keep the per-branch relation. All evaluation and property checks still run at their original depths.
@@ -493,6 +497,14 @@ A deterministic recursive walk can start each call by reading a Boolean map at t
 Experimental SMT can expand a recursive traversal in a final successor expression through four levels of sequence concatenation, sequence push or set union. A push still evaluates the recursive prefix and the appended item. Nonrecursive helpers pass on the remaining depth. A cycle cannot be treated as a completed set just because its union has stabilized. The encoder must prove that every continuing path has reached the empty base arm at the boundary. This proof covers every pre-state admitted by the step queries, without assuming the invariant or constraints evaluate without error. Failure to establish that condition leaves the result unknown, including when the truncated sequence would happen to satisfy the property. Guards, enabledness checks and intermediate action results do not use this expansion.
 
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
+
+**Z3 sequence witnesses.**
+
+For a Z3 query using sequence sorts or operations, the prover checks a SAT witness against the assertions in the actual preamble (including constant definitions and bounds), assumptions and query body, including any negated goal. This applies even without a native search rewrite, including indirect calls in recursive functions and abstract sorts. Constant checks use the applicable prefix or the query with assumptions. The satisfiability of assumptions and the initial-state non-vacuity check also require confirmed SAT models. Each finite recheck and restored query must validate its own model. A rejected witness leaves the obligation unknown unless another witness validates. A later conflicting UNSAT cannot prove it.
+
+The evaluated conjunction must be true. When Z3 leaves an unevaluated expression, such as a quantified formula or a ground array read, a fresh session can establish its validity by refuting its negation with only the sort and datatype declarations. This session gets no premises from the query. A false value, a residual containing compressed sequence powers, malformed output or an inconclusive validity check cannot confirm the model. After rejecting a concrete induction witness, the prover may try the full step with a pre-state equal to a fixed initial expression. Only a confirmed SAT answer transfers from this restriction.
+
+Only concrete obligations that call integer sequence search directly qualify for the native retry and length sampling. A restricted length trial can only supply a validated counterexample. When a sequence search is undecided, the prover can ask for an explicit integer witness against a universal in the induction goal. A validated violation of the guarded instance refutes the universal. No proof follows from this trial.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 

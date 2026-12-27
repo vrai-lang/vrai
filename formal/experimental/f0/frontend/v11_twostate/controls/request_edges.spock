@@ -1,0 +1,21 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action cycle(self) -> State { State { n: (self.n + 1) % 3 } }
+    fn forward(self, after: State) -> Bool { after.n == (self.n + 1) % 3 }
+    fn follows() -> Temporal { always(State::forward) }
+    fn advances() -> Temporal { eventually(State::forward) }
+    fn increases() -> Temporal { always(fn(s: State, t: State) { s.n < t.n }) }
+    fn old() -> Temporal { always(fn(s: State) { s.n < 3 }) }
+}
+
+model sibling {
+    init = State::init;
+    next = State::cycle;
+    properties = [State::old, State::follows];
+}
+// Even a valid cycle can stutter forever before the first change.
+model stutter { ..sibling; properties = [State::follows, State::advances]; }
+// Only the closing edge from 2 to 0 violates increases.
+model closing { ..sibling; properties = [State::follows, State::increases]; }

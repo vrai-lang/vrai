@@ -1,0 +1,32 @@
+// TraitKeyword.Effect
+effect Cell {
+    action new() -> Self;
+    action double(self, x: Int) -> (Self, Int);
+}
+struct Store { last: Int }
+impl Cell for Store {
+    action new() -> Self { Store { last: 0 } }
+    action double(self, x: Int) -> (Self, Int) { (Store { last: x }, self.last * 2) }
+}
+
+struct State { cell: any Cell, output: Int }
+impl State {
+    action init() -> State {
+        let cell = Cell::new();
+        State { cell, output: 0 }
+    }
+    action next(self) -> State {
+        let (cell, output) = self.cell.double(INPUT);
+        State { ..self, cell: cell, output: output }
+    }
+    fn safe(self) -> Bool { self.output <= 2 }
+}
+const INPUT: Int;
+model operation_ok {
+    type Cell = Store;
+    const INPUT = 1;
+    init = State::init;
+    next = State::next;
+    invariants = [State::safe];
+}
+model operation_bad { ..operation_ok; const INPUT = 2; }
