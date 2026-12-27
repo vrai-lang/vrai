@@ -933,22 +933,32 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
     join = ""
     width = (plan["states"] + 2**depth - 1) // 2**depth
 
-    def split(name: str, rows: str, test: str, d: int, path: str) -> str:
+    def split(name: str, rows: str, test: str, d: int, path: str, previous: int | None = None) -> str:
         if not d:
             part = name + "At" + path
             module = "Fair" + path
-            parts[module] = parts.get(module, "") + f"theorem {part} : ({rows}).all ({test}) = true := kernel_rfl%\n"
+            proof = "kernel_rfl%"
+            if previous is not None:
+                # Only leads is independent of the request. Require equality of
+                # the entire map, since a step can point outside this piece.
+                proof = f"""by
+  first
+  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl]
+    exact Way{previous}At{path}
+  | exact kernel_rfl%"""
+            parts[module] = parts.get(module, "") + f"theorem {part} : ({rows}).all ({test}) = true := {proof}\n"
             return part
         n = width * 2**(d - 1)
-        left = split(name, f"({rows}).take {n}", test, d - 1, path + "0")
-        right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1")
+        left = split(name, f"({rows}).take {n}", test, d - 1, path + "0", previous)
+        right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1", previous)
         return f"(FairPieces.halves (xs := {rows}) (test := {test}) {n} {left} {right})"
 
     for i in range(len(plan["keeping"])):
         for name in ("Here", "Covers", "Images"):
             parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
         p = f"kept{i}"
-        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
+        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2",
+                     depth, "", i - 1 if i else None)
         stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
         edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
         join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
