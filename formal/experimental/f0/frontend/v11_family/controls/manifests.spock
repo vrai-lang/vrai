@@ -1,0 +1,46 @@
+// A crate may ship when its label matches the declared cargo.
+type Crate;
+type Cargo = | Books | Clothing | Food | Glass | Hardware | Tools
+
+struct State {
+    declared: Map<Crate, Cargo>,
+    label: Map<Crate, Cargo>,
+    shipped: Set<Crate>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            declared: { i -> Books for i: Crate },
+            label: { i -> Books for i: Crate },
+            shipped: {},
+        }
+    }
+
+    action next(self) -> State {
+        any i: Crate {
+            any {
+                any c: Cargo {
+                    require !(i in self.shipped);
+                    Self { ..self, declared: self.declared.update(i, c) }
+                },
+                Self { ..self, label: self.label.update(i, self.declared[i]) },
+                {
+                    require self.label[i] == self.declared[i];
+                    Self { ..self, shipped: self.shipped | {i} }
+                },
+            }
+        }
+    }
+
+    fn labeled(self) -> Bool {
+        all i: Crate { i in self.shipped ==> self.label[i] == self.declared[i] }
+    }
+}
+
+model manifests {
+    type Crate = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::labeled];
+}

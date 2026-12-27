@@ -213,7 +213,9 @@ at each size through the cutoff stay the same. A successor that
 establishes the invariant independently can leave the input fields
 symbolic. Each alternative can split several inputs independently,
 dividing a fixed allowance among the children at each split. Lean
-checks all cases for safety. When deadlock freedom is requested, at least one
+checks all cases for safety. For these independent alternatives the
+kernel checks each split on a shared input in a separate proof part.
+When deadlock freedom is requested, at least one
 alternative must guarantee a successor in all its cases. When that choice
 depends on a common input, Lean can check a different guarantee for
 each value of that input. A universal test on an output element can

@@ -156,6 +156,9 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("captains.spock"), "captains", "Crew", "2", "qualified",
              "require self.trained[i];", "require exists j: Crew { self.trained[j] };", 3,
              "the grouped checks with stored atoms did not close"),
+            (stages.with_name("manifests.spock"), "manifests", "Crate", "2", "labeled",
+             "require self.label[i] == self.declared[i];",
+             "require exists j: Crate { self.label[j] == self.declared[j] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
