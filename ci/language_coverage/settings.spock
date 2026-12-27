@@ -1,0 +1,59 @@
+struct State { n: Int }
+
+impl State {
+    action zero() -> State { State { n: 0 } }
+    action one() -> State { State { n: 1 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    action finish(self) -> State {
+        require self.n == 0;
+        State { n: 2 }
+    }
+
+    fn initial_bound(self) -> Bool { self.n <= 1 }
+    fn unit_interval(self) -> Bool { self.n >= 0 && self.n <= 1 }
+    fn avoids_two(self) -> Bool { self.n != 2 }
+    action stay(self) -> State { self }
+    fn near_start(self) -> Bool { self.n < 2 }
+    fn stays_small(self) -> Bool { self.n <= 1 }
+}
+
+// The same next action fixes 1 but takes 0 to 2.
+model initial_bound_ok {
+    init = State::one;
+    next = State::jump;
+    invariants = [State::initial_bound];
+}
+model initial_bound_bad { ..initial_bound_ok; init = State::zero; }
+
+model unit_interval_ok {
+    init = State::zero;
+    next = State::toggle;
+    invariants = [State::unit_interval];
+}
+model unit_interval_bad { ..unit_interval_ok; next = State::jump; }
+
+model avoids_two_ok {
+    init = State::zero;
+    next = State::stay;
+    invariants = [State::avoids_two];
+}
+model avoids_two_bad { ..avoids_two_ok; next = State::jump; }
+
+model base {
+    init = State::zero;
+    next = State::finish;
+    invariants = [State::near_start];
+    deadlock = false;
+}
+model near_start_ok { ..base; next = State::toggle; }
+model near_start_bad { ..near_start_ok; next = State::finish; }
+
+spec small { init = State::zero; next = State::toggle; }
+spec large { init = State::zero; next = State::jump; }
+model stays_small_ok {
+    spec = small;
+    deadlock = true;
+    invariants = [State::stays_small];
+}
+model stays_small_bad { ..stays_small_ok; spec = large; }
