@@ -391,12 +391,39 @@ struct Behavior {
     lasso: Option<Lasso>,
 }
 
+/// One implication, never an unconditional recurrence. Absence of a
+/// premise proof is explicit and cannot be promoted to an exclusion.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Premise {
+    Unknown,
+    Witnessed,
+    Impossible,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Condition {
+    EachGuardEventuallyAlways,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ConditionalRecurrence {
+    position: usize,
+    index: usize,
+    condition: Condition,
+    premise: Premise,
+}
+
 /// What a conclusion is an answer to: the digest of the request, and the one statement in Lean that is proved.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     request: String,
     statement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditional_recurrence: Option<ConditionalRecurrence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     invariants: Option<Invariants>,
     /// Only the driver can supply the binding, after matching the reply to its request.
@@ -531,6 +558,8 @@ struct Attested {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<Progress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditional_recurrence: Option<ConditionalRecurrence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     omissions: Option<Vec<Omission>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inductive: Option<Steps>,
@@ -541,7 +570,8 @@ struct Attested {
 }
 
 impl Attested {
-    const FIELDS: [&str; 9] = [
+    const FIELDS: [&str; 10] = [
+        "conditional_recurrence",
         "progress",
         "receipt",
         "imports",
@@ -559,6 +589,7 @@ impl Attested {
             && self.symmetry.is_none()
             && self.ranking.is_none()
             && self.progress.is_none()
+            && self.conditional_recurrence.is_none()
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
@@ -584,6 +615,7 @@ enum Part {
     Symmetry,
     Ranking,
     Progress,
+    Recurrence,
 }
 
 /// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
@@ -621,10 +653,11 @@ enum Statement {
     Orbit,
     Ranking,
     Progress,
+    Recurrence,
 }
 
 impl Statement {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -642,6 +675,7 @@ impl Statement {
         Self::Orbit,
         Self::Ranking,
         Self::Progress,
+        Self::Recurrence,
     ];
 
     /// Its name in Lean.
@@ -663,6 +697,7 @@ impl Statement {
             Self::PlacedBehavior => "PlacedBehaviorStatementV11.Claim",
             Self::Orbit => "OrbitStatementV11.Claim",
             Self::Ranking => "RankingStatementV11.Claim",
+            Self::Recurrence => "RecurrenceStatementV11.Claim",
             Self::Progress => "ProgressStatementV11.Claim",
         }
     }
@@ -690,6 +725,7 @@ impl Statement {
             }
             Self::Orbit => (&[&[Symmetry]], &[]),
             Self::Ranking => (&[&[Ranking]], &[]),
+            Self::Recurrence => (&[&[Recurrence], &[Confined]], &[]),
             Self::Progress => (&[&[Progress]], &[Steps]),
         };
         Shape { needs, may }
@@ -773,6 +809,7 @@ impl Reply {
             symmetry,
             ranking,
             progress,
+            conditional_recurrence,
             omissions: _,
             inductive: _,
             hidden: _,
@@ -783,6 +820,7 @@ impl Reply {
             (Part::Symmetry, symmetry.is_some()),
             (Part::Ranking, ranking.is_some()),
             (Part::Progress, progress.is_some()),
+            (Part::Recurrence, conditional_recurrence.is_some()),
         ];
         if let Some(claimed) = self.result.claimed() {
             let Claimed {
@@ -825,6 +863,36 @@ impl Reply {
         let Some(receipt) = &self.attested.receipt else { anyhow::bail!("no receipt") };
         anyhow::ensure!(receipt.request == self.sent, "stale receipt");
         anyhow::ensure!(receipt.statement == statement.claim(), "swapped statement");
+        anyhow::ensure!(
+            receipt.conditional_recurrence == self.attested.conditional_recurrence,
+            "swapped conditional recurrence"
+        );
+        if let Some(proof) = receipt.conditional_recurrence {
+            let Some(confined) = self.result.claimed().and_then(|claim| claim.confined) else {
+                anyhow::bail!("missing constrained property");
+            };
+            let mut closed = confined.properties.iter().filter(|entry| !entry.open);
+            let one = closed.next().is_some_and(|entry| {
+                entry.position == proof.position
+                    && entry.index == proof.index
+                    && matches!(&entry.standing, Within::Selected(parts) if parts == &[Matter::Live])
+            });
+            anyhow::ensure!(
+                one && closed.next().is_none()
+                    && confined.request == self.sent
+                    && receipt.invariants.is_none()
+                    && self.attested.inductive.is_none()
+                    && self.attested.hidden.is_none()
+                    && self.attested.continuation.is_none()
+                    && self.attested.omissions.is_none()
+                    && matches!(
+                        self.result,
+                        Disposition::VerifiedFullConstrained { engine: Engine::Finite, .. }
+                            | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
+                    ),
+                "conditional recurrence occurrence drift"
+            );
+        }
         Ok(())
     }
 }
@@ -4146,6 +4214,39 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     #[test]
+    fn conditional_recurrence_binds_the_receipt_and_one_closed_property() {
+        let mut claim = reply(&within("verified-full-constrained", &[&["live"]], false));
+        let proof = ConditionalRecurrence {
+            position: 3,
+            index: 0,
+            condition: Condition::EachGuardEventuallyAlways,
+            premise: Premise::Unknown,
+        };
+        claim.attested.conditional_recurrence = Some(proof);
+        claim.attested.receipt = Some(Receipt {
+            request: claim.sent.clone(),
+            statement: Statement::Recurrence.claim().into(),
+            conditional_recurrence: Some(proof),
+            invariants: None,
+            continuation: None,
+        });
+        claim.attests().unwrap();
+        for wrong in [
+            ConditionalRecurrence { premise: Premise::Witnessed, ..proof },
+            ConditionalRecurrence { index: 1, ..proof },
+            ConditionalRecurrence { position: 2, ..proof },
+        ] {
+            claim.attested.conditional_recurrence = Some(wrong);
+            assert!(claim.attests().is_err());
+        }
+        claim.attested.receipt.as_mut().unwrap().conditional_recurrence =
+            claim.attested.conditional_recurrence;
+        assert!(claim.attests().is_err());
+        claim.attested.receipt.as_mut().unwrap().statement = Statement::Confined.claim().into();
+        assert!(claim.attests().is_err());
+    }
+
+    #[test]
     fn a_tampered_claim_within_constraints_is_withheld() {
         let read = confining("known");
         let heard = hear(&read).unwrap();
@@ -5411,6 +5512,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 receipt: Some(Receipt {
                     request: "sent".into(),
                     statement: Statement::Progress.claim().into(),
+                    conditional_recurrence: None,
                     invariants: Some(Invariants::Declared),
                     continuation: None,
                 }),
@@ -5461,6 +5563,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Symmetry => "symmetry",
                     Part::Ranking => "ranking",
                     Part::Progress => "progress",
+                    Part::Recurrence => "conditional_recurrence",
                 })
                 .collect()
         };
@@ -5519,6 +5622,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let mut receipt = Receipt {
             request: "sent".into(),
             statement: "SourceStatementV11.Claim".into(),
+            conditional_recurrence: None,
             invariants: None,
             continuation: None,
         };

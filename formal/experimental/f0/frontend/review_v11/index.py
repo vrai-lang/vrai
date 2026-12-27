@@ -73,13 +73,17 @@ ROWS = {
                                 "Only a model without constraints, step properties and requests has one here."),
     "RankingStatementV11.Claim": ("ranking", "p1_ranking.json", ["symbolic"], ["v11_rank/controls.py"],
                                   "Always projected. `cli/check.py` and the binary refuse a full one."),
+    "RecurrenceStatementV11.Claim": ("recurrence", "p1_recurrence.json", ["slotsC"],
+                                     ["cli/exercises/conditional_recurrence.py", "v11_recurrence/V11RecurrenceControls.lean"],
+                                     "One conditional recurrence on admitted fair runs. Premise evidence is separate."),
     "ProgressStatementV11.Claim": ("progress", "p1_progress.json", ["symbolic"],
                                    ["cli/exercises/fair_progress.py", "v11_progress/auto/fair_controls.py"],
                                    "All properties, steps and fairness together. No constraints or refinements."),
 }
 # The files that decide which statement a job proves, and that check it.
-DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release")
-DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/check.py"]
+DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release", "RecurrenceDriver")
+DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/check.py", "v11_recurrence/run.py",
+    "v11_recurrence/V11RecurrenceSearch.lean", "v11_recurrence/RecurrenceEvidence.lean"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 PROGRESS = ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
             "v11_progress/auto/propose.py"]

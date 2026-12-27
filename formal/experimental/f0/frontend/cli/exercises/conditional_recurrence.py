@@ -1,0 +1,41 @@
+"""Constrained implication and separate premise evidence through the installed command."""
+import json
+import tempfile
+from pathlib import Path
+
+import check
+
+
+def conditional_recurrence(exercise) -> None:
+    from exercise import CONSENT
+    from test_corpus import corpus
+
+    source = "formal/experimental/f0/frontend/v11_recurrence/controls.spock"
+    with tempfile.TemporaryDirectory() as tmp:
+        job = Path(tmp)
+        (job / "graph.json").write_text(json.dumps(exercise.graph(source)))
+        name = "V11RecurrenceControls"
+        (job / f"{name}.lean").write_bytes((check.HERE.parent / "v11_recurrence" / f"{name}.lean").read_bytes())
+        check.compile_module(exercise.lean, exercise.lib, job, name)
+
+    for model, premise in [("finished", "witnessed"), ("separate", "impossible"), ("implicit_idle", "unknown"),
+                           ("siblings", "unknown")]:
+        status = "verified-projected" if model == "siblings" else "verified-full-constrained"
+        result = exercise.run(source, model, status, CONSENT, keep_receipt=True)
+        corpus["shaped"](result)
+        assert result["receipt"]["statement"] == "RecurrenceStatementV11.Claim", result
+        proof = result["conditional_recurrence"]
+        assert proof["index"] == 0 and proof["premise"] == premise, result
+        if model == "siblings":
+            assert {key for key, _ in result["scope"]["omitted"]} == {"properties", "fairness"}, result
+            assert result["confined"]["properties"][1]["open"], result
+
+    for model in ("stutter", "common", "malformed_guard", "raw", "blocked", "trapped", "bad_goal"):
+        exercise.run(source, model, "unverified")
+    outcome = exercise.report(source, "common")["outcome"]
+    assert outcome.get("cause", outcome["kind"]) == "property", outcome
+
+    exercise.tampered("another premise", "result['receipt']['conditional_recurrence']['premise'] = 'impossible'",
+                      "swapped conditional recurrence", source, "finished")
+    exercise.tampered("another occurrence", """for obj in [result, result['receipt']]:
+    obj['conditional_recurrence']['index'] = 1""", "conditional recurrence occurrence drift", source, "siblings")

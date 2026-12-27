@@ -38,7 +38,7 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
-  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ProbSearch, `V11ConfinedSearch,
+  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ProbSearch, `V11ConfinedSearch, `V11RecurrenceSearch,
   `V11FloatWire, `V11Witness, `V11PastPropose,
   `V11BranchWitness, `V11Hint, `SymHint, `KeyRequest, `RankHint, `LimitScan, `Witness, `Select]
 
@@ -212,6 +212,8 @@ def roots : Report.Statement → List Name
       ``F0.V11.Compose.BoundQ] ++ behavior
   | .orbit => [``OrbitStatementV11.claim, ``F0.V11.readO]
   | .ranking => rankNeeds
+  | .recurrence => [`RecurrenceStatementV11.claim, `F0.V11.readQ, `F0.V11.Recurrence.readRule,
+      `F0.V11.Recurrence.checked, `F0.V11.Recurrence.continuation, `F0.V11.Recurrence.recurrent]
   | .progress => symNeeds ++ ProgressAudit.progress
 where
   requests : List Name := [``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
@@ -246,6 +248,7 @@ elab "claimFor% " graph:term:max covered:term:max : term => do
   let stx ← match statement with
     | .assumptions => `(AssumeStatementV11.Claim $graph modelName% assumptions% uncovered%
         assumeOutcome%)
+    | .recurrence => throwError "conditional recurrence requires its own audit"
     | .progress => throwError "progress requires its own settled theorem and symbolic audit"
     | .orbit => do
       let out ← match failure with

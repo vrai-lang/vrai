@@ -306,6 +306,27 @@
     ]
    }
   },
+  "RecurrenceStatementV11.Claim": {
+   "obligations": [
+    "RecurrenceStatementV11.claim",
+    "F0.V11.readQ",
+    "F0.V11.Recurrence.readRule",
+    "F0.V11.Recurrence.checked",
+    "F0.V11.Recurrence.continuation",
+    "F0.V11.Recurrence.recurrent"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "conditional_recurrence"
+     ],
+     [
+      "confined"
+     ]
+    ]
+   }
+  },
   "RefineStatementV11.Claim": {
    "obligations": [
     "RefineStatementV11.claim",
