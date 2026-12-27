@@ -66,6 +66,13 @@ def main (args : List String) : IO Unit := do
   unless fits level slots (.list [pairOf (.int (-3)) (.int 30)]) &&
       !fits level slots (.list [pairOf (.int (-1)) (.int 30)]) do
     throw (.userError "an initially empty map did not use its key range")
+  -- The final result fits in both orders. The intermediate sum must
+  -- still fault if it crosses either end of the signed range.
+  let sum := fun (xs : List Int) => sTotal ⟨[], []⟩ (.const 0) (xs.map fun x => .val (.int x))
+  for (edge, step) in [(lowest true 64, -1), (highest true 64, 1)] do
+    let .fault := sum [edge, step, -step] | throw (.userError "missed an overflowing partial sum")
+    let .ok (.val (.int z)) := sum [edge, -step, step] | throw (.userError "rejected an in-range sum")
+    unless z == edge do throw (.userError "wrong sum at the signed limit")
   -- 2x ≤ y, x ≥ 1 and y ≤ 1 require two eliminations. The unused
   -- bound on z keeps its slot in the middle of the witness.
   let system := fun (lo : Int) => (⟨[.int, .int, .int],
