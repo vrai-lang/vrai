@@ -67,8 +67,14 @@ def actual (j : JudgedP) (g : Guard) (v : V) : View :=
     | .ok (.bool b) => b
     | _ => false⟩
 
+/-- For a one-position formula, taking the current state as its own predecessor
+gives a state predicate. Prove it at starts and carry it across each move. -/
+def View.diagonal (a : View) (f : Past Nat) : Bool :=
+  (f.next a.atom true (f.first a.atom)).now
+
 def View.allows (a : View) (f : Past Nat) (m : Memo) : Bool :=
-  m.now && ((!a.extra || m.right.now) && pending (f.next a.atom true) (previousDepth f - 1) m)
+  m.now && ((!a.extra || m.right.now) &&
+    if localAt true f then a.diagonal f else pending (f.next a.atom true) (previousDepth f) m)
 
 def View.includes (a : View) (f : Past Nat) (m : Memo) : Prop :=
   m ∈ cells a.atom f ∧ a.allows f m = true
@@ -79,7 +85,7 @@ def beginAt (j : JudgedP) (g : Guard) (f : Past Nat) (s : Sv) (c : Cube) : Sx Bo
 /-- One-position formulas use just the two valuations, including the identical
 pair on a stutter. Only the history rule may need to compare program states. -/
 def advance (f : Past Nat) (a b : View) (same : Unit → Sx Bool) : Sx Bool :=
-  if localAt true f then .ok (b.allows f (f.next b.atom false (f.first a.atom)))
+  if localAt true f then .ok (!a.diagonal f || b.allows f (f.next b.atom false (f.first a.atom)))
   else (same ()).bind fun d => .ok ((cells a.atom f).all fun m =>
     !a.allows f m || b.allows f (f.next b.atom d m))
 
@@ -119,7 +125,7 @@ theorem allows_congr {j : JudgedP} {g v} {f : Past Nat} {a : View}
     (eq : ∀ i ∈ f.atoms, a.atom i = j.reads i v) (extra : a.extra = (actual j g v).extra) (m : Memo) :
     a.allows f m = (actual j g v).allows f m := by
   unfold View.allows
-  simp only [extra, funext ((congr_bits eq).2.2 true), actual]
+  simp only [View.diagonal, extra, (congr_bits eq).2.1, funext ((congr_bits eq).2.2 true), actual]
 
 theorem begin_sound {j g f s} {c : Cube} {ρ} (sat : c.Sat ρ) (h : beginAt j g f s c = .ok true) :
     inv j g f (s.inst ρ) (f.first (j.reads · (s.inst ρ))) := by
@@ -138,15 +144,16 @@ theorem advance_sound {j : JudgedP} {g} {f : Past Nat} {v w : V} {a b : View} (l
   intro m hm
   refine ⟨next_mem (fun _ _ => rfl) _ _, ?_⟩
   have mem : m ∈ cells a.atom f := (congr_bits left).1.symm ▸ hm.1
+  have allow : a.allows f m = true := by rw [allows_congr left l]; exact hm.2
   have next : b.allows f (f.next b.atom (v.same w) m) = true := by
     unfold advance at ok
     split at ok
     · rename_i short
       rw [(local_next (B := b.atom) short mem (v.same w)).2]
-      exact Sx.ok.inj ok
+      simp only [View.allows, short, ite_true, Bool.and_eq_true] at allow
+      simpa only [allow.2.2, Bool.not_true, Bool.false_or] using Sx.ok.inj ok
     · obtain ⟨d, hd, e⟩ := bind_ok ok
       have step := List.all_eq_true.mp (Sx.ok.inj e) m mem
-      have allow : a.allows f m = true := by rw [allows_congr left l]; exact hm.2
       rw [agrees d hd]
       simpa only [allow, Bool.not_true, Bool.false_or] using step
   rwa [(congr_bits right).2.2, allows_congr right r] at next
