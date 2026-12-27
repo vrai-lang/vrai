@@ -1837,6 +1837,11 @@ can take its type from the right operand of `==` or `!=`. For example,
 `Cs == self.pc` can name the `Cs` of the field's imported type. A local
 binding still wins. Two bare imported constructors provide no type.
 
+When an expected source variant declares `None`, the experimental
+elaborator uses its constructor position. A field of type `Option<T>`
+still gets the built-in empty option. A different variant cannot supply
+a missing `None`.
+
 Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
 `experimental-compat-profile` combines that flag with generic functions and
 ghost fields so a standalone VM can run the order, generic and escrow examples.
