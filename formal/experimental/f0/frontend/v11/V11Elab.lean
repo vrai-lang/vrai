@@ -362,13 +362,21 @@ def digits : List Char → Nat → Nat × List Char
     if c == '_' then digits cs acc
     else if c.isDigit then digits cs (10 * acc + (c.toNat - '0'.toNat)) else (acc, c :: cs)
 
+/-- As in the bit-vector codec, a separator consumes the preceding digit
+and requires another digit before the suffix or another separator. -/
+private def fixedDigits : List Char → Nat → Bool → Option (Nat × List Char)
+  | [], _, _ => none
+  | c :: cs, n, prevDigit =>
+    if c.isDigit then fixedDigits cs (10 * n + (c.toNat - '0'.toNat)) true
+    else if !prevDigit then none
+    else if c == '_' then fixedDigits cs n false
+    else some (n, c :: cs)
+
 /-- Expressions and patterns use the same literal. Apply the sign before checking
 the bounds so that the minimum signed value fits at its declared width. -/
 def fixedLit (raw : String) (s : Span) : M (V × Ty) := do
   let (negative, body) := unsignedText raw
-  let cs := body.toList
-  unless cs.head?.any Char.isDigit do no "literal" s
-  let (n, suffix) := digits cs 0
+  let some (n, suffix) := fixedDigits body.toList 0 false | no "literal" s
   let some (sg, w) := fixedWidth (String.ofList suffix) | no "literal" s
   let z := if negative then -Int.ofNat n else Int.ofNat n
   let .ok v := fit sg w z | no "literal" s
