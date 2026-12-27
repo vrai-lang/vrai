@@ -43,7 +43,8 @@ theorem instance_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     obtain ⟨t, vs, rfl, r⟩ := fields_rel (N := N) at_ (a := 0) h m
     rw [Nat.zero_add]
     exact ⟨t, _, _, rfl, rfl, r⟩
-  | .table _, _, h, _ | .set _, _, h, _ => by cases h
+  | .covered _, _, h, _ => by cases h
+  | .table _, _, h, _ | .keyed _ _, _, h, _ | .set _, _, h, _ => by cases h
 theorem fields_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     ∀ {rs : List (List Sh)} {a v}, Sh.flatRows rs = true → v ∈ valuesAt 1 a rs →
       ∃ t vs, v = .con (a + t) vs ∧ RelAt N is rs t (fieldsAt i rs t vs) (fieldsAt j rs t vs)
@@ -69,6 +70,7 @@ end
 mutual
 def point (i : Nat) : Sh → V → V
   | .data rs, .con t vs => .con t (pointAt i rs t vs)
+  | .keyed m s, .list xs => .list (tab m fun j => point i s ((find (atomV j) xs).getD default))
   | .table s, .list xs => point i s ((find (atomV i) xs).getD default)
   | .set s, .list xs => .list ((values 1 s).filter fun x => mem (instanceAt i s x) xs)
   | _, v => v
@@ -89,6 +91,16 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
   | .data rs, _, _, o, h => by
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     exact congrArg (V.con t) (pointAt_view W at_ o h)
+  | .covered _, _, _, o, _ => by cases o
+  | .keyed m s, _, _, o, h => by
+    obtain ⟨f, g, rfl, rfl, h⟩ := h
+    simp only [point]
+    apply congrArg V.list
+    apply List.map_congr_left
+    intro k hk
+    have hk := List.mem_range.mp hk
+    simp only [tab_from, find_tab (Nat.zero_le k) (by omega : k < 0 + m), Option.getD]
+    rw [point_view W at_ (s := s) o (h k hk)]
   | .table s, _, _, o, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
     have hi := W.small _ (List.mem_of_getElem? at_)
@@ -97,7 +109,7 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
       find_tab (Nat.zero_le j) (by omega : j < 0 + is.length), Option.getD]
     exact point_view W at_ (s := s) o (h j i at_)
   | .set s, _, _, o, h => by
-    obtain ⟨xs, ys, rfl, rfl, h⟩ := h
+    obtain ⟨xs, ys, rfl, rfl, _, _, h⟩ := h
     apply congrArg V.list
     apply List.filter_congr
     intro x hx
@@ -116,5 +128,50 @@ theorem points_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
     have o := Bool.and_eq_true_iff.mp o
     simp only [points, point_view W at_ (s := s) o.1 a, points_view W at_ (ss := ss) o.2 b]
 end
+
+/-- A point can occur on its own, and it has a set of possible peers.
+The proposer uses a single bit for each distinct point and a mask of bits
+for the points seen on *other* workers in the same state. No property of
+the tree or the bit assignment is trusted. -/
+inductive Peers where
+  | empty
+  | node (point : V) (bit mask : Nat) (left right : Peers)
+
+def Peers.lookup (v : V) : Peers → Nat × Nat
+  | .empty => (0, 0)
+  | .node x bit mask left right => match v.cmp x with
+    | .lt => lookup v left
+    | .eq => (bit, mask)
+    | .gt => lookup v right
+
+def Peers.allow (rows : Peers) (same : Bool) (x y : V) : Bool :=
+  let (bit, mask) := rows.lookup x
+  if same then !(bit == 0) else !((mask &&& (rows.lookup y).1) == 0)
+
+def Peers.keep (rows : Peers) (S : Sh) (N : Nat) (v : V) : Bool :=
+  (List.range N).all fun i => (List.range N).all fun j =>
+    rows.allow (i == j) (point i S v) (point j S v)
+
+theorem Peers.view {N is} {i j x y : Nat} {S : Sh} {v w} (rows : Peers) (W : Win N is)
+    (a : is[i]? = some x) (b : is[j]? = some y) (whole : S.whole = true) (r : Rel N is S v w) :
+    rows.allow (x == y) (point x S v) (point y S v) =
+      rows.allow (i == j) (point i S w) (point j S w) := by
+  rw [point_view W a whole r, point_view W b whole r]
+  by_cases e : x = y
+  · subst y
+    rw [W.unique a b]
+    simp
+  · have ne : i ≠ j := by
+      intro h
+      subst j
+      exact e (Option.some.inj (a.symm.trans b))
+    rw [beq_eq_false_iff_ne.mpr ne, beq_eq_false_iff_ne.mpr e]
+
+/-- Check one of these predicates for closure. The invariant itself is
+checked in every case, even when replay rejects unreachable states. -/
+inductive Replay where
+  | invariants
+  | workers (xs : List V)
+  | pairs (rows : Peers)
 
 end F0.V11.Family

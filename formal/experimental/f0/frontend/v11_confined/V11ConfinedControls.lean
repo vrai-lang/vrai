@@ -68,7 +68,14 @@ def response : KeptQ := within% "confined_circles.cert.json" "4.1"
 /-- The trigger of two_then_zero is false at the sole start. An empty suffix graph would pass
     there, but must fail when the behavior reaches two. -/
 theorem missing_later_trigger :
-    provesQ circles ⟨4, 1⟩ circlesStates { response with dead := [⟨.leaf, [], .done⟩] } = false := kernel_rfl%
+    provesQ circles ⟨4, 1⟩ circlesStates { response with dead := [⟨.leaf, [], .done, false⟩] } = false := kernel_rfl%
+
+/-- Keep every start node but pretend the quotient has no arcs. Its empty graph
+    passes in isolation. The stutter at two must still be checked. -/
+theorem missing_grouped_stutter :
+    provesQ circles ⟨4, 1⟩ circlesStates
+      { response with dead := response.dead.map ({ · with grouped := true, arcs := [], empty := .done }) } = false :=
+  kernel_rfl%
 
 /-- A way over the excluded step is none, and neither is an unfair loop. -/
 theorem no_way_out : leadsQ unfair .leaf (x 0) (.loop ⟨[], x 0, []⟩) = false ∧

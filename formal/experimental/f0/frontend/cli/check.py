@@ -20,11 +20,11 @@ import sys
 import tempfile
 import threading
 from time import monotonic, sleep
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, TypeVar
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[1]))
-from cache_build import CacheError, header_imports  # noqa: E402
+from cache_build import CacheError, header_imports, sha256_file  # noqa: E402
 
 SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
@@ -316,9 +316,10 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
 
 
 def digest(file: Path) -> str:
-    if file.is_symlink() or not file.is_file():
-        raise Refusal("stale cache")
-    return sha256(file.read_bytes()).hexdigest()
+    try:
+        return sha256_file(file)
+    except CacheError as error:
+        raise Refusal("stale cache") from error
 
 
 def source_digests() -> dict[str, str]:
@@ -482,8 +483,13 @@ def declarations(graph: dict, model: str) -> dict[str, list]:
     at = models.pop(model, None)
     while at is not None:
         for key, value in ((x["Set"]["key"]["text"], x["Set"]["value"]) for x in at["entries"] if "Set" in x):
-            if key in ("constraints", "invariants", "inductive") and "Seq" in value["kind"]:
-                stated.setdefault(key, value["kind"]["Seq"])
+            if key in ("constraints", "invariants", "inductive") and key not in stated:
+                kind = value["kind"]
+                # Even an unreadable override hides the inherited setting.
+                if "Seq" in kind:
+                    stated[key] = kind["Seq"]
+                else:
+                    stated[key] = [value] if "Path" in kind else []
         if at["base"] is None:
             break
         at = models.pop(at["base"]["text"], None)
@@ -707,6 +713,12 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
 # fair run of the product of this one breaks it.
 WAYS = """waytable "temporal.json" {key}
 statecheck goes := {predicate}
+"""
+PAIRED_SLOTS = """noncomputable def checks : List (V → Bool) := [goes, passes0]
+statecheck paired := fun v => checks.all (· v)
+"""
+PAIRED_PROOFS = """theorem w_ : EachState goes t_ := EachState.atIndex checks 0 kernel_rfl% both_
+theorem j0_ : EachState passes0 t_ := EachState.atIndex checks 1 kernel_rfl% both_
 """
 # The starts can fill the closure. Give each half a separate kernel declaration
 # so reduction of the first half need not stay in memory for the second.
@@ -957,10 +969,16 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
-    checks = {"Ways": StateCheck(ways, "w", "x", "goes")}
+    checks = {} if plan["route"] == "slots" else {"Ways": StateCheck(ways, "w", "x", "goes")}
     for i, key in enumerate(keys):
         test = predicate("passes", f"asked{i} nodes{i}_ empty{i}_ suffix{i}_")
-        checks[f"Product{i}"] = StateCheck(PRODUCT.format(i=i, key=key, predicate=test), f"j{i}", f"k{i}", f"passes{i}")
+        product = PRODUCT.format(i=i, key=key, predicate=test)
+        if i == 0 and plan["route"] == "slots":
+            # Both tests reduce the same transition. Pair the ways with just
+            # one product so the reduction never retains several node tables.
+            checks["Product0"] = StateCheck(product + ways + PAIRED_SLOTS, "both", "mid", "paired")
+        else:
+            checks[f"Product{i}"] = StateCheck(product, f"j{i}", f"k{i}", f"passes{i}")
     return checks
 
 
@@ -1001,41 +1019,61 @@ def keepings(plan: dict) -> dict[str, str]:
 
 
 def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
-    """Check the same lists in pieces. The last piece includes the entire remaining tail."""
+    """Check the full lists in pieces, splitting the maps before flattening them."""
     parts: dict[str, str] = {}
     join = ""
-    width = (plan["states"] + 2**depth - 1) // 2**depth
 
-    def split(name: str, rows: str, test: str, d: int, path: str) -> str:
+    def split(name: str, rows: str, test: str, d: int, path: str, previous: int | None = None) -> str:
         if not d:
             part = name + "At" + path
             module = "Fair" + path
-            parts[module] = parts.get(module, "") + f"theorem {part} : ({rows}).all ({test}) = true := kernel_rfl%\n"
+            proof = "kernel_rfl%"
+            if previous is not None:
+                # Only leads is independent of the request. Require equality of
+                # the entire map, since a step can point outside this piece.
+                proof = f"""by
+  first
+  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl]
+    exact Way{previous}At{path}
+  | exact kernel_rfl%"""
+            parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := {proof}\n"
             return part
-        n = width * 2**(d - 1)
-        left = split(name, f"({rows}).take {n}", test, d - 1, path + "0")
-        right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1")
-        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {n} {left} {right})"
+        left = split(name, f"{rows}.split.1", test, d - 1, path + "0", previous)
+        right = split(name, f"{rows}.split.2", test, d - 1, path + "1", previous)
+        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {left} {right})"
 
+    # Split both whole-table lookups before reducing them. Each declaration
+    # releases its subtree's reductions, including those for the way index
+    # that previously stayed live while Verify joined the fair request.
+    piece = "?_"
+    for _ in range(min(depth, 5)):
+        piece = f"(EachState.node {piece} ?_ {piece})"
     for i in range(len(plan["keeping"])):
-        for name in ("Here", "Covers", "Images"):
+        for name in ("Here", "Images"):
             parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
         p = f"kept{i}"
-        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
-        stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
-        edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
+        parts[f"Covers{i}"] = f"""theorem present{i} : EachState (FairPieces.indexed {p}) t := by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%
+"""
+        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2",
+                     depth, "", i - 1 if i else None)
+        rows = f"(FairPieces.rows {p}.stations)"
+        stations = split(f"Station{i}", rows, f"stationOk fairly entry{i}", depth, "")
+        edges = split(f"Edge{i}", rows, f"FairPieces.edges fairly entry{i} {p}", depth, "")
         join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
-  exact ⟨kernel_rfl%, {ways}⟩
-theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
-  FairPieces.proves (p := {p}) here{i} closed{i} covers{i} {stations} images{i} kernel_rfl% {edges}
+  exact ⟨(FairPieces.indexes present{i}).1, {ways}⟩
+theorem checkedFair{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
+  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 {stations} images{i} kernel_rfl% {edges}
 """
     return parts, join
 
 
 def with_request(plan: dict, i: int, step: str) -> str:
     if plan.get("fairPieces"):
-        return f"(Exists.elim checked{i} (fun _ proof => {step} proof))"
+        return f"(Exists.elim checkedFair{i} (fun _ proof => {step} proof))"
     checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
     return f"({step} (provesF_of {checks}))"
 
@@ -1105,6 +1143,20 @@ def safe(plan: dict, proof: str, reached: str) -> str:
     return claimed(plan, ".holds holding%", proof)
 
 
+def each_state(tree: str, predicate: str, rows: int, batch: int) -> str:
+    """Release each kernel reduction before checking the next group of states."""
+    if rows <= batch:
+        return f"(kernel_rfl% : {tree}.every {predicate} = true)"
+    piece = "?_"
+    while rows > batch:
+        piece = f"(EachState.node {piece} ?_ {piece})"
+        rows //= 2
+    return f"""by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%"""
+
+
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
@@ -1147,17 +1199,8 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
         # Each reduction retains the products of every conjunct for every
         # state it visits. Keep at most a node and its two children together
         # so parallel parts can release those reductions between declarations.
-        piece = "?_"
-        rows = plan["states"] >> depth
-        while rows > 3:
-            piece = f"(EachState.node {piece} ?_ {piece})"
-            rows //= 2
-        leaf = f"""by
-  refine {piece}
-  all_goals try unfold EachState
-  all_goals as_aux_lemma => exact kernel_rfl%"""
         for at in turns(depth):
-            check_rows = leaf if piece != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
+            check_rows = each_state(f"t{at}", "passes", plan["states"] >> depth, 3)
             parts[f"Part{at}"] += f"theorem j_{at} : EachState passes t{at} := {check_rows}\n"
         for at in inner:
             right = (at + "1").ljust(depth, "0")
@@ -1174,26 +1217,39 @@ theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks
     checks {n + 3} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
     else:
-        parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
-                 for at in turns(depth)}
+        # Include the requests whose specs state a fairness when the claim is about one.
+        of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
+        parts = {}
+        if plan["maps"] and not plan["constrained"]:
+            # Use one projection of the program so checkRow and goodR share Program.look.
+            data += f"noncomputable def together := checkRow {of}.steps t (goodR {of} t)\n"
+            for at in turns(depth):
+                rows = each_state(f"t{at}", "together", plan["states"] >> depth, 16)
+                parts[f"Part{at}"] = f"""theorem rows{at} : EachState together t{at} := {rows}
+theorem checked{at} : Clean context.base t t{at} ∧ Held stepped t{at} ∧ Refines {of} t t{at} :=
+  checkedRows (s := {of}.steps) (passes := goodR {of} t) rows{at}
+theorem c{at} : Clean context.base t t{at} := checked{at}.1
+theorem h{at} : Held stepped t{at} := checked{at}.2.1
+theorem m{at} : Refines {of} t t{at} := checked{at}.2.2
+"""
+        else:
+            for at in turns(depth):
+                part = f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
+                if plan["steps"]:
+                    part += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
+                if plan["maps"]:
+                    part += (f"theorem m{at} : Refines {of} t t{at} := "
+                             f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
+                parts[f"Part{at}"] = part
         join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
                        f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
         if plan["steps"]:
-            # The same subtrees once more, for the steps out of their states.
             proof = step_proof
-            for at in turns(depth):
-                parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
             join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
                             f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
         if plan["maps"]:
-            # And once more, for the requests at their states and on their raw steps.
             proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
-            # Those whose specs state a fairness are among them if the claim is about one.
-            of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
             data += OPENS.replace("mapped", of)
-            for at in turns(depth):
-                parts[f"Part{at}"] += (f"theorem m{at} : Refines {of} t t{at} := "
-                                       f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
             join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                             f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if plan.get("layeredBehavior"):
@@ -1254,8 +1310,8 @@ def after_initial(plan: dict, bound: str) -> str:
     return bound.replace("kernel_rfl%", proof, 1)
 
 
-def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """A closure whose successors have known slots: modules by name, with what each one needs."""
+def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
+    """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
                                   ("table", "slice", "Fast", "program"))
@@ -1271,8 +1327,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     if plan["maps"]:
         joins += OPENS
-        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.2.2" if held else
-                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.2.2")
+        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.refines" if held else
+                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.refines")
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
@@ -1281,9 +1337,10 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     body = "c_.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
     separate = state_checks(plan)
-    if plan["route"] == "slots" and "Ways" in separate:
+    if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
-        temporal = "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body) for i in range(len(plan["holding"])))
+        temporal = PAIRED_PROOFS + "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body)
+                                           for i in range(len(plan["holding"])))
     else:
         temporal = joined(plan, reached)
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
@@ -1301,10 +1358,20 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         table += INITIAL
         bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
+    # Share one import of the table across up to four slices from the same slot writer.
+    # Keep at least four parts on small tables and never combine constrained slices.
+    width = min(4, max(1, len(paths) // max(4, count)))
+    parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
-        for at in paths[a:b]:
-            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
+        for start in range(a, b, width):
+            part = f"Part{paths[start]}"
+            parts.add(part)
+            commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
+                        for at in paths[start:min(start + width, b)]]
+            modules[part] = ({"Subject", f"Slots{i}"}, "".join(commands))
+            if len(commands) > 1:
+                batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
     for name, body in judges.items():
@@ -1316,7 +1383,7 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
             modules[name] = (set(checks), body)
         else:
             modules[name] = ({"Subject"}, body)
-    modules["Verify"] = ({"Bound", *judges} | {f"Part{at}" for at in paths}, proof)
+    modules["Verify"] = ({"Bound", *judges, *parts}, proof)
     return modules
 
 
@@ -1365,6 +1432,9 @@ def neighbours(lemma: str, names: list[str]) -> str:
 # Bound the work in each Lean module independently of how its equations share reductions.
 SYM_PART_NODES = 12_000
 SYM_PART_CLAIMS = 12
+# The kernel retains reductions until the declaration ends. Aim for several
+# independent declarations in a large module, even when the writer cut coarsely.
+SYM_REDUCTION_NODES = SYM_PART_NODES // 4
 
 
 def cert_nodes(term: object) -> int:
@@ -1470,6 +1540,27 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> SymbolicParts:
     return symbolic_parts(plan, cert, rank, asking)
 
 
+def reduction_ranges(groups: list, p: int, q: int, top_weight: int) -> Iterator[tuple[int, int, int]]:
+    """Split only between actual parts. Keep the writer's endpoints, including empty tails."""
+    # Each group also checks its own top and the list containing its selected parts.
+    fixed = sum(cert_nodes(top) + 1 for top, _ in groups) or top_weight
+    # One interval applies to every group. Charge each column across all groups
+    # without walking the padding out to the longest group in the certificate.
+    sizes: list[int] = []
+    for _, subs in groups:
+        for i, sub in enumerate(subs[p:q]):
+            if i == len(sizes):
+                sizes.append(0)
+            sizes[i] += cert_nodes(sub)
+    start, weight = p, 0
+    for i, size in enumerate(sizes, p):
+        if weight and weight + size > SYM_REDUCTION_NODES:
+            yield start, i, fixed + weight
+            start, weight = i, 0
+        weight += size
+    yield start, q, fixed + weight
+
+
 def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> SymbolicParts:
     """Generate the proof pieces. The surrounding proof binds the requests to its source reading."""
     mapping = plan["maps"] and not plan["past"]
@@ -1481,30 +1572,31 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
 """ + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
     pending: list[SymbolicClaim] = []
 
-    def theorems(name: str, claims: list[str], weights: list[int], *, share: bool) -> list[str]:
-        for i, (claim, weight) in enumerate(zip(claims, weights, strict=True)):
-            pending.append(SymbolicClaim(name if share else None, f"{name}{i}", claim, weight))
-        return [f"{name}{i}" for i in range(len(claims))]
+    def theorem(name: str, claim: str, weight: int, family: str | None = None) -> str:
+        pending.append(SymbolicClaim(family, name, claim, weight))
+        return name
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
-        weights = [cert_nodes(terms[a:b]) for a, b in ranges]
         # Disjoint frame checks have no common run to share. Release each reduction separately.
-        tests = [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges]
-        names = theorems(name, tests, weights, share=False)
+        names = [theorem(f"{name}{i}", f"decided (tables context.base.prog hint) {of} {a:d} {b:d}",
+                         cert_nodes(terms[a:b])) for i, (a, b) in enumerate(ranges)]
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
         """Ranges of groups, each with ranges of parts."""
         top_weight = cert_nodes(top)
-        weights = [
-            (sum(cert_nodes(groups[g][0]) + cert_nodes(groups[g][1][p:q]) for g in range(a, min(b, len(groups))))
-             or top_weight)
-            for a, (b, parts) in ranges for p, q in parts
-        ]
-        names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
-                                     for a, (b, parts) in ranges for p, q in parts], weights, share=True))
-        return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
-                                            for _, (_, parts) in ranges])
+        joins, i = [], 0
+        for a, (b, parts) in ranges:
+            names = []
+            for p, q in parts:
+                for lo, hi, weight in reduction_ranges(groups[a:b], p, q, top_weight):
+                    test = f"{run} {args} {a:d} {b:d} {lo:d} {hi:d}"
+                    # Pairing the subdivisions would retain the same large reduction cache.
+                    family = name if (lo, hi) == (p, q) else None
+                    names.append(theorem(f"{name}{i}", test, weight, family))
+                    i += 1
+            joins.append(neighbours(f"{run}_parts", names))
+        return neighbours(f"{run}_groups", joins)
 
     _, step_frames, step_top, step_subs, own_top, own_subs = cert["step"]
     begun = (frames("startframe", "startFrames", cert["startFrames"], cert["startFrameParts"]),
@@ -1685,8 +1777,8 @@ def orbits(plan: dict) -> dict[str, tuple[set[str], str]]:
         outcome=outcome, proof="violationO bound (hs := hops) kernel_rfl% kernel_rfl% kernel_rfl%"))}
 
 
-def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """The leaves in files that take about as long as each other, and the join of all that the outcome needs."""
+def assumptions(plan: dict) -> tuple[list[int], str]:
+    """The boundaries of similarly costly leaf ranges and the join of all that the outcome needs."""
     cuts, spent = [0], 0
     for i, micros in enumerate(plan["micros"]):
         if spent and spent + micros > LEAF_MICROS:
@@ -1694,8 +1786,6 @@ def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
             spent = 0
         spent += micros
     cuts.append(len(plan["micros"]))
-    modules = {f"Leaf{k}": ({"Subject"}, f"leaves% {first} {last}\n")
-               for k, (first, last) in enumerate(zip(cuts, cuts[1:]))}
     count, kind = plan["answers"], plan["outcome"]
     text = "".join(f"theorem answer{i} : comesTo% {i} := answered% {i}\n" for i in range(count))
     # Those before the last are true, whatever the outcome.
@@ -1704,11 +1794,13 @@ def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
         before = f"({before}.next (AssumeContext.atU_of rfl answer{i} rfl))"
     result = (f"checkedU same rfl {before}" if kind == "checked" else
               f"{'failsU' if kind == 'false' else 'faultsU'} same {before} (AssumeContext.atU_of rfl answer{count - 1} rfl)")
-    modules["Verify"] = (set(modules), f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
+    return cuts, f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
 theorem verified : AssumeStatementV11.Claim subject model assumptions% uncovered% assumeOutcome% :=
   AssumeStatementV11.claimU same kernel_rfl% result
-""")
-    return modules
+"""
+
+
+Piece = TypeVar("Piece")
 
 
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
@@ -1721,11 +1813,39 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     if plan["route"] == "assumptions":
         emit("Subject", (HERE / "AssumeSubject.lean").read_text())
-        modules = assumptions(plan)
-        for name, (needs, body) in modules.items():
-            emit(name, "".join(f"import {need}\n" for need in sorted(needs)) + wrap(body))
-        return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
-                        lambda name: compile_module(lean, lib, job, name), HEAVY)
+        compile_module(lean, lib, job, "Subject")
+        cuts, join = assumptions(plan)
+        # Each leaves% reads the whole plan and checks a separate kernel
+        # declaration per leaf. Share the import and plan across adjacent
+        # ranges, retaining at least one group per worker on larger plans.
+        count = len(cuts) - 1
+        width = min(4, max(1, count // HEAVY))
+        batches = {f"Leaf{i}": range(i, min(i + width, count)) for i in range(0, count, width)}
+        imports: set[str] = set()
+        lock = threading.Lock()
+
+        def leaves(group: range) -> None:
+            name = f"Leaf{group.start}"
+            with lock:
+                emit(name, "import Subject\n" + wrap(f"leaves% {cuts[group.start]} {cuts[group.stop]}\n"))
+                imports.add(name)
+            compile_module(lean, lib, job, name)
+
+        def batch(name: str) -> None:
+            group = batches[name]
+            try:
+                leaves(group)
+            except (subprocess.TimeoutExpired, Refusal) as error:
+                if len(group) == 1 or (isinstance(error, Refusal) and str(error) != "resource limit"):
+                    raise
+                # The first original range replaces the failed batch under the same name.
+                for i in group:
+                    leaves(range(i, i + 1))
+
+        schedule({name: set() for name in batches}, batch, HEAVY)
+        emit("Verify", "".join(f"import {name}\n" for name in sorted(imports)) + wrap(join))
+        compile_module(lean, lib, job, "Verify")
+        return
     subject = (HERE / "Subject.lean").read_text()
     if plan.get("responsePieces"):
         subject = "import V11ConfinedFast\n" + subject
@@ -1753,6 +1873,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["route"] != "whole" or split_start:
         opened, workers = "", SMALL
         part_claims: dict[str, list[SymbolicClaim]] = {}
+        slot_batches: dict[str, list[str]] = {}
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
             evidence = json.loads(inputs["key.json"])["proof"]
@@ -1784,12 +1905,14 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 """
             elif plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
+            # Lean reads the files itself. Release the decoded trees before starting any compiler processes.
+            del cert, rank
             subject = subject.replace(SYM_HINT, hint)
             # Batched symbolic modules retain more Lean heap across theorems than single-piece modules,
             # so halve concurrency to stay well below the process-group memory limit.
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", max(1, HEAVY // 2)
         else:
-            modules = (slices(plan) if plan["route"].startswith("slots") else
+            modules = (slices(plan, slot_batches) if plan["route"].startswith("slots") else
                        edge(plan) if plan["route"] == "edge" else
                        failed_map(plan) if plan["route"] == "map" else
                        failed_property(plan) if plan["route"] == "lasso" else
@@ -1806,11 +1929,12 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
+        batched = bool(part_claims or slot_batches)
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
                 continue
-            if name == "Verify" and part_claims:
+            if name == "Verify" and batched:
                 continue
             # The first module holds the inputs. The others import what they need of the rest.
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
@@ -1840,7 +1964,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
-        def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
+        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str]) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
@@ -1858,17 +1982,18 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 for sub_name, sub_claims in halves:
                     check_budget(sub_name, sub_claims)
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
-                    made.extend(compile_part(sub_name, sub_claims))
+                        emit(sub_name, "import Subject\n" + wrap(opened + render(sub_claims)))
+                    made.extend(compile_part(sub_name, sub_claims, render))
                 return made
 
         def compiled(name: str) -> None:
-            if name in part_claims:
-                parts = compile_part(name, part_claims[name])
+            if name in part_claims or name in slot_batches:
+                parts = (compile_part(name, part_claims[name], render_claims) if name in part_claims else
+                         compile_part(name, slot_batches[name], "".join))
                 with spent_lock:
                     resolved_parts[name] = parts
                 return
-            if name == "Verify" and part_claims:
+            if name == "Verify" and batched:
                 needs, body = modules["Verify"]
                 final_needs = [dep for need in sorted(needs) for dep in resolved_parts.get(need, [need])]
                 head = "".join(f"import {dep}\n" for dep in final_needs)

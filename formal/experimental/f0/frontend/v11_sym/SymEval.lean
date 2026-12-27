@@ -1336,10 +1336,36 @@ def sGreatest (c : Cube) : List Sv → Sr
     | some x, some y => (c.lt y x).bind fun b => .ok (if b then s else best)
     | _, _ => undecided c [s, best]
 
+def applyArgs (c : Cube) (ev : Core → Sr) (o : Op) (args : List Core) : Sr :=
+  (sEvals ev args).bind (sapply c o)
+
+/-- Pass one or two evaluated arguments straight to the operator. Avoid
+wrapping the list and each of its suffixes in a symbolic result. -/
+@[inline] private def applyFew (c : Cube) (ev : Core → Sr) (o : Op) : List Core → Sr
+  | [a] => match ev a with
+    | .ok x => sapply c o [x]
+    | r => r
+  | [a, b] => match ev a with
+    | .ok x => match ev b with
+      | .ok y => sapply c o [x, y]
+      | r => r
+    | r => r
+  | args => (sEvals ev args).bind (sapply c o)
+
+@[csimp] theorem applyArgs_few : @applyArgs = @applyFew := by
+  funext c ev o args
+  match args with
+  | [] => rfl
+  | [a] => simp only [applyArgs, applyFew, sEvals]; cases ev a <;> rfl
+  | [a, b] =>
+    simp only [applyArgs, applyFew, sEvals]
+    cases ev a <;> cases ev b <;> rfl
+  | _ :: _ :: _ :: _ => rfl
+
 /-- When constructing the set needs a decision, evaluate its arguments at the same fuel via a tuple,
 as in `sEnds`. Only the extremum, or whether an intersection is empty, needs to be known. -/
 def sOperator (c : Cube) (ev : Core → Sr) (o : Op) (args : List Core) : Sr :=
-  match (sEvals ev args).bind (sapply c o) with
+  match applyArgs c ev o args with
   | .need w => match o, args with
     | .min, [.op .toSet es] => match ev (.con 0 es) with
       | .ok (.con _ [s]) => match s.elems c with

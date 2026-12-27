@@ -6,9 +6,42 @@ import V11FairRefineCert
     Empty.check as FairProof.dead. -/
 namespace F0.V11.FairPieces
 
-theorem halves {α : Type} {xs : List α} {test : α → Bool} (n : Nat)
-    (l : (xs.take n).all test = true) (r : (xs.drop n).all test = true) : xs.all test = true := by
-  rw [← List.take_append_drop n xs, List.all_append, l, r]
+/-- Check both indexes while visiting a state. The checks on the entries
+themselves still range over the entire lists, including any extra entries. -/
+def indexed (p : FairProof) (v : V) : Bool :=
+  (p.ways.find v).isSome && p.covers (.node .leaf v .leaf)
+
+theorem indexes {p : FairProof} {t : Tree} (h : t.every (indexed p) = true) :
+    (t.every fun v => (p.ways.find v).isSome) = true ∧ p.covers t = true := by
+  induction t with
+  | leaf => exact ⟨rfl, rfl⟩
+  | node l v r left right =>
+    simp only [Tree.every, indexed, FairProof.covers, Bool.and_eq_true, true_and, and_true] at *
+    obtain ⟨a, ⟨b, c⟩, d⟩ := h
+    exact ⟨⟨(left a).1, b, (right d).1⟩, (left a).2, c, (right d).2⟩
+
+/-- Descend the map before listing its entries. The row separating two
+subtrees travels with the right half, ahead of its first entry. -/
+structure Rows (α : Type) where
+  before : List (V × α)
+  tree : Map α
+
+def rows {α : Type} (m : Map α) : Rows α := ⟨[], m⟩
+
+def Rows.toList {α : Type} (xs : Rows α) := xs.before ++ xs.tree.toList
+
+def Rows.split {α : Type} (xs : Rows α) : Rows α × Rows α :=
+  match xs.tree with
+  | .leaf => (xs, rows .leaf)
+  | .node l v a r => (⟨xs.before, l⟩, ⟨[(v, a)], r⟩)
+
+theorem halves {α : Type} {xs : Rows α} {test : V × α → Bool}
+    (l : xs.split.1.toList.all test = true) (r : xs.split.2.toList.all test = true) :
+    xs.toList.all test = true := by
+  have eq : xs.split.1.toList ++ xs.split.2.toList = xs.toList := by
+    cases xs with
+    | mk before t => cases t <;> simp [Rows.split, Rows.toList, rows, Map.toList]
+  rw [← eq, List.all_append, l, r]
   rfl
 
 private theorem combine {cs : List Cond} {e : Empty} {xs ys : List Arc}

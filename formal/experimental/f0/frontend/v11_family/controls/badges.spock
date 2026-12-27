@@ -1,0 +1,41 @@
+// A terminal receives the entry badge before it can use one.
+// Badges are a fixed enum, independently of the number of terminals.
+type Terminal;
+type Badge = | Entry | Admin
+
+struct State {
+    issued: Map<Terminal, Set<Badge>>,
+    used: Map<Terminal, Set<Badge>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            issued: { t -> {} for t: Terminal },
+            used: { t -> {} for t: Terminal },
+        }
+    }
+
+    action next(self) -> State {
+        any t: Terminal {
+            any {
+                Self { ..self, issued: self.issued.update(t, {Entry}) },
+                {
+                    require !self.issued[t].is_empty();
+                    Self { ..self, used: self.used.update(t, {Entry}) }
+                },
+            }
+        }
+    }
+
+    fn authorized(self) -> Bool {
+        all t: Terminal { self.used[t] <= self.issued[t] }
+    }
+}
+
+model badges {
+    type Terminal = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::authorized];
+}
