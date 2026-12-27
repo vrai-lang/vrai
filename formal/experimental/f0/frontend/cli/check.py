@@ -690,12 +690,18 @@ STEP_CLAIM = """theorem verified : StepStatementV11.Claim subject model scope% s
 # The same for a claim with the requests of `refines`. It is about the steps as well, whether or not the model has
 # step properties, so `plan["steps"]` holds too. `bound` is about everything and `step_bound` about the steps.
 MAPPED = "def mapped : RefineContext := mappedOf% stepped\n"
-MAP_BOUND = """theorem bound : BoundR subject model .finite scope mapped := ⟨kernel_rfl%, kernel_rfl%⟩
-theorem step_bound : BoundS subject model scope stepped := boundS_of_boundR bound
-"""
+MAP_STEPS = "theorem step_bound : BoundS subject model scope stepped := boundS_of_boundR bound\n"
+MAP_BOUND = "theorem bound : BoundR subject model .finite scope mapped := ⟨kernel_rfl%, kernel_rfl%⟩\n" + MAP_STEPS
+# Both checks ask the reader to place the requests. On a slot closure the
+# outcome is already known, so the kernel can share the reduction of placed.
+MAP_SLOT_BOUND = """theorem mapSource : BoundR subject model .finite scope mapped ∧
+    RefineStatementV11.describes subject model .finite scope% slots% listing% standings% scope .safe = true :=
+  ⟨⟨kernel_rfl%, kernel_rfl%⟩, kernel_rfl%⟩
+theorem bound : BoundR subject model .finite scope mapped := mapSource.1
+""" + MAP_STEPS
 MAP_CLAIM = """theorem verified : RefineStatementV11.Claim subject model .finite scope% slots% listing% standings%
     (RefineStatementV11.pendingOf subject model .finite ({outcome})) ({outcome}) :=
-  RefineStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+  RefineStatementV11.claim (coverage := scope) {description} ({proof})
 """
 OPENS = "theorem opens : opensAll mapped = true := kernel_rfl%\n"
 # The same for a claim that decides a property. It is about the steps and the requests as well, of which there may be
@@ -871,7 +877,8 @@ def claimed(plan: dict, outcome: str, proof: str) -> str:
     claim = (BEHAVIOR_CLAIM if plan["behavior"] else FAIR_CLAIM if plan["fair"] else JUDGED_CLAIM if plan["temporal"] else
              PAST_CLAIM if plan["past"] else BRANCH_CLAIM if plan["branching"] else PROB_CLAIM if plan["chances"] else
              CONFINED_CLAIM if plan["confined"] else MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
-    text = claim.format(outcome=outcome, proof=proof)
+    description = "mapSource.2" if plan.get("route") in ("slots", "slotsC") else "kernel_rfl%"
+    text = claim.format(outcome=outcome, proof=proof, description=description)
     if plan["composed"]:
         placed = outcome
         for inner, at_ in PLACES:
@@ -897,7 +904,8 @@ def bounded(plan: dict, plain: str) -> str:
         return CONFINED_BOUND
     if plan["fair"]:
         return JUDGED_BOUND + FAIR_ALONE if plan["safe"] else FAIR_BOUND
-    return (JUDGED_BOUND if plan["temporal"] else MAP_BOUND if plan["maps"] else STEP_BOUND if plan["steps"] else
+    mapped = MAP_SLOT_BOUND if plan.get("route") in ("slots", "slotsC") else MAP_BOUND
+    return (JUDGED_BOUND if plan["temporal"] else mapped if plan["maps"] else STEP_BOUND if plan["steps"] else
             BOUND[True] if plan["constrained"] else plain)
 
 
@@ -906,7 +914,7 @@ def step_bound(plan: dict) -> str:
     return "step_bound" if plan["maps"] else "bound"
 
 
-def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
+def judgements(plan: dict, depth: int, sliced: bool, *, paired_response: bool = False) -> dict[str, str]:
     """For each property that holds, the theorems that its proof passes, and for one of branching time or about chances also if
     it fails. The table has every reachable state: `t_` with its slices, or the search tree `t` with its subtrees, down to `depth`."""
     table = "t_" if sliced else "t"
@@ -920,7 +928,9 @@ theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = t
     for i, key in enumerate(plan["within"]):
         name = f"Confine{i}"
         statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
-        if plan.get("responsePieces"):
+        if paired_response and i == 0:
+            older[name] = statement + "SuffixQ.checked c_.2 kernel_rfl%\n"
+        elif plan.get("responsePieces"):
             older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
         else:
             older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
@@ -1318,25 +1328,39 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     if plan["maps"]:
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
+        if not held and plan["listedSteps"]:
+            # A single source may have many expensive step properties per successor.
+            table_cmd, verb = "tablec", "refineslice listed"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
+    separate = state_checks(plan)
+    paired = held and plan["maps"] and "Confine0" in separate
+    if paired:
+        # Share that reduction with one response. Keep any other products independent.
+        verb, space, of = "responseSlice waiting0", "Fast.Responding", "mapped waiting0"
+    judges = judgements(plan, depth, sliced=True, paired_response=paired)
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
+    root = "c_"
+    if paired:
+        if not depth:
+            table += separate["Confine0"].declarations
+        joins += judges.pop("Confine0")
+        root = "c_.1"
     if plan["maps"]:
         joins += OPENS
-        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.refines" if held else
-                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.refines")
+        rule = "FastC.safeR bound" if held else "Fast.safeR bound rfl"
+        whole = f"{rule} starts {root}.1 {root}.2.1 opens {root}.refines"
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    body = "c_.1" if plan["maps"] else "c_"
+    body = f"{root}.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
-    separate = state_checks(plan)
     if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
         temporal = PAIRED_PROOFS + "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body)
@@ -1345,7 +1369,6 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         temporal = joined(plan, reached)
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
              temporal + safe(plan, whole, f"(FastC.inside starts {body})" if held else reached))
-    judges = judgements(plan, depth, sliced=True)
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
                            "".join(judges.values()) + proof)}
@@ -1358,6 +1381,11 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         table += INITIAL
         bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
+    data = "Subject"
+    if paired:
+        # Keep the response certificate out of the table writer's peak.
+        data = "Confine0Data"
+        modules[data] = ({"Subject"}, separate["Confine0"].declarations)
     # Share one import of the table across up to four slices from the same slot writer.
     # Keep at least four parts on small tables and never combine constrained slices.
     width = min(4, max(1, len(paths) // max(4, count)))
@@ -1369,18 +1397,27 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
             parts.add(part)
             commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
                         for at in paths[start:min(start + width, b)]]
-            modules[part] = ({"Subject", f"Slots{i}"}, "".join(commands))
+            modules[part] = ({data, f"Slots{i}"}, "".join(commands))
             if len(commands) > 1:
                 batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
+    # Keep at least four modules per predicate on larger tables. Their
+    # commands are independent of the slot writer, even under constraints.
+    levels = min(2, max(0, depth - 2))
     for name, body in judges.items():
         if name in separate:
             check = separate[name]
             modules[name + "Data"] = ({"Subject"}, check.declarations)
-            checks = {f"{name}At{at}": ({name + "Data"}, check.leaf(at)) for at in paths}
-            modules.update(checks)
-            modules[name] = (set(checks), body)
+            checks = set()
+            for prefix in turns(depth - levels):
+                part = f"{name}At{prefix}"
+                commands = [check.leaf(prefix + suffix) for suffix in turns(levels)]
+                checks.add(part)
+                modules[part] = ({name + "Data"}, "".join(commands))
+                if len(commands) > 1:
+                    batches[part] = commands
+            modules[name] = (checks, body)
         else:
             modules[name] = ({"Subject"}, body)
     modules["Verify"] = ({"Bound", *judges, *parts}, proof)
@@ -1715,12 +1752,26 @@ def failure : RefineFailure := mapFailure% "map.json"
                            if plan["behavior"] else claimed(plan, FAILED_MAP + "failure", "violationR bound kernel_rfl%")))}
 
 
+def view_proofs(plan: dict) -> tuple[str, str, str]:
+    """Supply the model and (for a failed clause) goal view premises of the behavior claim."""
+    if not plan.get("viewClosure"):
+        return "", "(seesB_plain kernel_rfl%)", "(goalSeesB_plain kernel_rfl%)"
+    path = "clause.json" if plan["route"] == "clause" else "lasso.json"
+    closure = f"""def viewed : Tree := tree% "{path}"
+theorem viewStarts : behaving.program.starts.all viewed.has = true := kernel_rfl%
+theorem viewClosed : Clean behaving.program viewed viewed :=
+  (kernel_rfl% : clean behaving.program viewed viewed = true)
+"""
+    return (closure, "(seesB viewStarts viewClosed kernel_rfl%)",
+            "(goalSeesB viewStarts viewClosed kernel_rfl%)")
+
+
 def failed_property(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """A fair behavior that ends in a loop and breaks a property. It needs no closed set of states, and says nothing of
-    the states elsewhere. Again no other statement fits."""
-    return {"Verify": (set(), "def looping : Loop V := failingOn%\n" + bounded(plan, "") + claimed(
-        plan, ".refuted failingAt% looping", "violationB behavior_bound (seesB_plain kernel_rfl%) kernel_rfl%"
-        if plan["behavior"] else "violationT judged_bound kernel_rfl%"))}
+    """A fair behavior that ends in a loop and breaks a property."""
+    closure, sees, _ = view_proofs(plan)
+    proof = f"violationB behavior_bound {sees} kernel_rfl%" if plan["behavior"] else "violationT judged_bound kernel_rfl%"
+    return {"Verify": (set(), "def looping : Loop V := failingOn%\n" + bounded(plan, "") + closure +
+                       claimed(plan, ".refuted failingAt% looping", proof))}
 
 
 def missed(plan: dict) -> dict[str, tuple[set[str], str]]:
@@ -1744,12 +1795,13 @@ def rounded(plan: dict) -> dict[str, tuple[set[str], str]]:
 
 def failed_clause(plan: dict) -> dict[str, tuple[set[str], str]]:
     """The same for a clause of the fairness that a request asks for."""
+    closure, sees, goal = view_proofs(plan)
     if plan["behavior"]:
-        claim = claimed(plan, ".broken clauseAt% clausePlace% looping", "brokenB behavior_bound (seesB_plain kernel_rfl%) "
-                        "(goalSeesB_plain kernel_rfl%) kernel_rfl%")
+        claim = claimed(plan, ".broken clauseAt% clausePlace% looping",
+                        f"brokenB behavior_bound {sees} {goal} kernel_rfl%")
     else:
         claim = claimed(plan, ".refuted clauseAt% clausePlace% looping", "violationF fair_bound kernel_rfl%")
-    return {"Verify": (set(), "def looping : Loop V := clauseOn%\n" + bounded(plan, "") + claim)}
+    return {"Verify": (set(), "def looping : Loop V := clauseOn%\n" + bounded(plan, "") + closure + claim)}
 
 
 # A claim that covers the symmetry of the model. The kernel closes the representatives under every renaming, or replays
@@ -1929,16 +1981,22 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
-        batched = bool(part_claims or slot_batches)
+        # A property join can also import batches. Render each such consumer
+        # only after the scheduler knows which child modules succeeded.
+        batches = part_claims.keys() | slot_batches.keys()
+        deferred = {name for name, (needs, _) in modules.items() if not needs.isdisjoint(batches)}
+
+        def imports(needs: set[str]) -> str:
+            return "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
+
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
                 continue
-            if name == "Verify" and batched:
+            if name in deferred:
                 continue
             # The first module holds the inputs. The others import what they need of the rest.
-            head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
-            emit(name, (head or subject) + wrap(opened + body))
+            emit(name, (imports(needs) or subject) + wrap(opened + body))
         budgeted = plan["route"] == "symbolic"
         proposed = budgeted and (proposing(inputs) or plan["past"])
         spent = costs(job)["proposal"]["cpu_s"] if budgeted else 0.0
@@ -1964,7 +2022,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
-        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str]) -> list[str]:
+        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str],
+                         head: str, suffixes: str) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
@@ -1974,7 +2033,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                     error.replay_part = name, claims
                     raise
                 mid = len(claims) // 2
-                halves = [(f"{name}a", claims[:mid]), (f"{name}b", claims[mid:])]
+                halves = [(name + suffixes[0], claims[:mid]), (name + suffixes[1], claims[mid:])]
                 with spent_lock:
                     inputs.pop(name + ".lean", None)
                 (job / (name + ".lean")).unlink(missing_ok=True)
@@ -1982,22 +2041,24 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 for sub_name, sub_claims in halves:
                     check_budget(sub_name, sub_claims)
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + render(sub_claims)))
-                    made.extend(compile_part(sub_name, sub_claims, render))
+                        emit(sub_name, head + wrap(opened + render(sub_claims)))
+                    made.extend(compile_part(sub_name, sub_claims, render, head, suffixes))
                 return made
 
         def compiled(name: str) -> None:
-            if name in part_claims or name in slot_batches:
-                parts = (compile_part(name, part_claims[name], render_claims) if name in part_claims else
-                         compile_part(name, slot_batches[name], "".join))
+            needs, body = modules[name]
+            if name in batches:
+                head = imports(needs)
+                # Property modules name a subtree. Its halves are its children.
+                parts = (compile_part(name, part_claims[name], render_claims, head, "ab") if name in part_claims else
+                         compile_part(name, slot_batches[name], "".join, head, "01" if "At" in name else "ab"))
                 with spent_lock:
                     resolved_parts[name] = parts
                 return
-            if name == "Verify" and batched:
-                needs, body = modules["Verify"]
-                final_needs = [dep for need in sorted(needs) for dep in resolved_parts.get(need, [need])]
-                head = "".join(f"import {dep}\n" for dep in final_needs)
-                emit("Verify", head + wrap(opened + body))
+            if name in deferred:
+                with spent_lock:
+                    final_needs = {dep for need in needs for dep in resolved_parts.get(need, [need])}
+                    emit(name, imports(final_needs) + wrap(opened + body))
             compile_checked(name)
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)

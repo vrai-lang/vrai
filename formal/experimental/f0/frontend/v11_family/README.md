@@ -198,6 +198,7 @@ under Lean's default heartbeat limit.
 | File | What it proves |
 | --- | --- |
 | `FamilyShape` | what a view is, and that a view on one atom more is among finitely many (`ext`) |
+| `FamilyBounds` | that all states of a cutoff shape satisfy the evaluator's range checks |
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
 | `FamilySeen` | the common witness and call rules for Boolean and set expressions |
@@ -408,6 +409,26 @@ The cutoff, initial-state check, lift to arbitrary size and specialization
 to the original claim are shared. The `prove-cutoff` recipe also checks
 the copy that admits a worker on someone else's invitation.
 
+### Fixed integer ranges
+
+In [admissions](controls/admissions.spock), each holder has a level in
+`0..=2`. The number of holders varies. Their levels keep the same values
+in every view. The cutoff checker includes every integer between the
+declared endpoints in the finite cases.
+
+For a bounded state, Lean checks a second obligation. It compares the
+proposed shape with the program's erased state type and constructor
+table at arbitrary population size. Each range must fit inside the
+declared bounds. A record must have the right fields, and a table
+whose key type was erased must pass the check at each entry. A part with
+no declared bound is erased to `never` by the reader. This proves
+the evaluator's `within` check on each state preserved by the cutoff
+proof, even when the authored invariant ignores a field.
+
+The CLI recipe `prove-cutoff` checks both endpoints. It rejects
+crediting another holder, as well as writing a level below zero or
+above two while the authored invariant still holds.
+
 ### Maps indexed by a fixed enumeration
 
 A map keyed by the worker type loses the entries of workers omitted
@@ -474,6 +495,16 @@ In `controls/worker_inspections.spock` a nullary function clears a fixed map
 at initialization and after each inspection. A two-argument function
 updates a worker's result. The `prove-cutoff` recipe also checks that
 a worker cannot sign off using another worker's result.
+
+A lookup in a literal map can use a separate rule. Lean checks that
+the key has the same value on both sides of a restriction and that
+every row contains a value that can stay unchanged at the requested
+shape. Both lookups follow the same rows in order. A missing key
+faults on both sides and still blocks a proof of fault freedom.
+
+In [riders](controls/riders.spock), a fixed map gives the zone for
+each plan. A change of plan must update the same rider's pass. The
+`prove-cutoff` recipe also tries a copy that updates another pass.
 
 ### Comparing entire maps
 
@@ -645,6 +676,18 @@ must agree on all views.
 The `prove-cutoff` recipe checks both quantifiers in a screening policy.
 Allowing a rejected visitor to pass because another visitor was never
 rejected breaks the invariant with two visitors.
+
+### Choosing a fixed set
+
+A list of groups can be literal even when no state field holds a
+group. The checker also tries sets of the same local shapes after
+its original candidates. It still checks that each literal is its
+own view before using the shape for the body.
+
+In [teams](controls/teams.spock) a desk indexes a table of workers.
+A team is a fixed set of desks. An action chooses a team and the
+invariant quantifies over the teams. The CLI recipe `prove-cutoff`
+also tries counting another worker's signature.
 
 ### Quantifying over a fixed list
 

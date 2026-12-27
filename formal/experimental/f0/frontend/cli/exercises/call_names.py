@@ -23,8 +23,13 @@ def call_names(exercise: Exercise) -> None:
         assert negative["outcome"] == dict(kind="invariant", name="State::selected"), negative
         assert [step["state"] for step in negative["trace"]] == [{"n": 0}, {"n": 2}], negative
 
-        exercise.run(path, "selected_ok", "verified-full", cwd=exercise.home, room=())
+        good = exercise.run(path, "selected_ok", "verified-full", cwd=exercise.home, room=())
         bad = exercise.run(path, "selected_bad", "refuted", cwd=exercise.home, room=())
+        if path == local:
+            generated = dict(copies=[], idle=[], generated=["Fn?0", "apply?0"])
+            assert good["generics"] == bad["generics"] == generated, (good, bad)
+        else:
+            assert "generics" not in good and "generics" not in bad, (good, bad)
         assert bad["failure"] == {"predicateFalse": {"slot": 0}} and bad["states"] == 2, bad
 
     missing = exercise.mutate("call_missing.spock", source, ("fn bump(", "fn other("))

@@ -152,7 +152,7 @@ theorem covers_layout (k : Nat) : ∀ s v, v ∈ values k s → Covers Sv.inst (
     exact covers_selection mem
   | .table s, _, m => covers_map (covers_layout k s) m
   | .keyed _ s, _, m => covers_map (covers_layout k s) m
-  | .covered _, _, m | .data [], _, m | .data (_ :: _ :: _), _, m | .bool, _, m | .atom, _, m => covers_cell m
+  | .covered _, _, m | .data [], _, m | .data (_ :: _ :: _), _, m | .bool, _, m | .range .., _, m | .atom, _, m => covers_cell m
 theorem covers_fields (k : Nat) : ∀ ss ws, ws ∈ valuesAll k ss → Covers insts (fields k ss) ws
   | [], ws, m => by
     obtain rfl : ws = [] := List.mem_singleton.mp m
@@ -230,7 +230,7 @@ theorem saved {N} : ∀ {s : Sh} {n v w}, slots s = some n → Rel N (List.range
     refine ⟨⟨t, vs, vs, rfl, rfl, fits⟩, keep.more (Nat.le_refl _) ?_⟩
     rintro is ⟨us, m, rel⟩
     exact ⟨.con t us, by simpa only [values, Nat.zero_add] using m, t, vs, us, rfl, rfl, rel⟩
-  | .bool, _, _, _, h, r | .set _, _, _, _, h, r | .table _, _, _, _, h, r
+  | .bool, _, _, _, h, r | .range .., _, _, _, h, r | .set _, _, _, _, h, r | .table _, _, _, _, h, r
   | .covered _, _, _, _, h, r | .keyed _ _, _, _, _, h, r => whole_saved h r
 theorem savedAt {N} : ∀ {rs : List (List Sh)} {n t a vs ws}, slotsAt rs = some n →
     RelAt N (List.range N) rs t vs ws → RelAt N (List.range N) rs t vs vs ∧

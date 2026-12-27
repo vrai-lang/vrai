@@ -22,7 +22,8 @@ pub struct Options {
     pub workers: usize,
     /// Print a line to stderr after each level that took the search past another second.
     pub progress: bool,
-    /// Stop with an error once this many distinct states are found.
+    /// Stop if the distinct count exceeds this limit after all initial states
+    /// or a complete BFS level (RFD0004).
     pub max_distinct: Option<u64>,
     /// About how many distinct states the search will find, as an earlier check of the model
     /// found: the seen set starts with room for them, instead of growing to it. Only a hint:

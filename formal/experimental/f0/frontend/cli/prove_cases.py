@@ -39,6 +39,119 @@ def main(binary: Path, group: str = "") -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    if group in ("", "recurrence"):
+        source = Path(__file__).resolve().parents[1] / "v11_recurrence/controls.spock"
+        for model, premise in (("finished", "witnessed"), ("separate", "impossible"),
+                               ("implicit_idle", "unknown"), ("siblings", "unknown")):
+            partial = model == "siblings"
+            row = prove(source, model, exit_code=15 if partial else 0)
+            result = row["result"]
+            proof = row.get("conditional_recurrence")
+            need(proof == result["conditional_recurrence"] == result["receipt"]["conditional_recurrence"], row)
+            need(row["request"] == result["receipt"]["request"] == result["confined"]["request"], row)
+            need(result["receipt"]["statement"] == "RecurrenceStatementV11.Claim", row)
+            need(proof["condition"] == "each-guard-eventually-always" and proof["premise"] == premise, row)
+            closed = [(e["position"], e["index"]) for e in result["confined"]["properties"] if not e["open"]]
+            need(closed == [(proof["position"], proof["index"])] and proof["index"] == 0, row)
+            if partial:
+                need(row["status"] == "incomplete" and result["confined"]["properties"][1]["open"], row)
+                need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+            else:
+                need(result["status"] == "verified-full-constrained" and not row["omissions"], row)
+
+        # The human headline must qualify the proof even if the user never reads the JSON below it.
+        text = subprocess.run([binary, "prove", source, "--model", "separate", "--local", "--backend", "kernel"],
+                              capture_output=True, text=True, check=True).stdout.splitlines()[0]
+        need("constrained implication" in text and "each binding" in text and "impossible" in text, text)
+
+        for model in ("common", "stutter", "raw", "blocked", "trapped", "bad_goal", "malformed_guard"):
+            row = prove(source, model, exit_code=15)
+            need(row["status"] == "incomplete" and "conditional_recurrence" not in row, row)
+            result = row["result"]
+            # The fallback certifies safety. Neither the property nor fairness is settled.
+            need(result["status"] == "verified-projected", row)
+            need("conditional_recurrence" not in result and "conditional_recurrence" not in result["receipt"], row)
+            need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+        if group:
+            return
+
+    if group in ("", "bounds"):
+        # Spock evaluates each range bound as a constant in 64 bits, whatever varies and whatever is reached.
+        plain = """const N: Nat;
+type P;
+type Unused = 0..=(6 - 1);
+const LOW: (0 - 2)..=0 = 0;
+fn last() -> Int { 9223372036854775807 }
+struct S { x: 0..=(1 * 1) }
+impl S {
+    action init() -> S { S { x: 0 } }
+    action next(self) -> S { any i: 0..=(2 - 1) { S { x: i } } }
+    fn ok(self) -> Bool { all i: (last() - 1)..=last() { i > self.x } }
+}
+model m {
+    type P = {a, b};
+    const N = 1;
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+}
+"""
+        keyed = """type P;
+const LOW: (0 - 2)..=0 = 0;
+struct S { flags: Map<P, Bool> }
+impl S {
+    action init() -> S { S { flags: { p -> false for p: P } } }
+    action next(self) -> S { self }
+    fn ok(self) -> Bool { true }
+}
+model m {
+    type P = {a, b};
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+}
+"""
+        counted = (keyed.replace("type P;", "const N: Nat;").replace("type P = {a, b};", "const N = 1;")
+                   .replace("Map<P, Bool>", "Map<0..N, Bool>").replace("p: P", "p: 0..N")
+                   .replace("fn ok(", "fn moves(self, after: S) -> Bool { true }\n    fn ok(")
+                   .replace("[S::ok];", "[S::ok];\n    step_properties = [S::moves];"))
+        top = "9223372036854775807"
+        # The step would give the field a value that is no Int.
+        free = (plain.replace("x: 0..=(1 * 1)", "x: Int")
+                .replace("{ i > self.x }", "{ i >= 0 && (self.x < 2 || self.x > i) }"))
+        for name, text, axis, method, edits in (
+            ("value", free, "N=0..=0", "induction", (("0..=(2 - 1)", f"({top} + 1)..=({top} + 1)"),)),
+            ("number", plain, "N=0..=2", "induction", (
+                ("(last() - 1)..=last()", "(last() + 1)..=(last() + 1)"),
+                ("0..=(1 * 1)", f"0..=({top} + 1)"),
+                ("0..=(1 * 1)", f"0..=(({top} + 1) - {top})"),
+                ("0..=(1 * 1)", f"(-{top} - 2)..=1"),
+                ("0..=(1 * 1)", f"0..=(-(-{top} - 1))"),
+                ("0..=(1 * 1)", "0..=(10000000000 * 10000000000)"),
+                ("0..=(6 - 1)", f"0..=({top} + 1)"),
+                ("all i: (last() - 1)..=last() { i > self.x }",
+                 f"if self.x == 7 {{ all i: ({top} + 1)..=({top} + 1) {{ i < 0 }} }} else {{ true }}"))),
+            ("atoms", keyed, "P", "symbolic-preservation", (
+                ("(0 - 2)..=0", f"0..=({top} + 1)"), ("(0 - 2)..=0", f"(-{top} - 2)..=0"))),
+            ("count", counted, "N=1..=2", "symbolic-preservation", (("(0 - 2)..=0", f"0..=({top} + 1)"),)),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / f"{name}.spock"
+                source.write_text(text)
+                row = prove(source, "m", axis)
+                need(row["method"] == method and not row["omissions"], row)
+                for old, new in edits:
+                    need(text.count(old) == 1, old)
+                    source.write_text(text.replace(old, new))
+                    run = subprocess.run([binary, "check", source, "--model", "m", "--json", "--no-cache"],
+                                         capture_output=True, text=True, timeout=60)
+                    outcome = json.loads(run.stdout)["outcome"]
+                    need(outcome["kind"] == "error" and "integer overflow" in outcome["message"], outcome)
+                    refused = prove(source, "m", axis, exit_code=15)
+                    need(not refused["checked"] and "range bound overflow" in refused["result"]["reason"], refused)
+        if group:
+            return
+
     if group in ("", "counterexamples"):
         for filename, model, position in (("retry_delivery", "scheduler_can_refuse", 3),
                                           ("recovery_routes", "recovery_not_inevitable", 2)):
@@ -91,12 +204,19 @@ def main(binary: Path, group: str = "") -> None:
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
             (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
              "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+            (stages.with_name("admissions.spock"), "admissions", "Holder", "2", "scanned",
+             "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
             (stages.with_name("clearances.spock"), "clearances", "Employee", "2", "cleared",
              "require !(exists c: Code { !(c in self.certs[i]) });",
              "require exists j: Employee { all c: Code { c in self.certs[j] } };", 1),
+            (stages.with_name("teams.spock"), "teams", "Worker", "2", "on_duty",
+             "require d in team && i in self.signed[d];",
+             "require d in team && exists j: Worker { j in self.signed[d] };", 2),
+            (stages.with_name("riders.spock"), "riders", "Rider", "2", "valid",
+             "require i == j;", "require true;", 3),
             (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
              "require all i: Inspector { !self.sealed[i] };",
              "require exists i: Inspector { !self.sealed[i] };", 2),
@@ -181,6 +301,19 @@ def main(binary: Path, group: str = "") -> None:
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 expected = reason[0] if reason else "one-worker views do not suffice with 2 atoms"
                 need(expected in refused["result"]["reason"], refused)
+        # Outside the declared range, even a write that satisfies scanned must fail.
+        with tempfile.TemporaryDirectory() as temp:
+            invalid = Path(temp) / "invalid.spock"
+            control = stages.with_name("admissions.spock").read_text()
+            for value in (-1, 3):
+                invalid.write_text(control.replace("update(i, 2)", f"update(i, {value})"))
+                run = subprocess.run([binary, "check", invalid, "--model", "admissions", "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+                need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
+                refused = prove(invalid, "admissions", "Holder", exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")

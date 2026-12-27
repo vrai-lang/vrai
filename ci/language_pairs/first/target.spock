@@ -1,0 +1,6 @@
+struct State { done: Bool }
+impl State {
+    action init() -> State { State { done: false } }
+    action finish(self) -> State { State { done: true } }
+}
+spec goal { init = State::init; next = State::finish; fairness = [weakly_fair(State::finish)]; }

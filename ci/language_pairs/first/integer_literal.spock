@@ -1,0 +1,15 @@
+// ExprKind.Int
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 16 - self.n } }
+    action jump(self) -> State { State { n: 17 - self.n } }
+    fn safe(self) -> Bool { self.n < 17 }
+}
+
+model integer_literal_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model integer_literal_bad { ..integer_literal_ok; next = State::jump; }

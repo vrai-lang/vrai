@@ -190,6 +190,22 @@ pub fn load(
     load_all(path, source, model).map_err(|mut errors| errors.remove(0))
 }
 
+/// Load an optimization test with ghost fields and struct lets. Cargo unifies
+/// features across workspace tests, so only this entry point opts into both.
+#[cfg(feature = "test-ghost-fixtures")]
+#[doc(hidden)]
+pub fn load_ghost_fixture(
+    path: &str,
+    source: &str,
+    model: &str,
+) -> Result<spock_ir::Program, Vec<Diagnostic>> {
+    let file = spock_syntax::parse(source).map_err(|d| vec![d])?;
+    let root = SourceRoot::infer(path);
+    let origin = lower::Origin { path, root: &root, files: &Disk };
+    lower::lower_files(&file, &origin, Some(model), lower::LowerOptions::GHOST_FIXTURE, None)
+        .map(|loaded| loaded.program)
+}
+
 /// Parses `source` and lowers `model` (or its only model) to a program, or gives the errors
 /// lowering finds, in the order the file is written: one for each constant, function and
 /// action with an error in its value or body. A parse error stops at the first. The modules
@@ -339,7 +355,13 @@ pub fn load_contracts(
     }
     let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
     let mut requests = Vec::new();
-    let loaded = lower::lower_files(&file, &origin, Some(model), false, Some(&mut requests))?;
+    let loaded = lower::lower_files(
+        &file,
+        &origin,
+        Some(model),
+        lower::LowerOptions::standard(false),
+        Some(&mut requests),
+    )?;
     Ok((loaded, requests))
 }
 

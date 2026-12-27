@@ -156,6 +156,17 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+For a
+[conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence),
+the experimental `prove --backend kernel` headline identifies the constrained
+implication on admitted fair runs. For each binding, all steps after its own
+cutoff must take that action or stutter. Under that premise the goal recurs.
+In JSON, `conditional_recurrence` carries the same occurrence, condition
+and premise as `result.receipt.conditional_recurrence`.
+A proved implication with an impossible premise is vacuous. An open sibling
+keeps the overall request incomplete even when the implication is proved.
+The CLI recipe `prove-recurrence` exercises these cases.
+
 The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
 For `voucher_life_cycle::three_vouchers`, [updates by one worker](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries)
 leave every other voucher’s view unchanged. One voucher suffices to
@@ -191,9 +202,15 @@ the cutoff checker verifies the arguments in the caller and the body
 in a fresh frame. Lean checks that both views use the same function
 text and the evaluator's remaining fuel.
 
+For a literal map, the cutoff proof can instead check that the lookup
+key and every possible result survive restriction unchanged. A missing
+key still faults. This rule does not assume that the map is total.
+
 For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
 the cutoff can include witnesses from every visited element. Lean checks
 the short-circuit order and that the same literals occur in every view.
+Choices can include [fixed sets](../formal/experimental/f0/frontend/v11_family/README.md#choosing-a-fixed-set)
+of local element types even when the state stores no such set.
 
 For [arguments passed to actions](../formal/experimental/f0/frontend/v11_family/README.md#passing-values-to-actions),
 the cutoff checker can try a local shape when a constructor alone leaves
@@ -297,6 +314,12 @@ only when every state can be projected onto any one worker.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.
+
+The experimental cutoff checker can keep [fixed integer ranges](../formal/experimental/f0/frontend/v11_family/README.md#fixed-integer-ranges)
+in each worker's state. Lean checks that the integer cases cover all
+writes and that each case passes the declared bounds at every worker
+count. The `prove-cutoff` recipe rejects writes past either endpoint,
+even when the authored invariant would allow them.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. For a computed

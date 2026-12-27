@@ -80,22 +80,24 @@ def leftOf (p : Program) (Q : V → Bool) (states : List V) : Std.TreeMap V Nat 
 
 /-- A path that goes on forever from `v`, off the goal for as long as the deadline runs. The states come last first,
 with the place where the last one goes back to. -/
-partial def avoid (p : Program) (left : Std.TreeMap V Nat V.cmp) (budget : Option Nat) (seen : List V) (v : V) :
-    List V × Ending :=
+partial def avoid (p : Program) (left : Std.TreeMap V Nat V.cmp) (trigger budget : Nat)
+    (seen : List V) (v : V) : List V × Ending :=
   let seen := v :: seen
   match changesFrom p v with
   | [] => (seen, .stutters)
   | w :: ws =>
     let late := fun x => match budget with
-      | none => true
-      | some 0 => true
-      | some (k + 1) => match left.get? x with | none => true | some r => k < r
+      | 0 => true
+      | k + 1 => match left.get? x with | none => true | some r => k < r
     let next := ((w :: ws).find? late).getD w
-    match budget, seen.reverse.findIdx? (·.same next) with
-    | none, some i => (seen, .back i)
-    | some 0, some i => (seen, .back i)
-    | some (k + 1), _ => avoid p left (some k) seen next
-    | _, none => avoid p left none seen next
+    -- While the deadline runs, only the suffix from the trigger is known
+    -- to avoid the goal. A state can occur both before and after it.
+    match seen.findIdx? (·.same next) with
+    | some d =>
+      let i := seen.length - 1 - d
+      if budget = 0 ∨ trigger ≤ i then (seen, .back i)
+      else avoid p left trigger (budget - 1) seen next
+    | none => avoid p left trigger (budget - 1) seen next
 
 def deadline (c : PastContext) (j : JudgedP) (P Q : V → Bool) (k : Nat) (states : List V) : FoundP :=
   let p := c.base
@@ -113,15 +115,18 @@ def deadline (c : PastContext) (j : JudgedP) (P Q : V → Bool) (k : Nat) (state
         reach fuel (vs.flatMap fun v => if Q v then [] else changesFrom p v) m
     .kept (.due ⟨k, treeOf (reach (states.length + 1) (states.filter P) ∅).toList⟩)
   | some _ =>
-    let from_ := pathsOfP p
-    let tries := (from_.filter fun path => match path.getLast? with | some v => late v | none => false).flatMap fun path =>
-      let (back, e) := avoid p left (some k) path.dropLast.reverse (path.getLast?.getD (.list []))
-      match Loop.of back.reverse e with
-      | none => []
-      | some l => (List.range (l.states.length + k + 2)).map fun far => (l, (⟨path.length - 1, far⟩ : Miss))
-    match tries.find? fun (l, x) => c.refutes j l x with
-    | some (l, x) => .broken l x
-    | none => .failed "no lasso"
+    let witness := (pathsOfP p).findSome? fun path => do
+      let v ← path.getLast?
+      guard (late v)
+      let trigger := path.length - 1
+      let (back, e) := avoid p left trigger k path.dropLast.reverse v
+      let l ← Loop.of back.reverse e
+      -- Each edge before a dead end is a change. Either k+1 changes
+      -- suffice, or we have already reached a goal-free loop.
+      let x : Miss := ⟨trigger, min (k + 1) (l.states.length - trigger)⟩
+      guard (c.refutes j l x)
+      return FoundP.broken l x
+    witness.getD (.failed "no lasso")
 where
   /-- A shortest path to each reachable state. -/
   pathsOfP (p : Program) : List (List V) :=

@@ -1,0 +1,15 @@
+// PathStep.Component
+struct State { n: (Int, Int) }
+impl State {
+    action init() -> State { State { n: (3, 0) } }
+    action toggle(self) -> State { State { n: (3, 1 - self.n.1) } }
+    action jump(self) -> State { State { n: (3, 2 - self.n.1) } }
+    fn safe(self) -> Bool { self.n.1 <= 1 }
+}
+
+model component_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model component_bad { ..component_ok; next = State::jump; }

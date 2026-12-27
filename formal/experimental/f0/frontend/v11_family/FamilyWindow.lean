@@ -27,6 +27,7 @@ def fieldShapes : Sh → List Sh
   | .table s | .covered s => fieldShapes s
   | .keyed m s => .data (List.replicate m []) :: fieldShapes s
   | .set s => .set s :: fieldShapes s
+  | .range lo hi => [.range lo hi]
   | .bool | .atom => []
 def rowShapes : List (List Sh) → List Sh
   | [] => []
@@ -39,7 +40,9 @@ end
 /-- A literal can fit several shapes. Try another when a candidate
 accepts the literals but does not support the body. -/
 def withFixed {α} (Γ : List Sh) (vs : List V) (check : Sh → Option α) : Option α :=
-  (.bool :: localShapes Γ).findSome? fun s => if vs.all s.still then check s else none
+  let shapes := .bool :: localShapes Γ
+  -- A fixed set can draw its element type from e.g. the keys of a map.
+  (shapes ++ shapes.map Sh.set).findSome? fun s => if vs.all s.still then check s else none
 
 theorem withFixed_spec {α Γ vs} {check : Sh → Option α} {x}
     (h : withFixed Γ vs check = some x) : ∃ s, vs.all s.still = true ∧ check s = some x := by

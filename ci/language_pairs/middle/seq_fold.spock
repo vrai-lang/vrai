@@ -1,0 +1,17 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // method.seq.fold
+    fn decimal_digits(self) -> Bool { [1, self.n].fold(0, fn(a, x) { 10 * a + x }) < 12 }
+}
+
+model decimal_digits_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::decimal_digits];
+}
+model decimal_digits_bad { ..decimal_digits_ok; next = State::jump; }

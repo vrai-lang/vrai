@@ -1,0 +1,30 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn bounded_natural(self) -> Bool {
+        let amount: 0..=2 = self.n;
+        amount.to_nat() <= 1
+    }
+    fn bounded_rate(self) -> Bool {
+        let amount: 0..=2 = self.n;
+        amount.to_rational() <= 1.0
+    }
+}
+
+model bounded_natural_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::bounded_natural];
+}
+model bounded_natural_bad { ..bounded_natural_ok; next = State::jump; }
+
+model bounded_rate_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::bounded_rate];
+}
+model bounded_rate_bad { ..bounded_rate_ok; next = State::jump; }

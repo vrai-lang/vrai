@@ -1,0 +1,38 @@
+// Each pass must match the zone published for the rider's plan.
+type Rider;
+type Plan = | Local | Regional
+type Zone = | Inner | Outer
+const PASS: Map<Plan, Zone>;
+
+struct State {
+    plans: Map<Rider, Plan>,
+    passes: Map<Rider, Zone>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            plans: { i -> Local for i: Rider },
+            passes: { i -> Inner for i: Rider },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Rider, j: Rider, plan: Plan {
+            require i == j;
+            State { plans: self.plans.update(i, plan), passes: self.passes.update(j, PASS[plan]) }
+        }
+    }
+
+    fn valid(self) -> Bool {
+        all i: Rider { self.passes[i] == PASS[self.plans[i]] }
+    }
+}
+
+model riders {
+    type Rider = {ada, ben};
+    const PASS = {Local -> Inner, Regional -> Outer};
+    init = State::init;
+    next = State::next;
+    invariants = [State::valid];
+}

@@ -1,0 +1,14 @@
+fn apply(x: Int, f: fn(Int) -> Bool) -> Bool { f(x) }
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn bounded(self) -> Bool { apply(self.n, fn(x: Int) { x < 2 }) }
+}
+model callback_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::bounded];
+}
+model callback_bad { ..callback_ok; next = State::jump; }

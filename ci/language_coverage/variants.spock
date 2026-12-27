@@ -1,0 +1,122 @@
+struct State { n: Int }
+
+fn candidate(n: Int) -> Option<Int> { if n == 1 { None } else { Some(n) } }
+fn attempt(n: Int) -> Result<Int, Int> { if n == 1 { Err(n) } else { Ok(n) } }
+fn reject_positive(n: Int) -> Result<Int, Int> { if n > 0 { Err(n) } else { Ok(n) } }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn add_four(x: Int) -> Int { x + 4 }
+    fn qualified_value(self) -> Bool { Option::Some(self.n) == Some(self.n % 2) }
+    fn missing_value(self) -> Bool { candidate(self.n).is_none() == (self.n != 0) }
+    fn default_value(self) -> Bool {
+        candidate(self.n).unwrap_or(self.n + 4) == (if self.n == 0 { 0 } else { 5 })
+    }
+    fn mapped_value(self) -> Bool {
+        let expected: Option<Int> = if self.n == 1 { None } else { Some(4) };
+        candidate(self.n).map(State::add_four) == expected
+    }
+    fn filtered_value(self) -> Bool { Some(self.n).filter(fn(x) { x != 1 }) == candidate(self.n % 2) }
+    fn chained_value(self) -> Bool { candidate(self.n).and_then(fn(x) { candidate(x + 1) }).is_none() }
+    fn successful(self) -> Bool { attempt(self.n).is_ok() == (self.n == 0) }
+    fn failed(self) -> Bool { attempt(self.n).is_err() == (self.n != 0) }
+    fn fallback(self) -> Bool {
+        attempt(self.n).unwrap_or(self.n + 4) == (if self.n == 0 { 0 } else { 5 })
+    }
+    fn mapped_success(self) -> Bool {
+        let expected: Result<Int, Int> = if self.n == 1 { Err(1) } else { Ok(4) };
+        attempt(self.n).map(State::add_four) == expected
+    }
+    fn mapped_error(self) -> Bool {
+        let expected: Result<Int, Int> = if self.n == 0 { Ok(0) } else { Err(5) };
+        reject_positive(self.n).map_err(fn(e) { e + 4 }) == expected
+    }
+    fn chained_attempt(self) -> Bool { attempt(self.n).and_then(fn(x) { attempt(x + 1) }) == Err(1) }
+}
+
+model qualified_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::qualified_value];
+}
+model qualified_value_bad { ..qualified_value_ok; next = State::jump; }
+
+model missing_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::missing_value];
+}
+model missing_value_bad { ..missing_value_ok; next = State::jump; }
+
+model default_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::default_value];
+}
+model default_value_bad { ..default_value_ok; next = State::jump; }
+
+model mapped_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::mapped_value];
+}
+model mapped_value_bad { ..mapped_value_ok; next = State::jump; }
+
+model filtered_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::filtered_value];
+}
+model filtered_value_bad { ..filtered_value_ok; next = State::jump; }
+
+model chained_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::chained_value];
+}
+model chained_value_bad { ..chained_value_ok; next = State::jump; }
+
+model successful_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::successful];
+}
+model successful_bad { ..successful_ok; next = State::jump; }
+
+model failed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::failed];
+}
+model failed_bad { ..failed_ok; next = State::jump; }
+
+model fallback_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::fallback];
+}
+model fallback_bad { ..fallback_ok; next = State::jump; }
+
+model mapped_success_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::mapped_success];
+}
+model mapped_success_bad { ..mapped_success_ok; next = State::jump; }
+
+model mapped_error_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::mapped_error];
+}
+model mapped_error_bad { ..mapped_error_ok; next = State::jump; }
+
+model chained_attempt_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::chained_attempt];
+}
+model chained_attempt_bad { ..chained_attempt_ok; next = State::jump; }

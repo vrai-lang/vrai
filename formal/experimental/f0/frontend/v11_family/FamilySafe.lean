@@ -1,6 +1,7 @@
 import FamilyCover
 import FamilyWrites
 import FamilyPoint
+import FamilyBounds
 import FamilyRead
 
 /-!
@@ -25,7 +26,6 @@ structure Uniform [Elems] (P : Nat → Program) (fs : List Core) (ts : List Act)
   acts : ∀ N, (P N).prog.acts = fillAs N ts
   next : ∀ N, (P N).next = next
   invariants : ∀ N, (P N).invariants = invs
-  bounded : ∀ N, (P N).bounded = false
   deadlock : ∀ N, (P N).deadlock = stuck
   terminal : ∀ N, (P N).terminal = none
 
@@ -192,6 +192,7 @@ theorem keep_few {N : Nat} (pos : 0 < N) {W : List Nat} {b : Nat} (small : ∀ i
 mutual
 /-- If every atom is kept, a flat value is its own view. -/
 theorem rel_own {N} : ∀ {s : Sh} {v w}, s.flat = true → Rel N (List.range N) s v w → v = w
+  | .range .., _, _, _, h => h.1
   | .bool, _, _, _, h => by
     obtain ⟨b, rfl, rfl⟩ := h
     rfl
@@ -219,6 +220,7 @@ end
 
 mutual
 theorem rel_left {N} : ∀ {s : Sh} {v w}, s.whole = true → Rel N (List.range N) s v w → Fits N s v
+  | .range .., _, _, _, h => ⟨rfl, h.2⟩
   | .bool, _, _, _, h => by
     obtain ⟨b, rfl, _⟩ := h
     exact ⟨b, rfl, rfl⟩
@@ -555,6 +557,7 @@ theorem look_nice {p : Program} {v ws} (b : Ranged p v) (z : p.terminal = none) 
   rfl
 
 theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs stuck) (free : ∀ N, K N = [])
+    (ranges : ∀ N, boundsCovered (P N) S = true)
     {rows b} (hb : bound fs ts S next init invs stuck rows = some b)
     (c : Sufficient P S (retain P S invs rows) (invariantLimit fs S invs) init b) : ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
@@ -631,7 +634,12 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
             | done => cases s
           · rw [s] at this
             cases this
-    refine ⟨ws, look_nice (p := { P N with starts := compact vs }) (fun on => by rw [show _ = false from U.bounded N] at on; cases on) (U.terminal N) moves ?_ ?_, ok⟩
+    have inBounds : Ranged (P N) v := by
+      intro on
+      have check := ranges N
+      simp only [boundsCovered, on, Bool.not_true, Bool.false_or] at check
+      exact Bounds.check_ok check fits typeDepth (by decide)
+    refine ⟨ws, look_nice (p := { P N with starts := compact vs }) inBounds (U.terminal N) moves ?_ ?_, ok⟩
     · change nice (P N).prog (P N).invariants v = true
       rw [U.invariants]
       cases h : nice (P N).prog invs v with
