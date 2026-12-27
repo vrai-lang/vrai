@@ -178,7 +178,9 @@ symbolic. Alternatives can split their inputs independently if all
 cases are safe and, when deadlock freedom is requested, at least one
 alternative guarantees a successor in all its cases. When that choice
 depends on a common input, Lean can check a different guarantee for
-each value of that input. The method remains `cutoff-enumeration`.
+each value of that input. A universal test on an output element can
+also follow from the same test on an input element when Lean checks
+equality of all its operands. The method remains `cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.

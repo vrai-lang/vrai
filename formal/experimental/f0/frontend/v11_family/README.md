@@ -149,6 +149,7 @@ under Lean's default heartbeat limit.
 | `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
 | `FamilyCells` | a simultaneous assignment for each value in a finite view |
+| `FamilyCarry` | transferring an invariant test when the operands are unchanged |
 | `FamilyBranches` | independent checks of action alternatives, including progress |
 | `FamilyCellSteps` | step preservation for all assignments in a group |
 
@@ -192,6 +193,14 @@ domain, with all alternatives checked again on every child.
 
 The independent check and the joint check share the search allowance
 across all sizes. Either must cover the whole size it proves.
+
+For [confirmation records](controls/confirmations.spock), filing and
+confirming an entry writes the same value to both maps. This settles
+the equality for that member directly. For other members the checker
+can use equality from the input invariant. Lean checks every element
+of the output domain. If a test is carried over, it must come from
+an actual element of the input domain with the same operator and equal
+operands. A new element cannot pass just because an old one did.
 
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.

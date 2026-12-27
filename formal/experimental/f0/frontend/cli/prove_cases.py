@@ -63,6 +63,8 @@ def main(binary: Path, group: str = "") -> None:
              "require r == w;", "require true;", 4),
             (stages.with_name("sessions.spock"), "sessions", "Pilot", "2", "recorded",
              "require i == j;", "require true;", 4),
+            (stages.with_name("confirmations.spock"), "confirmations", "Member", "2", "consistent",
+             "require i == j;", "require true;", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

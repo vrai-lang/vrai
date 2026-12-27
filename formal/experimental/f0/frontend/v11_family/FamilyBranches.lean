@@ -1,4 +1,4 @@
-import FamilyCells
+import FamilyCarry
 
 /-!
 # Independent case splits for action alternatives
@@ -135,16 +135,31 @@ theorem localSplit_ok {p : Program} {c : Cube} {ρ live} {r : Run} {f : Cube →
     exact ⟨ws, u, z, l ∘ k⟩
   · exact ok c _ sat h
 
-def runPart (p : Program) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Sx Bool :=
+def preserved (p : Program) (c : Cube) (s t : Sv) : Sx Bool :=
+  match holdsAll p.prog c t p.invariants with
+  | .need w => if carries p.prog c s t p.invariants then .ok true else .need w
+  | r => r
+
+theorem preserved_ok {p : Program} {c s t ρ b} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) (h : preserved p c s t = .ok b) :
+    nice p.prog p.invariants (t.inst ρ) = b := by
+  unfold preserved at h
+  split at h
+  · split at h <;> cases h
+    exact carries_ok sat (by assumption) pre
+  · exact holdsAll_ok sat h
+
+def runPart (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Sx Bool :=
   match (sinterp p.prog c n).rn env a with
   | .need w => .need w
   | .done xs false =>
-    (checkAll (fun t => holdsAll p.prog c t p.invariants) xs).bind fun good =>
+    (checkAll (preserved p c s) xs).bind fun good =>
       if good then .ok (!xs.isEmpty) else .fault
   | .done _ true => .fault
 
-theorem runPart_ok {p : Program} {c n env a ρ live} (sat : c.Sat ρ)
-    (h : runPart p c n env a = .ok live) :
+theorem runPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true)
+    (h : runPart p s c n env a = .ok live) :
     Passed p (run p.prog n (insts ρ env) a) live := by
   have r := (mirror (p := p.prog) sat n).rn env a
   unfold runPart at h
@@ -154,27 +169,28 @@ theorem runPart_ok {p : Program} {c n env a ρ live} (sat : c.Sat ρ)
   obtain ⟨good, checked, h⟩ := bind_ok h
   cases good <;> cases h
   have post := checkAll_ok (f := fun t => nice p.prog p.invariants (Sv.inst ρ t))
-    (fun _ _ => holdsAll_ok sat) checked
+    (fun _ _ => preserved_ok sat pre) checked
   exact ⟨insts ρ xs, r, by simp [insts_map, List.all_map, Function.comp_def, post], by simp [insts_map]⟩
 
-def branches (p : Program) (c : Cube) : Nat → List Sv → Act → Sx Bool
-  | n + 1, env, .arms alts => combine (· || ·) false (branches p c n env) alts
+def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
+  | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
   | n + 1, env, .any d a => (sElements c (sev p.prog c n env d)).bind fun xs =>
-    combine (· || ·) false (fun x => branches p c n (x :: env) a) xs
-  | n, env, a => localSplit c fun d => runPart p d n env a
+    combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
+  | n, env, a => localSplit c fun d => runPart p s d n env a
 
-theorem branches_ok {p : Program} {c ρ} (sat : c.Sat ρ) :
-    ∀ {n env a live}, branches p c n env a = .ok live →
+theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    ∀ {n env a live}, branches p s c n env a = .ok live →
       Passed p (run p.prog n (insts ρ env) a) live := by
   intro n
   induction n with
   | zero =>
     intro env a live h
-    exact localSplit_ok sat (fun _ _ s => runPart_ok s) h
+    exact localSplit_ok sat (fun _ _ d => runPart_ok d pre) h
   | succ n ih =>
     intro env a live h
     cases a <;>
-      try exact localSplit_ok sat (fun _ _ s => runPart_ok s) h
+      try exact localSplit_ok sat (fun _ _ d => runPart_ok d pre) h
     case arms alts =>
       rw [branches] at h
       change Passed p (runs (run p.prog n (insts ρ env)) alts) live
@@ -197,7 +213,7 @@ every input, try splitting an input the joint run needs. A successful
 child must still discharge both safety and progress. -/
 def separate (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
   match nth p.prog.acts p.next with
-  | some a => (branches p c (budget - 1) [s] a).bind fun live =>
+  | some a => (branches p s c (budget - 1) [s] a).bind fun live =>
     if !p.deadlock || live then .ok true
     else match (sinterp p.prog c (budget - 1)).rn [s] a with
       | .need w => .need w
@@ -214,7 +230,7 @@ theorem separate_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s 
   split at h
   case isFalse => split at h <;> cases h
   rename_i good
-  obtain ⟨ws, u, post, l⟩ := branches_ok sat k
+  obtain ⟨ws, u, post, l⟩ := branches_ok sat pre k
   unfold stepsWell Program.transition
   rw [enterA e, show run p.prog (budget - 1) [s.inst ρ] a = .done ws false from u]
   rcases Bool.or_eq_true_iff.mp good with d | d
