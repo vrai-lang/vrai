@@ -4104,14 +4104,15 @@ theorem verified""").encode()
         # No rule shows this one, so the whole range would be listed. The limit of memory ends that, and there is no result.
         endless = home / "endless.spock"
         endless.write_text("fn halves() -> Bool { all n in 0..=1099511627776 { n / 2 <= n } }\n"
-                           "model endless { assumptions: [halves] }\n")
+                           "model endless { assumptions = [halves]; }\n")
         kept, check.JOB_MEMORY = check.JOB_MEMORY, 3000
         try:
             answer = self.finite(dict(graph=self.graph("endless.spock", home), model="endless", consent=False, limit=2000,
                                       engine=None))
         finally:
             check.JOB_MEMORY = kept
-        assert (answer["status"], answer["reason"]) == ("unverified", "resource limit"), answer
+        assert answer["status"] == "unverified" and answer["reason"].startswith("resource limit during "), answer
+        assert answer["reason"].endswith(" for model endless at endless.spock byte 66"), answer
         # What the engine says saves work and proves nothing. Lean says the same without it, or if it is wrong.
         graph = self.graph(ASSUMED)
         for engine in (None, {"assumptions": "checked"}, {"assumptions": "undefined", "index": 3}, {"assumptions": "false", "index": 0}):
