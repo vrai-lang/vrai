@@ -217,11 +217,14 @@ private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : 
 The full safety table and continuation witnesses are shared. -/
 def responsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
     Except String (List Dead) := do
+  unless j.duties.any (·.matter == .live) do throw "expected live duties"
   let mut remaining := nodes
   let mut left := arcs
   let mut proofs := []
   for duty in j.duties do
-    let .live p := duty | throw "expected live duties"
+    let .live p := duty | do
+      unless c.owes j (build states) duty do throw "unmet state or step duty"
+      continue
     let (count, dead) ← pendingQ c states j p remaining left
     remaining := remaining - count
     left := left - dead.arcs.length
