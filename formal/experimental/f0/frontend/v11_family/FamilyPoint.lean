@@ -44,6 +44,7 @@ theorem instance_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     obtain ⟨t, vs, rfl, r⟩ := fields_rel (N := N) at_ (a := 0) h m
     rw [Nat.zero_add]
     exact ⟨t, _, _, rfl, rfl, r⟩
+  | .ordered .., _, h, _ => by cases h
   | .covered _, _, h, _ => by cases h
   | .table _, _, h, _ | .keyed _ _, _, h, _ | .set _, _, h, _ => by cases h
 theorem fields_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
@@ -93,6 +94,7 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
   | .data rs, _, _, o, h => by
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     exact congrArg (V.con t) (pointAt_view W at_ o h)
+  | .ordered .., _, _, o, _ => by cases o
   | .covered _, _, _, o, _ => by cases o
   | .keyed m s, _, _, o, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h

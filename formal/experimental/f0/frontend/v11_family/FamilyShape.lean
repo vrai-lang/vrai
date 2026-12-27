@@ -31,6 +31,8 @@ inductive Sh where
   /-- Used only in the idle check. The retained rows must cover all members. -/
   | covered (s : Sh)
   | keyed (size : Nat) (s : Sh)
+  /-- A local from a fixed choice. Its list retains the order and all entries. -/
+  | ordered (cap : Nat) (s : Sh)
 
 mutual
 def Sh.same : Sh → Sh → Bool
@@ -38,7 +40,7 @@ def Sh.same : Sh → Sh → Bool
   | .range a b, .range c d => a == c && b == d
   | .data a, .data b => Sh.sameRows a b
   | .set a, .set b | .table a, .table b | .covered a, .covered b => Sh.same a b
-  | .keyed m a, .keyed n b => (m == n) && Sh.same a b
+  | .ordered m a, .ordered n b | .keyed m a, .keyed n b => (m == n) && Sh.same a b
   | _, _ => false
 def Sh.sameRows : List (List Sh) → List (List Sh) → Bool
   | [], [] => true
@@ -79,6 +81,12 @@ theorem same_sh : ∀ {s t : Sh}, s.same t = true → s = t
   | .keyed m a, t, h => by
     cases t with
     | keyed n b =>
+      obtain ⟨size, rows⟩ := Bool.and_eq_true_iff.mp h
+      rw [eq_of_beq size, same_sh (s := a) rows]
+    | _ => cases h
+  | .ordered m a, t, h => by
+    cases t with
+    | ordered n b =>
       obtain ⟨size, rows⟩ := Bool.and_eq_true_iff.mp h
       rw [eq_of_beq size, same_sh (s := a) rows]
     | _ => cases h
@@ -129,6 +137,9 @@ def Sh.still : Sh → V → Bool
   | .bool, v => match v with | .bool _ => true | _ => false
   | .range a b, v => mem v (rangeEntries a b)
   | .data rows, v => match v with | .con t vs => Sh.stillAt rows t vs | _ => false
+  | .ordered cap s, v => match v with
+    | .list xs => decide (xs.length ≤ cap) && xs.all (Sh.still s)
+    | _ => false
   | .set s, v => match v with | .list xs => s.flat && xs.all (Sh.still s) | _ => false
   | _, _ => false
 def Sh.stillAt : List (List Sh) → Nat → List V → Bool
@@ -148,7 +159,7 @@ def Sh.whole : Sh → Bool
   | .data rows => Sh.wholeRows rows
   | .set s => s.flat
   | .table s | .keyed _ s => s.whole
-  | .covered _ => false
+  | .covered _ | .ordered .. => false
 def Sh.wholeRows : List (List Sh) → Bool
   | [] => true
   | r :: rs => Sh.wholeAll r && Sh.wholeRows rs
@@ -172,6 +183,11 @@ def Covers (N : Nat) (is : List Nat) (v : V) : Prop :=
   ∀ f, v = .list (tab N f) → ∀ i, i < N → ∀ xs, f i = .list xs →
     ∀ x ∈ xs, ∃ j ∈ is, ∃ ys, f j = .list ys ∧ x ∈ ys
 
+/-- A successful domain and its view have the same elements in the same
+order, including repetitions. Faults and gaps pass through separately. -/
+def SameList (s : Sh) (cap : Nat) (v w : V) : Prop :=
+  ∃ xs : List V, v = .list xs ∧ w = .list xs ∧ xs.length ≤ cap ∧ ∀ x ∈ xs, s.still x = true
+
 mutual
 def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
   | .bool, v, w => ∃ b, v = .bool b ∧ w = .bool b
@@ -184,6 +200,7 @@ def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
       ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)
   | .table s, v, w => ∃ f g, v = .list (tab N f) ∧ w = .list (tab is.length g) ∧
       ∀ j i, is[j]? = some i → Rel N is s (f i) (g j)
+  | .ordered cap s, v, w => SameList s cap v w
   | .covered s, v, w => Covers N is v ∧
       ∃ f g, v = .list (tab N f) ∧ w = .list (tab is.length g) ∧
         ∀ j i, is[j]? = some i → Rel N is s (f i) (g j)
@@ -253,6 +270,7 @@ theorem rel_eq {N is} (W : Win N is) : ∀ {s : Sh} {x y x' y'}, s.flat = true �
     · rintro ⟨rfl, e⟩; exact ⟨rfl, (relAt_eq W f h k).mp e⟩
     · rintro ⟨rfl, e⟩; exact ⟨rfl, (relAt_eq W f h k).mpr e⟩
   | .set _, _, _, _, _, f, _, _ => by cases f
+  | .ordered .., _, _, _, _, f, _, _ => by cases f
   | .covered _, _, _, _, _, f, _, _ => by cases f
   | .table _, _, _, _, _, f, _, _ => by cases f
   | .keyed _ _, _, _, _, _, f, _, _ => by cases f
@@ -285,6 +303,7 @@ theorem rel_still {N is} : ∀ {s : Sh} {x y}, s.flat = true → s.whole = true 
     obtain ⟨rfl, m⟩ := h
     exact ⟨mem_iff.mpr m, mem_iff.mpr m⟩
   | .atom, _, _, _, h, _ => by cases h
+  | .ordered .., _, _, h, _, _ => by cases h
   | .covered _, _, _, h, _, _ => by cases h
   | .keyed _ _, _, _, h, _, _ => by cases h
   | .table _, _, _, h, _, _ | .set _, _, _, h, _, _ => by cases h
@@ -328,7 +347,7 @@ theorem flat_fits {N is a b} (W : Win N is) (ha : N ≤ a) (hb : is.length ≤ b
     obtain ⟨t, vs, ws, rfl, rfl, r⟩ := h
     obtain ⟨l, r⟩ := flatAt_fits W ha hb (rs := rs) f r
     exact ⟨⟨t, vs, vs, rfl, rfl, l⟩, ⟨t, ws, ws, rfl, rfl, r⟩⟩
-  | .table _, _, _, f, _ | .keyed _ _, _, _, f, _ | .covered _, _, _, f, _ | .set _, _, _, f, _ => by cases f
+  | .ordered .., _, _, f, _ | .table _, _, _, f, _ | .keyed _ _, _, _, f, _ | .covered _, _, _, f, _ | .set _, _, _, f, _ => by cases f
 theorem flatAt_fits {N is a b} (W : Win N is) (ha : N ≤ a) (hb : is.length ≤ b) :
     ∀ {rs : List (List Sh)} {t vs ws}, Sh.flatRows rs = true → RelAt N is rs t vs ws →
       RelAt a (List.range a) rs t vs vs ∧ RelAt b (List.range b) rs t ws ws
@@ -377,6 +396,10 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
       exact (rel_eq W h.1 (still_rel W (s := s) (List.all_eq_true.mp h.2 x m)) r).mp rfl ▸ m
     · intro m
       exact (rel_eq W h.1 (still_rel W (s := s) (List.all_eq_true.mp h.2 y m)) r).mpr rfl ▸ m
+  | .ordered cap s, v, h => by
+    cases v <;> try cases h
+    obtain ⟨len, inside⟩ := Bool.and_eq_true_iff.mp h
+    exact ⟨_, rfl, rfl, of_decide_eq_true len, List.all_eq_true.mp inside⟩
   | .covered _, _, h => by cases h
   | .table _, _, h => by cases h
   | .keyed _ _, _, h => by cases h
@@ -425,7 +448,7 @@ def values (k : Nat) : Sh → List V
   | .atom => atoms k
   | .data rows => valuesAt k 0 rows
   | .set s => (subs (values k s)).map .list
-  | .covered _ => []
+  | .covered _ | .ordered .. => []
   | .table s => (tabs (values k s) 0 k).map .list
   | .keyed m s => (@tabs atomElems (values k s) 0 m).map .list
 def valuesAt (k : Nat) : Nat → List (List Sh) → List V
@@ -461,6 +484,7 @@ theorem rel_values {N is} : ∀ {s : Sh} {v w}, s.flat = true → Rel N is s v w
     have := relAt_values (a := 0) f h
     simpa only [values, Nat.zero_add] using this
   | .set _, _, _, f, _ => by cases f
+  | .ordered .., _, _, f, _ => by cases f
   | .covered _, _, _, f, _ => by cases f
   | .table _, _, _, f, _ => by cases f
   | .keyed _ _, _, _, f, _ => by cases f
@@ -534,6 +558,7 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
       · exact fun m => ⟨rel_values o r, x, m, r⟩
       · rintro ⟨_, x', m, r'⟩
         exact (rel_eq W o r r').mpr rfl ▸ m
+  | .ordered .., _, o, _ => by cases o
   | .covered _, _, o, _ => by cases o
   | .table s, _, o, h => by
     obtain ⟨f, g, rfl, e, h⟩ := h
@@ -635,7 +660,7 @@ def ext (k : Nat) : Sh → V → List V
   | .set s, w => match w with
     | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (old ++ new)
     | _ => []
-  | .covered _, _ => []
+  | .covered _, _ | .ordered .., _ => []
   | .keyed _ s, w => match w with
     | .list es => (entries (ext k s) es).map .list
     | _ => []
@@ -663,6 +688,7 @@ theorem holds_rel {N js i} : ∀ {s : Sh} {x y}, Rel N (js ++ [i]) s x y → s.h
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     exact ⟨t, vs, ws, rfl, rfl, holdsAt_rel h b⟩
   | .set _, _, _, _, b => by cases b
+  | .ordered .., _, _, _, b => by cases b
   | .covered _, _, _, _, b => by cases b
   | .table _, _, _, _, b => by cases b
   | .keyed _ _, _, _, _, b => by cases b
@@ -755,6 +781,7 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
       · rintro (⟨m, b⟩ | ⟨_, x', m, r'⟩)
         · exact (old b).mpr m
         · exact (rel_eq W o r r').mpr rfl ▸ m
+  | .ordered .., _, _, o, _, _ => by cases o
   | .covered _, _, _, o, _, _ => by cases o
   | .keyed m s, _, _, o, fits, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
