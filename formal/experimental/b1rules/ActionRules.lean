@@ -276,56 +276,49 @@ theorem chooseFlags {x : Ident} {p q r i j k a b source sp}
     · cases source <;> exact (one false).join ((one true).join (empty false))
     · cases source <;> exact (one true).join (empty false)
 
-theorem drawFlag {x : Ident} {p q r i k source sp} {a : Bool}
+/-- Evaluate the domain once, before binding. A fault has no iterations. -/
+theorem drawScalar {x : Ident} {p u r k source sp t kind}
     (h : Runtime (.method cs) env.vars ctx l s ρ)
-    (step : Lex.extend env.vars ⟨x.text,x.span,.flag⟩ = some (⟨x.text,x.span,.flag⟩ :: env.vars))
+    (step : Lex.extend env.vars ⟨x.text,x.span,kind⟩ = some (⟨x.text,x.span,kind⟩ :: env.vars))
+    (item : Emitted (.method cs) ctx l env.vars a kind q 255 none t)
     (body : BoundBody cs ctx hs d (push l x.text none)
-      (⟨x.text,x.span,.flag⟩ :: env.vars) fuel source) :
-    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
-      (.mk (.any [setBinder x p q r k [.mk (.bool a) i]] source) sp) := by
+      (⟨x.text,x.span,kind⟩ :: env.vars) fuel source) :
+    Walks cs ctx hs l env.vars (d+1) (max (2*q.expanded+2) fuel + 1)
+      (.mk (.any [setBinder x p u r k [a]] source) sp) := by
   obtain ⟨code,hit,typed,go⟩ := body
   obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
-  refine ⟨.over x.text (.singleton (Flat.raw (.mk (.bool a) i))) code,?_,?_,?_⟩
-  · exact readIteration (iterations valid ne rfl) hit
+  refine ⟨.over x.text (.singleton t) code,?_,?_,?_⟩
+  · refine readIteration (iterations valid ne ?_) hit
+    have result : Machine.visit 255 l true (Flat.names env.vars) none a = some t := item.read
+    rw [Machine.expression,Machine.visit]
+    simp [Machine.element,result,Machine.nonemptySet]
   · intro Γ scope
-    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
-    have lit : Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.bool a) i)) .bool :=
-      .piece (.raw (t := .scalar .bool) rfl rfl (.bool a (.inl rfl)))
-    exact ⟨.over _ (.singleton lit) inner⟩
+    obtain ⟨_,shape,ev,_⟩ := item.infer scope Machine.Signatures.empty
+    obtain ⟨inner⟩ := typed (scope.under step shape)
+    exact ⟨.over _ (.singleton ev) inner⟩
   · intro s ρ rel n enough depth
-    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
-    have one := go (rel.enter step (.flag a) .flag (.inl rfl) []) (n+3) (by omega) depth
-    cases a <;> cases source <;> exact one.join (empty false)
-
-theorem drawInteger {x : Ident} {p q r i k source sp} {a : Int} (fit : Lex.fits a = true)
-    (h : Runtime (.method cs) env.vars ctx l s ρ)
-    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
-    (body : BoundBody cs ctx hs d (push l x.text none)
-      (⟨x.text,x.span,.int⟩ :: env.vars) fuel source) :
-    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
-      (.mk (.any [setBinder x p q r k [.mk (.int a) i]] source) sp) := by
-  obtain ⟨code,hit,typed,go⟩ := body
-  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
-  refine ⟨.over x.text (.singleton (Flat.raw (.mk (.int a) i))) code,?_,?_,?_⟩
-  · exact readIteration (iterations valid ne rfl) hit
-  · intro Γ scope
-    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
-    have lit : Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int a) i)) .int :=
-      .piece (.raw (t := .scalar .int) rfl rfl (.int a (.inl rfl)))
-    exact ⟨.over _ (.singleton lit) inner⟩
-  · intro s ρ rel n enough depth
-    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
-    have one := go (rel.enter step (.int a) .int (.inl rfl) []) (n+3) (by omega) depth
-    have bounds := of_decide_eq_true fit
-    have ok : SourceSem.inRange a = true := by
-      simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+3 := ⟨n-3,by omega⟩
+    have val := item.uniform rel
+    have known := val.known (n+1) (by omega)
+    have ty : SourceSem.domainTyWith ctx (SourceSem.tyOf ctx (n+2) s.tys)
+        (.in_ (.mk (.set [a]) r)) = SourceSem.tyOf ctx (n+1) s.tys a := by
+      simp only [SourceSem.domainTyWith,SourceSem.tyOf,List.map_cons,List.map_nil]
+      generalize SourceSem.tyOf ctx (n+1) s.tys a = y at known ⊢
+      cases known <;> rfl
+    have seen := val.run [] n (by omega) depth (fun _ => none)
+    change Related _ _ (t.eval depth ρ) at seen
     dsimp only
     rw [SourceSem.run,Machine.Step.run]
     simp only [setBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
-      SourceSem.domain,SourceSem.eval,SourceSem.support,SourceSem.mapM',ok,ite_true,
-      Machine.Term.eval,Machine.Term.evalIn,Flat.raw,Machine.Site.eval,Raw.observeRaw,
-      Raw.literal,bounds]
-    cases source <;> exact one.join (empty false)
+      SourceSem.domain,SourceSem.eval,SourceSem.support,SourceSem.mapM',ty,
+      Machine.Term.eval,Machine.Term.evalIn]
+    unfold Machine.Term.eval at seen
+    generalize SourceSem.eval n ctx s a = y, t.evalIn depth (fun _ => none) ρ = z at seen ⊢
+    cases seen with
+    | fault => exact empty true
+    | ok same =>
+      have one := go (rel.enter step same known (.inl rfl) []) (n+2) (by omega) depth
+      cases same <;> cases source <;> exact one.join (empty false)
 
 private def ordered (a b : Int) :=
   if a = b then [a] else if a < b then [a,b] else [b,a]
