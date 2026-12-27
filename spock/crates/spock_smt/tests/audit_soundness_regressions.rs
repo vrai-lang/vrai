@@ -2517,3 +2517,44 @@ fn multiplicative_countdowns_check_bounds_and_short_circuit() {
     assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
     assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
 }
+
+#[test]
+fn indexed_right_folds_respect_order_bounds_and_combiner_faults() {
+    let check = |step: &str, position: &str, start: i64, expected: i64| {
+        let source = format!(
+            r#"
+            const END: Int = 0;
+            fn combine(x: Int, acc: Int) -> Int {{ {step} }}
+            fn fold(xs: Seq<Int>, i: Int) -> Int {{
+                if i == xs.len() {{ END }} else {{ combine(xs[i], fold(xs, {position})) }}
+            }}
+            struct State {{ result: Int }}
+            impl State {{
+                action init() -> State {{ State {{ result: fold([2,5,3], {start}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.result == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let combine = "x + 10 * acc";
+    for (start, n) in [(0, 352), (1, 35), (3, 0)] {
+        assert_eq!(check(combine, "i + 1", start, n), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(combine, "i + 1", 0, 253);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for (op, start) in [(combine, -1), (combine, 4), ("acc + 1 / (x - 5)", 0)] {
+        let (pr, sym) = check(op, "i + 1", start, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check(combine, "i", 0, 352);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
