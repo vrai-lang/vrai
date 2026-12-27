@@ -290,4 +290,18 @@ theorem localGuard_disabled : SourceSem.step localGuardCtx (row 7 3 true) =
 theorem localGuard_fault : SourceSem.step localGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- False masks a constant fault. True still evaluates the divisor from the state.
+def literalGuard : Graph := graph% "literalGuard"
+def literalGuardCtx := ((ready literalGuard "calls").get (by decide +kernel)).1
+
+theorem literalGuard_translates : Translates literalGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce literalGuard "calls").get (by decide +kernel)) (by rfl')
+theorem literalGuard_enabled : SourceSem.step literalGuardCtx (row 8 3 true) =
+    .done [row 9 3 true,row 9 3 true,row 8 3 false,row 8 1 true,row 9 3 true] false := by rfl'
+theorem literalGuard_disabled : SourceSem.step literalGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem literalGuard_fault : SourceSem.step literalGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

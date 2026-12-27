@@ -4,8 +4,9 @@ CP1 through CP3 exercise the strict B1 source compiler against its frozen
 419-object library without issuing certificates. CP4 uses the integrated
 P1 installed driver. The two Lean checks have distinct roles.
 
-* ScalarExtension reads receiver fields, local bindings and checked literals through the
-  prefix-independent B1 rules. Addition, subtraction, multiplication, division, remainder,
+* ScalarExtension reads receiver fields, local bindings, Boolean literals and
+  checked integer literals through the prefix-independent B1 rules.
+  Addition, subtraction, multiplication, division, remainder,
   integer comparisons (`<`, `>`, `>=`, `<=`, `==`, `!=`),
   Boolean negation, short-circuit conjunction, disjunction and implication, and
   membership in two written integer literals compose over those operands.

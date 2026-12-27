@@ -138,6 +138,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("require 7 % self.a in {0, 1}", "let divisor = self.a; require 7 / divisor > 1"),
     ),
     (
+        "literalGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "(false && 7 / 0 < 1) || (true && 7 / self.a < 1)"),
+    ),
+    (
         "calls_order",
         HERE / "calls.spock",
         (CALLS, "any { self.flip(), self.bump(), self.bump() }"),
