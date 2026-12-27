@@ -212,6 +212,23 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         self.assertIn("conflicting evidence", found["reason"])
 
 
+class ClosureProducts(unittest.TestCase):
+    def test_one_product_uses_the_closure_parts_and_both_are_required(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],
+                    listedSteps=False, constrained=False, temporal=True, behavior=False,
+                    fair=False, past=False, branching=False, chances=False, confined=False,
+                    composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+        modules = check["slices"](plan)
+        parts = {f"Part{at}" for at in ("00", "01", "10", "11")}
+        self.assertEqual(modules["Product0"][0], parts)
+        for part in parts:
+            self.assertIn("Product0Data", modules[part][0])
+            self.assertNotIn("Product1Data", modules[part][0])
+        self.assertEqual(len(modules["Product1"][0]), len(parts))
+        self.assertTrue({"Product0", "Product1"} <= modules["Verify"][0])
+
+
 class FiniteFallback(unittest.TestCase):
     def run_searched(self, engine: dict, outcomes: dict[tuple[bool, bool], dict]) -> tuple[dict, list[tuple[bool, bool]]]:
         check = runpy.run_path(str(HERE / "check.py"))

@@ -3654,13 +3654,13 @@ print(json.dumps(result))
             (job / "missing.json").write_text(json.dumps(temporal))
             self.recompiled(f"product missing its {side} start", job, "Product0Data",
                             '"temporal.json"', '"missing.json"', "mismatch")
-        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
+        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "j0_")
         self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
-        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
-        self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1 w_ j0_", "mismatch")
+        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ c_0.2 begins0", "mismatch")
+        self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1.1 w_ j0_", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_.1)",
-                        "(Fast.reached starts c_0.1)", "mismatch")
+                        "(Fast.reached starts c_0.1.1)", "mismatch")
         verify = (job / "Verify.lean").read_text()
         inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
             "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)

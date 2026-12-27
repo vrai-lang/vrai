@@ -880,7 +880,10 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
 
     def predicate(name: str, args: str) -> str:
         if plan["route"] == "slots":
-            return f"Fast.onSteps judging.base (judging.{name}With {args})"
+            # Match the projection in Fast.Joint.step so the kernel can share
+            # the transition. Fast.judged still requires judging.base.
+            base = "mapped.steps.context.base" if plan["maps"] and plan["depth"] and name == "passes" else "judging.base"
+            return f"Fast.onSteps {base} (judging.{name}With {args})"
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
@@ -1190,9 +1193,18 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
-    joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
+    separate = state_checks(plan)
+    # Keep at most one product in memory while checking the slot table.
+    along = separate.get("Product0") if depth and plan["maps"] and not held and plan["route"] == "slots" else None
+    if along:
+        verb, space, of = f"alongslice {along.predicate}", "Fast.Along", f"mapped {along.predicate}"
+    joins = "".join(f"theorem {'combined' if along and not at else 'c_' + at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
+    if along:
+        joint = (joins + "theorem c_ : Fast.Joint.Covered false mapped t_ t_ := combined.1\n"
+                 + f"theorem {along.each}_ : EachState {along.predicate} t_ := combined.2\n")
+        joins = ""
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
     if not held and plan["holding"]:
@@ -1209,7 +1221,6 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
     body = "c_.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
-    separate = state_checks(plan)
     if plan["route"] == "slots" and "Ways" in separate:
         # The raw transition checks need the closure itself as well as reachability.
         temporal = "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body) for i in range(len(plan["holding"])))
@@ -1240,6 +1251,12 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         if name in separate:
             check = separate[name]
             modules[name + "Data"] = ({"Subject"}, check.declarations)
+            if along and name == "Product0":
+                parts = {f"Part{at}" for at in paths}
+                for part in parts:
+                    modules[part][0].add(name + "Data")
+                modules[name] = (parts, joint)
+                continue
             checks = {f"{name}At{at}": ({name + "Data"}, check.leaf(at)) for at in paths}
             modules.update(checks)
             modules[name] = (set(checks), body)
