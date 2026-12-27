@@ -83,4 +83,21 @@ theorem division_truncates : SourceSem.step divisionCtx (row (-8) 0 true) =
     .done [row (-7) 0 true,row (-7) 0 true,row (-8) 0 false,row (-8) 1 true,
       row (-7) 0 true] false := by rfl'
 
+-- Compare two computed integers. Equality disables the branch. A fault
+-- in the right operand must still be reported beside the other choices.
+def comparison : Graph := graph% "comparison"
+def comparisonCtx := ((ready comparison "calls").get (by decide +kernel)).1
+
+theorem comparison_admitted : accepted comparison "calls" = true := by decide +kernel
+theorem comparison_translates : Translates comparison "calls" :=
+  Rules.translates comparison_admitted (loads (by decide +kernel))
+    (c := (Machine.produce comparison "calls").get (by decide +kernel)) (by rfl')
+
+theorem comparison_equal : SourceSem.step comparisonCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem comparison_less : SourceSem.step comparisonCtx (row 4 4 true) =
+    .done [row 5 4 true,row 5 4 true,row 4 4 false,row 4 1 true,row 5 4 true] false := by rfl'
+theorem comparison_fault : SourceSem.step comparisonCtx (row 1 0 true) =
+    .done [row 2 0 true,row 2 0 true,row 1 0 false,row 2 0 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

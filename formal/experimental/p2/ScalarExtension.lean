@@ -7,12 +7,12 @@ open Surface F0029 Strict
 
 abbrev Reading := Lex.Value × Size
 
-def binary (k : Lex.Kind) (x y : Option Reading) : Option Reading := do
+def binary (k out : Lex.Kind) (x y : Option Reading) : Option Reading := do
   let a ← x
   let b ← y
   guard (a.1.kind == k)
   guard (b.1.kind == k)
-  return (⟨k,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
+  return (⟨out,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
 
 def pairSize := node [leaf,leaf]
 
@@ -53,9 +53,10 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
   | n+1, e =>
     let child := read env table flat n
     match e with
-    | .mk (.binary .div a b) _ => binary .int (child a) (child b)
-    | .mk (.binary .rem a b) _ => binary .int (child a) (child b)
-    | .mk (.binary .and a b) _ => binary .flag (child a) (child b)
+    | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
+    | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
+    | .mk (.binary .lt a b) _ => binary .int .flag (child a) (child b)
+    | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
     | _ => do
@@ -132,6 +133,38 @@ theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
           cases cb with
           | fault => exact .fault
           | ok sb => cases sb with | int j => first | exact quotient i j | exact remainder i j
+
+theorem lessResult (x : Result mode bs ctx l s ρ a .int u ta)
+    (y : Result mode bs ctx l s ρ b .int v tb) :
+    Result mode bs ctx l s ρ (.mk (.binary .lt a b) sp) .flag (node [u,v]) (.lt ta tb) := by
+  constructor
+  · intro n hn
+    obtain ⟨_,rfl,_,_⟩ := room hn
+    exact .flag
+  · intros; rfl
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+    cases Option.some.inj ht
+    cases Option.some.inj hw
+    exact ⟨.bool,rfl,⟨.lt p q⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨m,rfl,ha,hb⟩ := room hn
+    have ca := x.run xs m ha depth δ
+    have cb := y.run xs m hb depth δ
+    rw [SourceSem.eval,Machine.Term.evalIn]
+    simp only [SourceSem.support]
+    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+    generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+    cases ca with
+    | fault => exact .fault
+    | ok sa =>
+      cases sa with
+      | int i =>
+        cases cb with
+        | fault => exact .fault
+        | ok sb => cases sb with | int j => exact .ok (.flag (decide (i < j)))
 
 theorem andResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :
