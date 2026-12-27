@@ -326,12 +326,15 @@ def membershipKeys (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
   constantMembers env cap e
 
 /-- In an invariant like `all r { all k { k in self.sent[r] ... } }`, a
-single row gets a separate obligation per member. Recognize direct reads
-with the row bound outside the member. A field path ends in 0 for the
-value of a map. Other uses retain their usual whole-set representation. -/
+single row gets a separate obligation per member. A subset test likewise
+checks each member of its left operand against the right. A field path
+ends in 0 for the value of a map. -/
 private partial def memberReads (state : Nat) : Core → List (List Nat)
   | .op .mem [.var k, .op .get [.op (.proj f) [.var s], .var r]] =>
     if s == state && k < r && r < s then [[f, 0]] else []
+  | .op .subset [.op .get [.op (.proj f) [.var s], .var r], rhs] =>
+    let rest := memberReads state rhs
+    if s == state && r < s then [f, 0] :: rest else rest
   | .ite a b c => memberReads state a ++ memberReads state b ++ memberReads state c
   | .all a b | .exists_ a b | .let_ a b => memberReads state a ++ memberReads (state + 1) b
   | .op _ args | .call _ args => args.flatMap (memberReads state)
