@@ -101,6 +101,11 @@ successful run, including its full list of starts.
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
 
+Both safety methods read a tuple as a product with one constructor, just as the compiler does.
+Its components keep their order and must each have a supported shape. For example,
+[`controls/tuple.spock`](controls/tuple.spock) relates a map entry in `flags.0` to the Boolean in
+`flags.1`. The symbolic and cutoff proofs both check this invariant for every positive node count.
+
 ## The proof by cutoff
 
     family_safe p "graph.json" "model" "T"

@@ -363,6 +363,18 @@ model writes {
         assert unset_number["varying"][0]["domain"] == "0..=9223372036854775807"
         assert "anchor" not in unset_number["varying"][0]
 
+        # Setting a local flag without its shared flag breaks the tuple invariant.
+        flags = Path(__file__).resolve().parents[1] / "v11_family/controls/tuple.spock"
+        assert prove(flags, "pair", "Node")["scope"] == "every"
+        source.write_text(flags.read_text().replace("true), true", "true), false"))
+        check = subprocess.run([binary, "check", source, "--model", "pair", "--no-cache", "--json"],
+                               capture_output=True, timeout=60)
+        report = json.loads(check.stdout)
+        assert report["outcome"]["kind"] == "invariant" and report["trace"], report
+        broken = prove(source, "pair", "Node", exit_code=15)
+        assert broken["scope"] == "every" and not broken["checked"], broken
+        assert "consistent does not hold after a step" in broken["result"]["reason"], broken
+
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]).resolve(), sys.argv[2:] == ["sets"])

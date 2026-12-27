@@ -732,6 +732,10 @@ def main() -> None:
         family.graph(name, HERE / f"controls/{name}.spock")
     family.proved("Plain", family.safe("plain", "three", kind) + stated("plain", "three", kind), ["plain.every", "plain.source"])
     print("safe     controls/plain.spock", flush=True)
+    # Exercise cutoff directly, even when the driver closes the tuple by symbolic preservation.
+    family.graph("flags", HERE / "controls/tuple.spock")
+    family.proved("TupleCutoff", family.safe("flags", "pair", "Node") + stated("flags", "pair", "Node"),
+                  ["flags.every", "flags.source"])
     # Admission looks at the names of the atoms here, and the claim says that symmetry is not covered.
     family.proved("Symmetric", family.safe("symmetric", "three", kind) + stated("symmetric", "three", kind, scope="symmetry@4"),
                   ["symmetric.every", "symmetric.source"])
