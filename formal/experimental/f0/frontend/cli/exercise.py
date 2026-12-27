@@ -1978,6 +1978,14 @@ model counter {
         (valid / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
         check.prove(self.lean, self.lib, valid, inputs)
         assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full"
+        assert 'tablec "cert.json"' in (valid / "Subject.lean").read_text()
+        assert 'refineslice listed "slots_0.json" "0"' in (valid / "Part0.lean").read_text()
+        # A plain slice or one large reduction proves the same claim.
+        (valid / "Chunks.lean").write_text("""import Part0
+#check targets_001.left
+#check targets_001.right
+""")
+        check.compile_module(self.lean, self.lib, valid, "Chunks")
         self.place("last.spock", wide.replace("other.credit < 33", "other.credit != (self.credit + 7) % 33"))
         bad, _ = self.job("last-target", "last.spock", "counter", self.home, propose=False)
         for file in ("cert.json", "plan.json", "slots_0.json", "Subject.lean", "Part0.lean"):
