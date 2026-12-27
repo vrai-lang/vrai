@@ -5830,6 +5830,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 {
                     Bound::TypeOk
                 } else if matches!(coll.kind, ExprKind::Field(..))
+                    // Preserve the refusal for abstract sorts. They do not
+                    // have a fixed domain across model instantiations.
+                    && !self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
                     && matches!(self.enc.p.tys[coll.ty.index()], Type::Set(_))
                     && matches!(
                         self.enc.p.tys[k.index()],
