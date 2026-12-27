@@ -41,7 +41,7 @@ declared invariants on every combination that this allows. -/
 def retain (P : Nat → Program) (S : Sh) (invs : List Nat) (rows : Replay) (N : Nat) (v : V) : Bool :=
   match rows with
   | .invariants => nice (P N).prog invs v
-  | .workers xs => (List.range N).all fun i => mem (point i S v) xs
+  | .workers ps => (List.range N).all fun i => ps.has (point i S v)
   | .pairs peers => peers.keep S N v
 
 abbrev FilterAt := Nat → V → Bool
@@ -50,8 +50,7 @@ abbrev FilterAt := Nat → V → Bool
 def pool (S : Sh) (keep : FilterAt) (rows : Replay) : Nat → List V
   | 0 => match rows with
     | .invariants => (values 0 S).filter (keep 0)
-    | .workers xs => compact (xs.map (shared S))
-    | .pairs ps => compact (ps.keys.map (shared S))
+    | .workers ps | .pairs ps => compact (ps.keys.map (shared S))
   | k + 1 => ((pool S keep rows k).flatMap (ext k S)).filter (keep (k + 1))
 
 /-- Check closure and requested deadlock freedom at every transition size.
@@ -372,7 +371,7 @@ theorem retain_local (T : ∀ N, (P N).prog.funcs = fills N fs) {m} (hi : widI f
     LocalFilter S (retain P S invs rows) (filterWidth rows m) := by
   cases rows with
   | invariants => exact fun _ v => nice_view T hi v
-  | workers xs =>
+  | workers ps =>
     intro N v
     simp only [retain, List.all_eq_true, List.mem_range, List.all_eq_false]
     constructor
@@ -412,15 +411,14 @@ theorem pool_view {rows m} (locality : LocalFilter S (retain P S invs rows) m)
     | invariants =>
       obtain ⟨u, m, r⟩ := view W whole fits
       exact ⟨u, List.mem_filter.mpr ⟨m, (locality N v).1 good [] W u r⟩, r⟩
-    | workers xs =>
+    | workers ps =>
       have h := List.all_eq_true.mp good 0 (List.mem_range.mpr pos)
-      exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, mem_iff.mp h, rfl⟩), shared_view whole fits⟩
+      exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.has_key h, rfl⟩), shared_view whole fits⟩
     | pairs ps =>
       have i := List.mem_range.mpr pos
       have h := List.all_eq_true.mp (List.all_eq_true.mp good 0 i) 0 i
-      change (!((ps.lookup (point 0 S v)).1 == 0)) = true at h
-      simp only [Bool.not_eq_true', beq_eq_false_iff_ne] at h
-      exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.mem_keys h, rfl⟩), shared_view whole fits⟩
+      change ps.has (point 0 S v) = true at h
+      exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.has_key h, rfl⟩), shared_view whole fits⟩
   | n + 1, is, len, W => by
     rcases List.eq_nil_or_concat is with rfl | ⟨js, i, rfl⟩
     · cases len

@@ -1,0 +1,49 @@
+// Each artist gathers colors, seals the proof, then displays the poster.
+type Color;
+type Artist;
+
+struct State {
+    colors: Map<Artist, Set<Color>>,
+    sealed: Map<Artist, Bool>,
+    displayed: Map<Artist, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            colors: {a -> {} for a: Artist},
+            sealed: {a -> false for a: Artist},
+            displayed: {a -> false for a: Artist},
+        }
+    }
+
+    action next(self) -> State {
+        any a: Artist {
+            any {
+                any c: Color {
+                    Self { ..self, colors: self.colors.update(a, self.colors[a] | {c}) }
+                },
+                {
+                    require self.colors[a] == {c for c: Color};
+                    Self { ..self, sealed: self.sealed.update(a, true) }
+                },
+                {
+                    require self.sealed[a];
+                    Self { ..self, displayed: self.displayed.update(a, true) }
+                },
+            }
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all a: Artist { self.displayed[a] ==> all c: Color { c in self.colors[a] } }
+    }
+}
+
+model posters {
+    type Artist = {east, west};
+    type Color = {red, green, blue, black, white};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

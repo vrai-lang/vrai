@@ -164,6 +164,13 @@ predicate for all small states as before. A missing pair needs at most
 two witnesses. The projection lemma preserves both workers' views and
 whether the indices are equal. The replay size is independent of the cutoff.
 
+Both checks use a search tree of individual views. The one-worker
+check requires a nonzero entry. Lean proves that a successful lookup
+implies membership even for an unsorted tree. An omitted or misplaced
+entry can still block the checks of starts and successor closure.
+The `prove-cutoff` recipe checks [posters](controls/posters.spock),
+where each artist can hold any subset of five colors.
+
 The replay checks can start with the shared fields of each proposed
 worker view. Every retained state has at least one worker, so Lean can
 take worker zero's view and erase its own entries. The result is a

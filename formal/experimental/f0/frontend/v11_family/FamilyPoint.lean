@@ -148,6 +148,9 @@ def Peers.lookup (v : V) : Peers → Nat × Nat
     | .eq => (bit, mask)
     | .gt => lookup v right
 
+/-- The one-worker check needs only a nonzero entry for this point. -/
+def Peers.has (rows : Peers) (v : V) : Bool := !((rows.lookup v).1 == 0)
+
 def Peers.allow (rows : Peers) (same : Bool) (x y : V) : Bool :=
   let (bit, mask) := rows.lookup x
   if same then !(bit == 0) else !((mask &&& (rows.lookup y).1) == 0)
@@ -175,7 +178,7 @@ theorem Peers.view {N is} {i j x y : Nat} {S : Sh} {v w} (rows : Peers) (W : Win
 checked in every case, even when replay rejects unreachable states. -/
 inductive Replay where
   | invariants
-  | workers (xs : List V)
+  | workers (rows : Peers)
   | pairs (rows : Peers)
 
 /-! ## Starting a replay from its shared fields
@@ -296,7 +299,7 @@ def Peers.keys : Peers → List V
 
 /-- Even an ill-formed search tree can return a nonzero bit only for
 a stored point. No sorting or uniqueness assumption is needed. -/
-theorem Peers.mem_keys {v : V} : ∀ {rows : Peers}, (rows.lookup v).1 ≠ 0 → v ∈ rows.keys
+private theorem Peers.mem_keys {v : V} : ∀ {rows : Peers}, (rows.lookup v).1 ≠ 0 → v ∈ rows.keys
   | .empty, h => (h rfl).elim
   | .node x b mask l r, h => by
     simp only [Peers.lookup] at h
@@ -305,5 +308,9 @@ theorem Peers.mem_keys {v : V} : ∀ {rows : Peers}, (rows.lookup v).1 ≠ 0 →
     · exact .inr (.inl (mem_keys (rows := l) h))
     · exact .inl (cmp_eq.mp (by assumption))
     · exact .inr (.inr (mem_keys (rows := r) h))
+
+theorem Peers.has_key {v : V} {rows : Peers} (h : rows.has v = true) : v ∈ rows.keys := by
+  simp only [has, Bool.not_eq_true', beq_eq_false_iff_ne] at h
+  exact mem_keys h
 
 end F0.V11.Family

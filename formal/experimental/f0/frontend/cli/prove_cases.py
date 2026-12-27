@@ -214,6 +214,8 @@ model m {
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
+            (stages.with_name("posters.spock"), "posters", "Artist", "2", "complete",
+             "require self.sealed[a];", "require exists other: Artist { self.sealed[other] };", 1),
             (stages.with_name("assembly.spock"), "assembly", "Worker", "2", "complete",
              "require self.arrived == {w for w: Worker};", "require !self.arrived.is_empty();", 2),
             (stages.with_name("registry.spock"), "registry", "Worker", "2", "complete",
