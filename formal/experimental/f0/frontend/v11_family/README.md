@@ -280,6 +280,16 @@ in the source.
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
 
+A lookup in a literal map can use a separate rule. Lean checks that
+the key has the same value on both sides of a restriction and that
+every row contains a value that can stay unchanged at the requested
+shape. Both lookups follow the same rows in order. A missing key
+faults on both sides and still blocks a proof of fault freedom.
+
+In [riders](controls/riders.spock), a fixed map gives the zone for
+each plan. A change of plan must update the same rider's pass. The
+`prove-cutoff` recipe also tries a copy that updates another pass.
+
 ### Comparing entire maps
 
 A difference at a fixed key survives a view if equality at that key
