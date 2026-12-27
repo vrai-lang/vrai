@@ -1,12 +1,20 @@
 """Negative controls on actual pilot records. No proof runner required."""
+from contextlib import chdir
+import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from cases import HERE
-from inventory import load_catalog, symbols, variants
+from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
 from hosted import affected
+from report import render
+from run import digest
 from validate import ALL, evaluate, read_evidence
 
 
@@ -93,6 +101,66 @@ class Controls(unittest.TestCase):
 
 
 class Refresh(unittest.TestCase):
+    def test_inventory_refresh_without_measurement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(HERE, root / HERE)
+            for line in (HERE / "sources.sha256").read_text().splitlines():
+                source = Path(line.split()[1])
+                (root / source).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, root / source)
+            (root / "spock/examples").symlink_to(Path("spock/examples").resolve())
+            with chdir(root):
+                with Path("spock/crates/spock_types/src/lower.rs").open("a") as f:
+                    f.write("\n// implementation change\n")
+                with self.assertRaisesRegex(ValueError, "source drift"):
+                    render(snapshot())
+                (HERE / "sources.sha256").write_text(fingerprints())
+                data = snapshot()
+                evaluate(data, data["revision"], ALL)
+                data["run"] = "0" * 32
+                with self.assertRaisesRegex(ValueError, "stale harness"):
+                    evaluate(data, data["revision"], ALL)
+                catalog = HERE / "catalog.tsv"
+                with catalog.open("a") as f:
+                    f.write("Interactions\tnew.untested\tUntested interaction\t-\n")
+                (HERE / "version.txt").write_text(f"3 {digest(catalog)} Add interaction\n")
+                body = render(snapshot())
+                self.assertIn("new.untested", body)
+                self.assertIn("Inventory v3", body)
+
+    def test_inventory_only_selects_nothing(self):
+        for name in ("sources.sha256", "catalog.tsv", "version.txt"):
+            with self.subTest(name=name):
+                self.assertEqual(affected([str(HERE / name)]), [])
+
+    def test_fixture_refresh_does_not_depend_on_snapshot_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copytree(HERE, root / HERE)
+            (root / "spock").symlink_to(Path("spock").resolve())
+            (root / "formal").symlink_to(Path("formal").resolve())
+            bound = HERE / "bounds.spock"
+            with chdir(root):
+                with bound.open("a") as f:
+                    f.write("\n// updated import\n")
+                with self.assertRaisesRegex(ValueError, "stale source"):
+                    render(snapshot())
+                self.assertEqual(affected([str(bound)]), ["UseImports.Path"])
+                output = root / "selection"
+                subprocess.run([sys.executable, "-B", HERE / "hosted.py", "select"], check=True,
+                               env=dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch",
+                                        GITHUB_OUTPUT=str(output)))
+                self.assertEqual(json.loads(output.read_text().removeprefix("rows=")), list(ALL))
+        workflow = Path(".github/workflows/language-coverage.yml").read_text()
+        before, measure = workflow.split("\n  measure:\n")
+        selector = before.split("\n  select:\n")[-1]
+        self.assertIn("just -f hosted.just select", selector)
+        self.assertNotIn("just check", selector)
+        self.assertNotIn("needs:", selector)
+        self.assertIn("    needs: select\n", measure)
+        self.assertIn("just check", before)
+
     def test_changed_import_runs_consumers_only(self):
         self.assertEqual(affected([str(HERE / "bounds.spock")]), ["UseImports.Path"])
         self.assertEqual(affected([str(HERE / "visits.spock")]), ["fair.visits", "constrained.fair.visits"])

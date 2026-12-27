@@ -23,6 +23,19 @@ permissions:
 
 jobs:
   inventory:
+    if: github.event_name != 'workflow_dispatch'
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - run: just check
+        working-directory: ci/language_coverage
+
+  # Stale fixtures must block merging without blocking evidence collection.
+  select:
     timeout-minutes: 10
     outputs:
       rows: ${{ steps.selection.outputs.rows }}
@@ -33,9 +46,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
-      - run: just check
-        working-directory: ci/language_coverage
-
       - id: selection
         working-directory: ci/language_coverage
         env:
@@ -43,8 +53,8 @@ jobs:
         run: just -f hosted.just select
 
   measure:
-    needs: inventory
-    if: needs.inventory.outputs.rows != '[]'
+    needs: select
+    if: needs.select.outputs.rows != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -66,7 +76,7 @@ jobs:
           product: dump
       - working-directory: ci/language_coverage
         env:
-          SELECTED: ${{ needs.inventory.outputs.rows }}
+          SELECTED: ${{ needs.select.outputs.rows }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: just -f hosted.just run
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -80,7 +90,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [inventory, measure]
+    needs: [inventory, select, measure]
     permissions:
       actions: read
       contents: read

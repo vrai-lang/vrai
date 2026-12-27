@@ -18,9 +18,10 @@ from validate import ALL, evaluate, unique
 def affected(changed):
     touched = {p for p in changed if p.startswith(str(HERE) + "/")}
     graph = {key: {p for entry, _ in pair for p in files(entry)} for key, pair in ALL.items()}
-    # A collector, validator, catalogue or policy edit can affect every request.
+    # A collector, validator or policy edit can affect every request.
     # Evidence, prose and the fast checks alone have no runtime consumers.
-    offline = {"README.md", "test_matrix.py", "report.py", "history.py", ".gitignore",
+    offline = {"sources.sha256", "catalog.tsv", "version.txt", "README.md", "test_matrix.py",
+               "report.py", "history.py", ".gitignore",
                "evidence.json", "evidence.sha256", "snapshot.json", "snapshot.lock", "previous.json"}
     shared = touched - set().union(*graph.values()) - {str(HERE / name) for name in offline}
     return [key for key, paths in graph.items() if shared or touched & paths]
@@ -51,7 +52,9 @@ def run():
     data = json.loads(raw.read_text(), object_pairs_hook=unique)
     results = evaluate(data, head, selected)
     require(data["measurement"]["runner"] == os.environ["GITHUB_RUN_ID"], "wrong run")
-    prior = previous()
+    # The offline PR gate checks the old pilot against its fixtures. This
+    # job must still collect new evidence when those fixtures have changed.
+    prior = previous(check_pilot=False)
     full = set(selected) == ALL.keys()
     if full:
         diff = comparison(prior["statuses"], catalog_statuses(inventory(), results))
@@ -78,6 +81,8 @@ def run():
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["select"]:
+        rows = inventory()
+        require(ALL.keys() <= rows.keys() and all(rows[k][0] != "Excluded" for k in ALL), "missing exercise")
         selected = selection()
         with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
             print("rows=" + json.dumps(selected), file=stream)

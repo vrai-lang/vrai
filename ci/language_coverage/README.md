@@ -54,7 +54,18 @@ The same delivery duty is requested in both unmodified retry models.
 ## Refresh
 
 **Language coverage** runs the offline check on pull requests and merge groups.
-Edits inside this directory also select pairs by entry and imported files.
+The source lock, catalog and version describe the checkout. Updating them
+alone selects no pairs. Regenerate the report when the catalog changes.
+Only the locked historical run may retain earlier inventory hashes. New
+measurements must match the checkout, and the report still requires every
+exercised ID to be present and non-excluded.
+
+Selection runs independently of the snapshot check. A changed fixture
+blocks merging stale evidence but can still produce a fresh artifact.
+Manual dispatch checks the live inventory and collects all pairs without
+requiring a replacement snapshot in advance.
+
+Fixture edits select pairs by entry and imported files.
 Shared harness edits affect every pair. A changed implementation outside this
 directory only gets the fast inventory and controls. The fixture graph has
 one qualified import and both dump profiles must agree on the entire file list.

@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import sys
 
+from cases import HERE
 from expansion import EXERCISES
 from history import history_lines, snapshot
 from inventory import inventory, require, symbols
@@ -61,7 +62,7 @@ def render(data):
     lines.extend([
         "",
         *history_lines(data, rows, outcomes),
-        "## Inventory v2",
+        f"## Inventory v{(HERE / 'version.txt').read_text().split()[0]}",
         "",
         f"All {len(list(symbols()))} extracted symbols mapped, 0 unclassified within the scan. "
         f"{exclusions} crosswalk entries are excluded (internal representations, test plumbing or grouping nodes). "

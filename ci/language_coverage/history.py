@@ -6,20 +6,10 @@ import re
 
 from cases import HERE
 from inventory import require
-from run import digest
-from validate import ALL, REVISION, evaluate, outcome, read_evidence, unique
+from validate import ALL, REVISION, evaluate, outcome, read_evidence, snapshot, unique
 
 
-def snapshot():
-    lock = json.loads((HERE / "snapshot.lock").read_text(), object_pairs_hook=unique)
-    path = HERE / "snapshot.json"
-    require(digest(path) == lock["sha256"], "stale or swapped snapshot")
-    data = json.loads(path.read_text(), object_pairs_hook=unique)
-    require(data["run"] == lock["run"] and data["revision"] == lock["revision"], "wrong snapshot")
-    return data
-
-
-def previous():
+def previous(*, check_pilot=True):
     ref = json.loads((HERE / "previous.json").read_text(), object_pairs_hook=unique)
     date.fromisoformat(ref["date"])
     require(re.fullmatch("[0-9a-f]{40}", ref["revision"]), "invalid reference")
@@ -29,8 +19,9 @@ def previous():
     if ref["review"] is None:
         pilot = read_evidence()
         require(ref["revision"] == REVISION and ref["date"] == pilot["date"], "wrong pilot")
-        require({k: v for k, v in statuses.items() if v != "untested"} ==
-                {k: v[0] for k, v in evaluate(pilot).items()}, "pilot mismatch")
+        if check_pilot:
+            require({k: v for k, v in statuses.items() if v != "untested"} ==
+                    {k: v[0] for k, v in evaluate(pilot).items()}, "pilot mismatch")
     else:
         require(re.fullmatch(r"https://github.com/vrai-lang/vrai/pull/[0-9]+", ref["review"]),
                 "link the review of the reference")

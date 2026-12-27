@@ -77,6 +77,15 @@ def read_evidence():
     return json.loads(evidence.read_text(), object_pairs_hook=unique)
 
 
+def snapshot():
+    lock = json.loads((HERE / "snapshot.lock").read_text(), object_pairs_hook=unique)
+    path = HERE / "snapshot.json"
+    require(digest(path) == lock["sha256"], "stale or swapped snapshot")
+    data = json.loads(path.read_text(), object_pairs_hook=unique)
+    require(data["run"] == lock["run"] and data["revision"] == lock["revision"], "wrong snapshot")
+    return data
+
+
 def validate_run(data, revision, selected):
     require(re.fullmatch("[0-9a-f]{40}", revision) and data["revision"] == revision
             and re.fullmatch("[0-9a-f]{32}", data["run"]), "stale run")
@@ -89,8 +98,18 @@ def validate_run(data, revision, selected):
         # The original frozen evidence lock includes the old collector hashes.
         require(set(selected) == CASES.keys(), "invalid pilot")
         return
-    inputs = ("cases.py", "run.py", "expansion.py", "catalog.tsv", "sources.sha256", "justfile")
-    require(data["harness"] == {p: digest(HERE / p) for p in inputs}, "stale harness")
+    inputs = ("cases.py", "run.py", "expansion.py", "justfile")
+    expected = {p: digest(HERE / p) for p in inputs}
+    # Only the locked historical run can carry an older inventory. Always
+    # validate its fixtures and executable inputs against this checkout.
+    inventory_files = ("catalog.tsv", "sources.sha256")
+    current = {p: digest(HERE / p) for p in inventory_files}
+    if any(data["harness"].get(p) != h for p, h in current.items()):
+        pinned = snapshot()
+        require((revision, data["run"]) == (pinned["revision"], pinned["run"]), "stale harness")
+        current = {p: pinned["harness"][p] for p in inventory_files}
+        require(all(re.fullmatch("[0-9a-f]{64}", h) for h in current.values()), "invalid inventory hashes")
+    require(data["harness"] == expected | current, "stale harness")
     cost = data["measurement"]
     seconds = cost["wall_seconds"]
     require(type(seconds) in (float, int) and math.isfinite(seconds) and seconds > 0
