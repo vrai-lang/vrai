@@ -2189,7 +2189,11 @@ fn bind_continuation(
         sources.push((path, format!("{:x}", Sha256::digest(source.as_bytes()))));
     }
     // Compact UTF-8 JSON, sorted object keys, as in cli/corpus.py.
-    let mut evidence = json!([receipt.request, receipt.statement, model, sources, clauses]);
+    // Preserve existing finite bindings. An induction receipt also identifies the invariant source.
+    let mut evidence = match receipt.invariants {
+        Some(whose) => json!([receipt.request, receipt.statement, model, sources, clauses, whose]),
+        None => json!([receipt.request, receipt.statement, model, sources, clauses]),
+    };
     evidence.sort_all_objects();
     Ok(ContinuationBinding {
         files: sources.into_iter().map(|(path, _)| path.to_owned()).collect(),
@@ -2305,8 +2309,17 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
             Disposition::VerifiedFull { engine: Engine::Finite, .. }
                 | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
         );
+        let symbolic = matches!(
+            result,
+            Disposition::VerifiedFull { engine: Engine::Induction, .. }
+                | Disposition::VerifiedProjected { engine: Engine::Induction, .. }
+        ) && claimed.steps.is_none()
+            && claimed.refinements.is_none()
+            && attested.receipt.as_ref().is_some_and(|r| {
+                r.statement == "SourceStatementV11.Claim" && r.invariants.is_some()
+            });
         anyhow::ensure!(
-            finite
+            (finite || symbolic)
                 && !judged
                 && !left("fairness")
                 && attested.inductive.is_none()
@@ -5582,6 +5595,13 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let first = clause(0, false);
         let last = clause(1, true);
         proof.attested.continuation = Some(vec![first.clone(), last.clone()]);
+        complete(&proof.result, &proof.attested, &model).unwrap();
+        let Disposition::VerifiedFull { engine, .. } = &mut proof.result else {
+            panic!("expected a full safety proof")
+        };
+        *engine = Engine::Induction;
+        assert!(complete(&proof.result, &proof.attested, &model).is_err());
+        proof.attested.receipt.as_mut().unwrap().invariants = Some(Invariants::Declared);
         complete(&proof.result, &proof.attested, &model).unwrap();
         for changed in [
             vec![],

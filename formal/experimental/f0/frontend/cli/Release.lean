@@ -41,7 +41,7 @@ def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11S
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
   `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ProbSearch, `V11ConfinedSearch,
   `V11FloatWire, `V11Witness, `V11PastPropose,
-  `V11BranchWitness, `V11Hint, `SymHint, `KeyRequest, `RankHint, `LimitScan, `Witness, `Select]
+  `V11BranchWitness, `V11Hint, `SymHint, `ContinuationHint, `KeyRequest, `RankHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   let env ← getEnv
@@ -510,7 +510,11 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
     audit ``ContinuationStatementV11.claim
       [``ContinuationStatementV11.read, ``ContinuationStatementV11.remaining] []
-    audit `Job.continues [``F0.V11.Fairness.answered_iff, ``F0.V11.goes_on_sound] []
+    if evidence matches .symbolic then
+      audit `Job.continues (symbolicNeeds ++ [``ContinuationStatementV11.symbolic,
+        ``F0.V11.Progress.serves, ``F0.V11.Progress.served_sound, ``F0.V11.Progress.serves_sound]) closures
+    else
+      audit `Job.continues [``F0.V11.Fairness.answered_iff, ``F0.V11.goes_on_sound] []
   audit root (roots statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | _ => [])
   IO.FS.writeFile "audited.json" actual
@@ -544,10 +548,13 @@ elab "rebind% " job:ident : command => do
         let name := mkIdent `Job.closedFairly
         let proof := mkIdent `Job.continues
         let context := mkIdent `Job.continuing
+        let body ← if (← Report.evidence) matches .symbolic then
+          `(term| ⟨$inner, kernel_rfl%, $proof⟩)
+        else
+          `(term| ContinuationStatementV11.claim (c := $context) kernel_rfl% kernel_rfl% $proof $inner)
         Command.elabCommand (← `(command|
           theorem $name:ident : ContinuationStatementV11.Claim (inputGraph% "graph.json") modelName%
-              fairInstances% sourceScope% scope% claim% :=
-            ContinuationStatementV11.claim (c := $context) kernel_rfl% kernel_rfl% $proof $inner))
+              fairInstances% sourceScope% scope% claim% := $body))
   release job.getId (if inner.getId == job.getId then none else some inner.getId)
 
 end Release

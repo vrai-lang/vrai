@@ -12,7 +12,7 @@ import sys
 import exercise
 
 RANK = ("rank_controls", "rank_prove")
-DEFAULT = ("symbolic", "induction", "collisions", "symbolic_boundary", "symbolic_steps", "symbolic_maps", "rankings", "writers", *RANK)
+DEFAULT = ("symbolic", "induction", "symbolic_continuation", "collisions", "symbolic_boundary", "symbolic_steps", "symbolic_maps", "rankings", "writers", *RANK)
 
 
 def groups() -> set[str]:

@@ -216,7 +216,9 @@ def parts(result: dict) -> None:
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
     if "continuation" in present:
         assert named in {"SourceStatementV11.Claim", "StepStatementV11.Claim", "RefineStatementV11.Claim"}, result
-        assert result["engine"] == "finite" and result["status"] in ("verified-full", "verified-projected"), result
+        assert result["status"] in ("verified-full", "verified-projected"), result
+        if result["engine"] == "induction":
+            assert named == "SourceStatementV11.Claim" and receipt.get("invariants") in ("declared", "proposed"), result
         assert not present & {"inductive", "hidden"}, result
         assert all(e["standing"] == "selected" for e in result.get("refinements", [])), result
         binding = receipt["continuation"]
@@ -670,6 +672,8 @@ def continued(key: Key, want: dict, result: dict) -> dict:
         sources.append([name, sha256(path.read_bytes()).hexdigest()])
     clauses = result["continuation"]
     evidence = [receipt["request"], receipt["statement"], key[1], sources, clauses]
+    if result["engine"] == "induction":
+        evidence.append(receipt["invariants"])
     encoded = json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert sha256(encoded).hexdigest() == binding["digest"], ("stale continuation", key)
     assert not want["constraints"] and not any(n in ("properties", "symmetry") for n, _ in want["omitted"]), want

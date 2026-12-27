@@ -3,6 +3,7 @@ import V11Load
 import SymEdge
 import SymRefine
 import RankSym
+import ContinuationSym
 
 /-! Literals for a symbolic proof. None of them runs `init`, which may have too many results to
 list. The kernel checks each against its own reading of the graph (`AroundC`). -/
@@ -32,5 +33,9 @@ elab "rankings%" : term => return toExpr (← ranked).1
 elab "rankSource%" : term => return toExpr (← ranked).2.source
 elab "rankedOf%" : term => return toExpr (← ranked).2
 elab "rankPlace%" : term => return toExpr (← ranked).2.source.index
+
+elab "standaloneFairness%" : term => do
+  let some (_, f) ← symbolicFairness (← claimed) | throwError "no standalone fairness"
+  return toExpr f
 
 end Report

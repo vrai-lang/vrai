@@ -76,7 +76,7 @@ GROUPS = (
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
     ("../v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
-    (".", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
+    (".", "ContinuationSym ContinuationHint Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
 STATEMENTS = HERE.parent / "statement_v11"
@@ -371,6 +371,7 @@ DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankH
              "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("KeyRequest", "F0.V11.Sym.Make.KeyRequest.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
 WRITERS["proposerankedmap"] = ("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap")
+WRITERS["continuationhint"] = ("ContinuationHint", "F0.V11.Sym.Make.continuationMain")
 WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
 
@@ -532,7 +533,8 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     source = ["graph.json", model, "hint_graph.json", hint.model]
     if declared:
         source.insert(0, "declared")
-    written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    name = "continuationhint" if plan.get("continuation") else "symhint"
+    written(lean, lib, job, name, [*source, "sym.json", *settings], copies, "sym.json")
     if plan["rank"] is not None:
         copies["sym.json"] = (job / "sym.json").read_bytes()
         written(lean, lib, job, "rankhint", [*source, "sym.json", str(plan["rank"]), "rank.json", *settings], copies,
@@ -1445,6 +1447,24 @@ theorem kept : edgeCheck context hint judged.properties edges = true := edgeChec
         ranking = RANKING_CLAIM.format(fields="".join(
             f"  {n} := all_of {pieces(f'{n}x', f'{n}Run', 'context rankHint ranked rank', r_tracks[n][1], r_tracks[n][2], rank[f'{n}Parts'])} kernel_rfl%\n"
             for n in ("rest", "near", "help")))
+    continuation = ""
+    if plan.get("continuation"):
+        service = ".nil"
+        for i in reversed(range(len(cert["clauses"]))):
+            strong, action = cert["clauses"][i]
+            clause = f"⟨{str(strong).lower()}, {action}⟩"
+            _, top, groups = cert[f"serve{i}"]
+            task = f"(Progress.serveTask context (ContinuationStatementV11.shapeOnly hint) fairness {clause}) serve{i}"
+            proof_run = pieces(f"service{i}x", "Progress.taskRun", task, top, groups, cert[f"serve{i}Parts"])
+            service = f"(.cons serve{i} (Progress.done_of {proof_run} kernel_rfl%) {service})"
+        continuation = f"""
+theorem served : Progress.Serves context (ContinuationStatementV11.shapeOnly hint) fairness fairness.clauses :=
+  {service}
+theorem continues : ∃ x, ContinuationStatementV11.read subject model = some (fairInstances%, x) ∧
+    ContinuationStatementV11.Checked x :=
+  ContinuationStatementV11.symbolic hint around same_scope starts steps kernel_rfl%
+    (stepFree_sound kernel_rfl%) (refineFree_sound kernel_rfl%) kernel_rfl% served
+"""
     part_claims: dict[str, list[str]] = {}
     for batch in pack_claims(pending):
         part = f"Part{len(part_claims)}"
@@ -1455,7 +1475,7 @@ theorem starts : startCheck context hint place startFrames start pick startSubs 
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
-""" + stepped + mapped + (claimed(plan, outcome, proof) if rank is None else ranking))
+""" + stepped + mapped + (claimed(plan, outcome, proof) if rank is None else ranking) + continuation)
     return modules, part_claims
 
 
@@ -1665,6 +1685,10 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 """
             elif plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
+            if plan.get("continuation"):
+                hint += 'def fairness : Fairness := standaloneFairness%\n'
+                hint += "".join(f'def serve{i} : Track Progress.Serve := sym% "sym.json" "serve{i}"\n'
+                                for i in range(len(cert["clauses"])))
             subject = subject.replace(SYM_HINT, hint)
             # Batched symbolic modules retain more Lean heap across theorems than single-piece modules,
             # so halve concurrency to stay well below the process-group memory limit.
@@ -2087,7 +2111,14 @@ def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict, bo
         return dict(status="unverified", reason=said, scope=None), outcome == "violation"
     # A job for a proposal hears nothing else of the engine, and leaves a symmetry out.
     asked = dict(request, engine=dict(induction=proposed.covers))
-    return attempt(lean, lib, asked, digest, plain=True, proposed=proposed), False
+    # When finite replay is available, leave the continuation to its closure.
+    if request.get("engine") != {"large": True} or proposed.fixture.key_replay is not None:
+        return attempt(lean, lib, asked, digest, plain=True, proposed=proposed), False
+    routes: list[str] = []
+    result = attempt(lean, lib, asked, digest, routes=routes, proposed=proposed)
+    if retry_safety(routes, result):
+        result = attempt(lean, lib, asked, digest, plain=True, proposed=proposed)
+    return result, False
 
 
 # What a conclusion that is no refutation says, from the least to the most.
@@ -2300,13 +2331,21 @@ def check(request: dict, digest: str | None = None) -> dict:
     return hinting(result, request)
 
 
+def retry_safety(routes: list[str], result: dict) -> bool:
+    """An optional fairness argument may fail even though safety alone has a proof."""
+    if "symbolic continuation" not in routes:
+        return False
+    return (unproved(result, ("resource timeout", "resource limit")) or
+            result.get("reason", "").startswith(("no symbolic certificate:", "no symbolic proof:")))
+
+
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
     """The finite route: what the engine proposes, or else a search."""
     routes: list[str] = []
     result = attempt(lean, lib, request, digest, routes=routes)
     # Continuation evidence accompanies the closure, so its route is still whole or slots.
     optional = routes[-1:] == ["orbit"] or "continuation" in routes
-    plain = optional and unproved(result, ("resource timeout", "resource limit"))
+    plain = retry_safety(routes, result) or (optional and unproved(result, ("resource timeout", "resource limit")))
     if plain:
         # The safety proof can still succeed with the setting left open.
         result = attempt(lean, lib, request, digest, plain)
@@ -2469,6 +2508,8 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
                     routes.append("orbit")
                 if routes is not None and (job / "continuation.begun").exists():
                     routes.append("continuation")
+                if routes is not None and (job / "continuation.symbolic").exists():
+                    routes.append("symbolic continuation")
             if routes is not None:
                 routes.append(json.loads((job / "plan.json").read_bytes())["route"])
             prove(lean, lib, job, inputs)
@@ -2490,7 +2531,8 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"SpecAudit": "audit", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"SpecAudit": "audit", "Propose": "proposal", "symhint": "proposal",
+          "continuationhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:

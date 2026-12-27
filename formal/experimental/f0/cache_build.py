@@ -155,7 +155,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),
         ("frontend/v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
-        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
+        ("frontend/cli", "ContinuationSym ContinuationHint Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
     ),
 }
 
