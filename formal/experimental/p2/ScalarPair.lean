@@ -123,27 +123,70 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
     (fun n => sourcePair hi hj hc ctx s n p q r) (machinePair hi hj p q)
     (by intro z w same; cases same; simp [mem,TypedTLA.mem_canonSet])
 
-def flagPair (i j : Bool) (p q r : Span) : Expr :=
-  .mk (.set [.mk (.bool i) p,.mk (.bool j) q]) r
-
 def flagPairTerm (i j : Bool) (p q : Span) : Machine.Term :=
   .insert (Flat.raw (.mk (.bool i) p)) (.singleton (Flat.raw (.mk (.bool j) q)))
 
-theorem flagMemberResult {mode bs ctx l s ρ a u ta i j p q r sp}
-    (x : Result mode bs ctx l s ρ a .flag u ta) :
-    Result mode bs ctx l s ρ (.mk (.binary .in_ a (flagPair i j p q r)) sp)
-      .flag (node [u,pairSize]) (.member ta (flagPairTerm i j p q)) := by
-  have lit {Φ Γ} (z : Bool) (sp : Span) :
-      Machine.ValueIn Φ Γ (Flat.raw (.mk (.bool z) sp)) .bool :=
-    .piece (.raw (t := .scalar .bool) rfl rfl (.bool z (.inl rfl)))
-  refine literalSetResult (vs := if i = j then [.bool i] else [.bool false,.bool true])
-    (ws := TypedTLA.canonSet [.bool i,.bool j]) x (shape := .bool) rfl (fun _ => rfl)
-    (fun {_ _} => ⟨.insert (lit i p) (.singleton (lit j q))⟩) ?_ ?_ ?_
-  · intro n; cases i <;> cases j <;> rfl
-  · intro depth δ env; rfl
-  · intro z w same
-    cases same with
-    | flag b => cases i <;> cases j <;> cases b <;> decide
+theorem flagMemberResult {mode bs ctx l s ρ a u ta b v tb c w tc r sp}
+    (x : Result mode bs ctx l s ρ a .flag u ta)
+    (y : Result mode bs ctx l s ρ b .flag v tb)
+    (z : Result mode bs ctx l s ρ c .flag w tc) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (.mk (.set [b,c]) r)) sp)
+      .flag (node [u,node [v,w]]) (.member ta (.insert tb (.singleton tc))) := by
+  have room {n} (h : 2 * (node [u,node [v,w]]).expanded ≤ n+1) :
+      ∃ j, n = j+1 ∧ 2*u.expanded ≤ j+1 ∧ 2*v.expanded ≤ j ∧ 2*w.expanded ≤ j := by
+    simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at h
+    exact ⟨n-1,by omega,by omega,by omega,by omega⟩
+  have supported (n) (hb : 2*v.expanded ≤ n) (hc : 2*w.expanded ≤ n) :
+      SourceSem.support ctx s (n+1) (.mk (.binary .in_ a (.mk (.set [b,c]) r)) sp) = none := by
+    have first := y.known n hb
+    have second := z.known n hc
+    simp only [SourceSem.support,SourceSem.tyOf,List.map_cons,List.map_nil]
+    generalize SourceSem.tyOf ctx n s.tys b = t at first ⊢
+    generalize SourceSem.tyOf ctx n s.tys c = t' at second ⊢
+    cases first; cases second; rfl
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .flag
+  · intro n hn
+    obtain ⟨j,rfl,_,hb,hc⟩ := room hn
+    exact supported j hb hc
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
+    obtain ⟨_,hu,⟨first⟩⟩ := y.proof scope Φ
+    obtain ⟨_,hv,⟨second⟩⟩ := z.proof scope Φ
+    cases Option.some.inj (ht.symm.trans hu)
+    cases Option.some.inj (ht.symm.trans hv)
+    exact ⟨.bool,rfl,⟨.member ev (.insert first (.singleton second))⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
+      change 2 * (1 + _) ≤ n at hn; omega⟩
+    obtain ⟨j,rfl,ha,hb,hc⟩ := room hn
+    have ca := x.run xs (j+1) ha depth δ
+    have cb := y.run xs j hb depth δ
+    have cc := z.run xs j hc depth δ
+    rw [SourceSem.eval,supported j hb hc,Machine.Term.evalIn]
+    simp only [SourceSem.eval,SourceSem.support,SourceSem.mapM',Machine.Term.evalIn]
+    generalize SourceSem.eval (j+1) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+    generalize SourceSem.eval j ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+    generalize SourceSem.eval j ctx s c = sc, tc.evalIn depth δ (stage ρ xs) = vc at cc ⊢
+    cases ca with
+    | fault => exact .fault
+    | ok lhs =>
+      cases cb with
+      | fault => exact .fault
+      | ok first =>
+        cases cc with
+        | fault => exact .fault
+        | ok second =>
+          cases lhs with
+          | flag i =>
+            cases first with
+            | flag j =>
+              cases second with
+              | flag k => cases i <;> cases j <;> cases k <;> exact .ok (.flag _)
 
 theorem singleResult {knd mode bs ctx l s ρ a u ta b v tb r sp}
     (x : Result mode bs ctx l s ρ a knd u ta)

@@ -33,10 +33,14 @@ def singleMembership (x y : Option Reading) : Option Reading := do
 
 def pairSize := node [leaf,leaf]
 
-def flagMembership (x : Option Reading) : Option Reading := do
+def flagMembership (x y z : Option Reading) : Option Reading := do
   let a ← x
+  let b ← y
+  let c ← z
   guard (a.1.kind == .flag)
-  return (⟨.flag,a.1.uses⟩,node [a.2,pairSize])
+  guard (b.1.kind == .flag)
+  guard (c.1.kind == .flag)
+  return (⟨.flag,a.1.uses ++ b.1.uses ++ c.1.uses⟩,node [a.2,node [b.2,c.2]])
 
 def membership (x : Option Reading) (i j : Int) : Option Reading := do
   let a ← x
@@ -113,8 +117,10 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
       | j+1 => singleMembership (child a) (read env table flat j b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
-    | .mk (.binary .in_ a (.mk (.set [.mk (.bool _) _, .mk (.bool _) _]) _)) _ =>
-      if n ≥ 2 then flagMembership (child a) else none
+    | .mk (.binary .in_ a (.mk (.set [b,c]) _)) _ =>
+      match n with
+      | 0 => none
+      | j+1 => flagMembership (child a) (read env table flat j b) (read env table flat j c)
     | _ => do
       guard (core e)
       return (← Lex.resolve (n+1) env false e, ← measure table (n+1) false flat e)
