@@ -1,0 +1,19 @@
+fn has(xs: Seq<Int>, x: Int) -> Bool { exists i in 0..xs.len() { xs[i] == x } }
+struct State { values: Seq<Int>, marked: Bool }
+impl State {
+    action init() -> State { State { values: [0, 1, 2, 3, 4], marked: false } }
+    action mark(self) -> State {
+        require self.values.len() >= 5;
+        require has(self.values, 4);
+        Self { ..self, marked: true }
+    }
+    fn kept(self) -> Bool { has(self.values, 4) }
+    fn unmarked(self) -> Bool { !self.marked }
+}
+model good {
+    init = State::init;
+    next = State::mark;
+    invariants = [State::kept];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::kept, State::unmarked]; }

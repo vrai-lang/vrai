@@ -631,6 +631,32 @@ impl Session {
         if exprs.is_empty() {
             return Ok(Vec::new());
         }
+        let resp = Self::parse_response(&self.value_response(exprs)?)?;
+        let Sexp::List(pairs) = resp else {
+            return Err(format!("unexpected solver response to get-value: {resp:?}"));
+        };
+        if pairs.len() != exprs.len() {
+            return Err(format!(
+                "solver returned {} values for {} expressions: {pairs:?}",
+                pairs.len(),
+                exprs.len()
+            ));
+        }
+        pairs.into_iter().map(pair_value).collect()
+    }
+
+    /// Keep the exact SMT-LIB text. The decoded Sexp representation erases
+    /// the distinction between string literals and quoted or bare symbols.
+    pub(crate) fn model_value(&mut self, term: String) -> Result<String, String> {
+        let response = self.value_response(&[term])?;
+        single_value(&response).map(str::to_owned)
+    }
+
+    pub(crate) fn validation_session(&self) -> Result<Self, String> {
+        Self::start(self.solver, self.timeout, false)
+    }
+
+    fn value_response(&mut self, exprs: &[String]) -> Result<String, String> {
         let mut cmd = String::from("(get-value (");
         for (i, e) in exprs.iter().enumerate() {
             if i > 0 {
@@ -648,7 +674,7 @@ impl Session {
         });
         let send_res = self.send(&cmd);
         let resp = match send_res {
-            Ok(()) => self.read_sexp(),
+            Ok(()) => self.read_response(),
             Err(e) => Err(e),
         };
         drop(_guard);
@@ -656,18 +682,7 @@ impl Session {
             self.respawn()?;
             return Err("solver timed out during get-value".to_owned());
         }
-        let resp = resp?;
-        let Sexp::List(pairs) = resp else {
-            return Err(format!("unexpected solver response to get-value: {resp:?}"));
-        };
-        if pairs.len() != exprs.len() {
-            return Err(format!(
-                "solver returned {} values for {} expressions: {pairs:?}",
-                pairs.len(),
-                exprs.len()
-            ));
-        }
-        pairs.into_iter().map(pair_value).collect()
+        resp
     }
 
     pub fn transcript(&self) -> Option<&str> {
@@ -676,6 +691,10 @@ impl Session {
 
     /// Reads one complete balanced S-expression from solver stdout.
     fn read_sexp(&mut self) -> Result<Sexp, String> {
+        Self::parse_response(&self.read_response()?)
+    }
+
+    fn read_response(&mut self) -> Result<String, String> {
         let mut buf = String::new();
         let mut depth: i32 = 0;
         let mut in_string = false;
@@ -739,7 +758,11 @@ impl Session {
                 break;
             }
         }
-        let (sexp, _) = sexp::parse_one(&buf)?;
+        Ok(buf)
+    }
+
+    fn parse_response(buf: &str) -> Result<Sexp, String> {
+        let (sexp, _) = sexp::parse_one(buf)?;
         if let Sexp::List(items) = &sexp
             && items.first().and_then(Sexp::as_atom) == Some("error")
         {
@@ -748,6 +771,19 @@ impl Session {
         }
         Ok(sexp)
     }
+}
+
+// A single get-value response is ((term value)). Parse both expression
+// boundaries before reusing the original bytes in a separate session.
+fn single_value(response: &str) -> Result<&str, String> {
+    let inner = response.trim().strip_prefix("((").ok_or("expected a get-value pair")?;
+    let (_, value) = sexp::parse_one(inner)?;
+    let value = value.trim_start();
+    let (_, rest) = sexp::parse_one(value)?;
+    if rest.trim() != "))" {
+        return Err("unexpected trailing data in get-value".into());
+    }
+    Ok(&value[..value.len() - rest.len()])
 }
 
 fn pair_value(pair: Sexp) -> Result<Sexp, String> {
@@ -777,6 +813,21 @@ mod tests {
         assert_eq!(parse_z3_version("Z3 version 4.16.0 - 64 bit"), Some((4, 16, 0)));
         assert_eq!(parse_z3_version("Z3 version 5.5 - 64 bit"), Some((5, 5, 0)));
         assert_eq!(parse_z3_version("cvc5 1.4.2"), None);
+    }
+
+    #[test]
+    fn single_value_preserves_quoting_and_rejects_extra_commands() {
+        let value = r#"(= |x y| "two ""quotes""")"#;
+        assert_eq!(single_value(&format!("(((and true) {value}))\n")), Ok(value));
+        for malformed in [
+            "()",
+            "((term))",
+            "((term true false))",
+            "((x true) (y true))",
+            "((x true)) (assert false)",
+        ] {
+            assert!(single_value(malformed).is_err(), "{malformed}");
+        }
     }
 
     #[test]

@@ -126,29 +126,7 @@ model good { ..bad; invariants = [State::outside]; }
 fn sequence_product_counterexamples_can_require_reverse_order() {
     // The only enabled input is [8, 7]. Trying the smaller literal
     // at the first position must never restrict the original proof.
-    let source = r#"
-const FACTOR: Int;
-fn has(xs: Seq<Int>, x: Int) -> Bool { exists i in 0..xs.len() { xs[i] == x } }
-struct State { values: Seq<Int>, total: Int }
-impl State {
-    action init() -> State { State { values: [8, 7], total: 0 } }
-    action scale(self) -> State {
-        require self.values.len() == 2 && has(self.values, 7) && has(self.values, 8);
-        require self.values[0] == 8;
-        Self { ..self, total: FACTOR * self.values.len() }
-    }
-    fn small(self) -> Bool { self.total <= 6 }
-}
-model good {
-    const FACTOR = 3;
-    init = State::init;
-    next = State::scale;
-    invariants = [State::small];
-    deadlock = false;
-}
-model wrong { ..good; const FACTOR = 4; }
-model overflow { ..good; const FACTOR = 9223372036854775807; }
-"#;
+    let source = include_str!("fixtures/reverse_order.spock");
     check_short_sequence_products(source);
 }
 
@@ -259,35 +237,7 @@ model overflow { ..good; const LIMIT = 9223372036854775807; }
 
 #[test]
 fn nonempty_inner_maps_can_be_required_to_refute_induction() {
-    let source = r#"
-type Shard;
-const A: Shard;
-struct State { data: Map<Shard, Map<Int, Int>>, links: Map<(Shard, Shard), Bool>, seen: Bool }
-impl State {
-    action init() -> State {
-        State {
-            data: { s -> { i -> 9 for i in {3} } for s: Shard },
-            links: { (s, t) -> false for s: Shard, t: Shard },
-            seen: false,
-        }
-    }
-    action mark(self) -> State {
-        require self.data[A].contains_key(3) && !self.links[(A, A)];
-        Self { ..self, seen: true }
-    }
-    fn present(self) -> Bool { all s: Shard { self.data[s].keys() == {3} } }
-    fn unseen(self) -> Bool { !self.seen }
-}
-model good {
-    type Shard = {a, b};
-    const A = a;
-    init = State::init;
-    next = State::mark;
-    invariants = [State::present];
-    deadlock = false;
-}
-model wrong { ..good; invariants = [State::present, State::unseen]; }
-"#;
+    let source = include_str!("fixtures/inner_maps.spock");
     let opts = ProveOptions { no_cache: true, ..Default::default() };
     let good = prove(&load_inline(source, Some("good")), &opts);
     assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
@@ -303,26 +253,7 @@ model wrong { ..good; invariants = [State::present, State::unseen]; }
 
 #[test]
 fn sequence_search_still_finds_violations_that_need_longer_inputs() {
-    let source = r#"
-struct State { values: Seq<Int>, marked: Bool }
-impl State {
-    action init() -> State { State { values: [0, 1, 2, 3, 4], marked: false } }
-    action mark(self) -> State {
-        require self.values.len() >= 5;
-        require exists i in 0..self.values.len() { self.values[i] == 4 };
-        Self { ..self, marked: true }
-    }
-    fn kept(self) -> Bool { exists i in 0..self.values.len() { self.values[i] == 4 } }
-    fn unmarked(self) -> Bool { !self.marked }
-}
-model good {
-    init = State::init;
-    next = State::mark;
-    invariants = [State::kept];
-    deadlock = false;
-}
-model wrong { ..good; invariants = [State::kept, State::unmarked]; }
-"#;
+    let source = include_str!("fixtures/long_search.spock");
     let opts = ProveOptions { no_cache: true, ..Default::default() };
     let good = prove(&load_inline(source, Some("good")), &opts);
     assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
@@ -479,32 +410,7 @@ model changed { ..good; next = State::change; }
 
 #[test]
 fn record_payload_can_require_a_noninitial_atom() {
-    let source = r#"
-type Key;
-type Mode;
-const ACTIVE: Mode;
-struct Entry { key: Key, mode: Mode }
-struct State { data: Set<Entry>, tripped: Bool }
-impl State {
-    action init() -> State {
-        State { data: { Entry { key: k, mode: ACTIVE } for k: Key }, tripped: false }
-    }
-    action trip(self) -> State {
-        require exists e in self.data { e.mode == ACTIVE };
-        Self { ..self, tripped: true }
-    }
-    fn quiet(self) -> Bool { !self.tripped }
-}
-model second {
-    type Key = {left, right};
-    type Mode = {idle, running};
-    const ACTIVE = running;
-    init = State::init;
-    next = State::trip;
-    invariants = [State::quiet];
-    deadlock = false;
-}
-"#;
+    let source = include_str!("fixtures/record_payload.spock");
     let program = load_inline(source, Some("second"));
     let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
     assert!(
@@ -1468,26 +1374,7 @@ model weak {
 
 #[test]
 fn quantified_preservation_checks_new_members_and_can_need_a_different_instance() {
-    let spec = r#"
-type Slot = 0..=2;
-struct State { live: Set<Slot>, ready: Set<Slot> }
-impl State {
-    action init() -> State { State { live: {0}, ready: {0} } }
-    action copy(self) -> State {
-        require 0 in self.live;
-        Self {
-            live: self.live | {1},
-            ready: if 0 in self.ready { self.ready | {1} } else { self.ready },
-        }
-    }
-    action lose(self) -> State { Self { ..self, live: self.live | {1} } }
-    fn covered(self) -> Bool {
-        all i in self.live { exists j in self.ready { i == j } }
-    }
-}
-model good { init = State::init; next = State::copy; invariants = [State::covered]; deadlock = false; }
-model bad { ..good; next = State::lose; }
-"#;
+    let spec = include_str!("fixtures/covered.spock");
     let opts = ProveOptions {
         timeout: std::time::Duration::from_secs(4),
         no_cache: true,
@@ -1602,35 +1489,7 @@ fn queue_map_induction_recovers_a_concrete_counterexample() {
 
 #[test]
 fn a_counterexample_can_require_long_queues_and_distinct_record_payloads() {
-    let source = r#"
-type Peer;
-const FIRST: Peer;
-struct Item { peer: Peer, flag: Bool }
-struct State { mail: Map<Peer, Seq<Int>>, items: Set<Item>, bad: Bool }
-impl State {
-    action init() -> State {
-        State {
-            mail: { p -> [1, 2] for p: Peer },
-            items: { Item { peer: p, flag: p == FIRST } for p: Peer },
-            bad: false
-        }
-    }
-    action fail(self) -> State {
-        require self.mail[FIRST].len() >= 2;
-        require exists x in self.items, y in self.items { x.flag != y.flag };
-        Self { ..self, bad: true }
-    }
-    fn safe(self) -> Bool { !self.bad }
-}
-model both {
-    type Peer = {a, b};
-    const FIRST = a;
-    init = State::init;
-    next = State::fail;
-    invariants = [State::safe];
-    deadlock = false;
-}
-"#;
+    let source = include_str!("fixtures/mixed_queues.spock");
     let program = load_inline(source, None);
     let options = ProveOptions { no_cache: true, ..Default::default() };
     let report = prove(&program, &options);
@@ -1650,25 +1509,7 @@ model both {
 
 #[test]
 fn a_counterexample_can_require_every_queue_to_be_nonempty() {
-    let source = r#"
-type Peer;
-struct State { mail: Map<Peer, Seq<Int>>, bad: Bool }
-impl State {
-    action init() -> State { State { mail: { p -> [1] for p: Peer }, bad: false } }
-    action trip(self) -> State {
-        require all p: Peer { !self.mail[p].is_empty() };
-        Self { ..self, bad: true }
-    }
-    fn safe(self) -> Bool { !self.bad }
-}
-model full {
-    type Peer = {a, b};
-    init = State::init;
-    next = State::trip;
-    invariants = [State::safe];
-    deadlock = false;
-}
-"#;
+    let source = include_str!("fixtures/full_queues.spock");
     let program = load_inline(source, Some("full"));
     let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
     assert!(

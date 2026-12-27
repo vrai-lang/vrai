@@ -2415,8 +2415,15 @@ fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
     out.into_string()
 }
 
-fn try_witness_early(enc: &Encoded<'_>, task: &VcTask) -> bool {
-    !task.traversal_exit() && enc.search_preamble.is_none()
+// The encoder writes Seq sorts and seq.* applications even when no
+// membership expression qualifies for the optional native-search rewrite.
+// Include the definitions and the actual assumptions of this query.
+fn uses_sequences(preamble: &str, assumptions: &str, body: &str) -> bool {
+    [preamble, assumptions, body].iter().any(|s| s.contains("(Seq ") || s.contains("seq."))
+}
+
+fn try_witness_early(enc: &Encoded<'_>, assumptions: &str, task: &VcTask) -> bool {
+    !task.traversal_exit() && !uses_sequences(&enc.preamble, assumptions, &task.body)
 }
 
 /// For small integer relations the full array search can run through
@@ -2434,7 +2441,7 @@ fn sparse_counterexample(
     if !task.has_pre
         || options.solver != Solver::Z3
         || enc.has_abstract_model()
-        || !try_witness_early(enc, task)
+        || !try_witness_early(enc, assumptions, task)
     {
         return None;
     }
@@ -2633,16 +2640,34 @@ fn check_restarting<'t>(
     let mut disputed = false;
     let mut checked = |session: &mut Session, setup: &str, body: &str, preamble: &str| {
         let result = put(session, setup, body, preamble);
-        // Either encoding can return SAT for a model that violates a
-        // premise or the negated goal. Check every search witness, even
-        // when the length expression has no direct field we can sample.
-        if matches!(result, Ok(CheckSat::Sat))
-            && options.solver == Solver::Z3
-            && enc.search_preamble.is_some()
-            && !model_confirms(session, preamble, assumptions, body)
-        {
+        if matches!(result, Ok(CheckSat::Sat)) {
+            let answer = confirm_sat(session, preamble, assumptions, body);
+            if answer == CheckSat::Sat {
+                return Ok(answer);
+            }
+            // A model may give a sequence whose actual length contradicts
+            // the guard. Try a fixed initial value as a concrete pre-state
+            // once. This only adds an equality to the full step query.
+            let first_rejection = !disputed;
             disputed = true;
-            return Ok(CheckSat::Unknown("sequence search witness did not validate".into()));
+            if first_rejection
+                && task.kind == ObligationKind::StepInductive
+                && task.has_pre
+                && !enc.has_abstract_model()
+                && let Some(init) = enc.init_branches.iter().find(|b| b.skolems.is_empty())
+                && let Ok(mut trial) =
+                    Session::start(options.solver, options.timeout, options.dump_smt)
+            {
+                let query = format!("{}(assert (= s_cur {}))\n", task.body, init.next);
+                let pre = search.unwrap_or(preamble);
+                if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, pre)
+                    && confirm_sat(&mut trial, pre, assumptions, &query) == CheckSat::Sat
+                {
+                    *session = trial;
+                    return Ok(CheckSat::Sat);
+                }
+            }
+            return Ok(answer);
         }
         // A conflicting answer after a rejected witness cannot establish a proof.
         if disputed && matches!(result, Ok(CheckSat::Unsat)) {
@@ -2707,14 +2732,13 @@ fn check_restarting<'t>(
             samples.push(empty_inner_maps(enc).map(restrict));
             samples.push(single_pair_state(enc).map(restrict));
         }
-        if !try_witness_early(enc, task) {
+        if !try_witness_early(enc, assumptions, task) {
             samples.push(sparse_relations(enc, task).map(restrict));
         }
         for query in samples.into_iter().flatten() {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
                 && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, &enc.preamble)
-                && (enc.search_preamble.is_none()
-                    || model_confirms(&mut trial, &enc.preamble, assumptions, &query))
+                && confirm_sat(&mut trial, &enc.preamble, assumptions, &query) == CheckSat::Sat
             {
                 return Some(trial);
             }
@@ -2728,7 +2752,7 @@ fn check_restarting<'t>(
             Ok(CheckSat::Unknown(_)) => {}
             answer => return (answer, &task.body),
         }
-        if seed == 0 && try_witness_early(enc, task) {
+        if seed == 0 && try_witness_early(enc, assumptions, task) {
             sampled = true;
             if let Some(trial) = witness() {
                 *session = trial;
@@ -2743,7 +2767,7 @@ fn check_restarting<'t>(
     // evaluation query. Keep the original unknown unless we find a witness.
     if !sampled
         && task.kind == ObligationKind::WellDefined
-        && try_witness_early(enc, task)
+        && try_witness_early(enc, assumptions, task)
         && options.solver == Solver::Z3
         && !enc.has_abstract_model()
         && matches!(&result, Ok(CheckSat::Unknown(reason)) if reason.contains("incomplete quantifiers"))
@@ -2778,7 +2802,7 @@ fn check_restarting<'t>(
     {
         let query = format!("{}{extra}", task.body);
         if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, alt)
-            && model_confirms(&mut trial, alt, assumptions, &query)
+            && confirm_sat(&mut trial, alt, assumptions, &query) == CheckSat::Sat
         {
             *session = trial;
             return (Ok(CheckSat::Sat), &task.body);
@@ -2787,14 +2811,12 @@ fn check_restarting<'t>(
     // Only a validated SAT can transfer from the restricted query.
     if matches!(result, Ok(CheckSat::Unknown(_)))
         && let Some(alt) = search
-        && let Some((sample, heads)) = sequence_product_sample(enc, task)
+        && let Some(queries) = sequence_product_samples(enc, task)
     {
-        let query = format!("{}(assert {sample})\n", task.body);
-        let fixed = heads.map(|head| format!("{query}(assert {head})\n"));
-        for body in fixed.as_deref().into_iter().chain(iter::once(query.as_str())) {
+        for body in queries {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
-                && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), body, alt)
-                && model_confirms(&mut trial, alt, assumptions, body)
+                && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &body, alt)
+                && confirm_sat(&mut trial, alt, assumptions, &body) == CheckSat::Sat
             {
                 *session = trial;
                 return (Ok(CheckSat::Sat), &task.body);
@@ -2802,6 +2824,31 @@ fn check_restarting<'t>(
         }
     }
     (result, &task.body)
+}
+
+/// A Z3 sequence model can violate a premise or the negated goal.
+/// Check the exact query that produced it, including any restrictions.
+fn confirm_sat(session: &mut Session, preamble: &str, assumptions: &str, body: &str) -> CheckSat {
+    if session.solver() == Solver::Z3
+        && uses_sequences(preamble, assumptions, body)
+        && !model_confirms(session, preamble, assumptions, body)
+    {
+        CheckSat::Unknown("sequence search witness did not validate".into())
+    } else {
+        CheckSat::Sat
+    }
+}
+
+fn checked_sat(
+    session: &mut Session,
+    preamble: &str,
+    assumptions: &str,
+    body: &str,
+) -> Result<CheckSat, String> {
+    match session.check_sat()? {
+        CheckSat::Sat => Ok(confirm_sat(session, preamble, assumptions, body)),
+        answer => Ok(answer),
+    }
 }
 
 fn model_confirms(session: &mut Session, preamble: &str, assumptions: &str, body: &str) -> bool {
@@ -2834,8 +2881,32 @@ fn model_confirms(session: &mut Session, preamble: &str, assumptions: &str, body
         claim.push_str(term);
     }
     claim.push(')');
-    matches!(session.get_values(&[claim]).as_deref(),
-        Ok([Sexp::Atom(answer)]) if answer == "true")
+    let Ok(value) = session.model_value(claim) else { return false };
+    if value == "true" {
+        return true;
+    }
+    // Z3 may reduce the whole conjunction to a closed formula with
+    // quantifiers (e.g. a map type check over a finite datatype). Require
+    // that value to hold independently. In particular, do not assert the
+    // original query or any model equalities that could be inconsistent.
+    // Keep compressed powers on the literal-true path. Replaying a
+    // solver-specific repetition may expand an unbounded sequence.
+    if value.contains("(seq.power ") || (!value.contains("(forall ") && !value.contains("(exists "))
+    {
+        return false;
+    }
+    let Ok(mut check) = session.validation_session() else { return false };
+    for line in preamble.lines().map(str::trim) {
+        if (line.starts_with("(declare-datatypes ") || line.starts_with("(declare-sort "))
+            && (!matches!(parse_one(line), Ok((_, ""))) || check.send(line).is_err())
+        {
+            return false;
+        }
+    }
+    matches!(
+        check.send(&format!("(assert (not {value}))\n")).and_then(|()| check.check_sat()),
+        Ok(CheckSat::Unsat)
+    )
 }
 
 /// A counterexample to a universal can name the violating integer. Keep
@@ -2890,7 +2961,10 @@ fn indexed_violation(task: &VcTask) -> Option<[String; 2]> {
 /// definedness goal. Sample the largest signed length so even a small
 /// factor can overflow. This is never a proof bound. The decoder can
 /// omit a pre-state if Z3 represents a huge sequence with seq.power.
-fn sequence_product_sample(enc: &Encoded<'_>, task: &VcTask) -> Option<(String, Option<String>)> {
+fn sequence_product_samples(
+    enc: &Encoded<'_>,
+    task: &VcTask,
+) -> Option<impl Iterator<Item = String>> {
     use spock_ir::{ExprKind, Type, TypeDefKind};
 
     if task.kind != ObligationKind::WellDefined
@@ -2963,10 +3037,10 @@ fn sequence_product_sample(enc: &Encoded<'_>, task: &VcTask) -> Option<(String, 
             sample.push(format!("(spock_has_int {term} {})", crate::encode::smt_int(key)));
         }
     }
-    Some((
-        crate::encode::smt_and(&sample),
-        (!heads.is_empty()).then(|| crate::encode::smt_and(&heads)),
-    ))
+    let query = format!("{}(assert {})\n", task.body, crate::encode::smt_and(&sample));
+    let fixed = (!heads.is_empty())
+        .then(|| format!("{query}(assert {})\n", crate::encode::smt_and(&heads)));
+    Some(fixed.into_iter().chain(iter::once(query)))
 }
 
 /// Try tables of integer-indexed maps with every outer key present and
@@ -3526,28 +3600,15 @@ fn crosscheck_abstract_unsat(
     }
     // Each finite instance and the restored query produce a new model.
     // Validate against the preamble that actually introduced its constants.
-    let confirm = |session: &mut Session, preamble: &str| {
-        if session.solver() == Solver::Z3
-            && enc.search_preamble.is_some()
-            && !model_confirms(session, preamble, assumptions, body)
-        {
-            CheckSat::Unknown("sequence search witness did not validate".into())
-        } else {
-            CheckSat::Sat
-        }
-    };
     let recheck = |session: &mut Session, preamble: &str| -> Result<CheckSat, String> {
         session.reset()?;
         session.send(preamble)?;
         session.send(assumptions)?;
         session.send(body)?;
-        match session.check_sat()? {
-            CheckSat::Sat => Ok(confirm(session, preamble)),
-            answer => Ok(answer),
-        }
+        checked_sat(session, preamble, assumptions, body)
     };
     if matches!(sat, Ok(CheckSat::Sat)) {
-        let original = confirm(session, &enc.preamble);
+        let original = confirm_sat(session, &enc.preamble, assumptions, body);
         if !minimize_sat || original != CheckSat::Sat {
             return Ok((original, None));
         }
@@ -3624,7 +3685,7 @@ pub(crate) fn check_const_checks(
         session.reset()?;
         session.send(preamble)?;
         session.send(body)?;
-        let sat = session.check_sat()?;
+        let sat = checked_sat(session, preamble, "", body)?;
         if !matches!(sat, CheckSat::Unsat) || enc.abstract_sorts.is_empty() {
             return Ok(sat);
         }
@@ -3639,7 +3700,7 @@ pub(crate) fn check_const_checks(
             session.reset()?;
             session.send(&inst)?;
             session.send(body)?;
-            match session.check_sat()? {
+            match checked_sat(session, &inst, "", body)? {
                 CheckSat::Sat => return Ok(CheckSat::Sat),
                 CheckSat::Unsat => {}
                 CheckSat::Unknown(r) => {
@@ -3859,6 +3920,9 @@ pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_family = "wasm"))]
+    mod witness_tests;
+
     use super::*;
     use crate::ProveEvent;
 
@@ -5038,7 +5102,11 @@ model m { init = State::init; next = State::next; invariants = [State::ok, State
             .find(|t| t.kind == ObligationKind::InitInductive && t.target == "State::ok")
             .unwrap();
         assert!(!task.body.contains("(spock_has_int "));
-        assert!(!try_witness_early(&enc, task), "unchecked witness for {}", task.body);
+        assert!(
+            !try_witness_early(&enc, &assumptions, task),
+            "unchecked witness for {}",
+            task.body
+        );
 
         let mut session = Session::start(Solver::Z3, options.timeout, false).unwrap();
         // Z3 5.5 can report SAT but leave the recursive application
