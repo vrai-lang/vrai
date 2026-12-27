@@ -75,6 +75,9 @@ def main(binary: Path, group: str = "") -> None:
              "require i == j;", "require true;", 4),
             (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
              "require i == j;", "require true;", 3),
+            (stages.with_name("displays.spock"), "displays", "Screen", "2", "current",
+             "require i == j && self.shown[i] != self.pending[i];",
+             "require self.shown[i] != self.pending[i];", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -101,6 +104,7 @@ def main(binary: Path, group: str = "") -> None:
         for model, axis, guard, disabled in (
             ("renewals", "Client", request, "{ require r in self.pending; " + request + " }"),
             ("sessions", "Pilot", "require !self.active;", "require self.active;"),
+            ("displays", "Screen", "any m: Message {", "any m: Message { require false;"),
         ):
             with tempfile.TemporaryDirectory() as temp:
                 blocked = Path(temp) / "blocked.spock"
