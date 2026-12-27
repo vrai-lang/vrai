@@ -93,6 +93,8 @@ SOURCES = [
      "self.count.update(k)", "method"),
     ("method on the wrong receiver", VALID, "methods", "self.total() < 2", "self.log.total() < 2", "method"),
     ("one_of over a scalar", VALID, "chosen", "one_of(self.fresh())", "one_of(self.total())", "one_of"),
+    ("constructor belongs to another type", CONTROLS / "qualified_self.spock", "opens",
+     "match Self::Open", "match Self::Locked", "Locked"),
     ("unknown name", VALID, "chosen", "let k = one_of(self.fresh());", "let kk = one_of(self.fresh());", "k"),
     ("two functions of one name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn owner(t: Task) -> Bool {", "ambiguous declaration"),
@@ -108,12 +110,18 @@ SOURCES = [
      "let k = holder(t)?;\n    Ok({k})", "match holder(t) { Ok(k) => Ok({k}) }", "match is not exhaustive"),
     ("a function with a built-in name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn one_of(t: Task) -> Bool {", "reserved name"),
+    ("a variant value in an integer field", CONTROLS / "width_variant.spock", "increases",
+     "n: 254u8", "n: u8::Start", "type mismatch"),
     ("one_of annotated with another type", TYPES, "choice", "let x: Int = one_of({1, 2});",
      "let x: Bool = one_of({1, 2});", "type mismatch"),
     ("one_of annotated with a width", TYPES, "choice", "let x: Int = one_of({1, 2});",
      "let x: u8 = one_of({self.i});", "type mismatch"),
     ("alternatives bind Nat and Int", TYPES, "grouped_types", "Right(Nat)", "Right(Int)",
      "alternatives bind different names"),
+    ("next takes a different state", CONTROLS / "named_step.spock", "changes",
+     "flip(previous: Switch)", "flip(previous: Other)", "action signature"),
+    ("next takes the state twice", CONTROLS / "named_step.spock", "changes",
+     "flip(previous: Switch)", "flip(self, previous: Switch)", "action signature"),
     ("init returns another type", TYPES, "elements", "model elements { init = State::init;",
      "model elements { init = State::zero;", "state type"),
     ("next returns another type", TYPES, "elements", "model elements { init = State::init; next = State::still;",
@@ -124,6 +132,10 @@ SOURCES = [
      "action again() -> Nat", "action type"),
     ("an action result is annotated as a Nat", TYPES, "results", "let x = State::again();",
      "let x: Nat = State::again();", "action type"),
+    ("a fault in a range helper argument", CONTROLS / "bound_call.spock", "interval",
+     "first()..past(1)", "first()..past(1 / 0)", "range bound fault"),
+    ("two imported constructors without a type", CONTROLS / "left_ctor.spock", "at_cs",
+     "Cs == self.pc", "Cs == Cs", "modules: unresolved name Cs"),
     ("a constant with the name of an imported constructor", CONSTANT, "shared",
      "self.other == labels::Pc::Cs", "self.other == Cs", "modules: ambiguous name Cs"),
     ("a shared constructor compared with a method result", SHARED, "untracked",
@@ -235,6 +247,8 @@ def saturate(name: str, new: str, why: str) -> tuple:
 
 
 SOURCES += [
+    ("an invariant on a different record", CONTROLS / "state_parameter.spock", "bounded",
+     "fn bounded(s: State)", "fn bounded(s: Other)", "predicate signature"),
     terminal("an unknown terminal predicate", "terminal = State::finished;", "finished"),
     terminal("a terminal predicate of another type", "terminal = Small::done;", "terminal owner"),
     terminal("a terminal predicate that is a free function", "terminal = other;", "terminal path"),
@@ -247,6 +261,12 @@ SOURCES += [
              "terminal without deadlock"),
     terminal("two terminal settings", "terminal = State::done; terminal = State::done;",
              "models: F0.Models.Error.duplicateEntry"),
+    ("a missing ranking guard", CONTROLS / "guarded_rank.spock", "countdown",
+     "when(State::done,", "when(State::missing,", "modules: unresolved member missing"),
+    ("a ranking keyword outside rankings", CONTROLS / "guarded_rank.spock", "countdown",
+     "invariants = [State::bounded]", "invariants = [when]", "modules: unresolved name when"),
+    ("unknown ranking guard", CONTROLS / "guarded.spock", "guarded",
+     "when(State::top,", "when(State::missing,", "modules: unresolved member missing"),
     omitted("an empty list of step constraints", "step_constraints = [];", "empty step_constraints"),
     omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
     omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
@@ -255,6 +275,10 @@ SOURCES += [
     omitted("two inputs settings", "inputs = []; inputs = [];", "models: F0.Models.Error.duplicateEntry"),
     ("a step property that is no property", CONTROLS / "omitted.spock", "empties", "step_properties = [];",
      "step_properties = [3];", "invalid or unsupported: step_properties"),
+    ("a declared predicate missing from both invariant lists", CONTROLS / "expect_inductive.spock", "delivery",
+     "expect = invariant(State::bounded);", "expect = invariant(State::idle);", "invalid or unsupported: expect"),
+    ("a property expectation naming an inductive predicate", CONTROLS / "expect_inductive.spock", "delivery",
+     "expect = invariant(State::bounded);", "expect = property(State::bounded);", "invalid or unsupported: expect"),
     ("an unknown inductive invariant", CONTROLS / "omitted.spock", "empties", "inductive = [];",
      "inductive = [State::none];", "invalid or unsupported: inductive"),
     own_ok("a Result beside an own Ok", "known", "self.reply != Some(Missing)",
@@ -271,13 +295,19 @@ SOURCES += [
            "reserved name"),
     own_ok("a finite type with the element Ok", "known", "model known {",
            "type Extra;\nmodel known { type Extra = {Ok, No};", "reserved name"),
-    own_ok("an own type Result", "known", "type Signal =", "type Result = | Fine\ntype Signal =", "reserved name"),
+    ("a shadowed Result with type arguments", CONTROLS / "own_result.spock", "delivered",
+     "reply: Result", "reply: Result<Int, Int>", "reserved name"),
     own_ok("an own Ok without its payload", "known", "signal: Ok(3)", "signal: Ok", "constructor arguments"),
     own_ok("an own Ok with the payload of another", "known", "reply: Some(Ok)", "reply: Some(Ok(3))",
            "constructor arguments"),
     own_ok("a match without the own Ok", "answered", "        Ok => true,\n", "", "match is not exhaustive"),
     own_char("an alias value compared with a character", SMALL, "self.word[i] != 'a'", "operand types"),
     own_char("a builtin constructor through an alias", SMALL, "Char::from_code(97) == None", "reserved name"),
+    ("a bare Some for a source variant", CONTROLS / "option_names.spock", "paired",
+     "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
+    ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
+     "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
+    own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "missing field"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
     own_char("an own alias Rational", "type Char = 0..SIZE;",
@@ -288,6 +318,13 @@ SOURCES += [
                  "State { sum: HALF, seen: {HALF} }"),
     own_rational("no builtin constructor through the record", "Rational::new(1, 2) == HALF", "call"),
     own_rational("no builtin from_int through the record", "Rational::from_int(1) == HALF", "call"),
+    own_rational("a built-in rational beside an own Rational", "Rational::new(1, 2) == Rational::new(1, 2)", "call"),
+    own_rational("an Int made rational beside an own Rational",
+                 "Rational::from_int(1) == Rational::from_int(1)", "call"),
+    own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "call"),
+    own_rational("an own Rational that holds a string",
+                 'den: Int,\n    name: String,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2, name: "a" };',
+                 "missing field", "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
     own_rational("rounding an own Rational", "self.sum.floor() == 0", "method"),
     own_rational("ordering an own Rational", "HALF <= self.sum", "operator"),
     ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
@@ -355,6 +392,12 @@ def unseen(name: str, body: str, why: str) -> tuple:
 
 
 SOURCES += [
+    ("a shared constructor without a type", CONTROLS / "shared_variants.spock", "lights",
+     "State { lamp: On,", "let choice = On; State { lamp: choice,", "modules: ambiguous constructor On"),
+    ("a shared constructor with a payload", CONTROLS / "shared_variants.spock", "lights",
+     "| Idle | On", "| Idle | On(Int)", "modules: duplicate declaration"),
+    ("a repeated constructor in one type", CONTROLS / "shared_variants.spock", "lights",
+     "| Idle | On", "| On | On", "modules: duplicate declaration"),
     linked("two specs of one name", "spec before {", "spec live {", "modules: duplicate declaration"),
     linked("two models of one name", "model filled {", "model live {", "graph identity"),
     linked("a function with the name of a model", "model filled {",
@@ -517,6 +560,15 @@ SOURCES += [
 
 # Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
+    ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
+     "type Result = | Fine\ntype Signal =", 5, ".full"),
+    ("a decimal beside an own Rational", CONTROLS / "own_rational.spock", "halves", HALVES, "0.5 == 0.5", 3, ".full"),
+    ("to_rational beside an own Rational", CONTROLS / "own_rational.spock", "halves", HALVES,
+     "self.sum.num.to_rational() == self.sum.num.to_rational()", 3, ".full"),
+    ("an argument of a function", CONTROLS / "nested.spock", "steady", "fn dark() ->",
+     "fn same(c: parts::Color) -> parts::Color { c }\nfn more() -> Bool { same(Black) == parts::Color::White }\n"
+     "fn dark() ->", 17, ".full"),
+    ("a string beside an own Char", CONTROLS / "own_char.spock", "words", SMALL, '"ab".len() == 2', 13, ".full"),
     ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
      "struct Box { r: Rational }", 1, ".full"),
     ("a set of structs that hold a string", TYPES, "elements", "struct Box { r: Int }",
@@ -560,12 +612,21 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
                     "boxed", "near")),
         *(("runtime", m, "violation", ["step"])
           for m in ("overflow", "divides", "past_end", "no_key", "guard_fault")),
+        ("named_step", "frozen", "violation", ["false", 0]),
         ("runtime", "leaves_range", "violation", ["false", 0]),
         *(("probes", m, "violation", ["fault", 0]) for m in ("in1", "ck", "rem1")),
         ("shared", "copied", "violation", ["false", 1]),
+        ("shared", "untracked", "violation", ["false", 1],
+         ("a shared constructor compared with a call", "copy(self.other) != labels::Pc::Out", "copy(self.other) != Cs")),
+        ("texts", "lengths_bad", "violation", ["false", 0],
+         ("strings are elements", "self.tag.len() != 3", 'self.tag in {"a"}')),
+        ("qualified_self", "stays_shut", "violation", ["false", 0]),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
+        ("width_variant", "stuck", "violation", ["false", 0]),
+        ("left_ctor", "not_at_cs", "violation", ["false", 0]),
         ("widths", "w15", "violation", ["fault", 0]),
+        ("bound_call", "short", "violation", ["false", 0]),
         ("bounds", "natural", "violation", ["step"]),
         ("constrained", "unsatisfiable", "gap", "no start satisfies the constraints"),
         ("constrained", "masked_deadlock", "violation", ["deadlock"]),
@@ -574,15 +635,22 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         *(("nat", m, "violation", ["step"]) for m in ("action_result", "action_no_result")),
         ("nat", "constraint_nat", "gap", "constraint faults"),
         ("nat_constant", "constant", "violation", ["fault", 0]),
+        ("shared_variants", "stopped", "violation", ["false", 0]),
         ("ambiguous", "ambiguous", "violation", ["false", 0]),
         *(("terminal", m, "violation", ["false", 0])
           for m in ("bad_end", "bad_start", "bad_beyond", "bad_on_the_way", "invariant_first")),
         *(("terminal", m, "violation", ["deadlock"]) for m in ("stuck", "half_done", "constrained_stuck")),
+        ("state_parameter", "too_small", "violation", ["false", 0]),
         ("terminal", "faults", "violation", ["fault", 0]),
         ("terminal", "ranged_faults", "violation", ["fault", 1]),
         ("terminal", "step_faults", "violation", ["step"]),
+        ("guarded_rank", "reaches_zero", "violation", ["false", 0]),
+        ("expect_inductive", "stays_idle", "violation", ["false", 0]),
         ("omitted", "fair_bad", "violation", ["false", 0]),
+        ("own_result", "stuck", "violation", ["false", 0]),
+        ("guarded", "guarded_bad", "violation", ["false", 0]),
         ("own_ok", "not_ok", "violation", ["false", 0]), ("own_ok", "answered", "violation", ["false", 0]),
+        ("option_names", "waiting", "violation", ["false", 0]),
         ("own_char", "large_letter", "violation", ["false", 1]),
         ("own_char", "leaves", "violation", ["false", 0]),
         ("own_rational", "too_big", "violation", ["false", 0]),
@@ -657,6 +725,24 @@ def search(d: Path, model: str, *witness: str) -> str:
                        env=dict(os.environ, LEAN_PATH=str(BUILD / "lib")))
     (d / "search.log").write_text(r.stdout + r.stderr)
     return (r.stdout + r.stderr).strip()
+
+
+def refusal_messages() -> None:
+    """The direct reader refuses these before handler normalization. Check the original source locations."""
+    for example, model, text, kind in [
+            ("keyed_log", "mem", "type Log = Mem", "type binding Log"),
+            ("keyed_log", "tail", "type Log = Tail", "type binding Log"),
+            ("token_ring", "fifo", "effect Net {", "effect Net")]:
+        path = f"spock/examples/effects/{example}.spock"
+        offset = (ROOT / path).read_bytes().index(text.encode())
+        job = OUT / model
+        job.mkdir(parents=True)
+        (job / "graph.json").write_bytes(subprocess.check_output([DUMP, path], cwd=ROOT))
+        message = search(job, model)
+        expected = f"{kind} at {path} byte {offset}"
+        if not message.startswith("refused\t") or expected not in message or (job / "cert.json").exists():
+            raise AssertionError(f"{model}: expected refusal with {expected}, got {message}")
+        print(model, message)
 
 
 def data(model: str) -> str:
@@ -749,13 +835,19 @@ theorem root : SafeC graph model {scope} :=
     return name, "ok", f"safe, {states} states, {scope}"
 
 
-def runtime_control(spec: tuple) -> tuple[str, str, str]:
+def runtime_control(file: str, model: str, kind: str, detail: str | list,
+                    edit: tuple[str, str, str] | None = None) -> tuple[str, str, str]:
     """A model that loads, and whose start is a gap or whose run meets a fault."""
-    file, model, kind, detail = spec
     name = f"{file}: {model}"
     source = CONTROLS / f"{file}.spock"
+    src = source.read_text()
+    if edit is not None:
+        name, old, new = edit
+        if src.count(old) != 1:
+            return name, "BROKEN", f"{src.count(old)} matches"
+        src = src.replace(old, new)
     d = OUT / safe_name(name)
-    graph(d, source, source.read_text())
+    graph(d, source, src)
     said = search(d, model)
     found = said.splitlines()[-1].split("\t")
     text = loaded(model)
@@ -1052,6 +1144,23 @@ def oldShort : Old := old% "oldShort.json"
     return results
 
 
+def construct_locations() -> None:
+    """Two calls to the same generic function in different actions, before specialization."""
+    path = "spock/examples/generic_pipeline.spock"
+    source = (ROOT / path).read_bytes()
+    raw = subprocess.check_output([DUMP, path], cwd=ROOT)
+    for model, action in [("calibrated_batch", "calibrate_clamped"), ("unclipped_gain", "calibrate_raw")]:
+        job = OUT / model
+        job.mkdir(parents=True)
+        (job / "graph.json").write_bytes(raw)
+        start = source.index(b"map_seq(", source.index(f"action {action}(".encode()))
+        expected = f"generic function in State::{action} at {path} bytes {start}.."
+        found = search(job, model)
+        if not found.startswith("refused\t") or expected not in found or (job / "cert.json").exists():
+            raise AssertionError(f"{model}: expected refusal with {expected}, got {found}")
+        print(model, found)
+
+
 def main() -> None:
     OUT.mkdir()
     models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
@@ -1063,7 +1172,7 @@ def main() -> None:
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
         edits = [pool.submit(safe_edit, *s) for s in SAFE_EDITS]
-        runs = [pool.submit(runtime_control, s) for s in RUNS]
+        runs = [pool.submit(runtime_control, *s) for s in RUNS]
         rows = [f.result() for f in bases + sources + edits + runs + witnesses]
         rows += [row for f in proved for row in f.result()] + certificate.result() + meaning.result()
     with (OUT / "controls.tsv").open("w") as f:

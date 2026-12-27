@@ -28,6 +28,7 @@ NEGATED = {"Lt": "Ge", "Le": "Gt", "Gt": "Le", "Ge": "Lt", "Eq": "Ne", "Ne": "Eq
 class Terms:
     def __init__(self, graph: Node, owner: str, next_: str) -> None:
         self.s = Syntax()
+        self.owner = owner
         entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
         items = entry["ast"]["items"]
         self.methods = {f["name"]["text"]: f for i in items if "Impl" in i and i["Impl"]["ty"]["text"] == owner
@@ -64,6 +65,27 @@ class Terms:
         if b["tail"] is not None:
             self.act(b["tail"], put, choices, depth)
 
+    def state_receiver(self, e: Node, put: Puts) -> bool:
+        """Follow a local back to self through record updates and actions returning the state.
+        The callee suggests quantities on the original state. The proof must check the entire step.
+        """
+        if name := variable(e):
+            e = put.get(name, e)  # already expanded at the binding
+        while True:
+            k, v = kind(e)
+            if k == "Struct" and v["base"] is not None:
+                e = v["base"]
+            elif k == "Method":
+                f = self.methods.get(v["method"]["text"])
+                if f is None or f["kind"] != "Action":
+                    return False
+                tag, ret = kind(f["ret"])
+                if tag != "Path" or ret[0]["segments"][-1]["text"] not in ("Self", self.owner):
+                    return False
+                e = v["receiver"]
+            else:
+                return k == "SelfValue"
+
     def act(self, e: Node, put: Puts, choices: Choices, depth: int) -> None:
         k, v = kind(e)
         if k == "Block":
@@ -89,7 +111,7 @@ class Terms:
             for what, body in v["body"].items():
                 for x in body if what == "Arms" else [self.s.expr({"Block": body})]:
                     self.act(x, put, choices, depth)
-        elif k == "Method" and v["receiver"]["kind"] == "SelfValue" and depth < DEPTH:
+        elif k == "Method" and depth < DEPTH and self.state_receiver(v["receiver"], put):
             f = self.methods.get(v["method"]["text"])
             if f is not None and f["kind"] == "Action" and len(f["params"]) == len(v["args"]):
                 given = {p["name"]["text"]: self.s.copy(a["value"], put) for p, a in zip(f["params"], v["args"], strict=True)}

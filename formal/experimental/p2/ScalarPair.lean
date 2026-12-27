@@ -65,18 +65,20 @@ private theorem restored (xs : List SourceSem.Val) :
     (SourceSem.Vals.ofList xs).toList = xs := by
   induction xs <;> simp_all [SourceSem.Vals.ofList,SourceSem.Vals.toList]
 
-theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
+private theorem literalSetResult {mode bs ctx l s ρ a u ta sp rhs term costs vs ws}
     (x : Result mode bs ctx l s ρ a .int u ta)
-    (hi : Lex.fits i = true) (hj : Lex.fits j = true) :
-    Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
-      .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
-  have fuel {n} (h : 2 * (node [u,pairSize]).expanded ≤ n+1) :
+    (supported : ∀ n, SourceSem.support ctx s (n+2) (.mk (.binary .in_ a rhs) sp) = none)
+    (evidence : ∀ {Φ Γ}, Nonempty (Machine.ValueIn Φ Γ term (.set .int)))
+    (source : ∀ n, SourceSem.eval (n+2) ctx s rhs = .ok (.set (.ofList vs)))
+    (machine : ∀ depth δ env, Machine.Term.evalIn depth δ env term = .ok (.set ws))
+    (mem : ∀ z : Int, SourceSem.Val.int z ∈ vs ↔ TypedTLA.Val.int z ∈ ws) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a rhs) sp)
+      .flag (node [u,node costs]) (.member ta term) := by
+  have fuel {n} (h : 2 * (node [u,node costs]).expanded ≤ n+1) :
       2 * u.expanded ≤ n ∧ 2 ≤ n := by
-    simp only [pairSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+    simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
       List.foldr_nil] at h
     omega
-  have supported (n) : SourceSem.support ctx s (n+2)
-      (.mk (.binary .in_ a (pair i j p q r)) sp) = none := by rfl
   constructor
   · intro n hn
     cases n with
@@ -89,7 +91,7 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
   · intro Γ scope Φ
     obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
     cases Option.some.inj ht
-    obtain ⟨ys⟩ := pairEvidence i j p q (Γ := Γ) (Φ := Φ)
+    obtain ⟨ys⟩ := evidence (Γ := Γ) (Φ := Φ)
     exact ⟨.bool,rfl,⟨.member ev ys⟩⟩
   · intro xs n hn depth δ
     obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
@@ -97,9 +99,8 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
     obtain ⟨room,depthOK⟩ := fuel hn
     obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
     have run := x.run xs _ room depth δ
-    obtain ⟨vs,hc,mem⟩ := canon i j
-    rw [SourceSem.eval,supported,Machine.Term.evalIn,machinePair hi hj]
-    simp only [sourcePair hi hj hc]
+    rw [SourceSem.eval,supported,Machine.Term.evalIn,machine]
+    simp only [source]
     generalize SourceSem.eval (k+2) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at run ⊢
     cases run with
     | fault => exact .fault
@@ -107,12 +108,83 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
       cases same with
       | int z =>
         have agree : decide (SourceSem.Val.int z ∈ (SourceSem.Vals.ofList vs).toList) =
-            decide (TypedTLA.Val.int z ∈ TypedTLA.canonSet [.int i,.int j]) := by
-          simp [restored,mem,TypedTLA.mem_canonSet]
+            decide (TypedTLA.Val.int z ∈ ws) := by
+          simp [restored,mem]
         change Related .flag (.ok (.bool (decide (SourceSem.Val.int z ∈
           (SourceSem.Vals.ofList vs).toList)))) (.ok (.bool
-          (decide (TypedTLA.Val.int z ∈ TypedTLA.canonSet [.int i,.int j]))))
+          (decide (TypedTLA.Val.int z ∈ ws))))
         rw [agree]
         exact .ok (.flag _)
+
+theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
+    (x : Result mode bs ctx l s ρ a .int u ta)
+    (hi : Lex.fits i = true) (hj : Lex.fits j = true) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
+      .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
+  obtain ⟨vs,hc,mem⟩ := canon i j
+  exact literalSetResult x (fun _ => rfl) (pairEvidence i j p q)
+    (fun n => sourcePair hi hj hc ctx s n p q r) (machinePair hi hj p q)
+    (by intro z; simp [mem,TypedTLA.mem_canonSet])
+
+theorem singleResult {knd mode bs ctx l s ρ a u ta b v tb r sp}
+    (x : Result mode bs ctx l s ρ a knd u ta)
+    (y : Result mode bs ctx l s ρ b knd v tb) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (.mk (.set [b]) r)) sp)
+      .flag (node [u,node [v]]) (.member ta (.singleton tb)) := by
+  have room {n} (h : 2 * (node [u,node [v]]).expanded ≤ n+1) :
+      ∃ j, n = j+1 ∧ 2 * u.expanded ≤ j+1 ∧ 2 * v.expanded ≤ j := by
+    simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at h
+    exact ⟨n-1,by omega,by omega,by omega⟩
+  have supported (n) (hn : 2 * v.expanded ≤ n) : SourceSem.support ctx s (n+1)
+      (.mk (.binary .in_ a (.mk (.set [b]) r)) sp) = none := by
+    have ty := y.known n hn
+    simp only [SourceSem.support,SourceSem.tyOf,List.map_cons,List.map_nil]
+    generalize SourceSem.tyOf ctx n s.tys b = t at ty ⊢
+    cases ty <;> rfl
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .flag
+  · intro n hn
+    obtain ⟨j,rfl,_,hb⟩ := room hn
+    exact supported j hb
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
+    obtain ⟨_,hu,⟨element⟩⟩ := y.proof scope Φ
+    cases Option.some.inj (ht.symm.trans hu)
+    exact ⟨.bool,rfl,⟨.member ev (.singleton element)⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
+      change 2 * (1 + _) ≤ n at hn; omega⟩
+    obtain ⟨j,rfl,ha,hb⟩ := room hn
+    have ca := x.run xs (j+1) ha depth δ
+    have cb := y.run xs j hb depth δ
+    rw [SourceSem.eval,supported j hb,Machine.Term.evalIn,Machine.Term.evalIn]
+    simp only [SourceSem.eval,SourceSem.support,SourceSem.mapM']
+    generalize SourceSem.eval (j+1) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+    generalize SourceSem.eval j ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+    cases ca with
+    | fault => exact .fault
+    | ok left =>
+      cases cb with
+      | fault => exact .fault
+      | ok right =>
+        cases left with
+        | int i =>
+          cases right with
+          | int k =>
+            change Related .flag (.ok (.bool (decide (SourceSem.Val.int i ∈ [.int k]))))
+              (.ok (.bool (decide (TypedTLA.Val.int i ∈ [.int k]))))
+            simp only [List.mem_singleton,SourceSem.Val.int.injEq,TypedTLA.Val.int.injEq]
+            exact .ok (.flag _)
+        | flag i =>
+          cases right with
+          | flag k =>
+            change Related .flag (.ok (.bool (decide (SourceSem.Val.bool i ∈ [.bool k]))))
+              (.ok (.bool (decide (TypedTLA.Val.bool i ∈ [.bool k]))))
+            simp only [List.mem_singleton,SourceSem.Val.bool.injEq,TypedTLA.Val.bool.injEq]
+            exact .ok (.flag _)
 
 end B1.V1.Receiver.Extension

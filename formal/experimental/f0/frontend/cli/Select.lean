@@ -1250,10 +1250,11 @@ def assume (c : F0.V11.AssumeContext) : IO Unit := do
 def propose : IO Unit := do
   if let some (read, _) ← Report.expanded then write "graph.json" (Surface.encGraph read)
   let model ← Report.model
-  let form ← match Report.formOf (← Report.source) model with
+  let source ← Report.source
+  let form ← match Report.formOf source model with
     | .ok form => pure form
     | .error (.admission why) => refuse s!"unsupported source: {why}"
-    | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
+    | .error why => refuse s!"unsupported source: {F0.V11.Search.describeIn source why}"
   if let .assumptions c := form then return ← assume c
   -- The proof is about another graph than the source. Its claim covers the steps and every request, or there is none.
   let rewritten := (← Report.composed).isSome
@@ -1336,10 +1337,11 @@ def propose : IO Unit := do
     if let .ok (q :: qs) := F0.V11.queries plan then
       let why := unread plan model "no temporal answer supplied for replay" ((q :: qs).map (·.at_)) false
       selectionNote why ([] : List (Occurrence × F0.V11.AskedT))
+  let describe := if rewritten then F0.V11.Search.describe else F0.V11.Search.describeIn g
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
-      let why := F0.V11.Search.describe why
+      let why := describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
   let states : Subject := { graph := g, model, plan, filters, context := c, steps := none }
   -- A claim that leaves the step properties out, and says so. It leaves every request open too, because a
@@ -1352,6 +1354,6 @@ def propose : IO Unit := do
     replay states limit hint found untried narrower
   else match F0.V11.readS g model with
     | .ok s => replay (← subject g model plan filters s) limit hint found untried narrower
-    | .error why => narrower (F0.V11.Search.describe why)
+    | .error why => narrower (describe why)
 
 end Select

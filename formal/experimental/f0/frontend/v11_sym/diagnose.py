@@ -134,7 +134,29 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     found = model.diagnosis("none.json", [])
     need(done.returncode != 0 and found is not None, f"{name}: no diagnosis: {done.stdout[-200:]}{done.stderr[-200:]}")
     need((found["phase"], found["obligation"]) == (phase, "a cell leaves its domain"), f"{name}: {found['phase']}: {found['obligation']}")
+    key = "init" if phase == "start" else "next"
+    source = (prove["ROOT"] / row["entry"]).read_bytes()
+    offset = source.index(f"{key} = ".encode(), source.index(f"model {name} ".encode()))
+    setting = source[offset:source.index(b";", offset)].decode()
+    expected = f"{phase} obligation, {setting} at {row['entry']} byte {offset}"
+    need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
+
+
+def load_gap(paths: dict[str, Path]) -> str:
+    """A refusal before the first state still has a construct and a source range."""
+    entry = "spock/examples/generic_pipeline.spock"
+    name = "calibrated_batch"
+    model = prove["Model"](dict(entry=entry, model=name, exclusions="-", constraints="-", states="-"), paths)
+    model.graph("graph.json")
+    done = subprocess.run([paths["writer"], "graph.json", name, "graph.json", name, "none.json"],
+                          cwd=model.dir, capture_output=True, text=True, timeout=SOON)
+    call = b"map_seq(self.readings, fn(v) { clamp_reading(v * g, 10) })"
+    start = (prove["ROOT"] / entry).read_bytes().index(call)
+    expected = f"generic function at {entry} bytes {start}..{start + len(call)}"
+    need(done.returncode != 0 and not (model.dir / "none.json").exists(), f"{name}: expected no certificate")
+    need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
+    return f"open\t{expected}"
 
 
 def counters(paths: dict[str, Path]) -> str:
@@ -277,6 +299,21 @@ def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     return f"open\t{row['model']} with a commit that waits for nobody: {record['detail']}"
 
 
+def state_field(paths: dict[str, Path]) -> str:
+    """The writer can stop on a field before there is a branch to diagnose."""
+    entry = "spock/specs/btree.spock"
+    model = prove["Model"](dict(entry=entry, model="mc", exclusions="-", constraints="-", states="-"), paths)
+    model.graph("graph.json")
+    done = subprocess.run([paths["writer"], "graph.json", "mc", "graph.json", "mc", "none.json",
+                           "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
+                          cwd=model.dir, capture_output=True, text=True, timeout=SOON)
+    offset = (prove["ROOT"] / entry).read_bytes().index(b"args: Args")
+    expected = f"no skeleton for s.args, field State.args at {entry} byte {offset}"
+    need(done.returncode != 0 and not (model.dir / "none.json").exists(), "btree: expected no certificate")
+    need(expected in done.stderr, f"btree: expected {expected}, got {done.stderr[:300]}")
+    return f"open\t{expected}"
+
+
 def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:], strict=True)}
@@ -286,6 +323,7 @@ def main() -> None:
     with ThreadPoolExecutor(limited(4)) as pool:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
+    lines.append(load_gap(paths))
     lines.append(counters(paths))
     lines.append(slot_values(paths))
     lines.append(sequence_frame(paths))
@@ -293,6 +331,7 @@ def main() -> None:
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))
+    lines.append(state_field(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")

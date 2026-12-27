@@ -376,6 +376,56 @@ model m {
 }
 
 #[test]
+fn proves_voting_with_set_valued_quorums() {
+    let program = load_spec("voting.spock", Some("three_acceptors"));
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(3),
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    assert_eq!(report.proved, report.obligations);
+}
+
+#[test]
+fn finite_quantifiers_keep_witnesses_and_domain_guards() {
+    let source = r#"
+struct State { flags: Set<Bool>, small: Set<0..=1> }
+impl State {
+    action init() -> State { State { flags: {true}, small: {0} } }
+    action next(self) -> State { self }
+    fn universal(self) -> Bool { let g = self.flags; all x in g { !x } }
+    fn existential(self) -> Bool { let g = self.flags; exists x in g { !x } }
+    fn endpoint(self) -> Bool { all x: 0..=2 { x < 2 } }
+    fn larger(self) -> Bool { all x: 0..=8 { x < 8 } }
+    fn powerset(self) -> Bool { all g: Set<0..=1> { !(0 in g && 1 in g) } }
+    fn outside(self) -> Bool { let xs = self.small | {7}; all x in xs { x <= 1 } }
+}
+model universal { init = State::init; next = State::next; invariants = [State::universal]; }
+model existential { ..universal; invariants = [State::existential]; }
+model endpoint { ..universal; invariants = [State::endpoint]; }
+model larger { ..universal; invariants = [State::larger]; }
+model powerset { ..universal; invariants = [State::powerset]; }
+model outside { ..universal; invariants = [State::outside]; }
+"#;
+    for model in ["universal", "existential", "endpoint", "larger", "powerset", "outside"] {
+        let p = load_inline(source, Some(model));
+        let report = prove(&p, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == ObligationKind::InitInductive)),
+            "{model}: {report:#?}"
+        );
+        let check = check_symbolic(&p, &SymbolicOptions { depth: 0, ..SymbolicOptions::default() });
+        assert!(
+            matches!(check.outcome, SymbolicOutcome::InvariantViolated { .. }),
+            "{model}: {check:#?}"
+        );
+    }
+}
+
+#[test]
 fn rejects_out_of_range_intermediate_expressions_in_prove() {
     let spec = r#"
 struct State { s: Set<0..=3>, m: Map<0..=3, Int> }
@@ -3570,4 +3620,47 @@ model set_tup { init = State::init; next = State::set_tup; deadlock = false; }
             "P2-AL composite prove {mname}: expected at least one failed obligation with post-state CTI"
         );
     }
+}
+
+#[test]
+fn symbolic_action_checks_share_queries_without_hiding_faults_or_violations() {
+    let check = |width: usize, last: &str, limit: i64| {
+        let mut arms: Vec<_> = (1..width).map(|i| format!("State {{ x: self.x + {i} }}")).collect();
+        arms.push(format!("State {{ x: {last} }}"));
+        let source = format!(
+            r#"
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0 }} }}
+                action next(self) -> State {{ any {{ {} }} }}
+                fn bound(self) -> Bool {{ self.x <= {limit} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::bound]; deadlock = false; }}
+            "#,
+            arms.join(", ")
+        );
+        check_symbolic(
+            &load_inline(&source, Some("m")),
+            &SymbolicOptions { depth: 1, dump_smt: true, ..Default::default() },
+        )
+    };
+    let bad = check(8, "self.x + 8", 7);
+    assert!(
+        matches!(&bad.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{:?}",
+        bad.outcome
+    );
+    let fault = check(8, "1 / self.x", 8);
+    assert!(
+        matches!(&fault.outcome, SymbolicOutcome::Error { message, trace, .. }
+            if message.contains("division by zero") && trace.len() == 1),
+        "{:?}",
+        fault.outcome
+    );
+    let queries = |width| {
+        let report = check(width, "self.x + 8", 8);
+        assert_eq!(report.outcome, SymbolicOutcome::Ok);
+        report.smt.unwrap().matches("(check-sat)").count()
+    };
+    assert_eq!(queries(8), queries(2), "safe alternatives should share a solver query");
 }

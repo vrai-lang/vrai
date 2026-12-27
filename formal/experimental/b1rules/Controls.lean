@@ -83,4 +83,405 @@ theorem division_truncates : SourceSem.step divisionCtx (row (-8) 0 true) =
     .done [row (-7) 0 true,row (-7) 0 true,row (-8) 0 false,row (-8) 1 true,
       row (-7) 0 true] false := by rfl'
 
+-- Compare two computed integers. Equality disables the branch. A fault
+-- in the right operand must still be reported beside the other choices.
+def comparison : Graph := graph% "comparison"
+def comparisonCtx := ((ready comparison "calls").get (by decide +kernel)).1
+
+theorem comparison_admitted : accepted comparison "calls" = true := by decide +kernel
+theorem comparison_translates : Translates comparison "calls" :=
+  Rules.translates comparison_admitted (loads (by decide +kernel))
+    (c := (Machine.produce comparison "calls").get (by decide +kernel)) (by rfl')
+
+theorem comparison_equal : SourceSem.step comparisonCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem comparison_less : SourceSem.step comparisonCtx (row 4 4 true) =
+    .done [row 5 4 true,row 5 4 true,row 4 4 false,row 4 1 true,row 5 4 true] false := by rfl'
+theorem comparison_fault : SourceSem.step comparisonCtx (row 1 0 true) =
+    .done [row 2 0 true,row 2 0 true,row 1 0 false,row 2 0 true] true := by rfl'
+
+-- The left comparison alone can enable the branch without dividing.
+def disjunction : Graph := graph% "disjunction"
+def disjunctionCtx := ((ready disjunction "calls").get (by decide +kernel)).1
+
+theorem disjunction_admitted : accepted disjunction "calls" = true := by decide +kernel
+theorem disjunction_translates : Translates disjunction "calls" :=
+  Rules.translates disjunction_admitted (loads (by decide +kernel))
+    (c := (Machine.produce disjunction "calls").get (by decide +kernel)) (by rfl')
+
+theorem disjunction_masked : SourceSem.step disjunctionCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 0 1 true,row 1 0 true] false := by rfl'
+theorem disjunction_fault : SourceSem.step disjunctionCtx (row 0 1 true) =
+    .done [row 1 1 true,row 1 1 true,row 0 1 false,row 1 1 true] true := by rfl'
+theorem disjunction_right : SourceSem.step disjunctionCtx (row 8 2 true) =
+    .done [row 9 2 true,row 9 2 true,row 8 2 false,row 8 1 true,row 9 2 true] false := by rfl'
+theorem disjunction_disabled : SourceSem.step disjunctionCtx (row 7 2 true) =
+    .done [row 8 2 true,row 8 2 true,row 7 2 false,row 8 2 true] false := by rfl'
+
+-- Only Boolean state. The same guard masks a fault in one state and
+-- exposes it in the other, without losing the duplicate successor.
+def toggle : Graph := graph% "toggle"
+def toggleCtx := ((ready toggle "toggle").get (by decide +kernel)).1
+def toggleState (on : Bool) : State (columns toggleCtx.frame.state) :=
+  fun _ => (.bool on,.bool on)
+def bit (on : Bool) := record toggleCtx.frame.state.name.text (toggleState on)
+
+theorem toggle_translates : Translates toggle "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce toggle "toggle").get (by decide +kernel)) (by rfl')
+theorem toggle_masked : SourceSem.step toggleCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem toggle_fault : SourceSem.step toggleCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+-- The producer reverses the operands of >. A left fault must survive the swap.
+def greater : Graph := graph% "greater"
+def greaterCtx := ((ready greater "calls").get (by decide +kernel)).1
+
+theorem greater_translates : Translates greater "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce greater "calls").get (by decide +kernel)) (by rfl')
+theorem greater_enabled : SourceSem.step greaterCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem greater_equal : SourceSem.step greaterCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem greater_fault : SourceSem.step greaterCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Negating a comparison must preserve faults and include equality.
+def atLeastGuard : Graph := graph% "atLeastGuard"
+def atLeastGuardCtx := ((ready atLeastGuard "calls").get (by decide +kernel)).1
+
+theorem atLeastGuard_translates : Translates atLeastGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce atLeastGuard "calls").get (by decide +kernel)) (by rfl')
+theorem atLeastGuard_equal : SourceSem.step atLeastGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem atLeastGuard_below : SourceSem.step atLeastGuardCtx (row 8 3 true) =
+    .done [row 9 3 true,row 9 3 true,row 8 3 false,row 9 3 true] false := by rfl'
+theorem atLeastGuard_fault : SourceSem.step atLeastGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
+
+-- The integer comparison must not take the set-inclusion branch.
+def atMostGuard : Graph := graph% "atMostGuard"
+def atMostGuardCtx := ((ready atMostGuard "calls").get (by decide +kernel)).1
+
+theorem atMostGuard_translates : Translates atMostGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce atMostGuard "calls").get (by decide +kernel)) (by rfl')
+theorem atMostGuard_equal : SourceSem.step atMostGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem atMostGuard_above : SourceSem.step atMostGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] false := by rfl'
+theorem atMostGuard_fault : SourceSem.step atMostGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Equality tests the computed integers, including the faulting case.
+def equalGuard : Graph := graph% "equalGuard"
+def equalGuardCtx := ((ready equalGuard "calls").get (by decide +kernel)).1
+
+theorem equalGuard_translates : Translates equalGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce equalGuard "calls").get (by decide +kernel)) (by rfl')
+theorem equalGuard_equal : SourceSem.step equalGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem equalGuard_different : SourceSem.step equalGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] false := by rfl'
+theorem equalGuard_fault : SourceSem.step equalGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Integer inequality must not turn a remainder fault into a true guard.
+def unequalGuard : Graph := graph% "unequalGuard"
+def unequalGuardCtx := ((ready unequalGuard "calls").get (by decide +kernel)).1
+
+theorem unequalGuard_translates : Translates unequalGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce unequalGuard "calls").get (by decide +kernel)) (by rfl')
+theorem unequalGuard_equal : SourceSem.step unequalGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem unequalGuard_different : SourceSem.step unequalGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem unequalGuard_fault : SourceSem.step unequalGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
+
+-- Negation flips the comparison result but leaves a division fault intact.
+def negatedGuard : Graph := graph% "negatedGuard"
+def negatedGuardCtx := ((ready negatedGuard "calls").get (by decide +kernel)).1
+
+theorem negatedGuard_translates : Translates negatedGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce negatedGuard "calls").get (by decide +kernel)) (by rfl')
+theorem negatedGuard_enabled : SourceSem.step negatedGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem negatedGuard_disabled : SourceSem.step negatedGuardCtx (row 8 3 true) =
+    .done [row 9 3 true,row 9 3 true,row 8 3 false,row 9 3 true] false := by rfl'
+theorem negatedGuard_fault : SourceSem.step negatedGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Only a true premise evaluates the division. A false premise enables the branch.
+def implication : Graph := graph% "implication"
+def implicationCtx := ((ready implication "calls").get (by decide +kernel)).1
+
+theorem implication_translates : Translates implication "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce implication "calls").get (by decide +kernel)) (by rfl')
+theorem implication_masked : SourceSem.step implicationCtx (row 0 2 true) =
+    .done [row 1 2 true,row 1 2 true,row 0 2 false,row 0 1 true,row 1 2 true] false := by rfl'
+theorem implication_fault : SourceSem.step implicationCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 1 0 true] true := by rfl'
+theorem implication_disabled : SourceSem.step implicationCtx (row 7 0 true) =
+    .done [row 8 0 true,row 8 0 true,row 7 0 false,row 8 0 true] false := by rfl'
+theorem implication_enabled : SourceSem.step implicationCtx (row 8 0 true) =
+    .done [row 9 0 true,row 9 0 true,row 8 0 false,row 8 1 true,row 9 0 true] false := by rfl'
+
+-- One times the maximum signed integer fits. Two times it must fault.
+def productGuard : Graph := graph% "productGuard"
+def productGuardCtx := ((ready productGuard "calls").get (by decide +kernel)).1
+
+theorem productGuard_translates : Translates productGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce productGuard "calls").get (by decide +kernel)) (by rfl')
+theorem productGuard_positive : SourceSem.step productGuardCtx (row 1 3 true) =
+    .done [row 2 3 true,row 2 3 true,row 1 3 false,row 1 1 true,row 2 3 true] false := by rfl'
+theorem productGuard_negative : SourceSem.step productGuardCtx (row (-1) 3 true) =
+    .done [row 0 3 true,row 0 3 true,row (-1) 3 false,row 0 3 true] false := by rfl'
+theorem productGuard_overflow : SourceSem.step productGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] true := by rfl'
+
+-- A negative quotient fits in the sum. Positive one overflows and zero as a divisor faults.
+def sumGuard : Graph := graph% "sumGuard"
+def sumGuardCtx := ((ready sumGuard "calls").get (by decide +kernel)).1
+
+theorem sumGuard_translates : Translates sumGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce sumGuard "calls").get (by decide +kernel)) (by rfl')
+theorem sumGuard_enabled : SourceSem.step sumGuardCtx (row (-1) 3 true) =
+    .done [row 0 3 true,row 0 3 true,row (-1) 3 false,row (-1) 1 true,row 0 3 true] false := by rfl'
+theorem sumGuard_overflow : SourceSem.step sumGuardCtx (row 1 3 true) =
+    .done [row 2 3 true,row 2 3 true,row 1 3 false,row 2 3 true] true := by rfl'
+theorem sumGuard_fault : SourceSem.step sumGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Subtracting a negative quotient can overflow. A failed divisor still faults.
+def differenceGuard : Graph := graph% "differenceGuard"
+def differenceGuardCtx := ((ready differenceGuard "calls").get (by decide +kernel)).1
+
+theorem differenceGuard_translates : Translates differenceGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce differenceGuard "calls").get (by decide +kernel)) (by rfl')
+theorem differenceGuard_enabled : SourceSem.step differenceGuardCtx (row 1 3 true) =
+    .done [row 2 3 true,row 2 3 true,row 1 3 false,row 1 1 true,row 2 3 true] false := by rfl'
+theorem differenceGuard_overflow : SourceSem.step differenceGuardCtx (row (-1) 3 true) =
+    .done [row 0 3 true,row 0 3 true,row (-1) 3 false,row 0 3 true] true := by rfl'
+theorem differenceGuard_fault : SourceSem.step differenceGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Read the caller's binding inside a partial guard without changing the sibling choices.
+def localGuard : Graph := graph% "localGuard"
+def localGuardCtx := ((ready localGuard "calls").get (by decide +kernel)).1
+
+theorem localGuard_translates : Translates localGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce localGuard "calls").get (by decide +kernel)) (by rfl')
+theorem localGuard_enabled : SourceSem.step localGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem localGuard_disabled : SourceSem.step localGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem localGuard_fault : SourceSem.step localGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- False masks a constant fault. True still evaluates the divisor from the state.
+def literalGuard : Graph := graph% "literalGuard"
+def literalGuardCtx := ((ready literalGuard "calls").get (by decide +kernel)).1
+
+theorem literalGuard_translates : Translates literalGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce literalGuard "calls").get (by decide +kernel)) (by rfl')
+theorem literalGuard_enabled : SourceSem.step literalGuardCtx (row 8 3 true) =
+    .done [row 9 3 true,row 9 3 true,row 8 3 false,row 8 1 true,row 9 3 true] false := by rfl'
+theorem literalGuard_disabled : SourceSem.step literalGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem literalGuard_fault : SourceSem.step literalGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Only the chosen arm may fault. An unchosen zero divisor does not suppress the branch.
+def branchGuard : Graph := graph% "branchGuard"
+def branchGuardCtx := ((ready branchGuard "calls").get (by decide +kernel)).1
+
+theorem branchGuard_translates : Translates branchGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce branchGuard "calls").get (by decide +kernel)) (by rfl')
+theorem branchGuard_then : SourceSem.step branchGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 2 1 true,row 3 0 true] false := by rfl'
+theorem branchGuard_else : SourceSem.step branchGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 0 1 true,row 1 3 true] false := by rfl'
+theorem branchGuard_disabled : SourceSem.step branchGuardCtx (row 0 4 true) =
+    .done [row 1 4 true,row 1 4 true,row 0 4 false,row 1 4 true] false := by rfl'
+theorem branchGuard_fault : SourceSem.step branchGuardCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 1 0 true] true := by rfl'
+
+-- Comparing a partial Boolean with the state flag must evaluate both operands.
+def flagEq : Graph := graph% "flagEq"
+def flagEqCtx := ((ready flagEq "calls").get (by decide +kernel)).1
+
+theorem flagEq_translates : Translates flagEq "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagEq "calls").get (by decide +kernel)) (by rfl')
+theorem flagEq_enabled : SourceSem.step flagEqCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem flagEq_disabled : SourceSem.step flagEqCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem flagEq_fault : SourceSem.step flagEqCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Negated equality on Boolean operands still propagates the left fault.
+def flagNe : Graph := graph% "flagNe"
+def flagNeCtx := ((ready flagNe "calls").get (by decide +kernel)).1
+
+theorem flagNe_translates : Translates flagNe "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagNe "calls").get (by decide +kernel)) (by rfl')
+theorem flagNe_enabled : SourceSem.step flagNeCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem flagNe_disabled : SourceSem.step flagNeCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] false := by rfl'
+theorem flagNe_fault : SourceSem.step flagNeCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- A conditional action may produce two, one or no candidates. A fault
+-- in its test must survive beside the two other alternatives in next.
+def actionIf : Graph := graph% "actionIf"
+def actionIfCtx := ((ready actionIf "calls").get (by decide +kernel)).1
+
+theorem actionIf_translates : Translates actionIf "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce actionIf "calls").get (by decide +kernel)) (by rfl')
+theorem actionIf_then : SourceSem.step actionIfCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 1 true,row 3 3 true] false := by rfl'
+theorem actionIf_else : SourceSem.step actionIfCtx (row 2 4 true) =
+    .done [row 2 4 false,row 2 1 true,row 3 4 true] false := by rfl'
+theorem actionIf_disabled : SourceSem.step actionIfCtx (row 2 2 true) =
+    .done [row 2 1 true,row 3 2 true] false := by rfl'
+theorem actionIf_fault : SourceSem.step actionIfCtx (row 2 0 true) =
+    .done [row 2 1 true,row 3 0 true] true := by rfl'
+
+-- Dividing the minimum signed integer by negative one must report overflow.
+def negativeGuard : Graph := graph% "negativeGuard"
+def negativeGuardCtx := ((ready negativeGuard "calls").get (by decide +kernel)).1
+
+theorem negativeGuard_translates : Translates negativeGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce negativeGuard "calls").get (by decide +kernel)) (by rfl')
+theorem negativeGuard_enabled : SourceSem.step negativeGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem negativeGuard_equal : SourceSem.step negativeGuardCtx (row 3 3 true) =
+    .done [row 4 3 true,row 4 3 true,row 3 3 false,row 4 3 true] false := by rfl'
+theorem negativeGuard_overflow : SourceSem.step negativeGuardCtx (row (-9223372036854775808) 3 true) =
+    .done [row (-9223372036854775807) 3 true,row (-9223372036854775807) 3 true,row (-9223372036854775808) 3 false,row (-9223372036854775807) 3 true] true := by rfl'
+
+-- Singleton membership preserves a fault in the left operand.
+def singletonGuard : Graph := graph% "singletonGuard"
+def singletonGuardCtx := ((ready singletonGuard "calls").get (by decide +kernel)).1
+
+theorem singletonGuard_translates : Translates singletonGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce singletonGuard "calls").get (by decide +kernel)) (by rfl')
+theorem singletonGuard_hit : SourceSem.step singletonGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem singletonGuard_miss : SourceSem.step singletonGuardCtx (row 4 3 true) =
+    .done [row 5 3 true,row 5 3 true,row 4 3 false,row 5 3 true] false := by rfl'
+theorem singletonGuard_fault : SourceSem.step singletonGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
+-- Membership evaluates the singleton element after the left operand.
+def computedSetGuard : Graph := graph% "computedSetGuard"
+def computedSetGuardCtx := ((ready computedSetGuard "calls").get (by decide +kernel)).1
+
+theorem computedSetGuard_translates : Translates computedSetGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedSetGuard "calls").get (by decide +kernel)) (by rfl')
+theorem computedSetGuard_hit : SourceSem.step computedSetGuardCtx (row 3 3 true) =
+    .done [row 4 3 true,row 4 3 true,row 3 3 false,row 3 1 true,row 4 3 true] false := by rfl'
+theorem computedSetGuard_miss : SourceSem.step computedSetGuardCtx (row 4 3 true) =
+    .done [row 5 3 true,row 5 3 true,row 4 3 false,row 5 3 true] false := by rfl'
+theorem computedSetGuard_leftFault : SourceSem.step computedSetGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+theorem computedSetGuard_rightFault : SourceSem.step computedSetGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
+
+def flagSet : Graph := graph% "flagSet"
+def flagSetCtx := ((ready flagSet "toggle").get (by decide +kernel)).1
+
+theorem flagSet_translates : Translates flagSet "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagSet "toggle").get (by decide +kernel)) (by rfl')
+theorem flagSet_masked : SourceSem.step flagSetCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem flagSet_fault : SourceSem.step flagSetCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def stutter : Graph := graph% "stutter"
+def stutterCtx := ((ready stutter "toggle").get (by decide +kernel)).1
+
+theorem stutter_translates : Translates stutter "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce stutter "toggle").get (by decide +kernel)) (by rfl')
+theorem stutter_masked : SourceSem.step stutterCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem stutter_fault : SourceSem.step stutterCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def flagChoice : Graph := graph% "flagChoice"
+def flagChoiceCtx := ((ready flagChoice "toggle").get (by decide +kernel)).1
+
+theorem flagChoice_translates : Translates flagChoice "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagChoice "toggle").get (by decide +kernel)) (by rfl')
+theorem flagChoice_masked : SourceSem.step flagChoiceCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem flagChoice_fault : SourceSem.step flagChoiceCtx (bit false) =
+    .done [bit true,bit false,bit true] true := by rfl'
+
+def sameFlag : Graph := graph% "sameFlag"
+def sameFlagCtx := ((ready sameFlag "toggle").get (by decide +kernel)).1
+
+theorem sameFlag_translates : Translates sameFlag "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce sameFlag "toggle").get (by decide +kernel)) (by rfl')
+theorem sameFlag_once : SourceSem.step sameFlagCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+
+def intDraw : Graph := graph% "intDraw"
+def intDrawCtx := ((ready intDraw "toggle").get (by decide +kernel)).1
+
+theorem intDraw_translates : Translates intDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce intDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def flagDraw : Graph := graph% "flagDraw"
+def flagDrawCtx := ((ready flagDraw "toggle").get (by decide +kernel)).1
+
+theorem flagDraw_translates : Translates flagDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem flagDraw_masked : SourceSem.step flagDrawCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem flagDraw_fault : SourceSem.step flagDrawCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def intChoice : Graph := graph% "intChoice"
+def intChoiceCtx := ((ready intChoice "toggle").get (by decide +kernel)).1
+
+theorem intChoice_translates : Translates intChoice "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce intChoice "toggle").get (by decide +kernel)) (by rfl')
+theorem intChoice_ordered : SourceSem.step intChoiceCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem intChoice_fault : SourceSem.step intChoiceCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

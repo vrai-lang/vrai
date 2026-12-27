@@ -43,12 +43,15 @@ structure Env where
   owner : String := ""
   /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
   disordered : List Nat := []
-  /-- The source declares `Ok` or `Err`. Then there is no built-in `Result`. See `unreserved`. -/
-  ownOk : Bool := false
+  /-- The source declares `Result`, `Ok` or `Err`. Do not use the built-in `Result`. -/
+  ownResult : Bool := false
   /-- The source alias owns the name `Char`, including in qualified calls. -/
   ownChar : Bool := false
   /-- Type annotations named `Rational` denote the source struct in this environment. -/
   ownRational : Bool := false
+  /-- Use the current declarations, including any relabeled atoms. The evaluator
+  uses the earlier environment for calls so a helper cannot request itself. -/
+  boundCall : List (String × Decl) → Expr → M Int := fun _ => fun | .mk _ s => no "range bound" s
 
 abbrev Locals := List (String × Ty)
 
@@ -197,7 +200,7 @@ def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
     | .nat, _, .lit (.int z) => if isNeg z then pure (.store want c) else pure c
     | _, _, _ => pure (.store want c)
 
-/-- An integer over literals and evaluated constants, for a range bound. -/
+/-- An integer over literals, evaluated constants and closed calls, for a range bound. -/
 def bound (env : Env) : Nat → Expr → M Int
   | 0, _ => .error .fuel
   | n + 1, .mk k s => do
@@ -206,6 +209,7 @@ def bound (env : Env) : Nat → Expr → M Int
       | .path ⟨[x], _⟩ => match lookup x.text env.consts with
         | some (_, .int z) => pure z
         | _ => throw (.name x.text)
+      | .call .. => env.boundCall env.decls (.mk k s)
       | .unary .neg e => return -(← bound env n e)
       | .binary .add a b => return (← bound env n a) + (← bound env n b)
       | .binary .sub a b => return (← bound env n a) - (← bound env n b)
@@ -225,7 +229,9 @@ def declAt (env : Env) (x : String) : Option Nat := position (· == x) (env.decl
 def typeOf (env : Env) : Nat → TypeExpr → M Ty
   | 0, _ => .error .fuel
   | n + 1, .mk k s => match k with
-    | .path ⟨[x], _⟩ [] =>
+    | .path ⟨[x], _⟩ [] => do
+      -- Spock reads an integer width before consulting local type declarations.
+      if let some (sg, w) := fixedWidth x.text then return .bits sg w
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
@@ -241,9 +247,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "f16" => pure (.float 16)
         | "f32" => pure (.float 32)
         | "f64" => pure (.float 64)
-        | w => match fixedWidth w with
-          | some (s, w) => pure (.bits s w)
-          | none => no "type" s
+        | _ => no "type" s
     | .path ⟨[x], _⟩ [t] => do
       let t ← typeOf env n t
       match x.text with
@@ -254,7 +258,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
     | .path ⟨[x], _⟩ [k, v] => do
       let k ← typeOf env n k
       if x.text == "Result" then
-        if env.ownOk then no "reserved name" s
+        if env.ownResult then no "reserved name" s
         return .res k (← typeOf env n v)
       if x.text == "Map" then mapOf env k (← typeOf env n v) s else no "type" s
     | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
@@ -440,7 +444,9 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
 def ctorPath (env : Env) (hint : Option Ty) (p : Path) : Option (Nat × Nat × Payload) :=
   match p.segments with
   | [x] => ctorNamed env hint x.text
-  | [t, x] => (named env t.text).bind fun i =>
+  -- A qualified constructor names its declaration, even one called Self.
+  -- Only fall back to aliases and the receiver when no declaration matches.
+  | [t, x] => (declAt env t.text <|> named env t.text).bind fun i =>
     match ctorNamed env (some (.data i)) x.text with
     | some (j, r) => if i == j then some (j, r) else none
     | none => none
@@ -521,6 +527,11 @@ def alternatives (rs : List (MatchPat × Locals)) (s : Span) : M (MatchPat × Lo
     Core.match_ input (arms ++ [(.wild, none, .con 0 [])])
   return ({ shape, test := .con 1 (bs.map fun _ => .bind), adapt := some adapt }, bs)
 
+/-- A bare constructor requires zero fields, including declarations written with `()` or `{}`. -/
+private def fieldless : Payload → Bool
+  | .none | .positional [] | .named [] => true
+  | _ => false
+
 /-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
 def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
   | 0, _, _ => .error .fuel
@@ -564,8 +575,9 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         if (ctorPath env none p).isSome then no "constructor of another type" s else
         pure (.plain .bind, [(x.text, t)])
       | _, _ => match ctorPath env (some t) p, t, p.segments with
-        | some (i, j, .none), .data d, _ =>
-          if i == d then pure (.con j [], []) else no "constructor of another type" s
+        | some (i, j, load), .data d, _ =>
+          if !fieldless load then no "constructor pattern" s
+          else if i == d then pure (.con j [], []) else no "constructor of another type" s
         | some _, _, _ => no "constructor pattern" s
         | none, _, [x] =>
           -- The lexer treats only a lone underscore as a wildcard.
@@ -1145,16 +1157,20 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
 /-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
   let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
-  let value := fun (d, j, (load : Payload)) => match load with
-    | .none => pure (Core.lit (.con j []), Ty.data d)
-    | _ => no "constructor arguments" s
+  let value := fun (d, j, (load : Payload)) =>
+    if fieldless load then pure (Core.lit (.con j []), Ty.data d) else no "constructor arguments" s
   match p.segments with
   | [x] =>
     if let some i := position (· == x.text) (ls.map (·.1)) then
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
-    if x.text == "None" then return absent
+    if x.text == "None" then
+      -- A source variant wins only when the expected type declares this constructor.
+      if let some (.data d) := hint then
+        if let some r := ctorNamed env hint x.text then
+          if d == r.1 then return ← value r
+      return absent
     if let some r := ctorNamed env hint x.text then return ← value r
     -- Without the expected domain of a model binding, a label must
     -- be unique across all atom domains.
@@ -1187,7 +1203,10 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     -- Specialize.Ctx.call has already dispatched function-valued locals.
     -- Other locals can supply arguments without hiding the callee, as in f(f).
     if let some (i, f) := callable env.funcs "" f then return ← invoke "" i f
-    if let some c := ctorNamed env hint f then return ← construct c
+    -- Spock treats a bare Some call as Option construction even beside a source
+    -- variant named Some. A qualified call still goes through ctorPath below.
+    if f != "Some" then
+      if let some c := ctorNamed env hint f then return ← construct c
     match f, args with
     | "Some", [e] => do
       let inner := match hint with | some (.opt t) => some t | _ => none
@@ -1432,7 +1451,7 @@ def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
   let lower := fun opt => early opt ss (earlyBranches opt depth tail)
   let (ss, tail) := match ret with
     | .opt _ => lower true
-    | .res .. => if env.ownOk then (ss, tail) else lower false
+    | .res .. => if env.ownResult then (ss, tail) else lower false
     | _ => (ss, tail)
   .mk (.block (.mk ss tail s)) span
 
@@ -2051,9 +2070,10 @@ def builtinNames : List String :=
   ["None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
    "leads_to", "weakly_fair", "strongly_fair"]
 
-/-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
-that no lookup has to decide between the two.
+/-- Reject collisions with built-in names unless the reader can distinguish their uses.
 
+A source type named `Result` shadows the built-in type, including at uses with type arguments.
+Qualified `Some` and `None` use their named variant. Bare Option values keep their built-in meaning.
 A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
 a declared type owns its namespace. A local `Char` alias leaves character and string literals
 unchanged. A local `Rational` names a record in annotations and qualified calls. Integer
@@ -2065,18 +2085,23 @@ def unreserved (env : Env) (consts : List String) : M Env := do
     | _ => []
   let atoms := env.decls.flatMap fun (_, d) => match d with | .atoms ls => ls | _ => []
   let resultCtor := fun (name : String) => name == "Ok" || name == "Err"
-  let ctors := variants.filter (!resultCtor ·) ++ atoms
+  let ctors := variants.filter (fun x => !resultCtor x && x != "Some" && x != "None") ++ atoms
   let free := (env.funcs ++ env.acts).filterMap fun c =>
     if c.owner == "" then some c.item.name.text else none
   let ownRational := match lookup "Rational" env.decls with
     | some (.struct _) => true
     | _ => false
-  let types := env.decls.map (·.1) ++ (env.aliases.map (·.1)).filter (· != "Char")
-  if types.any (fun t => builtinTypes.contains t && !(ownRational && t == "Rational"))
+  -- A variant can still supply constructors under that name, e.g. u8::Start.
+  let checked := env.decls.filterMap fun (name, d) => match d with
+    | .variant _ => if (fixedWidth name).isSome then none else some name
+    | _ => some name
+  let types := checked ++ (env.aliases.map (·.1)).filter (· != "Char")
+  if types.any (fun t => builtinTypes.contains t && t != "Result" && !(ownRational && t == "Rational"))
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
   pure { env with
-    ownOk := variants.any resultCtor, ownChar := (env.aliases.map (·.1)).contains "Char"
+    ownResult := types.contains "Result" || variants.any resultCtor
+    ownChar := (env.aliases.map (·.1)).contains "Char"
     ownRational }
 
 /-! ## Linking the reached functions -/

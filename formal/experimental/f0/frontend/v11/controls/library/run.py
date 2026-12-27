@@ -171,6 +171,15 @@ fn pass(opt: Option<Int>) -> Option<Int> {
 }
 """
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("empty payloads keep distinct tags", "type Mark = | Other | Off {} | On()\n",
+     "match (if self.n == 3 { Off } else { Mark::On }) { Off => self.n == 3, On => self.n != 3, _ => false }",
+     SAFE, None),
+    ("empty payloads cannot swap arms", "type Mark = | Other | Off {} | On()\n",
+     "match On { Mark::Off => true, _ => false }", FALSE, None),
+    ("bare value needs its payload", "type Mark = | Off | On(Int)\n",
+     "On == Off", "unread gap: constructor arguments at AT", None),
+    ("bare pattern needs its payload", "type Mark = | Off | On { n: Int }\n",
+     "match Off { On => false, _ => true }", "unread gap: constructor pattern at AT", None),
     ("try ignores local None on absence", SHADOW_NONE, "pass(None) == None", SAFE, None),
     ("try cannot return a local Some for absence", SHADOW_NONE, "pass(None) == Some(42)", FALSE, None),
     ("try ignores constructor names bound by parameters", """

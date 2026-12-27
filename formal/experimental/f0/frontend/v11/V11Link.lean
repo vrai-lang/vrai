@@ -7,7 +7,9 @@ The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, 
 again and also accepts:
 
 - a question mark in an imported function and the built-in Result constructors;
+- guarded ranking cases and levels without a helper;
 - a tuple pattern;
+- a struct binding across modules;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
 - separate parameters on repeated imports and their nested imports;
@@ -24,8 +26,8 @@ comprehension, beside a set operator, or in what `elements()` gives. This one do
 still unknown, a name that several types share is refused, as before.
 
 The engine finds a refinement's target among the specs only, so a model may have the name of a
-spec. No other two declarations may share one. A lookup here always says which of the two spaces it
-looks in, and never takes the first declaration of that spelling.
+spec. Fieldless constructors of different types can also share a spelling. The expected type
+or an explicit qualifier chooses the owner.
 -/
 
 namespace F0.V11.Link
@@ -56,9 +58,28 @@ def apart (xs : List Symbol) (name : Symbol → String) (others : List String) (
   distinct ((xs.filter (·.kind != .spec)).map name ++ others) why
   distinct ((xs.filter (·.kind != .model)).map name ++ others) why
 
+/-- The namespace needs one symbol per spelling. Multiple fieldless constructors can
+share it. Payload fields are keyed by that symbol, so keep their names distinct.
+Only this name check sees the reduced list. The walk sees every declaration. -/
+private def declarations (items : List Item) : Check (List Item) := do
+  let empty := fun (c : CtorDecl) => match c.payload with
+    | .none | .named [] | .positional [] => true
+    | _ => false
+  let mut seen := []
+  let mut out := []
+  for item in items do
+    let .type t := item | out := item :: out; continue
+    let .variant cs := t.def_ | out := item :: out; continue
+    distinct (cs.map (·.name.text)) "duplicate declaration"
+    let keep := cs.filter fun c => !empty c || !seen.contains c.name.text
+    seen := (cs.filter empty).map (·.name.text) ++ seen
+    out := .type { t with def_ := .variant keep } :: out
+  return out.reverse
+
 /-- The pinned reader of one file, once without its models and once without its specs. -/
-def describe (file : SourceFile) (entry : Bool) : Check UnitInfo := do
-  let only := fun (keep : Item → Bool) => { file with ast := ⟨file.ast.items.filter keep⟩ }
+def describe (file : SourceFile) (entry : Bool) (shared : Bool := false) : Check UnitInfo := do
+  let items ← if shared then declarations file.ast.items else pure file.ast.items
+  let only := fun (keep : Item → Bool) => { file with ast := ⟨items.filter keep⟩ }
   let unit ← F0.Modules.describe (only fun | .model _ => false | _ => true) entry
   let models ← F0.Modules.describe (only fun | .spec _ => false | _ => true) entry
   return { unit with file, symbols := models.symbols.filter (·.kind == .model) ++ unit.symbols }
@@ -152,7 +173,7 @@ private def separate (entry : String) (ordered : List Scope) (repeated : List St
   let links := all.flatMap fun s => s.imports.map fun e => { e with source := linkKey s.unit }
   return all.map fun s => { s with members, links }
 
-def scopes (g : Graph) (instances : Bool := false) : Check (List Scope) := do
+def scopes (g : Graph) (instances : Bool := false) (shared : Bool := false) : Check (List Scope) := do
   let first :: _ := g.files | throw "no entry"
   require (first.path == g.entry) "wrong entry"
   distinct (g.files.map (·.path)) "duplicate file"
@@ -166,7 +187,7 @@ def scopes (g : Graph) (instances : Bool := false) : Check (List Scope) := do
       -- module_file joins the module onto an empty path in that case.
       let prefixPath := if g.root == "." then "" else g.root ++ "/"
       require (f.path == prefixPath ++ String.intercalate "/" parts ++ ".spock") "module path"
-  let units ← g.files.mapM fun f => describe f (f.path == g.entry)
+  let units ← g.files.mapM fun f => describe f (f.path == g.entry) shared
   apart (units.flatMap (·.symbols)) (·.target) [] "canonical name collision"
   let all ← units.mapM (scope units)
   let edges := all.flatMap (·.imports)
@@ -299,7 +320,7 @@ def isCtor (s : Scope) (x : String) : Bool := s.types.constructors.any (·.key =
 def slot (i : Nat) : String := String.ofList (List.replicate (i + 1) '.')
 
 /-- A pattern with its constructors renamed, and the scope of what it covers. `binding` holds for a
-`let` and a binder. The engine takes only names and tuples there, and every name binds, so a name that
+`let` and a binder. A named binding takes a struct apart. Every name binds, so a name that
 some type has as a constructor is refused inside a tuple. In an arm or a `require let`, such a name is
 a constructor. Its type is the one that the position expects, or it must be the only one. -/
 def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
@@ -358,7 +379,8 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
         env := next
       return (.mk (.positional path out.reverse) span, env)
     | .named q fs rest =>
-      let path ← ctorPath s q
+      -- A struct binding names its type. A match arm or require let names a constructor.
+      let path ← if binding then path s q [.ty] else ctorPath s q
       let [owner] := path.segments | throw "unsupported qualified pattern"
       distinct (fs.map (·.1.text)) "duplicate pattern field"
       let mut env := s
@@ -368,8 +390,10 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
           | throw "unknown pattern field"
         match sub with
         | none =>
-          require (!isCtor s id.text) ("ambiguous name " ++ id.text)
-          env := env.bind id.text ty
+          -- A shorthand ghost field binds the name without its leading #.
+          let name := if binding && id.text.startsWith "#" then (id.text.drop 1).toString else id.text
+          require (!isCtor s name) ("ambiguous name " ++ name)
+          env := env.bind name ty
           out := (id, none) :: out
         | some sub =>
           require (!binding) "nested pattern"
@@ -439,6 +463,14 @@ def visitType (w : Walker) (s : Scope) : TypeExpr → Check TypeExpr
       | .fnType xs t => do pure (.fnType (← xs.mapM ty) (← ty t))
       | .anyTrait .. => throw "trait type"
     return .mk kind loc
+
+/-- Like Spock's `needs_context`, a bare `None` or a constructor available
+only through a used file can take its type from the other operand. -/
+private def needsOwner (s : Scope) : Expr → Bool
+  | .mk (.path ⟨[x], _⟩) _ =>
+    !s.locals.contains x.text && (x.text == "None" ||
+      (!s.visible.any (·.key == x.text) && isCtor s x.text))
+  | _ => false
 
 def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   let plain := s.expecting .unknown
@@ -517,6 +549,9 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .unary op a => return .unary op (← ev a)
   | .try_ a => return .try_ (← ev a)
   | .binary op a b =>
+    if (op matches .eq | .ne) && needsOwner s a && !needsOwner s b then
+      let rhs ← ev b
+      return .binary op (← w.expr (s.expecting (infer s rhs)) a) rhs
     let same := match op with
       | .union | .intersect | .sub | .concat => true
       | _ => false
@@ -594,6 +629,9 @@ def collectTypes (all : List Scope) : Check Types := do
         | .variant cs =>
           for c in cs do
             let id ← s.rename c.name .ctor
+            -- Retain every owner, including those sharing a symbol in this file.
+            let ctor := Symbol.mk c.name.text .ctor id.text (some x.text)
+            ts := { ts with constructors := ctor :: ts.constructors }
             match c.payload with
             | .none => pure ()
             | .named fs => ts := { ts with fields := (← fields id.text fs) ++ ts.fields }
@@ -615,8 +653,7 @@ def collectTypes (all : List Scope) : Check Types := do
         let ty ← walk.ty s c.ty
         ts := { ts with consts := (x.text,hint ty) :: ts.consts, fields := tuples depth ty ++ ts.fields }
       | _ => pure ()
-  let ctors := all.flatMap fun s => s.unit.symbols.filter (·.kind == .ctor)
-  return { ts with constructors := ctors }
+  return ts
 
 def function (s : Scope) (f : FnItem) : Check FnItem := do
   require f.typeParams.isEmpty "generic function"
@@ -650,6 +687,12 @@ def setting (s : Scope) : ModelEntry → Check ModelEntry
     if ["init","next"].contains k.text then
       let .mk (.path p) loc := v | throw "expected action path"
       return .set k (.mk (.path (← path s p [.fn])) loc) pos
+    if k.text == "rankings" then
+      -- In ranking cases, when introduces a guard and none denotes a level
+      -- with no helper. Preserve these words while linking the actual paths.
+      let scope := ["when", "none"].foldl (fun env word =>
+        if (find s.visible word).isSome then env else env.bind word) s
+      return .set k (← walk.expr scope v) pos
     if k.text == "symmetry" then
       let .mk (.seq xs) loc := v | throw "expected symmetry list"
       let values ← xs.mapM fun
@@ -671,7 +714,7 @@ def setting (s : Scope) : ModelEntry → Check ModelEntry
 /-- The v1.1 linker. It returns the pinned result: the flat graph, each spec with its file, and where
 everything came from. -/
 def resolve (g : Graph) (name : String) : Check Result := do
-  let all ← scopes g true
+  let all ← scopes g (instances := true) (shared := true)
   let types ← collectTypes all
   let all := all.map fun s => { s with types }
   let some root := all.getLast? | throw "missing entry"

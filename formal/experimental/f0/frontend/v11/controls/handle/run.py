@@ -52,9 +52,7 @@ MODELS: dict[tuple[str, str], str] = {
 
 # Cases that Rust accepts and this lane refuses, with the reason.
 STRICTER = {
-    "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
-    "s_ok": "an effect is not bound",
 }
 # These fixtures increment an unbounded counter. Expect the search cutoff.
 ENDLESS = {"ok_block", "ok_bind_then_op", "ok_full_literal_noop", "ok_full_literal"}
@@ -86,13 +84,22 @@ PLAIN_CLOCK = [
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn ready(&self) -> Bool { self.t < 3 }\n"
      "    spec fn reading(&self) -> Int { self.t }"),
 ]
+PRIVATE_CLOCK = [
+    *PLAIN_CLOCK,
+    ("struct Wrap { t: Int }", "struct Wrap { t: Int }\nimpl Wrap { fn secret(&self) -> Int { self.t } }"),
+]
+VALUE_SPEC = [
+    *PLAIN_CLOCK,
+    ("spec fn reading(&self) -> Int;", "spec fn reading(self) -> Int;"),
+    ("spec fn reading(&self) -> Int {", "spec fn reading(self) -> Int {"),
+]
 NOW = "let (c, t) = self.clock.now();"
 PEEK = [
     ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { any { self.t, self.t + 3 } }"),
 ]
-WRAPPED_CLOCK = [
-    ("effect Clock {", "trait Clock {\n    action peek(&self) -> Int;"),
+CLOCK_WRAPPER = [
+    ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { self.t }"),
     ("struct State {", """struct Outer { inner: Wrap }
 impl Clock for Outer {
@@ -106,9 +113,16 @@ impl Clock for Outer {
 }
 
 struct State {"""),
-    ("model slot {\n    type Net = Slot;\n    type Clock = Wrap;",
-     "model slot {\n    type Net = Slot;\n    type Clock = Outer;"),
 ]
+ALTERNATE_CLOCK = [*CLOCK_WRAPPER, (
+    "type Clock = Wrap;\n    next = State::next;\n    type Net = Bag;",
+    "type Clock = Outer;\n    next = State::next;\n    type Net = Bag;",
+)]
+SELECT_OUTER = (
+    "model slot {\n    type Net = Slot;\n    type Clock = Wrap;",
+    "model slot {\n    type Net = Slot;\n    type Clock = Outer;",
+)
+WRAPPED_CLOCK = [*CLOCK_WRAPPER, ("effect Clock {", "trait Clock {"), SELECT_OUTER]
 
 
 # Nothing calls these helpers until a model names the predicate.
@@ -119,6 +133,35 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+FUNCTION_NEW = [
+    ("action new() -> Self;", "fn new() -> Self;"),
+    ("action new() -> Bag", "fn new() -> Bag"),
+]
+INLINE_NEW = ("let net = Net::new(); State { n: 0, net }", "State { n: 0, net: Net::new() }")
+BEHAVIOR = [
+    ("model m {", "spec run { init = State::init; next = State::step; }\nmodel m {"),
+    ("type Net = Bag; init = State::init; next = State::step;", "type Net = Bag; spec = run;"),
+]
+TRAILING_INSTANCE = [
+    CLIENT_TRAIT, ("(Self, Sent)", "(Sent, Self)"), ("(Bag, Sent)", "(Sent, Bag)"),
+    ("(Bag { flight: self.flight | {to} }, Sent::Delivered)",
+     "(Sent::Delivered, Bag { flight: self.flight | {to} })"),
+    ("let (h, r)", "let (r, h)"),
+]
+SEND_FUNCTION = [
+    ("action send(self, to: Node) -> (Self, Sent)", "fn send(self, to: Node) -> (Self, Sent)"),
+    ("action send(self, to: Node) -> (Bag, Sent)", "fn send(self, to: Node) -> (Bag, Sent)"),
+]
+CHOOSE_NET = ("self.net.send(1)", "(if self.n == 0 { self.net } else { self.net }).send(1)")
+MATCH_NET = ("let n = h.count();", """let (g, _) = (match self.n == 0 { true => h, false => h }).send(1);
+        let n = g.count();""")
+UNPACK_NET = [("let n = h.count();", "let (_, g) = (true, h); let n = g.count();"), ("net: h", "net: g")]
+UNPACK_BOTH = [
+    CLIENT_TRAIT, ("net: any Net", "net: any Net, spare: any Net"),
+    ("State { n: 0, net }", "let spare = Net::new(); State { n: 0, net, spare }"),
+    ("let n = h.count();", "let (k, _) = self.spare.send(0); let (k, h) = (h, k); let n = k.count();"),
+    ("net: h", "net: k, spare: h"),
+]
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -135,10 +178,83 @@ CLIENT_CALLS = ("impl State {", """impl State {
 ARG_REFUSED = f"refused step: an argument {READS}"
 NET_FIRST = ("n: Int,\n    net: any Net,", "net: any Net,\n    n: Int,")
 INIT_READ_REFUSED = f"refused init: a field {READS}"
+TWO_WIRES = [
+    ("net: any Net,", "left: any Net, right: any Net,"),
+    ("let h = Net::new();", "let left = Net::new(); let right = Net::new();"),
+    ("n: h.count(), net: h", "n: 0, left, right"),
+    ("Wire { k: self.k }", "Wire { k: x }"),
+]
+SWAP_WIRES = ("State { ..self, n: self.n }",
+              "let (h, _) = self.left.send(1); State { ..self, left: self.right, right: h }")
 
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("trait function constructor", "client", "m", [CLIENT_TRAIT, *FUNCTION_NEW], "safe 2", None),
+    ("inline trait function constructor", "client", "m", [CLIENT_TRAIT, *FUNCTION_NEW, INLINE_NEW],
+     "safe 2", None),
+    ("trait function constructor preserves a violation", "client", "m", [
+        CLIENT_TRAIT, *FUNCTION_NEW, INLINE_NEW, ("self.n <= 1", "self.n == 0")],
+     'violation ["false",1]', None),
+    ("effect function constructor", "client", "m", FUNCTION_NEW,
+     "refused effect operation new is no action", None),
+    ("inline trait function constructor in a step", "client", "m", [
+        CLIENT_TRAIT, *FUNCTION_NEW, (CLIENT_STEP, "State { ..self, net: Net::new() }")],
+     "refused step: net takes an instance", None),
+    ("trait function constructor in a step", "client", "m", [
+        CLIENT_TRAIT, *FUNCTION_NEW, (CLIENT_STEP, "let net = Net::new(); State { ..self, net }")],
+     "refused step: a constructor outside init", None),
+    ("handler with local spec", "client", "m", BEHAVIOR, "safe 2", None),
+    ("trait with local spec sees a bad step", "client", "m", [
+        CLIENT_TRAIT, *BEHAVIOR, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("local spec conflicts with a next setting", "client", "m", [
+        *BEHAVIOR, ("spec = run;", "spec = run; next = State::step;")], "refused conflicting spec", None),
+    ("local spec points to a missing declaration", "client", "m", [
+        *BEHAVIOR, ("spec = run;", "spec = absent;")], "refused a spec of another file", None),
+    ("trait instance returned second", "client", "m", TRAILING_INSTANCE, "safe 2", None),
+    ("trait instance returned second keeps the update", "client", "m", [
+        *TRAILING_INSTANCE, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("trait instance returned second is dropped", "client", "m", [
+        *TRAILING_INSTANCE, (CLIENT_RETURN.replace("(h, r)", "(r, h)"),
+                             "let (r, _) = self.net.send(1); (self, 0)")],
+     "refused pair: the instance that send returns is dropped", None),
+    ("moving trait function gives back the instance", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION], "safe 2", None),
+    ("moving trait function changes the instance", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("moving trait function cannot reuse the field", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION,
+        ("let n = h.count();", "let (j, v) = self.net.send(0); let n = h.count();")],
+     "refused pair: the instance of net is used twice", None),
+    ("moving trait function allows a later guard", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION, ("let n = h.count();", "require true; let n = h.count();")],
+     "safe 2", None),
+    ("moving function on an effect", "client", "m", SEND_FUNCTION,
+     "refused effect operation send is no action", None),
+    ("trait receiver through if", "client", "m", [CLIENT_TRAIT, CHOOSE_NET], "safe 2", None),
+    ("trait receiver through match", "client", "m", [
+        CLIENT_TRAIT, MATCH_NET, ("net: h", "net: g"), ("self.n <= 1", "self.n == 0")],
+     'violation ["false",1]', None),
+    ("trait receiver cannot reuse a field after if", "client", "m", [
+        CLIENT_TRAIT, CHOOSE_NET, ("let n = h.count();", "let (g, _) = self.net.send(1); let n = h.count();")],
+     "refused pair: the instance of net is used twice", None),
+    ("trait receiver cannot reuse a local after match", "client", "m", [
+        CLIENT_TRAIT, MATCH_NET, ("net: h", "net: g"),
+        ("let n = g.count();", "let (k, _) = h.send(1); let n = g.count();")],
+     "refused pair: h is stale", None),
+    ("trait receiver checks the second arm", "client", "m", [
+        CLIENT_TRAIT, MATCH_NET, ("net: h", "net: g"), ("false => h", "false => self.net")],
+     "refused pair: the instance of net is used twice", None),
+    ("trait unpack beside data", "client", "m", [CLIENT_TRAIT, *UNPACK_NET], "safe 2", None),
+    ("trait unpack binds both names together", "client", "m", [
+        *UNPACK_BOTH, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("trait unpack cannot move one local twice", "client", "m", [
+        *UNPACK_BOTH, ("= (h, k)", "= (h, h)")], "refused pair: h is stale", None),
+    ("trait unpack cannot reuse the old name", "client", "m", [
+        CLIENT_TRAIT, *UNPACK_NET, ("let n = g.count();", "let (k, _) = h.send(1); let n = g.count();")],
+     "refused pair: h is stale", None),
+    ("trait unpack leaves effects restricted", "client", "m", UNPACK_NET,
+     "refused pair: a value reads a handler, a state or an action", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
@@ -293,6 +409,16 @@ SOURCES = [
           ("earlier borrow", "trait", "let k = self.net.count(); self.put(k)", "safe 1"),
           ("effect", "effect", "self.put(self.net.count())", "safe 1"),
       ]),
+    ("trait slots exchange a returned instance", "literal_order", "m", [
+        *TWO_WIRES, SWAP_WIRES], "safe 3", None),
+    ("trait slots expose the exchanged value", "literal_order", "m", [
+        *TWO_WIRES, SWAP_WIRES, ("self.n >= 0", "self.right.count() == 0")], 'violation ["false",0]', None),
+    ("trait slots cannot copy the same field twice", "literal_order", "m", [
+        *TWO_WIRES, ("n: self.n", "left: self.right, right: self.right")],
+     "refused step: right keeps a stale instance", None),
+    ("trait slots cannot copy an implicit field", "literal_order", "m", [
+        *TWO_WIRES, ("n: self.n", "left: self.right")],
+     "refused step: right keeps a stale instance", None),
     # Plain traits move in declaration order in a full literal, in written order in an update.
     ("literal puts the handler before its borrow", "literal_order", "m", [
         NET_FIRST], INIT_READ_REFUSED, None),
@@ -378,6 +504,16 @@ SOURCES = [
            # The reader also forbids indirect effect reads on a stale receiver.
            ("effect", "a handler", "self.net.count()", HELPER_REFUSED, "safe 3"),
        ]),
+    ("unselected effect wrapper", "post", "slot", ALTERNATE_CLOCK, "safe 32", None),
+    ("unselected effect wrapper leaves a failing invariant", "post", "slot_loses",
+     ALTERNATE_CLOCK, 'violation ["false",2]', None),
+    ("wildcard alone leaves an unbound effect wrapper", "post", "slot", [
+        *ALTERNATE_CLOCK, ("type Clock = Outer;", "type Clock = any Clock;")],
+     "refused Outer names a handler, an effect or the state", None),
+    ("unbound effect wrapper", "post", "slot", CLOCK_WRAPPER,
+     "refused Outer names a handler, an effect or the state", None),
+    ("selected effect wrapper", "post", "slot", [*CLOCK_WRAPPER, SELECT_OUTER],
+     "refused Outer names a handler, an effect or the state", "safe 32"),
     ("borrowed action on a wrapper", "post", "slot", [
         *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}")], "safe 32", None),
     ("borrowed action and the pair returned by a wrapper disagree", "post", "slot", [
@@ -409,6 +545,23 @@ SOURCES = [
         *PLAIN_CLOCK, (NOW, f"let ready = self.clock.ready(); require ready; {NOW}")], "safe 32", None),
     ("trait read in a guard", "post", "slot", [
         *PLAIN_CLOCK, (NOW, f"require self.clock.ready(); {NOW}")], "safe 32", None),
+    ("unused inherent read beside a spec", "post", "slot", PRIVATE_CLOCK, "safe 32", None),
+    ("unused inherent read leaves a failing invariant", "post", "slot", [
+        *PRIVATE_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
+    ("inherent read through a trait slot", "post", "slot", [
+        *PRIVATE_CLOCK, ("self.sent <= 2", "self.clock.secret() == 0")],
+     "refused inherent methods beside a trait or spec read on Wrap", None),
+    ("inherent read called by the implementation", "post", "slot", [
+        *PRIVATE_CLOCK, ("self.t < 3", "self.secret() < 3")],
+     "refused inherent methods beside a trait or spec read on Wrap", "safe 32"),
+    ("trait spec by value in an invariant", "post", "slot", [
+        *VALUE_SPEC, ("self.sent <= 2", "self.clock.reading() < 3")], "safe 32", None),
+    ("trait spec by value sees the initial tick", "post", "slot", [
+        *VALUE_SPEC, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
+    ("trait spec by value in a guard", "post", "slot", [
+        *VALUE_SPEC, (NOW, f"require self.clock.reading() < 3; {NOW}")], f"refused stamp: a guard {READS}", None),
+    ("trait spec by value exposed by another method", "post", "slot", [
+        *VALUE_SPEC, ("self.t < 3", "self.reading() < 3")], "refused Wrap exposes a spec method", "safe 32"),
     ("trait spec in an invariant", "post", "slot", [
         *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
     ("trait spec in a guard", "post", "slot", [

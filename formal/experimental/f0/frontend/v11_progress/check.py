@@ -124,6 +124,8 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
             for m, d in enumerate(p["duties"]):
                 name = f"{n}x{m}"
                 lines.append(f"def duty{name} : {P}.Duty := duty% {at} {n} {m}")
+                if f"preserve{name}" in self.found:
+                    lines.append(certificate(f"preserve{name}", "Total"))
                 if "window" in d:
                     lines.extend(certificate(f"{step}{name}", f"{P}.Opportunity") for step in ("ready", "open"))
                     lines.append(certificate(f"finish{name}", f"{P}.Reason"))
@@ -176,13 +178,13 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
     def clauses(self) -> list[str]:
         return [f"⟨{str(strong).lower()}, {act}⟩" for strong, act in self.found["clauses"]]
 
-    def window(self, name: str, n: int, clauses: list[str], u: int, v: int) -> str:
+    def window(self, name: str, n: int, keep: str, clauses: list[str], u: int, v: int) -> str:
         k, l = clauses[u], clauses[v]
         args = f"context rule fairness wanted{n} duty{name}.goal {k}"
         ready = self.done(f"ready{name}", f"readyTask {args} {l}")
         opens = self.done(f"open{name}", f"openTask {args} {l}")
         ends = self.done(f"finish{name}", f"finishTask {args}")
-        return (f"(.window rfl {k} {l} ({P}.window_of kernel_rfl% served {u} {v} rfl rfl rfl "
+        return (f"(.window {keep} rfl {k} {l} ({P}.window_of kernel_rfl% served {u} {v} rfl rfl rfl "
                 f"{ready} {opens} {ends}))")
 
     def progress(self) -> None:
@@ -204,9 +206,13 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
                              f"(framed_all kernel_rfl% kernel_rfl%) rfl rfl {start} {step} {goal})")
                     duties = f"(List.forall_mem_cons.mpr ⟨{check}, {duties}⟩)"
                     continue
+                keep = "(.inl rfl)"
+                if f"preserve{name}" in self.found:
+                    step = self.done(f"preserve{name}", f"preserveTask context rule wanted{n} duty{name}.goal")
+                    keep = f"(.inr ⟨preserve{name}, {step}⟩)"
                 window = duty.get("window")
                 if window is not None:
-                    check = self.window(name, n, clauses, *window)
+                    check = self.window(name, n, keep, clauses, *window)
                 elif duty["measure"] is not None:
                     region = f"(some measure{name}.region)"
                     entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} {region}")
@@ -217,10 +223,10 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
                         falls = f"(.cons fall{name}x{k} {run} {falls})"
                     rest = self.done(f"rest{name}", f"restTask context rule fairness wanted{n} {about}")
                     near = self.done(f"near{name}", f"nearTask context rule wanted{n} {about}")
-                    check = f"(.later rfl measure{name} entry{name} rest{name} near{name} {entry} {rest} {near} {falls})"
+                    check = f"(.later {keep} rfl measure{name} entry{name} rest{name} near{name} {entry} {rest} {near} {falls})"
                 else:
                     entry = self.done(f"entry{name}", f"entryTask context rule place wanted{n} duty{name} none")
-                    check = f"(.now rfl entry{name} {entry})"
+                    check = f"(.now {keep} entry{name} {entry})"
                 body += f"""
 theorem checked{name} : {P}.DutyCheck context rule place fairness wanted{n} duty{name} := {check}
 """

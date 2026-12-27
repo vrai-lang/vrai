@@ -124,22 +124,27 @@ pub(crate) fn try_prove(program: &Program, check_vacuity: bool) -> EprStatus {
         TypeDefKind::Struct(fields) => fields.as_slice(),
         _ => return EprStatus::Fallback,
     };
-    let mut map_fields: Vec<(usize, String)> = Vec::new();
-    for (i, f) in state_fields.iter().enumerate() {
-        if matches!(program.tys[f.ty.index()], Type::Map(_, _)) {
-            map_fields.push((i, f.name.clone()));
+    let mut candidates = Vec::new();
+    for (field, f) in state_fields.iter().enumerate() {
+        let mut ty = f.ty;
+        let mut depth = 0;
+        while let Type::Map(_, value) = program.tys[ty.index()] {
+            candidates.push(MapDomain { field, depth });
+            ty = value;
+            depth += 1;
         }
     }
-    let Some((proved_total_indices, proved_total_maps)) =
-        prove_total_maps_epr(program, &init_branches, &next_branches, &map_fields)
+    let Some(total) = prove_total_maps_epr(program, &init_branches, &next_branches, candidates)
     else {
         return EprStatus::Fallback;
     };
-    // EPR map indexing treats every map lookup as total (no key-presence well-definedness check).
-    // Only stay in EPR when every map index in the program targets a proved-total `State` field.
-    if !all_map_indices_proved_total(program, &proved_total_indices) {
+    // Indexing has no separate well-definedness VC here. Check each
+    // prefix, including the row selected by a nested lookup.
+    if !all_map_indices_proved_total(program, &total) {
         return EprStatus::Fallback;
     }
+    let proved_total_maps =
+        total.iter().filter(|d| d.depth == 0).map(|d| state_fields[d.field].name.clone()).collect();
 
     let mut obligations = 0usize;
 
@@ -158,15 +163,14 @@ pub(crate) fn try_prove(program: &Program, check_vacuity: bool) -> EprStatus {
     for b in &next_branches {
         for &(_, fid, conj) in &inductive {
             obligations += 1;
-            match check_step_inductive_vc(program, b, &inductive, &proved_total_indices, fid, conj)
-            {
+            match check_step_inductive_vc(program, b, &inductive, &total, fid, conj) {
                 Some(true) => {}
                 _ => return EprStatus::Fallback,
             }
         }
         for &sp_id in &program.model.step_properties {
             obligations += 1;
-            match check_step_property_vc(program, b, &inductive, &proved_total_indices, sp_id) {
+            match check_step_property_vc(program, b, &inductive, &total, sp_id) {
                 Some(true) => {}
                 _ => return EprStatus::Fallback,
             }
@@ -180,7 +184,7 @@ pub(crate) fn try_prove(program: &Program, check_vacuity: bool) -> EprStatus {
         if ind_fns.contains(&inv_id) {
             continue;
         }
-        match check_safety_vc(program, &inductive, &proved_total_indices, inv_id) {
+        match check_safety_vc(program, &inductive, &total, inv_id) {
             Some(true) => {}
             _ => return EprStatus::Fallback,
         }
@@ -266,21 +270,28 @@ fn expr_has_index(e: &Expr) -> bool {
 }
 
 /// Returns true when every reachable map index (`m[k]` or nested `m[k]...` update) only indexes
-/// a verified `State` parameter's proved-total field (`self.<fi>`), never an arbitrary
+/// a proved-total path rooted at a verified `State` parameter, never an arbitrary
 /// `State`-typed value (such as `State { ..self, m: {} }` or a helper's return value).
-fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize]) -> bool {
+fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[MapDomain]) -> bool {
     fn is_state_param(e: &Expr, state_params: &FxHashSet<LocalId>) -> bool {
         matches!(&e.kind, ExprKind::Local(lid) if state_params.contains(lid))
     }
     fn is_proved_state_field(
         m: &Expr,
-        proved: &[usize],
+        proved: &[MapDomain],
         state_params: &FxHashSet<LocalId>,
     ) -> bool {
+        let mut base = m;
+        let mut depth = 0;
+        while let ExprKind::Index(parent, _) = &base.kind {
+            base = parent;
+            depth += 1;
+        }
         matches!(
-            &m.kind,
-            ExprKind::Field(base, fi)
-                if is_state_param(base, state_params) && proved.contains(&(*fi as usize))
+            &base.kind,
+            ExprKind::Field(state, fi)
+                if is_state_param(state, state_params)
+                    && proved.contains(&MapDomain { field: *fi as usize, depth })
         )
     }
     fn pat_locals(pat: &spock_ir::Pattern, out: &mut Vec<LocalId>) {
@@ -308,7 +319,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
     fn expr_ok(
         program: &Program,
         e: &Expr,
-        proved: &[usize],
+        proved: &[MapDomain],
         state_params: &FxHashSet<LocalId>,
         depth: usize,
     ) -> bool {
@@ -399,7 +410,10 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                                                 if pi == 1
                                                     && is_state_param(base, state_params) =>
                                             {
-                                                proved.contains(&(*fi as usize))
+                                                proved.contains(&MapDomain {
+                                                    field: *fi as usize,
+                                                    depth: 0,
+                                                })
                                             }
                                             _ => false,
                                         };
@@ -473,7 +487,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
     fn step_ok(
         program: &Program,
         step: &Step,
-        proved: &[usize],
+        proved: &[MapDomain],
         state_params: &FxHashSet<LocalId>,
         depth: usize,
     ) -> bool {
@@ -847,7 +861,39 @@ fn pattern_in_epr(p: &Pattern) -> bool {
     }
 }
 
+/// Keep checked lengths out of the integer fragment. Only a concrete key
+/// universe bounded independently of the VC guarantees a representable length.
+/// In particular the EPR witness bound is *not* a bound on a source collection.
+fn set_length_test<'a>(program: &Program, e: &'a Expr) -> Option<(&'a Expr, BinOp, i64)> {
+    let ExprKind::Binary(op, lhs, rhs) = &e.kind else { return None };
+    if !matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
+        return None;
+    }
+    let ExprKind::Builtin(Builtin::Len, args) = &lhs.kind else { return None };
+    let [set] = args.as_slice() else { return None };
+    let Type::Set(key) = program.tys[set.ty.index()] else { return None };
+    if !key_ty_in_epr(program, key, &mut FxHashSet::default()) {
+        return None;
+    }
+    let n = match &rhs.kind {
+        ExprKind::Int(n) => *n,
+        ExprKind::Const(id) => {
+            let c = &program.consts[id.index()];
+            if !is_pure_int_literal_const(program, c) {
+                return None;
+            }
+            let ExprKind::Int(n) = c.value.as_ref()?.kind else { return None };
+            n
+        }
+        _ => return None,
+    };
+    (concrete_ty_cardinality(program, key)? <= MAX_KEYS).then_some((set, *op, n))
+}
+
 fn expr_in_epr(program: &Program, e: &Expr) -> bool {
+    if let Some((set, _, _)) = set_length_test(program, e) {
+        return expr_in_epr(program, set);
+    }
     if !ty_in_epr(program, e.ty, false, &mut FxHashSet::default()) {
         return false;
     }
@@ -1247,6 +1293,11 @@ fn count_expr_bounds(
     under_univ: bool,
     bounds: &mut FxHashMap<TypeId, usize>,
 ) -> bool {
+    if let Some((set, _, _)) = set_length_test(program, e) {
+        // Each slot can inspect the set in either polarity. Do not allow an
+        // existential abstract witness to be shared across those inspections.
+        return count_expr_bounds_both(program, set, true, bounds);
+    }
     match &e.kind {
         ExprKind::Bool(_) | ExprKind::Atom(_, _) | ExprKind::Const(_) | ExprKind::Local(_) => true,
         ExprKind::Unary(UnOp::Not, x) => count_expr_bounds(program, x, !pos, under_univ, bounds),
@@ -1983,15 +2034,9 @@ impl<'a> EprCtx<'a> {
         }
     }
 
-    /// Asserts that `State` map field `field_idx` is total on all active keys.
-    fn assert_map_total(&mut self, state: &Val, field_idx: usize) -> Option<()> {
-        let Val::Struct(_, fields) = state else { return None };
-        let Val::Map { key_ty, entries, .. } = &fields[field_idx] else { return None };
-        let keys = self.ground_keys(*key_ty)?;
-        for (gk, (pres, _)) in keys.iter().zip(entries.iter()) {
-            let imp = self.implies(gk.active, *pres);
-            self.assert_true(imp);
-        }
+    fn assert_map_total(&mut self, state: &Val, domain: MapDomain) -> Option<()> {
+        let total = domain.total_lit(self, state)?;
+        self.assert_true(total);
         Some(())
     }
 
@@ -2122,7 +2167,49 @@ impl<'a> EprCtx<'a> {
         }
     }
 
+    /// After each member, `at_least[k]` says the prefix contains at least k
+    /// elements. Descending order keeps the previous prefix for both inputs.
+    fn compare_length(&mut self, bits: &[Lit], op: BinOp, n: i64) -> Option<Lit> {
+        let limit = usize::try_from(n.saturating_add(1)).unwrap_or(bits.len()).min(bits.len());
+        let mut at_least = vec![self.lit_true];
+        for &member in bits {
+            if at_least.len() <= limit {
+                at_least.push(self.lit_false);
+            }
+            for k in (1..at_least.len()).rev() {
+                let more = self.and_all(&[member, at_least[k - 1]]);
+                at_least[k] = self.or_all(&[at_least[k], more]);
+            }
+        }
+        let threshold = |k: i64| {
+            if k <= 0 {
+                self.lit_true
+            } else {
+                usize::try_from(k)
+                    .ok()
+                    .and_then(|i| at_least.get(i))
+                    .copied()
+                    .unwrap_or(self.lit_false)
+            }
+        };
+        let ge = threshold(n);
+        let gt = threshold(n.saturating_add(1));
+        Some(match op {
+            BinOp::Lt => ge.not(),
+            BinOp::Ge => ge,
+            BinOp::Gt => gt,
+            BinOp::Le => gt.not(),
+            BinOp::Eq => self.and_all(&[ge, gt.not()]),
+            BinOp::Ne => self.or_all(&[ge.not(), gt]),
+            _ => return None,
+        })
+    }
+
     fn eval(&mut self, e: &Expr, env: &FxHashMap<LocalId, Val>) -> Option<Val> {
+        if let Some((set, op, n)) = set_length_test(self.p, e) {
+            let Val::Set { bits, .. } = self.eval(set, env)? else { return None };
+            return Some(Val::Bool(self.compare_length(&bits, op, n)?));
+        }
         match &e.kind {
             ExprKind::Bool(b) => Some(Val::Bool(if *b { self.lit_true } else { self.lit_false })),
             ExprKind::Atom(tid, idx) => {
@@ -2691,35 +2778,75 @@ fn check_assumptions_sat(program: &Program, bounds: &FxHashMap<TypeId, usize>) -
     Some(matches!(ctx.cnf.solve(), SatResult::Sat(_)))
 }
 
+/// Totality of a state map through `depth` further map lookups. Keep a
+/// separate candidate for each prefix: total outer maps may have partial rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MapDomain {
+    field: usize,
+    depth: usize,
+}
+
+impl MapDomain {
+    /// A missing entry needs one witness per level, even when several
+    /// levels share an abstract sort. Never test just the diagonal.
+    fn count_keys(self, program: &Program, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
+        let mut ty = program.state_fields()[self.field].ty;
+        for _ in 0..=self.depth {
+            let Type::Map(key, value) = program.tys[ty.index()] else { return false };
+            if !add_ty_bounds(program, key, bounds) {
+                return false;
+            }
+            ty = value;
+        }
+        true
+    }
+
+    fn total_lit(self, ctx: &mut EprCtx<'_>, state: &Val) -> Option<Lit> {
+        fn go(ctx: &mut EprCtx<'_>, map: &Val, depth: usize) -> Option<Lit> {
+            let Val::Map { key_ty, entries, .. } = map else { return None };
+            let keys = ctx.ground_keys(*key_ty)?;
+            let mut parts = Vec::with_capacity(keys.len());
+            for (key, (present, value)) in keys.iter().zip(entries) {
+                let required = if depth == 0 {
+                    *present
+                } else {
+                    let inner = go(ctx, value, depth - 1)?;
+                    ctx.and_all(&[*present, inner])
+                };
+                parts.push(ctx.implies(key.active, required));
+            }
+            Some(ctx.and_all(&parts))
+        }
+
+        let Val::Struct(_, fields) = state else { return None };
+        go(ctx, &fields[self.field], self.depth)
+    }
+}
+
 fn prove_total_maps_epr(
     program: &Program,
     init_branches: &[ActionBranch],
     next_branches: &[ActionBranch],
-    map_fields: &[(usize, String)],
-) -> Option<(Vec<usize>, Vec<String>)> {
-    if map_fields.is_empty() {
-        return Some((Vec::new(), Vec::new()));
+    mut active: Vec<MapDomain>,
+) -> Option<Vec<MapDomain>> {
+    if active.is_empty() {
+        return Some(active);
     }
     let state_ty = Ty(program.tys.iter().position(|t| *t == Type::Def(program.state))? as u32);
-    let mut active: Vec<(usize, String)> = map_fields.to_vec();
     loop {
         let mut keep = Vec::with_capacity(active.len());
-        let mut dropped = false;
-        for (fi, name) in &active {
-            let field_ty = match &program.types[program.state.index()].kind {
-                TypeDefKind::Struct(fs) => fs[*fi].ty,
-                _ => return None,
-            };
-            let Type::Map(key_ty, _) = program.tys[field_ty.index()] else { return None };
-            // 1. Check `Init => map_total(s_next, fi)`.
+        'candidate: for &domain in &active {
+            // 1. Check `Init => map_total(s_next, domain)`.
             let mut ok = true;
             for b in init_branches {
                 let mut bounds = FxHashMap::default();
                 if !count_consts_bounds(program, &mut bounds)
                     || !count_branch_bounds(program, b, &mut bounds)
-                    || !add_ty_bounds(program, key_ty, &mut bounds)
                 {
                     return None;
+                }
+                if !domain.count_keys(program, &mut bounds) {
+                    continue 'candidate;
                 }
                 for &aid in &program.model.assumptions {
                     if !count_expr_bounds(
@@ -2735,7 +2862,7 @@ fn prove_total_maps_epr(
                 let mut ctx = EprCtx::new(program, &bounds)?;
                 ctx.assert_assumptions()?;
                 let s_next = ctx.exec_branch(b, None)?;
-                let is_total = map_total_lit(&mut ctx, &s_next, *fi)?;
+                let is_total = domain.total_lit(&mut ctx, &s_next)?;
                 ctx.assert_false(is_total);
                 if ctx.cnf.solve() != SatResult::Unsat {
                     ok = false;
@@ -2743,18 +2870,19 @@ fn prove_total_maps_epr(
                 }
             }
             if !ok {
-                dropped = true;
                 continue;
             }
-            // 2. Check `all active_total(s_cur) /\ Next => map_total(s_next, fi)`.
+            // 2. Check `all active_total(s_cur) /\ Next => map_total(s_next, domain)`.
             for b in next_branches {
                 let mut bounds = FxHashMap::default();
                 if !count_consts_bounds(program, &mut bounds)
                     || !count_state_bounds(program, &mut bounds)
                     || !count_branch_bounds(program, b, &mut bounds)
-                    || !add_ty_bounds(program, key_ty, &mut bounds)
                 {
                     return None;
+                }
+                if !domain.count_keys(program, &mut bounds) {
+                    continue 'candidate;
                 }
                 for &aid in &program.model.assumptions {
                     if !count_expr_bounds(
@@ -2770,11 +2898,11 @@ fn prove_total_maps_epr(
                 let mut ctx = EprCtx::new(program, &bounds)?;
                 ctx.assert_assumptions()?;
                 let s_cur = ctx.fresh_val(state_ty)?;
-                for (afi, _) in &active {
-                    ctx.assert_map_total(&s_cur, *afi)?;
+                for &hyp in &active {
+                    ctx.assert_map_total(&s_cur, hyp)?;
                 }
                 let s_next = ctx.exec_branch(b, Some(s_cur))?;
-                let is_total = map_total_lit(&mut ctx, &s_next, *fi)?;
+                let is_total = domain.total_lit(&mut ctx, &s_next)?;
                 ctx.assert_false(is_total);
                 if ctx.cnf.solve() != SatResult::Unsat {
                     ok = false;
@@ -2782,30 +2910,14 @@ fn prove_total_maps_epr(
                 }
             }
             if ok {
-                keep.push((*fi, name.clone()));
-            } else {
-                dropped = true;
+                keep.push(domain);
             }
         }
-        active = keep;
-        if !dropped || active.is_empty() {
-            break;
+        if keep.len() == active.len() || keep.is_empty() {
+            return Some(keep);
         }
+        active = keep;
     }
-    let idxs = active.iter().map(|(i, _)| *i).collect();
-    let names = active.into_iter().map(|(_, n)| n).collect();
-    Some((idxs, names))
-}
-
-fn map_total_lit(ctx: &mut EprCtx<'_>, state: &Val, field_idx: usize) -> Option<Lit> {
-    let Val::Struct(_, fields) = state else { return None };
-    let Val::Map { key_ty, entries, .. } = &fields[field_idx] else { return None };
-    let keys = ctx.ground_keys(*key_ty)?;
-    let mut parts = Vec::with_capacity(keys.len());
-    for (gk, (pres, _)) in keys.iter().zip(entries.iter()) {
-        parts.push(ctx.implies(gk.active, *pres));
-    }
-    Some(ctx.and_all(&parts))
 }
 
 fn check_init_vc(program: &Program, b: &ActionBranch, _fid: FnId, conj: &Expr) -> Option<bool> {
@@ -2833,7 +2945,7 @@ fn check_step_inductive_vc(
     program: &Program,
     b: &ActionBranch,
     inductive: &[(&str, FnId, &Expr)],
-    total_maps: &[usize],
+    total_maps: &[MapDomain],
     _fid: FnId,
     conj: &Expr,
 ) -> Option<bool> {
@@ -2876,7 +2988,7 @@ fn check_step_property_vc(
     program: &Program,
     b: &ActionBranch,
     inductive: &[(&str, FnId, &Expr)],
-    total_maps: &[usize],
+    total_maps: &[MapDomain],
     sp_id: FnId,
 ) -> Option<bool> {
     let state_ty = Ty(program.tys.iter().position(|t| *t == Type::Def(program.state))? as u32);
@@ -2922,7 +3034,7 @@ fn check_step_property_vc(
 fn check_safety_vc(
     program: &Program,
     inductive: &[(&str, FnId, &Expr)],
-    total_maps: &[usize],
+    total_maps: &[MapDomain],
     inv_id: FnId,
 ) -> Option<bool> {
     let state_ty = Ty(program.tys.iter().position(|t| *t == Type::Def(program.state))? as u32);
@@ -2970,10 +3082,98 @@ mod tests {
     }
 
     #[test]
+    fn finite_set_lengths_prove_capacity_and_consensus() {
+        let museum = include_str!("../../../examples/museum_capacity.spock");
+        let consensus = include_str!("../../../specs/consensus.spock");
+        for (source, model) in [(museum, "ticketed_entry"), (consensus, "three_values")] {
+            let p = load_inline(source, Some(model));
+            assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }), "{model}");
+        }
+        let open = load_inline(museum, Some("open_door"));
+        assert_eq!(try_prove(&open, true), EprStatus::Fallback);
+        let report = spock_engine::check(&open, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+    }
+
+    #[test]
+    fn set_length_checks_distinct_members_and_requires_a_concrete_bound() {
+        let source = r#"
+type Node;
+struct State { seen: Set<Node> }
+impl State {
+    action init() -> State { State { seen: {} } }
+    action next(self) -> State {
+        any i: Node { State { seen: {i, i} } }
+    }
+    fn ok(self) -> Bool {
+        self.seen.is_empty() || (self.seen.len() == 1 && self.seen.len() != 2
+            && self.seen.len() > 0 && self.seen.len() >= 1 && self.seen.len() < 2
+            && self.seen.len() <= 9223372036854775807)
+    }
+}
+model every { init = State::init; next = State::next; invariants = [State::ok]; }
+model three { ..every; type Node = {a, b, c}; }
+"#;
+        assert_eq!(try_prove(&load_inline(source, Some("every")), true), EprStatus::Fallback);
+        let result = try_prove(&load_inline(source, Some("three")), true);
+        assert!(matches!(result, EprStatus::Proved { .. }), "{result:?}");
+    }
+
+    #[test]
+    fn nested_maps_prove_snapshot_isolation() {
+        let source = include_str!("../../../specs/key_value_store.spock");
+        for model in ["small", "medium"] {
+            let p = load_inline(source, Some(model));
+            let result = try_prove(&p, true);
+            assert!(matches!(result, EprStatus::Proved { .. }), "{model}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn nested_maps_require_total_rows_and_preserved_values_at_every_size() {
+        let source = r#"
+type Node;
+struct State { rows: Map<Node, Map<Node, Bool>> }
+impl State {
+    action init() -> State { State { rows: { i -> { j -> true for j: Node } for i: Node } } }
+    action stay(self) -> State { self }
+    action lose(self) -> State {
+        State { rows: { i -> { i -> true } for i: Node } }
+    }
+    action change(self) -> State {
+        any i: Node { State { rows: self.rows.update(i, { j -> i == j for j: Node }) } }
+    }
+    fn ok(self) -> Bool { all i: Node, j: Node { self.rows[i][j] } }
+    fn defined(self) -> Bool { all i: Node, j: Node { self.rows[i][j] == self.rows[i][j] } }
+    fn diagonal(self) -> Bool { all i: Node { self.rows[i].contains_key(i) } }
+}
+model good { init = State::init; next = State::stay; invariants = [State::ok]; }
+model missing { ..good; next = State::lose; invariants = [State::defined]; }
+model wrong { ..good; next = State::change; }
+model outer { ..missing; invariants = [State::diagonal]; }
+model pair { ..wrong; type Node = {a, b}; }
+model partial { ..missing; type Node = {a, b}; }
+"#;
+        for model in ["good", "outer"] {
+            let result = try_prove(&load_inline(source, Some(model)), true);
+            assert!(matches!(result, EprStatus::Proved { .. }), "{model}: {result:?}");
+        }
+        for model in ["missing", "wrong"] {
+            assert_eq!(try_prove(&load_inline(source, Some(model)), true), EprStatus::Fallback);
+        }
+        let check = |name| {
+            spock_engine::check(&load_inline(source, Some(name)), &spock_engine::Options::exact())
+                .outcome
+        };
+        assert!(matches!(check("pair"), spock_engine::Outcome::InvariantViolated { .. }));
+        assert!(matches!(check("partial"), spock_engine::Outcome::Error { .. }));
+    }
+
+    #[test]
     fn epr_declines_folds_even_when_smt_can_expand_a_finite_sum() {
         for (goal, finite_sum) in [
             ("(sum n: Node { self.x }) >= 0", true),
-            ("(sum n in {1, 2} { self.x }) >= 0", false),
+            ("(sum n in {1, 2} { self.x }) >= 0", true),
             ("[n for n in [1, 2]].len() == 2", false),
         ] {
             let spec = format!(
