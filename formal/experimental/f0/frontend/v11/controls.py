@@ -682,7 +682,7 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         *(("self_member", m, "violation", ["false", 0]) for m in ("builds", "names_bare", "calls", "maps_over", "steps",
                                                                    "follows", "wrongly_enabled")),
         ("bare_option", "gone", "violation", ["false", 0]),
-        ("bare_import", "alone", "violation", ["false", 1]),
+        ("bare_import", "alone", "violation", ["false", 0]),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
         ("width_variant", "stuck", "violation", ["false", 0]),
