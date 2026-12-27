@@ -104,6 +104,36 @@ model good { ..bad; invariants = [State::outside]; }
 }
 
 #[test]
+fn sequence_product_counterexamples_can_require_reverse_order() {
+    // The only enabled input is [8, 7]. Trying the smaller literal
+    // at the first position must never restrict the original proof.
+    let source = r#"
+const FACTOR: Int;
+fn has(xs: Seq<Int>, x: Int) -> Bool { exists i in 0..xs.len() { xs[i] == x } }
+struct State { values: Seq<Int>, total: Int }
+impl State {
+    action init() -> State { State { values: [8, 7], total: 0 } }
+    action scale(self) -> State {
+        require self.values.len() == 2 && has(self.values, 7) && has(self.values, 8);
+        require self.values[0] == 8;
+        Self { ..self, total: FACTOR * self.values.len() }
+    }
+    fn small(self) -> Bool { self.total <= 6 }
+}
+model good {
+    const FACTOR = 3;
+    init = State::init;
+    next = State::scale;
+    invariants = [State::small];
+    deadlock = false;
+}
+model wrong { ..good; const FACTOR = 4; }
+model overflow { ..good; const FACTOR = 9223372036854775807; }
+"#;
+    check_short_sequence_products(source);
+}
+
+#[test]
 fn short_sequence_products_still_refute_properties_and_report_overflow() {
     let source = r#"
 const FACTOR: Int;

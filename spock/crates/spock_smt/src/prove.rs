@@ -2286,15 +2286,18 @@ fn check_restarting<'t>(
     // Only a validated SAT can transfer from the restricted query.
     if matches!(result, Ok(CheckSat::Unknown(_)))
         && let Some(alt) = search
-        && let Some(sample) = sequence_product_sample(enc, task)
-        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+        && let Some((sample, heads)) = sequence_product_sample(enc, task)
     {
         let query = format!("{}(assert {sample})\n", task.body);
-        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, alt)
-            && model_confirms(&mut trial, assumptions, &query)
-        {
-            *session = trial;
-            return (Ok(CheckSat::Sat), &task.body);
+        let fixed = heads.map(|head| format!("{query}(assert {head})\n"));
+        for body in fixed.as_deref().into_iter().chain(iter::once(query.as_str())) {
+            if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+                && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), body, alt)
+                && model_confirms(&mut trial, assumptions, body)
+            {
+                *session = trial;
+                return (Ok(CheckSat::Sat), &task.body);
+            }
         }
     }
     (result, &task.body)
@@ -2361,7 +2364,7 @@ fn indexed_violation(task: &VcTask) -> Option<String> {
 /// definedness goal. Sample the largest signed length so even a small
 /// factor can overflow. This is never a proof bound. The decoder can
 /// omit a pre-state if Z3 represents a huge sequence with seq.power.
-fn sequence_product_sample(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
+fn sequence_product_sample(enc: &Encoded<'_>, task: &VcTask) -> Option<(String, Option<String>)> {
     use spock_ir::{ExprKind, Type, TypeDefKind};
 
     if task.kind != ObligationKind::WellDefined
@@ -2422,12 +2425,22 @@ fn sequence_product_sample(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
             }
         });
     }
+    // A concrete occurrence can help evaluate searches on a compressed
+    // sequence. Try placing one literal at index zero, then leave every
+    // position free. The original length sample already implies nonempty.
+    let mut heads = Vec::new();
     for term in sequences {
+        if let Some(&key) = keys.first() {
+            heads.push(format!("(= (seq.nth {term} 0) {})", crate::encode::smt_int(key)));
+        }
         for &key in &keys {
             sample.push(format!("(spock_has_int {term} {})", crate::encode::smt_int(key)));
         }
     }
-    Some(crate::encode::smt_and(&sample))
+    Some((
+        crate::encode::smt_and(&sample),
+        (!heads.is_empty()).then(|| crate::encode::smt_and(&heads)),
+    ))
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2893,6 +2906,31 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
 
     #[cfg(not(target_family = "wasm"))]
     #[test]
+    fn compressed_sequence_search_exposes_granularity_overflow() {
+        let results = ddmin_overflows(
+            include_str!("../../../specs/ddmin.spock"),
+            "ddmin_dual_minimal",
+            &["ConcreteState::complement_miss"],
+            Duration::from_millis(500),
+        );
+        // Both endpoint products and doubling the granularity can
+        // overflow. Each requires a sequence too large to decode.
+        let failures = results.iter().filter(|r| matches!(r, VcResult::Failed(_))).count();
+        assert_eq!(
+            failures,
+            3,
+            "{:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>()
+        );
+        for result in results {
+            if let VcResult::Failed(f) = result {
+                assert!(f.cti.pre.is_none(), "impossible short overflow: {:?}", f.cti.pre);
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
     fn large_sequence_products_can_overflow_during_subset_selection() {
         check_large_products(
             "ddmin_dual_minimal",
@@ -2916,7 +2954,12 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             "let l = (self.best ++ []).len();",
             1,
         );
-        let results = ddmin_overflows(&source, "ddmin_monotone", &["ConcreteState::subset_hit"]);
+        let results = ddmin_overflows(
+            &source,
+            "ddmin_monotone",
+            &["ConcreteState::subset_hit"],
+            Duration::from_millis(1250),
+        );
         let mut unproved = 0;
         for result in results {
             match result {
@@ -2936,14 +2979,14 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn ddmin_overflows(source: &str, model: &str, actions: &[&str]) -> Vec<VcResult> {
+    fn ddmin_overflows(
+        source: &str,
+        model: &str,
+        actions: &[&str],
+        timeout: Duration,
+    ) -> Vec<VcResult> {
         let program = spock_types::load_all("ddmin.spock", source, Some(model)).expect("DDMin");
-        let options = ProveOptions {
-            timeout: Duration::from_millis(1250),
-            no_cache: true,
-            workers: 2,
-            ..Default::default()
-        };
+        let options = ProveOptions { timeout, no_cache: true, workers: 2, ..Default::default() };
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
@@ -2969,7 +3012,12 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     #[cfg(not(target_family = "wasm"))]
     fn check_large_products(model: &str, expected: &[(&str, usize)]) {
         let actions: Vec<_> = expected.iter().map(|&(action, _)| action).collect();
-        let results = ddmin_overflows(include_str!("../../../specs/ddmin.spock"), model, &actions);
+        let results = ddmin_overflows(
+            include_str!("../../../specs/ddmin.spock"),
+            model,
+            &actions,
+            Duration::from_millis(1250),
+        );
         for &(action, count) in expected {
             let failures: Vec<_> = results
                 .iter()
