@@ -385,7 +385,7 @@ Estimates are [guess] unless a measurement is cited.
 - [impl] Changes 1 to 4 and 6 of §6 are in `spock_smt/src/prove.rs` and `encode.rs`. Every obligation assumes the state constraints at `s_cur`. Consecution, in-model step properties and refinement assume the state and step constraints at `s_next`. Initiation is obligation 1. Obligation 4 and `SimOut` are separate obligations, labelled `... at a successor the constraints exclude` and `... at an initial state the constraints exclude`. The report names the constraints: a `note: assumed by spock prove` line, `assumed` in the JSON, and `assumed constraints: ...` in the verdict line.
 - [impl] Constraints are evaluated in declaration order and the first false one ends evaluation, as the engine does: constraint `k` owes its bounds and other evaluation VCs at `s'` only where constraints `0..k` hold. Step constraints are evaluated only where the state constraints hold.
 - [impl] **Deviation from §5 obligation 5.** A bounds VC is `operands in i64 ⇒ result in i64`, not `π ⇒ result in i64`. Every value the engine holds is an i64, so the hypothesis is sound, and without it a VC such as that of `x + 1` fails on a pre-state outside i64 that no invariant mentions. Scalar `Int`/`Nat` fields of `s_cur` (through structs) and unbound scalar constants are assumed in i64. Elements of maps, sets and sequences are not: a model must bound them by an invariant or a constraint.
-- [impl] The EPR fast path declines a model with constraints. Each constrained step obligation is first put without its constraint hypotheses for 1 s (`unsat` there proves it), then restarted under two other z3 seeds (1 s, 2 s) before the full timeout. The restarts answer z3's seed variance: one refinement VC of `six` took from 0.2 s to over 15 s across ten seeds.
+- [impl] The EPR fast path declines a model with constraints. With a timeout of at least 4 s, Z3 can first try a constrained step without its constraint hypotheses for 1 s. Only `unsat` transfers. It then tries the full query for 1 s per seed, using two seeds for timeouts below 8 s and four for longer timeouts. If those trials remain undecided, the full query still gets the original timeout. Shorter timeouts and other solvers skip these restarts. One refinement VC of `six` took from 0.2 s to over 15 s across ten seeds.
 - [measured] `ci/proof_certs.sh`, required passes:
 
   | model | N | obligations | wall, 5 runs |
@@ -411,6 +411,10 @@ Estimates are [guess] unless a measurement is cited.
 When a map groups a state’s records by one field over a small atom type and returns tuples of all remaining fields exactly once, each key and tuple determine a unique record. Z3 can test membership by looking up that record directly. This applies to a direct set field with just the key equality as its filter. Computed domains and other filters keep their evaluation checks.
 
 For a step that chooses a record, the prover can try the chosen record as an instance of a universal hypothesis and use step arguments and record fields as witnesses for positive existential goals. This weakens the premise and strengthens the goal. Only an unsatisfiable counterexample query proves the original obligation. Any other result leaves the full query to run. The existing restart budget and all separate evaluation obligations still apply.
+
+**Bounded symbolic transitions in Z3**
+
+When several alternatives construct a concrete state, the unrolling can use one successor equality per step. Each alternative must copy at least as many fields as it writes, and at least one must copy more. Each field selects its update by the same action tag that selects the guard and branch axioms. A branch that copies a field gets its previous value. Initialization, opaque successors, abstract models and counterexample triage keep the per-branch relation. All evaluation and property checks still run at their original depths.
 
 **Small finite quantifiers in Z3**
 
