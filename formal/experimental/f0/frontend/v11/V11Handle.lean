@@ -549,6 +549,28 @@ def Walk.receiver (w : World) (s : Walk) : Expr → Check (Option (String × Opt
       return some (slot.effect, some home, { s with taken := home :: s.taken })
   | _ => return none
 
+/-- A conditional can move one plain trait instance when every arm takes the same
+slot or its current local. Check each arm from the incoming state, then keep one
+move. No arm binds a local or runs statements before returning its receiver. -/
+def Walk.movingReceiver (w : World) (s : Walk) (r : Expr) :
+    Check (Option (String × Option Home × Walk)) := do
+  let (test, choices) ← match r with
+    | .mk (.if_ c (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
+      Pure.pure (c, [a, b])
+    | .mk (.match_ e arms) _ =>
+      if arms.all (fun | .mk p _ _ => (written deep p).isEmpty) then
+        Pure.pure (e, arms.map fun | .mk _ b _ => b)
+      else return none
+    | _ => return ← s.receiver w r
+  let a :: rest := choices | return none
+  let some (effect, some (field, none), moved) ← s.receiver w a | return none
+  if (w.plainTrait? effect).isNone then return none
+  s.pure w "a receiver condition" (.expr test)
+  for b in rest do
+    let some (other, home, _) ← s.receiver w b | return none
+    if other != effect || home != some (field, none) then return none
+  return some (effect, some (field, none), moved)
+
 /-- The effect of `I::new(..)`. -/
 def World.maker? (w : World) : Expr → Option (String × Ident × List Arg)
   | .mk (.call (.mk (.path ⟨[i, c], _⟩) _) xs) _ =>
@@ -639,7 +661,7 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         -- progress if a previous operation has already run.
         for .mk _ x in xs do s.pure w "an argument" (.expr x)
         return ← ys.foldlM Walk.bind s
-      if let some (effect, home, s') ← s.receiver w r then
+      if let some (effect, home, s') ← s.movingReceiver w r then
         ensure t.isNone "the type of an operation's result"
         let some op := w.op? effect m.text | throw s!"{effect} has no {m.text}"
         ensure (!op.ctor) s!"{m.text} is a constructor"
