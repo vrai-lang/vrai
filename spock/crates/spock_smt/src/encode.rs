@@ -3154,8 +3154,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let saved_axiom_len = self.axioms.len();
         let scope_len = self.scope.len();
         self.eval_mode = EvalCheckMode::None;
+        let mut saved_env = Vec::with_capacity(binders.len());
         let dom_res = (|| -> Result<bool, EncodeError> {
-            for (i, ((_, dom), (&bty, bname))) in
+            for (i, ((lid, dom), (&bty, bname))) in
                 binders.iter().zip(btys.iter().zip(bnames.iter())).enumerate()
             {
                 let y = self.enc.fresh("qs");
@@ -3175,6 +3176,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     eq_prefix.push(format!("(= {y} {bname})"));
                 }
                 y_decls.push(format!("({y} {ysort})"));
+                saved_env.push((*lid, self.env.insert(*lid, y.clone())));
                 y_names.push(y);
             }
             Ok(true)
@@ -3183,6 +3185,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             Ok(ok) => ok,
             Err(err) => {
                 self.scope.truncate(scope_len);
+                for (lid, prev) in saved_env.into_iter().rev() {
+                    match prev {
+                        Some(old) => {
+                            self.env.insert(lid, old);
+                        }
+                        None => {
+                            self.env.remove(&lid);
+                        }
+                    }
+                }
                 self.eval_mode = saved_mode;
                 self.choose_defined.truncate(saved_choose_len);
                 self.skolems.truncate(saved_skolem_len);
@@ -3192,6 +3204,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         };
         if !dom_ok {
             self.scope.truncate(scope_len);
+            for (lid, prev) in saved_env.into_iter().rev() {
+                match prev {
+                    Some(old) => {
+                        self.env.insert(lid, old);
+                    }
+                    None => {
+                        self.env.remove(&lid);
+                    }
+                }
+            }
             self.eval_mode = saved_mode;
             self.choose_defined.truncate(saved_choose_len);
             self.skolems.truncate(saved_skolem_len);
@@ -3199,10 +3221,6 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             return Ok(None);
         }
         let lex_lt = smt_or(&lt_parts);
-        let mut saved_env = Vec::with_capacity(binders.len());
-        for ((lid, _), y) in binders.iter().zip(y_names.iter()) {
-            saved_env.push((*lid, self.env.insert(*lid, y.clone())));
-        }
         let body_y_res = self.expr(body);
         self.scope.truncate(scope_len);
         for (lid, prev) in saved_env.into_iter().rev() {
@@ -4704,9 +4722,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         binders: &[(LocalId, Domain)],
         filter: Option<&Expr>,
     ) -> Result<(), EncodeError> {
-        let needs_dom_scan = binders
-            .iter()
-            .any(|(_, d)| matches!(d, Domain::Set(s) if matches!(&s.kind, ExprKind::SetOf { .. })));
+        let needs_dom_scan = binders.iter().enumerate().any(|(i, (_, d))| match d {
+            Domain::Set(s) => i > 0 || matches!(&s.kind, ExprKind::SetOf { .. }),
+            Domain::Type(_) | Domain::Seq(_) => false,
+        });
         if filter.is_none() && !needs_dom_scan {
             return Ok(());
         }
@@ -5067,6 +5086,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 }
                 let lo = self.expr(&args[0])?;
                 let hi = self.expr(&args[1])?;
+                let count = format!("(ite (<= {lo} {hi}) (+ (- {hi} {lo}) 1) 0)");
+                self.emit_int_overflow_check(&[&lo, &hi], &count);
                 let v = self.enc.fresh("r");
                 Ok(self.emit_array_lambda(
                     "Int",
@@ -5092,6 +5113,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 }
                 let lo = self.expr(&args[0])?;
                 let hi = self.expr(&args[1])?;
+                let count = format!("(ite (< {lo} {hi}) (- {hi} {lo}) 0)");
+                self.emit_int_overflow_check(&[&lo, &hi], &count);
                 let v = self.enc.fresh("r");
                 Ok(self.emit_array_lambda(
                     "Int",
@@ -5785,6 +5808,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         } else {
             return Ok(None);
         };
+        // Keep exact arithmetic `.len()` for range sets (and wrappers over them) so 64-bit
+        // cardinality overflow checks are never bypassed by the emptiness/small-count shortcut.
+        if is_arith_range_len(self.enc.p, coll, 0) {
+            return Ok(None);
+        }
         // Keep quantifier-free exact summation when a small finite domain is already available
         // for `1`/`2` comparisons; only lower to first-order quantifiers when unbounded.
         if !matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty) {
@@ -5942,12 +5970,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if let ExprKind::Builtin(Builtin::RangeSet, args) = &target.kind {
             let lo = self.expr(&args[0])?;
             let hi = self.expr(&args[1])?;
-            return Ok(format!("(ite (<= {lo} {hi}) (+ (- {hi} {lo}) 1) 0)"));
+            let res = format!("(ite (<= {lo} {hi}) (+ (- {hi} {lo}) 1) 0)");
+            self.emit_int_overflow_check(&[&lo, &hi], &res);
+            return Ok(res);
         }
         if let ExprKind::Builtin(Builtin::RangeSetExcl, args) = &target.kind {
             let lo = self.expr(&args[0])?;
             let hi = self.expr(&args[1])?;
-            return Ok(format!("(ite (< {lo} {hi}) (- {hi} {lo}) 0)"));
+            let res = format!("(ite (< {lo} {hi}) (- {hi} {lo}) 0)");
+            self.emit_int_overflow_check(&[&lo, &hi], &res);
+            return Ok(res);
         }
         // 2. `base | {e1, ..., ek}` or `{e1, ..., ek} | base`: exact `len(base) + new_elems`.
         if let ExprKind::Binary(BinOp::Union, a, b) = &target.kind {
@@ -6002,10 +6034,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         adding: bool,
         span: Span,
     ) -> Result<String, EncodeError> {
-        let mut acc_len = self.encode_set_len(base, span)?;
+        let base_len = self.encode_set_len(base, span)?;
         if elems.is_empty() {
-            return Ok(acc_len);
+            return Ok(base_len);
         }
+        let mut acc_len = base_len.clone();
         let mut acc_set = self.expr(base)?;
         for el in elems {
             let se = self.expr(el)?;
@@ -6016,6 +6049,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 acc_len = format!("(- {acc_len} (ite (select {acc_set} {se}) 1 0))");
                 acc_set = format!("(store {acc_set} {se} false)");
             }
+        }
+        if adding {
+            self.emit_int_overflow_check(&[&base_len], &acc_len);
         }
         Ok(acc_len)
     }
@@ -6146,7 +6182,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if let ExprKind::Update { base, updates } = &target.kind
             && updates.iter().all(|(p, _)| matches!(p.as_slice(), [PathStep::Index(_)]))
         {
-            let mut acc_len = self.encode_map_len(base, span)?;
+            let base_len = self.encode_map_len(base, span)?;
+            let mut acc_len = base_len.clone();
             let mut acc_map = self.expr(base)?;
             for (path, val_expr) in updates {
                 let [PathStep::Index(k_expr)] = path.as_slice() else { unreachable!() };
@@ -6156,6 +6193,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     "(+ {acc_len} (ite ((_ is OptSome_{cv}) (select {acc_map} {sk})) 0 1))"
                 );
                 acc_map = format!("(store {acc_map} {sk} (OptSome_{cv} {sv}))");
+            }
+            if !updates.is_empty() {
+                self.emit_int_overflow_check(&[&base_len], &acc_len);
             }
             return Ok(acc_len);
         }
@@ -7180,6 +7220,36 @@ fn expr_is_typeok_in(
     }
 }
 
+fn is_arith_range_len(p: &Program, e: &Expr, depth: usize) -> bool {
+    if depth >= 16 {
+        return false;
+    }
+    match &e.kind {
+        ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _) => true,
+        ExprKind::Binary(BinOp::Union, a, b) => {
+            (matches!(b.kind, ExprKind::Set(_)) && is_arith_range_len(p, a, depth + 1))
+                || (matches!(a.kind, ExprKind::Set(_)) && is_arith_range_len(p, b, depth + 1))
+        }
+        ExprKind::Binary(BinOp::Diff, a, b) => {
+            matches!(b.kind, ExprKind::Set(_)) && is_arith_range_len(p, a, depth + 1)
+        }
+        ExprKind::MapOf { domain, .. } => {
+            matches!(domain.as_ref(), Domain::Set(dom) if is_arith_range_len(p, dom, depth + 1))
+        }
+        ExprKind::Update { base, updates }
+            if updates.iter().all(|(path, _)| matches!(path.as_slice(), [PathStep::Index(_)])) =>
+        {
+            is_arith_range_len(p, base, depth + 1)
+        }
+        ExprKind::Builtin(Builtin::Remove, rargs) => is_arith_range_len(p, &rargs[0], depth + 1),
+        ExprKind::Call(fid, _) => {
+            let f = &p.fns[fid.index()];
+            !f.recursive && is_arith_range_len(p, &f.body, depth + 1)
+        }
+        _ => false,
+    }
+}
+
 fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
     let checked = mode != EvalCheckMode::None;
     fn go(p: &Program, e: &Expr, checked: bool, seen: &mut FxHashSet<FnId>) -> bool {
@@ -7209,6 +7279,7 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ) => true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)
             | ExprKind::Unary(UnOp::Neg, _)
+            | ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl | Builtin::Len, _)
                 if checked =>
             {
                 true
