@@ -346,29 +346,75 @@ project the two premises needed by the original proofs. -/
 
 namespace Fast.Responding
 
-def step (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) (ns : List Nat) : Bool :=
-  Joint.step true c all v ns && test v
+private def target (all : Tree) (n : Nat) : Option V :=
+  if Nat.beq n 0 then none else fetch all n
 
-def Stepped (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) : Prop :=
-  Joint.Stepped true c all v ∧ test v = true
+/-- Slot zero is justified by a rejected edge. A positive slot points at an
+admitted state, and also has to pass any step constraints from this source.
+Recover exactly the filtered list, preserving order and duplicates. -/
+private theorem targets {c all from_} (body : FastC.Covered c all all) :
+    ∀ {ws ns}, FastC.lands c all from_ ws ns = true →
+    ns.filterMap (target all) = ws.filter (admitted c from_)
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | w :: ws, n :: ns, h => by
+    simp only [FastC.lands, Bool.and_eq_true] at h
+    have k := h.1
+    cases z : Nat.beq n 0 with
+    | true =>
+      simp only [FastC.land, z] at k
+      have no := (outside_sound k).1
+      simp [target, z, admitted, no, targets body h.2]
+    | false =>
+      obtain ⟨m, ok⟩ := FastC.land_mem k z
+      have yes : admitted c from_ w = true := by
+        apply admitted_iff.mpr
+        rcases ok with empty | yes
+        · rw [Context.lets_stepless empty, ← Context.lets_none]
+          exact (body w m).1
+        · exact yes
+      simp only [FastC.land, z, Bool.and_eq_true] at k
+      have same := k.1
+      split at same
+      · rename_i v found
+        simp [target, z, found, yes, targets body h.2, ← same_iff.mp same]
+      · cases same
 
-theorem step_sound {c test all v ns} (h : step c test all v ns = true) : Stepped c test all v :=
-  let k := Bool.and_eq_true_iff.mp h
-  ⟨Joint.step_sound k.1, k.2⟩
+def original (c : RefineContext) (test : V → List V → Bool) (v : V) : Bool :=
+  let p := c.steps.context
+  test v ((legal.steps p.base v).filter (admitted p (some v)))
 
-def cover (c : RefineContext) (test : V → Bool) (all t : Tree) (s : Slots) : Bool :=
-  Joint.cover true c all t s && t.every test
+def step (c : RefineContext) (test : V → List V → Bool) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  Joint.step true c all v ns && test v (ns.filterMap (target all))
 
-def Covered (c : RefineContext) (test : V → Bool) (all t : Tree) : Prop :=
-  Joint.Covered true c all t ∧ EachState test t
+def Stepped (c : RefineContext) (test : V → List V → Bool) (all : Tree) (v : V) : Prop :=
+  Joint.Stepped true c all v ∧ (FastC.Covered c.steps.context all all → original c test v = true)
+
+theorem step_sound {c test all v ns} (h : step c test all v ns = true) : Stepped c test all v := by
+  obtain ⟨joint, checked⟩ := Bool.and_eq_true_iff.mp h
+  refine ⟨Joint.step_sound joint, fun body => ?_⟩
+  simp only [Joint.step] at joint
+  split at joint
+  · rename_i ws look
+    simp only [ite_true, Bool.and_eq_true] at joint
+    rw [targets body joint.1.1.2] at checked
+    simpa only [original, legal.steps, look] using checked
+  · cases joint
+
+def cover (c : RefineContext) (test : V → List V → Bool) (all t : Tree) (s : Slots) : Bool :=
+  Joint.cover true c all t s && t.every (original c test)
+
+def Covered (c : RefineContext) (test : V → List V → Bool) (all t : Tree) : Prop :=
+  Joint.Covered true c all t ∧ (FastC.Covered c.steps.context all all → EachState (original c test) t)
 
 theorem covered {c test all t s} (h : cover c test all t s = true) : Covered c test all t :=
   let k := Bool.and_eq_true_iff.mp h
-  ⟨Joint.covered k.1, k.2⟩
+  ⟨Joint.covered k.1, fun _ => k.2⟩
 
 theorem Covered.node {c test all l v r} (a : Covered c test all l)
     (b : Stepped c test all v) (d : Covered c test all r) : Covered c test all (.node l v r) :=
-  ⟨Joint.Covered.node a.1 b.1 d.1, EachState.node a.2 b.2 d.2⟩
+  ⟨Joint.Covered.node a.1 b.1 d.1, fun body => EachState.node (a.2 body) (b.2 body) (d.2 body)⟩
 
 open Lean Elab Command in
 elab "responseSlice " test:ident path:str at_:str : command => do

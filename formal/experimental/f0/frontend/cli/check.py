@@ -930,7 +930,7 @@ theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = t
         statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
         if plan.get("responsePieces"):
             paired = paired_response and i == 0
-            rows = "c_.2" if paired else f"q{i}_"
+            rows = "(c_.2 c_.1.1)" if paired else f"q{i}_"
             # Release the first half's reductions before checking the remaining duties.
             first = f"SuffixQ.portion true confining (boundAt% {i}) within{i}"
             older[name] = (("" if paired else older[name]) + f"theorem graphs{i} : {first} = true := kernel_rfl%\n"
@@ -961,10 +961,13 @@ class StateCheck(NamedTuple):
         return f'eachslice {self.each} {self.middle} {self.predicate} "{at}"\n'
 
 
-def state_checks(plan: dict) -> dict[str, StateCheck]:
+def state_checks(plan: dict, *, paired_response: bool = False) -> dict[str, StateCheck]:
     if plan.get("responsePieces"):
+        def test(i: int) -> str:
+            return "rowWith" if paired_response and i == 0 else "row"
+
         return {f"Confine{i}": StateCheck(f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
-noncomputable def waiting{i} : V → Bool := SuffixQ.row confining (boundAt% {i}) within{i}
+noncomputable def waiting{i} := SuffixQ.{test(i)} confining (boundAt% {i}) within{i}
 """, f"q{i}", f"u{i}", f"waiting{i}") for i, key in enumerate(plan["within"])}
     if plan.get("continuation"):
         return {"Continuation": StateCheck("""def continuing : TemporalContext :=
@@ -1462,8 +1465,8 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
             # A single source may have many expensive step properties per successor.
             table_cmd, verb = "tablec", "refineslice listed"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
-    separate = state_checks(plan)
-    paired = held and plan["maps"] and "Confine0" in separate
+    paired = held and plan["maps"] and bool(plan.get("responsePieces") and plan["within"])
+    separate = state_checks(plan, paired_response=paired)
     if paired:
         # Share that reduction with one response. Keep any other products independent.
         verb, space, of = "responseSlice waiting0", "Fast.Responding", "mapped waiting0"
