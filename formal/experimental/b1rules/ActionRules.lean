@@ -195,6 +195,29 @@ theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])
     | zero => omega
     | succ j => exact (run r j (by omega) depth).finish
 
+/-- A bare receiver contributes one unchanged candidate, even among duplicates. -/
+theorem stutter {sp : Span} (nonempty : cs ≠ []) :
+    Walks cs ctx hs l bs (d+1) 2 (.mk .selfValue sp) := by
+  refine ⟨.give (.name "self"),rfl,?_,?_⟩
+  · intro Γ scope
+    have term : Nonempty (Machine.ValueIn Machine.Signatures.empty Γ (.name "self") (packed cs)) := by
+      match cs with
+      | [] => contradiction
+      | [c] => exact Receiver.evidence (show Scope [c] bs Γ from scope) 0
+      | c :: e :: rest =>
+        have h := Scope.self scope
+        refine ⟨.piece (.ref "self" ?_)⟩
+        simp [Machine.other,Raw.path,h,packed,tuple,Machine.Shape.scalar?,guard]
+    obtain ⟨ev⟩ := term
+    exact ⟨.give ev⟩
+  · intro s ρ rel j enough depth
+    obtain ⟨σ,r⟩ := rel
+    obtain ⟨j,rfl⟩ : ∃ i, j = i+2 := ⟨j-2,by omega⟩
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run,Machine.Term.eval,machine_name r.target]
+    simp only [SourceSem.eval,SourceSem.support,r.source]
+    exact ⟨[σ],by simpa using r.same,rfl,rfl⟩
+
 def selfCall (m : Ident) (recv site : Span) : Expr :=
   .mk (.method (.mk .selfValue recv) m []) site
 

@@ -420,4 +420,15 @@ theorem flagSet_masked : SourceSem.step flagSetCtx (bit true) =
 theorem flagSet_fault : SourceSem.step flagSetCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def stutter : Graph := graph% "stutter"
+def stutterCtx := ((ready stutter "toggle").get (by decide +kernel)).1
+
+theorem stutter_translates : Translates stutter "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce stutter "toggle").get (by decide +kernel)) (by rfl')
+theorem stutter_masked : SourceSem.step stutterCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem stutter_fault : SourceSem.step stutterCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

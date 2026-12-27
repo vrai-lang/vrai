@@ -39,6 +39,7 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
     | .mk (.any [] (.arms es)) _ => do
       guard (!es.isEmpty)
       return most (← es.mapM (action read calls d env)) + 1
+    | .mk .selfValue _ => some 2
     | .mk (.method (.mk .selfValue _) m []) _ => do return max ((← calls m.text)+1) 2
     | .mk (.struct ⟨[id],p⟩ [] fs base) sp => do
       return 2 * (← literal read env ⟨id,p,fs,base,sp⟩) + 1
@@ -105,6 +106,8 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       refine any (by intro bad; simp [bad] at ne) fun e mem => ?_
       obtain ⟨m,mem,one⟩ := mapped all e mem
       exact mono (ih g h one) (underMost mem)
+    · cases hit
+      exact stutter (S.schema g).nonempty
     · simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨m,known,rfl⟩ := hit
       obtain ⟨_,_,_,k⟩ := table _ _ known
