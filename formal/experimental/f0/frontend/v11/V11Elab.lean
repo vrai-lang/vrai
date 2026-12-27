@@ -1134,7 +1134,8 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     pure (mkCon j vs, Ty.data d)
   match p.segments.map (·.text), args with
   | [f], _ => do
-    if ls.any (·.1 == f) then no "call of a local" s
+    -- Specialize.Ctx.call has already dispatched function-valued locals.
+    -- Other locals can supply arguments without hiding the callee, as in f(f).
     if let some (i, f) := callable env.funcs "" f then return ← invoke "" i f
     if let some c := ctorNamed env hint f then return ← construct c
     match f, args with

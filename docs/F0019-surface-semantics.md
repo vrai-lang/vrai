@@ -613,6 +613,11 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
+Only a function-valued local takes precedence in call position. In
+`let bump = self.n; bump(bump)`, the reader calls the declared function
+with the local integer. A locally bound closure named `bump` would
+instead supply the function.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
