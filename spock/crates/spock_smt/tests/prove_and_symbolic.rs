@@ -101,6 +101,60 @@ model missing { ..wrong; next = State::missing; }
 }
 
 #[test]
+fn relation_steps_still_fail_outside_the_sample() {
+    let source = r#"
+const IDS: Set<Int>;
+struct Note { sender: Int, sent: Bool }
+struct State { links: Map<Int, Set<Int>>, notes: Map<Int, Set<Note>>, marked: Bool }
+impl State {
+    action init() -> State {
+        State {
+            links: { i -> {i} for i in IDS },
+            notes: { i -> {Note { sender: i, sent: true }} for i in IDS },
+            marked: false,
+        }
+    }
+    action mark(self, i: Int) -> State {
+        require i == 3 && i in self.links[i] && (Note { sender: 3, sent: true } in self.notes[i]);
+        Self { ..self, marked: true }
+    }
+    action next(self) -> State { any i in IDS { self.mark(i) } }
+    fn domains(self) -> Bool {
+        self.links == {1 -> {1}, 2 -> {2}, 3 -> {3}, 4 -> {4}}
+        && self.notes == {
+            1 -> {Note { sender: 1, sent: true }},
+            2 -> {Note { sender: 2, sent: true }},
+            3 -> {Note { sender: 3, sent: true }},
+            4 -> {Note { sender: 4, sent: true }},
+        }
+    }
+    fn stable(self, next: State) -> Bool { self.marked == next.marked }
+    fn unchanged(self, next: State) -> Bool { self.notes == next.notes }
+}
+model good {
+    const IDS = 1..=4;
+    init = State::init;
+    next = State::next;
+    invariants = [State::domains];
+    step_properties = [State::unchanged];
+    deadlock = false;
+}
+model wrong { ..good; step_properties = [State::stable]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepProperty
+                && f.label.contains("State::stable")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());

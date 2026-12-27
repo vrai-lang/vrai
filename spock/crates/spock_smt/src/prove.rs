@@ -2233,11 +2233,16 @@ fn check_restarting<'t>(
     // original unknown and transcript for every other result.
     if matches!(result, Ok(CheckSat::Unknown(_)))
         && task.has_pre
-        && task.kind == ObligationKind::WellDefined
+        && matches!(
+            task.kind,
+            ObligationKind::WellDefined
+                | ObligationKind::StepInductive
+                | ObligationKind::StepProperty
+        )
         && !task.uncertain_order
         && options.solver == Solver::Z3
         && !enc.has_abstract_model()
-        && let Some(extra) = sparse_relations(enc)
+        && let Some(extra) = sparse_relations(enc, task)
         && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
     {
         let limit = if options.timeout.is_zero() {
@@ -2254,12 +2259,49 @@ fn check_restarting<'t>(
     (result, &task.body)
 }
 
+/// Sample integers as neighboring keys. For records with a leading
+/// integer, use that key for the first field and leave the payload free.
+fn relation_member(
+    enc: &Encoded<'_>,
+    out: &mut Source,
+    elem: spock_ir::Ty,
+    other: i64,
+    name: &str,
+) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let key = crate::encode::smt_int(other);
+    let p = enc.program;
+    match p.tys[elem.index()] {
+        Type::Int => Some(key),
+        Type::Def(id) => {
+            let TypeDefKind::Struct(fields) = &p.types[id.index()].kind else { return None };
+            let (first, rest) = fields.split_first()?;
+            if !matches!(p.tys[first.ty.index()], Type::Int) {
+                return None;
+            }
+            let mut args = vec![key];
+            for (j, field) in rest.iter().enumerate() {
+                let var = format!("{name}_field_{j}");
+                writeln!(out, "(declare-const {var} {})", enc.sort(field.ty));
+                args.push(var);
+            }
+            Some(format!("(mk_T_{} {})", id.0, args.join(" ")))
+        }
+        _ => None,
+    }
+}
+
 /// Look for a small counterexample involving relations coded as
 /// `Map<Int, Set<Int>>`. Sample a short literal interval for the keys.
-/// Give each relation two independent directed edges between the first
-/// two keys. All other rows hold empty sets. Other integer-keyed maps
-/// are empty. No proof depends on this sample covering the actual domain.
-fn sparse_relations(enc: &Encoded<'_>) -> Option<String> {
+/// Try the first integer argument at a pivot between two other keys.
+/// Alternate the direction at the pivot across set-valued fields so
+/// that one relation can connect it to a predecessor and another to a
+/// successor. Edges in either direction are optional.
+/// Other integer-keyed maps share a value throughout the interval.
+/// Evaluation checks can also leave them empty to expose missing keys.
+/// No proof depends on this sample covering the domain.
+fn sparse_relations(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
     use spock_ir::{Builtin, ExprKind, Type, TypeDefKind};
 
     let p = enc.program;
@@ -2278,6 +2320,18 @@ fn sparse_relations(enc: &Encoded<'_>) -> Option<String> {
     let mut out = Source::default();
     let mut found = false;
     let mut args = Vec::with_capacity(fields.len());
+    let pivot = *keys.start();
+    let second = keys.clone().nth(1)?;
+    let last = *keys.end();
+    let mut neighbors = [second, last].into_iter().cycle();
+    // Try a single nonempty record set at the pivot. Integer relations
+    // remain independent so a step can still traverse multiple edges.
+    writeln!(out, "(declare-const active_record_map Int)");
+    if let Some((_, _, term)) =
+        task.step_args.iter().find(|(_, ty, _)| matches!(p.tys[ty.index()], Type::Int))
+    {
+        writeln!(out, "(assert (= {term} {}))", crate::encode::smt_int(pivot));
+    }
     for (i, field) in fields.iter().enumerate() {
         let val = match p.tys[field.ty.index()] {
             Type::Map(key, val) if matches!(p.tys[key.index()], Type::Int) => val,
@@ -2291,17 +2345,35 @@ fn sparse_relations(enc: &Encoded<'_>) -> Option<String> {
         let cv = enc.canonical_tys[val.index()].0;
         let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
         if let Type::Set(elem) = p.tys[val.index()] {
-            let relation = matches!(p.tys[elem.index()], Type::Int);
-            found |= relation;
+            found |= matches!(p.tys[elem.index()], Type::Int);
+            let neighbor = neighbors.next()?;
             for (row, k) in keys.clone().enumerate() {
                 let mut set = format!("((as const {}) false)", enc.sort(val));
-                if relation && row < 2 {
-                    let other = if row == 0 { keys.clone().nth(1)? } else { *keys.start() };
+                if k == pivot || k == second || k == last {
+                    let other = if k == pivot { neighbor } else { pivot };
                     let bit = format!("edge_{i}_{row}");
-                    writeln!(out, "(declare-const {bit} Bool)");
-                    set = format!("(store {set} {} {bit})", crate::encode::smt_int(other));
+                    if let Some(member) = relation_member(enc, &mut out, elem, other, &bit) {
+                        writeln!(out, "(declare-const {bit} Bool)");
+                        if k == pivot && !matches!(p.tys[elem.index()], Type::Int) {
+                            writeln!(out, "(assert (=> {bit} (= active_record_map {i})))");
+                        }
+                        set = format!("(store {set} {member} {bit})");
+                    }
                 }
                 map = format!("(store {map} {} (OptSome_{cv} {set}))", crate::encode::smt_int(k));
+            }
+        } else {
+            let empty = map.clone();
+            writeln!(out, "(declare-const shared_{i} {})", enc.sort(val));
+            for k in keys.clone() {
+                map = format!(
+                    "(store {map} {} (OptSome_{cv} shared_{i}))",
+                    crate::encode::smt_int(k)
+                );
+            }
+            if task.kind == ObligationKind::WellDefined {
+                writeln!(out, "(declare-const present_{i} Bool)");
+                map = format!("(ite present_{i} {map} {empty})");
             }
         }
         args.push(map);
@@ -2852,6 +2924,55 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             "expected a missing phase key, got {:?}",
             results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn relation_records_can_conflict_and_leave_an_empty_minimum() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/yo_yo.spock");
+        let source = std::fs::read_to_string(path).expect("read Yo-Yo");
+        let program = spock_types::load_all(path, &source, Some("five_nodes")).expect("Yo-Yo");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            matches!(
+                task.label.as_str(),
+                "State::down_source preserves State::type_ok"
+                    | "State::down_other preserves State::type_ok"
+                    | "State::up_other preserves State::neighbor_inv"
+                    | "State::up_other evaluation well-defined: min of an empty set"
+                    | "State::up_source preserves State::neighbor_inv"
+            )
+        });
+        assert_eq!(tasks.len(), 5);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, task.kind);
+            assert!(
+                failure.cti.pre.is_some() && (!task.has_post || failure.cti.post.is_some()),
+                "{failure:#?}"
+            );
+        }
     }
 
     #[test]
