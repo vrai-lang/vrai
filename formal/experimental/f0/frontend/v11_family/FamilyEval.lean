@@ -85,6 +85,9 @@ private def known (facts : List Fact) (e : Lean.Expr) : MetaM (Option (Lean.Expr
       -- asking the kernel to reconstruct the list for each candidate.
       if e.isAppOfArity ``List.find? 3 && !(← same e.appFn!.appArg! f.left.appFn!.appArg!) then continue
       if (e.isAppOfArity ``List.any 3 || e.isAppOfArity ``F0.V11.Link.find 2) && !(← same e.appArg! f.left.appArg!) then continue
+      -- Comparing domains with different environments can unfold the entire
+      -- enumeration of a symbolic type. Match the loader environment first.
+      if e.isAppOfArity ``domainOf 2 && !(← same e.appFn!.appArg! f.left.appFn!.appArg!) then continue
       if ← same e f.left then return some (f.right, f.proof)
   return none
 
