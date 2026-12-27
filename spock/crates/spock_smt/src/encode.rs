@@ -3768,6 +3768,13 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(=> {sa} {})", sb?))
             }
             ExprKind::Binary(op, a, b) => {
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    for (lhs, rhs) in [(a, b), (b, a)] {
+                        if let Some(eq) = self.projected_choice_eq(lhs, rhs)? {
+                            return Ok(if *op == BinOp::Eq { eq } else { format!("(not {eq})") });
+                        }
+                    }
+                }
                 // `is_empty()` lowers to a checked comparison with `len()`.
                 if let Some(empty_smt) = self.try_encode_len_zero_cmp(*op, a, b)? {
                     return Ok(empty_smt);
@@ -5800,6 +5807,65 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 }
             }
         }
+    }
+
+    /// Compare a field of the least matching record, directly or via
+    /// a map lookup. Keep the unique witness inside the comparison, so
+    /// enabled() never quantifies a choice function over outer binders.
+    fn projected_choice_eq(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> Result<Option<String>, EncodeError> {
+        let (field, map) = if let ExprKind::Index(base, key) = &lhs.kind
+            && matches!(base.kind, ExprKind::Local(_))
+            && let Type::Map(_, value) = self.enc.p.tys[base.ty.index()]
+        {
+            (key.as_ref(), Some((base, value)))
+        } else {
+            (lhs, None)
+        };
+        let ExprKind::Field(choice, result) = &field.kind else { return Ok(None) };
+        let ExprKind::Choose { local, domain, body } = &choice.kind else { return Ok(None) };
+        let Domain::Set(set) = domain.as_ref() else { return Ok(None) };
+        let Type::Def(id) = self.enc.p.tys[choice.ty.index()] else { return Ok(None) };
+        // These operands are just reads of already evaluated locals.
+        // Keep the full choice path for any predicate that can fault.
+        let ExprKind::Binary(BinOp::Eq, left, key) = &body.kind else { return Ok(None) };
+        let ExprKind::Field(record, index) = &left.kind else { return Ok(None) };
+        if !matches!(set.kind, ExprKind::Local(_))
+            || !matches!(record.kind, ExprKind::Local(l) if l == *local)
+            || !matches!(key.kind, ExprKind::Local(l) if l != *local)
+            || !self.enc.supports_symbolic_order(choice.ty, 8)
+        {
+            return Ok(None);
+        }
+        let x = self.enc.fresh("candidate");
+        let y = self.enc.fresh("earlier");
+        let Some(lt) = self.enc.smt_value_lt(choice.ty, &y, &x) else { return Ok(None) };
+        let sort = self.enc.sort(choice.ty);
+        let rows = self.expr(set)?;
+        let key = self.expr(key)?;
+        let matches =
+            |v: &str| format!("(and (select {rows} {v}) (= (T_{}_f{index} {v}) {key}))", id.0);
+        let least = format!(
+            "(and {} (forall (({y} {sort})) (=> {} (not {lt}))))",
+            matches(&x),
+            matches(&y)
+        );
+        self.emit_choose_defined(format!("(exists (({x} {sort})) {least})"));
+        let mut value = format!("(T_{}_f{result} {x})", id.0);
+        if let Some((base, ty)) = map {
+            let cv = self.enc.canon(ty).0;
+            let cell = format!("(select {} {value})", self.expr(base)?);
+            self.emit_eval_check(
+                MAP_KEY_MISSING,
+                format!("(forall (({x} {sort})) (=> {least} ((_ is OptSome_{cv}) {cell})))"),
+            );
+            value = format!("(opt_val_{cv} {cell})");
+        }
+        let other = self.expr(rhs)?;
+        Ok(Some(format!("(exists (({x} {sort})) (and {least} (= {value} {other})))")))
     }
 
     /// Recognizes small exact cardinality comparisons (`== 0`, `!= 0`, `> 0`, `<= 0`, `>= 1`,

@@ -2371,3 +2371,53 @@ fn symbolic_record_choice_is_the_first_satisfying_message() {
         assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
     }
 }
+
+#[test]
+fn enabled_record_choice_must_use_the_first_match_per_binder() {
+    let check = |last: i64, enabled: bool, ids: &str, via_map: bool| {
+        let choice = "(choose row in rows { row.key == i }).val";
+        let result = if via_map { format!("table[{choice}]") } else { choice.to_owned() };
+        let source = format!(
+            r#"
+            struct Entry {{ key: Int, val: Int }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ self }}
+                action lookup(self) -> State {{
+                    let rows = {{ Entry {{ key: 1, val: 4 }}, Entry {{ key: 2, val: 9 }},
+                                  Entry {{ key: 2, val: 5 }}, Entry {{ key: 3, val: 8 }} }};
+                    let table = {{4 -> 4, 5 -> 5, 9 -> 9}};
+                    require all i in {ids} {{
+                        {result} == if i == 1 {{ 4 }} else {{ {last} }}
+                    }};
+                    self
+                }}
+                fn valid(self) -> Bool {{ enabled(self.lookup()) == {enabled} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (value, enabled) in [(5, true), (9, false)] {
+        assert_eq!(
+            check(value, enabled, "{1,2}", false),
+            (ProveOutcome::Proved, SymbolicOutcome::Ok)
+        );
+    }
+    assert_eq!(check(5, true, "{1,2}", true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    // Selecting just any matching row would enable the branch for 9.
+    let (pr, sym) = check(9, true, "{1,2}", true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Exhausted witness search and a missing key are evaluation faults.
+    for (ids, map) in [("{4}", false), ("{3}", true)] {
+        let (pr, sym) = check(5, false, ids, map);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
