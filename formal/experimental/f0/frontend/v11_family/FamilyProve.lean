@@ -163,27 +163,38 @@ inductive Grown where
 
 def Grown.size : Grown → Nat | .node _ size _ => size
 
-def Model.grown (m : Model) : Nat → Nat → V → Grown
-  | 0, _, u => .node u 0 []
-  | n + 1, k, u =>
-    let next := (more m.S m.keep k u).map (m.grown n (k + 1))
-    .node u (next.foldl (fun c g => c + 1 + g.size) 0) next
-
 def someAtoms (k : Nat) : MessageData := if k == 1 then m!"1 atom" else m!"{k} atoms"
 
-/-- Why there is no proof through the computed cutoff, if so. The fewest atoms come first. -/
-def Model.fails (m : Model) (init : Nat) : Option (Nat × MessageData) := Id.run do
-  let mut level := pool m.S m.keep m.rows 0
-  for k in List.range m.limit.size do
+/-- Visit one population at a time so the first failure still has the fewest
+atoms. On success, give each parent its children in enumeration order.
+The proof checks the tree against `more` independently. -/
+private def Model.level (m : Model) (init : Nat) :
+    Nat → Nat → List V → Except (Nat × MessageData) (List Grown)
+  | 0, _, us => .ok (us.map fun u => .node u 0 [])
+  | n + 1, k, us => do
     let count := k + 1
     let p := m.at_ count
-    level := level.flatMap (more m.S m.keep k)
-    unless startsWell p (m.keep count) init do return (count, m!"an invariant fails at the start with {someAtoms count}")
-    if level.all (stepsWell p (m.keep count) m.limit count) then continue
-    if level.all (stepsWell { p with deadlock := false } (m.keep count) m.limit count) then
-      return (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
-    return (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
-  return none
+    unless startsWell p (m.keep count) init do
+      throw (count, m!"an invariant fails at the start with {someAtoms count}")
+    let groups := us.map (more m.S m.keep k)
+    let next := groups.flatten
+    unless next.all (stepsWell p (m.keep count) m.limit count) do
+      if next.all (stepsWell { p with deadlock := false } (m.keep count) m.limit count) then
+        throw (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
+      throw (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
+    let mut rest ← m.level init n count next
+    let mut roots := #[]
+    for u in us, group in groups do
+      let (children, tail) := rest.splitAt group.length
+      let size := children.foldl (fun c g => c + 1 + g.size) 0
+      roots := roots.push (Grown.node u size children)
+      rest := tail
+    return roots.toList
+
+/-- A successful candidate already has the tree needed to split its proof. -/
+def Model.trial (m : Model) (init : Nat) : Except (Nat × MessageData) (Model × List Grown) := do
+  let roots ← m.level init m.limit.size 0 (pool m.S m.keep m.rows 0)
+  return (m, roots)
 
 /-- A theorem of its own holds about this many steps, so that the kernel needs little memory for each. Lean's heartbeat limit
 counts for each of these theorems, as it does for theorems that somebody writes one after the other. -/
@@ -311,14 +322,16 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     return states
   let code := candidate .invariants full
   -- Attach the same replay diagnostics whichever check ran first.
-  let replayProof (_ : Unit) : Except (MessageData → MessageData) Model := do
+  let replayProof (_ : Unit) : Except (MessageData → MessageData) (Model × List Grown) := do
     -- Try the one-worker execution graph. Only the values enter the proof.
     -- Lean still checks all starts, all combinations and all successors.
     let some states := replay 1 | throw id
     let rows := Replay.workers (indexViews shape 1 states)
     let some one := width rows | throw id
     let retry := candidate rows one
-    if let some (count, _) := retry.fails new.init then
+    match retry.trial new.init with
+    | .ok result => return result
+    | .error (count, _) =>
       let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
       let some samples := replay 3 | throw reason
       let peers := indexViews shape 3 samples
@@ -329,26 +342,22 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
       if one.size < both.size then
         let singles := Replay.workers peers
         let projected := candidate singles one
-        if (projected.fails new.init).isNone then return projected
+        if let .ok result := projected.trial new.init then return result
         -- Separating shared fields from worker pairs admits more states.
         -- Try this only when it reduces the bound. Keep full pairs as fallback.
         let split := Replay.split peers (indexViews shape 3 samples (tableKey shape))
         if let some smaller := width split then
           if smaller.size < both.size then
             let separate := candidate split smaller
-            if (separate.fails new.init).isNone then return separate
+            if let .ok result := separate.trial new.init then return result
       let paired := candidate pairs both
-      if let some (k, _) := paired.fails new.init then
-        throw fun why => m!"{reason why}. The pair views do not suffice with {someAtoms k}"
-      pure paired
-    else pure retry
-  let direct (_ : Unit) : Except MessageData Model := do
-    if let some (_, why) := code.fails new.init then throw why
-    return code
+      (paired.trial new.init).mapError fun (k, _) why =>
+        m!"{reason why}. The pair views do not suffice with {someAtoms k}"
+  let direct (_ : Unit) := (code.trial new.init).mapError Prod.snd
   -- Even a small shared product can grow sharply when adding the first
   -- pair of workers. Count only sizes that the direct check would visit.
   let preferReplay := valueCount 0 shape > replayBudget || valueCount (min full.size 2) shape > replayBudget
-  let attempt : Except MessageData Model := if preferReplay then
+  let attempt : Except MessageData (Model × List Grown) := if preferReplay then
       match replayProof () with
       | .ok a => .ok a
       | .error explain => (direct ()).mapError explain
@@ -356,11 +365,10 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
       match direct () with
       | .ok a => .ok a
       | .error why => (replayProof ()).mapError (· why)
-  let code ← match attempt with
+  let (code, grown) ← match attempt with
     | .ok a => pure a
     | .error why => no why
   let (rows, b) := (code.rows, code.limit.size)
-  let grown := (pool shape code.keep rows 0).map (code.grown b 0)
   let (checked, _) ← (code.checked init grown).run 0
   withCurrHeartbeats do
   let limits := quoteLimits code.limit

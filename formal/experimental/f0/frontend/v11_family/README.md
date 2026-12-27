@@ -214,6 +214,14 @@ mention no worker, even inside a constructor. Starting from these
 views avoids the product of all possible shared fields. Each positive
 size still requires all combinations allowed by the filter.
 
+The command tries each candidate in order of increasing population,
+so a failure still names the smallest size that fails. On success it
+uses the same groups of retained states to divide the proof into
+parts. Each parent gets the consecutive group it produced, including
+an empty group if none of its extensions survived. Lean checks those
+extensions again from the parent state, so the grouping and stored
+subtree sizes are outside the trust boundary.
+
 The command estimates the state product with zero workers and with
 the first two workers (one if the direct bound is one). If either
 exceeds the replay budget, it tries replay first and falls back to
