@@ -53,9 +53,11 @@ starting at every state in the checked table. Every position of an admitted beha
 For example, a response only needs a product starting where its trigger holds and the goal has yet to hold.
 The checker still verifies each stutter, admitted successor, fairness condition and continuation. A failing
 suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
-Above the full-product search limit, the experimental driver tries selected occurrences made
-entirely of atomic responses (`leads_to(A, B)`) or persistence duties
-(`always(A ==> always(B))`). Responses start at unanswered triggers and follow admitted
+Above the full-product search limit, the experimental driver tries properties whose live
+duties are atomic responses (`leads_to(A, B)`) or persistence duties
+(`always(A ==> always(B))`). A property must have at least one such duty. Initial, state and
+step conjuncts in it still cover excluded starts and raw exits as required above. Only live
+duties consume products. Responses start at unanswered triggers and follow admitted
 moves until the reply. Persistence starts at every trigger and follows all admitted moves.
 If B fails at the trigger or later, the search declines that proof. Both searches include
 stutters and follow the obligation even after A disappears.
@@ -67,7 +69,8 @@ The kernel checks predicate values, product starts and fair continuations on the
 as safety. Only the product edges and emptiness proof use the smaller pending set. Sampling
 can help find a fair loop, but every reachable state needs a checked route to one. The result
 says nothing about whether a trigger occurs or how long a reply takes. Open siblings stay open.
-The CLI groups `confined_suffixes` and `pending_responses` in `just exercise-some` exercise both paths.
+The CLI groups `confined_suffixes`, `pending_responses` and `mixed_replies` in
+`just exercise-some` exercise these checks.
 
 ## Models
 

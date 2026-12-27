@@ -29,8 +29,15 @@ check of the smaller products. The result is the same `provesQ` boolean. -/
 
 namespace SuffixQ
 
+/-- Only live duties consume products. Check every raw target here, even
+when it leaves the table. The graph pass checks all initial states. -/
 def rows (c : ConfinedContext) (j : JudgedQ) (v : V) : List Duty → List Dead → Bool
   | [], [] => true
+  | .initial _ :: ds, xs => rows c j v ds xs
+  | .invariant p :: ds, xs => said (j.now p v) &&
+      (legal.steps c.base v).all (fun w => said (j.now p w)) && rows c j v ds xs
+  | .step p :: ds, xs => (legal.steps c.base v).all (fun w => w.same v || said (j.over p ⟨v, w⟩)) &&
+      rows c j v ds xs
   | .live p :: ds, d :: xs => match p.plain with
     | .always f => j.answered p v && (c.product (j.about p) f).beginsAt d.nodes f v && rows c j v ds xs
     | _ => false
@@ -38,6 +45,9 @@ def rows (c : ConfinedContext) (j : JudgedQ) (v : V) : List Duty → List Dead �
 
 def graphs (c : ConfinedContext) (j : JudgedQ) : List Duty → List Dead → Bool
   | [], [] => true
+  | .initial p :: ds, xs | .invariant p :: ds, xs =>
+      c.base.starts.all (fun v => said (j.now p v)) && graphs c j ds xs
+  | .step _ :: ds, xs => graphs c j ds xs
   | .live p :: ds, d :: xs => match p.plain with
     | .always f => c.excludes (j.about p) f d (fun _ => true) && graphs c j ds xs
     | _ => false
@@ -56,11 +66,21 @@ private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
   | nil => intro xs h g; cases xs <;> exact g
   | cons duty ds ih =>
     intro xs h g
-    cases xs with
-    | nil => cases duty <;> cases g
-    | cons d xs =>
-      cases duty <;> try cases g
-      rename_i p
+    cases duty with
+    | initial p =>
+      simp only [rows, graphs, ConfinedContext.owesAll, ConfinedContext.owes, Bool.and_eq_true] at h g ⊢
+      exact ⟨g.1, ih h g.2⟩
+    | invariant p =>
+      simp only [rows, graphs, ConfinedContext.owesAll, ConfinedContext.owes, Bool.and_eq_true] at h g ⊢
+      refine ⟨⟨g.1, every fun v m => ?_⟩, ih (fun v m => (h v m).2) g.2⟩
+      exact Bool.and_eq_true _ _ |>.mpr ⟨(h v m).1.1, List.all_eq_true.mpr fun w e =>
+        (Bool.or_eq_true _ _).mpr (.inr (List.all_eq_true.mp (h v m).1.2 w e))⟩
+    | step p =>
+      simp only [rows, graphs, ConfinedContext.owesAll, ConfinedContext.owes, Bool.and_eq_true] at h g ⊢
+      exact ⟨every fun v m => (h v m).1, ih (fun v m => (h v m).2) g⟩
+    | live p =>
+      rcases xs with _ | ⟨d, xs⟩
+      · cases g
       unfold graphs at g
       split at g <;> try cases g
       rename_i f e
