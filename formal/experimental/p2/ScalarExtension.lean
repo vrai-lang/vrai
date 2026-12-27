@@ -65,6 +65,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .eq a b) _ | .mk (.binary .ne a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
+    | .mk (.binary .implies a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.unary .not a) _ => negate (child a)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
@@ -251,11 +252,16 @@ theorem negateResult (x : Result mode bs ctx l s ρ a .flag u ta) :
     | fault => exact .fault
     | ok same => cases same with | flag b => exact .ok (.flag (!b))
 
-theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
+inductive Connective (a b : Machine.Term) : BinaryOp → Machine.Term → Prop where
+  | and : Connective a b .and (.conj a b)
+  | or : Connective a b .or (.disj a b)
+  | implies : Connective a b .implies (.implies a b)
+
+theorem shortCircuitResult {op t} (rule : Connective ta tb op t)
+    (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :
-    Result mode bs ctx l s ρ (.mk (.binary .and a b) sp) .flag (node [u,v]) (.conj ta tb) ∧
-    Result mode bs ctx l s ρ (.mk (.binary .or a b) sp) .flag (node [u,v]) (.disj ta tb) := by
-  constructor
+    Result mode bs ctx l s ρ (.mk (.binary op a b) sp) .flag (node [u,v]) t := by
+  cases rule
   all_goals
     constructor
     · intro n hn
@@ -268,7 +274,10 @@ theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
       obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
       cases Option.some.inj ht
       cases Option.some.inj hw
-      first | exact ⟨.bool,rfl,⟨.conj p q⟩⟩ | exact ⟨.bool,rfl,⟨.disj p q⟩⟩
+      first
+      | exact ⟨.bool,rfl,⟨.conj p q⟩⟩
+      | exact ⟨.bool,rfl,⟨.disj p q⟩⟩
+      | exact ⟨.bool,rfl,⟨.implies p q⟩⟩
     · intro xs n hn depth δ
       obtain ⟨m,rfl,ha,hb⟩ := room hn
       have ca := x.run xs m ha depth δ
