@@ -5,6 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import errno
 import fcntl
+from functools import partial
 from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
@@ -296,7 +297,10 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
         if hasattr(error, "process_cost"):
             record(error.process_cost)
         if isinstance(error, MemoryError):
-            raise Refusal("resource limit") from error
+            refusal = Refusal("resource limit")
+            refusal.module = name
+            raise refusal from error
+        error.module = name
         raise
     record(cost)
     if code:
@@ -304,7 +308,9 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
             detail = log.read(8192)
         if any(s in detail for s in (b"heartbeats", b"out of memory", b"excessive memory consumption",
                                      b"recursion depth", b"stack overflow")):
-            raise Refusal("resource limit")
+            refusal = Refusal("resource limit")
+            refusal.module = name
+            raise refusal
         raise Refusal(f"{name} failed")
     return cost["cpu_s"]
 
@@ -315,11 +321,15 @@ def digest(file: Path) -> str:
     return sha256(file.read_bytes()).hexdigest()
 
 
+def source_digests() -> dict[str, str]:
+    return {name: digest(path) for name, path in SOURCES.items()}
+
+
 def inventory(lib: Path, lean: Path) -> dict:
     if lib.is_symlink() or any(p.is_symlink() for p in lib.rglob("*")):
         raise Refusal("stale cache")
     files = {str(p.relative_to(lib)): digest(p) for p in lib.rglob("*") if p.is_file()}
-    sources = {name: digest(path) for name, path in SOURCES.items()}
+    sources = source_digests()
     if set(files) != {name + ext for name in sources for ext in (".lean", ".olean")} or any(
             files[name + ".lean"] != value for name, value in sources.items()):
         raise Refusal("stale cache")
@@ -359,7 +369,11 @@ def setup() -> Iterator[None]:
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    cache = parent / sha256(str(HERE).encode()).hexdigest()
+    # A checkout update gets its own library. Existing checks may still be
+    # importing the previous version, so never replace it in place.
+    sources = source_digests()
+    key = json.dumps([str(HERE), sources], sort_keys=True).encode()
+    cache = parent / sha256(key).hexdigest()
     if not cache.exists():
         with setup(), tempfile.TemporaryDirectory(dir=parent) as tmp:
             stage = Path(tmp) / "build"
@@ -367,6 +381,8 @@ def library(lean: Path) -> Path:
             (lib / "Surface").mkdir(parents=True)
             build(lean, lib)
             seal = inventory(lib, lean)
+            if seal["sources"] != sources:
+                raise Refusal("source changed during build")
             (stage / "seal.json").write_text(json.dumps(seal))
             try:
                 stage.rename(cache)
@@ -518,6 +534,42 @@ class Proposed(NamedTuple):
     large: bool = False
 
 
+def lost_predicate(job: Path, reason: str, original: dict, model: str, hint: Fixture) -> str:
+    """Explain a failed writer's split predicate only when it maps back to a source expression.
+    SymHint.report indexes the writer's invariants, which can include constraints or generated clauses.
+    """
+    prefix = "no symbolic certificate: "
+    if not reason.startswith(prefix + "predicate "):
+        return reason
+    report = job / "symhint/sym.json.failure"
+    try:
+        if report.is_symlink() or not report.is_file() or report.stat().st_size > 1 << 20:
+            return reason
+        branch = json.loads(report.read_bytes())
+        obligation, _, context = reason.removeprefix(prefix).partition("\n")
+        if branch["refutes_model"] is not False or branch["obligation"] != obligation:
+            return reason
+        if branch["phase"] not in ("start", "step"):
+            return reason
+        lost = branch["lost"]
+        index, clause = lost["invariant"], lost["clause"]
+        if any(type(n) is not int or n < 0 for n in (index, clause)):
+            return reason
+        expr = declarations(hint.graph, hint.model)["invariants"][index]
+        for key, entries in declarations(original, model).items():
+            for i, source in enumerate(entries):
+                if source != expr:
+                    continue
+                path = "::".join(x["text"] for x in source["kind"]["Path"]["segments"])
+                span = source["span"]
+                where = f"{original['files'][0]['path']} bytes {span['lo']}..{span['hi']}"
+                return (f"{prefix}{obligation.partition(':')[0]} in the {branch['phase']} obligation, "
+                        f"{key}[{i}] {path} at {where}, clause {clause}" + ("\n" + context if context else ""))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
+        pass  # An incomplete diagnosis cannot replace the original refusal.
+    return reason
+
+
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
     """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
     another writer makes a second certificate from that one."""
@@ -549,29 +601,50 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     source = ["graph.json", model, "hint_graph.json", hint.model]
     if declared:
         source.insert(0, "declared")
-    written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    try:
+        written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    except Refusal as error:
+        if fixture is not None:
+            raise
+        raise Refusal(lost_predicate(job, str(error), original, model, hint)) from error
     if plan["rank"] is not None:
         copies["sym.json"] = (job / "sym.json").read_bytes()
         written(lean, lib, job, "rankhint", [*source, "sym.json", str(plan["rank"]), "rank.json", *settings], copies,
                 "rank.json")
 
 
+def last_obligation(log: Path) -> str:
+    """A killed writer can leave a partial line, or no log at all."""
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 8192))
+            tail = stream.read(8192)
+    except OSError:
+        return ""
+    for line in reversed(tail.split(b"\n")[:-1]):
+        label, _, site = line.partition(b"\t")
+        if label == b"obligation" and site.strip():
+            return ", last reported obligation: " + site.decode(errors="replace")[:400]
+    return ""
+
+
 def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copies: dict[str, bytes], out: str) -> None:
-    """Run one writer. What it leaves is evidence for the kernel, and nothing else of it is read."""
+    """Run one writer. Only a certificate goes to the kernel. A failure report can inform the message."""
     program, place = writer(lean, lib, named), job / named
     place.mkdir()
     for name, data in copies.items():
         (place / name).write_bytes(data)
+    log = job / (named + ".log")
     try:
-        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, job / (named + ".log"), place,
+        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, log, place,
                              dict(os.environ), WRITER_MEMORY)
     except subprocess.TimeoutExpired as error:
-        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds") from error
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds{last_obligation(log)}") from error
     except MemoryError as error:
-        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB") from error
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB{last_obligation(log)}") from error
     spend(job, named, cost)
     if code:
-        said = (job / (named + ".log")).read_text(errors="replace").strip()
+        said = log.read_text(errors="replace").strip()
         raise Refusal(f"no symbolic certificate: {said.rpartition('uncaught exception: ')[2][:8192]}")
     found = place / out
     if found.is_symlink() or not found.is_file():
@@ -1754,15 +1827,17 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             with spent_lock:
                 spent += seconds
 
-        def check_budget() -> None:
+        def check_budget(name: str, claims: list[SymbolicClaim] | None = None) -> None:
             if budgeted:
                 with spent_lock:
                     over = spent > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS)
                 if over:
-                    raise Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error = Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error.replay_part = name, claims or []
+                    raise error
 
         def compile_checked(name: str) -> None:
-            check_budget()
+            check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
         def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
@@ -1771,6 +1846,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 return [name]
             except (subprocess.TimeoutExpired, Refusal) as error:
                 if len(claims) <= 1 or (isinstance(error, Refusal) and str(error) != "resource limit"):
+                    # Preserve the original exception for retry decisions. Only the final message uses the batch.
+                    error.replay_part = name, claims
                     raise
                 mid = len(claims) // 2
                 halves = [(f"{name}a", claims[:mid]), (f"{name}b", claims[mid:])]
@@ -1779,7 +1856,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 (job / (name + ".lean")).unlink(missing_ok=True)
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
-                    check_budget()
+                    check_budget(sub_name, sub_claims)
                     with spent_lock:
                         emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
                     made.extend(compile_part(sub_name, sub_claims))
@@ -2066,6 +2143,25 @@ def proposable(request: dict) -> bool:
     return "trace" not in found and not (isinstance(words, dict) and "lasso" in words)
 
 
+def proposal_reason(request: dict, receipt: dict) -> str:
+    """The last reported obligation is context. A later stop can have a different cause."""
+    reason = f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"
+    if receipt["outcome"] == "open":
+        try:
+            graph, model = request["graph"], request["model"]
+            file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+            selected = next(i["Model"] for i in file["ast"]["items"]
+                            if "Model" in i and i["Model"]["name"]["text"] == model)
+            if f" at {file['path']} byte" not in reason:
+                reason += f" for model {model} at {file['path']} byte {selected['span']['lo']}"
+        except (KeyError, TypeError, StopIteration):
+            pass
+        last = receipt.get("last_failed")
+        if isinstance(last, str) and last and last != "-" and last not in reason:
+            reason += f", last reported obligation: {last}"
+    return reason[:600]
+
+
 def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Proposed | None, str, str, dict]:
     """What the proposer makes of the request: a proposal or none, its outcome, why there is none, and what it cost.
     Whatever goes wrong here leaves the request to the finite route."""
@@ -2090,8 +2186,7 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
             cost = dict(cpu_s=max(cost["cpu_s"], float(receipt.get("discovery_cpu_s", 0))),
                         peak_mb=max(cost["peak_mb"], float(receipt.get("peak_mb", 0))))
             if receipt["outcome"] != "proposed":
-                return (None, receipt["outcome"],
-                        f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"[:600], cost)
+                return None, receipt["outcome"], proposal_reason(request, receipt), cost
             found = json.loads((job / "proposal/proposal.json").read_bytes())
             if "keyReplay" in found:
                 proof = found["keyReplay"]
@@ -2269,10 +2364,15 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     if wanted["constrained"] is not False:
         return previous
-    scope = previous.get("scope")
-    if scope and (scope["pending"] or scope["constraints"]
-                  or not {"properties", "fairness"} <= {key for key, _ in scope["omitted"]}):
+    # A progress receipt cannot carry either declaration, even if the
+    # previous proof covered it. The selector must close every omission.
+    if "inductive" in previous or "hidden" in previous:
         return previous
+    if scope := previous.get("scope"):
+        omitted = {key for key, _ in scope["omitted"]}
+        temporal = {"properties", "fairness"}
+        if scope["pending"] or scope["constraints"] or not temporal <= omitted <= temporal | {"step_properties"}:
+            return previous
     if previous["status"] == "unverified" and not previous["reason"].startswith(
             ("limit: state count", "projection consent required", "no symbolic proof")):
         return previous
@@ -2355,7 +2455,7 @@ def declared_spec(lean: Path, lib: Path, request: dict, digest: str) -> dict | N
 
 def check(request: dict, digest: str | None = None) -> dict:
     """Replay violations first. Past the finite cap, check an explicit induction argument
-    before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
+    before asking for a proposal. Try complete property evidence before safety induction."""
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
@@ -2376,14 +2476,39 @@ def check(request: dict, digest: str | None = None) -> dict:
     if conditional := recurrence(lean, lib, request, digest):
         return conditional
 
-    # Here the engine exceeded the state cap with no other evidence to replay.
-    # Give the author's induction argument its existing attempt before discovery
-    # can spend the whole run on a different proof. Never retry a failed attempt.
     other = None
-    if found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
+    # For some failed properties and fair refinements the engine sends a closure
+    # without a loop. Try to reconstruct the counterexample before induction.
+    # Only a checked refutation settles it. Reuse any other result below.
+    if isinstance(found, dict) and "certificate" in found and (
+            "fails" in found.get("temporal", {}).get("answers", []) or "fails" in found.get("fair", [])):
+        other = ordinary()
+        if other["status"] == "refuted":
+            return other
+
+    # Above the cap only history induction can cover the past properties.
+    # Otherwise give a declared argument its attempt before discovery.
+    if found == {"large": True, "history": True}:
+        other = ordinary()
+        if other["status"] in ("verified-full", "refuted"):
+            return other
+    elif found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
         other = ordinary()
         if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
             return other
+    # Safety induction leaves temporal duties open. When the engine has
+    # positive answers and a closure, let Lean try the whole request first.
+    if isinstance(found, dict) and "certificate" in found:
+        answers = found.get("temporal", {}).get("answers", []) + found.get("fair", [])
+        if answers and all(word == "holds" for word in answers):
+            other = ordinary()
+            if other["status"] in ("verified-full", "verified-full-constrained", "refuted"):
+                return other
+    # Select loads the same source before reading any proposal. A module
+    # resolution failure cannot be repaired by a different certificate.
+    if (other is not None and other["status"] == "unverified"
+            and other["reason"].startswith("unsupported source: modules: ")):
+        return hinting(other, request)
     try:
         induction, violated = induced(lean, lib, request, digest)
     except STOPPED as error:
@@ -2409,16 +2534,49 @@ def check(request: dict, digest: str | None = None) -> dict:
     return hinting(result, request)
 
 
+def resource_note(job: Path, request: dict, error: BaseException) -> str:
+    """Use the failing compiler's own module. Other workers may have finished later."""
+    module = getattr(error, "module", None)
+    if not module:
+        return ""
+    phase = {"Propose": "proposal", "Subject": "model setup", "Bound": "model binding",
+             "Audit": "proof audit", "Verify": "verification"}.get(module, "proof replay")
+    if module.startswith("Slots"):
+        phase = "successor slot construction"
+    if module.startswith("Part"):
+        try:
+            plan = json.loads((job / "plan.json").read_bytes())
+            if plan["route"] in ("slots", "slotsC") or (plan["route"] == "whole" and plan["safe"]):
+                phase = "closure replay"
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+    note = f" during {phase} ({module})"
+    try:
+        graph, model = request["graph"], request["model"]
+        file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+        selected = next(i["Model"] for i in file["ast"]["items"] if "Model" in i and i["Model"]["name"]["text"] == model)
+        return f"{note} for model {model} at {file['path']} byte {selected['span']['lo']}"
+    except (KeyError, TypeError, StopIteration):
+        return note
+
+
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
+    """Retry on the original reasons. Only report the final attempt's note to the caller."""
+    notes: list[str] = []
+    result = finite_attempts(partial(attempt, lean, lib, notes=notes), request, digest)
+    return dict(result, reason=result["reason"] + notes[-1]) if notes else result
+
+
+def finite_attempts(run: Callable[..., dict], request: dict, digest: str | None) -> dict:
     """The finite route: what the engine proposes, or else a search."""
     routes: list[str] = []
-    result = attempt(lean, lib, request, digest, routes=routes)
+    result = run(request, digest, routes=routes)
     # Continuation evidence accompanies the closure, so its route is still whole or slots.
     optional = routes[-1:] == ["orbit"] or "continuation" in routes
     plain = optional and unproved(result, ("resource timeout", "resource limit"))
     if plain:
         # The safety proof can still succeed with the setting left open.
-        result = attempt(lean, lib, request, digest, plain)
+        result = run(request, digest, plain)
     found = request.get("engine")
     retryable = ("resource timeout", "resource limit")
     for words in ("chances", "branching", "past"):
@@ -2427,7 +2585,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
             # A claim that leaves branching time open, then the past and deadlines, may still have a proof.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
-            result = attempt(lean, lib, request, digest, plain)
+            result = run(request, digest, plain)
     if request.get("hint") is None and isinstance(found, dict) and unproved(result, retryable):
         if found.get("fair") is not None and found.get("temporal") is not None:
             # Keep a provable fair refinement first, then a provable temporal property, before dropping both.
@@ -2435,7 +2593,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
                 if not unproved(result, retryable):
                     break
                 reduced = {k: v for k, v in found.items() if k not in omit}
-                result = attempt(lean, lib, dict(request, engine=reduced), digest, plain)
+                result = run(dict(request, engine=reduced), digest, plain)
                 if not unproved(result, retryable) or omit == ("fair", "temporal"):
                     found = reduced
                     request = dict(request, engine=found)
@@ -2444,21 +2602,48 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
                 if found.get(words) is not None and unproved(result, retryable):
                     found = {k: v for k, v in found.items() if k != words}
                     request = dict(request, engine=found)
-                    result = attempt(lean, lib, request, digest, plain)
+                    result = run(request, digest, plain)
     # The engine already established that a history job has too many states for finite replay.
     if found == {"large": True, "history": True}:
         return result
     # What the engine proposed is only a shortcut. Without a proof Lean searches as if there were none.
     if request.get("hint") is None and request.get("engine") is not None and unproved(result):
-        return attempt(lean, lib, dict(request, engine=None), digest, plain)
+        return run(dict(request, engine=None), digest, plain)
     return result
 
 
-def ended(job: Path, reason: str) -> str:
+def replay_context(request: dict, error: BaseException) -> str:
+    """A batch failure identifies the obligations in that batch, never which one failed."""
+    part = getattr(error, "replay_part", None)
+    if not part:
+        return ""
+    name, claims = part
+    labels = {"first": "initialization", "startframe": "initialization frames", "frame": "step frames",
+              "own": "state checks", "step": "step", "judge": "step property initialization", "edge": "step properties",
+              "restx": "rank state checks", "nearx": "rank non-increase", "helpx": "helper rank decrease"}
+    kinds = dict.fromkeys(labels.get(c.family or c.name.rstrip("0123456789"), "refinement") for c in claims)
+    if str(error) in (OVERSPENT, PROPOSAL_OVERSPENT):
+        phases = {"Subject": "model setup", "Bound": "model binding", "Verify": "final verification"}
+        work = ", ".join(kinds) or phases.get(name, "proof replay")
+        note = f" before {name} ({work})"
+    else:
+        note = f", {name} covers {', '.join(kinds)}"
+    try:
+        graph, model = request["graph"], request["model"]
+        file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+        selected = next(i["Model"] for i in file["ast"]["items"] if "Model" in i and i["Model"]["name"]["text"] == model)
+        return f"{note} for model {model} at {file['path']} byte {selected['span']['lo']}"
+    except (KeyError, TypeError, StopIteration):
+        return note
+
+
+def ended(job: Path, reason: str, request: dict, error: BaseException) -> str:
     """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
     asking again: there is one attempt by induction and no more."""
     lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT, PROPOSAL_OVERSPENT)
-    return f"no symbolic proof: {reason}" if lost and any((job / name).exists() for name in ("sym.json", "key.json")) else reason
+    if lost and any((job / name).exists() for name in ("sym.json", "key.json")):
+        return f"no symbolic proof: {reason}{replay_context(request, error)}"
+    return reason
 
 
 def logged(line: Callable[[], dict]) -> None:
@@ -2488,12 +2673,43 @@ def selection_note(job: Path, properties: list[dict]) -> tuple[str, list[dict]] 
         return None
 
 
+def setting_sources(request: dict) -> dict[str, dict]:
+    """Best-effort locations for messages only. A replacement keeps its inherited slot but has its own span."""
+    files = request["graph"]["files"]
+    if not files:
+        return {}
+    models = {item["Model"]["name"]["text"]: item["Model"] for item in files[0]["ast"]["items"] if "Model" in item}
+    sources = {}
+    model = request["model"]
+    while current := models.pop(model, None):
+        for entry in current["entries"]:
+            if "Set" in entry:
+                sources.setdefault(entry["Set"]["key"]["text"], entry["Set"])
+            elif "Refines" in entry:
+                sources.setdefault("refines", entry["Refines"])
+        # A new spec clears inherited fairness. Point to the spec selection if it supplies fairness.
+        if spec := next((e["Spec"] for e in current["entries"] if "Spec" in e), None):
+            sources.setdefault("fairness", spec)
+        if not current["base"]:
+            break
+        model = current["base"]["text"]
+    return sources
+
+
+def source_place(request: dict, source: dict) -> str:
+    if span := source.get("span"):
+        return f" at {request['graph']['files'][0]['path']} bytes {span['lo']}..{span['hi']}"
+    return ""
+
+
 def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
     """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
     if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
         return result.get("reason", "-")
     scope = result["scope"]
-    left = ", ".join(f"{name}@{position}" for name, position in scope["omitted"])
+    sources = setting_sources(request)
+    left = ", ".join(f"{name}@{position}" + source_place(request, sources.get(name, {}))
+                     for name, position in scope["omitted"])
     names = {name for name, _ in scope["omitted"]}
     details: list[str] = []
     engine = request.get("engine")
@@ -2529,6 +2745,16 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
         details.append(f"properties@{entry['position']}[{entry['index']}] open ({standing})")
     for position, target, mapping in scope["pending"]:
         details.append(f"refines@{position} pending for {'::'.join(target)} via {'::'.join(mapping)}")
+    if "symmetry" in names:
+        types = sources.get("symmetry", {}).get("value", {}).get("kind", {}).get("Seq")
+        if types is not None and len(types) != 1:
+            details.append(f"orbit replay requires one symmetric type, got {len(types)}")
+        elif result.get("refinements") or scope["pending"]:
+            details.append("orbit replay does not cover refinements")
+        elif result.get("step_properties"):
+            details.append("orbit replay does not cover step properties")
+        else:
+            details.append("no proof of symmetry under atom renaming")
     if "inductive" in names:
         details.append("the proof does not certify the declared predicates as inductive")
     if "expect" in names:
@@ -2562,13 +2788,15 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
 
 
 def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, plain: bool = False,
-            routes: list[str] | None = None, proposed: Proposed | None = None) -> dict:
+            routes: list[str] | None = None, proposed: Proposed | None = None,
+            notes: list[str] | None = None) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest, plain)
         # A signal can unwind the job before either a result or a refusal reaches us.
         # Only the log in finally sees this value. The interruption still propagates.
         result = dict(status="unverified", reason="attempt interrupted before a result")
+        note = ""
         try:
             try:
                 propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None,
@@ -2583,19 +2811,27 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             prove(lean, lib, job, inputs)
             result = inspect_job(lean, lib, job, inputs)
             return result
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             scope = scope_at(job) if (job / "scope.json").exists() else None
-            result = dict(status="unverified", reason=ended(job, "resource timeout"), scope=scope)
+            result = dict(status="unverified", reason=ended(job, "resource timeout", request, error), scope=scope)
+            if notes is not None and result["reason"] == "resource timeout":
+                note = resource_note(job, request, error)
             return result
         except Refusal as error:
-            reason = ended(job, (job / "refusal").read_text() if (job / "refusal").exists() else str(error))
+            raw = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
+            reason = ended(job, raw, request, error)
             if request.get("hint") is not None and UNPROVED.fullmatch(reason):
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None
             result = dict(status="unverified", reason=reason, scope=scope)
+            if notes is not None and reason == "resource limit":
+                note = resource_note(job, request, error)
             return result
         finally:
-            logged(lambda: attempt_line(job, request, inputs, result, proposed))
+            if notes is not None:
+                notes[:] = [note] if note else []
+            shown = dict(result, reason=result["reason"] + note) if note else result
+            logged(lambda: attempt_line(job, request, inputs, shown, proposed))
 
 
 # The processes of a job by what they are for. All others replay the proof.

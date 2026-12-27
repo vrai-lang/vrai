@@ -42,7 +42,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "v11_sym/synthesis")]
 from limits import Budget, Done, Exhausted, Watch  # noqa: E402
 from policy import DIGEST, POLICY, Policy  # noqa: E402
 from proposer import Proposer  # noqa: E402
-from syntax import Node, Syntax, inside  # noqa: E402
+from syntax import Node, Syntax, inside, kind  # noqa: E402
 from terms import ranks  # noqa: E402
 
 check = runpy.run_path(str(HERE.parent / "check.py"))
@@ -170,9 +170,10 @@ class Auto(Progress):
             if found[key]:
                 raise Open("reader", f"no route for {what}")
         if found["asked"] is None:
-            raise Open("reader", "a property or the fairness is not judged")
-        if any(d["later"] is None for d in found["asked"]["duties"]):
-            raise Open("reader", "a part of a property has no rule")
+            raise Open("reader", found.get("readerNote", "a property or the fairness is not judged"))
+        for duty in found["asked"]["duties"]:
+            if duty["later"] is None:
+                raise Open("reader", duty.get("readerNote", "a part of a property has no rule"))
         if found["steps"] is not None:
             # The claim covers every one of them, or it is not Full.
             self.row["options"] += f" edges={found['steps']}"
@@ -236,7 +237,10 @@ class Auto(Progress):
             else:
                 self.record.update(region="entry", rank="-", helper="-")
         except Exhausted as e:
-            raise Open(self.furthest(), f"the search ended at {e}; {self.summary()}") from e
+            detail = f"the search ended at {e}; {self.summary()}"
+            if len(done) < len(later):
+                detail = self.at_duty(later[len(done)], detail)
+            raise Open(self.furthest(), detail) from e
         finally:
             self.record.update(guesses=self.guesses, search_cpu_s=f"{budget.cpu:.1f}")
 
@@ -260,7 +264,8 @@ class Auto(Progress):
                 if said is None or at and (int(at[2]), int(at[3])) > here:
                     self.behind(said)
                     return guess
-                if at is None and re.match(r"(serve|answer)\d", said):
+                # These checks do not depend on the proposed rank or helper.
+                if re.match(r"(serve|answer|preserve)\d", said):
                     raise Open("safety", said)
                 if at and (int(at[2]), int(at[3])) < here:
                     # That duty was closed with its measure. A part without one never was, and then the invariant is too weak.
@@ -274,8 +279,33 @@ class Auto(Progress):
                     # A helper can be disabled outside the premise but enabled everywhere inside.
                     helpers.remove((guess.premise, guess.helper))
         if not clauses and self.furthest() != "replay":
-            raise Open("enabledness", "the goal was not proved at entry and the model has no fairness")
-        raise Open(self.furthest(), self.summary())
+            raise Open("enabledness", self.at_duty(d, "the goal was not proved at entry and the model has no fairness"))
+        raise Open(self.furthest(), self.at_duty(d, self.summary()))
+
+    def at_duty(self, duty: dict[str, Any], detail: str) -> str:
+        """Restore the occurrence lost when the guesses for one duty are grouped by failure."""
+        index = duty["property"]
+        place = f"properties[{index}] part {duty['part']}"
+        try:
+            graph = json.loads(self.request.graph)
+            entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
+            models = {i["Model"]["name"]["text"]: i["Model"] for i in entry["ast"]["items"] if "Model" in i}
+            model = self.request.model
+            while current := models.pop(model, None):
+                setting = next((e["Set"] for e in current["entries"]
+                                if "Set" in e and e["Set"]["key"]["text"] == "properties"), None)
+                if setting:
+                    value = setting["value"]
+                    tag, seq = kind(value)
+                    items = seq if tag == "Seq" else [value]
+                    place += f" at {entry['path']} byte {items[index]['span']['lo']}"
+                    break
+                if not current["base"]:
+                    break
+                model = current["base"]["text"]
+        except (IndexError, KeyError, StopIteration, TypeError, ValueError):
+            pass
+        return f"{place}: {detail}"[:400]
 
     @staticmethod
     def behind(said: str | None) -> None:

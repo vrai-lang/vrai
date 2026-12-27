@@ -656,6 +656,24 @@ def search(d: Path, model: str, *witness: str) -> str:
     return (r.stdout + r.stderr).strip()
 
 
+def refusal_messages() -> None:
+    """The direct reader refuses these before handler normalization. Check the original source locations."""
+    for example, model, text, kind in [
+            ("keyed_log", "mem", "type Log = Mem", "type binding Log"),
+            ("keyed_log", "tail", "type Log = Tail", "type binding Log"),
+            ("token_ring", "fifo", "effect Net {", "effect Net")]:
+        path = f"spock/examples/effects/{example}.spock"
+        offset = (ROOT / path).read_bytes().index(text.encode())
+        job = OUT / model
+        job.mkdir(parents=True)
+        (job / "graph.json").write_bytes(subprocess.check_output([DUMP, path], cwd=ROOT))
+        message = search(job, model)
+        expected = f"{kind} at {path} byte {offset}"
+        if not message.startswith("refused\t") or expected not in message or (job / "cert.json").exists():
+            raise AssertionError(f"{model}: expected refusal with {expected}, got {message}")
+        print(model, message)
+
+
 def data(model: str) -> str:
     return f"""import V11Cert
 import V11Refuse
@@ -1025,6 +1043,23 @@ def oldShort : Old := old% "oldShort.json"
                          f'#eval auditRoot ``root [{needs}] "A{i}"\n')
         results.append((name, "ok" if code and message in out else "FAILED", line(out, message)))
     return results
+
+
+def construct_locations() -> None:
+    """Two calls to the same generic function in different actions, before specialization."""
+    path = "spock/examples/generic_pipeline.spock"
+    source = (ROOT / path).read_bytes()
+    raw = subprocess.check_output([DUMP, path], cwd=ROOT)
+    for model, action in [("calibrated_batch", "calibrate_clamped"), ("unclipped_gain", "calibrate_raw")]:
+        job = OUT / model
+        job.mkdir(parents=True)
+        (job / "graph.json").write_bytes(raw)
+        start = source.index(b"map_seq(", source.index(f"action {action}(".encode()))
+        expected = f"generic function in State::{action} at {path} bytes {start}.."
+        found = search(job, model)
+        if not found.startswith("refused\t") or expected not in found or (job / "cert.json").exists():
+            raise AssertionError(f"{model}: expected refusal with {expected}, got {found}")
+        print(model, found)
 
 
 def main() -> None:
