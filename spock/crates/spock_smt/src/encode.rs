@@ -661,6 +661,39 @@ fn sequence_scan<'a>(
     valid.then_some((cond, *seq, *idx))
 }
 
+/// When the divisor is nonzero the absolute value of a truncating
+/// remainder is strictly smaller, including for negative operands.
+fn is_remainder_fold(fid: FnId, f: &spock_ir::Function) -> bool {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, x, zero) = &cond.kind else { return false };
+    let ExprKind::Local(param) = x.kind else { return false };
+    if !matches!(zero.kind, ExprKind::Int(0)) {
+        return false;
+    }
+    let mut valid = true;
+    for (arm, recursive) in [(then, false), (otherwise, true)] {
+        arm.visit(&mut |e| {
+            valid &= match &e.kind {
+                ExprKind::Local(_)
+                | ExprKind::Int(_)
+                | ExprKind::Bool(_)
+                | ExprKind::If { .. }
+                | ExprKind::Binary(..)
+                | ExprKind::Unary(..) => true,
+                ExprKind::Call(id, args) => {
+                    recursive
+                        && *id == fid
+                        && matches!(args.get(param.index()).map(|a| &a.kind),
+                        Some(ExprKind::Binary(BinOp::Rem, _, divisor))
+                        if matches!(divisor.kind, ExprKind::Local(l) if l == param))
+                }
+                _ => false,
+            }
+        });
+    }
+    valid
+}
+
 // Every self-call consumes the tail of the same nonempty parameter.
 // No other calls, binders with unordered iteration, or action expressions.
 fn is_sequence_fold(fid: FnId, f: &spock_ir::Function) -> bool {
@@ -1734,7 +1767,7 @@ impl<'p> Encoder<'p> {
             return Ok(());
         }
         let scan = if f.recursive { sequence_scan(self.p, fid, f) } else { None };
-        let fold = scan.is_some() || (f.recursive && is_sequence_fold(fid, f));
+        let fold = scan.is_some() || (f.recursive && (is_sequence_fold(fid, f) || is_remainder_fold(fid, f)));
         let definition = if f.recursive {
             if !fold && !is_sequence_padding(fid, f) {
                 return Ok(());
@@ -7292,7 +7325,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if self.enc.checked_folds.contains(&fid) {
             let actuals = args.join(" ");
             self.emit_eval_check(
-                "sequence fold evaluation",
+                "recursive fold evaluation",
                 format!("(fold_ok_{} {actuals})", fid.0),
             );
             return Ok(format!("(fn_{} {actuals})", fid.0));
