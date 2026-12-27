@@ -1,0 +1,82 @@
+struct Pair { left: Int, right: Int }
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn receiver(self) -> Bool { self != State { n: 2 } }
+    fn selected(self) -> Bool { let p = Pair { left: 1, right: self.n }; p.right <= p.left }
+    fn built(self) -> Bool { Pair { left: 1, right: self.n } != Pair { left: 1, right: 2 } }
+    fn tupled(self) -> Bool { (self.n, 0) != (2, 0) }
+    fn component(self) -> Bool { (3, self.n).1 < 2 }
+    fn shortened(self) -> Bool { let n = 1 - self.n; State { n }.n >= 0 }
+
+    fn preserved(self) -> Bool {
+        let p = Pair { left: self.n, right: 3 };
+        let q = Pair { ..p, right: 1 };
+        q.left <= q.right
+    }
+
+    fn replaced(self) -> Bool {
+        let p = Pair { left: 0, right: 1 };
+        let q = Pair { ..p, left: self.n };
+        q.left <= q.right
+    }
+}
+
+model receiver_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::receiver];
+}
+model receiver_bad { ..receiver_ok; next = State::jump; }
+
+model selected_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::selected];
+}
+model selected_bad { ..selected_ok; next = State::jump; }
+
+model built_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::built];
+}
+model built_bad { ..built_ok; next = State::jump; }
+
+model tupled_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::tupled];
+}
+model tupled_bad { ..tupled_ok; next = State::jump; }
+
+model component_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::component];
+}
+model component_bad { ..component_ok; next = State::jump; }
+
+model shortened_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::shortened];
+}
+model shortened_bad { ..shortened_ok; next = State::jump; }
+
+model preserved_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::preserved];
+}
+model preserved_bad { ..preserved_ok; next = State::jump; }
+
+model replaced_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::replaced];
+}
+model replaced_bad { ..replaced_ok; next = State::jump; }
