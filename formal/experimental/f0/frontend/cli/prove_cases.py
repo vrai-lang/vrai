@@ -54,6 +54,9 @@ def main(binary: Path, group: str = "") -> None:
              "require c in self.collected;", "require exists d: Courier { d in self.collected };"),
             (stages.with_name("readings.spock"), "readings", "Node", "2", "ready",
              "require self.connected[n];", "require exists m: Node { self.connected[m] };"),
+            (stages.with_name("shifts.spock"), "shifts", "Operator", "2", "qualified",
+             "require i in self.trained && i in self.licensed;",
+             "require i in self.trained && exists j: Operator { j in self.licensed };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

@@ -183,8 +183,13 @@ question. The checker tries every value of the flag. For a comparison it
 splits a finite input with more than one value. The evaluator must still
 resolve the question on each branch.
 
-If grouping cannot finish within one proof part, the command tries the
-explicit pool.
+For [operator shifts](controls/shifts.spock), working requires both
+training and a license. Checking all combinations takes several proof
+parts. At a split Lean checks the actual request and the complete list of
+child cases. Each part checks at most 24 nodes directly. A search budget
+of 10,000 nodes covers all sizes together. When the search runs out of
+nodes or a question remains unresolved, the command tries the explicit
+pool.
 The cutoff, initial-state check, lift to arbitrary size and specialization
 to the original claim are shared. The `prove-cutoff` recipe also checks
 the copy that admits a worker on someone else's invitation.

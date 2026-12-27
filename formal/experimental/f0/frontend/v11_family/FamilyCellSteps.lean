@@ -136,12 +136,28 @@ theorem check_ok {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.
       · cases h
     · cases h
 
-def atSize (p : Program) (S : Sh) (k : Nat) : Bool :=
-  let l := layout k S
-  check p (l.make 0) (l.doms.length + 1) ⟨l.doms, []⟩
+/-- Checking separate subtrees still requires the exact split requested
+by the evaluator and all the cases it produced. -/
+theorem split_of {p s n c i ds}
+    (e : attempt p c s = .need (.split i)) (cases : c.casesOf i = some ds)
+    (all : (ds.all fun d => check p s n d.2) = true) :
+    check p s (n + 1) c = true := by
+  rw [check, e]
+  simp only [cases]
+  exact all
+
+theorem cons_of {α : Type} {f : α → Bool} {w ws} (a : f w = true) (b : ws.all f = true) :
+    (w :: ws).all f = true := by
+  simp only [List.all_cons, a, b, Bool.and_self]
+
+def state (k : Nat) (S : Sh) : Sv := (layout k S).make 0
+
+def sizeTest (P : Nat → Program) (S : Sh) (k : Nat) : Bool :=
+  let l := layout (k + 1) S
+  check (P (k + 1)) (state (k + 1) S) (l.doms.length + 1) ⟨l.doms, []⟩
 
 def grouped (P : Nat → Program) (S : Sh) (b : Nat) : Bool :=
-  (List.range b).all fun k => atSize (P (k + 1)) S (k + 1)
+  (List.range b).all (sizeTest P S)
 
 theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b : Nat}
     (inv : ∀ N, (P N).invariants = invs)
