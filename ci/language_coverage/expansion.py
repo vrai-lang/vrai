@@ -308,6 +308,7 @@ EXERCISES = {
     "PastFormula.State": ("history_pairs", "direct", "The atom reads the current state. At 2 after 3 the history is true but the current test is false."),
     "within.deadline": ("history_pairs", "on_time", "A step to 1 meets the deadline. A change to 3 consumes the allowance before readiness."),
     "bounded.leads_to": ("history_pairs", "respond_again", "The trigger is reached after startup. The route from 1 directly to 2 meets the bound. A detour through 3 is late."),
+    "helper.qualified": ("via_helper", "via_helper", "The qualified call forwards the goal of reaching 1. Only the fair toggle can reach it."),
 }
 
 
