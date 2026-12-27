@@ -506,7 +506,10 @@ recipe also tries a stamp below and above the interval.
 In [tags](controls/tags.spock), a worker may sign an empty slot or
 repeat a signature already there. The tests inspect the two fields
 of each pair. The set relation preserves membership but allows the
-view to visit entries in another order.
+view to visit entries in another order. Both insertion and removal
+use a tuple carrying the actor. A view omitting the actor therefore
+sees neither edit. This lowers the cutoff from five to four. Omitting
+the owner check still lets a second worker sign the same slot.
 
 For a flat element type, Lean proves that each entry in the view
 comes from an original member. To retain a particular original
