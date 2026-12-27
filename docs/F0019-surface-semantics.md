@@ -757,7 +757,10 @@ For example, two different inputs to `(x, _)` can contribute the same
 `x` to a key. The resulting map has one entry for that key.
 
 The experimental f0 reader resolves a free action in the same scope
-as a free function. A call in an action, `enabled` or `steps_to` keeps
+as a free function. Its declared parameters can supply the type of a
+generic argument. In `write(s, k, missing())` with the last parameter
+of type `Option<Val>`, the reader infers `Val` for the missing payload.
+A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
 no verdict. For concrete functions and actions, `State::step(s, x)` supplies
 `s` for a declared `self`. Conversely, `s.step(x)` can fill the first

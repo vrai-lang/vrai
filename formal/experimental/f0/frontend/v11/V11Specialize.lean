@@ -944,7 +944,7 @@ private def parameterTypes (env : Env) (owner : String) (f : FnItem) (dot : Bool
   | false, some _ => (declAt env owner).map Ty.data :: ts
   | _, _ => ts
 
-/-- Expected parameter types for a function or positional constructor.
+/-- Expected parameter types for a function, action or positional constructor.
 As in Rec.call, a declared function takes precedence over a constructor. -/
 def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := do
   let env ← c.env
@@ -957,7 +957,7 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
       | _, _ => []
   let read := fun (owner : String) (f : FnItem) => parameterTypes env owner f (dot := false)
   return match p.segments with
-    | [x] => match callable env.funcs "" x.text with
+    | [x] => match callable (env.funcs ++ env.acts) "" x.text with
       | some (_, f) => read "" f
       | none => constructor p
     | [t, x] => match (named env t.text).bind (nth env.decls) with
