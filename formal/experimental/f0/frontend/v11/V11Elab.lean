@@ -1434,12 +1434,12 @@ def roundRational : Core :=
   .ite belowHalf (.op (.arith .div true 64) [n, d])
     (.ite (negative n) (.op .ratFloor [.var 0]) (.op .ratCeil [.var 0]))
 
-/-- The scalar heads of Spock's inherent impls, including exact aliases.
-Keep Int and Nat distinct even where an argument could be coerced. -/
-private def scalarOwner (env : Env) (owner : String) : Option Ty := do
+/-- Non-nominal heads of inherent impls. A tuple is named by an alias.
+Use exact receiver types, including each component, even where arguments could coerce. -/
+private def inherentOwner (env : Env) (owner : String) : Option Ty := do
   let t ← typeOf env depth (.mk (.path ⟨[⟨owner, default⟩], default⟩ []) default) |>.toOption
   match t with
-  | .bool | .int | .nat => some t
+  | .bool | .int | .nat | .tuple _ => some t
   | _ => none
 
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
@@ -1618,7 +1618,7 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
         if let some (sg, w) := fixedWidth (String.ofList w) then
           return ← one (.cast sg w) (.bits sg w)
     let [f] := env.funcs.filter fun f => f.item.name.text == name &&
-      (scalarOwner env f.owner).any (sameTy depth t) | no "method" s
+      (inherentOwner env f.owner).any (sameTy depth t) | no "method" s
     declared f.owner
 
 /-- Arms against a scrutinee's type. Only unguarded arms count toward exhaustiveness. -/
@@ -1974,7 +1974,7 @@ def parameters (env : Env) (c : Callable) : M Locals := do
     | some _ => match declAt env c.owner with
       | some i => pure [("self", Ty.data i)]
       | none => do
-        let some t := scalarOwner env c.owner | throw (.frame "impl type")
+        let some t := inherentOwner env c.owner | throw (.frame "impl type")
         pure [("self", t)]
     | none => pure []
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
