@@ -1,0 +1,30 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn offset(self) -> Bool { self.n.to_i8() + -128i8 <= -127i8 }
+    fn endpoints(self) -> Bool {
+        match (self.n - 128).to_i8() {
+            -128i8 => true,
+            -127i8 => true,
+            _ => false,
+        }
+    }
+}
+
+model offset_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::offset];
+}
+model offset_bad { ..offset_ok; next = State::jump; }
+
+model endpoints_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::endpoints];
+}
+model endpoints_bad { ..endpoints_ok; next = State::jump; }
