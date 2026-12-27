@@ -494,7 +494,9 @@ Experimental SMT can expand a recursive traversal in a final successor expressio
 
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
-For a concrete Z3 obligation eligible for the integer sequence search retry, the prover checks a SAT witness against the assumptions and all task assertions, including the negated goal. This applies to both search encodings even when the prover cannot sample a sequence length. A rejected witness leaves the obligation unknown unless another witness validates. A later conflicting UNSAT cannot prove it. A restricted length trial can only supply a validated counterexample. When a sequence search is undecided, the prover can ask for an explicit integer witness against a universal in the induction goal. A validated violation of the guarded instance refutes the universal. No proof follows from this trial.
+**Integer sequence search witnesses.**
+
+When the encoding includes integer sequence search, the prover checks each Z3 counterexample against the preamble assertions (including constant definitions and bounds), assumptions and task assertions, including the negated goal. This applies to both encodings, even for indirect calls in recursive functions and abstract sorts. Each finite recheck and restored query must validate its own model. Only concrete obligations that call the search directly qualify for the native retry and length sampling. A rejected witness leaves the obligation unknown unless another witness validates. A later conflicting UNSAT cannot prove it. A restricted length trial can only supply a validated counterexample. When a sequence search is undecided, the prover can ask for an explicit integer witness against a universal in the induction goal. A validated violation of the guarded instance refutes the universal. No proof follows from this trial.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 

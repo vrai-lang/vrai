@@ -2415,8 +2415,8 @@ fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
     out.into_string()
 }
 
-fn try_witness_early(task: &VcTask) -> bool {
-    !task.traversal_exit() && !task.body.contains("(spock_has_int ")
+fn try_witness_early(enc: &Encoded<'_>, task: &VcTask) -> bool {
+    !task.traversal_exit() && enc.search_preamble.is_none()
 }
 
 /// For small integer relations the full array search can run through
@@ -2434,7 +2434,7 @@ fn sparse_counterexample(
     if !task.has_pre
         || options.solver != Solver::Z3
         || enc.has_abstract_model()
-        || !try_witness_early(task)
+        || !try_witness_early(enc, task)
     {
         return None;
     }
@@ -2637,8 +2637,9 @@ fn check_restarting<'t>(
         // premise or the negated goal. Check every search witness, even
         // when the length expression has no direct field we can sample.
         if matches!(result, Ok(CheckSat::Sat))
-            && search.is_some()
-            && !model_confirms(session, assumptions, body)
+            && options.solver == Solver::Z3
+            && enc.search_preamble.is_some()
+            && !model_confirms(session, preamble, assumptions, body)
         {
             disputed = true;
             return Ok(CheckSat::Unknown("sequence search witness did not validate".into()));
@@ -2706,13 +2707,14 @@ fn check_restarting<'t>(
             samples.push(empty_inner_maps(enc).map(restrict));
             samples.push(single_pair_state(enc).map(restrict));
         }
-        if !try_witness_early(task) {
+        if !try_witness_early(enc, task) {
             samples.push(sparse_relations(enc, task).map(restrict));
         }
         for query in samples.into_iter().flatten() {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
                 && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, &enc.preamble)
-                && (search.is_none() || model_confirms(&mut trial, assumptions, &query))
+                && (enc.search_preamble.is_none()
+                    || model_confirms(&mut trial, &enc.preamble, assumptions, &query))
             {
                 return Some(trial);
             }
@@ -2726,7 +2728,7 @@ fn check_restarting<'t>(
             Ok(CheckSat::Unknown(_)) => {}
             answer => return (answer, &task.body),
         }
-        if seed == 0 && try_witness_early(task) {
+        if seed == 0 && try_witness_early(enc, task) {
             sampled = true;
             if let Some(trial) = witness() {
                 *session = trial;
@@ -2741,7 +2743,7 @@ fn check_restarting<'t>(
     // evaluation query. Keep the original unknown unless we find a witness.
     if !sampled
         && task.kind == ObligationKind::WellDefined
-        && try_witness_early(task)
+        && try_witness_early(enc, task)
         && options.solver == Solver::Z3
         && !enc.has_abstract_model()
         && matches!(&result, Ok(CheckSat::Unknown(reason)) if reason.contains("incomplete quantifiers"))
@@ -2776,7 +2778,7 @@ fn check_restarting<'t>(
     {
         let query = format!("{}{extra}", task.body);
         if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, alt)
-            && model_confirms(&mut trial, assumptions, &query)
+            && model_confirms(&mut trial, alt, assumptions, &query)
         {
             *session = trial;
             return (Ok(CheckSat::Sat), &task.body);
@@ -2792,7 +2794,7 @@ fn check_restarting<'t>(
         for body in fixed.as_deref().into_iter().chain(iter::once(query.as_str())) {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
                 && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), body, alt)
-                && model_confirms(&mut trial, assumptions, body)
+                && model_confirms(&mut trial, alt, assumptions, body)
             {
                 *session = trial;
                 return (Ok(CheckSat::Sat), &task.body);
@@ -2802,15 +2804,34 @@ fn check_restarting<'t>(
     (result, &task.body)
 }
 
-fn model_confirms(session: &mut Session, assumptions: &str, body: &str) -> bool {
+fn model_confirms(session: &mut Session, preamble: &str, assumptions: &str, body: &str) -> bool {
     // The emitter writes one assertion per line, interspersed with declarations.
+    // Keep the original spelling of quoted terms. Reject ambiguous boundaries
+    // rather than silently omitting a constraint from the model check.
     let mut claim = String::from("(and");
-    for line in assumptions.lines().chain(body.lines()) {
-        if let Some(assertion) = line.strip_prefix("(assert ") {
-            let Some(term) = assertion.strip_suffix(')') else { return false };
-            claim.push(' ');
-            claim.push_str(term);
+    for line in [preamble, assumptions, body].into_iter().flat_map(str::lines) {
+        let line = line.trim();
+        if !line.contains("assert") {
+            continue;
         }
+        let Ok((Sexp::List(command), rest)) = crate::sexp::parse_one(line) else {
+            return false;
+        };
+        if !rest.is_empty() {
+            return false;
+        }
+        let Some(name) = command.first().and_then(Sexp::as_atom) else { return false };
+        if !name.starts_with("assert") {
+            continue;
+        }
+        if command.len() != 2 {
+            return false;
+        }
+        let Some(term) = line.strip_prefix("(assert ").and_then(|s| s.strip_suffix(')')) else {
+            return false;
+        };
+        claim.push(' ');
+        claim.push_str(term);
     }
     claim.push(')');
     matches!(session.get_values(&[claim]).as_deref(),
@@ -3503,27 +3524,44 @@ fn crosscheck_abstract_unsat(
     if enc.abstract_sorts.is_empty() {
         return sat.map(|s| (s, None));
     }
-    if matches!(sat, Ok(CheckSat::Sat)) && minimize_sat {
+    // Each finite instance and the restored query produce a new model.
+    // Validate against the preamble that actually introduced its constants.
+    let confirm = |session: &mut Session, preamble: &str| {
+        if session.solver() == Solver::Z3
+            && enc.search_preamble.is_some()
+            && !model_confirms(session, preamble, assumptions, body)
+        {
+            CheckSat::Unknown("sequence search witness did not validate".into())
+        } else {
+            CheckSat::Sat
+        }
+    };
+    let recheck = |session: &mut Session, preamble: &str| -> Result<CheckSat, String> {
+        session.reset()?;
+        session.send(preamble)?;
+        session.send(assumptions)?;
+        session.send(body)?;
+        match session.check_sat()? {
+            CheckSat::Sat => Ok(confirm(session, preamble)),
+            answer => Ok(answer),
+        }
+    };
+    if matches!(sat, Ok(CheckSat::Sat)) {
+        let original = confirm(session, &enc.preamble);
+        if !minimize_sat || original != CheckSat::Sat {
+            return Ok((original, None));
+        }
         for card in 1..=MAX_ABSTRACT_CROSSCHECK_CARD {
             let inst_preamble = enc.instantiate_abstract(&enc.preamble, card);
-            let check = session
-                .reset()
-                .and_then(|()| session.send(&inst_preamble))
-                .and_then(|()| session.send(assumptions))
-                .and_then(|()| session.send(body))
-                .and_then(|()| session.check_sat());
-            if matches!(check, Ok(CheckSat::Sat)) {
+            if matches!(recheck(session, &inst_preamble), Ok(CheckSat::Sat)) {
                 return Ok((CheckSat::Sat, Some(card)));
             }
         }
-        // Restore the original un-instantiated `Sat` model if no small model exists.
-        let _ = session
-            .reset()
-            .and_then(|()| session.send(&enc.preamble))
-            .and_then(|()| session.send(assumptions))
-            .and_then(|()| session.send(body))
-            .and_then(|()| session.check_sat());
-        return Ok((CheckSat::Sat, None));
+        let restored = match recheck(session, &enc.preamble)? {
+            CheckSat::Unsat => CheckSat::Unknown("conflicting abstract solver answers".into()),
+            answer => answer,
+        };
+        return Ok((restored, None));
     }
     if !matches!(sat, Ok(CheckSat::Unsat)) {
         return sat.map(|s| (s, None));
@@ -3536,12 +3574,7 @@ fn crosscheck_abstract_unsat(
     let mut saw_unknown: Option<String> = None;
     for card in 1..=limit {
         let inst_preamble = enc.instantiate_abstract(&enc.preamble, card);
-        let check = session
-            .reset()
-            .and_then(|()| session.send(&inst_preamble))
-            .and_then(|()| session.send(assumptions))
-            .and_then(|()| session.send(body))
-            .and_then(|()| session.check_sat());
+        let check = recheck(session, &inst_preamble);
         match check {
             Ok(CheckSat::Sat) => return Ok((CheckSat::Sat, Some(card))),
             Ok(CheckSat::Unsat) => {}
@@ -4898,6 +4931,148 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             &["ConcreteState::subset_hit"],
             Duration::from_millis(1250),
         );
+        assert_no_short_overflows(results);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn sequence_validation_rejects_impossible_abstract_overflows() {
+        let source = format!(
+            "type Unused;\n{}",
+            include_str!("../../../specs/ddmin.spock").replacen(
+                "let l = self.best.len();",
+                "let l = (self.best ++ []).len();",
+                1,
+            )
+        );
+        let program =
+            spock_types::load_abstract("ddmin.spock", &source, Some("ddmin_monotone")).unwrap();
+        let enc = encode_for(&program, Solver::Z3).unwrap();
+        assert!(!enc.abstract_sorts.is_empty() && enc.search_preamble.is_some());
+        let results = program_overflows(
+            &program,
+            &["ConcreteState::subset_hit"],
+            Duration::from_millis(1250),
+        );
+        assert_no_short_overflows(results);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn sequence_validation_includes_constants_in_the_preamble() {
+        let source = format!("type Unused;\n{}", include_str!("../../../specs/ddmin.spock"));
+        let program =
+            spock_types::load_abstract("ddmin.spock", &source, Some("ddmin_monotone")).unwrap();
+        let enc = encode_for(&program, Solver::Z3).unwrap();
+        // Simulate a solver model inconsistent with a definition, while
+        // satisfying both the assumptions and the negated goal.
+        let wrong = enc.preamble.replace("(assert (= c_0 32))", "(assert (= c_0 31))");
+        assert_ne!(wrong, enc.preamble);
+        let mut session = Session::start(Solver::Z3, Duration::from_secs(3), false).unwrap();
+        session.send(&wrong).unwrap();
+        let sat = session.check_sat();
+        assert!(matches!(sat, Ok(CheckSat::Sat)));
+        assert!(model_confirms(&mut session, &wrong, "(assert true)", "(assert true)"));
+        assert!(!model_confirms(&mut session, &enc.preamble, "(assert true)", "(assert true)"));
+        let (answer, _) = crosscheck_abstract_unsat(
+            &enc,
+            &mut session,
+            "(assert true)\n",
+            "(assert true)\n",
+            sat,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(answer, CheckSat::Unknown(_)), "{answer:?}");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn sequence_validation_requires_one_assertion_per_line() {
+        let mut session = Session::start(Solver::Z3, Duration::from_secs(3), false).unwrap();
+        assert_eq!(session.check_sat().unwrap(), CheckSat::Sat);
+        for bad in
+            ["  (assert false)  ", "(assert true true)", "(assert true) (assert true)", "(assert)"]
+        {
+            assert!(!model_confirms(&mut session, "", bad, "(assert true)"), "{bad}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn sequence_validation_covers_search_inside_recursive_folds() {
+        let source = r#"
+fn has(xs: Seq<Int>, x: Int) -> Bool { exists i in 0..xs.len() { xs[i] == x } }
+fn combine(x: Int, acc: Int) -> Int { if has([x], 1) { 1 } else { acc } }
+fn fold(xs: Seq<Int>, i: Int) -> Int {
+    if i == xs.len() { 0 } else { combine(xs[i], fold(xs, i + 1)) }
+}
+struct State { xs: Seq<Int> }
+impl State {
+    action init() -> State { State { xs: [1] } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { fold(self.xs, 0) < 1 }
+    fn empty(self) -> Bool { self.xs.len() == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok, State::empty];
+    inductive = [State::ok, State::empty]; deadlock = false; }
+"#;
+        let program = spock_types::load_all("fold.spock", source, Some("m")).unwrap();
+        let options = ProveOptions {
+            no_cache: true,
+            timeout: Duration::from_millis(1250),
+            ..Default::default()
+        };
+        let enc = encode_for(&program, Solver::Z3).unwrap();
+        assert!(enc.search_preamble.is_some());
+        assert!(
+            enc.preamble
+                .lines()
+                .any(|l| l.starts_with("(define-fun-rec ") && l.contains("(spock_has_int "))
+        );
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).unwrap();
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        let task = tasks
+            .iter()
+            .find(|t| t.kind == ObligationKind::InitInductive && t.target == "State::ok")
+            .unwrap();
+        assert!(!task.body.contains("(spock_has_int "));
+        assert!(!try_witness_early(&enc, task), "unchecked witness for {}", task.body);
+
+        let mut session = Session::start(Solver::Z3, options.timeout, false).unwrap();
+        // Z3 5.5 can report SAT but leave the recursive application
+        // unevaluated. Accept SAT only if the model confirms that goal.
+        session.send(&enc.preamble).unwrap();
+        session.send(&assumptions).unwrap();
+        session.send(&task.body).unwrap();
+        assert_eq!(session.check_sat().unwrap(), CheckSat::Sat);
+        let confirmed = model_confirms(&mut session, &enc.preamble, &assumptions, &task.body);
+        let (answer, _) = check_restarting(&enc, &mut session, &assumptions, task, &options);
+        assert_eq!(
+            answer.unwrap(),
+            if confirmed {
+                CheckSat::Sat
+            } else {
+                CheckSat::Unknown("sequence search witness did not validate".into())
+            }
+        );
+
+        let task = tasks
+            .iter_mut()
+            .find(|t| t.kind == ObligationKind::InitInductive && t.target == "State::empty")
+            .unwrap();
+        let (answer, _) = check_restarting(&enc, &mut session, &assumptions, task, &options);
+        assert_eq!(answer.unwrap(), CheckSat::Sat, "[1] violates empty");
+        // Z3 accepts both commands, but the validator must refuse this
+        // noncanonical line even though the call is indirect.
+        task.body.push_str("(assert true) (assert true)\n");
+        let (answer, _) = check_restarting(&enc, &mut session, &assumptions, task, &options);
+        assert!(matches!(answer, Ok(CheckSat::Unknown(_))), "{answer:?}");
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn assert_no_short_overflows(results: Vec<VcResult>) {
         let mut unproved = 0;
         for result in results {
             match result {
@@ -4924,8 +5099,13 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         timeout: Duration,
     ) -> Vec<VcResult> {
         let program = spock_types::load_all("ddmin.spock", source, Some(model)).expect("DDMin");
+        program_overflows(&program, actions, timeout)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn program_overflows(program: &Program, actions: &[&str], timeout: Duration) -> Vec<VcResult> {
         let options = ProveOptions { timeout, no_cache: true, workers: 2, ..Default::default() };
-        let enc = encode_for(&program, options.solver).expect("encodes");
+        let enc = encode_for(program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
         let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
