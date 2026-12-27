@@ -210,6 +210,15 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
         if binding then
           fresh x
           return (.mk k a, [x.text])
+        -- An arm can name a constructor of the scrutinee without importing it.
+        -- Keep the owner explicit so a mismatch cannot turn into a binder.
+        if x.text.toList.head?.any Char.isUpper && x.text != "None" &&
+            !s.locals.contains x.text && (Link.find s.scope.visible x.text).isNone then
+          if let [c] := s.ctors.filter (·.key == x.text) then
+            if let some owner := c.owner then
+              let ty := { x with text := ← s.flat owner }
+              let ctor := { x with text := ← s.flat c.target }
+              return (.mk (.path { p with segments := [ty, ctor] }) a, [])
         if let some c ← s.ctor? x then return (.mk (.path { p with segments := [c] }) a, [])
         if s.builtin values x.text then return (.mk k a, [])
         if x.text.toList.head?.any Char.isLower then return (.mk k a, [x.text])

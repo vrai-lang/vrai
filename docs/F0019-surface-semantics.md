@@ -587,6 +587,13 @@ its own effect signature and keeps each field's state separate. The
 [switch control](../formal/experimental/f0/frontend/cli/shared_ops.spock)
 exercises both fields and then changes just one.
 
+A match arm can use a bare uppercase constructor such as `Ok` from an
+imported variant. For an otherwise unbound name with one constructor
+across the files, the linker preserves the owner in the flattened path.
+The pattern reader then checks that owner against the scrutinee. The
+built-in `None` keeps its existing resolution. This rule does not apply
+to expressions or to names bound by a `let`.
+
 The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
