@@ -989,7 +989,18 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | .res u e =>
       return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
-  return .mk (.method r m (← c.args go ls [] args)) s
+  -- As in Spock's call_args, a write supplies the expected type of each
+  -- argument. A generic call may need it before the method is elaborated.
+  let wants ← if (m.text == "push" || m.text == "update") &&
+      !args.all (fun a => every c.free.unnamed deep (ofArg a)) then do
+    let env ← c.env
+    pure <| match ((elaborator elabFuel env).inf ls none r).toOption, m.text with
+      | some (_, .seq t), "push" => [some t]
+      | some (_, .seq t), "update" => [some Ty.int, some t]
+      | some (_, .map k v), "update" => [some k, some v]
+      | _, _ => []
+  else pure []
+  return .mk (.method r m (← c.args go ls wants args)) s
 
 def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :
     T (Expr × List (Arm × Option Expr)) := do

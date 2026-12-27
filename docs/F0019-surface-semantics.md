@@ -613,6 +613,12 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
+The experimental f0 reader uses the receiver type when specializing
+generic calls passed to sequence `push` and `update`, or to map `update`.
+For example, appending `missing<T>() -> Option<T>` to a sequence of
+optional integers determines `T` as `Int`. The ordinary argument and
+storage checks still apply.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
