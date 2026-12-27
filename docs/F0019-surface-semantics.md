@@ -1166,6 +1166,8 @@ For stateful models the experimental f0 v1.1 reader accepts a single path
 in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
 a list of one, following Rust's `Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
+For a local atom type, `symmetry = Seat` and `symmetry = [Seat]` request
+the same orbit check. The reader keeps the setting's position after inheritance.
 Bare `invariant` and `step_property` expectations stay outside the claim
 like their named forms. A named `invariant` expectation can refer to a
 predicate listed in either `invariants` or `inductive`, including a list
