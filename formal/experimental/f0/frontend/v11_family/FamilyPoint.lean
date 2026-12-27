@@ -97,7 +97,7 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
       find_tab (Nat.zero_le j) (by omega : j < 0 + is.length), Option.getD]
     exact point_view W at_ (s := s) o (h j i at_)
   | .set s, _, _, o, h => by
-    obtain ⟨xs, ys, rfl, rfl, h⟩ := h
+    obtain ⟨xs, ys, rfl, rfl, _, _, h⟩ := h
     apply congrArg V.list
     apply List.filter_congr
     intro x hx
