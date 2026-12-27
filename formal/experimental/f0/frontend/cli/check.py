@@ -1272,9 +1272,7 @@ def neighbours(lemma: str, names: list[str]) -> str:
     return whole
 
 
-# Pack consecutive symbolic proof theorems into one Lean module up to SYM_PART_NODES / SYM_PART_CLAIMS
-# without altering any individual theorem's certificate slice, amortizing Lean process startup and
-# `Subject` loading while keeping per-theorem kernel reduction cost and memory unchanged.
+# Bound the work in each Lean module independently of how its equations share reductions.
 SYM_PART_NODES = 12_000
 SYM_PART_CLAIMS = 12
 
@@ -1290,21 +1288,50 @@ def cert_nodes(term: object) -> int:
     return count
 
 
-def pack_claims(claims: list[tuple[str, int]]) -> list[list[str]]:
+class SymbolicClaim(NamedTuple):
+    family: str | None
+    name: str
+    test: str
+    weight: int
+
+
+SymbolicParts = tuple[dict[str, tuple[set[str], str]], dict[str, list[SymbolicClaim]]]
+
+
+def pack_claims(claims: list[SymbolicClaim]) -> list[list[SymbolicClaim]]:
     """Group consecutive symbolic theorems into Lean modules bounded by node weight and count."""
-    batches: list[list[str]] = []
+    batches: list[list[SymbolicClaim]] = []
     total = 0
-    for text, weight in claims:
-        if batches and (len(batches[-1]) >= SYM_PART_CLAIMS or total + weight > SYM_PART_NODES):
-            batches.append([text])
-            total = weight
-        elif batches:
-            batches[-1].append(text)
-            total += weight
-        else:
-            batches.append([text])
-            total = weight
+    for claim in claims:
+        if not batches or len(batches[-1]) >= SYM_PART_CLAIMS or total + claim.weight > SYM_PART_NODES:
+            batches.append([])
+            total = 0
+        batches[-1].append(claim)
+        total += claim.weight
     return batches
+
+
+def render_claims(claims: list[SymbolicClaim]) -> str:
+    """Let two neighbouring equations share the kernel's reduction cache for one declaration.
+
+    Keep the original theorem names and types for the joins. Render each half afresh on a
+    resource split, so even a pair can fall back to two independent kernel checks.
+    """
+    lines = []
+    i = 0
+    while i < len(claims):
+        left = claims[i]
+        i += 1
+        if left.family is None or i == len(claims) or claims[i].family != left.family:
+            lines.append(f"theorem {left.name} : {left.test} = true := kernel_rfl%\n")
+            continue
+        right = claims[i]
+        i += 1
+        pair = f"pair_{left.name}"
+        lines.append(f"private theorem {pair} : {left.test} = true ∧ {right.test} = true := ⟨kernel_rfl%, kernel_rfl%⟩\n"
+                     f"theorem {left.name} : {left.test} = true := {pair}.1\n"
+                     f"theorem {right.name} : {right.test} = true := {pair}.2\n")
+    return "".join(lines)
 
 
 # What `SymSubject.lean` has besides if the claim covers step properties. The writer's hint has no table for
@@ -1343,7 +1370,7 @@ theorem first_judged : startRest judged.states judged.place judgedPick = true :=
 """
 
 
-def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> tuple[dict[str, tuple[set[str], str]], dict[str, list[str]]]:
+def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> SymbolicParts:
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
     more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
     says where to cut. The joins hold only if the pieces cover everything."""
@@ -1353,7 +1380,7 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> tuple[dict[str
     return symbolic_parts(plan, cert, rank, asking)
 
 
-def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> tuple[dict[str, tuple[set[str], str]], dict[str, list[str]]]:
+def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> SymbolicParts:
     """Generate the proof pieces. The surrounding proof binds the requests to its source reading."""
     mapping = plan["maps"] and not plan["past"]
     stepping, count = "edges" in cert, len(cert["mapParts"]) if mapping else 0
@@ -1362,16 +1389,18 @@ def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> tu
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 theorem first_start : startRest context place pick = true := kernel_rfl%
 """ + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
-    pending: list[tuple[str, int]] = []
+    pending: list[SymbolicClaim] = []
 
-    def theorems(name: str, claims: list[str], weights: list[int]) -> list[str]:
+    def theorems(name: str, claims: list[str], weights: list[int], *, share: bool) -> list[str]:
         for i, (claim, weight) in enumerate(zip(claims, weights, strict=True)):
-            pending.append((f"theorem {name}{i} : {claim} = true := kernel_rfl%\n", weight))
+            pending.append(SymbolicClaim(name if share else None, f"{name}{i}", claim, weight))
         return [f"{name}{i}" for i in range(len(claims))]
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
         weights = [cert_nodes(terms[a:b]) for a, b in ranges]
-        names = theorems(name, [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges], weights)
+        # Disjoint frame checks have no common run to share. Release each reduction separately.
+        tests = [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges]
+        names = theorems(name, tests, weights, share=False)
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
@@ -1383,7 +1412,7 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
             for a, (b, parts) in ranges for p, q in parts
         ]
         names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
-                                     for a, (b, parts) in ranges for p, q in parts], weights))
+                                     for a, (b, parts) in ranges for p, q in parts], weights, share=True))
         return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
                                             for _, (_, parts) in ranges])
 
@@ -1445,11 +1474,11 @@ theorem kept : edgeCheck context hint judged.properties edges = true := edgeChec
         ranking = RANKING_CLAIM.format(fields="".join(
             f"  {n} := all_of {pieces(f'{n}x', f'{n}Run', 'context rankHint ranked rank', r_tracks[n][1], r_tracks[n][2], rank[f'{n}Parts'])} kernel_rfl%\n"
             for n in ("rest", "near", "help")))
-    part_claims: dict[str, list[str]] = {}
+    part_claims: dict[str, list[SymbolicClaim]] = {}
     for batch in pack_claims(pending):
         part = f"Part{len(part_claims)}"
         part_claims[part] = batch
-        modules[part] = ({"Subject"}, "".join(batch))
+        modules[part] = ({"Subject"}, render_claims(batch))
     modules["Verify"] = (modules.keys() - {"Subject"}, f"""
 theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
@@ -1633,7 +1662,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     split_start = plan.get("starts") and not plan["safe"] and not plan["steps"] and not plan["constrained"]
     if plan["route"] != "whole" or split_start:
         opened, workers = "", SMALL
-        part_claims: dict[str, list[str]] = {}
+        part_claims: dict[str, list[SymbolicClaim]] = {}
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
             evidence = json.loads(inputs["key.json"])["proof"]
@@ -1727,7 +1756,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 with spent_lock:
                     spent.append(seconds)
 
-        def compile_part(name: str, claims: list[str]) -> list[str]:
+        def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
@@ -1742,7 +1771,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + "".join(sub_claims)))
+                        emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
                     made.extend(compile_part(sub_name, sub_claims))
                 return made
 
