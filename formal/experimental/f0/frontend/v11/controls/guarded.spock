@@ -1,0 +1,25 @@
+// Import a type to exercise module linking. The ranking is outside safety.
+use labels { }
+
+struct State { pc: labels::Pc }
+
+impl State {
+    action init() -> State { State { pc: labels::Pc::Out } }
+    action enter(self) -> State { State { pc: labels::Pc::Cs } }
+    fn top(self) -> Bool { self.pc == labels::Pc::Cs }
+    fn outside(self) -> Bool { !self.top() }
+    fn arrives() -> Temporal { eventually(State::top) }
+}
+
+model guarded {
+    init = State::init;
+    next = State::enter;
+    properties = [State::arrives];
+    fairness = [weakly_fair(State::enter)];
+    rankings = [ranking(State::arrives, when(State::top, [(0, none)]), [(0, State::enter)])];
+}
+
+model guarded_bad {
+    ..guarded;
+    invariants = [State::outside];
+}

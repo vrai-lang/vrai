@@ -880,6 +880,11 @@ fair helper and one unguarded level. [The countdown exercise](../formal/experime
 checks the same source positions in both spellings and a helper that
 stops before the goal.
 
+In a model with imports, the experimental linker also recognizes `when`
+and the absent helper `none` inside `rankings`. It still resolves the
+guard and helper paths. Safety can read these models while leaving the
+guarded ranking unproved.
+
 A function returning `Fairness` in that list asks for a proof. Only the
 model's `fairness` setting can restrict the behaviors under consideration.
 Spock's weak fairness formula asks for infinitely many disabled states or

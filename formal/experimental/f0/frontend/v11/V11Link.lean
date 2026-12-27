@@ -602,6 +602,11 @@ def setting (s : Scope) : ModelEntry → Check ModelEntry
     if ["init","next"].contains k.text then
       let .mk (.path p) loc := v | throw "expected action path"
       return .set k (.mk (.path (← path s p [.fn])) loc) pos
+    if k.text == "rankings" then
+      -- A case starts with `when` and a level can omit its helper with `none`.
+      -- Keep linking the guard, ranks, helpers and target in the model's scope.
+      let ranking := { s with locals := "when" :: "none" :: s.locals }
+      return .set k (← walk.expr ranking v) pos
     if k.text == "symmetry" then
       let .mk (.seq xs) loc := v | throw "expected symmetry list"
       let values ← xs.mapM fun
