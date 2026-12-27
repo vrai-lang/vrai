@@ -65,6 +65,12 @@ blocks merging stale evidence but can still produce a fresh artifact.
 Manual dispatch checks the live inventory and collects all pairs without
 requiring a replacement snapshot in advance.
 
+Sixteen pairs read their fixture from the [diagnostic suites](../language_pairs).
+An edit to such a fixture selects its pairs. The probes and the other fixtures
+there have no effect here. A diagnostic pair can join only if `validate.py`
+accepts it as it is. The callback and local function pairs have receipts that
+the shared judge rejects, and the validator has no rule yet for the other forms.
+
 Fixture edits select pairs by entry and imported files.
 Shared harness edits affect every pair. A changed implementation outside this
 directory only gets the fast inventory and controls. Both dump profiles

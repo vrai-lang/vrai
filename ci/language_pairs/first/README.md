@@ -7,7 +7,9 @@ give it one or more IDs, for example `just probe Given.Type Builtin.RangeSet`.
 The probe runs both matrix dumper profiles and compares ordinary Spock with
 the experimental source checker under the matrix flags and limits. It leaves
 the registered cases, evidence and snapshot alone. These are diagnostic
-examples only, with no coverage or proof credit.
+examples only, with no coverage or proof credit. The
+[matrix](../../language_coverage/expansion.py) measures six of these fixtures by
+itself, and its own fixtures for the seven import forms.
 
 Each `_bad` model keeps the duty from `_ok`. Most change a toggle between
 0 and 1 into a jump from 0 to 2. For example, the [inclusive range](inclusive.spock)
