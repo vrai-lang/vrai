@@ -1170,7 +1170,7 @@ structure Sinterp where
   /-- `sTest` at this fuel. -/
   test : List Sv → Core → Option (Bit × List Sv)
 
-def sIte {α} (c : Cube) (r : Sr) (yes no : Unit → α) (fault : α) (need : Want → α) : α :=
+@[inline] def sIte {α} (c : Cube) (r : Sr) (yes no : Unit → α) (fault : α) (need : Want → α) : α :=
   match r.bind (Sv.truth c) with
   | .ok true => yes ()
   | .ok false => no ()
