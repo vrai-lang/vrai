@@ -618,6 +618,12 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   if let (some t, some w) := (declared, want) then
     need (fits depth t w) "the result type of a closure"
   let body ← go c' inner (declared <|> want) body
+  -- Lower ? while this is still one callback's body. The generated apply
+  -- function dispatches on a match, outside the callback's return scope.
+  let env ← c'.env
+  let body := match declared <|> want, body with
+    | some t, .mk (.block b) span => returnBlock env t b span
+    | _, _ => body
   let r ← match want <|> declared with
     | some r => pure r
     | none => c'.infer inner none body

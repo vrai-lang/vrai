@@ -668,7 +668,12 @@ with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
 `Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
 a missing half returns `None` from the callback. The enclosing `map`
-therefore returns `Some(None)`. Following Spock's `try_op` and `compatible`,
+therefore returns `Some(None)`. For a sequence callback passed to a generic
+function or used by `map`, the reader handles early returns before combining
+callbacks into a single dispatch function. An error is one result in the
+output sequence. Later elements still run with the original captures.
+
+Following Spock's `try_op` and `compatible`,
 `?` requires an exact error type match (`Nat`, ranges and `Int` do not
 convert), `Result` types do not implicitly coerce in either parameter, and
 an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`

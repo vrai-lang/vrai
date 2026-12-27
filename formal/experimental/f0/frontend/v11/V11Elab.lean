@@ -1312,7 +1312,8 @@ where
       .mk (.match_ e [arm "Ok" body,
         arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
 
-private def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
+/-- Lower early returns at the boundary of a function or callback. -/
+def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
   let .mk ss tail s := body
   let (ss, tail) := match ret with
     | .opt _ => early true ss tail
