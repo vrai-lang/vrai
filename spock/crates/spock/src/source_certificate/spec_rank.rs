@@ -337,6 +337,7 @@ mod tests {
                 receipt: Some(Receipt {
                     request: sent.clone(),
                     statement: Statement::SpecRank.claim().into(),
+                    conditional_recurrence: None,
                     invariants: Some(Invariants::Declared),
                     continuation: None,
                 }),

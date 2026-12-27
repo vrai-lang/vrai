@@ -55,3 +55,24 @@ def fixed_literals(exercise: Exercise) -> None:
         path = exercise.home / (literal + ".spock")
         path.write_text(text)
         refused(str(path), "endpoints_ok", reason)
+
+    # An unsuffixed integer takes its width from the matched value.
+    for name, value, low, high, outside in (
+        ("signed", "(self.n - 128).to_i8()", "-128", "-127", "-129"),
+        ("unsigned", "self.n.to_u16()", "0", "1", "65536"),
+    ):
+        path = exercise.mutate(f"inferred_{name}.spock", source,
+                               ("(self.n - 128).to_i8()", value),
+                               ("-128i8 =>", f"{low} =>"), ("-127i8 =>", f"{high} =>"))
+        for model, outcome, status in (("endpoints_ok", "ok", "verified-full"),
+                                       ("endpoints_bad", "invariant", "refuted")):
+            full = str(exercise.home / path)
+            assert exercise.report(full, model)["outcome"]["kind"] == outcome
+            result = exercise.run(full, model, status, room=())
+            if status == "refuted":
+                assert result["failure"] == {"predicateFalse": {"slot": 0}} and result["states"] == 2, result
+
+        invalid = exercise.home / f"outside_{name}.spock"
+        invalid.write_text((exercise.home / path).read_text().replace(f"{low} =>", f"{outside} =>"))
+        assert exercise.report(str(invalid), "endpoints_ok")["outcome"]["kind"] == "error"
+        refused(str(invalid), "endpoints_ok", "gap: literal")

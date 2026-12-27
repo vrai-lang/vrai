@@ -568,7 +568,11 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
     match k with
     | .wild => pure (.plain .wild, [])
     | .bool b => match t with | .bool => pure (.plain (.lit (.bool b)), []) | _ => no "pattern type" s
-    | .int z => if t.integral then pure (.plain (.lit (.int z)), []) else no "pattern type" s
+    | .int z => match t with
+      | .bits sg w => do
+        let .ok v := fit sg w z | no "literal" s
+        pure (.plain (.lit v), [])
+      | _ => if t.integral then pure (.plain (.lit (.int z)), []) else no "pattern type" s
     | .bitVec raw => do
       -- Surface.Json preserves Float in the raw slot with a leading F.
       let (v, u) ← match raw.toList with

@@ -381,7 +381,11 @@ shortcut labels and research notes. The material findings follow.
   uses a local check over a finite safety closure when every change on a suffix
   must satisfy a family of action predicates. It requires a fair extension from
   each reachable state. The implication can hold with an impossible antecedent.
-  This draft statement is outside the certification driver and the ledger.
+  The experimental driver reports the condition and occurrence in both
+  result and receipt. Premise evidence is separate (`unknown` by default,
+  `witnessed` by a checked fair run or `impossible` by checked exclusion
+  including goals). This gives no unconditional convergence or nonvacuity
+  result. The unsigned statement leaves the ledger unchanged.
 * [Experimental quantified response](../formal/experimental/f0/frontend/v11_response)
   keeps each reply pending even after the trigger stops holding. The kernel
   checks emptiness on all moves that keep it pending, including stutters.

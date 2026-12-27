@@ -605,7 +605,8 @@ Spock, `any` and `all` stop at the first decisive entry.
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
 `-128i8` fits and the outer negation in `-(-128i8)` remains a checked
-operation. A pattern must match the scrutinee's signedness and width.
+operation. An unsuffixed integer pattern takes the scrutinee's signedness
+and width and must fit without wrapping. An explicit suffix must match both.
 
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
