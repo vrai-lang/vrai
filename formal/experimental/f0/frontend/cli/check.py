@@ -1008,7 +1008,8 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
            and depth < DEPTH):
         depth += 1
     # The safety sample does not measure replay of the products at each state.
-    if plan.get("suffixes"):
+    suffixes = plan.get("suffixes")
+    if suffixes:
         depth = max(depth, min(DEPTH, (plan["states"] // 4).bit_length()))
     # A model with constraints must also admit each state, and may exclude only sound ones.
     clean, node, check, good, first, proof, step_proof = (
@@ -1019,7 +1020,7 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     inner = [at for d in reversed(range(depth)) for at in turns(d)]
     data = f'closureTable "cert.json" {depth}\n'
     data += f"theorem starts : {first} = true := kernel_rfl%\n"
-    if suffixes := plan.get("suffixes"):
+    if suffixes:
         data += OPENS.replace("mapped", "entire")
         parts = {f"Part{at}": "" for at in turns(depth)}
         join = ""
@@ -1038,11 +1039,12 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
    goodR entire t, {checks}]
 noncomputable def passes (v : V) : Bool := checks.all (· v)
 """
-        # Keep the same parts and process limits. Separate declarations let
-        # the kernel release intermediate reductions within a large part.
+        # Each reduction retains the products of every conjunct for every
+        # state it visits. Keep at most a node and its two children together
+        # so parallel parts can release those reductions between declarations.
         piece = "?_"
         rows = plan["states"] >> depth
-        while rows > 8:
+        while rows > 3:
             piece = f"(EachState.node {piece} ?_ {piece})"
             rows //= 2
         leaf = f"""by

@@ -1,0 +1,36 @@
+// Count through the entire u16 range and stay at its upper endpoint.
+type Level = 0..=65535;
+struct State { level: Level }
+
+impl State {
+    action init() -> State { State { level: 0 } }
+    action next(self) -> State {
+        State { level: self.level.to_u16().saturating_add(1u16).to_int() }
+    }
+
+    fn debit(self) -> Bool {
+        let x = self.level.to_u16();
+        x.saturating_sub(5u16).to_int() == (if self.level < 5 { 0 } else { self.level - 5 })
+    }
+
+    fn gain(self) -> Bool {
+        let x = self.level - 32768;
+        let y = x.to_i16().saturating_mul(2i16).to_int();
+        y == (if x < -16384 { -32768 } else { if x > 16383 { 32767 } else { 2 * x } })
+    }
+
+    fn wrong_floor(self) -> Bool {
+        (self.level - 32768).to_i16().saturating_mul(2i16).to_int() > -32768
+    }
+}
+
+model levels {
+    init = State::init;
+    next = State::next;
+    invariants = [State::debit, State::gain];
+}
+
+model bad_floor {
+    ..levels;
+    invariants = [State::wrong_floor];
+}

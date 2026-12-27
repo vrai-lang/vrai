@@ -92,10 +92,26 @@ trait instance immediately, so
 `n: self.net.count()` can precede that field but cannot follow it. Omitted
 fields move last. An effect permits either order for this borrow.
 Calling a method on `self` passes every plain trait field, so each must
-still be live. After a move, the reader only
-allows helpers that cannot reach a handler read. Direct data projections
-remain available. The reader treats each bound action as a possible commit
-and still checks compiled progress.
+still be live. After an effect moves, the reader allows helpers on the old
+state only if they cannot reach a handler read.
+
+A state action moves its receiver before evaluating its arguments. An
+argument can still project a data field or read an effect slot. It cannot
+borrow a plain trait slot or pass the whole state to a helper if that
+state carries a plain trait. A client can bind the result of the read
+before the call. This applies in every branch and when binding a pair.
+
+An alias for an effect instance cannot reuse a handler name, even after
+the instance moves away, until a data binding shadows the name. When a
+state contains an effect, the reader requires a direct state in the first
+component of a pair. A branch can return a complete pair in each arm.
+
+The reader treats each bound state action and each consuming operation
+as a possible commit. For plain traits, it checks subsequent calls in the
+source before substitution erases the move. A guard or a potentially empty
+choice in a callee can disable the step. This check follows references by
+name across implementations, so it can refuse an unrelated method with
+the same name. The compiled progress check for effects remains in force.
 A parameterless function returning `self` directly can remain in the file
 if no state method or selected model setting references it.
 

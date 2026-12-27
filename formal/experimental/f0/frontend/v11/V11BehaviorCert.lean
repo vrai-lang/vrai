@@ -216,6 +216,23 @@ def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : Behavio
   | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
 
+/-- Replay closure, step predicates and suffix products in the same reduction
+so that they can share the evaluation of the program at each state. -/
+def checkRow (s : StepContext) (all : Tree) (passes : V → Bool) (v : V) : Bool :=
+  good s.context.base all v && s.heldAt v && passes v
+
+theorem checkedRows {s all passes t} (h : EachState (checkRow s all passes) t) :
+    Clean s.context.base all t ∧ Held s t ∧ EachState passes t := by
+  induction t with
+  | leaf => exact ⟨rfl, rfl, rfl⟩
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at h
+    obtain ⟨cl, hl, pl⟩ := left h.1
+    obtain ⟨cr, hr, pr⟩ := right h.2.2
+    have mid := h.2.1
+    simp only [checkRow, Bool.and_eq_true] at mid
+    exact ⟨Clean.node cl mid.1.1 cr, Held.node hl mid.1.2 hr, EachState.node pl mid.2 pr⟩
+
 /-- Project one check from a shared reduction on the same concrete tree. -/
 theorem EachState.atIndex {all : Tree} {f : V → Bool} (fs : List (V → Bool)) (i : Nat)
     (entry : fs[i]? = some f) (each : EachState (fun v => fs.all (· v)) all) : EachState f all := by

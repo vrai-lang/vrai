@@ -130,12 +130,84 @@ CLIENT_OTHER = ("impl State {", """impl State {
     action other(self) -> State { let (h, r) = self.net.send(1); State { ..self, net: h } }""")
 HELPER_REFUSED = "refused step: a value reads a handler, a state or an action"
 PAIR_REFUSED = "refused pair: an action result reads a handler, a state or an action"
+CLIENT_CALLS = ("impl State {", """impl State {
+    fn data(self) -> Int { self.n }
+    action put(self, k: Int) -> State { State { ..self, n: k } }
+    action pass(self, k: Int) -> (State, Int) { (self, k) }""")
+ARG_REFUSED = f"refused step: an argument {READS}"
 NET_FIRST = ("n: Int,\n    net: any Net,", "net: any Net,\n    n: Int,")
 INIT_READ_REFUSED = f"refused init: a field {READS}"
 
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("plain trait followed by a guarded borrow", "client", "m", [
+        CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
+        ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let n = h.peek(); State { ..self, net:h,n:n }")],
+     "refused step: peek may stop after a trait move", None),
+    ("plain trait followed by a possibly empty choice", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_STEP, "let (h, r) = self.net.send(1); any k in {1} - {self.n} { State { ..self, net:h } }")],
+     "refused step: a choice after an operation", None),
+    ("match inside an effect pair", "client", "m", [
+        (CLIENT_RETURN, "(match Sent::Delivered { Sent::Delivered => self, Sent::Lost => self, }, 0)")],
+     "refused pair: a pair must give the state directly", None),
+    ("block inside an effect pair", "client", "m", [
+        (CLIENT_RETURN, "({ let x = 0; self }, 0)")],
+     "refused pair: a pair must give the state directly", None),
+    ("plain trait calls a guarded action after a move", "client", "m", [
+        CLIENT_TRAIT, ("(Bag { flight: self.flight | {to} }", "require to == 1; (Bag { flight: self.flight | {to} }"),
+        (CLIENT_STEP, "let (h,r) = self.net.send(1); let (g,q) = h.send(1); State { ..self, net:g }")],
+     "refused step: send may stop after a trait move", None),
+    ("plain trait calls a total action after a move", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_STEP, "let (h,r) = self.net.send(1); let (g,q) = h.send(1); State { ..self, net:g }")],
+     "safe 2", None),
+    ("plain trait calls a guarded wrapper after a move", "client", "m", [
+        CLIENT_TRAIT, ("impl State {", """impl State {
+    action guarded(self) -> State { require true; self }
+    action wrap(self) -> State { self.guarded() }"""),
+        (CLIENT_STEP, "let (b, k) = self.pair(); b.wrap()")],
+     "refused step: wrap may stop after a trait move", None),
+    ("branch inside an effect pair", "client", "m", [
+        (CLIENT_RETURN, "(if self.n == 0 { self } else { self }, 0)")],
+     "refused pair: a pair must give the state directly", None),
+    ("branch inside a plain trait pair", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_RETURN, "(if self.n == 0 { self } else { self }, 0)")],
+     "safe 1", None),
+    ("branch around an effect pair", "client", "m", [
+        (CLIENT_RETURN, "if self.n == 0 { (self, 0) } else { (self, 1) }")],
+     "safe 1", None),
+    *((f"handler alias: {label}", "client", "m", [
+        ("effect Net", f"{kind} Net"),
+        (CLIENT_STEP, f"let (h, r) = self.net.send(1); {alias} State {{ ..self, net: h }}")],
+       want, None) for label, kind, alias, want in [
+           ("same name", "effect", "let h = h;", "refused step: h already names an instance"),
+           ("earlier name", "effect", "let q = h; let h = q;", "refused step: h already names an instance"),
+           ("shadowed", "effect", "let q = h; let h = 1; let h = q;", "safe 2"),
+           ("plain trait", "trait", "let q = h; let h = q;", "safe 2"),
+       ]),
+    ("constructor alias reuses a handler name", "client", "m", [
+        ("Net::new(); State", "Net::new(); let net = net; State")],
+     "refused init: net already names an instance", None),
+    ("guard after consuming a plain trait", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_STEP, "let (h, r) = self.net.send(1); require h.count() == 1; State { ..self, net: h }")],
+     "refused step: a guard after an operation", None),
+    *((f"state action argument: {label}", "client", "m", [
+        ("effect Net", f"{kind} Net"), CLIENT_CALLS, (CLIENT_STEP, step)], want, None)
+      for label, kind, step, want in [
+          ("tail", "trait", "self.put(self.net.count())", ARG_REFUSED),
+          ("bound", "trait", "let b = self.put(self.net.count()); b", ARG_REFUSED),
+          ("paired", "trait", "let (b, k) = self.pass(self.net.count()); b", ARG_REFUSED),
+          ("local", "trait", "let b = self; b.put(b.net.count())", ARG_REFUSED),
+          ("whole state", "trait", "self.put(self.data())", ARG_REFUSED),
+          ("if", "trait", "if self.n == 0 { self } else { self.put(self.net.count()) }", ARG_REFUSED),
+          ("match", "trait", "match Sent::Delivered { Sent::Delivered => self, "
+           "Sent::Lost => self.put(self.net.count()), }", ARG_REFUSED),
+          ("any", "trait", "any { self, self.put(self.net.count()) }", ARG_REFUSED),
+          ("direct data", "trait", "self.put(self.n)", "safe 1"),
+          ("earlier borrow", "trait", "let k = self.net.count(); self.put(k)", "safe 1"),
+          ("effect", "effect", "self.put(self.net.count())", "safe 1"),
+      ]),
     # Plain traits move in declaration order in a full literal, in written order in an update.
     ("literal puts the handler before its borrow", "literal_order", "m", [
         NET_FIRST], INIT_READ_REFUSED, None),

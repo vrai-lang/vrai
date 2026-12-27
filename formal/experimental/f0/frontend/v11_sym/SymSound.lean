@@ -669,6 +669,52 @@ theorem arith_agrees {o s w ss} (sat : c.Sat ρ) :
     · exact gen_agrees sat
   · exact gen_agrees sat
 
+theorem linear_raw {o a b z} (h : linear o a b = some z) :
+    raw o (a.eval ρ) (b.eval ρ) = z.eval ρ := by
+  unfold linear at h
+  split at h
+  · cases h; simp only [raw, add_eval]
+  · cases h; simp only [raw, sub_eval]
+  · simp only [raw, times_sound h]
+  · cases h
+
+theorem clamp_agrees {s w} {z : Atom} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (.ok (clamp s w (z.eval ρ))) (sClamp c s w z) := by
+  have lo := lt_agrees (a := z) (b := .const (lowest s w)) sat
+  have hi := lt_agrees (a := .const (highest s w)) (b := z) sat
+  rw [const_eval] at lo hi
+  unfold sClamp clamp
+  cases p : c.lt z (.const (lowest s w)) with
+  | fault => rw [p] at lo; cases lo
+  | need => trivial
+  | ok x =>
+    rw [p] at lo
+    have lo : ilt (z.eval ρ) (lowest s w) = x := Res.ok.inj lo
+    cases x with
+    | true => simp [Sx.bind, lo, Agrees, Sv.inst]
+    | false =>
+      cases q : c.lt (.const (highest s w)) z with
+      | fault => rw [q] at hi; cases hi
+      | need => trivial
+      | ok y =>
+        rw [q] at hi
+        have hi : ilt (highest s w) (z.eval ρ) = y := Res.ok.inj hi
+        cases y <;> simp [Sx.bind, lo, hi, Agrees, Sv.inst, term_inst]
+
+theorem saturating_agrees {o s w ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.saturating o s w) (insts ρ ss)) (sSaturating c o s w ss) := by
+  unfold sSaturating
+  split
+  · split
+    · rename_i ha hb
+      split
+      · rename_i h
+        simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts, linear_raw h]
+        exact clamp_agrees sat
+      · exact gen_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
 theorem neg_agrees {s w ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply (.neg s w) (insts ρ ss)) (sNeg c s w ss) := by
   unfold sNeg
@@ -2105,6 +2151,7 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact eq_agrees sat
   · exact ne_agrees sat
   · exact arith_agrees sat
+  · exact saturating_agrees sat
   · exact neg_agrees sat
   · exact cast_agrees sat
   · exact rel_agrees sat
