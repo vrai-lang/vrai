@@ -922,7 +922,9 @@ def judgements(plan: dict, depth: int, sliced: bool, *, paired_response: bool = 
             "provesW forking (forkAt% {1}) {0} marks{1}")
     # With expanded fairness the property may use ordinary products or statewise suffix checks.
     older = {f"Judge{i}": f"""def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {json.dumps(key)}
-theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
+theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = true := by
+  try refine BehaviorProof.whole_checked (b := proof{i}) rfl ?_ ?_ ?_
+  all_goals as_aux_lemma => exact kernel_rfl%
 """ for i, key in enumerate(plan["holding"]) if i not in plan.get("suffixes", [])
              } if plan["behavior"] else statewise(plan, depth, sliced)
     for i, key in enumerate(plan["within"]):
