@@ -60,3 +60,7 @@ differential ledger spock:
 # Hash every log, certificate and generated proof under a run into OUT/SHA256SUMS.
 manifest out:
     python3 -B manifest.py "{{out}}"
+
+# Locate unsupported calls in the original, unspecialized source.
+construct-locations build out lean dump:
+    python3 -B -c 'from controls import construct_locations; construct_locations()' "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"

@@ -127,6 +127,23 @@ def scopeText : F0.Canonical.Coverage → String
     String.intercalate "," (excluded.map (fun (k, i) => s!"{k}@{i}") ++
       pending.map fun (i, a, b) => s!"refines@{i}:{path a}:{path b}")
 
+/-- In a single file a byte span also identifies its enclosing function. For a
+graph with imports a bare span cannot tell us which file to point at. -/
+def gapIn (g : Surface.Graph) (gap : Gap) : String := Id.run do
+  let .construct reason span := gap | return gapText gap
+  let [file] := g.files | return gapText gap
+  let contains := fun (f : Surface.FnItem) => f.span.lo <= span.lo && span.hi <= f.span.hi
+  let owner := file.ast.items.findSome? fun
+    | .fn f => if contains f then some f.name.text else none
+    | .impl i => (i.items.find? contains).map fun f => s!"{i.ty.text}::{f.name.text}"
+    | _ => none
+  let context := (owner.map fun name => s!" in {name}").getD ""
+  return s!"{reason}{context} at {file.path} bytes {span.lo}..{span.hi}"
+
+def describeIn (g : Surface.Graph) : Refusal → String
+  | .gap why => s!"gap: {gapIn g why}"
+  | other => describe other
+
 /-- Check the engine's trace as a proof would. The failure is ours: the engine's is not read. -/
 def follow (c : Context) (tr : List V) : Found :=
   match tr with
@@ -146,6 +163,7 @@ def main (args : List String) : IO UInt32 := do
     | [g, m, l, w] => pure (g, m, l, some w)
     | _ => throw (.userError "usage: graph model limit [witness]")
   let g ← graphFile graph
+  let describe := describeIn g
   let limit := limit.toNat!
   let c ← match readC g model with
     | .ok c => pure c
@@ -174,7 +192,7 @@ def main (args : List String) : IO UInt32 := do
     write ⟨model, some f, tr⟩
     IO.println s!"violation\t{tr.length}\t{(← IO.monoMsNow) - begin_}"; return 0
   | .hidden tr => IO.println s!"hidden\t{tr.length}"; return 1
-  | .gap g _ => IO.println s!"gap\t{gapText g}"; return 1
+  | .gap why _ => IO.println s!"gap\t{gapIn g why}"; return 1
   | .large n => IO.println s!"large\t{n}"; return 1
 
 end F0.V11.Search
