@@ -1,0 +1,179 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn magnitude(self) -> Bool { Rational::new(0 - self.n, 2).abs() <= 0.5 }
+    fn surcharge(self) -> Bool { self.n.to_rational() + 0.5 <= 1.5 }
+    fn upper_integer(self) -> Bool { Rational::new(self.n + 1, 2).ceil() == 1 }
+    fn reduced_denominator(self) -> Bool { Rational::new(2, self.n + 1).den() == 1 }
+    fn shared(self) -> Bool { self.n.to_rational() / 2.0 <= 0.5 }
+    fn lower_integer(self) -> Bool { Rational::new(0 - self.n - 1, 2).floor() == -1 }
+    fn from_integer(self) -> Bool { Rational::from_int(self.n) < 1.5 }
+    fn minimum_balance(self) -> Bool { 1.0 >= self.n.to_rational() }
+    fn above_cost(self) -> Bool { 1.5 > self.n.to_rational() }
+    fn whole_share(self) -> Bool { Rational::new(2, self.n + 1).is_int() }
+    fn maximum_cost(self) -> Bool { self.n.to_rational() <= 1.0 }
+    fn below_limit(self) -> Bool { self.n.to_rational() < 1.5 }
+    fn opposite(self) -> Bool { -Rational::new(self.n, 2) >= -0.5 }
+    fn fraction(self) -> Bool { Rational::new(self.n, 2) <= 0.5 }
+    fn reduced_numerator(self) -> Bool { Rational::new(2 * self.n, 6).num() <= 1 }
+    fn nearest(self) -> Bool { Rational::new(0 - self.n - 1, 2).round() == -1 }
+    fn debit(self) -> Bool { 1.5 - self.n.to_rational() >= 0.5 }
+    fn toward_zero(self) -> Bool { Rational::new(0 - self.n, 2).trunc() == 0 }
+    fn natural_value(self) -> Bool { self.n.to_nat() <= 1 }
+    fn integer_rate(self) -> Bool { self.n.to_rational() <= 1.0 }
+    fn natural_rate(self) -> Bool {
+        let amount: Nat = self.n.to_nat();
+        amount.to_rational() <= 1.0
+    }
+}
+
+model magnitude_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::magnitude];
+}
+model magnitude_bad { ..magnitude_ok; next = State::jump; }
+
+model surcharge_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::surcharge];
+}
+model surcharge_bad { ..surcharge_ok; next = State::jump; }
+
+model upper_integer_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::upper_integer];
+}
+model upper_integer_bad { ..upper_integer_ok; next = State::jump; }
+
+model reduced_denominator_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reduced_denominator];
+}
+model reduced_denominator_bad { ..reduced_denominator_ok; next = State::jump; }
+
+model shared_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::shared];
+}
+model shared_bad { ..shared_ok; next = State::jump; }
+
+model lower_integer_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::lower_integer];
+}
+model lower_integer_bad { ..lower_integer_ok; next = State::jump; }
+
+model from_integer_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::from_integer];
+}
+model from_integer_bad { ..from_integer_ok; next = State::jump; }
+
+model minimum_balance_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::minimum_balance];
+}
+model minimum_balance_bad { ..minimum_balance_ok; next = State::jump; }
+
+model above_cost_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::above_cost];
+}
+model above_cost_bad { ..above_cost_ok; next = State::jump; }
+
+model whole_share_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::whole_share];
+}
+model whole_share_bad { ..whole_share_ok; next = State::jump; }
+
+model maximum_cost_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::maximum_cost];
+}
+model maximum_cost_bad { ..maximum_cost_ok; next = State::jump; }
+
+model below_limit_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::below_limit];
+}
+model below_limit_bad { ..below_limit_ok; next = State::jump; }
+
+model opposite_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::opposite];
+}
+model opposite_bad { ..opposite_ok; next = State::jump; }
+
+model fraction_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::fraction];
+}
+model fraction_bad { ..fraction_ok; next = State::jump; }
+
+model reduced_numerator_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reduced_numerator];
+}
+model reduced_numerator_bad { ..reduced_numerator_ok; next = State::jump; }
+
+model nearest_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::nearest];
+}
+model nearest_bad { ..nearest_ok; next = State::jump; }
+
+model debit_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::debit];
+}
+model debit_bad { ..debit_ok; next = State::jump; }
+
+model toward_zero_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::toward_zero];
+}
+model toward_zero_bad { ..toward_zero_ok; next = State::jump; }
+
+model natural_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::natural_value];
+}
+model natural_value_bad { ..natural_value_ok; next = State::jump; }
+
+model integer_rate_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::integer_rate];
+}
+model integer_rate_bad { ..integer_rate_ok; next = State::jump; }
+
+model natural_rate_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::natural_rate];
+}
+model natural_rate_bad { ..natural_rate_ok; next = State::jump; }
