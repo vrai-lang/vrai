@@ -285,6 +285,87 @@ theorem drawInteger {x : Ident} {p q r i k u sp} {a : Int} (fit : Lex.fits a = t
       Raw.literal,bounds]
     exact one.join (empty false)
 
+private def ordered (a b : Int) :=
+  if a = b then [a] else if a < b then [a,b] else [b,a]
+
+private theorem orderPair (a b : Int) :
+    SourceSem.canon [.int a,.int b] = some ((ordered a b).map SourceSem.Val.int) ∧
+    TypedTLA.sortVals (TypedTLA.canonSet [.int a,.int b]) =
+      (ordered a b).map TypedTLA.Val.int := by
+  have lt (x y : Int) : TypedTLA.Val.lt (.int x) (.int y) ↔ x < y := by
+    change compare x y = .lt ↔ x < y
+    by_cases h : x < y <;> by_cases e : x = y <;> simp [compare,compareOfLessAndEq,h,e]
+  rcases Int.lt_trichotomy a b with h | rfl | h
+  all_goals
+    simp [ordered,SourceSem.canon,SourceSem.insert,SourceSem.before,SourceSem.scalarKey,
+      TypedTLA.canonSet,TypedTLA.sortVals,TypedTLA.insertSorted,TypedTLA.dedupSorted,lt]
+  · simp [h,Int.ne_of_lt h,TypedTLA.dedupSorted,TypedTLA.sortVals,TypedTLA.insertSorted,lt]
+  · have notLt : ¬ a < b := by omega
+    simp [h,notLt,Int.ne_of_lt h,Ne.symm (Int.ne_of_lt h),TypedTLA.dedupSorted,
+      TypedTLA.sortVals,TypedTLA.insertSorted,lt]
+
+private theorem integerDomain {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (n i j r) :
+    SourceSem.domain (n+3) ctx s (.in_ (.mk (.set [.mk (.int a) i,.mk (.int b) j]) r)) =
+      .ok ((ordered a b).map SourceSem.Val.int) := by
+  have ok {z} (fit : Lex.fits z = true) : SourceSem.inRange z = true := by
+    have bounds := of_decide_eq_true fit
+    simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+  have vals : SourceSem.eval (n+2) ctx s (.mk (.set [.mk (.int a) i,.mk (.int b) j]) r) =
+      .ok (.set (.ofList ((ordered a b).map SourceSem.Val.int))) := by
+    rw [SourceSem.eval]
+    simp only [SourceSem.support,SourceSem.mapM',SourceSem.eval,ok ha,ok hb,ite_true]
+    change (match SourceSem.canon [.int a,.int b] with
+      | some c => SourceSem.Res.ok (SourceSem.Val.set (.ofList c))
+      | none => .gap (.construct "set element" r)) = _
+    rw [(orderPair a b).1]
+  rw [SourceSem.domain]
+  simp only [vals]
+  unfold ordered
+  split <;> first | rfl | split <;> rfl
+  intro lo hi inc span eq
+  cases eq
+
+theorem chooseIntegers {x : Ident} {p q r i j k u sp} {a b : Int}
+    (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [setBinder x p q r k [.mk (.int a) i,.mk (.int b) j]] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.insert (Flat.raw (.mk (.int a) i))
+    (.singleton (Flat.raw (.mk (.int b) j)))) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
+    have lit (z : Int) (p : Span) :
+        Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int z) p)) .int :=
+      .piece (.raw (t := .scalar .int) rfl rfl (.int z (.inl rfl)))
+    exact ⟨.over _ (.insert (lit a i) (.singleton (lit b j))) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one (z : Int) := go (rel.enter step (.int z) .int (.inl rfl) []) (n+3) (by omega) depth
+    have lit {z} (fit : Lex.fits z = true) (p) :
+        (Flat.raw (.mk (.int z) p)).evalIn depth (fun _ => none) ρ = .ok (.int z) := by
+      have bounds := of_decide_eq_true fit
+      simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,Raw.literal,bounds] <;> rfl
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run]
+    simp only [setBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+      integerDomain ha hb,Machine.Term.eval,Machine.Term.evalIn,lit ha,lit hb,(orderPair a b).2]
+    by_cases eq : a = b
+    · simp only [ordered,ite_eq_left eq]
+      exact (one a).join (empty false)
+    by_cases lt : a < b
+    · simp only [ordered,ite_eq_right eq,ite_eq_left lt]
+      exact (one a).join ((one b).join (empty false))
+    · simp only [ordered,ite_eq_right eq,ite_eq_right lt]
+      exact (one b).join ((one a).join (empty false))
+
 /-- A bare receiver contributes one unchanged candidate, even among duplicates. -/
 theorem stutter {sp : Span} (nonempty : cs ≠ []) :
     Walks cs ctx hs l bs (d+1) 2 (.mk .selfValue sp) := by
