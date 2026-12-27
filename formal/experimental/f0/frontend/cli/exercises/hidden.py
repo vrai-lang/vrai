@@ -18,6 +18,16 @@ def hidden(exercise: Exercise) -> None:
     failed = exercise.run(source, "dirty", "refuted")
     assert failed["hidden"] == roles and failed["scope"]["omitted"] == [], failed
     assert failed["states"] == 2 and failed["failure"] == {"predicateFalse": {"slot": 0}}, failed
+    # A single path must reach the same action through the nested call.
+    for model, status, outcome in [
+        ("single", "verified-full", dict(kind="ok")),
+        ("single_dirty", "refuted", dict(kind="invariant", name="State::clean")),
+    ]:
+        assert exercise.report(source, model)["outcome"] == outcome
+        found = exercise.run(source, model, status, room=())
+        assert found["hidden"] == dict(position=2, names=["change"]), found
+        if status == "refuted":
+            assert found["states"] == 2 and found["failure"] == {"predicateFalse": {"slot": 0}}, found
     # Expanding the invariant list changes the graph. Its hidden steps still count,
     # but only the inductive declaration has a wrapper on this route.
     combined = exercise.run(source, "combined", "refuted", CONSENT)
