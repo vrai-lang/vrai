@@ -118,10 +118,20 @@ def tied : Cube := ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 0)]
 
 /-- Cells 0 to 2 hold Booleans, cell 3 is unknown and cell 4 holds an integer. -/
 def loose : Cube := ⟨[bools, bools, bools, .any, ints], []⟩
+def disjointPair : Cube := ⟨[bools, bools, bools], [⟨-1, [(1, 0), (1, 1)]⟩]⟩
+def subsetPair : Cube := ⟨[bools, bools, bools], [⟨0, [(1, 0), (-1, 1)]⟩]⟩
+def emptyBits : Cube := ⟨[bools, bools], [⟨0, [(1, 0), (1, 1)]⟩]⟩
+def nonemptyBits : Cube := ⟨[bools, bools], [⟨1, [(-1, 0), (-1, 1)]⟩]⟩
 def items (zs : List Int) : List Sv := zs.map fun z => .val (.int z)
 def exactly (zs : List Int) : Sv := .val (.list (zs.map .int))
 /-- 1 is there if cell 0 says so, 2 if cell 1 does, and 3 is not. -/
 def some12 : Sv := .pick [.cell 0, .cell 1, .lit false] (items [1, 2, 3])
+
+/-- The expression evaluates to `want` in `c` with `env`. -/
+def evals (c : Cube) (env : List Sv) (e : Core) (want : Sv) : Bool :=
+  match sev model c 64 env e with
+  | .ok s => c.equal s want
+  | _ => false
 
 /-- The operator is decided, and its result is this term. -/
 def gives (o : Op) (ss : List Sv) (want : Sv) : Bool :=
@@ -218,6 +228,13 @@ def minimum (body : Core) (kids : List (Cert Unit)) (args : List Core := [.var 0
   check T (fun x s _ => match s.known x.cube with | some (.bool true) => true | _ => false)
     noHoles 64 (ctx [.int, .int]) [] fuel [.cell 0, .cell 1]
     (.let_ (.op .min [.op .toSet [.list args]]) (.ret body)) (.any kids)
+
+/-- Bind the maximum and check what the continuation says about it. -/
+def maximum (body : Core) (kids : List (Cert Unit)) (args : List Core := [.var 0, .var 1])
+    (fuel : Nat := 64) : Bool :=
+  check T (fun x s _ => match s.known x.cube with | some (.bool true) => true | _ => false)
+    noHoles 64 (ctx [.int, .int]) [] fuel [.cell 0, .cell 1]
+    (.let_ (.op .max [.op .toSet [.list args]]) (.ret body)) (.any kids)
 
 /-- This pick is an integer of the range between cells 0 and 1. -/
 def takes (facts : List Atom) (p : Pick) (inclusive : Bool := true) : Bool :=
