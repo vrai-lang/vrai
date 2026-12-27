@@ -6810,12 +6810,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     // Preserve the refusal for abstract sorts. They do not
                     // have a fixed domain across model instantiations.
                     && !self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
-                    && matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty)
                     && match (&coll.kind, &self.enc.p.tys[k.index()]) {
-                        (ExprKind::Field(..), Type::Seq(_) | Type::Tuple(_) | Type::Set(_)) => true,
-                        (ExprKind::Index(..), Type::Def(id)) =>
-                            matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Struct(_)),
-                        (ExprKind::Binary(BinOp::Intersect, ..), _) => true,
+                        (ExprKind::Binary(BinOp::Intersect, ..), _)
+                        | (ExprKind::Field(..), Type::Seq(_) | Type::Tuple(_) | Type::Set(_)) =>
+                            matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty),
+                        (ExprKind::Local(_), Type::Int) =>
+                            !matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty)
+                            || matches!(self.val_origin(coll), Some(ValOrigin::StateElement(_))),
+                        (ExprKind::Index(..), Type::Def(id)) => matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty) && matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Struct(_)),
                         _ => false,
                     }
                 {
