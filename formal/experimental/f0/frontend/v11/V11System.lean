@@ -151,12 +151,21 @@ def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl
 def aliasesOf (items : List Item) : List (String × TypeExpr) :=
   items.filterMap fun | .type ⟨n, [], .alias t, _⟩ => some (n.text, t) | _ => none
 
+/-- The prior admission path already composed a written model. Expose
+validated pure methods without adding the actions of generated law models. -/
+def methodItems (items : List Item) : M (List Item) := do
+  if items.any (fun | .trait t => !t.laws.isEmpty | _ => false) then
+    throw (.frame "unexpanded laws")
+  let .ok file := pureFile ⟨items⟩ | throw (.frame "pure trait")
+  return file.items
+
 def callablesOf (action : Bool) (items : List Item) : List Callable :=
   let want := fun (f : FnItem) => match f.kind with
     | .action => action
     | .fn => !action
   -- declsOf rejects an invalid receiver before the table can be used.
-  ((StateRoot.items items).toOption.getD []).flatMap fun
+  let table := if action then items else (methodItems items).toOption.getD []
+  ((StateRoot.items table).toOption.getD []).flatMap fun
     | .impl i => if i.traitPath.isNone && i.typeParams.isEmpty && i.tyArgs.isEmpty then
         (i.items.filter want).map (⟨i.ty.text, ·⟩) else []
     | .struct s => if !action && s.typeParams.isEmpty then
@@ -365,6 +374,11 @@ def ofRes {α} : Res α → M α
   | .gap g => throw g
   | .fault => throw (.frame "setting")
 
+def readableItems (items : List Item) : M Unit := do
+  match SourceSem.itemsRead items with
+  | .gap _ => ofRes (SourceSem.itemsRead (← methodItems items))
+  | result => ofRes result
+
 def listAt (es : List ModelEntry) (key : String) : M (List Expr) :=
   match SourceSem.settingAt es key with
   | none => pure []
@@ -454,7 +468,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   let (_, all) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
   -- The plan keeps every item, so a claim is still about the graph as written.
   let items := all.filter (!isTest ·)
-  Load.of (ofRes (SourceSem.itemsRead items))
+  Load.of (readableItems items)
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
   let es := entriesOf model
   Load.of (ofRes (SourceSem.entriesRead (es.filter (!isTerminal ·))))
