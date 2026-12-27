@@ -557,6 +557,54 @@ fn is_sequence_padding(fid: FnId, f: &spock_ir::Function) -> bool {
         }
 }
 
+/// A scan either takes a nonrecursive exit or immediately reads xs[i].
+/// Require every self-call to preserve xs and increment i. The mandatory
+/// read lets the SMT definition stop on an invalid index with a failed VC.
+fn sequence_scan<'a>(
+    p: &Program,
+    fid: FnId,
+    f: &'a spock_ir::Function,
+) -> Option<(&'a Expr, LocalId, LocalId)> {
+    if !matches!(p.tys[f.ret.index()], Type::Bool) {
+        return None;
+    }
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::If { cond: test, .. } = &otherwise.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt, lhs, _) = &test.kind else {
+        return None;
+    };
+    let ExprKind::Index(xs, i) = &lhs.kind else { return None };
+    let (ExprKind::Local(seq), ExprKind::Local(idx)) = (&xs.kind, &i.kind) else { return None };
+    if !matches!(p.tys[xs.ty.index()], Type::Seq(_)) {
+        return None;
+    }
+    let mut valid = true;
+    for exit in [cond, then] {
+        exit.visit(&mut |e| {
+            valid &= matches!(
+                e.kind,
+                ExprKind::Local(_)
+                    | ExprKind::Bool(_)
+                    | ExprKind::Int(_)
+                    | ExprKind::Builtin(Builtin::Len, _)
+                    | ExprKind::Binary(BinOp::Eq | BinOp::Le | BinOp::Or, ..)
+            )
+        });
+    }
+    otherwise.visit(&mut |e| {
+        valid &= match &e.kind {
+            ExprKind::Call(id, args) => *id == fid
+                && matches!(args.get(seq.index()).map(|a| &a.kind), Some(ExprKind::Local(l)) if l == seq)
+                && matches!(args.get(idx.index()).map(|a| &a.kind), Some(ExprKind::Binary(BinOp::Add, x, y))
+                    if matches!(x.kind, ExprKind::Local(l) if l == *idx) && matches!(y.kind, ExprKind::Int(1))),
+            ExprKind::If { .. } | ExprKind::Index(..) | ExprKind::Binary(..)
+            | ExprKind::Local(_) | ExprKind::Int(_) | ExprKind::Bool(_) => true,
+            _ => false,
+        };
+    });
+    valid.then_some((cond, *seq, *idx))
+}
+
 // Every self-call consumes the tail of the same nonempty parameter.
 // No other calls, binders with unordered iteration, or action expressions.
 fn is_sequence_fold(fid: FnId, f: &spock_ir::Function) -> bool {
@@ -1589,7 +1637,8 @@ impl<'p> Encoder<'p> {
             self.fn_defined.insert(fid);
             return Ok(());
         }
-        let fold = f.recursive && is_sequence_fold(fid, f);
+        let scan = if f.recursive { sequence_scan(self.p, fid, f) } else { None };
+        let fold = scan.is_some() || (f.recursive && is_sequence_fold(fid, f));
         let definition = if f.recursive {
             if !fold && !is_sequence_padding(fid, f) {
                 return Ok(());
@@ -1638,6 +1687,25 @@ impl<'p> Encoder<'p> {
                 return Ok(());
             }
         };
+        let scan_guard = if let Some((exit, seq, idx)) = scan {
+            // Outside the read domain the source faults unless it exits.
+            // Guard both recursive definitions to make them total on SMT
+            // integers, including positions past the end of the sequence.
+            Some(format!(
+                "(or {} (and (<= 0 p_{}) (< p_{} (seq.len p_{}))))",
+                ctx.expr(exit)?,
+                idx.0,
+                idx.0,
+                seq.0
+            ))
+        } else {
+            None
+        };
+        let guarded = |term: String| match &scan_guard {
+            Some(guard) => format!("(ite {guard} {term} false)"),
+            None => term,
+        };
+        let body = guarded(body);
         let checks: Vec<_> = ctx.eval_checks.into_iter().map(|check| check.smt).collect();
         writeln!(self.preamble, "({definition} fn_{} ({params}) {ret_sort} {body})", fid.0);
         if fold {
@@ -1645,7 +1713,7 @@ impl<'p> Encoder<'p> {
                 self.preamble,
                 "(define-fun-rec fold_ok_{} ({params}) Bool {})",
                 fid.0,
-                smt_and(&checks)
+                guarded(smt_and(&checks))
             );
         } else {
             self.fn_defined.insert(fid);

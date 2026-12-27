@@ -2437,3 +2437,43 @@ fn sequence_folds_filter_without_losing_repeated_elements() {
         }
     }
 }
+
+#[test]
+fn recursive_scans_require_a_read_and_the_next_index() {
+    let check = |position: &str, start: i64, expected: bool| {
+        let source = format!(
+            r#"
+            fn agrees(x: Seq<Int>, y: Seq<Int>, i: Int) -> Bool {{
+                if i == x.len() || i == y.len() {{ x.len() == y.len() }}
+                else if x[i] != y[i] {{ false }}
+                else {{ agrees(x, y, {position}) }}
+            }}
+            struct State {{ result: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ result: agrees([3,1,2], [3,1,5], {start}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.result == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "i + 1";
+    assert_eq!(check(step, 0, false), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check(step, 3, true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(step, 0, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for invalid in [-1, 4] {
+        let (pr, sym) = check(step, invalid, false);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("i", 0, false);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
