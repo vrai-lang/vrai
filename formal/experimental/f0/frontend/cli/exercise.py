@@ -1980,13 +1980,13 @@ model counter {
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
         # A slice of the states that says nothing about their steps.
         part = (job / "Part01.lean").read_text()
-        assert part.count('heldslice "01"\n') == 1
-        (job / "Part01.lean").write_text(part.replace('heldslice "01"\n', ""))
+        assert part.count('refineslice listed "slots_01.json" "01"') == 1
+        (job / "Part01.lean").write_text(part.replace("refineslice listed ", "slice "))
         for name in ("Part01", "Verify"):
             (job / f"{name}.olean").unlink()
         check.compile_module(self.lean, self.lib, job, "Part01")
         self.rejected("a slice without its steps", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
-        assert "h_01" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
+        assert "c_01" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
 
         # The same within a constraint, which excludes the step from 70 to 71. The properties judge it anyway.
         text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")

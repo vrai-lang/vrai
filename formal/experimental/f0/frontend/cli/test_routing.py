@@ -896,7 +896,7 @@ class SlotBatching(unittest.TestCase):
 
             def compile_part(lean: Path, lib: Path, where: Path, name: str, *, charge: None = None) -> float:
                 text = (where / f"{name}.lean").read_text()
-                if 'slots_0001.json' in text and text.count("heldslice") > 1:
+                if 'slots_0001.json' in text and text.count("refineslice listed") > 1:
                     refused.add(name)
                     raise check["Refusal"]("resource limit")
                 return 0.5
@@ -912,8 +912,7 @@ class SlotBatching(unittest.TestCase):
                 self.assertNotIn(f"{name}.lean", inputs)
             bodies = "".join(inputs[f"{name}.lean"].decode() for name in imports)
             for path in check["turns"](4):
-                self.assertEqual(bodies.count(f'slice "slots_{path}.json" "{path}"'), 1)
-                self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
+                self.assertEqual(bodies.count(f'refineslice listed "slots_{path}.json" "{path}"'), 1)
 
 
 class AssumptionBatching(unittest.TestCase):
