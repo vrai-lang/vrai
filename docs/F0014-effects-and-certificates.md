@@ -83,6 +83,10 @@ the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
 borrow a returned instance.
 
+A step can return a full state literal without `..self`. It must supply
+every field exactly once. After an operation, the returned instance must
+go back to its own field and, for a keyed field, to its original key.
+
 In a full state literal, Spock checks plain trait moves in field declaration
 order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
 moves `h` before the borrow even though the borrow is written first.
