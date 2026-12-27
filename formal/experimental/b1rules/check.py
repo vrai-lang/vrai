@@ -333,6 +333,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantPairMember",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require (exists d in {true} { d }) in {true, self.on || 7 / 0 < 1}; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

@@ -48,7 +48,7 @@ theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
     show operandHint l (.mk (.set [b]) r) = none from rfl,lhs,rhs] <;> rfl
 
-private theorem visitMember {k} {d : Nat} {l recv names w a ta b tb c tc r sp}
+theorem visitMember {k} {d : Nat} {l recv names w a ta b tb c tc r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint k (Machine.hint l a))
     (lhs : visit (d+1) l recv names none a = some ta)
     (first : visit d l recv names none b = some tb)

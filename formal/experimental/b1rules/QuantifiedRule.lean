@@ -643,6 +643,8 @@ private def layer (n : Nat) (child : Reads) : Reads := fun env e =>
   | .mk (.unary .not a) _ => Extension.negate (arg a)
   | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
     Extension.singleMembership (arg a) (scalarAt (n+2) env b)
+  | .mk (.binary .in_ a (.mk (.set [b,c]) _)) _ =>
+    Extension.membership b c (arg a) (scalarAt (n+2) env b) (scalarAt (n+2) env c)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -701,6 +703,22 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
         fun rel => Extension.singleResult (pa.uniform rel) (pb.uniform rel)⟩
       exact Extension.visitSingle safe (pa.uniform h).hint pa.read pb.read
+    next a b c r sp =>
+      simp only [Extension.membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at hit
+      obtain ⟨⟨x,q⟩,hx,⟨y,v⟩,hy,⟨z,o⟩,hz,_,ky,_,kz,_,plain,eq⟩ := hit
+      cases eq
+      obtain ⟨ta,pa⟩ := operandCompile fields h ih hx none (by decide)
+      obtain ⟨tb,pb⟩ := scalarAtCompile fields h hy none (by decide)
+      obtain ⟨tc,pc⟩ := scalarAtCompile fields h hz none (by decide)
+      rw [← eq_of_beq ky] at pb
+      rw [← eq_of_beq kz] at pc
+      refine ⟨.member ta (.insert tb (.singleton tc)),?_,
+        fun scope Φ => (Extension.memberResult (sp := sp) (r := r) (pa.uniform h)
+          (pb.uniform h) (pc.uniform h) (of_decide_eq_true plain)).infer scope Φ,
+        fun rel => Extension.memberResult (pa.uniform rel) (pb.uniform rel) (pc.uniform rel)
+          (of_decide_eq_true plain)⟩
+      exact Extension.visitMember safe (pa.uniform h).hint pa.read pb.read pc.read
     all_goals try exact quantifiedAtCompile fields h hit w safe
     all_goals
       rename_i a b sp
