@@ -18,7 +18,7 @@
 //! by [`crate::cdcl::verify_rup`] before returning [`EprStatus::Proved`].
 //!
 //! Any obligation outside this fragment (integers, sequences, `choose`, recursive functions,
-//! `∀∃` alternation over abstract sorts, maps returning abstract sorts, or `Sat` results
+//! `∀∃` alternation over abstract sorts, abstract-key maps producing abstract values, or `Sat` results
 //! needing CTI decoding) returns [`EprStatus::Fallback`] and is handled seamlessly by the
 //! SMT-LIB2 backend.
 
@@ -32,8 +32,9 @@ use crate::cdcl::{Cnf, Lit, SatResult};
 
 /// Cap on concrete enumerated keys per `Set`/`Map` to avoid CNF blowup on large finite enums.
 const MAX_KEYS: usize = 64;
-/// Cap on the Herbrand domain bound of a single `Abstract` sort per VC.
-const MAX_ABSTRACT_BOUND: usize = 6;
+/// Allow more slots for stored values than for sorts expanded into products or quantifiers.
+const MAX_ABSTRACT_BOUND: usize = 12;
+const MAX_ENUMERATED_ABSTRACT: usize = 6;
 
 /// Outcome of attempting to discharge a proof in-process.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -707,9 +708,8 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         && step_in_epr(program, &program.actions[program.model.next.index()].body)
 }
 
-/// Checks whether `ty` is in EPR. When `forbid_abstract` is true (inside a `Map` codomain),
-/// `TypeDefKind::Abstract` is rejected to prevent uninterpreted functions producing abstract
-/// elements (guaranteeing a finite Herbrand universe).
+/// Below an abstract key, even a nested concrete-key map must not produce
+/// abstract elements. A wholly concrete key path is a finite product of cells.
 fn ty_in_epr(
     program: &Program,
     ty: Ty,
@@ -730,7 +730,13 @@ fn ty_in_epr(
         Type::Tuple(tys) => tys.iter().all(|&t| ty_in_epr(program, t, forbid_abstract, visiting)),
         Type::Set(et) => key_ty_in_epr(program, *et, visiting),
         Type::Map(kt, vt) => {
-            key_ty_in_epr(program, *kt, visiting) && ty_in_epr(program, *vt, true, visiting)
+            key_ty_in_epr(program, *kt, visiting)
+                && ty_in_epr(
+                    program,
+                    *vt,
+                    forbid_abstract || ty_contains_abstract(program, *kt),
+                    visiting,
+                )
         }
         Type::Def(tid) => {
             if !visiting.insert(*tid) {
@@ -1037,7 +1043,14 @@ fn expand_step(
 /// Adds ground occurrences of each `Abstract` sort inside `ty` to `bounds`.
 fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Set(_) | Type::Map(_, _) => true,
+        Type::Bool | Type::Set(_) => true,
+        Type::Map(key, value) => {
+            // Distinct cells of a fresh map can each hold a different atom.
+            // An absent cell needs none, so count as if all cells are present.
+            let mut cell = FxHashMap::default();
+            add_ty_bounds(program, *value, &mut cell)
+                && merge_scaled_bounds(bounds, &cell, concrete_ty_cardinality(program, *key))
+        }
         Type::Tuple(tys) => tys.iter().all(|&t| add_ty_bounds(program, t, bounds)),
         Type::Def(tid) => match &program.types[tid.index()].kind {
             TypeDefKind::Abstract => {
@@ -1466,7 +1479,11 @@ fn count_expr_bounds(
             {
                 return false;
             }
-            count_stored_value_bounds(program, value, next_univ, bounds)
+            // A comprehension evaluates its body separately at each key.
+            let Type::Map(key, _) = program.tys[e.ty.index()] else { return false };
+            let mut cell = FxHashMap::default();
+            count_stored_value_bounds(program, value, next_univ, &mut cell)
+                && merge_scaled_bounds(bounds, &cell, concrete_ty_cardinality(program, key))
         }
         _ => false,
     }
@@ -1817,6 +1834,11 @@ impl<'a> EprCtx<'a> {
                 TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {
                     let act = self.domains[tid].clone();
                     let n = act.len();
+                    if n > MAX_ENUMERATED_ABSTRACT
+                        && matches!(self.p.types[tid.index()].kind, TypeDefKind::Abstract)
+                    {
+                        return None;
+                    }
                     (0..n)
                         .map(|idx| {
                             let mut bits = vec![self.lit_false; n];
@@ -3046,6 +3068,64 @@ model m {{ init = S::init; next = S::next; }}
             assert_eq!(init_trivially_nonempty(&p), ty == "Bool", "{ty}");
             assert_eq!(all_map_indices_proved_total(&p, &[]), ty == "Bool", "{ty}");
         }
+    }
+
+    #[test]
+    fn finite_cells_keep_independent_abstract_values() {
+        let source = r#"
+type Value;
+type Slot = | A | B | C
+struct State { cells: Map<Slot, Option<Value>> }
+impl State {
+    action init() -> State { State { cells: { i -> None for i: Slot } } }
+    action write(self) -> State {
+        any i: Slot, v: Value { State { cells: self.cells.update(i, Some(v)) } }
+    }
+    action fill(self) -> State {
+        any v: Value { State { cells: { i -> Some(v) for i: Slot } } }
+    }
+    fn at_most_two(self) -> Bool {
+        let a = self.cells[A];
+        let b = self.cells[B];
+        let c = self.cells[C];
+        a == None || b == None || c == None || a == b || b == c || a == c
+    }
+}
+model together { init = State::init; next = State::fill; invariants = [State::at_most_two]; }
+model apart { ..together; next = State::write; }
+model three { ..apart; type Value = {x, y, z}; }
+"#;
+        let apart = load_inline(source, Some("apart"));
+        assert_eq!(try_prove(&apart, true), EprStatus::Fallback);
+        let three = load_inline(source, Some("three"));
+        let report = spock_engine::check(&three, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        let together = load_inline(source, Some("together"));
+        assert!(matches!(try_prove(&together, true), EprStatus::Proved { .. }));
+    }
+
+    #[test]
+    fn map_comprehension_needs_different_witnesses_at_different_keys() {
+        let source = r#"
+type Node;
+struct State { seen: Set<Node>, flags: Map<Bool, Bool> }
+impl State {
+    action init() -> State {
+        any n: Node { State { seen: {n}, flags: { b -> false for b: Bool } } }
+    }
+    action next(self) -> State {
+        Self { ..self, flags: { b -> (exists n: Node { (n in self.seen) == b }) for b: Bool } }
+    }
+    fn ok(self) -> Bool { !(self.flags[false] && self.flags[true]) }
+}
+model every { init = State::init; next = State::next; invariants = [State::ok]; }
+model two { ..every; type Node = {a, b}; }
+"#;
+        let two = load_inline(source, Some("two"));
+        let report = spock_engine::check(&two, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        let every = load_inline(source, Some("every"));
+        assert_eq!(try_prove(&every, true), EprStatus::Fallback);
     }
 
     #[test]

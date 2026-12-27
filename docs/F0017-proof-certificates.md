@@ -391,6 +391,13 @@ Estimates are [guess] unless a measurement is cited.
 
 **Checked collection sizes in the SMT encoder (PR #1079)**
 
+In Rust EPR a map with concrete keys can store abstract values. Each cell
+can hold a distinct value, and each evaluation of a comprehension body can
+need a different witness. The prover multiplies both bounds by the key
+count at each level. An abstract key anywhere on the path to an abstract
+value still forces fallback. A sort can use up to twelve witness slots,
+or six when enumerated. Exceeding a bound leaves the obligation to SMT.
+
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
