@@ -66,6 +66,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
     ),
     ("hour_clock", SPECS / "hour_clock.spock", None),
     ("toggle", HERE / "toggle.spock", None),
+    (
+        "flagSet",
+        HERE / "toggle.spock",
+        ("self.on || 7 / 0 < 1", "self.on in {self.on || 7 / 0 < 1}"),
+    ),
     ("calls", HERE / "calls.spock", None),
     (
         "actionIf",

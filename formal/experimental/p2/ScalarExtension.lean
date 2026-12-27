@@ -28,8 +28,7 @@ def negate (x : Option Reading) : Option Reading := do
 def singleMembership (x y : Option Reading) : Option Reading := do
   let a ← x
   let b ← y
-  guard (a.1.kind == .int)
-  guard (b.1.kind == .int)
+  guard (a.1.kind == b.1.kind)
   return (⟨.flag,a.1.uses ++ b.1.uses⟩,node [a.2,node [b.2]])
 
 def pairSize := node [leaf,leaf]

@@ -409,4 +409,15 @@ theorem computedSetGuard_leftFault : SourceSem.step computedSetGuardCtx (row 0 3
 theorem computedSetGuard_rightFault : SourceSem.step computedSetGuardCtx (row 2 0 true) =
     .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
 
+def flagSet : Graph := graph% "flagSet"
+def flagSetCtx := ((ready flagSet "toggle").get (by decide +kernel)).1
+
+theorem flagSet_translates : Translates flagSet "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagSet "toggle").get (by decide +kernel)) (by rfl')
+theorem flagSet_masked : SourceSem.step flagSetCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem flagSet_fault : SourceSem.step flagSetCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

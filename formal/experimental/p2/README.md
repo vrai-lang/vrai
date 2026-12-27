@@ -10,7 +10,7 @@ P1 installed driver. The two Lean checks have distinct roles.
   Addition, subtraction, multiplication, division, remainder,
   integer comparisons (`<`, `>`, `>=`, `<=`), same-type equality and inequality,
   Boolean negation, short-circuit conjunction, disjunction and implication, and
-  membership in an integer singleton or a pair of integer literals compose over
+  membership in a same-type Boolean or integer singleton or a pair of integer literals compose over
   those operands. A singleton element can itself compute or fault.
   A scalar `if` consumes flat permission and charges both empty blocks.
   The else expression also consumes the extra lexical step for its wrapper.
