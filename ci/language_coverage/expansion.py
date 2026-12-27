@@ -240,6 +240,7 @@ EXERCISES = {
     "FnKind.Fn": ("free_fn", "admitted", "The free function rejects the jumping state at 2."),
     "SelfMode.Borrow": ("borrow", "borrowed", "The borrowed receiver holds 0 or 1 on the toggle and 2 on the jump."),
     "SelfMode.Move": ("move_receiver", "consumed", "The method consumes the reading and returns 2 only after the jump."),
+    "FnKind.Action": ("free_advance", "bounded_move", "The free action constructs the next state from 1 minus n or 2 minus n."),
 }
 
 
