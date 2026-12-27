@@ -47,9 +47,12 @@ def retain (P : Nat → Program) (S : Sh) (invs : List Nat) (rows : Replay) (N :
 abbrev FilterAt := Nat → V → Bool
 
 /-- Build a larger view by keeping one more atom. -/
-def pool (S : Sh) (keep : FilterAt) : Nat → List V
-  | 0 => (values 0 S).filter (keep 0)
-  | k + 1 => ((pool S keep k).flatMap (ext k S)).filter (keep (k + 1))
+def pool (S : Sh) (keep : FilterAt) (rows : Replay) : Nat → List V
+  | 0 => match rows with
+    | .invariants => (values 0 S).filter (keep 0)
+    | .workers xs => compact (xs.map (shared S))
+    | .pairs ps => compact (ps.keys.map (shared S))
+  | k + 1 => ((pool S keep rows k).flatMap (ext k S)).filter (keep (k + 1))
 
 /-- Check closure and requested deadlock freedom at every transition size.
 An invariant failure already has a view of size at most `limit`. -/
@@ -110,10 +113,10 @@ def invariantLimit (fs : List Core) (S : Sh) (invs : List Nat) : Nat :=
   max 1 ((widI fs S invs).getD 0)
 
 /-- What the kernel evaluates, for sizes up to `b`. The command cuts it in parts (`deep_of`). -/
-structure Checked (P : Nat → Program) (S : Sh) (keep : FilterAt) (limit init b : Nat) : Prop where
+structure Checked (P : Nat → Program) (S : Sh) (keep : FilterAt) (rows : Replay) (limit init b : Nat) : Prop where
   whole : S.whole = true
   starts : ((List.range b).all fun k => startsWell (P (k + 1)) (keep (k + 1)) init) = true
-  steps : (pool S keep 0).all (deep P S keep limit b 0) = true
+  steps : (pool S keep rows 0).all (deep P S keep limit b 0) = true
 
 theorem deep_of {P S keep limit n k u ws} (e : more S keep k u = ws)
     (h : (ws.all fun w =>
@@ -128,13 +131,13 @@ theorem all_of {f : V → Bool} {w ws} (a : f w = true) (b : ws.all f = true) : 
 
 theorem and_of {a b : Bool} (h : a = true) (k : b = true) : (a && b) = true := by rw [h, k]; rfl
 
-theorem steps_of {P S keep limit ws b} (e : pool S keep 0 = ws) (h : ws.all (deep P S keep limit b 0) = true) :
-    (pool S keep 0).all (deep P S keep limit b 0) = true := by
+theorem steps_of {P S keep rows limit ws b} (e : pool S keep rows 0 = ws) (h : ws.all (deep P S keep limit b 0) = true) :
+    (pool S keep rows 0).all (deep P S keep limit b 0) = true := by
   rw [e]
   exact h
 
-theorem Checked.at_ {P S keep limit init b} (c : Checked P S keep limit init b) :
-    ∀ k, k ≤ b → ∀ u ∈ pool S keep k, deep P S keep limit (b - k) k u = true
+theorem Checked.at_ {P S keep rows limit init b} (c : Checked P S keep rows limit init b) :
+    ∀ k, k ≤ b → ∀ u ∈ pool S keep rows k, deep P S keep limit (b - k) k u = true
   | 0, _, u, m => List.all_eq_true.mp c.steps u m
   | k + 1, h, w, m => by
     obtain ⟨m, good⟩ := List.mem_filter.mp m
@@ -143,8 +146,8 @@ theorem Checked.at_ {P S keep limit init b} (c : Checked P S keep limit init b) 
     rw [show b - k = (b - (k + 1)) + 1 by omega] at this
     exact (Bool.and_eq_true_iff.mp (List.all_eq_true.mp this w (List.mem_filter.mpr ⟨e, good⟩))).2
 
-theorem Checked.small {P S keep limit init b} (c : Checked P S keep limit init b) (k) (h : k < b) :
-    (∀ w ∈ pool S keep (k + 1), stepsWell (P (k + 1)) (keep (k + 1)) limit (k + 1) w = true) ∧
+theorem Checked.small {P S keep rows limit init b} (c : Checked P S keep rows limit init b) (k) (h : k < b) :
+    (∀ w ∈ pool S keep rows (k + 1), stepsWell (P (k + 1)) (keep (k + 1)) limit (k + 1) w = true) ∧
     startsWell (P (k + 1)) (keep (k + 1)) init = true := by
   refine ⟨fun w m => ?_, List.all_eq_true.mp c.starts k (List.mem_range.mpr h)⟩
   obtain ⟨m, good⟩ := List.mem_filter.mp m
@@ -399,20 +402,31 @@ theorem retain_local (T : ∀ N, (P N).prog.funcs = fills N fs) {m} (hi : widI f
       exact ⟨j, (List.getElem?_eq_some_iff.mp a).1, k, (List.getElem?_eq_some_iff.mp b).1,
         by rwa [← rows.view W a b whole r]⟩
 
-theorem pool_view {keep m} (locality : LocalFilter S keep m) (whole : S.whole = true) {v}
-    (fits : Fits N S v) (good : keep N v = true) : ∀ n (is : List Nat), is.length = n → Win N is →
-      ∃ u, u ∈ pool S keep n ∧ Rel N is S v u
+theorem pool_view {rows m} (locality : LocalFilter S (retain P S invs rows) m)
+    (whole : S.whole = true) (pos : 0 < N) {v}
+    (fits : Fits N S v) (good : retain P S invs rows N v = true) : ∀ n (is : List Nat), is.length = n → Win N is →
+      ∃ u, u ∈ pool S (retain P S invs rows) rows n ∧ Rel N is S v u
   | 0, is, len, W => by
-    obtain ⟨u, m, r⟩ := view W whole fits
-    have n := (locality N v).1 good is W u r
-    rw [len] at m n
-    exact ⟨u, List.mem_filter.mpr ⟨m, n⟩, r⟩
+    obtain rfl := List.length_eq_zero_iff.mp len
+    cases rows with
+    | invariants =>
+      obtain ⟨u, m, r⟩ := view W whole fits
+      exact ⟨u, List.mem_filter.mpr ⟨m, (locality N v).1 good [] W u r⟩, r⟩
+    | workers xs =>
+      have h := List.all_eq_true.mp good 0 (List.mem_range.mpr pos)
+      exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, mem_iff.mp h, rfl⟩), shared_view whole fits⟩
+    | pairs ps =>
+      have i := List.mem_range.mpr pos
+      have h := List.all_eq_true.mp (List.all_eq_true.mp good 0 i) 0 i
+      change (!((ps.lookup (point 0 S v)).1 == 0)) = true at h
+      simp only [Bool.not_eq_true', beq_eq_false_iff_ne] at h
+      exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.mem_keys h, rfl⟩), shared_view whole fits⟩
   | n + 1, is, len, W => by
     rcases List.eq_nil_or_concat is with rfl | ⟨js, i, rfl⟩
     · cases len
     · simp only [List.concat_eq_append, List.length_append, List.length_singleton] at len W ⊢
       have len : js.length = n := by omega
-      obtain ⟨u, m, r⟩ := pool_view locality whole fits good n js len
+      obtain ⟨u, m, r⟩ := pool_view locality whole pos fits good n js len
         ⟨fun i h => W.small i (List.mem_append_left _ h), (List.pairwise_append.mp W.rising).1⟩
       obtain ⟨w, m', r'⟩ := ext_view W whole fits r
       have good := (locality N v).1 good _ W w r'
@@ -535,7 +549,7 @@ theorem look_nice {p : Program} {v ws} (b : Ranged p v) (z : p.terminal = none) 
 theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs stuck) (free : ∀ N, K N = [])
     (ranges : ∀ N, boundsCovered (P N) S = true)
     {rows b} (hb : bound fs ts S next init invs stuck rows = some b)
-    (c : Checked P S (retain P S invs rows) (invariantLimit fs S invs) init b) : ∀ N, 0 < N → SafeAt P K init N := by
+    (c : Checked P S (retain P S invs rows) rows (invariantLimit fs S invs) init b) : ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
   have whole := c.whole
   unfold bound at hb
@@ -578,7 +592,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
     rintro v ⟨fits, good⟩
     obtain ⟨ws, hws, ok⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := [v]) hw locality (by omega) (by omega) (by omega)
       (.inr ⟨v, rfl, rfl⟩) (alone fits) fun is W k hk len => by
-        obtain ⟨u, m, r⟩ := pool_view locality whole fits good _ is len W
+        obtain ⟨u, m, r⟩ := pool_view locality whole pos fits good _ is len W
         refine ⟨[u], alone r, by simp [(locality N v).1 good is W u r], ?_⟩
         have := (small k hk).1 u m
         rw [← len] at this
@@ -599,7 +613,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
           obtain ⟨m, W, l, len, s⟩ := idleBound_seen (P := fun N => (P N).prog) ⟨U.funcs⟩ U.acts fits hd enough hws
           cases l
           obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : d ≤ b)) (by omega)
-          obtain ⟨u, m, r⟩ := pool_view locality whole fits good _ is len w
+          obtain ⟨u, m, r⟩ := pool_view locality whole pos fits good _ is len w
           have := (small k hk).1 u m
           unfold stepsWell at this
           rw [← len, U.deadlock] at this
@@ -628,7 +642,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
         -- A failed check survives restriction to its own witnesses, even if
         -- another duty forced the transition cutoff to be larger.
         obtain ⟨is, W, sub, k, hk, size⟩ := keep_few pos lt (Nat.le_trans len (by omega : i ≤ max 1 i)) (by omega)
-        obtain ⟨u, mem, rel⟩ := pool_view locality whole fits good _ is size W
+        obtain ⟨u, mem, rel⟩ := pool_view locality whole pos fits good _ is size W
         have step := (small k (by omega)).1 u mem
         rw [← size] at step
         unfold stepsWell at step
