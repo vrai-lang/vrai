@@ -1809,6 +1809,9 @@ fn tried(x: Int) -> Option<Bool> { if seen(x)? == x { Some(true) } else { None }
         (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        # The checked request list must agree with both the model and the final claim.
+        self.recompiled("requests missing from the source check", job, "Bound", "standings%", "[]", "(kernel)")
+        self.recompiled("requests missing from the claim", job, "Verify", "standings%", "[]", "mismatch")
         # Each child must cover its own subtree with all three premises.
         join = "Covered.node c_00 s_0 c_01"
         self.recompiled("closure alone", job, "Verify", join, "Covered.node c_00 s_0 c_01.1", "mismatch")
