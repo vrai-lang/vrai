@@ -269,6 +269,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   Tuple, sequence and set elements follow source order. Each map key
   precedes its value, and a failure skips every remaining entry.
   In `Ok(first(n)? + second(n)?)`, only a successful first call reaches the second.
+  In `f(g(n)?)?`, only success in `g` reaches `f`. A nested `read(n)??`
+  propagates failure from either layer.
   In a callback with a declared `Option` or `Result` return type, the same
   forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,

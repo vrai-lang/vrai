@@ -308,6 +308,19 @@ fn calc(n: Int) -> Option<Int> { Some([8 / (n - 3), 1, 2][half(n)?]) }
     ("range try returns the error from the upper bound", HELP + """
 fn calc(n: Int) -> Result<Set<Int>, Int> { Ok((n - 1)..=low(n)?) }
 """, "calc(self.n) == (if self.n == 2 { Ok({1, 2}) } else { Err(self.n) })", SAFE, None),
+    ("outer try preserves the failure of either call", HELP + """
+fn classify(n: Int) -> Result<Int, Int> { if n == 1 { Err(10) } else { Ok(n) } }
+fn calc(n: Int) -> Result<Int, Int> { Ok(classify(low(n)? - 1)?) }
+""", "calc(self.n) == (if self.n == 2 { Err(10) } else { Err(self.n) })", SAFE, None),
+    ("outer try propagates the second None", HELP + """
+fn read(n: Int) -> Option<Option<Int>> { Some(half(n)) }
+fn calc(n: Int) -> Option<Int> { Some(read(n)??) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("outer try skips the call after a missing argument", HELP + """
+fn divide(n: Int) -> Option<Int> { Some(8 / n) }
+fn calc(n: Int) -> Option<Int> { Some(divide(half(n)? * (n - 3))?) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some(8 / ((self.n / 2) * (self.n - 3))) })",
+     SAFE, None),
     ("argument try preserves earlier values", HELP + """
 fn combine(a: Int, b: Int, c: Int) -> Int { 10 * a + 2 * b + c }
 fn calc(n: Int) -> Result<Int, Int> { Ok(combine(n + 1, n - 1, low(n)?)) }

@@ -668,6 +668,9 @@ in the operation so `1 + read(n)?` can infer the width of `1` from
 the payload. In `Ok(first(n)? + second(n)?)`, success binds a fresh payload
 for each call. The first error returns immediately. If the left operand
 divides its payload by zero, that fault precedes the second call.
+The same order applies inside a fallible call. In `f(g(n)?)?`, an
+error from `g` skips `f`. In `read(n)??` each question mark unwraps
+one layer, so either layer can return a missing value.
 
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
