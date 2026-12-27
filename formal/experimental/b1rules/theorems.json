@@ -86,6 +86,9 @@
       "B1.V1.Actions.Rules.inclusiveChoice",
       "B1.V1.Actions.Rules.intervalOrder",
       "B1.V1.Actions.Rules.runAll",
+      "B1.V1.Actions.Rules.literalBound",
+      "B1.V1.Actions.Rules.sourceBounds",
+      "B1.V1.Actions.Rules.typedChoice",
       "B1.V1.Actions.Rules.sortedInts"
     ],
     "RecordRule": [
@@ -312,6 +315,9 @@
       "B1.V1.Actions.Rules.Controls.inclusiveDraw_fault",
       "B1.V1.Actions.Rules.Controls.inclusiveDraw_masked",
       "B1.V1.Actions.Rules.Controls.inclusiveDraw_translates",
+      "B1.V1.Actions.Rules.Controls.typedDraw_fault",
+      "B1.V1.Actions.Rules.Controls.typedDraw_masked",
+      "B1.V1.Actions.Rules.Controls.typedDraw_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",
