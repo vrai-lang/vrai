@@ -71,6 +71,12 @@ contribute no F0014 operations. A wrapper may hold a concrete implementation of 
 same plain trait. The reader requires each moved instance back in its original field
 and refuses unpinned expansion.
 
+In experimental f0 a local can hold a pair returned by a plain trait
+operation or a tuple of plain trait locals. The reader tracks the position
+of each instance. Calling a method on `saved.1` consumes that component
+and leaves any instance in `saved.0` available. The tuple itself cannot
+serve as an instance.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
