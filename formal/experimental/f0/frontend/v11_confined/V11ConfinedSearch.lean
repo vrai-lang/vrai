@@ -174,36 +174,42 @@ private def PendingQ.add (g : PendingQ) (v : V) : PendingQ :=
   if g.ids.contains v then g else
     { g with ids := g.ids.insert v g.todo.size, todo := g.todo.push v }
 
-/-- A bad suffix of an atomic response has a single guess: the goal stays
-false. Start at every unanswered trigger, then keep that guess on every
-admitted move, including stutters, until the reply, even if the trigger
-has disappeared. Emit the ordinary product for the selected duty. -/
+/-- A bad response guesses that the goal stays false. A bad persistence
+suffix guesses that the goal does not stay true. That second guess must
+propagate unchanged as long as the goal holds. If it ever fails we decline
+the proof, leaving counterexamples to replay from an admitted start. -/
 private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : Form Nat)
     (nodes arcs : Nat) : Except String (Nat × Dead) := do
-  let .leadsTo (.atom trigger) (.atom goal) := p | throw "expected an atomic response"
-  let .always f := p.plain | throw "expected a response suffix"
+  let (trigger, goal, reply) ← match p with
+    | .leadsTo (.atom a) (.atom b) => pure (a, b, true)
+    | .always (.implies (.atom a) (.always (.atom b))) => pure (a, b, false)
+    | _ => throw "expected an atomic response or persistence"
+  let .always f := p.plain | throw "expected an always suffix"
   let x := c.product (j.about p) f
   let mut g : PendingQ := {}
   for v in states do
-    unless j.answered p v do throw "undefined response predicate"
-    if x.values trigger v && !x.values goal v then
+    unless j.answered p v do throw "undefined suffix predicate"
+    if x.values trigger v && (!reply || !x.values goal v) then
       if g.todo.size ≥ nodes then throw "pending state budget"
       g := g.add v
   let mut i := 0
   while h : i < g.todo.size do
     let v := g.todo[i]
     for w in v :: onward c.context v do
-      if x.values goal w then continue
+      -- The stutter also checks the goal at the trigger itself.
+      if reply then
+        if x.values goal w then continue
+      else unless x.values goal w do throw "persistence goal lost"
       if g.arcs.size ≥ arcs then throw "pending arc budget"
       if !g.ids.contains w && g.todo.size ≥ nodes then throw "pending state budget"
       g := g.add w
       let some k := g.ids.get? w | throw "missing pending successor"
-      g := { g with arcs := g.arcs.push ⟨i, k, x.marks v [true] w⟩ }
+      g := { g with arcs := g.arcs.push ⟨i, k, x.marks v [reply] w⟩ }
     i := i + 1
-  let net : Net := ⟨g.todo.map (·, [true]), g.arcs.toList⟩
+  let net : Net := ⟨g.todo.map (·, [reply]), g.arcs.toList⟩
   let (fair, order, proof) := solve x.conds (List.range net.nodes.size) net.arcs
   unless fair.isEmpty do throw "fair pending cycle"
-  let some dead := net.finishBy (onward c.context) x order (proof 0) | throw "incomplete response"
+  let some dead := net.finishBy (onward c.context) x order (proof 0) | throw "incomplete suffix"
   unless dead.arcs.length == g.arcs.size do throw "inconsistent pending arcs"
   return (net.nodes.size, dead)
 
@@ -215,7 +221,7 @@ def responsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs
   let mut left := arcs
   let mut proofs := []
   for duty in j.duties do
-    let .live p := duty | throw "expected response duties"
+    let .live p := duty | throw "expected live duties"
     let (count, dead) ← pendingQ c states j p remaining left
     remaining := remaining - count
     left := left - dead.arcs.length

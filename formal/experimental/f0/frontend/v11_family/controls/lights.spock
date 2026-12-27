@@ -1,0 +1,35 @@
+// Toggle one lamp. Taking the wildcard before the Dark arm would break agrees.
+type Lamp;
+type Phase = | Dark | Lit
+
+struct State {
+    phase: Map<Lamp, Phase>,
+    on: Map<Lamp, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { phase: { l -> Dark for l: Lamp }, on: { l -> false for l: Lamp } }
+    }
+
+    action next(self) -> State {
+        any l: Lamp {
+            State {
+                phase: self.phase.update(l, match self.phase[l] { Dark => Lit, _ => Dark }),
+                on: self.on.update(l, !self.on[l]),
+            }
+        }
+    }
+
+    fn agrees(self) -> Bool {
+        all l: Lamp { self.on[l] == (self.phase[l] == Lit) }
+    }
+}
+
+model pair {
+    type Lamp = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::agrees];
+    deadlock = false;
+}

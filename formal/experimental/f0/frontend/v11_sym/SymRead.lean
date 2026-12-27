@@ -53,10 +53,26 @@ partial def readTerm (type : Lean.Expr) (j : Json) : MetaM Lean.Expr := do
     pure term
   | _, j => throwError "{name}: {(j.compress.take 80).toString}"
 
+-- A subject reads several fields from the same large certificate. Keep one parse in
+-- this environment only. Re-read the file and compare the whole text on every use.
+private initialize lastCertificate : EnvExtension (Option (String × Json)) ←
+  registerEnvExtension (pure none) (asyncMode := .local)
+
+private def readCertificate (path : String) : TermElabM Json := do
+  let text ← IO.FS.readFile path
+  if let some (previous, json) := lastCertificate.getState (← getEnv) then
+    if text == previous then return json
+  match Json.parse text with
+  | .ok json =>
+    -- Repeated subtrees need only one copy while the subject's terms are built.
+    let json := ShareCommon.shareCommon' json
+    modifyEnv fun env => lastCertificate.setState env (some (text, json))
+    return json
+  | .error e => throwError "{path}: {e}"
+
 /-- An entry of a certificate file. Equal parts of the term are one object in memory. -/
 elab "sym% " path:str key:str : term <= type => do
-  let text ← IO.FS.readFile path.getString
-  let j ← match Json.parse text >>= (·.getObjVal? key.getString) with
+  let j ← match (← readCertificate path.getString).getObjVal? key.getString with
     | .ok j => pure j
     | .error e => throwError "{path.getString}: {e}"
   return ShareCommon.shareCommon' (← readTerm (← instantiateMVars type) j)
