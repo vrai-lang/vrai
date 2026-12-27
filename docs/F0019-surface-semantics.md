@@ -580,6 +580,13 @@ uses the declared type for a bare value in a model constant binding. As in Spock
 unbound name can denote a constructor of the declared type, even through an alias
 to an imported type. This gives no other expression access to that constructor.
 
+A match arm can use a bare uppercase constructor such as `Ok` from an
+imported variant. For an otherwise unbound name with one constructor
+across the files, the linker preserves the owner in the flattened path.
+The pattern reader then checks that owner against the scrutinee. The
+built-in `None` keeps its existing resolution. This rule does not apply
+to expressions or to names bound by a `let`.
+
 The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
