@@ -608,6 +608,11 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+For generic structs, experimental f0 instantiates fields at applications
+written in the source with named or tuple type arguments. A record literal
+like `Boxed { value: n }` uses the expected `Boxed<Int>` to select its
+fields. When that context is missing the reader cannot infer the instance.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.

@@ -142,6 +142,18 @@ def probe : Ty → Ty
   | .set .nat => .set .int
   | t => t
 
+/-- A structural spelling for closed applications of named and tuple types.
+The delimiters cannot occur in source identifiers. Do not abbreviate an unread type. -/
+def instanceType : Nat → TypeExpr → Option String
+  | 0, _ => none
+  | n + 1, .mk (.path ⟨[x], _⟩ ts) _ => do
+    guard (x.text != "Self" && !x.text.toList.contains '<')
+    if ts.isEmpty then return x.text
+    return x.text ++ "<" ++ String.intercalate "," (← ts.mapM (instanceType n)) ++ ">"
+  | n + 1, .mk (.tuple ts) _ => do
+    return "(" ++ String.intercalate "," (← ts.mapM (instanceType n)) ++ ")"
+  | _, _ => none
+
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
 declarations and aliases? `cmp` compares rationals by numerator and strings by length first. A
 name on the way here is being searched already. A type this cannot read counts as holding one. -/
@@ -150,11 +162,14 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | n + 1, seen, .mk k _ =>
     let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => x.text == "String" || ts.any (go seen) ||
+    | .path p@⟨[x], _⟩ ts =>
+      let name := if ts.isEmpty then x.text else
+        (instanceType depth (.mk (.path p ts) default)).getD x.text
+      x.text == "String" || ts.any (go seen) ||
       (x.text == "Rational" && !env.ownRational) ||
-      (!seen.contains x.text &&
-        let seen := x.text :: seen
-        match lookup x.text env.decls, lookup x.text env.aliases with
+      (!seen.contains name &&
+        let seen := name :: seen
+        match lookup name env.decls, lookup x.text env.aliases with
         | some (.struct fs), _ => fs.any (go seen ·.ty)
         | some (.variant cs), _ => cs.any fun c => match c.payload with
           | .none => false
@@ -244,19 +259,17 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | w => match fixedWidth w with
           | some (s, w) => pure (.bits s w)
           | none => no "type" s
-    | .path ⟨[x], _⟩ [t] => do
-      let t ← typeOf env n t
-      match x.text with
-      | "Set" => setOf env t s
-      | "Seq" => pure (.seq t)
-      | "Option" => pure (.opt t)
-      | _ => no "type" s
-    | .path ⟨[x], _⟩ [k, v] => do
-      let k ← typeOf env n k
-      if x.text == "Result" then
-        if env.ownOk then no "reserved name" s
-        return .res k (← typeOf env n v)
-      if x.text == "Map" then mapOf env k (← typeOf env n v) s else no "type" s
+    | .path p@⟨[x], _⟩ ts => do
+      match x.text, ← ts.mapM (typeOf env n) with
+      | "Set", [t] => setOf env t s
+      | "Seq", [t] => pure (.seq t)
+      | "Option", [t] => pure (.opt t)
+      | "Result", [k, v] =>
+        if env.ownOk then no "reserved name" s else pure (.res k v)
+      | "Map", [k, v] => mapOf env k v s
+      | _, _ =>
+        let some i := (instanceType depth (.mk (.path p ts) s)).bind (declAt env) | no "type" s
+        pure (.data i)
     | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
     | .range a b inc => do
       let lo ← bound env n a
@@ -1078,7 +1091,15 @@ def Rec.record (r : Rec) (ls : Locals) (d : Nat) (tag : Nat) (decls : List (Stri
 
 def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) (s : Span) : M (Core × Ty) := do
-  let own := match p.segments with | [x] => named env x.text | _ => none
+  -- For a generic record the expected instance, never the order of declarations,
+  -- determines the field types of an unqualified literal.
+  let own := match p.segments with
+    | [x] => named env x.text <|> (do
+      let some (.data i) := hint | none
+      let some (name, _) := nth env.decls i | none
+      guard ((x.text ++ "<").toList.isPrefixOf name.toList)
+      return i)
+    | _ => none
   if let some d := own then
     if let .struct ds ← decl env d then return ← r.record ls d 0 (← fieldTypes env ds) fs base s
   match ctorPath env hint p, base with
