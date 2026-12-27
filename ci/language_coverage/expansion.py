@@ -32,6 +32,8 @@ EXERCISES = {
     "PatternKind.Wild": ("patterns", "fallback", "The wildcard catches 2 after the two explicit arms miss."),
     "ExprKind.Closure": ("captured_closure", "captured", "The closure captures the state. At 2 neither element passes the filter."),
     "ExprKind.Try": ("propagation", "propagated", "The two toggle values propagate as Some. At 2 the early return propagates None."),
+    "ExprKind.BitVec": ("fixed", "offset", "Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126."),
+    "PatternKind.BitVec": ("fixed", "endpoints", "The signed patterns match -128 and -127. At 2 the value -126 falls through."),
     "PatternKind.Int": ("values", "matched", "0 and 1 match distinct integer arms. 2 falls through."),
     "Type.Tuple": ("values", "paired", "Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2."),
     "ExprKind.Rational": ("decimal", "discounted", "Adding -0.5 to 0 and 1 gives at most one half. At 2 the sum is three halves."),
