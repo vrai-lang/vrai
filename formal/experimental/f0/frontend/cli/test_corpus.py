@@ -60,6 +60,15 @@ class ClauseRefutation(unittest.TestCase):
         with self.assertRaises(AssertionError):
             corpus["requests"](self.result)
 
+    def test_each_lasso_state_is_an_object_or_a_constructor_name(self) -> None:
+        states = self.result["fair"]["lasso"]["states"]
+        states[0] = "Idle"
+        corpus["shaped"](self.result)
+        for state in (None, False, 1, [], ""):
+            states[0] = state
+            with self.subTest(state=state), self.assertRaisesRegex(AssertionError, "loop"):
+                corpus["shaped"](self.result)
+
     def test_behavior_can_name_a_later_instance_and_an_explicit_loop(self) -> None:
         r = self.result
         r["receipt"]["statement"] = "BehaviorStatementV11.Claim"
@@ -508,16 +517,17 @@ class OneReading(Judging):
         self.refused(SOLO, BEHAVIOR, behavior=self.reads(properties=[entry | dict(standing="reduced")]))
         self.refused(SOLO, BEHAVIOR, behavior=self.reads(request=""))
         self.refused(SOLO, BEHAVIOR, behavior=self.reads(requests=[dict(position=9, index=0, open=False)]))
-        self.refused(SOLO, BEHAVIOR, behavior=self.reads(lasso=dict(states=[0], back=None)))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(lasso=dict(states=[dict(n=0)], back=None)))
         self.refused(REACH, READ, fair=FULL["fair"])
 
     def test_a_property_fails_only_with_its_lasso(self) -> None:
-        lasso = dict(states=[0, 1], back=0)
+        lasso = dict(states=[dict(n=0), dict(n=1)], back=0)
         failed = BEHAVIOR | dict(status="refuted", states=2, failure=dict(propertyFalse=dict(position=5, index=0)),
                                  scope=dict(omitted=[], constraints=[], pending=[]))
         self.judge(SOLO, failed, behavior=self.reads(lasso=lasso))
         self.refused(SOLO, failed)
-        self.refused(SOLO, failed, behavior=self.reads(lasso=lasso | dict(states=[0])))
+        self.refused(SOLO, failed, behavior=self.reads(lasso=lasso | dict(states=[dict(n=0)])))
+        self.refused(SOLO, failed, behavior=self.reads(lasso=lasso | dict(states=[dict(n=0), None])))
         self.refused(SOLO, failed, behavior=self.reads(lasso=lasso),
                      failure=dict(propertyFalse=dict(position=5, index=1)))
 
@@ -530,7 +540,7 @@ DEADLINE = dict(engine="finite", semantics="v1.1", status="verified-full",
                 past=dict(request="4d" * 32, properties=[DUE]))
 MISSED = dict(engine="finite", semantics="v1.1", status="refuted", states=3, failure=dict(propertyFalse=dict(position=3, index=0)),
               scope=dict(omitted=[["expect", 4]], constraints=[], pending=[]),
-              past=dict(request="4d" * 32, lasso=dict(states=[0, 1, 2], back=None),
+              past=dict(request="4d" * 32, lasso=dict(states=[dict(n=i) for i in range(3)], back=None),
                         properties=[DUE | dict(position=3, asks="past")]))
 
 
@@ -796,7 +806,7 @@ WITHIN = dict(position=6, index=0, standing=dict(selected=["live"]), open=False)
 LIMITS = dict(omitted=[], constraints=[["constraints", 5]], pending=[])
 CONFINED = dict(engine="finite", semantics="v1.1", status="refuted", states=2, scope=LIMITS,
                 failure=dict(propertyFalse=dict(position=6, index=0)),
-                confined=dict(request="4d" * 32, properties=[WITHIN], lasso=dict(states=[0, 1], back=None)))
+                confined=dict(request="4d" * 32, properties=[WITHIN], lasso=dict(states=[dict(n=0), dict(n=1)], back=None)))
 KEPT = dict(engine="finite", semantics="v1.1", status="verified-full-constrained", scope=LIMITS,
             confined=dict(request="4d" * 32, properties=[WITHIN]))
 
@@ -842,7 +852,7 @@ class Confined(Judging):
         self.refused(CONFINED, confined=self.said(CONFINED, properties=[left], lasso=None, trace=[0]))
         self.refused(CONFINED, states=3)
         self.refused(KEPT, confined=self.said(KEPT, trace=[0, 1]))
-        self.refused(KEPT, confined=self.said(KEPT, lasso=dict(states=[0], back=None)))
+        self.refused(KEPT, confined=self.said(KEPT, lasso=dict(states=[dict(n=0)], back=None)))
 
     def test_it_has_the_receipt_and_the_parts_of_its_statement(self) -> None:
         receipt = dict(request="4d" * 32, statement="ConfinedStatementV11.Claim")
