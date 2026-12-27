@@ -171,13 +171,23 @@ def reader_messages(paths: dict[str, Path]) -> str:
             ("flash_with_mutex", "live", "fairness@5", "all n: Node {")):
         entry = f"spock/specs/{file}.spock"
         source = (auto["prove"]["ROOT"] / entry).read_bytes()
+        if file == "token_ring":
+            # Stability now reaches rank search. Keep the missing-rule case on the same
+            # property occurrence, with one more temporal operator in its definition.
+            _, row = attempt(paths, entry, model, "stability_ring")
+            site = f"properties[0] part 0 at {entry} byte {source.index(text.encode())}"
+            need(row["outcome"] == "open" and row["blame"] == "descent" and site in row["detail"], str(row))
+            goal = b"eventually(always(State::unique_token))"
+            source = source.replace(goal, b"always(" + goal + b")")
+            entry = str(paths["out"] / "nested.spock")
+            Path(entry).write_bytes(source)
         after = source.index(b"fairness =") if setting.startswith("fairness") else 0
         offset = source.index(text.encode(), after)
         _, row = attempt(paths, entry, model, f"reader_{file}")
         need(row["outcome"] == "open" and row["blame"] == "reader", f"{model}: {row}")
         need(setting in row["detail"] and f"{entry} byte {offset}" in row["detail"],
              f"{model}: expected {setting} at {entry} byte {offset}, got {row['detail']}")
-    return "open\tfive reader refusals with their source locations"
+    return "open\tfive reader refusals and one rank failure with their source locations"
 
 
 def unread(paths: dict[str, Path]) -> str:
