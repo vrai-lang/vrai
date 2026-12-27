@@ -90,8 +90,8 @@ fn check_order(search: &mut Search<'_, '_>, order: [usize; 2]) {
     let frontier = search.frontiers[0].clone();
     let state = |kind, tag| vec![Value::Int(kind), Value::Atom(spock_ir::TypeId(0), tag)];
     assert_eq!(frontier.len(), 2);
-    assert_eq!(search.values(frontier[0]).fields, state(0, 0));
-    assert_eq!(search.values(frontier[1]).fields, state(1, 0));
+    assert_eq!(search.values(frontier.at(0)).fields, state(0, 0));
+    assert_eq!(search.values(frontier.at(1)).fields, state(1, 0));
 
     let mut workers = [search.crew.take().unwrap(), Worker::new(shared, 1)];
     let watermarks: Vec<_> = (0..3).map(|w| seen.arena_len(w)).collect();
@@ -100,7 +100,7 @@ fn check_order(search: &mut Search<'_, '_>, order: [usize; 2]) {
         // Claim just parent p. Each emits exactly one successor, at yield index 0.
         let level = Level {
             index: 0,
-            frontier: frontier[..=p].into(),
+            frontier: Frontier::list(frontier.ids()[..=p].into()),
             watermarks: watermarks.clone(),
             claim: AtomicUsize::new(p),
             cut: AtomicUsize::new(usize::MAX),

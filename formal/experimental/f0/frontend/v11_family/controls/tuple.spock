@@ -1,0 +1,30 @@
+// Each local flag implies the shared flag in the second component.
+type Node;
+
+struct State {
+    flags: (Map<Node, Bool>, Bool),
+}
+
+impl State {
+    action init() -> State {
+        State { flags: ({n -> false for n: Node}, false) }
+    }
+
+    action next(self) -> State {
+        any n: Node {
+            State { flags: (self.flags.0.update(n, true), true) }
+        }
+    }
+
+    fn consistent(self) -> Bool {
+        all n: Node { self.flags.0[n] ==> self.flags.1 }
+    }
+}
+
+model pair {
+    type Node = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+    deadlock = false;
+}

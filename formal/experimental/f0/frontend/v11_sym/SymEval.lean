@@ -107,6 +107,45 @@ def Bit.butNot (c : Cube) : Bit → Bit → Sx Bit
   | .cell i, .cell j => if Nat.beq i j then .ok (.lit false) else undecided c [.cell j]
   | .any is, _ | _, .any is => Bit.ask c (.any is)
 
+def Bit.and (c : Cube) : Bit → Bit → Sx Bit
+  | .lit false, _ | _, .lit false => .ok (.lit false)
+  | .lit true, b => .ok b
+  | a, .lit true => .ok a
+  | .cell i, .cell j =>
+    if Nat.beq i j then .ok (.cell i)
+    else if (Bit.cell i).boolean c && (Bit.cell j).boolean c then
+      (c.le (Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (.const 1)).bind fun
+        | true => .ok (.lit false)
+        | false => .ok (.lit true)
+    else undecided c [.cell i]
+  | .any is, _ | _, .any is => Bit.ask c (.any is)
+
+def Bit.disjoint (c : Cube) : Bit → Bit → Sx Bool
+  | .lit false, _ | _, .lit false => .ok true
+  | .lit true, .lit true => .ok false
+  | .lit true, .cell j => undecided c [.cell j]
+  | .cell i, .lit true => undecided c [.cell i]
+  | .cell i, .cell j =>
+    if Nat.beq i j then undecided c [.cell i]
+    else if (Bit.cell i).boolean c && (Bit.cell j).boolean c then
+      c.le (Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (.const 1)
+    else undecided c [.cell i]
+  | .any is, _ => Bit.ask c (.any is)
+  | _, .any is => Bit.ask c (.any is)
+
+def Bit.le (c : Cube) : Bit → Bit → Sx Bool
+  | .lit false, _ | _, .lit true => .ok true
+  | .lit true, .lit false => .ok false
+  | .lit true, .cell j => undecided c [.cell j]
+  | .cell i, .lit false => undecided c [.cell i]
+  | .cell i, .cell j =>
+    if Nat.beq i j then .ok true
+    else if (Bit.cell i).boolean c && (Bit.cell j).boolean c then
+      c.le ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩
+    else undecided c [.cell i]
+  | .any is, _ => Bit.ask c (.any is)
+  | _, .any is => Bit.ask c (.any is)
+
 def Bit.eq (c : Cube) : Bit → Bit → Sx Bool
   | .lit a, .lit b => .ok (match a, b with | true, true | false, false => true | _, _ => false)
   | .cell i, .cell j => if Nat.beq i j then .ok true else undecided c [.cell i]
@@ -361,7 +400,13 @@ def sIsEmpty (c : Cube) : List Sv → Sr
   | [a] => match a.elems c with
     | some ss => .ok (bool ss.isEmpty)
     | none => match a.head c with
-      | .pick gs xs => if anyThere c gs xs then .ok (bool false) else gen c .isEmpty [a]
+      | .pick gs xs =>
+        if anyThere c gs xs then .ok (bool false)
+        else match countBits c gs xs with
+          | some n => match c.le n (.const 0) with
+            | .ok b => .ok (bool b)
+            | _ => gen c .isEmpty [a]
+          | none => gen c .isEmpty [a]
       | _ => gen c .isEmpty [a]
   | ss => gen c .isEmpty ss
 
@@ -514,6 +559,72 @@ def withoutItems (c : Cube) (ys : List Sv) : List Item → Sx (List Item)
   | x :: xs => (anySame (c.same sameDepth x.2) ys).bind fun remove =>
       (withoutItems c ys xs).bind fun rest => .ok (if remove then rest else x :: rest)
 
+/-- Keep elements present on the right, preserving order and membership bits. -/
+def withinItems (c : Cube) (ys : List Sv) : List Item → Sx (List Item)
+  | [] => .ok []
+  | x :: xs => (anySame (c.same sameDepth x.2) ys).bind fun keep =>
+      (withinItems c ys xs).bind fun rest => .ok (if keep then x :: rest else rest)
+
+/-- Intersection over ascending bit-sets only needs elements possible in both,
+without requiring one universe to cover the other. -/
+def sInter (c : Cube) : List Sv → Sr
+  | [a, b] => match knowns c [a, b], a.setOf c, b.setOf c with
+    | none, some (gs, us), some (hs, ws) =>
+      let vs := us.filter (mem · ws)
+      (bitsBy (fun u => (bitOf u gs us).and c (bitOf u hs ws)) vs).bind fun bs =>
+        .ok (.pick bs (vs.map .val))
+    | _, _, _ => match b.setOf c, b.elems c, a.items c with
+      | none, some ys, some xs => (withinItems c ys xs).bind fun rest => .ok (itemsSv rest)
+      | _, _, _ => gen c .inter [a, b]
+  | ss => gen c .inter ss
+
+/-- One known failure decides over symbolic items, wherever it is. -/
+def allItems (f : Item → Sx Bool) : List Item → Sx Bool
+  | [] => .ok true
+  | x :: xs => match f x with
+    | .ok true => allItems f xs
+    | .ok false => .ok false
+    | .fault => .need .stuck
+    | .need w => match allItems f xs with
+      | .ok false => .ok false
+      | _ => .need w
+
+/-- Whether a symbolic item is absent or equal to some element of `ys`. -/
+def itemIn (c : Cube) (ys : List Sv) (x : Item) : Sx Bool :=
+  match x.1.known c with
+  | some false => .ok true
+  | some true => anySame (c.same sameDepth x.2) ys
+  | none => match anySame (c.same sameDepth x.2) ys with
+    | .ok true => .ok true
+    | _ => x.1.ask c
+
+/-- Whether a symbolic item is absent or unequal to every element of `ys`. -/
+def itemDisjoint (c : Cube) (ys : List Sv) (x : Item) : Sx Bool :=
+  match x.1.known c with
+  | some false => .ok true
+  | some true => (anySame (c.same sameDepth x.2) ys).bind fun hit => .ok (!hit)
+  | none => match anySame (c.same sameDepth x.2) ys with
+    | .ok false => .ok true
+    | _ => x.1.ask c
+
+/-- Whether two sets have no element in common. One shared element decides. -/
+def sDisjoint (c : Cube) (a b : Sv) : Sx Bool :=
+  match a.setOf c, b.setOf c with
+  | some (gs, us), some (hs, ws) =>
+    allBits (fun u => (bitOf u gs us).disjoint c (bitOf u hs ws)) (us.filter (mem · ws))
+  | _, _ => match b.elems c, a.items c with
+    | some ys, some xs => allItems (itemDisjoint c ys) xs
+    | _, _ => undecided c [a, b]
+
+def sSubset (c : Cube) : List Sv → Sr
+  | [a, b] => match knowns c [a, b], a.setOf c, b.setOf c with
+    | none, some (gs, us), some (hs, ws) =>
+      (allBits (fun u => (bitOf u gs us).le c (bitOf u hs ws)) us).bind fun r => .ok (bool r)
+    | _, _, _ => match b.elems c, a.items c with
+      | some ys, some xs => (allItems (itemIn c ys) xs).bind fun r => .ok (bool r)
+      | _, _ => gen c .subset [a, b]
+  | ss => gen c .subset ss
+
 def sDiff (c : Cube) : List Sv → Sr
   | [a, b] => match b.setOf c, b.elems c, a.items c with
     | none, some ys, some xs => (withoutItems c ys xs).bind fun rest => .ok (itemsSv rest)
@@ -580,6 +691,20 @@ def sKeysOf (c : Cube) : List Sv → Sx (List Sv)
   | s :: ss => match entry c s with
     | some (k, _) => (sKeysOf c ss).bind fun ks => .ok (.val k :: ks)
     | none => undecided c [s]
+
+def sRemoveItems (c : Cube) (k : Sv) : List Item → Sx (List Item)
+  | [] => .ok []
+  | x :: xs => match x.2.fields c with
+    | some (_, [u, _]) => (c.same sameDepth k u).bind fun hit =>
+        (sRemoveItems c k xs).bind fun rest => .ok (if hit then rest else x :: rest)
+    | some _ => (sRemoveItems c k xs).bind fun rest => .ok (x :: rest)
+    | none => undecided c [x.2]
+
+def sRemove (c : Cube) : List Sv → Sr
+  | [a, k] => match a.items c with
+    | some xs => (sRemoveItems c k xs).bind fun rest => .ok (itemsSv rest)
+    | none => gen c .remove [a, k]
+  | ss => gen c .remove ss
 
 def sKeys (c : Cube) : List Sv → Sr
   | [a] => match a.elems c with
@@ -664,6 +789,14 @@ def sHead (c : Cube) : List Sv → Sr
     | none => gen c .head [a]
   | ss => gen c .head ss
 
+def sMax (c : Cube) : List Sv → Sr
+  | [a] => match a.elems c with
+    | some ss => match ss.getLast? with
+      | some s => .ok s
+      | none => .fault
+    | none => gen c .max [a]
+  | ss => gen c .max ss
+
 def sTail (c : Cube) : List Sv → Sr
   | [a] => match a.elems c with
     | some (_ :: ss) => .ok (.list ss)
@@ -717,10 +850,15 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .isEmpty => sIsEmpty c
   | .mem => sMem c
   | .union => sUnion c
+  | .inter => sInter c
   | .diff => sDiff c
+  | .subset => sSubset c
+  | .min => sHead c
+  | .max => sMax c
   | .get => sGet c
   | .hasKey => sHasKey c
   | .put => sPut c
+  | .remove => sRemove c
   | .keys => sKeys c
   | .at => sAt c
   | .slice => sSlice c
@@ -1120,8 +1258,17 @@ def sLeast (c : Cube) : List Sv → Sr
     | some x, some y => (c.lt x y).bind fun b => .ok (if b then s else best)
     | _, _ => undecided c [s, best]
 
+/-- Dual of `sLeast` for `.max`: only the maximum needs to be known. -/
+def sGreatest (c : Cube) : List Sv → Sr
+  | [] => .fault
+  | [s] => .ok s
+  | s :: t :: ss => (sGreatest c (t :: ss)).bind fun best =>
+    match s.form c, best.form c with
+    | some x, some y => (c.lt y x).bind fun b => .ok (if b then s else best)
+    | _, _ => undecided c [s, best]
+
 /-- When constructing the set needs a decision, evaluate its arguments at the same fuel via a tuple,
-as in `sEnds`. Only the minimum needs to be known, not the order of the remaining elements. -/
+as in `sEnds`. Only the extremum, or whether an intersection is empty, needs to be known. -/
 def sOperator (c : Cube) (ev : Core → Sr) (o : Op) (args : List Core) : Sr :=
   match (sEvals ev args).bind (sapply c o) with
   | .need w => match o, args with
@@ -1130,6 +1277,22 @@ def sOperator (c : Cube) (ev : Core → Sr) (o : Op) (args : List Core) : Sr :=
         | some ss => sLeast c ss
         | none => .need w
       | _ => .need w
+    | .max, [.op .toSet es] => match ev (.con 0 es) with
+      | .ok (.con _ [s]) => match s.elems c with
+        | some ss => sGreatest c ss
+        | none => .need w
+      | _ => .need w
+    | .isEmpty, [.op .inter [a, b]] => match ev (.con 0 [a, b]) with
+      | .ok (.con _ [sa, sb]) => (sDisjoint c sa sb).bind fun r => .ok (bool r)
+      | _ => .need w
+    | .eq, [.op .inter [a, b], .lit (.list [])] | .eq, [.lit (.list []), .op .inter [a, b]] =>
+      match ev (.lit (.list [])), ev (.con 0 [a, b]) with
+      | .ok (.val (.list [])), .ok (.con _ [sa, sb]) => (sDisjoint c sa sb).bind fun r => .ok (bool r)
+      | _, _ => .need w
+    | .ne, [.op .inter [a, b], .lit (.list [])] | .ne, [.lit (.list []), .op .inter [a, b]] =>
+      match ev (.lit (.list [])), ev (.con 0 [a, b]) with
+      | .ok (.val (.list [])), .ok (.con _ [sa, sb]) => (sDisjoint c sa sb).bind fun r => .ok (bool (!r))
+      | _, _ => .need w
     | _, _ => .need w
   | r => r
 

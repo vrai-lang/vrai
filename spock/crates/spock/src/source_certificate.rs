@@ -3221,7 +3221,6 @@ mod tests {
     }
 
     /// The ghost carriers of this build also make the loader take `covers`, whose goals nothing here searches.
-    #[cfg(not(feature = "experimental-history-goals"))]
     #[test]
     fn covers_goals_are_refused() {
         let source = "effect Reads { action new() -> Self; spec fn pending(&self) -> Bool; }
@@ -3250,7 +3249,7 @@ mod tests {
         let root = SourceRoot::infer_on_disk(path).unwrap();
         let entry = Entry { path, source, root: &root, files: &Disk };
         let why = load(entry, "m").err().unwrap().to_string();
-        assert_eq!(why, "engine refused: spock check doesn't check covers goals in this build");
+        assert_eq!(why, "engine refused: this command does not check covers goals");
     }
 
     #[test]

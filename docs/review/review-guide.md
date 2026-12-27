@@ -7,8 +7,11 @@ Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issu
 The strongest applicable rule governs mixed PRs. Required checks and affected proofs must pass before merge on every route; the full proof set runs on `main` afterward.
 
 - **No independent review:** changes restricted to `theorem`/`lemma` proof bodies (unchanged statements, definitions, trust base and reporting), once the affected modules are imported, build with stock Lean and pass the axiom audit.
-- **Before merge (start on push):** anything that changes what a proof claims or warrants (statements, definitions used in claims, translation, trusted evaluation, audits, controls, CI inputs, reporting scripts), or anything a later fix cannot undo (signed claims, publishing, secrets, or anything that could let a false result pass). Human sign-off follows `REVIEW.md`.
+- **Before merge (start on push):** anything that changes what a proof claims or warrants (statements, definitions used in claims, translation, trusted evaluation, audits, controls, CI inputs, reporting scripts), or anything a later fix cannot undo (signed claims, publishing, secrets, or anything that could let a false result pass). This includes ordinary `spock` and other live verdict paths, CI and review rules, ledger and counting scripts, releases and signing; only the experimental checker route below is excepted. Human sign-off follows `REVIEW.md`.
+- **After merge, experimental checker:** changes confined to the checker in `formal/experimental/` (opt-in, reported unsigned), plus docs outside `docs/review/`, merge once affected controls also pass and are reviewed independently afterward; fix forward or revert what the review finds. Never merge over a known blocking finding. Ledger, counting, release, signing and publishing code is reviewed before merge wherever it lives.
 - **After merge:** other reviewable, reversible changes; fix forward or revert defects.
+
+Count nothing (coverage ledger, progress numbers, corpus results, public claims, sign-off) from a commit until the reviews of everything in it have cleared.
 
 Verdict first line: `READY <full SHA>` or `NOT READY <full SHA>` (use `BLOCKED ON EVIDENCE` on line two when evidence is missing). A verdict covers only its SHA; on a changed head, recheck open findings and the intervening diff.
 

@@ -76,6 +76,50 @@ failed, the table uses the first symbolic preservation obstacle.
 | An unsupported expression | 1 |
 | Clauses insufficient to rule out deadlock | 1 |
 
+### Partial maps and an open deadlock goal
+
+At `0e23929a9`, the unsupported expression was in
+`seat_reservations::first_booking_wins` with `Seat` varying. The map
+starts empty. The old symbolic rule required a value at every key.
+Checking an arbitrary list of entries establishes fault freedom for
+every positive seat count. The model disables deadlock checking.
+`State::bookings_kept` is a step property, omitted by the state claim,
+so the request remains incomplete.
+
+In `two_phase_btm::three_rms`, consider one resource manager in
+`Aborted` with its program counter at `Done`. Let the primary be in
+`Abort` at `Done` and the backup at `BTS`. The declared consistency
+clause holds. Neither finished process can move, the backup requires
+`Hidden`, and termination requires the backup to be done. Spock reported
+deadlock when initialized in this state in a separate one-manager copy.
+This rules out deriving progress from the clause alone. Reachability
+from the source initializer remains open. Of the two survey requests,
+one advances and neither newly proves.
+
+### Preserving every prior binding
+
+Four survey requests ask whether every key in the old map still maps to
+the same value. All four come from `seat_reservations`. At `de8f6ff96`,
+only `first_booking_wins` with varying `Seat` reaches an explicit omission
+(`step_properties@5`). Varying `Guest` stops at the fixed key type.
+Both requests for `booking_overwritten` inherit their atom declarations
+and stop before the family reader can vary them.
+
+The experimental `map_steps%` rule checks a single initially empty map,
+two choices and insertion guarded by key absence. Its proof works for
+arbitrary choice lists. The `v11_family` check recipe binds the rule to
+the source with `readS` at the declared size and replays a two-step
+violation when overwriting is allowed. No family request gains credit.
+
+To cover the omitted setting, the atom-family statement would need a
+step obligation for every fresh nonempty replacement list. For each
+resized graph the checker would have to bind the exact source listing
+(position, order and names), load its property table with `readS` and
+prove the existing step verdict on that graph alongside state safety.
+`FamilyClaim` currently uses only `readC`. Reusing the original table
+could check the wrong domain after resizing. Checking only the new keys
+or only map size would miss an overwrite.
+
 ## Checked integers and joint requests
 
 The 214 individual integer requests cover 136 models in 80 files. All
@@ -115,6 +159,19 @@ probe cannot justify skipping the count proof. For example, the same
 probe fails for `barrier::six` even though the count proof succeeds
 for `N=1..16777216`.
 
+After the half-open type bounds in `token_ring::six` are handled, the
+two requests still fail the declared assumption `N <= M + 1`. Varying
+`N` with `M = 6` includes 8. Varying `M` with `N = 6` includes 1.
+Both witnesses use ordinary in-range arithmetic.
+
+The two integer recursion failures are `binary_search::five_values`
+and `quicksort::three_values`. Both allow `MAX_SEQ_LEN = 0`. To sample
+the initial state at that endpoint, the writer calls a sequence
+generator that stops at 1 and otherwise recurs on its argument minus
+one. From zero every successful subtraction takes it farther from 1.
+The writer can reject this sample before unfolding the recursion.
+Both requests stay open. The diagnostic establishes no model violation.
+
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
 fault freedom, conservation and `within_stock`. Both use author-supplied
 `inductive` declarations, reported separately from checked duties.
@@ -149,6 +206,53 @@ values range up to `MAX_NAT`. `braf::braf` recursively pads a buffer to
 `BUFF_SZ`, and `majority::three_values` recursively builds the set of
 sequences up to `BOUND`. None reaches the guard check.
 
+### Three preservation failures
+
+All three requests cover `0..=9223372036854775807`. At `b3e614485` the
+number prover still left all three open. The installed driver asks for
+safety throughout the interval or a violation throughout it.
+`NumberClaim` itself takes a function of the number. These examples
+rule out both uniform answers the driver tries.
+
+* For `natural_stock::lost_unit` and `stock_ledger::lost_unit`, Lean
+  checked safety at zero and a violation over the entire positive
+  interval for each model. With no stock, neither action is enabled
+  and deadlock checking is off. With positive stock, reserve a unit
+  and lose it. The states in order are `(n, 0)`, `(n-1, 1)` and
+  `(n-1, 0)`. The last state breaks conservation.
+* For `die_harder::three_and_five`, Lean checked that `GOAL=0` breaks
+  `not_solved` in the initial state. For `GOAL=6` the engine exhausted
+  all 16 states without a failure in a copy with only that binding
+  changed. Fill, empty and pour keep each jug within its capacity
+  (3 or 5). The singleton Lean safety attempt at 6 stayed open.
+
+The five successful Lean checks passed the axiom audit. These narrower
+requests are diagnostic only. None counts as a result for the full range.
+
+### B-tree deadlock obligation
+
+For `btree::mc`, change just the phase of the initial state from
+`Ready` to `GetValue`. The arguments remain `NoArgs`. At both endpoints
+of `MAX_OCCUPANCY=2..=9223372036854775807`, Lean evaluation of
+`readC` and `Program.look` gave 28 successors and no failure at the
+actual start. At the modified state the type check and all five
+invariants still passed, but there were no successors and the reader
+reported deadlock. Only `get_value` accepts that phase and it requires
+`KeyOnly`. The step that enters this phase, `get_req`, supplies it.
+
+This is a counterexample to the deadlock obligation on the declared
+invariant. It says nothing about a reachable failure. An induction
+proof would have to exclude such states. The request stays open.
+
+The original writer was expanding the step before asking whether every
+state in the invariant could make progress. Checking the state duties
+first exposes the missing obligation. The writer also reuses the hint
+and searches concrete successors for a failure before reconstructing
+terms along the candidate path. The same kernel check still has to
+establish that trace for every number. On boat the number writer
+returned open in 256 CPU seconds. The separate count fallback stopped
+at Lean's heartbeat limit. Neither run changes the survey totals.
+
 ### Joint request
 
 The sole joint request was `ddmin::ddmin_unbounded`. It leaves
@@ -181,6 +285,29 @@ The other ten still exit 15. The eight `elevator` requests and one
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
 
+## Optional state fields
+
+Of the nine requests that stopped at a missing shape, six first encountered
+`Option`, two `Int` and one `Seq`. I reran the nine on Linux with the
+option change based on `c2db710d0`. All nine request digests matched the
+survey. Six advanced past the original refusal and **none newly proved**.
+
+| Source and varying type | Requests | Next obstacle |
+| --- | ---: | --- |
+| `acp_nb_wrong` (Participant), `flash_with_mutex` (Node), `kvstore` (Key) | 3 | Symbolic preservation lacks a kind for constructors with arguments. Cutoff enumeration could not establish a bound for a step. |
+| `key_value_store` (Key, small and medium), `kvstore` (Val) | 3 | A map keyed by a different type |
+| `lost_update` (Proc, one and two processes) | 2 | Still missing an integer shape |
+| `majority` (Value) | 1 | Still missing a sequence shape |
+
+The family reader follows the source type through `Option<T>` using V11's
+constructor order, an empty row for `None` and a single field of shape
+`T` for `Some`. The existing cutoff proof can use these rows directly.
+In the separate [reply map control](../../formal/experimental/f0/frontend/v11_family/controls/optional.spock),
+Lean established a cutoff of two and proved fault freedom and the invariant
+for every positive client count. With a write of `Some(false)`, Spock
+found a violation in two states and the family proof failed preservation.
+The CLI recipe `prove-scopes` exercises both cases.
+
 ## Fixed bindings that name atoms
 
 At `294e59d17`, after the [free name rule](../F0030-proof-direction.md#free-atom-names-approved-26-december-2026)
@@ -201,3 +328,56 @@ Its temporary names avoid even the original atoms, so an atom named
 `atom0` cannot hide the dependency. No request in this group can advance
 to a safety method under the current claim. A failed load earns no proof
 and supplies no reachable violation.
+
+## Set cardinality in symbolic preservation
+
+I repeated the three set requests from this survey on the experimental
+kernel route. All three request digests matched. One advanced and none
+newly proved under the CLI counting rule. All three still exit 15.
+
+For `museum_capacity::ticketed_entry`, varying `Visitor` over every positive
+count now checks fault freedom, deadlock freedom and `State::fits`. The
+reader still omits `symmetry@6`, so the result is incomplete. The proof
+uses the source's declared bound on the number inside. It never restricts
+the number of visitors. The CLI recipe `prove-sets` also checks an independent
+cache example with no omissions. On temporary copies of the museum,
+Spock found an invariant failure after weakening the guard and a deadlock
+after removing the exit. Neither received a family proof.
+
+Both `quorum_rational` requests still stop at the state with three sets.
+There is a further obstacle even if all three sets become representable.
+Initialization takes the powerset of the entire domain. At 55 nodes I
+checked that the reader's program for each model evaluates the initial
+action to a set budget gap. Spock also stopped during initialization with
+a limit error on 55-node copies. The cutoffs differ. Lean's
+`V11Core.opSubsets` accepts up to 54 elements and Spock's
+`spock_engine/src/rt.rs` accepts up to 20. Neither observation is a
+safety violation. Dropping large sizes would change the request.
+
+The other three refusals in the constructor group involve variants with
+payloads. The two `dijkstra_mutex` models need `Temp` and `two_phase`
+needs `TMState` and `Message`. They need reasoning about tags and fields
+even when those fields contain sets. The single-set proof does not apply.
+
+## Maps whose keys stay fixed
+
+The experimental symbolic method can split a map by the subset of keys
+present, in the reader's key order. It takes the finite key domain from
+the declaration. For integer keys it tries the literal integers in a
+direct initializer. These are candidate slots only. Initialization and
+every return must fit the cases, so a missing key cannot silently discard
+a write. Each occupied slot projects its own arbitrary value from a
+symbolic state. The proof checks the actual program at every positive
+size. The number of subsets grows exponentially in the fixed key count.
+
+I reran the nine requests from the map row above on macOS. All nine
+request digests matched the survey. All nine passed that first obstacle
+in symbolic preservation, one checked a new duty and none changed from
+exit 15 to exit 0. The cutoff method is unchanged.
+
+| Source | Varying type | Requests | Result |
+| --- | --- | ---: | --- |
+| `seat_reservations` | `Guest` | 1 | Fault freedom in all four occupancy cases. The step property `bookings_kept` remains omitted. |
+| `wait_for_deadlock` | `Tx` | 2 | The integer-keyed holder map is followed by a waiting map keyed by the varying type. The two representations cannot yet be combined. |
+| `flash_with_mutex` | `Data` | 2 | A set in the directory needs a representation. |
+| `key_value_store` | `TxId` or `Val` | 4 | A set of transactions needs a representation. |

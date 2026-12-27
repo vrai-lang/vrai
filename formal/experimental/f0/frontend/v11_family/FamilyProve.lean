@@ -27,6 +27,10 @@ def shapeOf (env : Env) (d : Nat) : Nat → Ty → MetaM Sh
       if i == d then return .atom
       let rows ← ofM "constructors" (signature env i)
       pure (.data (← rows.mapM fun row => row.mapM fun (_, t) => shapeOf env d n t))
+    -- V11Elab compiles a tuple as constructor zero with its components in order.
+    | .tuple ts => return .data [← ts.mapM (shapeOf env d n)]
+    -- V11 represents None as constructor 0 and Some as constructor 1 with one field.
+    | .opt t => return .data [[], [← shapeOf env d n t]]
     | .set t => return .set (← shapeOf env d n t)
     | .map k v => do
       unless sameTy depth k (.data d) do throwError "a map from another type than the one that varies"

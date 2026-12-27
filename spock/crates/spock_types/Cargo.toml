@@ -13,7 +13,7 @@ experimental-certified-run = []
 experimental-source-certificate = []
 # Ghost carriers and the `covers` setting, which the history family needs and nothing else.
 experimental-ghost-carriers = []
-# Struct patterns in `let`, the only upstream form the compatibility profile admits.
+# Struct patterns in `let`.
 experimental-struct-lets = []
 # Functions with type parameters, and nothing else that the comparison below admits.
 experimental-generic-functions = []

@@ -39,6 +39,97 @@ theorem Tree.safeRC {g m route scope c} {all : Tree} (bound : BoundR g m route s
     SafeR g m route scope :=
   V11.safeR bound (Tree.safeSC (boundS_of_boundR bound) starts body steps) (insideC starts body) first refines
 
+/-! ## A single evaluation of the source per state
+
+The three checks in a refinement slice all need the very same `Program.look`.
+Splitting them across kernel declarations loses the result of that reduction.
+Share the raw successor list, including duplicates and targets outside constraints.
+The result projects back to the original three premises of `safeR`. -/
+
+namespace Fast.Joint
+
+def step (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  let s := c.steps
+  match s.context.base.look v with
+  | .ok (ws, none) =>
+    (if bounded then admitted s.context none v && FastC.lands s.context all (some v) ws ns
+     else hits all ws ns) &&
+    (s.properties.isEmpty || ws.all (s.keeps v)) &&
+    c.refined.all fun r => match r.look v with
+      | .ok (a, xs) => ws.all (r.follows all a xs)
+      | _ => false
+  | _ => false
+
+def Stepped (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) : Prop :=
+  (if bounded then FastC.Stepped c.steps.context all v else Fast.Stepped c.steps.context.base all v) ∧
+  c.steps.heldAt v = true ∧ goodR c all v = true
+
+theorem step_sound {bounded c all v ns} (h : step bounded c all v ns = true) :
+    Stepped bounded c all v := by
+  simp only [step] at h
+  split at h
+  next ws look =>
+    simp only [Bool.and_eq_true] at h
+    refine ⟨?_, ?_, ?_⟩
+    · cases bounded
+      · exact Fast.step_sound (ns := ns) (by simp only [Fast.step, look]; exact h.1.1)
+      · exact FastC.step_sound (ns := ns) (by simp only [FastC.step, look]; exact h.1.1)
+    · simp only [StepContext.heldAt, look]
+      rcases Bool.or_eq_true _ _ |>.mp h.1.2 with empty | kept
+      · exact List.all_eq_true.mpr fun _ _ =>
+          StepContext.keeps_iff.mpr (StepContext.judge_nil (List.isEmpty_iff.mp empty) _)
+      · exact kept
+    · apply List.all_eq_true.mpr
+      intro r hr
+      have k := List.all_eq_true.mp h.2 r hr
+      simp only [Refined.goodAt, look]
+      exact k
+  next => cases h
+
+def cover (bounded : Bool) (c : RefineContext) (all : Tree) : Tree → Slots → Bool
+  | .leaf, .leaf => true
+  | .node l v r, .node a ns b =>
+    cover bounded c all l a && (step bounded c all v ns && cover bounded c all r b)
+  | _, _ => false
+
+def Covered (bounded : Bool) (c : RefineContext) (all t : Tree) : Prop :=
+  (if bounded then FastC.Covered c.steps.context all t else Fast.Covered c.steps.context.base all t) ∧
+  Held c.steps t ∧ Refines c all t
+
+theorem Covered.node {bounded c all l v r} (a : Covered bounded c all l)
+    (b : Stepped bounded c all v) (d : Covered bounded c all r) :
+    Covered bounded c all (.node l v r) := by
+  refine ⟨?_, Held.node a.2.1 b.2.1 d.2.1, Refines.node a.2.2 b.2.2 d.2.2⟩
+  cases bounded
+  · exact Fast.Covered.node a.1 b.1 d.1
+  · exact FastC.Covered.node a.1 b.1 d.1
+
+theorem covered {bounded c all} : ∀ {t s}, cover bounded c all t s = true → Covered bounded c all t
+  | .leaf, _, _ => by
+    refine ⟨?_, rfl, rfl⟩
+    cases bounded <;> exact fun _ m => False.elim m
+  | .node .., .leaf, h => by cases h
+  | .node l v r, .node a ns b, h => by
+    simp only [cover, Bool.and_eq_true] at h
+    exact Covered.node (covered h.1) (step_sound h.2.1) (covered h.2.2)
+
+open Lean Elab Command in
+/-- Use the existing slots and slice boundaries for all three obligations. -/
+elab "refineslice " bounded:ident path:str at_:str : command => do
+  let (kind, mode) ← match bounded.getId with
+    | `plain => pure (states, mkConst ``false)
+    | `constrained => pure (perState, mkConst ``true)
+    | _ => throwError "expected plain or constrained"
+  let k := { kind with
+    space := `F0.V11.Fast.Joint
+    claim := ``Stepped
+    check := ``step
+    sound := ``step_sound
+    context := [mode, mkConst `mapped] }
+  k.slice path.getString at_.getString
+
+end Fast.Joint
+
 /-! ## Slices -/
 
 open Lean Elab Command in
