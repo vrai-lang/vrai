@@ -95,6 +95,11 @@ those paths to check which actions the model can call and keeps the spec
 reference in place. It refuses a missing spec, a second behavior setting,
 inline fairness or a refinement alongside that reference.
 
+A consuming action of a plain trait can return `(Self, data)` or
+`(data, Self)`. In a pair binding, the declared position of `Self` tells
+the reader which local owns the instance. The other component must be
+ordinary data. Effects still require the instance first.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
