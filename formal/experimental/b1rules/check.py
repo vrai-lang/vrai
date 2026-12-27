@@ -67,6 +67,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
     ("hour_clock", SPECS / "hour_clock.spock", None),
     ("toggle", HERE / "toggle.spock", None),
     (
+        "emptyDraw",
+        HERE / "toggle.spock",
+        ("Self { ..self, on: self.on }", "any d in 0..-9223372036854775808 { self }"),
+    ),
+    (
         "exclusiveMin",
         HERE / "toggle.spock",
         ("Self { ..self, on: self.on }", "any d: 0..-9223372036854775808 { self }"),
@@ -109,6 +114,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         (
             "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
             "any d: 0..2 { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "exclusiveDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in 0..2 { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
         ),
     ),
     (

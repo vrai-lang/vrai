@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def exclusiveDraw : Graph := graph% "exclusiveDraw"
+def exclusiveDrawCtx := ((ready exclusiveDraw "toggle").get (by decide +kernel)).1
+
+theorem exclusiveDraw_translates : Translates exclusiveDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce exclusiveDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem exclusiveDraw_masked : SourceSem.step exclusiveDrawCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem exclusiveDraw_fault : SourceSem.step exclusiveDrawCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
 def exclusiveType : Graph := graph% "exclusiveType"
 def exclusiveTypeCtx := ((ready exclusiveType "toggle").get (by decide +kernel)).1
 
@@ -519,5 +530,14 @@ theorem intChoice_fault : SourceSem.step intChoiceCtx (bit false) =
 
 theorem exclusiveMin_refused : accepted (graph% "exclusiveMin") "toggle" = false := by
   decide +kernel
+
+def emptyDraw : Graph := graph% "emptyDraw"
+def emptyDrawCtx := ((ready emptyDraw "toggle").get (by decide +kernel)).1
+
+theorem emptyDraw_translates : Translates emptyDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce emptyDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem emptyDraw_skipped : SourceSem.step emptyDrawCtx (bit true) =
+    .done [bit false,bit false] false := by rfl'
 
 end B1.V1.Actions.Rules.Controls
