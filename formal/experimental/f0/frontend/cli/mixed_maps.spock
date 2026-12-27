@@ -1,0 +1,28 @@
+type Worker;
+type Slot;
+
+struct Assignments {
+    last: Map<Slot, Worker>,
+    assigned: Map<Worker, Slot>,
+}
+
+impl Assignments {
+    action init() -> Assignments { Assignments { last: {}, assigned: {} } }
+
+    action next(self) -> Assignments {
+        any w: Worker, k: Slot {
+            Self {
+                last: self.last.update(k, w),
+                assigned: self.assigned.update(w, k),
+            }
+        }
+    }
+}
+
+model jobs {
+    type Slot = {day, night};
+    type Worker = {ada, bea};
+    init = Assignments::init;
+    next = Assignments::next;
+    deadlock = true;
+}

@@ -149,11 +149,12 @@ def Layout.fixed (l : Layout) (k : Ty) : Bool :=
 def Layout.hasFixedCollection (l : Layout) : Bool :=
   l.depends (fun | .map k _ | .set k => l.fixed k | _ => false) depth l.state
 
-/-- Each subset in key order, including the empty and total maps. Each
-entry has its own arbitrary value. Closure checks the actual key order,
+/-- Keep varying keys symbolic. For fixed keys, take each subset in key
+order, including the empty and total maps. Each entry has its own arbitrary
+value. Closure checks the actual key order,
 presence guards, reads and writes, including insertions into partial maps. -/
 private def mapCases (l : Layout) (x : Expr) (k : Ty) : MetaM (List Expr) := do
-  unless l.fixed k do throwError "a map also needs keys from the varying domain"
+  unless l.fixed k do return [listCase x]
   let keys ← match k with
     | .int | .nat => pure l.integers
     | _ => do
