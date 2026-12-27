@@ -1277,7 +1277,10 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
         | [x, y] => some (resume x y)
         | _ => none
     match k with
-    | .try_ e => return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
+    | .try_ e =>
+      -- In f(g(x)?)? the inner return can skip the outer call entirely.
+      if let some step := follow e ExprKind.try_ then return step
+      return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
     | .tuple xs => strict xs (some ∘ ExprKind.tuple)
     | .seq xs => strict xs (some ∘ ExprKind.seq)
     | .set xs => strict xs (some ∘ ExprKind.set)
