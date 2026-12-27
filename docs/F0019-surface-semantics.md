@@ -712,6 +712,11 @@ For an action result bound by a pattern, the reader follows Spock's `lower_step_
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
 
+The experimental f0 linker checks the path of each imported file against
+its module and source root. Spock represents the current directory as
+`.` but gives a sibling import the path `bounds.spock`. The linker checks
+that relative path exactly, including any subdirectories in the module.
+
 When the entry file directly imports the same leaf module with different givens,
 the experimental f0 linker gives each use its own declarations, as in Spock's
 `lower.rs`. A refinement map for one instance cannot stand in for the map of a

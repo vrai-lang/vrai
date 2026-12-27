@@ -134,7 +134,10 @@ def scopes (g : Graph) (instances : Bool := false) : Check (List Scope) := do
       let some m := f.module | throw "missing module"
       let parts := moduleParts m
       require (parts.all fun x => !x.isEmpty && !hasChar x '/' && !hasChar x '.') "invalid module"
-      require (f.path == g.root ++ "/" ++ String.intercalate "/" parts ++ ".spock") "module path"
+      -- SourceRoot.dir_path reports "." for the current directory, but
+      -- module_file joins the module onto an empty path in that case.
+      let prefixPath := if g.root == "." then "" else g.root ++ "/"
+      require (f.path == prefixPath ++ String.intercalate "/" parts ++ ".spock") "module path"
   let units ← g.files.mapM fun f => describe f (f.path == g.entry)
   apart (units.flatMap (·.symbols)) (·.target) [] "canonical name collision"
   let all ← units.mapM (scope units)
