@@ -193,6 +193,12 @@ broken return that changes the winner. The nomination variant checks
 the board before choosing a worker. Lean keeps the witnesses for all
 successful guards before applying the same rule to the choice.
 
+A worker can also add or remove itself from an input set. When a
+view omits that worker, union and difference with its singleton
+preserve membership for every retained worker. Intersection can
+remove other workers. The `prove-cutoff` recipe checks all three
+operations on [access grants](../formal/experimental/f0/frontend/v11_family/controls/access.spock).
+
 For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
 managers update their own entries, while a transaction manager can
