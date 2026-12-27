@@ -118,14 +118,30 @@ own view at that shape, and the body is checked at the very same shape. -/
 def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
   (.bool :: localShapes Γ).find? fun s => vs.all s.still
 
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
+/-- A literal can fit several shapes. Try another when a candidate
+accepts the literals but does not support the body. -/
+def withFixed {α} (Γ : List Sh) (vs : List V) (check : Sh → Option α) : Option α :=
+  (.bool :: localShapes Γ).findSome? fun s => if vs.all s.still then check s else none
+
+theorem withFixed_spec {α Γ vs} {check : Sh → Option α} {x}
+    (h : withFixed Γ vs check = some x) : ∃ s, vs.all s.still = true ∧ check s = some x := by
+  obtain ⟨s, _, hs⟩ := List.exists_of_findSome?_eq_some h
+  split at hs <;> try cases hs
+  exact ⟨s, by assumption, hs⟩
+
+theorem Seen.literal {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = true)
     (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
     Seen N Γ env l fun is env' => Q is (v :: env') := by
   obtain ⟨k, js, e, len, show_⟩ := seen
   refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
+  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp choice v mem), r⟩
+
+theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
+    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
+    Seen N Γ env l fun is env' => Q is (v :: env') := by
   unfold fixedChoice at choice
   have all := List.find?_some choice
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
+  exact Seen.literal all mem seen
 
 /-! ## Quantifiers -/
 
@@ -197,7 +213,7 @@ def fixedWidth (b : Bool) (w : Wd) : Nat → Wd
     ⟨lmax w.t (lplus pass u.t), lmax w.f (lplus pass u.f), max w.x (pass.getD 0 + u.x)⟩
 
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
-  (fixedChoice Γ vs).bind fun s => (body s).map fun w => fixedWidth b w vs.length
+  withFixed Γ vs fun s => (body s).map fun w => fixedWidth b w vs.length
 
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
@@ -324,7 +340,7 @@ private theorem fixed_stop (b : Bool) (w : Wd) (n : Nat) (r : Res V) :
     rw [e]
     exact .nat (Nat.le_max_left _ _)
 
-private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice Γ vs = some s)
+private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : List.all vs (Sh.still s) = true)
     (h : Shows P N (s :: Γ) n body w) {k} (le : n ≤ k) (env) :
     let f := fun (M : Nat) (e : List V) (v : V) => eval (P M) k (v :: e) (fill M body)
     Seen N Γ env ((fixedWidth b w vs.length).lim (quant b (f N env) vs)) fun is env' =>
@@ -343,7 +359,7 @@ private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice �
     intro mem
     have first : Seen N Γ env (w.lim (f N env v)) fun is env' =>
         SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
-      Seen.fixed choice (mem (List.mem_cons_self ..)) (h k le (v :: env))
+      Seen.literal choice (mem (List.mem_cons_self ..)) (h k le (v :: env))
     rw [List.length_cons]
     by_cases go : f N env v = .ok (.bool b)
     · rw [quant_go go]
@@ -548,14 +564,14 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         have : n ≠ 0 := by rintro rfl; cases h
         omega⟩
       exact quant_seen false (wid_seen T h) q (k := k + 1) (by omega) env
-    · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
+    · obtain ⟨s, choice, h⟩ := withFixed_spec h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
       exact fixed_seen true choice (wid_seen T hu) (k := k + 1) (by omega) env
-    · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
+    · obtain ⟨s, choice, h⟩ := withFixed_spec h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by

@@ -213,6 +213,9 @@ A choice from a fixed literal domain can use the same value in every view
 when Lean checks that each value is preserved by restriction. A deadlock
 then needs evidence for every alternative, including every fixed subset
 when the choice ranges over a fixed powerset.
+For `all` and `exists` over fixed lists, overlapping constructor tags
+can give several candidate shapes. The checker accepts a candidate only
+when it fits every literal and supports the quantified body.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 For experimental requests, syntax errors exit 2. Invalid input, checker
