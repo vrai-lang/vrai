@@ -423,7 +423,7 @@ theorem inf_rel (W : Win N is) : ∀ {n Γ e s}, inf n Γ e = some s → Agree N
           find_tab (Nat.zero_le j) (by omega : j < 0 + is.length)]
         exact r j i at_
       · split at h <;> cases h
-        rename_i size key _ _ _
+        rename_i size key _ _ _ _
         have keyShape : key.same (.data (List.replicate size [])) = true := by assumption
         have e2 : inf n Γ x = some key := by assumption
         have e1 : inf n Γ m = some (.keyed size s) := by assumption
@@ -451,6 +451,11 @@ theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem 
   rw [Bool.eq_iff_iff, mem_iff, mem_iff]
   exact h
 
+private theorem ValidSet.filter {k s xs} (h : ValidSet k s xs) (p : V → Bool) :
+    ValidSet k s (xs.filter p) :=
+  ⟨fun e => ⟨ascending_filter p (h.1 e).1, fun v m => (h.1 e).2 v (List.mem_filter.mp m).1⟩,
+   fun o v m => h.2 o v (List.mem_filter.mp m).1⟩
+
 /-- Intersection and difference both keep elements according to membership
 in the second set. Membership agrees at every retained element. -/
 theorem filter_rel (test : Bool → Bool) {s v w v' w'}
@@ -458,9 +463,9 @@ theorem filter_rel (test : Bool → Bool) {s v w v' w'}
     SameR (Rel N is (.set s))
       (opLists (fun xs ys => .ok (.list (xs.filter fun x => test (mem x ys)))) [v, v'])
       (opLists (fun xs ys => .ok (.list (xs.filter fun x => test (mem x ys)))) [w, w']) := by
-  obtain ⟨xs, ys, rfl, rfl, r⟩ := a
-  obtain ⟨xs', ys', rfl, rfl, r'⟩ := b
-  refine ⟨_, _, rfl, rfl, fun x y e => ?_⟩
+  obtain ⟨xs, ys, rfl, rfl, vx, vy, r⟩ := a
+  obtain ⟨xs', ys', rfl, rfl, _, _, r'⟩ := b
+  refine ⟨_, _, rfl, rfl, vx.filter _, vy.filter _, fun x y e => ?_⟩
   rw [List.mem_filter, List.mem_filter, r x y e, mem_same (r' x y e)]
 
 /-- The map that gives each atom `v`. -/

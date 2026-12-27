@@ -249,7 +249,7 @@ class TemporalSlices(unittest.TestCase):
                     listedSteps=False, constrained=False, temporal=True, behavior=False,
                     fair=False, past=False, branching=False, chances=False, confined=False,
                     composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
-        modules = check["slices"](plan)
+        modules = check["slices"](plan, {})
         # Two passes over four slices. The ways share one of those passes.
         self.assertEqual(sum(body.count("eachslice ") for _, body in modules.values()), 8)
         proof = modules["Verify"][1]
@@ -609,7 +609,7 @@ class SlotBatching(unittest.TestCase):
             inputs: dict[str, bytes] = {}
             refused = set()
 
-            def compile_part(lean: Path, lib: Path, where: Path, name: str) -> float:
+            def compile_part(lean: Path, lib: Path, where: Path, name: str, *, charge: None = None) -> float:
                 text = (where / f"{name}.lean").read_text()
                 if 'slots_0001.json' in text and text.count("heldslice") > 1:
                     refused.add(name)
