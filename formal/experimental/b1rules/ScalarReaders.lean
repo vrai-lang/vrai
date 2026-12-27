@@ -110,7 +110,7 @@ theorem simpleReads : Scalars cs ctx simple (Own cs ctx) := by
   · obtain ⟨ok,lex,fee,room⟩ := parts hit
     exact ReadAt.emit (mode := .method cs) (closedAt ok) g.2.1 lex fee h room safe
 
-/-- Remainder, conjunction and membership in two written integers. -/
+/-- Checked arithmetic, comparisons, short-circuit logic and two-integer membership. -/
 def extended : Reads := fun env e => do
   let (v,q) ← Extension.read env [] true 127 e
   guard (decide (q.height ≤ 256))

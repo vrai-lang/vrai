@@ -134,4 +134,18 @@ theorem toggle_masked : SourceSem.step toggleCtx (bit true) =
 theorem toggle_fault : SourceSem.step toggleCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+-- The producer reverses the operands of >. A left fault must survive the swap.
+def greater : Graph := graph% "greater"
+def greaterCtx := ((ready greater "calls").get (by decide +kernel)).1
+
+theorem greater_translates : Translates greater "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce greater "calls").get (by decide +kernel)) (by rfl')
+theorem greater_enabled : SourceSem.step greaterCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem greater_equal : SourceSem.step greaterCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem greater_fault : SourceSem.step greaterCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

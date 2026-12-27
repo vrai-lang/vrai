@@ -55,7 +55,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     match e with
     | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
-    | .mk (.binary .lt a b) _ => binary .int .flag (child a) (child b)
+    | .mk (.binary .lt a b) _ | .mk (.binary .gt a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
@@ -135,37 +135,51 @@ theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
           | fault => exact .fault
           | ok sb => cases sb with | int j => first | exact quotient i j | exact remainder i j
 
-theorem lessResult (x : Result mode bs ctx l s ρ a .int u ta)
+-- The producer has a single strict comparison. A reversed comparison
+-- must preserve a fault even when it moves to the second operand.
+inductive Comparison (a b : Machine.Term) : BinaryOp → Machine.Term → Prop where
+  | lt : Comparison a b .lt (.lt a b)
+  | gt : Comparison a b .gt (.lt b a)
+
+theorem comparisonResult {op t} (rule : Comparison ta tb op t)
+    (x : Result mode bs ctx l s ρ a .int u ta)
     (y : Result mode bs ctx l s ρ b .int v tb) :
-    Result mode bs ctx l s ρ (.mk (.binary .lt a b) sp) .flag (node [u,v]) (.lt ta tb) := by
-  constructor
-  · intro n hn
-    obtain ⟨_,rfl,_,_⟩ := room hn
-    exact .flag
-  · intros; rfl
-  · exact .inl rfl
-  · intro Γ scope Φ
-    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
-    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
-    cases Option.some.inj ht
-    cases Option.some.inj hw
-    exact ⟨.bool,rfl,⟨.lt p q⟩⟩
-  · intro xs n hn depth δ
-    obtain ⟨m,rfl,ha,hb⟩ := room hn
-    have ca := x.run xs m ha depth δ
-    have cb := y.run xs m hb depth δ
-    rw [SourceSem.eval,Machine.Term.evalIn]
-    simp only [SourceSem.support]
-    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
-    generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
-    cases ca with
-    | fault => exact .fault
-    | ok sa =>
-      cases sa with
-      | int i =>
+    Result mode bs ctx l s ρ (.mk (.binary op a b) sp) .flag (node [u,v]) t := by
+  cases rule
+  all_goals
+    constructor
+    · intro n hn
+      obtain ⟨_,rfl,_,_⟩ := room hn
+      exact .flag
+    · intros; rfl
+    · exact .inl rfl
+    · intro Γ scope Φ
+      obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+      obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+      cases Option.some.inj ht
+      cases Option.some.inj hw
+      first | exact ⟨.bool,rfl,⟨.lt p q⟩⟩ | exact ⟨.bool,rfl,⟨.lt q p⟩⟩
+    · intro xs n hn depth δ
+      obtain ⟨m,rfl,ha,hb⟩ := room hn
+      have ca := x.run xs m ha depth δ
+      have cb := y.run xs m hb depth δ
+      rw [SourceSem.eval,Machine.Term.evalIn]
+      simp only [SourceSem.support]
+      generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+      generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+      cases ca with
+      | fault =>
         cases cb with
         | fault => exact .fault
-        | ok sb => cases sb with | int j => exact .ok (.flag (decide (i < j)))
+        | ok sb => cases sb with | int => exact .fault
+      | ok sa =>
+        cases sa with
+        | int i =>
+          cases cb with
+          | fault => exact .fault
+          | ok sb =>
+            cases sb with
+            | int j => first | exact .ok (.flag (decide (i < j))) | exact .ok (.flag (decide (j < i)))
 
 theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :
