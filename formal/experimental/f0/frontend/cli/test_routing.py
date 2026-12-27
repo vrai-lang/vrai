@@ -63,6 +63,19 @@ class Routing(unittest.TestCase):
         self.asked.clear()
         self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
 
+    def test_unproved_response_slices_leave_the_safety_projection_available(self) -> None:
+        projection = said("verified-projected", "finite", "properties", "fairness")
+        search = self.check["searched"]
+        for failure in ["Confine0Data failed", "Confine1At010 failed", "Confine0 failed"]:
+            def attempt(lean, lib, request, *args, **kwargs):
+                if "temporal" in request["engine"]:
+                    return dict(status="unverified", reason=failure)
+                return projection
+
+            search.__globals__["attempt"] = attempt
+            engine = dict(temporal=dict(answers=["holds"]), certificate={})
+            self.assertEqual(search(Path("lean"), Path("lib"), REQUEST | dict(engine=engine)), projection)
+
     def test_history_proof_can_strengthen_a_projection_or_fall_back_to_it(self) -> None:
         engine = dict(large=True, history=True)
         partial = said("verified-projected", "induction", "properties")

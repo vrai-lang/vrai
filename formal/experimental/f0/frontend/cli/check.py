@@ -154,7 +154,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Fair\d*|Keep|(?:Continuation|Ways|Product\d+)(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Fair\d*|Keep|(?:Confine\d*|Continuation|Ways|Product\d+)(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -810,9 +810,14 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
 theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["holding"]) if i not in plan.get("suffixes", [])
              } if plan["behavior"] else statewise(plan, depth, sliced)
-    older |= {f"Confine{i}": f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
-theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := kernel_rfl%
-""" for i, key in enumerate(plan["within"])}
+    for i, key in enumerate(plan["within"]):
+        name = f"Confine{i}"
+        statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
+        if plan.get("responsePieces"):
+            older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
+        else:
+            older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
+                           + statement + "kernel_rfl%\n")
     past = {f"Recall{i}": f"""def history{i} : Kept := kept% "past.json" {json.dumps(key)}
 theorem recalled{i} : provesP recalling (recalledAt% {i}) {table} history{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["recalled"])}
@@ -837,6 +842,10 @@ class StateCheck(NamedTuple):
 
 
 def state_checks(plan: dict) -> dict[str, StateCheck]:
+    if plan.get("responsePieces"):
+        return {f"Confine{i}": StateCheck(f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
+noncomputable def waiting{i} : V → Bool := SuffixQ.row confining (boundAt% {i}) within{i}
+""", f"q{i}", f"u{i}", f"waiting{i}") for i, key in enumerate(plan["within"])}
     if plan.get("continuation"):
         return {"Continuation": StateCheck("""def continuing : TemporalContext :=
   continuingOf% (mappedOf% (steppedOf% context))
@@ -1533,6 +1542,8 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
                         lambda name: compile_module(lean, lib, job, name), HEAVY)
     subject = (HERE / "Subject.lean").read_text()
+    if plan.get("responsePieces"):
+        subject = "import V11ConfinedFast\n" + subject
     if plan.get("fairPieces"):
         subject = "import FairPieces\n" + subject
     if plan["composed"]:

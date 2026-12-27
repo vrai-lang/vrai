@@ -53,7 +53,17 @@ starting at every state in the checked table. Every position of an admitted beha
 For example, a response only needs a product starting where its trigger holds and the goal has yet to hold.
 The checker still verifies each stutter, admitted successor, fairness condition and continuation. A failing
 suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
-The CLI's `confined_suffixes` group in `just exercise-some` exercises both outcomes.
+Above the full-product search limit, the experimental driver tries selected occurrences made
+entirely of atomic `leads_to` duties. It seeds each product at unanswered triggers and follows
+every admitted successor and stutter while the reply is outstanding, even after the trigger
+disappears. All conjuncts and binder instances in one occurrence share the 512 pending states
+and 1,250 arcs. Each instance keeps the reader's own bound values.
+
+The kernel checks predicate values, product starts and fair continuations on the same slices
+as safety. Only the product edges and emptiness proof use the smaller pending set. Sampling
+can help find a fair loop, but every reachable state needs a checked route to one. The result
+says nothing about whether a trigger occurs or how long a reply takes. Open siblings stay open.
+The CLI groups `confined_suffixes` and `pending_responses` in `just exercise-some` exercise both paths.
 
 ## Models
 

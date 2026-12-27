@@ -104,6 +104,124 @@ def waysQ (c : ConfinedContext) (states : List V) : Except (V × Option Dead) (M
     let (_, order, p) := solve x.conds (List.range n.nodes.size) n.arcs
     .error (v, n.finishBy step x order (p 0))
 
+private abbrev ContinuationEdges := Std.TreeMap V (List V) V.cmp
+
+/-- A prefix of a breadth-first walk. Count stutters against the arc budget.
+Omitting an edge can lose a witness but cannot certify a spurious one:
+marks still use raw enabling, and the kernel checks every loop again. -/
+private def sampleQ (nodes arcs : Nat) (edges : ContinuationEdges) (starts : List V) : ContinuationEdges := Id.run do
+  let mut graph : ContinuationEdges := ∅
+  let mut todo := starts.toArray
+  let mut i := 0
+  let mut left := arcs
+  while h : i < todo.size do
+    if graph.size ≥ nodes || left == 0 then break
+    let v := todo[i]
+    i := i + 1
+    if graph.contains v then continue
+    let ws := (edges.getD v []).take (left - 1)
+    left := left - 1 - ws.length
+    graph := graph.insert v ws
+    todo := todo ++ ws.toArray
+  return graph
+
+private def loopsInQ (nodes arcs : Nat) (c : ConfinedContext) (edges : ContinuationEdges) : List (Loop V) :=
+  let g := sampleQ nodes arcs edges (c.base.starts.filter (admitted c.context none))
+  let x : Product := ⟨c.strict, fun _ _ => false, []⟩
+  let n := unfoldBy (fun v => (g.getD v []).filter g.contains) x (g.keys.map (·, []))
+  let (fair, _) := solve x.conds (List.range n.nodes.size) n.arcs
+  fair.filterMap fun arcs => do
+    let l ← lassoIn x.conds { n with arcs } (arcs.map (·.src)) arcs
+    pure (shorten c.fairly l)
+
+/-- Witness fair continuation over the admitted part of a closed safety table. -/
+def routesQ (nodes arcs : Nat) (c : ConfinedContext) (states : List V) : Option (Map Way) := do
+  let edges : ContinuationEdges := states.foldl (fun acc v => acc.insert v (onward c.context v)) ∅
+  let back := edges.toList.foldl (fun (acc : ContinuationEdges) (v, ws) =>
+    ws.foldl (fun a w => a.insert w (v :: a.getD w [])) acc) ∅
+  let mut ways : Std.TreeMap V Way V.cmp := ∅
+  let mut todo := #[]
+  -- Check stationary continuations locally, even in components outside
+  -- the sample. Only raw disabledness justifies staying at a state.
+  for v in states do
+    if c.fairness.clauses.all (fun k => c.fairness.idle k v) then
+      ways := ways.insert v (.loop ⟨[], v, []⟩)
+      todo := todo.push (v, 0)
+  let mut i := 0
+  for sampleLoops in [false, true] do
+    if sampleLoops then
+      if ways.size == states.length then break
+      for l in loopsInQ nodes arcs c edges do
+        unless ways.contains l.head do
+          ways := ways.insert l.head (.loop l)
+          todo := todo.push (l.head, 0)
+    while h : i < todo.size do
+      let (w, n) := todo[i]
+      i := i + 1
+      for v in back.getD w [] do
+        unless ways.contains v do
+          ways := ways.insert v (.step (n + 1) w)
+          todo := todo.push (v, n + 1)
+  guard (states.all ways.contains)
+  pure (treeOf ways.toList)
+
+private structure PendingQ where
+  ids : Std.TreeMap V Nat V.cmp := ∅
+  todo : Array V := #[]
+  arcs : Array Arc := #[]
+
+private def PendingQ.add (g : PendingQ) (v : V) : PendingQ :=
+  if g.ids.contains v then g else
+    { g with ids := g.ids.insert v g.todo.size, todo := g.todo.push v }
+
+/-- A bad suffix of an atomic response has a single guess: the goal stays
+false. Start at every unanswered trigger, then keep that guess on every
+admitted move, including stutters, until the reply, even if the trigger
+has disappeared. Emit the ordinary product for the selected duty. -/
+private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : Form Nat)
+    (nodes arcs : Nat) : Except String (Nat × Dead) := do
+  let .leadsTo (.atom trigger) (.atom goal) := p | throw "expected an atomic response"
+  let .always f := p.plain | throw "expected a response suffix"
+  let x := c.product (j.about p) f
+  let mut g : PendingQ := {}
+  for v in states do
+    unless j.answered p v do throw "undefined response predicate"
+    if x.values trigger v && !x.values goal v then
+      if g.todo.size ≥ nodes then throw "pending state budget"
+      g := g.add v
+  let mut i := 0
+  while h : i < g.todo.size do
+    let v := g.todo[i]
+    for w in v :: onward c.context v do
+      if x.values goal w then continue
+      if g.arcs.size ≥ arcs then throw "pending arc budget"
+      if !g.ids.contains w && g.todo.size ≥ nodes then throw "pending state budget"
+      g := g.add w
+      let some k := g.ids.get? w | throw "missing pending successor"
+      g := { g with arcs := g.arcs.push ⟨i, k, x.marks v [true] w⟩ }
+    i := i + 1
+  let net : Net := ⟨g.todo.map (·, [true]), g.arcs.toList⟩
+  let (fair, order, proof) := solve x.conds (List.range net.nodes.size) net.arcs
+  unless fair.isEmpty do throw "fair pending cycle"
+  let some dead := net.finishBy (onward c.context) x order (proof 0) | throw "incomplete response"
+  unless dead.arcs.length == g.arcs.size do throw "inconsistent pending arcs"
+  return (net.nodes.size, dead)
+
+/-- Charge all conjuncts and binder instances of one occurrence together.
+The full safety table and continuation witnesses are shared. -/
+def responsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
+    Except String (List Dead) := do
+  let mut remaining := nodes
+  let mut left := arcs
+  let mut proofs := []
+  for duty in j.duties do
+    let .live p := duty | throw "expected response duties"
+    let (count, dead) ← pendingQ c states j p remaining left
+    remaining := remaining - count
+    left := left - dead.arcs.length
+    proofs := dead :: proofs
+  return proofs.reverse
+
 private def productQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) (f : Plain) (initial : List V)
     (suffix : Bool) : Except (Option (Loop V)) Dead := do
   let x := c.product (j.about p) f

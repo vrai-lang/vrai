@@ -194,59 +194,60 @@ def leadsQ (c : ConfinedContext) (ways : Map Way) (v : V) : Way → Bool
   | .loop l => l.stem.isEmpty && l.head.same v && c.fairly l
   | .step n w => mem w (onward c.context v) && match ways.find w with | some x => Nat.blt x.left n | none => false
 
-/-- Every state of the set has a way, and every way leads to a fair loop by admitted steps. -/
-def closesQ (c : ConfinedContext) (all : Tree) (ways : Map Way) : Bool :=
-  (all.every fun v => (ways.find v).isSome) && ways.toList.all fun x => leadsQ c ways x.1 x.2
-
 theorem ConfinedContext.Continues.before {c : ConfinedContext} {v w} (h : c.Continues w) (e : c.context.Moves v w) :
     c.Continues v := by
   obtain ⟨σ, rfl, runs, fair⟩ := h
   refine ⟨fun | 0 => v | n + 1 => σ n, rfl, fun | 0 => e | n + 1 => runs n, ?_⟩
   exact (Fairness.fair_shift (n := 1) fun i => by rw [Nat.add_comm]).mpr fair
 
-theorem waysQ_sound {c : ConfinedContext} {ways} (h : ∀ x ∈ ways.toList, leadsQ c ways x.1 x.2 = true) :
-    ∀ n v x, ways.find v = some x → x.left ≤ n → c.Continues v := by
-  intro n
-  induction n with
-  | zero =>
-    intro v x found le
-    have k := h _ (Map.mem_of_find found)
-    cases x with
-    | loop l =>
-      simp only [leadsQ, Bool.and_eq_true] at k
-      obtain ⟨⟨none, head⟩, fair⟩ := k
-      obtain ⟨runs, fair⟩ := ConfinedContext.fairly_sound fair
-      refine ⟨l.run, ?_, runs, fair⟩
-      rw [Loop.run, List.isEmpty_iff.mp none, ← same_iff.mp head]
-      simp [Loop.after]
-    | step m w =>
-      simp only [leadsQ, Bool.and_eq_true] at k
-      have k := k.2
-      split at k
-      · have := Nat.blt_eq.mp k
-        simp only [Way.left] at le
-        omega
-      · cases k
-  | succ n ih =>
-    intro v x found le
-    cases x with
-    | loop l => exact ih v _ found (Nat.zero_le _)
-    | step m w =>
-      have k := h _ (Map.mem_of_find found)
-      simp only [leadsQ, Bool.and_eq_true] at k
-      obtain ⟨go, k⟩ := k
-      split at k
-      · rename_i y next
-        have := Nat.blt_eq.mp k
-        simp only [Way.left] at le
-        exact (ih w y next (by omega)).before (.inr (mem_onward.mp (mem_iff.mp go)))
-      · cases k
+namespace Recurrence
 
-theorem closesQ_sound {c : ConfinedContext} {all ways} (h : closesQ c all ways = true) : ∀ v, all.Mem v → c.Continues v := by
-  simp only [closesQ, Bool.and_eq_true, List.all_eq_true] at h
-  intro v m
-  obtain ⟨x, found⟩ := Option.isSome_iff_exists.mp (Tree.every_mem h.1 m)
-  exact waysQ_sound (fun x hx => h.2 x hx) _ v x found (Nat.le_refl _)
+/-- The check of closesQ, split by reachable state for kernel replay. -/
+def route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
+  (ways.find v).any (leadsQ c ways v)
+
+theorem continuation {c : ConfinedContext} {ways : Map Way}
+    (h : ∀ v, c.context.Within v → route c ways v = true)
+    (v : V) (hv : c.context.Within v) : c.Continues v := by
+  have atState : ∀ n v (x : Way), c.context.Within v → ways.find v = some x →
+      x.left = n → c.Continues v := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro v x within found rank
+      have ok := h v within
+      simp only [route, found, Option.any_some] at ok
+      cases x with
+      | loop l =>
+        simp only [leadsQ, Bool.and_eq_true] at ok
+        obtain ⟨⟨stem, head⟩, fair⟩ := ok
+        obtain ⟨runs, fair⟩ := ConfinedContext.fairly_sound fair
+        refine ⟨l.run, ?_, runs, fair⟩
+        rw [Loop.run, List.isEmpty_iff.mp stem, ← same_iff.mp head]
+        simp [Loop.after]
+      | step m w =>
+        simp only [leadsQ, Bool.and_eq_true] at ok
+        obtain ⟨go, next⟩ := ok
+        have edge := mem_onward.mp (mem_iff.mp go)
+        split at next
+        · rename_i y ey
+          subst n
+          exact (ih y.left (Nat.blt_eq.mp next) w y (within.step edge.1 edge.2) ey rfl).before (.inr edge)
+        · cases next
+  cases found : ways.find v with
+  | none => have := h v hv; simp [route, found] at this
+  | some x => exact atState _ v x hv found rfl
+
+end Recurrence
+
+/-- Check the witness at every state of the table. Successors used by
+reachable witnesses are reachable by the same admitted moves. -/
+def closesQ (c : ConfinedContext) (all : Tree) (ways : Map Way) : Bool :=
+  all.every (Recurrence.route c ways)
+
+theorem closesQ_sound {c : ConfinedContext} {all ways} (inside : ∀ v, c.context.Within v → all.Mem v)
+    (h : closesQ c all ways = true) : ∀ v, c.context.Within v → c.Continues v :=
+  Recurrence.continuation fun v hv => Tree.every_mem h (inside v hv)
 
 /-! ## The product over the admitted steps -/
 
@@ -458,7 +459,7 @@ theorem provesQ_sound {c : ConfinedContext} {k all p} (inside : ∀ v, c.context
     obtain ⟨mem, place⟩ := ConfinedContext.at_some e
     exact ⟨j, mem, place, ⟨v, hv, admitted_iff.mp ok⟩,
       fun v r => Fairness.answered_iff.mp (Tree.every_mem answers (inside v r)),
-      fun v r => closesQ_sound closed v (inside v r), ConfinedContext.owesAll_sound inside owed⟩
+      closesQ_sound inside closed, ConfinedContext.owesAll_sound inside owed⟩
 
 /-- **Safe, and one more property holds.** `older` is the proof of the states, the steps and the refinements as it is. Start with
 `safeQ_nil`, and add the properties one by one. -/
