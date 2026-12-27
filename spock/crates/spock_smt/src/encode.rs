@@ -2384,24 +2384,26 @@ impl<'p> Encoder<'p> {
         self.enumerate_elements(ty, limit, true)
     }
 
-    /// Only expand scalars and sets of scalars. A small number of values need
-    /// not mean small terms for products or recursive datatypes.
+    /// Expand guarded scalars. Leave bare finite sorts to Z3 and avoid
+    /// duplicating computed membership predicates or array-valued witnesses.
     fn quantifier_elements(&self, ty: Ty, domain: &Domain) -> Option<Vec<String>> {
         const LIMIT: usize = 8;
-        let scalar = match self.p.tys[ty.index()] {
-            Type::Set(elem) => elem,
-            _ => ty,
-        };
-        match self.p.tys[scalar.index()] {
-            Type::Bool | Type::Range { .. } => {}
-            Type::Def(id) if matches!(self.p.types[id.index()].kind, TypeDefKind::Atoms(_)) => {}
-            _ => return None,
-        }
         match domain {
-            Domain::Type(t) => self.domain_type_elements(*t, LIMIT),
-            // A computed set may contain values outside a Range annotation.
-            Domain::Set(_) => self.exact_sort_elements(ty, LIMIT),
-            Domain::Seq(_) => None,
+            Domain::Type(t) if matches!(self.p.tys[t.index()], Type::Range { .. }) => {
+                self.domain_type_elements(*t, LIMIT)
+            }
+            Domain::Set(s) if matches!(s.kind, ExprKind::Local(_)) => {
+                // Even a local set can contain integers outside its declared
+                // range. Only instantiate over an entire finite scalar sort.
+                match self.p.tys[ty.index()] {
+                    Type::Bool => {}
+                    Type::Def(id)
+                        if matches!(self.p.types[id.index()].kind, TypeDefKind::Atoms(_)) => {}
+                    _ => return None,
+                }
+                self.exact_sort_elements(ty, LIMIT)
+            }
+            _ => None,
         }
     }
 

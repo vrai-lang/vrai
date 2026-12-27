@@ -391,16 +391,16 @@ fn proves_voting_with_set_valued_quorums() {
 #[test]
 fn finite_quantifiers_keep_witnesses_and_domain_guards() {
     let source = r#"
-struct State { groups: Set<Set<Bool>>, small: Set<0..=1> }
+struct State { flags: Set<Bool>, small: Set<0..=1> }
 impl State {
-    action init() -> State { State { groups: {{false}, {true}}, small: {0} } }
+    action init() -> State { State { flags: {true}, small: {0} } }
     action next(self) -> State { self }
-    fn universal(self) -> Bool { all g in self.groups { false in g } }
-    fn existential(self) -> Bool { exists g in self.groups { g.is_empty() } }
+    fn universal(self) -> Bool { let g = self.flags; all x in g { !x } }
+    fn existential(self) -> Bool { let g = self.flags; exists x in g { !x } }
     fn endpoint(self) -> Bool { all x: 0..=2 { x < 2 } }
     fn larger(self) -> Bool { all x: 0..=8 { x < 8 } }
     fn powerset(self) -> Bool { all g: Set<0..=1> { !(0 in g && 1 in g) } }
-    fn outside(self) -> Bool { all x in (self.small | {7}) { x <= 1 } }
+    fn outside(self) -> Bool { let xs = self.small | {7}; all x in xs { x <= 1 } }
 }
 model universal { init = State::init; next = State::next; invariants = [State::universal]; }
 model existential { ..universal; invariants = [State::existential]; }
