@@ -249,7 +249,8 @@ def chkMem (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bo
 def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o : Op) (es : List Core) (S : Sh) : Bool :=
   match o, es, S with
   | .put, [m, k, x], .table s => c m (.table s) && (c k .atom && c x s)
-  | .union, [a, b], .set s => c a (.set s) && c b (.set s)
+  | .union, [a, b], .set s | .inter, [a, b], .set s | .diff, [a, b], .set s =>
+    c a (.set s) && c b (.set s)
   | .toSet, [a], .set s => c a (.set s)
   | .not, [a], .bool => c a .bool
   | .eq, [a, b], .bool | .ne, [a, b], .bool => chkEq c i a b
@@ -372,6 +373,18 @@ theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem 
   rw [Bool.eq_iff_iff, mem_iff, mem_iff]
   exact h
 
+/-- Intersection and difference both keep elements according to membership
+in the second set. Membership agrees at every retained element. -/
+theorem filter_rel (test : Bool → Bool) {s v w v' w'}
+    (a : Rel N is (.set s) v w) (b : Rel N is (.set s) v' w') :
+    SameR (Rel N is (.set s))
+      (opLists (fun xs ys => .ok (.list (xs.filter fun x => test (mem x ys)))) [v, v'])
+      (opLists (fun xs ys => .ok (.list (xs.filter fun x => test (mem x ys)))) [w, w']) := by
+  obtain ⟨xs, ys, rfl, rfl, r⟩ := a
+  obtain ⟨xs', ys', rfl, rfl, r'⟩ := b
+  refine ⟨_, _, rfl, rfl, fun x y e => ?_⟩
+  rw [List.mem_filter, List.mem_filter, r x y e, mem_same (r' x y e)]
+
 /-- The map that gives each atom `v`. -/
 theorem const_map {p : Prog} {M k env v} (h : 5 ≤ k) :
     eval p k env (.op .toMap [.collect (.lit (.list (atoms M))) (.list [.con 0 [.var 0, .lit v]])]) =
@@ -447,6 +460,12 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
     rintro _ _ _ _ ⟨xs, ys, rfl, rfl, r⟩ ⟨xs', ys', rfl, rfl, r'⟩
     refine ⟨_, _, rfl, rfl, fun x y e => ?_⟩
     rw [mem_toSet, mem_toSet, List.mem_append, List.mem_append, r x y e, r' x y e]
+  · rename_i a b s
+    have h := Bool.and_eq_true_iff.mp h
+    exact two a b _ _ (see h.1) (see h.2) fun _ _ _ _ x y => filter_rel id x y
+  · rename_i a b s
+    have h := Bool.and_eq_true_iff.mp h
+    exact two a b _ _ (see h.1) (see h.2) fun _ _ _ _ x y => filter_rel (!·) x y
   · rename_i a s
     refine one a _ (see h) ?_
     rintro _ _ ⟨xs, ys, rfl, rfl, r⟩

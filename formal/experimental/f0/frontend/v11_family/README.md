@@ -153,6 +153,19 @@ The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
 
+### Set intersection and difference
+
+For each retained element, membership agrees in both inputs. The
+evaluator filters the first set by membership in the second set for
+intersection, and by nonmembership for difference. `filter_rel` proves
+both filters preserve the view. This does not assume that the number of
+elements stays the same.
+
+In `controls/access.spock` a grant needs a request and an approval for
+the same user. Withdrawal removes that user from approvals and grants.
+The CLI recipe `prove-cutoff` checks this and a copy where the approval
+can belong to someone else.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression
