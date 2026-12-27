@@ -207,6 +207,8 @@ A choice from a fixed literal domain can use the same value in every view
 when Lean checks that each value is preserved by restriction. A deadlock
 then needs evidence for every alternative, including every fixed subset
 when the choice ranges over a fixed powerset.
+Set intersection and difference preserve membership at each retained
+element, so both can occur in guards and updates on this route.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)

@@ -232,6 +232,19 @@ color set stays fixed. Letting another station’s readiness bypass the guard
 allows a finished batch to lack its base color. This rule does not apply
 to a powerset that grows with the population.
 
+### Set intersection and difference
+
+For each retained element, membership agrees in both inputs. The
+evaluator filters the first set by membership in the second set for
+intersection, and by nonmembership for difference. `filter_rel` proves
+both filters preserve the view. This does not assume that the number of
+elements stays the same.
+
+In `controls/access.spock` a grant needs a request and an approval for
+the same user. Withdrawal removes that user from approvals and grants.
+The CLI recipe `prove-cutoff` checks this and a copy where the approval
+can belong to someone else.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression
