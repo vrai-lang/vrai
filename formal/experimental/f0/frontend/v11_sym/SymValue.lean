@@ -579,12 +579,9 @@ private def guardedFrom (c : Cube) (off : Nat) (ds : List Dom) :
     guardedFrom c i rest gs xs ((b, x) :: acc)
   | _, _, acc => acc.reverse
 
-def guarded (c : Cube) (gs : List Bit) (xs : List Sv) := guardedFrom c 0 c.doms gs xs []
-
-theorem guarded_eq (c : Cube) (gs : List Bit) (xs : List Sv) :
-    guarded c gs xs = (gs.map (Bit.now c)).zip xs := by
-  suffices ∀ off acc, guardedFrom c off (c.doms.drop off) gs xs acc =
-      acc.reverse ++ (gs.map (Bit.now c)).zip xs from this 0 []
+private theorem guardedFrom_eq (c : Cube) (gs : List Bit) (xs : List Sv) :
+    ∀ off acc, guardedFrom c off (c.doms.drop off) gs xs acc =
+      acc.reverse ++ (gs.map (Bit.now c)).zip xs := by
   induction gs generalizing xs with
   | nil => intro off acc; simp [guardedFrom]
   | cons g gs ih =>
@@ -594,6 +591,46 @@ theorem guarded_eq (c : Cube) (gs : List Bit) (xs : List Sv) :
     | cons x xs =>
       simp only [guardedFrom, drop_position, bitAt_drop, ih, List.map_cons, List.zip_cons_cons,
         List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append, Bit.now]
+
+/-- The flag says whether all guards are known. Drop false rows only
+in that case. At the first unknown guard keep the entire remaining
+list, continuing at this domain instead of starting over. -/
+private def listedFrom (c : Cube) (off : Nat) (ds : List Dom) :
+    List Bit → List Sv → Bool × List (Bit × Sv)
+  | g :: gs, x :: xs =>
+    let i := position off g
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    match bitAt c rest g with
+    | none => (false, guardedFrom c i rest gs xs [(g, x)])
+    | some b =>
+      let (fixed, ys) := listedFrom c i rest gs xs
+      if fixed && !b then (true, ys) else (fixed, (.lit b, x) :: ys)
+  | _, _ => (true, [])
+
+def listed (c : Cube) (gs : List Bit) (xs : List Sv) := (listedFrom c 0 c.doms gs xs).2
+
+theorem listed_eq (c : Cube) (gs : List Bit) (xs : List Sv) :
+    listed c gs xs = match picked c gs xs with
+      | some ss => ss.map fun s => (Bit.lit true, s)
+      | none => (gs.map (Bit.now c)).zip xs := by
+  suffices ∀ off, listedFrom c off (c.doms.drop off) gs xs = (match picked c gs xs with
+      | some ss => (true, ss.map fun s => (Bit.lit true, s))
+      | none => (false, (gs.map (Bit.now c)).zip xs)) by
+    unfold listed
+    rw [show c.doms = c.doms.drop 0 from rfl, this]
+    cases picked c gs xs <;> rfl
+  induction gs generalizing xs with
+  | nil => intro; rfl
+  | cons g gs ih =>
+    intro off
+    cases xs with
+    | nil => rfl
+    | cons x xs =>
+      simp only [listedFrom, drop_position, bitAt_drop, ih, guardedFrom_eq, picked,
+        List.map_cons, List.zip_cons_cons, Bit.now]
+      cases g.known c with
+      | none => rfl
+      | some b => cases b <;> cases picked c gs xs <;> rfl
 
 /-- The elements of a list whose length is known. -/
 def Sv.elems (c : Cube) (s : Sv) : Option (List Sv) :=

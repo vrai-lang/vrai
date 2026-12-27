@@ -52,6 +52,11 @@ def main (args : List String) : IO Unit := do
   let some [(.cell 3, .val (.int 1)), (.lit true, .val (.int 2)), (.lit false, .val (.int 3)),
       (.lit false, .val (.int 4)), (.lit true, .val (.int 5))] := partialRows.items unknown
     | throw (.userError "undecided rows lost a guard or changed order")
+  let leadingFalse := Sv.pick [.lit false, .cell 0, .lit true] [bool true, bool false, bool true]
+  let some [(.lit false, _), (.cell 0, _), (.lit true, _)] := leadingFalse.items c
+    | throw (.userError "an unknown guard lost the earlier false row")
+  let some [(.lit true, .val (.bool true))] := leadingFalse.items (c.fix 0 (.bool false))
+    | throw (.userError "an absent row survived all decisions")
   let domain := Sv.pick [.cell 0] [.val (.int 42)]
   let over := fun all (r : Sr) =>
     sOver c all (fun _ e => match e with | .var 0 => .ok domain | _ => r) [] (.var 0) (.var 1)
