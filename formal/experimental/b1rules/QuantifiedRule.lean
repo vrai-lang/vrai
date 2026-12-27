@@ -4,7 +4,7 @@ import ScalarCompile
 namespace B1.V1.Actions.Rules
 open Surface F0029 Receiver Strict
 
-variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
+variable {fuel : Nat} {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {bs : Lex.Names}
     {x : Ident} {p q r i j k m sp : Span} {e : Expr} {t : Machine.Term} {u : Size}
 
@@ -62,11 +62,11 @@ private def quantTerm (ex : Bool) (x : String) (d body : Machine.Term) : Machine
 
 private theorem quantResult {ex : Bool} {a b first second left right kind}
     (plain : kind = .int → Extension.plainInt a = true ∧ Extension.plainInt b = true)
-    (lo : Emitted (.method cs) ctx l bs a kind first 254 none left)
-    (hi : Emitted (.method cs) ctx l bs b kind second 254 none right)
+    (lo : Emitted (.method cs) ctx l bs a kind first (fuel+1) none left)
+    (hi : Emitted (.method cs) ctx l bs b kind second (fuel+1) none right)
     (step : Lex.extend bs ⟨x.text,x.span,kind⟩ = some (⟨x.text,x.span,kind⟩ :: bs))
     (body : Emitted (.method cs) ctx (push l x.text none) (⟨x.text,x.span,kind⟩ :: bs)
-      e .flag u 255 (some .bool) t)
+      e .flag u (fuel+2) (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all) [setBinder x p q r k [a,b]] (.mk [] e m)) sp)
@@ -154,19 +154,19 @@ private theorem quantResult {ex : Bool} {a b first second left right kind}
 private theorem visitQuant {items w vals ex}
     (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false)
     (safe : w ≠ some Machine.Shape.nat)
-    (values : Machine.visit 255 l true (Flat.names bs) none (.mk (.set items) r) = some vals)
-    (read : Machine.visit 255 (push l x.text none) true (x.text :: Flat.names bs)
+    (values : Machine.visit (fuel+2) l true (Flat.names bs) none (.mk (.set items) r) = some vals)
+    (read : Machine.visit (fuel+2) (push l x.text none) true (x.text :: Flat.names bs)
       (some .bool) e = some t) :
-    Machine.visit 256 l true (Flat.names bs) w
+    Machine.visit (fuel+3) l true (Flat.names bs) w
       (.mk (.quant (if ex then .exists_ else .all) [setBinder x p q r k items] (.mk [] e m)) sp) =
       some (quantTerm ex x.text vals t) := by
-  have it : Machine.iterations (Machine.visit 255) l true (Flat.names bs)
+  have it : Machine.iterations (Machine.visit (fuel+2)) l true (Flat.names bs)
       [setBinder x p q r k items] = some (push l x.text none,x.text :: Flat.names bs,
         [⟨x.text,vals,[]⟩]) := by
     have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
     simp [setBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
       Machine.hint,Machine.element,push] <;> rfl
-  have locals : Machine.localBindings (Machine.visit 255) (push l x.text none) true
+  have locals : Machine.localBindings (Machine.visit (fuel+2)) (push l x.text none) true
       (x.text :: Flat.names bs) [] = some (push l x.text none,x.text :: Flat.names bs,[]) := by rfl
   cases ex <;> rw [Machine.visit] <;>
     simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,it,
@@ -174,9 +174,9 @@ private theorem visitQuant {items w vals ex}
 
 private theorem singleQuant {ex : Bool} {item kind size term}
     (step : Lex.extend bs ⟨x.text,x.span,kind⟩ = some (⟨x.text,x.span,kind⟩ :: bs))
-    (value : Emitted (.method cs) ctx l bs item kind size 254 none term)
+    (value : Emitted (.method cs) ctx l bs item kind size (fuel+1) none term)
     (body : Emitted (.method cs) ctx (push l x.text none) (⟨x.text,x.span,kind⟩ :: bs)
-      e .flag u 255 (some .bool) t)
+      e .flag u (fuel+2) (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all) [setBinder x p q r k [item]] (.mk [] e m)) sp)
@@ -243,7 +243,7 @@ private theorem intervalQuant {ex : Bool} {dom vals hint ty} {cost : Size}
         Machine.Term.evalIn depth δ (stage ρ xs) vals = .ok (.set (TypedTLA.makeRangeSet a z)))
     (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
     (body : Emitted (.method cs) ctx (push l x.text hint) (⟨x.text,x.span,.int⟩ :: bs)
-      e .flag u 255 (some .bool) t)
+      e .flag u (fuel+2) (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all)
@@ -294,7 +294,7 @@ private theorem intervalQuant {ex : Bool} {dom vals hint ty} {cost : Size}
 private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
     (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
     (body : Emitted (.method cs) ctx (push l x.text (some .int)) (⟨x.text,x.span,.int⟩ :: bs)
-      e .flag u 255 (some .bool) t)
+      e .flag u (fuel+2) (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all)
@@ -311,7 +311,7 @@ private theorem typedQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) 
     (top : Lex.fits (lastValue b inc) = true)
     (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
     (body : Emitted (.method cs) ctx (push l x.text none) (⟨x.text,x.span,.int⟩ :: bs)
-      e .flag u 255 (some .bool) t)
+      e .flag u (fuel+2) (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all)
@@ -327,11 +327,11 @@ private theorem typedQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) 
       SourceSem.ascending,intervalValues,SourceSem.Res.bind,Bind.bind,Pure.pure,Function.comp_def]
 
 private theorem computedQuant {ex : Bool} {a b low high ta tb}
-    (lo : Emitted (.method cs) ctx l bs a .int low 254 (some .int) ta)
-    (hi : Emitted (.method cs) ctx l bs b .int high 254 (some .int) tb)
+    (lo : Emitted (.method cs) ctx l bs a .int low (fuel+1) (some .int) ta)
+    (hi : Emitted (.method cs) ctx l bs b .int high (fuel+1) (some .int) tb)
     (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
     (body : Emitted (.method cs) ctx (push l x.text (some .int)) (⟨x.text,x.span,.int⟩ :: bs)
-      e .flag u 255 (some .bool) t)
+      e .flag u (fuel+2) (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all)
@@ -365,7 +365,7 @@ private theorem computedQuant {ex : Bool} {a b low high ta tb}
             change SourceSem.Res.ok (SourceSem.ascending i j true) = _
             simp [SourceSem.ascending,intervalValues,Function.comp_def]
 
-def quantified : Reads := fun env e => match e with
+def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.set [a,b]) _)) _] (.mk [] body _)) _ => do
     guard (quant == .all || quant == .exists_)
@@ -373,12 +373,12 @@ def quantified : Reads := fun env e => match e with
     let (v₂,q₂) ← Extension.read env [] true 127 b
     guard (v₁.kind == v₂.kind)
     guard (decide (v₁.kind = .int → Extension.plainInt a = true ∧ Extension.plainInt b = true))
-    guard (decide (q₁.height ≤ 254))
-    guard (decide (q₂.height ≤ 254))
+    guard (decide (q₁.height ≤ (fuel+1)))
+    guard (decide (q₂.height ≤ (fuel+1)))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,v₁.kind⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
-    guard (decide (q.height ≤ 255))
+    guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [node [q₁,q₂],q])
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.range (.mk (.int a) _) (.mk (.int b) _) _) _)) _] (.mk [] body _)) _ => do
@@ -388,7 +388,7 @@ def quantified : Reads := fun env e => match e with
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
-    guard (decide (q.height ≤ 255))
+    guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [Extension.pairSize,q])
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.range a b true) _)) _] (.mk [] body _)) _ => do
@@ -397,12 +397,12 @@ def quantified : Reads := fun env e => match e with
     let (v₂,q₂) ← Extension.read env [] true 127 b
     guard (v₁.kind == .int)
     guard (v₂.kind == .int)
-    guard (decide (q₁.height ≤ 254))
-    guard (decide (q₂.height ≤ 254))
+    guard (decide (q₁.height ≤ (fuel+1)))
+    guard (decide (q₂.height ≤ (fuel+1)))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
-    guard (decide (q.height ≤ 255))
+    guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [node [q₁,q₂],q])
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.type (.mk (.range (.mk (.int a) _) (.mk (.int b) _) inc) _)) _] (.mk [] body _)) _ => do
@@ -413,29 +413,29 @@ def quantified : Reads := fun env e => match e with
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
-    guard (decide (q.height ≤ 255))
+    guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [Extension.pairSize,q])
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.set [item]) _)) _] (.mk [] body _)) _ => do
     guard (quant == .all || quant == .exists_)
     let (value,size) ← Extension.read env [] true 127 item
-    guard (decide (size.height ≤ 254))
+    guard (decide (size.height ≤ (fuel+1)))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,value.kind⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
-    guard (decide (q.height ≤ 255))
+    guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [node [size],q])
   | _ => none
 
-theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
-  unfold quantified at hit
+theorem quantifiedAtDirect {v} (hit : quantifiedAt fuel env e = some (v,u)) : Direct l e := by
+  unfold quantifiedAt at hit
   split at hit <;> first | contradiction | exact ⟨rfl,rfl,fun _ _ => rfl⟩
 
-theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
+theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
-    (hit : quantified env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
-    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u 256 w t := by
-  unfold quantified at hit
+    (hit : quantifiedAt fuel env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
+    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u (fuel+3) w t := by
+  unfold quantifiedAt at hit
   split at hit <;> try contradiction
   next quant x p q a b r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
@@ -458,8 +458,8 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (.insert left (.singleton right)) t,?_,?_,?_⟩
     · refine visitQuant valid ne safe ?_ em.read
-      have ra : Machine.visit 254 l true (Flat.names env.vars) none a = some left := lo.read
-      have rb : Machine.visit 254 l true (Flat.names env.vars) none b = some right := hi.read
+      have ra : Machine.visit (fuel+1) l true (Flat.names env.vars) none a = some left := lo.read
+      have rb : Machine.visit (fuel+1) l true (Flat.names env.vars) none b = some right := hi.read
       rw [Machine.visit]
       simp [Machine.element,ra,rb,Machine.nonemptySet]
     · exact fun scope Φ => (quantResult (ex := ex) (p := p) (q := q) (r := r) (k := k)
@@ -480,18 +480,18 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
       (of_decide_eq_true room) (w := some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (rangeTerm i j a b inc) t,?_,?_,?_⟩
-    · have it : Machine.iterations (Machine.visit 255) l true (Flat.names env.vars)
+    · have it : Machine.iterations (Machine.visit (fuel+2)) l true (Flat.names env.vars)
           [rangeBinder x p q r i j k a b inc] = some (push l x.text (some .int),x.text :: Flat.names env.vars,
             [⟨x.text,rangeTerm i j a b inc,[]⟩]) := by
         have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
-        have values : Machine.visit 255 l true (Flat.names env.vars) none
+        have values : Machine.visit (fuel+2) l true (Flat.names env.vars) none
             (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r) =
             some (rangeTerm i j a b inc) := by rfl
         cases inc <;> simp [rangeBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
           Machine.hint,Machine.element,push] <;> rfl
-      have read : Machine.visit 255 (push l x.text (some .int)) true (x.text :: Flat.names env.vars)
+      have read : Machine.visit (fuel+2) (push l x.text (some .int)) true (x.text :: Flat.names env.vars)
           (some .bool) e = some t := em.read
-      have locals : Machine.localBindings (Machine.visit 255) (push l x.text (some .int)) true
+      have locals : Machine.localBindings (Machine.visit (fuel+2)) (push l x.text (some .int)) true
           (x.text :: Flat.names env.vars) [] =
           some (push l x.text (some .int),x.text :: Flat.names env.vars,[]) := by rfl
       unfold rangeBinder at it
@@ -522,22 +522,22 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
       (of_decide_eq_true room) (w := some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (.range ta tb) t,?_,?_,?_⟩
-    · have it : Machine.iterations (Machine.visit 255) l true (Flat.names env.vars)
+    · have it : Machine.iterations (Machine.visit (fuel+2)) l true (Flat.names env.vars)
           [inclusiveBinder x p q r k a b] = some (push l x.text (some .int),x.text :: Flat.names env.vars,
             [⟨x.text,.range ta tb,[]⟩]) := by
         have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
-        have values : Machine.visit 255 l true (Flat.names env.vars) none
+        have values : Machine.visit (fuel+2) l true (Flat.names env.vars) none
             (.mk (.range a b true) r) =
             some (.range ta tb) := by
-          have left : Machine.visit 254 l true (Flat.names env.vars) (some .int) a = some ta := lo.read
-          have right : Machine.visit 254 l true (Flat.names env.vars) (some .int) b = some tb := hi.read
+          have left : Machine.visit (fuel+1) l true (Flat.names env.vars) (some .int) a = some ta := lo.read
+          have right : Machine.visit (fuel+1) l true (Flat.names env.vars) (some .int) b = some tb := hi.read
           rw [Machine.visit]
           simp [left,right,Machine.interval]
         simp [inclusiveBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
           Machine.hint,Machine.element,push] <;> rfl
-      have read : Machine.visit 255 (push l x.text (some .int)) true (x.text :: Flat.names env.vars)
+      have read : Machine.visit (fuel+2) (push l x.text (some .int)) true (x.text :: Flat.names env.vars)
           (some .bool) e = some t := em.read
-      have locals : Machine.localBindings (Machine.visit 255) (push l x.text (some .int)) true
+      have locals : Machine.localBindings (Machine.visit (fuel+2)) (push l x.text (some .int)) true
           (x.text :: Flat.names env.vars) [] =
           some (push l x.text (some .int),x.text :: Flat.names env.vars,[]) := by rfl
       unfold inclusiveBinder at it
@@ -563,10 +563,10 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (typedTerm i j a b inc) t,?_,?_,?_⟩
     · have it := typedIterations (x := x) (p := p) (q := q) (r := r) (i := i) (j := j)
-        (k := k) ha hb top valid ne (Machine.visit 255) (Flat.names env.vars)
-      have read : Machine.visit 255 (push l x.text none) true (x.text :: Flat.names env.vars)
+        (k := k) ha hb top valid ne (Machine.visit (fuel+2)) (Flat.names env.vars)
+      have read : Machine.visit (fuel+2) (push l x.text none) true (x.text :: Flat.names env.vars)
           (some .bool) e = some t := em.read
-      have locals : Machine.localBindings (Machine.visit 255) (push l x.text none) true
+      have locals : Machine.localBindings (Machine.visit (fuel+2)) (push l x.text none) true
           (x.text :: Flat.names env.vars) [] =
           some (push l x.text none,x.text :: Flat.names env.vars,[]) := by rfl
       unfold typedBinder at it
@@ -594,11 +594,43 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     rw [show v.kind = .flag from eq_of_beq kind] at test
     refine ⟨quantTerm ex x.text (.singleton term) t,?_,?_,?_⟩
     · refine visitQuant valid ne safe ?_ test.read
-      have read : Machine.visit 254 l true (Flat.names env.vars) none item = some term := em.read
+      have read : Machine.visit (fuel+1) l true (Flat.names env.vars) none item = some term := em.read
       rw [Machine.visit]
       simp [Machine.element,read,Machine.nonemptySet]
     · exact fun scope Φ => (singleQuant (ex := ex) (p := p) (q := q) (r := r) (k := k)
         (m := m) (sp := sp) step em test h).infer scope Φ
     · exact fun rel => singleQuant (ex := ex) step em test rel
+
+/-- Reserve a visit for negation before reading the quantifier. -/
+def quantified : Reads := fun env e => match e with
+  | .mk (.unary .not a) _ => Extension.negate (quantifiedAt 252 env a)
+  | _ => quantifiedAt 253 env e
+
+theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
+  unfold quantified at hit
+  split at hit
+  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
+  · exact quantifiedAtDirect hit
+
+theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (hit : quantified env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
+    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u 256 w t := by
+  unfold quantified at hit
+  split at hit
+  next a sp =>
+    simp only [Extension.negate,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+      Option.some.injEq] at hit
+    obtain ⟨⟨x,q⟩,hx,_,kind,eq⟩ := hit
+    cases eq
+    obtain ⟨t,em⟩ := quantifiedAtCompile fields h hx none (by decide)
+    rw [eq_of_beq kind] at em ⊢
+    refine ⟨.negate t,?_,
+      fun scope Φ => (Extension.negateResult (sp := sp) (em.uniform h)).infer scope Φ,
+      fun rel => Extension.negateResult (em.uniform rel)⟩
+    have read : Machine.visit 255 l true (Flat.names env.vars) none a = some t := em.read
+    rw [Machine.visit]
+    simp only [Mode.recv,beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,read] <;> rfl
+  · exact quantifiedAtCompile fields h hit w safe
 
 end B1.V1.Actions.Rules

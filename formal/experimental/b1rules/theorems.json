@@ -141,6 +141,8 @@
       "B1.V1.Actions.Rules.quantResult",
       "B1.V1.Actions.Rules.visitQuant",
       "B1.V1.Actions.Rules.singleQuant",
+      "B1.V1.Actions.Rules.quantifiedAtDirect",
+      "B1.V1.Actions.Rules.quantifiedAtCompile",
       "B1.V1.Actions.Rules.quantifiedDirect",
       "B1.V1.Actions.Rules.quantifiedCompile"
     ],
@@ -396,6 +398,9 @@
       "B1.V1.Actions.Rules.Controls.quantEndpoints_fault",
       "B1.V1.Actions.Rules.Controls.quantEndpoints_masked",
       "B1.V1.Actions.Rules.Controls.quantEndpoints_translates",
+      "B1.V1.Actions.Rules.Controls.quantNot_fault",
+      "B1.V1.Actions.Rules.Controls.quantNot_masked",
+      "B1.V1.Actions.Rules.Controls.quantNot_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",
