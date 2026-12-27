@@ -186,7 +186,8 @@ guard and chosen result on each possible input path separately. A
 failed alternative may only be dismissed on inputs that Lean shows
 violate the declared invariant. If both branches of a conditional
 give the same Boolean, a proof that the guard itself returns a Boolean
-can suffice without choosing its value. The method remains
+can suffice without choosing its value. This also works for negation
+when the operand provably returns a Boolean. The method remains
 `cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),

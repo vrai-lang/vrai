@@ -103,11 +103,31 @@ theorem comparison_ok {p c n env a b ρ} (sat : c.Sat ρ) {o : Op} (op : o = .eq
   simp only [insts_map, evals, sev_ok sat ha, sev_ok sat hb]
   rcases op with rfl | rfl <;> exact ⟨_, rfl⟩
 
+def Answer.negate : Answer → Answer
+  | .unknown => .unknown
+  | .both => .both
+  | .known b => .known (!b)
+
+theorem negate_ok {p n env a x}
+    (h : Answer.Holds (eval p n env a) x) :
+    Answer.Holds (eval p (n+1) env (.op .not [a])) x.negate := by
+  change Answer.Holds ((evals (eval p n env) [a]).bind (apply .not)) _
+  cases x with
+  | unknown => trivial
+  | known b =>
+    rw [evals, show eval p n env a = .ok (.bool b) from h]
+    rfl
+  | both =>
+    obtain ⟨b, hb⟩ := h
+    rw [evals, hb]
+    exact ⟨!b, rfl⟩
+
 def answer (p : Prog) (c : Cube) (env : List Sv) : Nat → Core → Answer
   | 0, _ => .unknown
   | n+1, e => match asAnswer c (sev p c (n+1) env e) with
     | .unknown => match e with
       | .op .eq [a,b] | .op .ne [a,b] => comparison p c n env a b
+      | .op .not [a] => (answer p c env n a).negate
       | .ite g a b => chooseAnswer (answer p c env n g)
         (fun _ => answer p c env n a) (fun _ => answer p c env n b)
       | _ => .unknown
@@ -122,6 +142,7 @@ theorem answer_ok {p c env ρ} (sat : c.Sat ρ) :
     · split
       · exact comparison_ok sat (.inl rfl)
       · exact comparison_ok sat (.inr rfl)
+      · exact negate_ok (answer_ok sat n _)
       · exact chooseAnswer_ok (answer_ok sat n _) (answer_ok sat n _) (answer_ok sat n _)
       · trivial
     · exact asAnswer_ok sat

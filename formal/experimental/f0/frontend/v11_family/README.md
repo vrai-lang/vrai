@@ -231,6 +231,12 @@ Boolean. Only then can agreement of both paths establish the result
 without deciding which path runs. An unsupported or faulty guard
 cannot be skipped this way.
 
+In [reader notices](controls/notices.spock), the invariant requires
+a notice when an edition changes and the reader has not muted notices.
+After a notice, the implication holds for either value of the mute bit.
+Lean checks that the operand of a negation yields a Boolean even when
+its value depends on a cell. An invalid operand leaves the question open.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of
