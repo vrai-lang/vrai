@@ -608,8 +608,9 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
-The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
-`Bool` by exact receiver type, including aliases. Built-in conversions
+The experimental f0 reader resolves inherent methods on `Int`, `Nat`,
+`Bool` and tuple aliases by exact receiver type. A tuple must match in
+arity and in the type of each component. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 

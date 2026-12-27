@@ -194,6 +194,24 @@ fn first(s: Seq<Int>) -> Option<Int> {
     Some(x)
 }
 """, "first([self.n]) == Some(self.n)", SAFE, None),
+    ("tuple alias exact receiver", """
+type Pair = (Int, Bool);
+impl Pair { fn matches(self, n: Int) -> Bool { self.0 == n && self.1 } }
+""", "(self.n, true).matches(self.n)", SAFE, None),
+    ("tuple alias preserves argument order", """
+type Pair = (Int, Int);
+impl Pair { fn difference(self) -> Int { self.0 - self.1 } }
+""", "(self.n, 2).difference() < 2", FALSE, None),
+    ("tuple alias selects by component types", """
+type Left = (Int, Bool);
+type Right = (Bool, Int);
+impl Left { fn value(self) -> Int { self.0 } }
+impl Right { fn value(self) -> Int { self.1 + 1 } }
+""", "(self.n, true).value() == self.n && (false, self.n).value() == self.n + 1", SAFE, None),
+    ("tuple alias propagates faults", """
+type Pair = (Int, Int);
+impl Pair { fn ratio(self) -> Int { self.0 / self.1 } }
+""", "(self.n, self.n - 2).ratio() == 0", FAULT, None),
     ("scalar Int receiver", "impl Int { fn dbl(self) -> Int { self * 2 } }\n",
      "self.n.dbl() == self.n * 2", SAFE, None),
     ("scalar Bool receiver inverts", "impl Bool { fn flip(self) -> Self { !self } }\n",
