@@ -41,8 +41,8 @@ structure Env where
   owner : String := ""
   /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
   disordered : List Nat := []
-  /-- The source declares `Ok` or `Err`. Then there is no built-in `Result`. See `unreserved`. -/
-  ownOk : Bool := false
+  /-- The source declares `Result`, `Ok` or `Err`. Do not use the built-in `Result`. -/
+  ownResult : Bool := false
   /-- The source has its own type `Char`. Then there are no characters or strings. -/
   ownChar : Bool := false
   /-- The source has its own struct `Rational`. Then there are no built-in rationals. -/
@@ -254,7 +254,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
     | .path ⟨[x], _⟩ [k, v] => do
       let k ← typeOf env n k
       if x.text == "Result" then
-        if env.ownOk then no "reserved name" s
+        if env.ownResult then no "reserved name" s
         return .res k (← typeOf env n v)
       if x.text == "Map" then mapOf env k (← typeOf env n v) s else no "type" s
     | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
@@ -1316,7 +1316,7 @@ private def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Ex
   let .mk ss tail s := body
   let (ss, tail) := match ret with
     | .opt _ => early true ss tail
-    | .res .. => if env.ownOk then (ss, tail) else early false ss tail
+    | .res .. => if env.ownResult then (ss, tail) else early false ss tail
     | _ => (ss, tail)
   .mk (.block (.mk ss tail s)) span
 
@@ -1939,9 +1939,9 @@ def builtinNames : List String :=
   ["None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
    "leads_to", "weakly_fair", "strongly_fair"]
 
-/-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
-that no lookup has to decide between the two.
+/-- Reject collisions with built-in names unless the reader can distinguish their uses.
 
+A source type named `Result` shadows the built-in type, including at uses with type arguments.
 A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
 both meanings then live side by side: the expected type decides, and `Rational::new` is always the
 built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
@@ -1959,11 +1959,12 @@ def unreserved (env : Env) (consts : List String) : M Env := do
     | some (.struct _) => true
     | _ => false
   let types := env.decls.map (·.1) ++ (env.aliases.map (·.1)).filter (· != "Char")
-  if types.any (fun t => builtinTypes.contains t && !(ownRational && t == "Rational"))
+  if types.any (fun t => builtinTypes.contains t && t != "Result" && !(ownRational && t == "Rational"))
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
   pure { env with
-    ownOk := variants.any resultCtor, ownChar := (env.aliases.map (·.1)).contains "Char"
+    ownResult := types.contains "Result" || variants.any resultCtor
+    ownChar := (env.aliases.map (·.1)).contains "Char"
     ownRational }
 
 /-! ## Linking the reached functions -/

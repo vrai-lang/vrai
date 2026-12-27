@@ -1,0 +1,20 @@
+// A source-defined Result has its own constructors and no type arguments.
+type Result = | Pending | Delivered(Int)
+struct State { reply: Result }
+
+impl State {
+    action init() -> State { State { reply: Pending } }
+    action next(self) -> State { Self { reply: Delivered(7) } }
+
+    fn valid(self) -> Bool {
+        match self.reply {
+            Pending => true,
+            Delivered(n) => n == 7,
+        }
+    }
+
+    fn waiting(self) -> Bool { self.reply == Pending }
+}
+
+model delivered { init = State::init; next = State::next; invariants = [State::valid]; }
+model stuck { init = State::init; next = State::next; invariants = [State::waiting]; }
