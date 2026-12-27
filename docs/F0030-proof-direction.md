@@ -168,6 +168,11 @@ constructor in both views. It also preserves [whole-map comparisons](../formal/e
 when each fixed key leads to a value whose equality survives restriction
 in both directions.
 
+For [function calls inside values](../formal/experimental/f0/frontend/v11_family/README.md#function-calls-inside-values),
+the cutoff checker verifies the arguments in the caller and the body
+in a fresh frame. Lean checks that both views use the same function
+text and the evaluator's remaining fuel.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

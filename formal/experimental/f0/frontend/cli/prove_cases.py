@@ -51,6 +51,9 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
              "require all i: Inspector { !self.sealed[i] };",
              "require exists i: Inspector { !self.sealed[i] };"),
+            (stages.with_name("inspections.spock"), "inspections", "Worker", "2", "inspected",
+             "require self.pending == clear() && self.passed[i];",
+             "require self.pending == clear() && exists j: Worker { self.passed[j] };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

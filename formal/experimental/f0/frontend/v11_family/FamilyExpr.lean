@@ -4,7 +4,7 @@ import FamilyShape
 # Expressions on a view
 
 `fill N` turns the text of a program into the one with `N` atoms: `everyAtom` stands for the list of all atoms.
-`chk n Γ e s` accepts an expression that reads and writes only at atoms it holds, and none that looks at all of them.
+`chk fs n Γ e s` accepts an expression that reads and writes only at atoms it holds, and none that looks at all of them.
 Such an expression gives the same on a state and on its view, up to `Rel` (`chk_rel`). So it faults on both or on neither.
 
 `n` is fuel for the check. The evaluator must have at least as much, so its own fuel never runs out here.
@@ -292,23 +292,32 @@ def chkArm (c : Core → Sh → Bool) (S : Sh) : Pat × Option Core × Core → 
   | (.wild, none, b) | (.con _ [], none, b) => c b S
   | _ => false
 
-def chk : Nat → List Sh → Core → Sh → Bool
+def infs (i : Core → Option Sh) : List Core → Option (List Sh)
+  | [] => some []
+  | e :: es => match i e, infs i es with
+    | some s, some ss => some (s :: ss)
+    | _, _ => none
+
+def chk (fs : List Core) : Nat → List Sh → Core → Sh → Bool
   | 0, _, _, _ => false
   | n + 1, Γ, e, S => (match inf (n + 1) Γ e with | some s => s.same S | none => false) || match e with
     | .lit v => S.still v
     | .con t es => match S with
       | .data rows => match nth rows t with
-        | some row => chks (chk n Γ) es row
+        | some row => chks (chk fs n Γ) es row
         | none => false
       | _ => false
     | .list es => match S with
-      | .set s => s.flat && es.all (chk n Γ · s)
+      | .set s => s.flat && es.all (chk fs n Γ · s)
       | _ => false
-    | .ite c a b => chk n Γ c .bool && (chk n Γ a S && chk n Γ b S)
-    | .op o es => chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S
+    | .ite c a b => chk fs n Γ c .bool && (chk fs n Γ a S && chk fs n Γ b S)
+    | .op o es => chkOp (chk fs n Γ) (inf n Γ) (Nat.ble 4 n) o es S
     | .match_ e arms => match inf n Γ e with
-      | some (.data rows) => rows.all List.isEmpty && arms.all (chkArm (chk n Γ) S)
+      | some (.data rows) => rows.all List.isEmpty && arms.all (chkArm (chk fs n Γ) S)
       | _ => false
+    | .call f es => match infs (inf n Γ) es, nth fs f with
+      | some ss, some b => chk fs n ss.reverse b S
+      | _, _ => false
     | _ => false
 
 /-! ## It is sound -/
@@ -437,15 +446,15 @@ theorem const_map {p : Prog} {M k env v} (h : 5 ≤ k) :
   rw [tab_from, buildMap_tab]
   rfl
 
-theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
-    (ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
+theorem chkOp_rel {fs} (W : Win N is) {n Γ o es S} (h : chkOp (chk fs n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
+    (ih : ∀ {e s}, chk fs n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
   intro k le env env' R
   obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
   have le : n ≤ k := by omega
-  have see : ∀ {e s}, chk n Γ e s = true → _ := fun h => ih h k le env env' R
+  have see : ∀ {e s}, chk fs n Γ e s = true → _ := fun h => ih h k le env env' R
   have say : ∀ {e s}, inf n Γ e = some s → SameR (Rel N is s) (eval p k env (fill N e)) (eval q k env' (fill is.length e)) :=
     fun h => inf_rel W h k le env env' R
-  have equal : ∀ {a b}, chkEq (chk n Γ) (inf n Γ) a b = true → ∃ s : Sh, s.comparable = true ∧
+  have equal : ∀ {a b}, chkEq (chk fs n Γ) (inf n Γ) a b = true → ∃ s : Sh, s.comparable = true ∧
       SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)) ∧
       SameR (Rel N is s) (eval p k env (fill N b)) (eval q k env' (fill is.length b)) := by
     intro a b h
@@ -607,7 +616,41 @@ theorem arms_rel {c : Core → Sh → Bool} {ev ev' : Eval} {env env' S}
         exact arms_rel see t (arms := rest) h.2
     · cases ok
 
-theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N is p q Γ n e S
+theorem nth_fills {N f b} : ∀ {fs : List Core}, nth fs f = some b → nth (fills N fs) f = some (fill N b)
+  | [], h => by cases h
+  | e :: es, h => by
+    cases f with
+    | zero => cases h; rfl
+    | succ f => exact nth_fills (fs := es) h
+
+theorem infs_rel (W : Win N is) {n Γ k env env'} (le : n ≤ k) (R : RelAll N is Γ env env') :
+    ∀ {es ss}, infs (inf n Γ) es = some ss →
+      SameR (RelAll N is ss) (evals (eval p k env) (fills N es)) (evals (eval q k env') (fills is.length es))
+  | [], _, h => by cases h; exact ⟨rfl, rfl⟩
+  | e :: es, ss, h => by
+    unfold infs at h
+    split at h <;> cases h
+    rename_i e1 e2
+    simp only [fills, evals_cons]
+    have a := inf_rel (p := p) (q := q) W (by first | exact e1 | exact e2) k le env env' R
+    have b := infs_rel W le R (by first | exact e2 | exact e1)
+    refine a.bind fun v w r => ?_
+    refine b.bind fun vs ws rs => ?_
+    exact ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+
+/-- Unfold one source call at the evaluator's own remaining fuel. Arguments
+are evaluated in the caller, then reversed into a fresh local frame. -/
+theorem eval_call {N : Nat} {fs f b k env es}
+    (hp : p.funcs = fills N fs) (body : nth fs f = some b) :
+    eval p (k + 1) env (fill N (.call f es)) =
+      (evals (eval p k env) (fills N es)).bind fun vs => eval p k vs.reverse (fill N b) := by
+  simp only [fill, evalAt, evalStep, evCall, hp, nth_fills body]
+  congr 1
+  funext vs
+  rw [frame_eq, List.append_nil]
+  rfl
+
+theorem chk_rel {fs} (W : Win N is) (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) : ∀ {n Γ e S}, chk fs n Γ e S = true → Agree N is p q Γ n e S
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, S, h => by
     unfold chk at h
@@ -616,13 +659,13 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       · rename_i s e1
         exact same_sh h ▸ inf_rel W e1
       · cases h
-    have ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s := chk_rel W
+    have ih : ∀ {e s}, chk fs n Γ e s = true → Agree N is p q Γ n e s := chk_rel W hp hq
     split at h
     case h_5 o es => exact chkOp_rel W h ih
     all_goals
       intro k le env env' R
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
-      have see : ∀ {e s}, chk n Γ e s = true → _ := fun h => ih h k (Nat.le_of_succ_le_succ le) env env' R
+      have see : ∀ {e s}, chk fs n Γ e s = true → _ := fun h => ih h k (Nat.le_of_succ_le_succ le) env env' R
     · exact still_rel W h
     · split at h <;> try cases h
       split at h <;> try cases h
@@ -645,6 +688,13 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       obtain ⟨t, vs, ws, rfl, rfl, r⟩ := r
       obtain ⟨rfl, rfl⟩ := enum_empty h.1 r
       exact arms_rel (ev := eval p k) (ev' := eval q k) (env := env) (env' := env') (fun h => see h) t h.2
+    · rename_i f es
+      split at h <;> try cases h
+      rename_i ss b args body
+      rw [eval_call hp body, eval_call hq body]
+      have le := Nat.le_of_succ_le_succ le
+      refine (infs_rel (p := p) (q := q) W le R args).bind fun vs ws r => ?_
+      exact chk_rel W hp hq h k le _ _ (relAll_reverse r)
     · cases h
 end
 

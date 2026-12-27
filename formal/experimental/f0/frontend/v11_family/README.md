@@ -172,6 +172,20 @@ in the source.
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
 
+### Function calls inside values
+
+The local expression checker follows a call when it can infer the shape
+of every argument. Lean checks the function lookup in the same program
+text for each population size. It evaluates the arguments in the caller
+and the body with just the arguments in reverse order. The check spends
+one level of fuel for the call. A gap or fault in an argument is still a
+gap or fault, even when the function ignores it.
+
+In `controls/inspections.spock` a nullary function clears a fixed map
+at initialization and after each inspection. A two-argument function
+updates a worker's result. The `prove-cutoff` recipe also checks that
+a worker cannot sign off using another worker's result.
+
 ### Comparing entire maps
 
 A difference at a fixed key survives a view if equality at that key

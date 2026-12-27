@@ -139,12 +139,6 @@ theorem quant_atoms {b : Bool} {f : V → Res V} : ∀ n a,
 
 /-! ## Expressions that look at all atoms -/
 
-def infs (i : Core → Option Sh) : List Core → Option (List Sh)
-  | [] => some []
-  | e :: es => match i e, infs i es with
-    | some s, some ss => some (s :: ss)
-    | _, _ => none
-
 /-- `all` for `b = true`, and `exists` for `false`. It must take no atoms to see that the body lets the loop go on. -/
 def widQ (b : Bool) (w : Wd) : Option Wd :=
   match if b then w.t else w.f with
@@ -170,18 +164,11 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
-    | e => if chk (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else none
+    | e => if chk fs (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else none
 
 /-- The programs of a family: one text, filled with each number of atoms. -/
 structure Text (P : Nat → Prog) (fs : List Core) : Prop where
   funcs : ∀ N, (P N).funcs = fills N fs
-
-theorem nth_fills {N f b} : ∀ {fs : List Core}, nth fs f = some b → nth (fills N fs) f = some (fill N b)
-  | [], h => by cases h
-  | e :: es, h => by
-    cases f with
-    | zero => cases h; rfl
-    | succ f => exact nth_fills (fs := es) h
 
 /-- The result with `N` atoms is seen on the views that keep enough of them. -/
 def Shows (P : Nat → Prog) (N : Nat) (Γ : List Sh) (n : Nat) (e : Core) (w : Wd) : Prop :=
@@ -234,21 +221,6 @@ theorem lim_ite_false {c a b : Wd} (r : Res V) : Most (lplus c.f (b.lim r)) ((wi
     refine ⟨_, rfl, ?_⟩
     simp only [widIte, t, Option.getD]
     omega
-
-theorem infs_rel {N is} {p q : Prog} (W : Win N is) {n Γ k env env'} (le : n ≤ k) (R : RelAll N is Γ env env') :
-    ∀ {es ss}, infs (inf n Γ) es = some ss →
-      SameR (RelAll N is ss) (evals (eval p k env) (fills N es)) (evals (eval q k env') (fills is.length es))
-  | [], _, h => by cases h; exact ⟨rfl, rfl⟩
-  | e :: es, ss, h => by
-    unfold infs at h
-    split at h <;> cases h
-    rename_i e1 e2
-    simp only [fills, evals_cons]
-    have a := inf_rel (p := p) (q := q) W (by first | exact e1 | exact e2) k le env env' R
-    have b := infs_rel (p := p) (q := q) W le R (by first | exact e2 | exact e1)
-    refine a.bind fun v w r => ?_
-    refine b.bind fun vs ws rs => ?_
-    exact ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
 
 section
 variable {P : Nat → Prog} {fs : List Core} {N : Nat}
@@ -438,12 +410,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
       have step : ∀ M e, eval (P M) (k + 1) e (fill M (.call f es)) =
-          (evals (eval (P M) k e) (fills M es)).bind fun vs => eval (P M) k vs.reverse (fill M b) := fun M e => by
-        simp only [fill, evalAt, evalStep, evCall, T.funcs, nth_fills (by first | exact e1 | exact e2)]
-        congr 1
-        funext vs
-        rw [frame_eq, List.append_nil]
-        rfl
+          (evals (eval (P M) k e) (fills M es)).bind fun vs => eval (P M) k vs.reverse (fill M b) := fun M _ => eval_call (T.funcs M) (by first | exact e1 | exact e2)
       simp only [step]
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
         infs_rel (p := P N) (q := P is.length) W (show n ≤ k by omega) R (by first | exact e1 | exact e2)
@@ -477,7 +444,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         · rw [e]; rfl
         · exact e _
       rw [this]
-      exact .always fun is env' W R => chk_rel W c k le env env' R
+      exact .always fun is env' W R => chk_rel W (T.funcs _) (T.funcs _) c k le env env' R
 end
 
 end F0.V11.Family

@@ -172,7 +172,7 @@ theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
   | n + 1, Γ, a => match a with
-    | .ret e => if chk n Γ e S then some ⟨0, 0⟩ else none
+    | .ret e => if chk fs n Γ e S then some ⟨0, 0⟩ else none
     | .require c a => match wid fs n Γ c, widA fs ts S n Γ a with
       | some c, some a => some ⟨c.t.getD 0 + a.to, max c.x (c.t.getD 0 + a.x)⟩
       | _, _ => none
@@ -275,7 +275,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> cases h
       rename_i ok
       refine .always fun is env' W R => ?_
-      have r := chk_rel (p := P N) (q := P is.length) W ok k le env env' R
+      have r := chk_rel W (T.funcs N) (T.funcs is.length) ok k le env env' R
       change Has (Run.after (eval (P N) k env (fill N c)) fun v => .done [v] false) e at H
       change Shown N is S (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => .done [v] false) e
       generalize eval (P N) k env (fill N c) = x at H r
