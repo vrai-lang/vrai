@@ -624,7 +624,15 @@ and width and must fit without wrapping. An explicit suffix must match both.
 
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
-take precedence. Spock defines `to_nat` on integers and ranges only.
+take precedence.
+
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
+
+Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
 For a free function that takes callbacks with fixed types, experimental
@@ -737,12 +745,6 @@ Spock can also resolve mixed uses by their expected types.
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
-
-For an inherent `impl Int` in a file with imports or in an imported file,
-the experimental f0 linker keeps `Int` as the receiver across files. Each
-method body resolves names in its own file. Only nongeneric, ordinary
-functions with a receiver qualify. If two files define the same method,
-the reader refuses the duplicate instead of choosing by file order.
 
 When the entry file directly imports the same leaf module with different givens,
 the experimental f0 linker gives each use its own declarations, as in Spock's
