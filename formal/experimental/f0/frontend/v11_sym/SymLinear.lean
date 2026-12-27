@@ -339,6 +339,45 @@ theorem overAll_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {n ts h}, c.overAll
 
 def Cube.overTerms (c : Cube) (ts : List (Int × Nat)) : Option Int := c.overAll ts.length ts
 
+/-- Walk ascending cells once, keeping the suffix at the current index
+for repeated cells. On a mark, let `overAll` group the remaining marks
+using the original domains and remaining term count. -/
+private def boundsFrom (c : Cube) (off : Nat) (ds : List Dom) : List (Int × Nat) → Option Int
+  | [] => some 0
+  | (a, i) :: ts =>
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    let add := fun (bound : Option Int) => match bound with
+      | some h => match boundsFrom c i rest ts with
+        | some s => some (h + s)
+        | none => none
+      | none => none
+    match nth rest 0 with
+    | some (.mark ..) => c.overAll (ts.length + 1) ((a, i) :: ts)
+    | some (.fin vs) => add (tighter (overDomain a vs) (overFacts a i c.facts))
+    | _ => add (overFacts a i c.facts)
+
+private def boundScan (c : Cube) := boundsFrom c 0 c.doms
+
+@[csimp] theorem overTerms_scan : @Cube.overTerms = @boundScan := by
+  funext c ts
+  suffices ∀ off, c.overAll ts.length ts = boundsFrom c off (c.doms.drop off) ts from this 0
+  induction ts with
+  | nil => intro off; rfl
+  | cons t ts ih =>
+    obtain ⟨a, i⟩ := t
+    intro off
+    have rest : (if off ≤ i then (c.doms.drop off).drop (i - off) else c.doms.drop i) =
+        c.doms.drop i := by
+      split
+      · rw [List.drop_drop, show off + (i - off) = i by omega]
+      · rfl
+    have cell : nth (c.doms.drop i) 0 = nth c.doms i := by
+      simp only [nth_get, List.getElem?_drop, Nat.add_zero]
+    simp only [List.length_cons, boundsFrom, rest, cell, Cube.overAll, Cube.overTerm, ← ih]
+    cases nth c.doms i with
+    | none => rfl
+    | some d => cases d <;> rfl
+
 theorem overTerms_sound {c : Cube} {ρ} (sat : c.Sat ρ) {ts h} (e : c.overTerms ts = some h) : tsum ρ ts ≤ h :=
   overAll_sound sat e
 
