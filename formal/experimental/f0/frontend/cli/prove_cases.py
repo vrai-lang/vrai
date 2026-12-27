@@ -223,10 +223,28 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
-        # The second mark overflows the guard. The nested range would
-        # succeed for k = 0, but its lower bound overflows at k = -1.
+        # A decisive right operand suffices for true disjunctions and
+        # false conjunctions, provided that the first test is total.
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "short.spock"
+            bands = stages.with_name("bands.spock").read_text()
+            band_guard = "exists k in 0..=self.ceiling { all w: Worker { self.level[w] < k } }"
+            need(bands.count(band_guard) == 1, bands)
+            for expr in (
+                "all w: Worker { self.level[w] == 1 } || exists w: Worker { self.level[w] == 0 }",
+                "!(exists w: Worker { self.level[w] in {0, 1} } && !exists w: Worker { self.level[w] == 0 })",
+            ):
+                source.write_text(bands.replace(band_guard, expr))
+                short = prove(source, "bands", "Worker")
+                need(short["result"]["detail"] == "cutoff-enumeration (bound=4)", short)
+                need(short["result"]["cpu_seconds"] <= 600 and short["result"]["peak_mb"] <= 8000, short)
+        # A second mark, the left operand before a successful right
+        # operand, and the first of two range bounds overflow.
         for model, guard, bad, reason in (
             ("checkoffs", "self.last[i] + 1 >= 0", "self.last[i] + 9223372036854775807 >= 0",
+             "a step that involves 1 atom"),
+            ("bands", band_guard,
+             "all w: Worker { self.level[w] + 9223372036854775807 + 1 <= 1 } || exists w: Worker { self.level[w] == 0 }",
              "a step that involves 1 atom"),
             ("levels", "k + 1", "k - 9223372036854775807 - 1 + 9223372036854775807 + 2",
              "no fixed number of atoms decides a step"),

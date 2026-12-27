@@ -450,6 +450,20 @@ The argument needs the witnesses even for this contradiction.
 It does not assume that arbitrary original environments are typed.
 The domain is still checked separately before any iteration.
 
+### Short-circuit tests
+
+For `c || e` to be true, keeping a witness for either true operand
+suffices if `c` returns a Boolean in every related view. If `c` was
+false and becomes true, the view stops early with the right answer.
+The same argument works for a false `c && e`. An expression checked
+under a guard still needs that guard to hold in the original state.
+
+Lean checks totality separately, including both arguments of equality
+and membership in a literal list. It leaves the costs of faults, gaps
+and the other Boolean result alone. The CLI recipe `prove-cutoff`
+checks both cases and an overflowing left operand that precedes a
+successful right operand.
+
 ### Maps indexed by a fixed enumeration
 
 A map keyed by the worker type loses the entries of workers omitted
