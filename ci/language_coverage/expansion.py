@@ -284,6 +284,7 @@ EXERCISES = {
     "FloatOp.ToBits": ("float_widths", "zero_sign", "Multiplying -3 and -1 by zero sets the sign bit. At 2 the product is positive zero with all bits clear."),
     "FloatOp.FromInt": ("float_widths", "direct_rounding", "One step below and at the midpoint above 2^54 round down. The next integer rounds up directly, but would double-round down via f64."),
     "FloatOp.ToInt": ("float_widths", "truncate_float", "Conversion truncates zero and negative one half to zero. Negative one stays negative."),
+    "fairness.weak": ("weak_visits", "visits", "Weak fairness for enter forces a visit to 1. Fairness for bypass allows the cycle between 0 and 2."),
 }
 
 

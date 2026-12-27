@@ -1,0 +1,25 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action enter(self) -> State {
+        State { n: if self.n == 1 { 0 } else { 1 } }
+    }
+    action bypass(self) -> State {
+        State { n: if self.n == 0 { 2 } else { 0 } }
+    }
+    action next(self) -> State { any { self.enter(), self.bypass() } }
+    fn visits() -> Temporal {
+        all i in 0..2 { eventually(fn(s: State) { s.n == i }) }
+    }
+}
+
+model visits_ok {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::enter)];
+    properties = [State::visits];
+}
+model visits_bad {
+    ..visits_ok;
+    fairness = [weakly_fair(State::bypass)];
+}
