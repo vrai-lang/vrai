@@ -666,6 +666,12 @@ internal list order compares lengths first. Only the byte operations encode
 UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
 including surrogates.
 
+In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
+the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
+zero for the empty string. Each recursive call drops one scalar. This
+keeps the existing SMT alphabet and does not require a byte sequence.
+A solver can still return unknown on symbolic strings.
+
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie
 rounds away from zero. Comparing the magnitude of the remainder with the
