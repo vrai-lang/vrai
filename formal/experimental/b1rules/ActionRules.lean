@@ -195,21 +195,35 @@ theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])
     | zero => omega
     | succ j => exact (run r j (by omega) depth).finish
 
-def flagDomain (x : Ident) (p q r i j k : Span) (a b : Bool) : Binder :=
-  .mk (.mk (.path ⟨[x],p⟩) q) (.in_ (.mk (.set [.mk (.bool a) i,.mk (.bool b) j]) r)) k
+def setBinder (x : Ident) (p q r k : Span) (items : List Expr) : Binder :=
+  .mk (.mk (.path ⟨[x],p⟩) q) (.in_ (.mk (.set items) r)) k
+
+def flagDomain (x : Ident) (p q r i j k : Span) (a b : Bool) :=
+  setBinder x p q r k [.mk (.bool a) i,.mk (.bool b) j]
 
 def flagValues (i j : Span) (a b : Bool) : Machine.Term :=
   .insert (Flat.raw (.mk (.bool a) i)) (.singleton (Flat.raw (.mk (.bool b) j)))
 
-private theorem iterations {x : Ident} {p q r i j k a b}
-    (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false) :
-    Machine.iterations Machine.expression l true (Flat.names bs) [flagDomain x p q r i j k a b] =
-      some (push l x.text none,x.text :: Flat.names bs,[⟨x.text,flagValues i j a b,[]⟩]) := by
-  have values : Machine.expression l true (Flat.names bs) none
-      (.mk (.set [.mk (.bool a) i,.mk (.bool b) j]) r) = some (flagValues i j a b) := by rfl
+private theorem iterations {x : Ident} {p q r k items t}
+    (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false)
+    (values : Machine.expression l true (Flat.names bs) none (.mk (.set items) r) = some t) :
+    Machine.iterations Machine.expression l true (Flat.names bs) [setBinder x p q r k items] =
+      some (push l x.text none,x.text :: Flat.names bs,[⟨x.text,t,[]⟩]) := by
   have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
-  simp [flagDomain,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
+  simp [setBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
     Machine.hint,Machine.element,push] <;> rfl
+
+private theorem readOver {x : Ident} {p q r k items t u sp code}
+    (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false)
+    (values : Machine.expression l true (Flat.names bs) none (.mk (.set items) r) = some t)
+    (hit : Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
+      ss (push l x.text none) (x.text :: Flat.names bs) = some code) :
+    Machine.walk hs true (d+1) l (Flat.names bs)
+      (.mk (.any [setBinder x p q r k items] (.block (.mk ss e u))) sp) =
+      some (.over x.text t code) := by
+  rw [Machine.walk]
+  simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,iterations valid ne values,
+    bind,Option.bind_some,hit] <;> rfl
 
 /-- The two written Booleans form a set. Equal entries run once and
 distinct entries run false first, regardless of the written order. -/
@@ -224,14 +238,7 @@ theorem chooseFlags {x : Ident} {p q r i j k a b u sp}
   obtain ⟨code,hit,typed,go⟩ := body
   obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
   refine ⟨.over x.text (flagValues i j a b) code,?_,?_,?_⟩
-  · rw [Machine.walk]
-    simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,iterations valid ne,
-      bind,Option.bind_some]
-    change (do
-      let act ← Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
-        ss (push l x.text none) (Flat.names (⟨x.text,x.span,.flag⟩ :: env.vars))
-      return Machine.Step.over x.text (flagValues i j a b) act) = _
-    rw [hit]; rfl
+  · exact readOver valid ne rfl hit
   · intro Γ scope
     obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
     have lit (f : Bool) (p : Span) :
@@ -246,6 +253,37 @@ theorem chooseFlags {x : Ident} {p q r i j k a b u sp}
     · exact (one false).join ((one true).join (empty false))
     · exact (one false).join ((one true).join (empty false))
     · exact (one true).join (empty false)
+
+theorem drawInteger {x : Ident} {p q r i k u sp} {a : Int} (fit : Lex.fits a = true)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [setBinder x p q r k [.mk (.int a) i]] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.singleton (Flat.raw (.mk (.int a) i))) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
+    have lit : Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int a) i)) .int :=
+      .piece (.raw (t := .scalar .int) rfl rfl (.int a (.inl rfl)))
+    exact ⟨.over _ (.singleton lit) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one := go (rel.enter step (.int a) .int (.inl rfl) []) (n+3) (by omega) depth
+    have bounds := of_decide_eq_true fit
+    have ok : SourceSem.inRange a = true := by
+      simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run]
+    simp only [setBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+      SourceSem.domain,SourceSem.eval,SourceSem.support,SourceSem.mapM',ok,ite_true,
+      Machine.Term.eval,Machine.Term.evalIn,Flat.raw,Machine.Site.eval,Raw.observeRaw,
+      Raw.literal,bounds]
+    exact one.join (empty false)
 
 /-- A bare receiver contributes one unchanged candidate, even among duplicates. -/
 theorem stutter {sp : Span} (nonempty : cs ≠ []) :
