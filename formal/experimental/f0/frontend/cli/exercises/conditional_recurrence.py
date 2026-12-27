@@ -9,6 +9,7 @@ import check
 def conditional_recurrence(exercise) -> None:
     from exercise import CONSENT, ROOT
     from test_corpus import corpus
+    from v11_recurrence.run import RECURRENCE, run
 
     source = "formal/experimental/f0/frontend/v11_recurrence/controls.spock"
     with tempfile.TemporaryDirectory() as tmp:
@@ -17,6 +18,18 @@ def conditional_recurrence(exercise) -> None:
         name = "V11RecurrenceControls"
         (job / f"{name}.lean").write_bytes((check.HERE.parent / "v11_recurrence" / f"{name}.lean").read_bytes())
         check.compile_module(exercise.lean, exercise.lib, job, name)
+
+        # The shared reduction must check both conjuncts independently.
+        assert run(exercise.lean, exercise.lib, job, "finished", RECURRENCE) == "checked"
+        part = (job / "Part.lean").read_text()
+        for bad, before, after in (("NoClosure", "goodC subject.context t", "goodC subject.context .leaf"),
+                                   ("NoRoutes", "route subject ways", "route subject .leaf")):
+            # Keep the states to check, but supply an empty set of allowed
+            # successors or an empty route map. Change the projection type too.
+            (job / f"{bad}.lean").write_text(part.replace(before, after))
+            exercise.rejected(bad, f"{bad} failed", check.compile_module, exercise.lean, exercise.lib, job, bad)
+            log = (job / f"{bad}.log").read_text()
+            assert "(kernel) application type mismatch" in log, log
 
     for model, premise in [("finished", "witnessed"), ("separate", "impossible"), ("implicit_idle", "unknown"),
                            ("siblings", "unknown")]:

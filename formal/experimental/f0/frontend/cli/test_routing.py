@@ -28,6 +28,36 @@ def said(status: str, engine: str = "finite", *omitted: str) -> dict:
     return result
 
 
+class RecurrenceReplay(unittest.TestCase):
+    def test_only_recurrence_shares_the_transition_reduction(self) -> None:
+        with mock.patch.object(sys, "path", sys.path.copy()):
+            modules = runpy.run_path(str(HERE.parent / "v11_recurrence" / "run.py"))["modules"]
+
+        for count, leaves, premise in ((2, [""], "witnessed"), (35, ["0", "1"], "impossible")):
+            for response in (False, True):
+                sources = modules("clock", "4.0", count, response, None if response else premise)
+                for p in leaves:
+                    with self.subTest(count=count, response=response, leaf=p):
+                        part = sources["Part" + p]
+                        lines = part.splitlines()
+                        safe = f"t{p}.every (goodC subject.context t) = true"
+                        fair = f"t{p}.every (route subject ways) = true"
+                        space = "Response" if response else "Recurrence"
+                        good = f"t{p}.every ({space}.row subject rule) = true"
+                        self.assertIn(f"theorem good{p} : {good} := kernel_rfl%", lines)
+                        if response:
+                            self.assertNotIn("moves", part)
+                            self.assertIn(f"theorem safe{p} : {safe} := kernel_rfl%", lines)
+                            self.assertIn(f"theorem fair{p} : {fair} := kernel_rfl%", lines)
+                            continue
+                        self.assertIn(f"private theorem moves{p} : {safe} ∧ {fair} := ⟨kernel_rfl%, kernel_rfl%⟩", lines)
+                        self.assertIn(f"theorem safe{p} : {safe} := moves{p}.1", lines)
+                        self.assertIn(f"theorem fair{p} : {fair} := moves{p}.2", lines)
+                        if premise == "impossible":
+                            excluded = f"t{p}.every (RecurrenceStatementV11.excludes subject rule) = true"
+                            self.assertIn(f"theorem excludedAt{p} : {excluded} := kernel_rfl%", lines)
+
+
 class Routing(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
