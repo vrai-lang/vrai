@@ -1,5 +1,6 @@
 name: Language coverage
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
   merge_group:
@@ -22,18 +23,64 @@ permissions:
 
 jobs:
   inventory:
+    timeout-minutes: 10
+    outputs:
+      rows: ${{ steps.selection.outputs.rows }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
       - run: just check
         working-directory: ci/language_coverage
 
+      - id: selection
+        working-directory: ci/language_coverage
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: just -f hosted.just select
+
+  measure:
+    needs: inventory
+    if: needs.inventory.outputs.rows != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/f0-lean
+        with:
+          library: "false"
+      - uses: ./.github/actions/f0-build
+        with:
+          product: spock
+      - uses: ./.github/actions/f0-build
+        with:
+          product: dump
+      - working-directory: ci/language_coverage
+        env:
+          SELECTED: ${{ needs.inventory.outputs.rows }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: just -f hosted.just run
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: language-feedback-${{ github.run_attempt }}
+          path: |
+            ci/language_coverage/raw.json
+            ci/language_coverage/summary.json
+          if-no-files-found: error
+
   scan-logs:
     if: always()
-    needs: [inventory]
+    needs: [inventory, measure]
     permissions:
       actions: read
       contents: read

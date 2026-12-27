@@ -1,30 +1,57 @@
 # Language coverage of the experimental source checker
 
-**Provisional pilot on 2026-12-27 at [`2687d745a`](https://github.com/vrai-lang/vrai/tree/2687d745abe77e86f1a1c9ff54b3692c301113a0).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
+**Provisional Boat diagnostics on 2026-12-27 at [`d16fe1dcf`](https://github.com/vrai-lang/vrai/tree/d16fe1dcf4eac297b0eafa1ea75917c0823ebd1c).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
+
+Checked / catalogued by set · Combinations 2/13 · Core 12/434 · Extensions 1/8.
 
 Each checked cell requires both a complete proof and a checked counterexample to the same duty. Counts describe fixed examples only. Each link below opens the pair and its first blocker.
 
 | Set | Area | Checked / catalogued | Unsupported | Partial | Resource | Unknown | Untested | Examples |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | Core | Actions | 1 / 21 | 0 | 0 | 0 | 0 | 20 | [step.change](#stepchange) (checked) |
-| Core | Declarations | 0 / 24 | 0 | 0 | 0 | 0 | 24 |  |
-| Core | Expressions | 0 / 48 | 0 | 0 | 0 | 0 | 48 |  |
-| Core | Imports | 0 / 8 | 0 | 0 | 0 | 0 | 8 |  |
+| Core | Declarations | 1 / 24 | 0 | 0 | 0 | 0 | 23 | [Item.Const](#itemconst) (checked) |
+| Core | Expressions | 1 / 48 | 0 | 0 | 0 | 0 | 47 | [ExprKind.If](#exprkindif) (checked) |
+| Core | Imports | 1 / 8 | 0 | 0 | 0 | 0 | 7 | [UseImports.Path](#useimportspath) (checked) |
 | Core | Library | 1 / 106 | 0 | 0 | 0 | 0 | 105 | [option.present](#optionpresent) (checked) |
-| Core | Numbers | 0 / 65 | 0 | 0 | 0 | 0 | 65 |  |
-| Core | Operators | 0 / 29 | 0 | 0 | 0 | 0 | 29 |  |
-| Core | Patterns | 0 / 17 | 0 | 0 | 0 | 0 | 17 |  |
+| Core | Numbers | 1 / 65 | 0 | 0 | 0 | 0 | 64 | [ArithMode.Wrapping](#arithmodewrapping) (checked) |
+| Core | Operators | 3 / 29 | 0 | 0 | 0 | 0 | 26 | [BinaryOp.Div](#binaryopdiv) (checked), [BinaryOp.Mul](#binaryopmul) (checked), [BinaryOp.Rem](#binaryoprem) (checked) |
+| Core | Patterns | 1 / 17 | 0 | 0 | 0 | 0 | 16 | [PatternKind.Int](#patternkindint) (checked) |
 | Core | Settings | 0 / 37 | 1 | 0 | 0 | 0 | 36 | [constraint.edge](#constraintedge) (unsupported) |
 | Core | Temporal | 1 / 52 | 0 | 2 | 0 | 0 | 49 | [branch.recover](#branchrecover) (checked), [chance.retry](#chanceretry) (partial), [fair.property](#fairproperty) (partial) |
-| Core | Types | 0 / 27 | 0 | 0 | 0 | 0 | 27 |  |
-| Extensions | Flagged | 0 / 8 | 0 | 0 | 0 | 0 | 8 |  |
-| Combinations | Interactions | 0 / 11 | 0 | 1 | 0 | 0 | 10 | [fair.moves](#fairmoves) (partial) |
+| Core | Types | 1 / 27 | 0 | 0 | 0 | 0 | 26 | [Type.Tuple](#typetuple) (checked) |
+| Extensions | Flagged | 1 / 8 | 0 | 0 | 0 | 0 | 7 | [flag.experimental-struct-lets](#flagexperimental-struct-lets) (checked) |
+| Combinations | Interactions | 2 / 13 | 0 | 1 | 0 | 0 | 10 | [constrained.fair.visits](#constrainedfairvisits) (checked), [fair.moves](#fairmoves) (partial), [fair.visits](#fairvisits) (checked) |
 
-## Inventory v1
+## Changes on common IDs
 
-All 599 extracted symbols mapped, 0 unclassified within the scan. 89 crosswalk entries are excluded (internal representations, test plumbing or grouping nodes). Every [catalog](../../ci/language_coverage/catalog.tsv) entry outside the seven pairs and exclusions is untested. Lowering-only forms and combinations remain a partial inventory. No language-wide percentage.
+No cleared reference yet. Comparison uses the provisional pilot of 2026-12-27 at `2687d745a`. Both observations are historical. Neither establishes coverage of a later head.
 
-See the [method and exclusions](../../ci/language_coverage/README.md) and [compact evidence](../../ci/language_coverage/evidence.json). The examples vary context, with source declarations only. No Pipeline, discovery, scale, every-size or fixed-corpus credit. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.
+443 unchanged. Added IDs constrained.fair.visits, fair.visits.
+Retired IDs none.
+Lost checked pairs none.
+
+- untested → checked (10) · ArithMode.Wrapping, BinaryOp.Div, BinaryOp.Mul, BinaryOp.Rem, ExprKind.If, Item.Const, PatternKind.Int, Type.Tuple, UseImports.Path, flag.experimental-struct-lets
+
+## Open requests by cause
+
+Each request is one entry and model with one target. Counts overlap. Omissions describe additional open settings, so the rows cannot be summed.
+
+| Cause or exclusion | Requests | Models | Also blocked by (shared requests) |
+|---|---:|---|---|
+| Omitted properties | 4 | `fair`, `missing`, `moving`, `unfair` | The checker selected no temporal certificate for the fairness request (2), Omitted fairness (3), The binder contains a step predicate (2) |
+| Omitted fairness | 3 | `fair`, `missing`, `moving` | The checker selected no temporal certificate for the fairness request (1), Omitted properties (3), The binder contains a step predicate (2) |
+| The binder contains a step predicate | 2 | `missing`, `moving` | Omitted fairness (2), Omitted properties (2) |
+| The checker selected no temporal certificate for the fairness request | 2 | `fair`, `unfair` | Omitted fairness (1), Omitted properties (2) |
+| Delivery proved and refuted as requested. Test-only expect@4 remains outside the negative claim | 1 | `scheduler_can_refuse` | None |
+| The checker cannot certify a violation at an excluded successor | 1 | `beyond` | None |
+
+## Inventory v2
+
+All 599 extracted symbols mapped, 0 unclassified within the scan. 89 crosswalk entries are excluded (internal representations, test plumbing or grouping nodes). Every [catalog](../../ci/language_coverage/catalog.tsv) entry outside the measured pairs and exclusions is untested. Lowering-only forms and combinations remain a partial inventory. No language-wide percentage.
+
+See the [method and exclusions](../../ci/language_coverage/README.md) and [compact evidence](../../ci/language_coverage/snapshot.json). The examples vary context with source declarations only. These checks give no credit for Pipeline, the fixed 294, blind or large instances, scale, every-size families or invariant discovery. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.
+
+Boat collection took 573.4 seconds after the Rust builds. Peak child RSS was 1222.6 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
 
 ## Paired requests
 
@@ -106,3 +133,135 @@ Fair toggling leaves both 0 and 1 infinitely often. Fair jumps between 0 and 2 n
 |---|---|---|---|
 | [`moving`](../../ci/language_coverage/pilot.spock#L55) | yes / yes | ok | verified-projected · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) · omitted `fairness@2`, `properties@3` |
 | [`missing`](../../ci/language_coverage/pilot.spock#L61) | yes / yes | property | verified-projected · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) · omitted `fairness@2`, `properties@3` |
+
+### Item.Const
+
+**checked**. Item / Const (`State::permitted`). Both duties answered.
+
+The declared ceiling accepts both 0 and 1 but rejects 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`permitted_ok`](../../ci/language_coverage/values.spock#L21) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`permitted_bad`](../../ci/language_coverage/values.spock#L26) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### ExprKind.If
+
+**checked**. ExprKind / If (`State::branch`). Both duties answered.
+
+The toggle uses both arms. At 2 the nonzero arm fails.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`branch_ok`](../../ci/language_coverage/values.spock#L28) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`branch_bad`](../../ci/language_coverage/values.spock#L33) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Mul
+
+**checked**. BinaryOp / Mul (`State::square`). Both duties answered.
+
+Squaring 0 and 1 preserves them. Squaring 2 gives 4.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`square_ok`](../../ci/language_coverage/values.spock#L35) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`square_bad`](../../ci/language_coverage/values.spock#L40) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Div
+
+**checked**. BinaryOp / Div (`State::half`). Both duties answered.
+
+Integer halves of 0 and 1 are zero. The half of 2 is one.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`half_ok`](../../ci/language_coverage/values.spock#L42) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`half_bad`](../../ci/language_coverage/values.spock#L47) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Rem
+
+**checked**. BinaryOp / Rem (`State::residue`). Both duties answered.
+
+0 and 1 equal their residues modulo two. 2 has residue zero.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`residue_ok`](../../ci/language_coverage/values.spock#L49) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`residue_bad`](../../ci/language_coverage/values.spock#L54) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### PatternKind.Int
+
+**checked**. PatternKind / Int (`State::matched`). Both duties answered.
+
+0 and 1 match distinct integer arms. 2 falls through.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`matched_ok`](../../ci/language_coverage/values.spock#L56) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`matched_bad`](../../ci/language_coverage/values.spock#L61) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Type.Tuple
+
+**checked**. Type / Tuple (`State::paired`). Both duties answered.
+
+Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`paired_ok`](../../ci/language_coverage/values.spock#L63) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`paired_bad`](../../ci/language_coverage/values.spock#L68) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### ArithMode.Wrapping
+
+**checked**. ArithMode / Wrapping (`State::wraps`). Both duties answered.
+
+254 plus two wraps to zero. From 253 the same addition yields 255.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`wraps_ok`](../../ci/language_coverage/byte.spock#L9) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`wraps_bad`](../../ci/language_coverage/byte.spock#L14) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### UseImports.Path
+
+**checked**. UseImports / Path (`State::below`). Both duties answered.
+
+The qualified imported bound accepts 0 and 1 but rejects 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`below_ok`](../../ci/language_coverage/imported.spock#L11) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`below_bad`](../../ci/language_coverage/imported.spock#L16) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### flag.experimental-struct-lets
+
+**checked**. experimental-struct-lets (`State::extracted`). Both duties answered.
+
+A struct let reads the reachable field at 0, 1 and the failing 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`extracted_ok`](../../ci/language_coverage/destructure.spock#L10) | no / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`extracted_bad`](../../ci/language_coverage/destructure.spock#L15) | no / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### fair.visits
+
+**checked**. Quantified visits under weak fairness (`State::visits`). Both duties answered.
+
+Weak fairness forces visits to 0 and 1. The jump cycle visits only 0 and 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`visits_ok`](../../ci/language_coverage/visits.spock#L17) | yes / yes | ok | verified-full · finite [`BehaviorStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/BehaviorStatementV11.lean) |
+| [`visits_bad`](../../ci/language_coverage/visits.spock#L23) | yes / yes | property | refuted · finite [`BehaviorStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/BehaviorStatementV11.lean) |
+
+### constrained.fair.visits
+
+**checked**. Quantified visits with constrained successors and weak fairness (`State::bounded`). Both duties answered.
+
+The constraint excludes the jump to 2. The admitted toggle visits 1. The broken cycle alternates between 0 and -1.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`bounded_ok`](../../ci/language_coverage/visits.spock#L29) | yes / yes | ok | verified-full-constrained · finite [`ConfinedStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/ConfinedStatementV11.lean) · under `constraints@2` |
+| [`bounded_bad`](../../ci/language_coverage/visits.spock#L36) | yes / yes | property | refuted · finite [`ConfinedStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/ConfinedStatementV11.lean) · under `constraints@2` |

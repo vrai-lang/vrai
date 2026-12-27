@@ -1,1 +1,2 @@
+2 56fabd88a7afd4a354ad28075d8dd12aacb97814a823a15482c44ff02229d416 Add fair.visits and constrained.fair.visits to separate ordinary and constrained binders. No retirements.
 1 35ed8fee37c024b28a011e1949666f5a62ab0b6a9741a5d3bbd3316462287259 Initial fixed-instance inventory and paired pilot.
