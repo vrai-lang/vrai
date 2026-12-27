@@ -189,6 +189,8 @@ model m {
              "require i == j;", "require true;", 4),
             (stages.with_name("ranks.spock"), "ranks", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
+            (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
+             "require i == j;", "require true;", 5),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
@@ -219,21 +221,27 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
-        # The first mark is legal. Repeating it overflows the guard.
-        with tempfile.TemporaryDirectory() as temp:
-            broken = Path(temp) / "overflow.spock"
-            text = stages.with_name("checkoffs.spock").read_text()
-            guard = "self.last[i] + 1 >= 0"
-            need(text.count(guard) == 1, text)
-            broken.write_text(text.replace(guard, "self.last[i] + 9223372036854775807 >= 0"))
-            run = subprocess.run([binary, "check", broken, "--model", "checkoffs", "--json", "--no-cache"],
-                                 capture_output=True, text=True, timeout=60)
-            need(run.returncode == 150, (run.stdout, run.stderr))
-            error = json.loads(run.stdout)["outcome"]
-            need(error["kind"] == "error" and "integer overflow" in error["message"], error)
-            refused = prove(broken, "checkoffs", "Worker", exit_code=15)
-            need(refused["scope"] == "every" and not refused["checked"], refused)
-            need("a step that involves 1 atom" in refused["result"]["reason"], refused)
+        # The second mark overflows the guard. The nested range would
+        # succeed for k = 0, but its lower bound overflows at k = -1.
+        for model, guard, bad, reason in (
+            ("checkoffs", "self.last[i] + 1 >= 0", "self.last[i] + 9223372036854775807 >= 0",
+             "a step that involves 1 atom"),
+            ("levels", "k + 1", "k - 9223372036854775807 - 1 + 9223372036854775807 + 2",
+             "no fixed number of atoms decides a step"),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                broken = Path(temp) / "overflow.spock"
+                text = stages.with_name(f"{model}.spock").read_text()
+                need(text.count(guard) == 1, text)
+                broken.write_text(text.replace(guard, bad))
+                run = subprocess.run([binary, "check", broken, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                need(run.returncode == 150, (run.stdout, run.stderr))
+                error = json.loads(run.stdout)["outcome"]
+                need(error["kind"] == "error" and "integer overflow" in error["message"], error)
+                refused = prove(broken, model, "Worker", exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
+                need(reason in refused["result"]["reason"], refused)
         # A write outside the declared range fails even if the authored invariant holds.
         with tempfile.TemporaryDirectory() as temp:
             invalid = Path(temp) / "invalid.spock"

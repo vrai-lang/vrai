@@ -419,6 +419,21 @@ views see the same ordered list within the proposed length bound,
 or both encounter a fault or gap. The proof uses the actual list
 when locating a deciding member. An empty range cannot supply one.
 
+### A range inside an earlier test
+
+In [levels](controls/levels.spock) each candidate threshold starts
+a second loop one level higher. The deciding candidate is enough
+only if computing **every** earlier interval is safe. Lean checks
+the endpoints in the restricted view. For a literal or a local,
+field or map read, it obtains a value and enclosing interval.
+For addition or subtraction it checks both operands and requires
+the enclosing result to fit the operation's width and signedness.
+
+This check runs at each operation. An intermediate underflow can
+survive even if later terms would cancel it. The `prove-cutoff`
+control makes the first candidate underflow while the second would
+succeed. The shorter bound is unavailable in that case.
+
 ### Maps indexed by a fixed enumeration
 
 A map keyed by the worker type loses the entries of workers omitted
