@@ -3902,7 +3902,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         step = body;
                     }
                     if matches!((&then.kind, &step.kind),
-                        (ExprKind::Seq(xs), ExprKind::Binary(BinOp::Concat, ..))
+                        (ExprKind::Seq(xs), ExprKind::Binary(BinOp::Concat, ..) | ExprKind::Builtin(Builtin::Push, _))
                         | (ExprKind::Set(xs), ExprKind::Binary(BinOp::Union, ..)) if xs.is_empty())
                     {
                         self.enc.recursive_calls_left -= 1;

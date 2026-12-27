@@ -2522,3 +2522,39 @@ fn recursive_frontier_requires_an_empty_exit_even_through_a_helper() {
     assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
     assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
 }
+
+#[test]
+fn recursive_push_checks_the_chosen_element_and_the_empty_exit() {
+    let check = |input: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Key = 1..=6;
+            fn sorted(s: Set<Key>) -> Seq<Key> {{
+                if s.is_empty() {{ [] }} else {{
+                    let item = choose x in s {{ true }};
+                    sorted(s - {{item}}).push(item)
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ Self {{ ..self, ok: sorted({input}) == {expected} }} }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let input = "{2,1,4}";
+    assert_eq!(check(input, "[4,2,1]"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(input, "[1,2,4]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{1,2,3,4,5}", "[4,3,2,1]");
+    assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
+}
