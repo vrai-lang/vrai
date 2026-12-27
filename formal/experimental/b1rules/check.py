@@ -397,6 +397,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantGe",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require 2 >= (if (all f in {true} { f == self.on }) { 2 } else { 7 / 0 }); self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
