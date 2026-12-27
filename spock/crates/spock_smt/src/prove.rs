@@ -2227,7 +2227,76 @@ fn check_restarting<'t>(
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    let result = put(session, "", &task.body);
+    // Z3 may fail to construct a model for nested sets. Retry the
+    // full query with a restricted pre-state. Only SAT transfers. Keep the
+    // original unknown and transcript for every other result.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.has_pre
+        && task.kind == ObligationKind::StepInductive
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+        && let Some(extra) = single_pair_state(enc)
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+    {
+        let limit = if options.timeout.is_zero() {
+            Duration::from_secs(1)
+        } else {
+            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+        };
+        let query = format!("{}{extra}", task.body);
+        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query) {
+            *session = trial;
+            return (Ok(CheckSat::Sat), &task.body);
+        }
+    }
+    (result, &task.body)
+}
+
+/// Try a single pair in a set of sets over atoms. Maps on the same
+/// domain have a shared value and one possible exception at an endpoint.
+/// The endpoints and map values are all solver choices.
+fn single_pair_state(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    for (i, f) in fields.iter().enumerate() {
+        let Type::Set(inner) = p.tys[f.ty.index()] else { continue };
+        let Type::Set(atom) = p.tys[inner.index()] else { continue };
+        let Type::Def(id) = p.tys[atom.index()] else { continue };
+        if !matches!(p.types[id.index()].kind, TypeDefKind::Atoms(_)) {
+            continue;
+        }
+        let mut out = Source::default();
+        let ty = enc.sort(atom);
+        writeln!(out, "(declare-const pair_a {ty})");
+        writeln!(out, "(declare-const pair_b {ty})");
+        let pair = format!(
+            "(store (store ((as const {}) false) pair_a true) pair_b true)",
+            enc.sort(inner)
+        );
+        let value = format!("(store ((as const {}) false) {pair} true)", enc.sort(f.ty));
+        writeln!(out, "(assert (= (T_{}_f{i} s_cur) {value}))", p.state.0);
+        for (j, field) in fields.iter().enumerate() {
+            let Type::Map(key, val) = p.tys[field.ty.index()] else { continue };
+            if key != atom {
+                continue;
+            }
+            let cv = enc.canonical_tys[val.index()].0;
+            writeln!(out, "(declare-const pair_default_{j} {})", enc.sort(val));
+            writeln!(out, "(declare-const pair_value_{j} {})", enc.sort(val));
+            let map =
+                format!("((as const {}) (OptSome_{cv} pair_default_{j}))", enc.sort(field.ty));
+            writeln!(
+                out,
+                "(assert (= (T_{}_f{j} s_cur) (store {map} pair_a (OptSome_{cv} pair_value_{j}))))",
+                p.state.0
+            );
+        }
+        return Some(out.into_string());
+    }
+    None
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2689,6 +2758,44 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn spanning_tree_step_can_violate_conditional_safety() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/span_tree_test.spock");
+        let source = std::fs::read_to_string(path).expect("read spanning tree");
+        let program =
+            spock_types::load_all(path, &source, Some("four_nodes")).expect("spanning tree");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| task.label == "State::next preserves State::safety");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
     }
 
     #[test]

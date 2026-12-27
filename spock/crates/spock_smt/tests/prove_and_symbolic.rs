@@ -56,6 +56,45 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn a_violation_requiring_two_pairs_still_fails_induction() {
+    let source = r#"
+type Node;
+const A: Node;
+const B: Node;
+const C: Node;
+struct State { pairs: Set<Set<Node>>, seen: Bool }
+impl State {
+    action init() -> State { State { pairs: {{A,B}, {B,C}}, seen: false } }
+    action check(self) -> State {
+        require self.pairs == {{A,B}, {B,C}};
+        Self { ..self, seen: true }
+    }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model m {
+    type Node = {a,b,c};
+    const A = a;
+    const B = b;
+    const C = c;
+    init = State::init;
+    next = State::check;
+    invariants = [State::unseen];
+    deadlock = false;
+}
+"#;
+    let report = prove(
+        &load_inline(source, Some("m")),
+        &ProveOptions { no_cache: true, ..ProveOptions::default() },
+    );
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:#?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
