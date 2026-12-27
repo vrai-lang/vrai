@@ -38,7 +38,7 @@ NARROW = Path(sys.argv[6]).resolve() if len(sys.argv) > 6 else None
 Row, row, lean, audit = base.Row, base.row, base.lean, base.audit
 
 # The directory of each source. All files that it may import are there.
-OWN = ("mailbox", "shared", "pipeline", "patterns")
+OWN = ("mailbox", "shared", "pipeline", "patterns", "meter")
 PLACES = {name: "controls/imports" for name in OWN} | {
     "token_ring": "spock/examples/effects", "generic_pipeline": "spock/examples", "order_pipeline": "spock/examples"}
 GENERIC = {"pipeline", "generic_pipeline"}
@@ -51,6 +51,7 @@ MODELS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("token_ring", "fifo"): ("safe 6 -", None),
     ("token_ring", "lossy"): ("safe 6 -", None),
     ("token_ring", "live"): (f"safe 6 {LIVE}", None),
+    ("meter", "bounded"): ("safe 2 -", None),
     ("mailbox", "slot"): ("safe 17 -", None),
     ("mailbox", "bag"): ("safe 18 -", None),
     ("mailbox", "slot_loses"): ('state ["false",2] -', None),
@@ -100,6 +101,14 @@ def receipt(value: str, extra: str = "") -> list[Edit]:
     ]
 
 
+def int_method(op: str) -> list[Edit]:
+    """The receiver is built in, but CAP belongs to the defining file."""
+    return [
+        ("wire", "const CAP: Int;", "const CAP: Int;\nimpl Int { fn fits(self) -> Bool { self " + op + " CAP } }"),
+        (BOX, "fn few(self) -> Bool {", "fn few(self) -> Bool { self.posted.fits() &&"),
+    ]
+
+
 BARE_ARMS = [(BOX, "wire::Sent::Delivered =>", "Delivered =>"), (BOX, "wire::Sent::Full =>", "Full =>")]
 
 SOURCES: list[Change] = [
@@ -126,6 +135,13 @@ impl Net for Relay {
     }
 }
 struct Bag {""")], "safe 17", None),
+    ("imported Int method excludes the endpoint", "meter", "bounded",
+     [("threshold", "self <= 5", "self < 5")], 'state ["false",0]', None),
+    ("imported Int method reads its own constant", BOX, "slot", int_method("<="), "safe 17", None),
+    ("imported Int method rejects a full mailbox", BOX, "slot", int_method("<"), 'state ["false",1]', None),
+    ("imported Int method also defined locally", BOX, "slot", int_method("<=") + [
+        (BOX, "const SIZE: Int;", "const SIZE: Int;\nimpl Int { fn fits(self) -> Bool { false } }")],
+     "refused imports: a method is defined twice", "state"),
     # inherited bindings and substituted constants
     ("the declared type supplies the constructor", BOX, "slot", receipt("Delivered"), "safe 17", None),
     ("another constructor of the same type", BOX, "slot", receipt("Full"), 'state ["false",1]', None),

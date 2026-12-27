@@ -738,6 +738,12 @@ For an action result bound by a pattern, the reader follows Spock's `lower_step_
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
 
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
+
 When the entry file directly imports the same leaf module with different givens,
 the experimental f0 linker gives each use its own declarations, as in Spock's
 `lower.rs`. A refinement map for one instance cannot stand in for the map of a
