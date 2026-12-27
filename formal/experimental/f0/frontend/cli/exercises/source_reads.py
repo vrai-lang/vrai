@@ -1,0 +1,37 @@
+"""A graph can change between two report reads in the same Lean process."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import check
+
+if TYPE_CHECKING:
+    from exercise import Exercise
+
+
+def source_reads(exercise: Exercise) -> None:
+    job, _ = exercise.job("source-reads", "formal/experimental/f0/frontend/cli/inductive.spock",
+                          "only", propose=False)
+    (job / "ReadAgain.lean").write_text("""
+import Report
+
+#eval show IO Unit from do
+  let first ← Report.source
+  let some (_, before) ← Report.expanded | throw (.userError "missing declaration")
+  unless before.names == ["valid"] do throw (.userError "unexpected invariant")
+  -- Same length, same file, different predicate. Only the original changes.
+  let text ← IO.FS.readFile "original.json"
+  IO.FS.writeFile "original.json" (text.replace "valid" "alive")
+  let some (_, after) ← Report.expanded | throw (.userError "lost declaration")
+  unless after.names == ["alive"] && Surface.encGraph (← Report.source) == Surface.encGraph first do
+    throw (.userError "stale or crossed graphs")
+  IO.FS.writeFile "graph.json" (text.replace "valid" "fresh")
+  if Surface.encGraph (← Report.source) == Surface.encGraph first then
+    throw (.userError "ignored changed graph")
+  IO.FS.writeFile "graph.json" "{"
+  if (← Report.source.toBaseIO).isOk then throw (.userError "ignored malformed graph")
+  IO.FS.removeFile "graph.json"
+  if (← Report.source.toBaseIO).isOk then throw (.userError "ignored missing graph")
+""")
+    check.compile_module(exercise.lean, exercise.lib, job, "ReadAgain")

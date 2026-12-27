@@ -745,8 +745,25 @@ def rankAt (p : F0.Loading.Plan) (model : String) (k : Nat) : Option Ranks :=
     them or about none. -/
 def judgeable (os : List Obligation) : Bool := os.all (·.standing matches .selected)
 
+-- The proposal, subject and audit run in separate Lean processes. Within each,
+-- reread the whole file every time, but only decode unchanged bytes once.
+-- Expansion can rewrite graph.json while original.json stays the same.
+private abbrev GraphCache := IO.Ref (Option (String × Surface.Graph))
+private initialize currentGraph : GraphCache ← IO.mkRef none
+private initialize originalGraph : GraphCache ← IO.mkRef none
+
+private def readGraph (cache : GraphCache) (path : String) : IO Surface.Graph := do
+  let text ← IO.FS.readFile path
+  if let some (previous, graph) ← cache.get then
+    if text == previous then return graph
+  match Json.parse text >>= Surface.decodeGraph with
+  | .ok graph =>
+    cache.set (some (text, graph))
+    return graph
+  | .error e => throw (IO.userError s!"{path}: {e}")
+
 /-- The graph of the source. -/
-def source : IO Surface.Graph := F0.V11.graphFile "graph.json"
+def source : IO Surface.Graph := readGraph currentGraph "graph.json"
 def model : IO String := IO.FS.readFile "model"
 
 /-- What a proof by induction that the proposer found is about, if this job is for one. Nothing trusts it: it chooses
@@ -825,7 +842,7 @@ def form : IO Form := do
     stateful models have a claim here. Composed forms have their own source positions. -/
 def expanded : IO (Option (Surface.Graph × F0.V11.Listing)) := do
   unless ← System.FilePath.pathExists "original.json" do return none
-  let g ← F0.V11.graphFile "original.json"
+  let g ← readGraph originalGraph "original.json"
   let m ← model
   let some found := InductiveStatementV11.expand g m | return none
   let .ok .ordinary := formOf g m | return none
