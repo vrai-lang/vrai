@@ -1,0 +1,187 @@
+struct State { n: Int }
+
+fn letter(n: Int) -> Char { if n == 0 { 'a' } else if n == 1 { 'b' } else { 'é' } }
+fn word(n: Int) -> String { if n == 0 { "" } else if n == 1 { "é" } else { "éa" } }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn scalar_code(self) -> Bool { letter(self.n).code() <= 98 }
+    fn from_code(self) -> Bool { Char::from_code(97 + self.n) == Some(letter(self.n)) }
+    fn ascii_letter(self) -> Bool { letter(self.n).is_ascii() }
+    fn single_byte(self) -> Bool { letter(self.n).len_utf8() == 1 }
+    fn as_string(self) -> Bool { letter(self.n).to_string() == (if self.n == 0 { "a" } else { "b" }) }
+    fn at_least(self) -> Bool { 'b' >= letter(self.n) }
+    fn greater_than(self) -> Bool { 'c' > letter(self.n) }
+    fn at_most(self) -> Bool { word(self.n) <= "é" }
+    fn precedes(self) -> Bool { word(self.n) < "éa" }
+    fn byte_length(self) -> Bool { word(self.n).byte_len() <= 2 }
+    fn encoded(self) -> Bool {
+        let expected: Seq<u8> = if self.n == 0 { [] } else { [195u8, 169u8] };
+        word(self.n).bytes() == expected
+    }
+    fn scalars(self) -> Bool {
+        let expected: Seq<Char> = if self.n == 0 { [] } else { ['é'] };
+        word(self.n).chars() == expected
+    }
+    fn joined(self) -> Bool { word(self.n).concat("!") == (if self.n == 0 { "!" } else { "é!" }) }
+    fn substring(self) -> Bool { !word(self.n).contains("a") }
+    fn suffix(self) -> Bool { word(self.n).ends_with("é") == (self.n != 0) }
+    fn from_scalars(self) -> Bool {
+        String::from_chars(['é', letter(self.n)]) == (if self.n == 0 { "éa" } else { "éb" })
+    }
+    fn indexed(self) -> Bool { "éab"[self.n] == (if self.n == 0 { 'é' } else { 'a' }) }
+    fn scalar_length(self) -> Bool { word(self.n).len() <= 1 }
+    fn scalar_prefix(self) -> Bool { "éab".slice(0, self.n) == (if self.n == 0 { "" } else { "é" }) }
+    fn prefix(self) -> Bool { word(self.n).starts_with("é") == (self.n == 1) }
+    fn empty_word(self) -> Bool { word(self.n).is_empty() == (self.n % 2 == 0) }
+}
+
+model scalar_code_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::scalar_code];
+}
+model scalar_code_bad { ..scalar_code_ok; next = State::jump; }
+
+model from_code_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::from_code];
+}
+model from_code_bad { ..from_code_ok; next = State::jump; }
+
+model ascii_letter_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::ascii_letter];
+}
+model ascii_letter_bad { ..ascii_letter_ok; next = State::jump; }
+
+model single_byte_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::single_byte];
+}
+model single_byte_bad { ..single_byte_ok; next = State::jump; }
+
+model as_string_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::as_string];
+}
+model as_string_bad { ..as_string_ok; next = State::jump; }
+
+model at_least_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::at_least];
+}
+model at_least_bad { ..at_least_ok; next = State::jump; }
+
+model greater_than_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::greater_than];
+}
+model greater_than_bad { ..greater_than_ok; next = State::jump; }
+
+model at_most_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::at_most];
+}
+model at_most_bad { ..at_most_ok; next = State::jump; }
+
+model precedes_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::precedes];
+}
+model precedes_bad { ..precedes_ok; next = State::jump; }
+
+model byte_length_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::byte_length];
+}
+model byte_length_bad { ..byte_length_ok; next = State::jump; }
+
+model encoded_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::encoded];
+}
+model encoded_bad { ..encoded_ok; next = State::jump; }
+
+model scalars_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::scalars];
+}
+model scalars_bad { ..scalars_ok; next = State::jump; }
+
+model joined_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::joined];
+}
+model joined_bad { ..joined_ok; next = State::jump; }
+
+model substring_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::substring];
+}
+model substring_bad { ..substring_ok; next = State::jump; }
+
+model suffix_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::suffix];
+}
+model suffix_bad { ..suffix_ok; next = State::jump; }
+
+model from_scalars_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::from_scalars];
+}
+model from_scalars_bad { ..from_scalars_ok; next = State::jump; }
+
+model indexed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::indexed];
+}
+model indexed_bad { ..indexed_ok; next = State::jump; }
+
+model scalar_length_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::scalar_length];
+}
+model scalar_length_bad { ..scalar_length_ok; next = State::jump; }
+
+model scalar_prefix_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::scalar_prefix];
+}
+model scalar_prefix_bad { ..scalar_prefix_ok; next = State::jump; }
+
+model prefix_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::prefix];
+}
+model prefix_bad { ..prefix_ok; next = State::jump; }
+
+model empty_word_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::empty_word];
+}
+model empty_word_bad { ..empty_word_ok; next = State::jump; }
