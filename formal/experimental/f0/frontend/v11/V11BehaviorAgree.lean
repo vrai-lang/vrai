@@ -945,13 +945,12 @@ private theorem finishingAtom_ok {j : JudgedT} {i step : Nat} {k : Clause} {v b}
       · cases ws <;> cases ok <;> rfl
       · exact changingResults_ok (xs := [v]) (all_empty second w hw)
 
-/-- A checked absence of changing results for the loaded next action forces
-every model move here to stutter, including explicit self transitions. -/
-private theorem stopped_moves {p : Program} {f : Fairness} {v w}
-    (longer : p.prog.Longer f.table) (stop : f.Disabled ⟨false, p.next⟩ v)
-    (move : p.Moves v w) : w = v := by
+/-- A nonstuttering model step takes next whenever its evaluation has an answer. -/
+private theorem next_move {p : Program} {f : Fairness} {v w ws}
+    (longer : p.prog.Longer f.table) (ok : f.changes ⟨false, p.next⟩ v = .ok ws)
+    (move : p.Moves v w) : w = v ∨ w ∈ ws := by
   rcases move with rfl | edge
-  · rfl
+  · exact Or.inl rfl
   have more : BelowN (p.transition v) (run f.table budget [] (.call p.next [.lit v])) :=
     (interp_below longer (Nat.le_refl budget)).rn _ _
   unfold Program.edges at edge
@@ -967,19 +966,23 @@ private theorem stopped_moves {p : Program} {f : Fairness} {v w}
       repeat' first | contradiction | (cases look; rfl) | split at look
     exact eq.symm ▸ mem_dedup.mp edge
   rw [step] at more
-  unfold Fairness.Disabled Fairness.changes at stop
-  rw [← more.resolve_left (by rintro ⟨_, h⟩; cases h)] at stop
+  unfold Fairness.changes at ok
+  rw [← more.resolve_left (by rintro ⟨_, h⟩; cases h)] at ok
   cases fault
-  case true => cases stop
-  apply Classical.byContradiction
-  intro different
-  have also : w ∈ ws.filter (!v.same ·) :=
-    List.mem_filter.mpr ⟨mem, by
-      rw [Bool.not_eq_true', ← Bool.not_eq_true, same_iff]
-      exact Ne.symm different⟩
-  change Res.ok (ws.filter (!v.same ·)) = (Res.ok [] : Res (List V)) at stop
-  rw [Res.ok.inj stop] at also
-  exact List.not_mem_nil also
+  case true => cases ok
+  cases ok
+  by_cases same : w = v
+  · exact Or.inl same
+  · refine Or.inr (List.mem_filter.mpr ⟨mem, ?_⟩)
+    rw [Bool.not_eq_true', ← Bool.not_eq_true, same_iff]
+    exact Ne.symm same
+
+/-- A checked absence of changing results for the loaded next action forces
+every model move here to stutter, including explicit self transitions. -/
+private theorem stopped_moves {p : Program} {f : Fairness} {v w}
+    (longer : p.prog.Longer f.table) (stop : f.Disabled ⟨false, p.next⟩ v)
+    (move : p.Moves v w) : w = v := by
+  exact (next_move longer stop move).resolve_right List.not_mem_nil
 
 /-- The source action may stay put. Only a change counts as taking it. -/
 private theorem takes_changes {f : Fairness} {k : Clause} {v w} (t : f.Takes k v w) : w ≠ v := by
@@ -1052,5 +1055,112 @@ theorem finishingFormula_keeps {plan m env state e p k} {j : JudgedT} {σ : Nat 
   unfold JudgedT.Sat
   rw [← form]
   exact finishingAtom_keeps longer run entry (total _ label)
+
+/-! ## Recurring returns under requested weak fairness of next -/
+
+private theorem returns_keeps {p : Program} {v : V} {σ : Nat → V}
+    (start : σ 0 = v) (run : p.Runs σ) (returns : returnsToStart p v = true) :
+    ((∀ n, ∃ m, n ≤ m ∧ σ m = v) ∧ (∀ n, ∃ m, n ≤ m ∧ σ m ≠ v)) ↔
+      (Fairness.mk p.prog [⟨false, p.next⟩]).Keeps σ ⟨false, p.next⟩ := by
+  let k : Clause := ⟨false, p.next⟩
+  let f : Fairness := ⟨p.prog, [k]⟩
+  unfold returnsToStart at returns
+  cases out : f.changes k v with
+  | gap | fault => simp [f, k] at out; simp [out] at returns
+  | ok ws =>
+    have out' := out
+    dsimp [f, k] at out'
+    simp only [out', Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at returns
+    have back (w) (hw : w ∈ ws) : ∃ vs, f.changes k w = .ok vs ∧ vs.isEmpty = false ∧
+        ∀ u ∈ vs, u = v := by
+      have yes := returns.2 w hw
+      split at yes <;> try contradiction
+      rename_i vs eq
+      exact ⟨vs, eq, by simpa [List.all_eq_true, same_iff] using yes⟩
+    have longer : p.prog.Longer f.table := ⟨id, id, rfl⟩
+    have reach (n) : σ n = v ∨ σ n ∈ ws := by
+      induction n with
+      | zero => exact .inl start
+      | succ n ih =>
+        rcases ih with h | h
+        · have at_n : f.changes k (σ n) = .ok ws := h.symm ▸ out
+          exact (next_move longer at_n (run n)).imp_left (·.trans h)
+        · obtain ⟨_, eq, _, all⟩ := back _ h
+          rcases next_move longer eq (run n) with e | e
+          · exact .inr (e.symm ▸ h)
+          · exact .inl (all _ e)
+    have enabled (n) : ∃ vs, f.changes k (σ n) = .ok vs ∧ vs.isEmpty = false := by
+      rcases reach n with eq | h
+      · exact ⟨ws, by rw [eq, out], returns.1⟩
+      · obtain ⟨vs, eq, yes, _⟩ := back _ h
+        exact ⟨vs, eq, yes⟩
+    have never : ¬ ∀ n, ∃ m, n ≤ m ∧ f.Disabled k (σ m) := by
+      intro often
+      obtain ⟨m, _, empty⟩ := often 0
+      obtain ⟨vs, eq, yes⟩ := enabled m
+      cases Res.ok.inj (eq.symm.trans empty)
+      contradiction
+    change _ ↔ f.Keeps σ k
+    rw [Fairness.Keeps, or_iff_right never]
+    constructor
+    · rintro ⟨inside, outside⟩ n
+      apply Classical.byContradiction
+      intro no
+      have still (m) (le : n ≤ m) : σ m = σ n := by
+        induction le with
+        | refl => rfl
+        | step h ih =>
+          obtain ⟨_, eq, _⟩ := enabled _
+          rcases next_move longer eq (run _) with e | mem
+          · exact e.trans ih
+          · exact False.elim (no ⟨_, h, _, eq, mem⟩)
+      obtain ⟨i, hi, a⟩ := inside n
+      obtain ⟨j, hj, b⟩ := outside n
+      exact b ((still j hj).trans ((still i hi).symm.trans a))
+    · intro often
+      have both (n) : (∃ m, n ≤ m ∧ σ m = v) ∧ (∃ m, n ≤ m ∧ σ m ≠ v) := by
+        obtain ⟨m, le, take⟩ := often n
+        have ne := takes_changes take
+        by_cases eq : σ m = v
+        · exact ⟨⟨m, le, eq⟩, m + 1, Nat.le.step le, fun h => ne (h.trans eq.symm)⟩
+        obtain ⟨vs, e, _, all⟩ := back _ ((reach m).resolve_left eq)
+        obtain ⟨_, h, mem⟩ := take
+        cases Res.ok.inj (e.symm.trans h)
+        exact ⟨⟨m + 1, Nat.le.step le, all _ mem⟩, m, le, eq⟩
+      exact ⟨fun n => (both n).1, fun n => (both n).2⟩
+
+/-- Both directions hold on every behavior, independently of which fairness
+assumptions the source model makes. The property names the loaded next action. -/
+theorem returningFormula_keeps {plan m env state e p a} {j : JudgedT} {σ : Nat → V}
+    (loaded : load plan m = .ok p) (request : clauses env state elabFuel 0 e = .ok [⟨false, a⟩])
+    (read : returningFormula plan m env state e = some (j.table, j.form))
+    (run : p.Behaves σ) :
+    j.Sat σ ↔ (Fairness.mk p.prog [⟨false, a⟩]).Keeps σ ⟨false, a⟩ := by
+  unfold returningFormula at read
+  simp only [request, loaded] at read
+  split at read <;> try contradiction
+  rename_i v starts
+  by_cases gate : a = p.next ∧ returnsToStart p v = true
+  case neg => simp [guard, gate, failure] at read
+  simp [guard, gate] at read
+  obtain ⟨rfl, returns⟩ := gate
+  obtain ⟨table, form⟩ := read
+  have start : σ 0 = v := by simpa [starts] using run.1
+  have entry : nth j.table.funcs p.prog.funcs.length = some (.op .eq [.var 0, .lit v]) := by
+    simp [← table, nth_get]
+  have truth (w) : j.truth p.prog.funcs.length w = .ok true ↔ w = v := by
+    have call : eval j.table budget [] (.call p.prog.funcs.length [.lit w]) = .ok (.bool (w.same v)) := by
+      change evCall j.table (interp j.table (budget - 1)).ev [] p.prog.funcs.length [.lit w] = _
+      unfold evCall
+      rw [show evals ((interp j.table (budget - 1)).ev []) [.lit w] = .ok [w] from rfl]
+      simp only [Res.bind, entry]
+      rfl
+    unfold JudgedT.truth
+    rw [call]
+    simp [same_iff]
+  unfold JudgedT.Sat
+  rw [← form]
+  simp only [Form.Sat, Nat.zero_le, forall_const, truth]
+  exact returns_keeps start run.2 returns
 
 end F0.V11
