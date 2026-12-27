@@ -3,6 +3,12 @@ import CheckSkeleton
 open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
 def main (args : List String) : IO Unit := do
+  -- The first pivot changes the second row and its right-hand side.
+  let row := fun (xs : Array Float) => FloatArray.mk xs
+  unless support 2 #[row #[1, 0, 1], row #[1, 1, 3]] == some [0, 1] do
+    throw (.userError "lost a column in a two-pivot system")
+  unless support 1 #[row #[1, 1], row #[1, 2]] == none do
+    throw (.userError "found support for inconsistent right-hand sides")
   let [dump] := args | throw (.userError "expected surface_ast_dump")
   -- The first step grows an empty map. The next two add and consume triples.
   checkModel dump "mc_reachability" "graph_7" (steps := 3)
