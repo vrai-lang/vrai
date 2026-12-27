@@ -839,9 +839,12 @@ its module and source root. Spock represents the current directory as
 `.` but gives a sibling import the path `bounds.spock`. The linker checks
 that relative path exactly, including any subdirectories in the module.
 
-When the entry file directly imports the same leaf module with different givens,
-the experimental f0 linker gives each use its own declarations, as in Spock's
-`lower.rs`. A refinement map for one instance cannot stand in for the map of a
+When the entry file directly imports the same module with different givens,
+the experimental f0 linker gives each use its own declarations. Those instances
+may share an import when it has no givens and its target declares no abstract
+types or unbound constants, as in Spock's `units`. Qualified names and names
+opened by that import refer to the same declarations in each instance.
+A refinement map for one instance cannot stand in for the map of a
 second instance, even when their constants agree. Both specs retain the same
 source file and spans.
 
