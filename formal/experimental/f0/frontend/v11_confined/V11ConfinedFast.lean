@@ -31,15 +31,15 @@ namespace SuffixQ
 
 /-- Only live duties consume products. Check every raw target here, even
 when it leaves the table. The graph pass checks all initial states. -/
-def rows (c : ConfinedContext) (j : JudgedQ) (v : V) : List Duty → List Dead → Bool
+def rows (c : ConfinedContext) (j : JudgedQ) (v : V) (next : List V) : List Duty → List Dead → Bool
   | [], [] => true
-  | .initial _ :: ds, xs => rows c j v ds xs
+  | .initial _ :: ds, xs => rows c j v next ds xs
   | .invariant p :: ds, xs => said (j.now p v) &&
-      (legal.steps c.base v).all (fun w => said (j.now p w)) && rows c j v ds xs
+      (legal.steps c.base v).all (fun w => said (j.now p w)) && rows c j v next ds xs
   | .step p :: ds, xs => (legal.steps c.base v).all (fun w => w.same v || said (j.over p ⟨v, w⟩)) &&
-      rows c j v ds xs
+      rows c j v next ds xs
   | .live p :: ds, d :: xs => match p.plain with
-    | .always f => j.answered p v && c.suffixRow (j.about p) f d v && rows c j v ds xs
+    | .always f => j.answered p v && c.suffixRowWith (j.about p) f d v next && rows c j v next ds xs
     | _ => false
   | _, _ => false
 
@@ -59,7 +59,7 @@ private theorem every {q : V → Bool} : ∀ {t : Tree}, (∀ v, t.Mem v → q v
       (h _ (.inr (.inl rfl))) (every fun v m => h v (.inr (.inr m)))
 
 private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
-    (∀ v, Tree.Mem v all → rows c j v ds xs = true) → graphs c j ds xs = true →
+    (∀ v, Tree.Mem v all → rows c j v (onward c.context v) ds xs = true) → graphs c j ds xs = true →
     c.owesAll j all ds xs = true := by
   intro ds
   induction ds with
@@ -90,8 +90,12 @@ private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
       exact ⟨⟨every fun v m => (h v m).1.1, Or.inl ⟨every fun v m => (h v m).1.2, g.1⟩⟩,
         ih (fun v m => (h v m).2) g.2⟩
 
+def rowWith (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) (next : List V) : Bool :=
+  (c.at_ k).any fun j => c.fairness.answered v &&
+    (p.ways.find v).any (leadsQWith c p.ways v next) && rows c j v next j.duties p.dead
+
 def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
-  (c.at_ k).any fun j => c.fairness.answered v && Recurrence.route c p.ways v && rows c j v j.duties p.dead
+  rowWith c k p v (onward c.context v)
 
 def rest (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
   (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) && graphs c j j.duties p.dead
@@ -146,7 +150,7 @@ theorem SuffixQ.checked {c k p all} (h : EachState (row c k p) all) (g : rest c 
   cases e : c.at_ k with
   | none => simp [rest, e] at g
   | some j =>
-    simp only [row, rest, e, Option.any_some, Bool.and_eq_true] at g atState
+    simp only [row, rowWith, rest, e, Option.any_some, Bool.and_eq_true] at g atState
     simp only [provesQ, e, Bool.and_eq_true, closesQ]
     exact ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
       owes (fun v m => (atState v m).2) g.2⟩
