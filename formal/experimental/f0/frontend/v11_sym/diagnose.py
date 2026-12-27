@@ -240,6 +240,24 @@ def split_assertion(paths: dict[str, Path]) -> str:
     return "split assertion\tboth parts preserved, empty history and absent payload refused"
 
 
+def assertion_retry(paths: dict[str, Path], name: str, options: str, expected: list[str]) -> str:
+    """Check which attempt used the whole declaration and where the other stopped."""
+    row = dict(entry=str((HERE / "controls/assertion_retry.spock").relative_to(prove["ROOT"])), adds="-",
+               model=name, exclusions="-", constraints="-", states="-", hint="-", options=options, each="8")
+    model = prove["Model"](row, paths)
+    record = model.attempt()
+    need(record["outcome"] == "safe", f"{name}: {record['detail']}")
+    markers = []
+    for line in (model.dir / "hint.log").read_text().splitlines():
+        if line.startswith("label ") and line.endswith(": whole declaration"):
+            markers.append("whole")
+        elif line.startswith(("start\t", "step\t")):
+            markers.append(line.split("\t", 1)[0])
+    need(markers == expected, f"{name}: expected {expected}, got {markers}")
+    need(not (model.dir / "cert.json.failure").exists(), f"{name}: stale failure after retry")
+    return f"{name}\tsecond attempt proved, no stale failure"
+
+
 def switches(paths: dict[str, Path]) -> str:
     """Independent map entries must still give the right whole state in every branch."""
     row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
@@ -342,6 +360,11 @@ def main() -> None:
     lines.append(set_records(paths))
     lines.append(sequence_frame(paths))
     lines.append(split_assertion(paths))
+    lines.append(assertion_retry(paths, "retry_whole", "log=1", ["start", "step", "whole", "start", "step"]))
+    # Bound the step search so only the split proof fits. Allow the state check
+    # to enumerate the queue when reassembling the source declaration.
+    lines.append(assertion_retry(paths, "retry_split", "log=1 seq=4 limit=200 own=1000",
+                                 ["whole", "start", "start", "step"]))
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))
