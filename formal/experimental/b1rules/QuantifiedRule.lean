@@ -625,11 +625,13 @@ private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Sha
 def quantified : Reads := fun env e => match e with
   | .mk (.unary .not a) _ => Extension.negate (quantifiedAt 252 env a)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
+  | .mk (.binary .and a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
   | _ => quantifiedAt 253 env e
 
 theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
   unfold quantified at hit
   split at hit
+  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact quantifiedAtDirect hit
@@ -653,7 +655,9 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     have read : Machine.visit 255 l true (Flat.names env.vars) none a = some t := em.read
     rw [Machine.visit]
     simp only [Mode.recv,beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,read] <;> rfl
-  next a b sp =>
+  all_goals try exact quantifiedAtCompile fields h hit w safe
+  all_goals
+    rename_i a b sp
     simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
       Option.some.injEq] at hit
     obtain ⟨⟨x,q⟩,hx,⟨y,r⟩,hy,_,kx,_,ky,eq⟩ := hit
@@ -662,14 +666,19 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     obtain ⟨tb,pb⟩ := operandCompile fields h hy _ (siblingSafe l a)
     rw [eq_of_beq kx] at pa
     rw [eq_of_beq ky] at pb
-    refine ⟨.disj ta tb,?_,
+    first
+    | refine ⟨.disj ta tb,?_,
       fun scope Φ => (Extension.shortCircuitResult (sp := sp) .or
         (pa.uniform h) (pb.uniform h)).infer scope Φ,
       fun rel => Extension.shortCircuitResult .or (pa.uniform rel) (pb.uniform rel)⟩
+    | refine ⟨.conj ta tb,?_,
+      fun scope Φ => (Extension.shortCircuitResult (sp := sp) .and
+        (pa.uniform h) (pb.uniform h)).infer scope Φ,
+      fun rel => Extension.shortCircuitResult .and (pa.uniform rel) (pb.uniform rel)⟩
+  all_goals
     have ra := pa.read
     have rb := pb.read
     rw [Machine.visit]
     simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
-  · exact quantifiedAtCompile fields h hit w safe
 
 end B1.V1.Actions.Rules
