@@ -834,8 +834,9 @@ theorem readC_init {g m d} (h : readC g m = .ok d) : ∃ linked flat items es k 
         exact ⟨same ▸ (List.mem_filter.mp hi).1, name⟩
       · cases eq
     · cases eq
-  exact ⟨linked, flat, items', es, k, v, s, found, name,
-    among f (by simp [one]) model inside.1 inside.2 _ (List.mem_filter.mp mem).1⟩
+  obtain ⟨original, before⟩ := StateRoot.source_setting mem
+  exact ⟨linked, flat, items', es, k, original, s, found, name,
+    among f (by simp [one]) model inside.1 inside.2 _ (List.mem_filter.mp before).1⟩
 
 theorem forM_mem {α} {f : α → Except String Unit} : ∀ {xs : List α}, xs.forM f = .ok () → ∀ x ∈ xs, f x = .ok ()
   | [], _, _, h => by cases h
