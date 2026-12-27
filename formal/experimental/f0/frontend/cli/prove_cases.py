@@ -127,6 +127,39 @@ model m {
                 attempts = [json.loads(line) for line in costs.read_text().splitlines()]
                 need(any(a["status"] == "refuted" and a["request"] == row["request"] for a in attempts), attempts)
                 need(all(a["route"] != "proposed" for a in attempts), attempts)
+        # A function of the receiver has the name of a constructor of the declared `Self`, which ordinary Spock picks.
+        members = Path(__file__).resolve().parents[1] / "v11/controls/self_member.spock"
+        prove(members, "owns")
+        for model in ("builds", "calls", "maps_over", "follows", "wrongly_enabled"):
+            row = prove(members, model, exit_code=1)
+            need(row["status"] == "refuted" and row["result"]["failure"] == {"predicateFalse": {"slot": 0}}, row)
+        # With a varying constant no run of the engine stands beside the proof, so the reader alone has to be right.
+        varied = """type Self = | Tag(Int) | Other
+const N: Nat;
+struct Door { ok: Bool, at: 0..=N }
+impl Door {
+    fn Tag(n: Int) -> Bool { true }
+    action init() -> Door { Door { ok: true, at: 0 } }
+    action next(self) -> Door { Door { ok: Self::Tag(1) == Self::Tag(2), at: 0 } }
+    fn shut(self) -> Bool { self.ok }
+}
+model m {
+    const N = 1;
+    init = Door::init;
+    next = Door::next;
+    invariants = [Door::shut];
+}
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "varied.spock"
+            source.write_text(varied.replace("Self::Tag", "Door::Tag"))
+            prove(source, "m", "N=0..=2")
+            source.write_text(varied)
+            run = subprocess.run([binary, "check", source, "--model", "m", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            need(json.loads(run.stdout)["outcome"] == {"kind": "invariant", "name": "Door::shut"}, run.stdout)
+            lost = prove(source, "m", "N=0..=2", exit_code=15)
+            need(not lost["checked"] and "predicate 0 is lost" in lost["result"]["reason"], lost)
         if group:
             return
 

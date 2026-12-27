@@ -1,0 +1,2 @@
+// The constructors that bare_import.spock imports.
+type Answer = | Some | None

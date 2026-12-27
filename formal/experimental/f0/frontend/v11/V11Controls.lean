@@ -646,6 +646,7 @@ theorem none_in_reply : checkNone (.data 0) = .ok (.lit (.con 1 [])) := by rfl
 
 theorem none_in_option : checkNone (.opt .int) = .ok (.lit (.con 0 [])) := by rfl
 
-theorem no_none_in_flag : checkNone (.data 1) = .error (.construct "type mismatch" ⟨0, 4⟩) := by rfl
+theorem no_none_in_flag :
+    checkNone (.data 1) = .error (.construct "None without an expected type" ⟨0, 4⟩) := by rfl
 
 end F0.V11.Controls

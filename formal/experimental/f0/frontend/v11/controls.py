@@ -342,6 +342,27 @@ SOURCES += [
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
      "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
+    *((f"no such member: {name}", CONTROLS / "self_member.spock", "owns", "Door::half(2) == 2", new, why)
+      for name, new, why in (("a call of the receiver", "Self::half(2) == 2", "call"),
+                             ("a callback", "Some(2).map(Self::half) == Some(2)", "callback"),
+                             ("an action", "enabled(Self::init())", "enabled"),
+                             ("a call through an alias", "Hue::light(1)", "call"),
+                             ("a constructor of another type", "Self::Red(1) == Self::Red(1)", "call"))),
+    *((f"no type for a bare {name}", CONTROLS / f"{file}.spock", model, old, new,
+       f"{name[:4]} without an expected type")
+      for file, model, name, old, new in (
+          ("bare_option", "holds", "Some in a let", "x: Reply = Some", "x = Some"),
+          ("bare_option", "holds", "Some on the left", "self.reply == Some", "Some == self.reply"),
+          ("bare_option", "holds", "Some on both sides", "self.reply == Some", "Some == Some"),
+          ("bare_option", "holds", "Some in a set", "self.reply == Some", "self.reply in {Some}"),
+          ("bare_option", "holds", "Some in a tuple", "self.reply == Some", "(Some, 1) == (self.reply, 1)"),
+          ("bare_option", "holds", "Some in a match", "self.reply == Some", "match Some { Some => true, None => false }"),
+          ("bare_option", "holds", "Some for an Option", "self.other == None", "self.other == Some"),
+          ("bare_import", "sure", "Some from another file", "x: Answer = Sure", "x = Sure"),
+          ("bare_import", "sure", "Some from another file on the left", "self.answer == Sure", "Sure == self.answer"),
+          ("bare_option", "holds", "None in a let", "z: Option<Int> = None", "z = None"),
+          ("bare_option", "holds", "None on both sides", "None == self.other", "None == None"),
+          ("bare_option", "holds", "None in a set", "None == self.other", "None in {None}"))),
     own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "missing field"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
@@ -629,6 +650,8 @@ SAFE_EDITS = [
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
+                 *(("self_member", m) for m in ("owns", "matches", "never_enabled")), ("bare_option", "holds"),
+                 ("bare_import", "sure"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
                                            "words_set")),
@@ -656,6 +679,10 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("texts", "lengths_bad", "violation", ["false", 0],
          ("strings are elements", "self.tag.len() != 3", 'self.tag in {"a"}')),
         ("qualified_self", "stays_shut", "violation", ["false", 0]),
+        *(("self_member", m, "violation", ["false", 0]) for m in ("builds", "names_bare", "calls", "maps_over", "steps",
+                                                                   "follows", "wrongly_enabled")),
+        ("bare_option", "gone", "violation", ["false", 0]),
+        ("bare_import", "alone", "violation", ["false", 0]),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
         ("width_variant", "stuck", "violation", ["false", 0]),
@@ -744,7 +771,7 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts", "replies")]
     for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)

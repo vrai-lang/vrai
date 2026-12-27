@@ -66,18 +66,21 @@ describe('Tree-sitter grammar', () => {
     expect(sorted(tokens.filter(t => !isWord(t)))).toEqual(sorted([...punctuation, ...composed]));
   });
 
-  test('each constructor declaration has exactly one highlight', () => {
-    const source = 'type E = | A | None | Some\n';
+  test.each([
+    { source: 'type E = | A | None | Some', expected: { A: 'constructor', None: 'constant.builtin', Some: 'constant.builtin' } },
+    { source: 'use replies::{Answer, Some as Sure};', expected: { Answer: 'type', Some: 'constant.builtin', Sure: 'type' } },
+    { source: 'use replies::{None, Full as Some};', expected: { None: 'constant.builtin', Some: 'constant.builtin' } },
+  ])('each name has exactly one highlight in $source', ({ source, expected }) => {
     // Inspect raw captures before an editor chooses between overlapping highlights.
     const output = execFileSync('tree-sitter', ['query', 'queries/highlights.scm'], {
       cwd: grammarDir, input: source, encoding: 'utf8',
     });
     const captures = [...output.matchAll(/capture: \d+ - ([\w.]+), start: \(0, (\d+)\), end: \(0, (\d+)\)/g)];
-    for (const name of ['A', 'None', 'Some']) {
+    for (const [name, highlight] of Object.entries(expected)) {
       const groups = captures
         .filter(([, , start, end]) => source.slice(Number(start), Number(end)) === name)
         .map(([, group]) => group);
-      expect(groups, name).toEqual([name === 'A' ? 'constructor' : 'constant.builtin']);
+      expect(groups, name).toEqual([highlight]);
     }
   });
 

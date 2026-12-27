@@ -10,6 +10,14 @@ use lib::ballot::{Ballot, next as bump};
 //                        ^ function
 //                             ^ keyword.import
 //                                ^ function
+use replies::{Answer, Some as Sure, None};
+//            ^ type
+//                    ^ constant.builtin
+//                            ^ type
+//                                  ^ constant.builtin
+use fallback::{Full as Some, Empty as None};
+//                     ^ constant.builtin
+//                                    ^ constant.builtin
 use lib::msgs::*;
 //             ^ character.special
 const CAPACITY: Nat = 1_000;
