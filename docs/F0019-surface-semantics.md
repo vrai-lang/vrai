@@ -602,6 +602,13 @@ The reader evaluates a map once and visits its entries in key order.
 and `all` take the key first and the corresponding value second. As in
 Spock, `any` and `all` stop at the first decisive entry.
 
+The experimental f0 reader resolves a generic type alias by reading the
+arguments in the caller's scope, then the alias body with its own parameter
+bindings. For example, `type Reversed<A, B> = (B, A);` gives `(Bool, Int)`
+at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
+arity and recursive expansion. Generic structs and variants still need
+their own constructor and field resolution.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.

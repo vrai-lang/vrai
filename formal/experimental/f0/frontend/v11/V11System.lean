@@ -82,7 +82,8 @@ def callablesOf (action : Bool) (items : List Item) : List Callable :=
 
 /-- Names must be unambiguous. The reader never picks one of two declarations. -/
 def unambiguous (env : Env) : Bool :=
-  distinct (env.decls.map (·.1) ++ env.aliases.map (·.1)) &&
+  distinct (env.decls.map (·.1) ++ env.aliases.map (·.1) ++ env.genericAliases.map (·.1)) &&
+  env.genericAliases.all (fun (_, ps, _) => distinct ps) &&
   distinct ((env.funcs ++ env.acts).map fun c => c.owner ++ "::" ++ c.item.name.text) &&
   env.decls.all fun (owner, d) => match d with
     | .atoms xs => distinct xs
@@ -262,6 +263,9 @@ def compact (vs : List V) : List V := if rising vs then vs else dedup vs
 def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
   { decls := ds
     aliases := aliasesOf items
+    genericAliases := items.filterMap fun
+      | .type ⟨n, ps@(_ :: _), .alias t, _⟩ => some (n.text, ps.map (·.text), t)
+      | _ => none
     waiting := gs.map (·.name)
     funcs := callablesOf false items
     derived := items.flatMap fun
