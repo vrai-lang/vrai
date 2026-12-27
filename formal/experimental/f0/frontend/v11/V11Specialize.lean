@@ -164,6 +164,8 @@ def Free.first (w : Free) (x : Node) : Bool := w.unnamed x && match x with
   | .expr (.mk (.method _ m xs) _) => !hofs.contains m.text || !xs.any fun
     | .mk _ (.mk (.closure ..) _) | .mk _ (.mk (.lambda ..) _) => true
     | .mk _ (.mk (.path ⟨[x], _⟩) _) => w.declares x.text
+    -- A fold needs a recursive helper even for an associated function.
+    | .mk _ (.mk (.path ⟨[_, _], _⟩) _) => m.text == "fold"
     | _ => false
   | _ => true
 
@@ -332,8 +334,8 @@ structure Site where
   ctor : String
   held : List (String × Ty)
   arm : Expr
-  /-- The named function, for a reference to one. -/
-  function : Option String := none
+  /-- The owner and name of a referenced function. Free functions have no owner. -/
+  function : Option (String × String) := none
 
 /-- A type of function, with everything that is one. `place` is where its variant is among the types. -/
 structure FnType where
@@ -637,6 +639,30 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let value := fun (x : String) => if x == "self" then Expr.mk .selfValue s else var s x
   return (if held.isEmpty then var s ctor else call s ctor (held.map (value ·.1)), k)
 
+def callbackArity (hints : Option (List Ty)) (n : Nat) : T Unit :=
+  need (hints.all (·.length == n))
+    s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {n}"
+
+/-- A named callback holds no locals. Resolve the owner before moving the
+call into the generated apply function, where `Self` is no longer in scope. -/
+def namedCallback (c : Ctx) (hints : Option (List Ty)) (owner : String) (x : Ident) (s : Span) :
+    T (Expr × Nat) := do
+  let some (_, f) := callable (← get).env.funcs owner x.text | throw s!"{x.text} is no function"
+  need (!f.isSpec) "a spec function as a value"
+  need (f.selfParam.isNone && f.typeParams.isEmpty) "a method as a value"
+  callbackArity hints f.params.length
+  let top := { c with owner, subst := [] }
+  let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
+  let some t := nth (← get).fnTypes k | throw "an unknown type of function"
+  let key := (owner, x.text)
+  if let some site := t.sites.find? (·.function == some key) then return (var s site.ctor, k)
+  let ctor := closureName k t.sites.length
+  let path := if owner == "" then [x] else [ident s owner, x]
+  let args := (List.range f.params.length).map fun i => Arg.mk none (var s (paramName i))
+  register s k { ctor, held := [], function := some key
+                 arm := .mk (.call (.mk (.path ⟨path, s⟩) s) args) s }
+  return (var s ctor, k)
+
 /-- `lower_callable_arg`: a closure, a parameter that holds one, or the name of a function. Nothing else is a
 callback. -/
 def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want : Option Ty) :
@@ -647,29 +673,19 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
     closure go c ls (ps.map fun | .mk x t u => (.mk (.path ⟨[x], x.span⟩) u, some t)) none body hints want s
   | .mk (.lambda .pipe ..) _ => throw "a closure between bars"
   | .mk (.path ⟨[x], a⟩) s => do
-    let arity := fun (n : Nat) => need (hints.all (·.length == n))
-      s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {n}"
     let g ← get
     match lookup x.text ls with
     | some t => do
       let some k := fnAt g t | throw s!"{x.text} is no function"
-      arity (((nth g.fnTypes k).map (·.params.length)).getD 0)
+      callbackArity hints (((nth g.fnTypes k).map (·.params.length)).getD 0)
       return (.mk (.path ⟨[x], a⟩) s, k)
     | none => do
       need (c.free.generic? x.text).isNone "a generic function as a value"
-      let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
-      need (!f.isSpec) "a spec function as a value"
-      arity f.params.length
-      let top := { c with owner := "", subst := [] }
-      let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
-      let some t := nth (← get).fnTypes k | throw "an unknown type of function"
-      match t.sites.find? (·.function == some x.text) with
-      | some site => return (var s site.ctor, k)
-      | none => do
-        let ctor := closureName k t.sites.length
-        register s k { ctor, held := [], function := some x.text
-                       arm := call s x.text ((List.range f.params.length).map fun i => var s (paramName i)) }
-        return (var s ctor, k)
+      namedCallback c hints "" x s
+  | .mk (.path ⟨[t, x], _⟩) s => do
+    let env ← c.env
+    let some (owner, _) := (named env t.text).bind (nth env.decls) | throw s!"unknown type {t.text}"
+    namedCallback c hints owner x s
   | _ => throw "a callback that is no closure and no function"
 
 def literal : Expr → Bool

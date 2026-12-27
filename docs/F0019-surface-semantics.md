@@ -584,6 +584,9 @@ The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASK
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
 matters only when evaluation reaches that element.
+A sequence `fold` with an associated function such as `Decimal::step` uses
+the same left-to-right traversal as a closure. A callback keeps its owner,
+so functions of the same name and signature on different types stay distinct.
 For [assumptions without states](../formal/experimental/f0/frontend/v11/TASKS_ASSUME.md),
 the elaborator binds the set element directly in a named predicate or function literal.
 It refuses a literal on a set comprehension where Spock can iterate the source domain

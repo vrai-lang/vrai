@@ -162,6 +162,15 @@ BAD = "(1 / (self.n - self.n))"
 OK, ERR = "let r: Result<Int, Int> = Ok(", "let r: Result<Int, Int> = Err("
 TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
+SEQ_FOLDS = """struct Decimal { d: Int }
+impl Decimal {
+    fn step(a: Int, x: Int) -> Int { a * 10 + x }
+    fn divide(a: Int, x: Int) -> Int { a / x }
+}
+struct Pair { d: Int }
+impl Pair { fn step(a: Int, x: Int) -> Int { a * 2 + x } }
+fn step(a: Int, x: Int) -> Int { a - x }
+"""
 # Name, functions, invariant, result and the engine's if it is not the same.
 SHADOW_NONE = """
 fn pass(opt: Option<Int>) -> Option<Int> {
@@ -503,6 +512,16 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("a chain", HELP, "low(self.n).map(fn(x) { x + 1 }).map_err(fn(e) { e * 2 }).unwrap_or(0) == "
      "(if self.n == 2 { 3 } else { 0 })", SAFE, None),
     ("an Option in an Option", "", "Some(Some(self.n)).and_then(fn(o) { o }) == Some(self.n)", SAFE, None),
+    ("qualified fold follows the sequence", SEQ_FOLDS,
+     "let xs = if self.n < 4 { [4, self.n] } else { [0] }; "
+     "xs.fold(1, Decimal::step) == (if self.n < 4 { 140 + self.n } else { 10 })", SAFE, None),
+    ("qualified fold distinguishes functions with one name", SEQ_FOLDS,
+     "let xs = [1, self.n]; xs.fold(0, Decimal::step) == 10 + self.n && "
+     "xs.fold(0, Pair::step) == 2 + self.n && xs.fold(0, step) == -1 - self.n", SAFE, None),
+    ("qualified fold counterexample", SEQ_FOLDS, "[4, self.n].fold(0, Decimal::step) < 44", FALSE, None),
+    ("qualified fold empty input keeps the seed", SEQ_FOLDS,
+     "let xs: Seq<Int> = []; xs.fold(self.n, Decimal::divide) == self.n", SAFE, None),
+    ("qualified fold reaches a fault", SEQ_FOLDS, "[self.n, 0].fold(12, Decimal::divide) == 0", FAULT, None),
     # Names of functions.
     ("the name of a function", HELP, "Some(self.n).map(inc) == Some(self.n + 1)", SAFE, None),
     ("the name of another function", HELP, "Some(self.n).filter(big) == None", FALSE, None),
