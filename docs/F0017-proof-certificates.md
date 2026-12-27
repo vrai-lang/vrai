@@ -215,6 +215,13 @@ evaluation or result outside the key domain triggers fallback. Closed
 integer bounds such as the upper endpoint of `0..N` use the same
 evaluation with literal-bound constants.
 
+A map cell may also contain a set of integers from a common declared
+interval. A literal is representable only when every member fits that
+interval. The prover uses one membership bit per possible value for
+equality, emptiness and action choices. The interval bounds the length
+independently of any abstract witness count. Different cell intervals
+or a literal outside the interval trigger fallback.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
