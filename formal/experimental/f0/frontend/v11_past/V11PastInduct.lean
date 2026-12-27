@@ -118,4 +118,63 @@ theorem next_mem {A B : Nat → Bool} {f : Past Nat} (eq : ∀ i ∈ f.atoms, A 
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, hist_mem _ m.now⟩
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, fork_mem⟩
 
+/-! ## Formulas that need only the preceding position -/
+
+/-- With no more previous operators allowed, only a state predicate remains. -/
+def localAt (previous : Bool) : Past Nat → Bool
+  | .atom _ => true
+  | .not p => localAt previous p
+  | .and p q | .or p q | .implies p q => localAt previous p && localAt previous q
+  | .previously p | .weakPreviously p => previous && localAt false p
+  | _ => false
+
+/-- A state predicate has one possible memo. For a formula looking back at most one
+position, the next memo is independent of all earlier positions and of state equality.
+Thus the source's initial memo can stand in for every history in the step check. -/
+theorem local_next {A B : Nat → Bool} {f : Past Nat} {m : Memo} {previous : Bool}
+    (short : localAt previous f = true) (mem : m ∈ cells A f) (same : Bool) :
+    (previous = false → m = f.first A) ∧ f.next B same m = f.next B false (f.first A) := by
+  induction f generalizing m previous with
+  | atom i =>
+    simp only [cells, List.mem_singleton] at mem
+    subst m
+    exact ⟨fun _ => rfl, rfl⟩
+  | not p ih =>
+    simp only [cells, localAt] at mem short
+    obtain ⟨l, hl, rfl⟩ := List.mem_map.mp mem
+    obtain ⟨now, step⟩ := ih short hl
+    exact ⟨fun e => by rw [now e]; rfl, by simp only [Past.next, Past.first, Memo.left, step]⟩
+  | and p q ih jh | or p q ih jh | implies p q ih jh =>
+    simp only [cells, localAt] at mem short
+    obtain ⟨l, hl, rest⟩ := List.mem_flatMap.mp mem
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp rest
+    obtain ⟨left, right⟩ := Bool.and_eq_true _ _ |>.mp short
+    obtain ⟨ln, ls⟩ := ih left hl
+    obtain ⟨rn, rs⟩ := jh right hr
+    exact ⟨fun e => by rw [ln e, rn e]; rfl, by simp only [Past.next, Past.first, Memo.left, Memo.right, ls, rs]⟩
+  | previously p ih | weakPreviously p ih =>
+    simp only [cells, localAt] at mem short
+    obtain ⟨l, hl, forked⟩ := List.mem_flatMap.mp mem
+    obtain ⟨available, plain⟩ := Bool.and_eq_true _ _ |>.mp short
+    obtain ⟨now, step⟩ := ih plain hl
+    rw [now rfl] at step
+    refine ⟨by simp [available], ?_⟩
+    simp only [fork, List.mem_cons, List.not_mem_nil, or_false] at forked
+    rcases forked with rfl | rfl <;> simp only [Past.next, Past.first, Memo.left, step, now rfl]
+  | once | historically | since | prevDistinct => simp [localAt] at short
+
+/-- How many preceding positions the nested previous operators can refer to.
+Other operators may remember more history, but do not delay their operands. -/
+def previousDepth : Past Nat → Nat
+  | .atom _ => 0
+  | .not p | .once p | .historically p | .prevDistinct p => previousDepth p
+  | .and p q | .or p q | .implies p q | .since p q => max (previousDepth p) (previousDepth q)
+  | .previously p | .weakPreviously p => previousDepth p + 1
+
+/-- Strengthen the invariant by checking the pending bits as stutters bring them
+to the root. Induction still checks a separate stutter from every admitted history. -/
+def pending (stay : Memo → Memo) : Nat → Memo → Bool
+  | 0, _ => true
+  | n + 1, m => let t := stay m; t.now && pending stay n t
+
 end F0.V11.PastInduct

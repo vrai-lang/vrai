@@ -7,25 +7,30 @@ from controls import Rule, rule
 from run import HERE, Lane, PLACES, ROOT
 
 MUTATIONS = (
-    Rule("wrong first bit", "V11PastSym", "a.allows (f.first a.atom)",
-         "a.allows (f.next a.atom true .leaf)", "begin_sound"),
-    Rule("skip stutter", "V11PastSym", "fun a => .ok (advance f a a true)",
+    Rule("wrong first bit", "V11PastSym", "a.allows f (f.first a.atom)",
+         "a.allows f (f.next a.atom true .leaf)", "begin_sound"),
+    Rule("skip stutter", "V11PastSym", "fun a => advance f a a (fun _ => .ok true)",
          "fun _ => .ok true", "stutter_sound"),
-    Rule("late update", "V11PastSym", "f.next b.atom same m", "f.next a.atom same m", "advance_sound"),
+    Rule("direct step uses destination for previous", "V11PastSym", "f.first a.atom)))",
+         "f.first b.atom)))", "advance_sound"),
+    Rule("late update", "V11PastSym", "f.next b.atom d m", "f.next a.atom d m", "advance_sound"),
 )
 
 # Expected results are test oracles only. The proposer reads one exported graph and its model name.
 CASES = (
-    ("induction", "nested_history", 4),
+    ("previous", "steady", 5),
+    ("induction", "switch_history", 6),
+    ("induction", "nested_history", 5),
     ("history_idioms", "clean_native", 4),
     ("history_idioms", "unhold_ship_native", 1),
     ("signed_release", "reviewed_release", 1),
     ("shipping_history", "signed_orders", 1),
     ("previous", "first_weak", 1),
     ("previous", "stutter_distinct", 1),
-    ("induction", "switch_history", 4),
 )
 REJECT = (
+    ("induction", "stutter_breaks", "switch_history"),
+    ("induction", "repeated_stutter_breaks", "switch_history"),
     ("induction", "dark_start", "nested_history"),
     ("history_idioms", "skip_native", "clean_native"),
     ("history_idioms", "revise_ready_native", "clean_native"),
@@ -74,7 +79,7 @@ import Replay
 import SymAudit
 #eval auditSym `result [`F0.V11.readP, `F0.V11.timely, `F0.V11.memo_sat,
   `F0.V11.PastInduct.stutter_sound, `F0.V11.PastInduct.transition_sound,
-  `F0.V11.PastInduct.begin_sound] "result"
+  `F0.V11.PastInduct.begin_sound, `F0.V11.PastInduct.local_next] "result"
 """
 
 REFUSAL = """
