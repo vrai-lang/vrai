@@ -1,0 +1,44 @@
+// Two interfaces use the same counter operations. Each slot owns its own counter.
+effect Left {
+    action start() -> Self;
+    action bump(self) -> (Self, Int);
+}
+effect Right {
+    action start() -> Self;
+    action bump(self) -> (Self, Int);
+}
+
+struct Counter { value: Int }
+impl Left for Counter {
+    action start() -> Counter { Counter { value: 0 } }
+    action bump(self) -> (Counter, Int) {
+        (Counter { value: self.value + 1 }, self.value + 1)
+    }
+}
+
+struct State { left: any Left, right: any Right, a: Int, b: Int }
+impl State {
+    action init() -> State {
+        let left = Left::start();
+        let right = Right::start();
+        State { left, right, a: 0, b: 0 }
+    }
+    action step(self) -> State {
+        require self.a < 2;
+        let (left, a) = self.left.bump();
+        let (right, b) = self.right.bump();
+        State { ..self, left, right, a, b }
+    }
+    fn same(self) -> Bool { self.a == self.b }
+    fn untouched(self) -> Bool { self.b == 0 }
+}
+
+model paired {
+    type Left = Counter;
+    type Right = Counter;
+    init = State::init;
+    next = State::step;
+    deadlock = false;
+    invariants = [State::same];
+}
+model changed { ..paired; invariants = [State::untouched]; }
