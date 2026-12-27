@@ -2361,3 +2361,38 @@ fn compound_set_emptiness_still_requires_a_size_bound() {
     assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
     assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
 }
+
+#[test]
+fn set_intersection_emptiness_checks_both_operands_and_size() {
+    let check = |left: &str, right: &str, expected: bool| {
+        let source = format!(
+            r#"
+            fn disjoint(a: Set<(Int,Int)>, b: Set<(Int,Int)>) -> Bool {{ (a & b).is_empty() }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: disjoint({left} | {{}}, {right} | {{}}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let point = "{(1,2)}";
+    assert_eq!(check(point, "{(2,1)}", true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check(point, point, false), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(point, point, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{}", "{(1,1 / 0)}", true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let huge = "{ (i,0) for i in 0..=9223372036854775806 } | {(-1,0)}";
+    let (pr, sym) = check(huge, huge, false);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
