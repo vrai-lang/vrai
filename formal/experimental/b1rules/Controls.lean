@@ -304,4 +304,20 @@ theorem literalGuard_disabled : SourceSem.step literalGuardCtx (row 7 3 true) =
 theorem literalGuard_fault : SourceSem.step literalGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Only the chosen arm may fault. An unchosen zero divisor does not suppress the branch.
+def branchGuard : Graph := graph% "branchGuard"
+def branchGuardCtx := ((ready branchGuard "calls").get (by decide +kernel)).1
+
+theorem branchGuard_translates : Translates branchGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce branchGuard "calls").get (by decide +kernel)) (by rfl')
+theorem branchGuard_then : SourceSem.step branchGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 2 1 true,row 3 0 true] false := by rfl'
+theorem branchGuard_else : SourceSem.step branchGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 0 1 true,row 1 3 true] false := by rfl'
+theorem branchGuard_disabled : SourceSem.step branchGuardCtx (row 0 4 true) =
+    .done [row 1 4 true,row 1 4 true,row 0 4 false,row 1 4 true] false := by rfl'
+theorem branchGuard_fault : SourceSem.step branchGuardCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 1 0 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

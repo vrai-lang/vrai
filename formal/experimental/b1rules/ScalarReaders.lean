@@ -110,20 +110,40 @@ theorem simpleReads : Scalars cs ctx simple (Own cs ctx) := by
   · obtain ⟨ok,lex,fee,room⟩ := parts hit
     exact ReadAt.emit (mode := .method cs) (closedAt ok) g.2.1 lex fee h room safe
 
-/-- Checked arithmetic, comparisons, short-circuit logic and two-integer membership. -/
+/-- Checked arithmetic, comparisons, logic, scalar conditionals and two-integer membership. -/
 def extended : Reads := fun env e => do
   let (v,q) ← Extension.read env [] true 127 e
   guard (decide (q.height ≤ 256))
   return (v,q)
 
-private theorem plain (hit : Extension.read env [] true 127 e = some (v,q)) : Direct l e := by
-  unfold Extension.read at hit
-  dsimp only at hit
-  split at hit <;> try exact ⟨rfl,rfl,fun _ _ => rfl⟩
-  · simp only [bind,Option.bind_eq_some_iff,guard_ok] at hit
-    obtain ⟨_,ok,_⟩ := hit
-    unfold Extension.core at ok
-    split at ok <;> first | contradiction | exact ⟨rfl,rfl,fun _ _ => rfl⟩
+private theorem branchDirect {g a b p q r sp} (arm : Direct l a) :
+    Direct l (Flat.branch g a b p q r sp) := by
+  have scalar : Machine.localRecord l (Flat.branch g a b p q r sp) = false := by
+    rw [Flat.branch,Machine.localRecord,arm.1] <;> rfl
+  refine ⟨scalar,rfl,?_⟩
+  intro recv xs
+  unfold Flat.branch at *
+  rw [Machine.actionValue,scalar] <;> rfl
+
+private theorem plain {flat n} (hit : Extension.read env [] flat n e = some (v,q)) : Direct l e := by
+  induction n generalizing flat e v q with
+  | zero => contradiction
+  | succ n ih =>
+    unfold Extension.read at hit
+    dsimp only at hit
+    split at hit <;> try exact ⟨rfl,rfl,fun _ _ => rfl⟩
+    · split at hit <;> try contradiction
+      cases n with
+      | zero => contradiction
+      | succ i =>
+        simp only [Extension.conditional,bind,Option.bind_eq_some_iff,guard_ok,
+          Option.pure_def,Option.some.injEq] at hit
+        obtain ⟨_,_,_,_,⟨x,u⟩,hx,_⟩ := hit
+        exact branchDirect (ih hx)
+    · simp only [bind,Option.bind_eq_some_iff,guard_ok] at hit
+      obtain ⟨_,ok,_⟩ := hit
+      unfold Extension.core at ok
+      split at ok <;> first | contradiction | exact ⟨rfl,rfl,fun _ _ => rfl⟩
 
 theorem extendedReads : Scalars cs ctx extended (Own cs ctx) := by
   have parts {env e v q} (hit : extended env e = some (v,q)) :
