@@ -407,7 +407,7 @@ For a concrete model at one depth, the checker can ask whether any action branch
 
 Both routes can inline a helper whose outer conditional compares an exact integer parameter with a constant for equality. The initial count can come from constant arithmetic or the length of an identity comprehension over a concrete atom type. Direct recursive calls decrement the parameter by one, starting at most 16 above the base.
 
-For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness, choose a member unconditionally in the nonempty arm and remove that member before recurring. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
+For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness and remove a member before recurring in the nonempty arm. The member can come from an unconditional choice or the first binder of a set comprehension over that same set. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
 
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 

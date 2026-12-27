@@ -2440,3 +2440,41 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn permutations_remove_the_current_comprehension_member() {
+    let check = |remove: &str, candidate: &str| {
+        let source = format!(
+            r#"
+            type Item;
+            const X: Item;
+            const Y: Item;
+            fn orders(s: Set<Item>) -> Set<Seq<Item>> {{
+                if s.is_empty() {{ {{[]}} }} else {{
+                    {{q.push(x) for x in s, q in orders(s - {{{remove}}})}}
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: {candidate} in orders({{X,Y}}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{
+                type Item = {{a,b}};
+                const X = a;
+                const Y = b;
+                init = State::init;
+                next = State::next;
+                invariants = [State::valid];
+                deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome
+    };
+    assert_eq!(check("x", "[X,Y]"), ProveOutcome::Proved);
+    assert!(matches!(check("x", "[X,X]"), ProveOutcome::Failed { .. }));
+    assert!(matches!(check("X", "[X,Y]"), ProveOutcome::Error { .. }));
+}
