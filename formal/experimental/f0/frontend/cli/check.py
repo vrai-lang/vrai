@@ -965,7 +965,10 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
 
     def predicate(name: str, args: str) -> str:
         if plan["route"] == "slots":
-            return f"Fast.onSteps judging.base (judging.{name}With {args})"
+            # Match the projection in Fast.Joint.step so the kernel can share
+            # the transition. Fast.judged still requires judging.base.
+            base = "mapped.steps.context.base" if plan["maps"] and plan["depth"] and name == "passes" else "judging.base"
+            return f"Fast.onSteps {base} (judging.{name}With {args})"
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
@@ -1368,9 +1371,18 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
-    joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
+    separate = state_checks(plan)
+    # Keep at most one product in memory while checking the slot table.
+    along = separate.get("Product0") if depth and plan["maps"] and not held and plan["route"] == "slots" else None
+    if along:
+        verb, space, of = f"alongslice {along.predicate}", "Fast.Along", f"mapped {along.predicate}"
+    joins = "".join(f"theorem {'combined' if along and not at else 'c_' + at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
+    if along:
+        joint = (joins + "theorem c_ : Fast.Joint.Covered false mapped t_ t_ := combined.1\n"
+                 + f"theorem {along.each}_ : EachState {along.predicate} t_ := combined.2\n")
+        joins = ""
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
     if not held and plan["holding"]:
@@ -1387,7 +1399,6 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
     body = "c_.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
-    separate = state_checks(plan)
     if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
         temporal = PAIRED_PROOFS + "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body)
@@ -1429,6 +1440,11 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         if name in separate:
             check = separate[name]
             modules[name + "Data"] = ({"Subject"}, check.declarations)
+            if along and name == "Product0":
+                for part in parts:
+                    modules[part][0].add(name + "Data")
+                modules[name] = (parts, joint)
+                continue
             checks = {f"{name}At{at}": ({name + "Data"}, check.leaf(at)) for at in paths}
             modules.update(checks)
             modules[name] = (set(checks), body)
@@ -1980,12 +1996,15 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
-        batched = bool(part_claims or slot_batches)
+        # A product join can also import closure batches. Wait for the
+        # successful leaves before emitting any module that depends on them.
+        deferred = {name for name, (needs, _) in modules.items()
+                    if not needs.isdisjoint(part_claims) or not needs.isdisjoint(slot_batches)}
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
                 continue
-            if name == "Verify" and batched:
+            if name in deferred:
                 continue
             # The first module holds the inputs. The others import what they need of the rest.
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
@@ -2015,7 +2034,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
-        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str]) -> list[str]:
+        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str], imports: str) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
@@ -2033,22 +2052,24 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 for sub_name, sub_claims in halves:
                     check_budget(sub_name, sub_claims)
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + render(sub_claims)))
-                    made.extend(compile_part(sub_name, sub_claims, render))
+                        emit(sub_name, imports + wrap(opened + render(sub_claims)))
+                    made.extend(compile_part(sub_name, sub_claims, render, imports))
                 return made
 
         def compiled(name: str) -> None:
             if name in part_claims or name in slot_batches:
-                parts = (compile_part(name, part_claims[name], render_claims) if name in part_claims else
-                         compile_part(name, slot_batches[name], "".join))
+                imports = "".join(f"import {dep}\n" for dep in sorted(modules[name][0])
+                                  if not dep.startswith("Slots"))
+                parts = (compile_part(name, part_claims[name], render_claims, imports) if name in part_claims else
+                         compile_part(name, slot_batches[name], "".join, imports))
                 with spent_lock:
                     resolved_parts[name] = parts
                 return
-            if name == "Verify" and batched:
-                needs, body = modules["Verify"]
+            if name in deferred:
+                needs, body = modules[name]
                 final_needs = [dep for need in sorted(needs) for dep in resolved_parts.get(need, [need])]
                 head = "".join(f"import {dep}\n" for dep in final_needs)
-                emit("Verify", head + wrap(opened + body))
+                emit(name, head + wrap(opened + body))
             compile_checked(name)
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)

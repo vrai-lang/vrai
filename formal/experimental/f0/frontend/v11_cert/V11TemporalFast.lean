@@ -85,6 +85,51 @@ theorem judged {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : 
 
 end Fast
 
+/-! ## An additional state check in the same reduction as a slot proof -/
+
+namespace Fast.Along
+
+/-- Share the transition of one state and release it before the next state. -/
+def single : Kind := { states with batch := 1 }
+
+def step (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  Joint.step false c all v ns && test v
+
+def Stepped (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) : Prop :=
+  Joint.Stepped false c all v ∧ test v = true
+
+theorem step_sound {c test all v ns} (h : step c test all v ns = true) :
+    Stepped c test all v := by
+  obtain ⟨a, b⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨Joint.step_sound a, b⟩
+
+def cover (c : RefineContext) (test : V → Bool) (all t : Tree) (s : Slots) : Bool :=
+  Joint.cover false c all t s && t.every test
+
+def Covered (c : RefineContext) (test : V → Bool) (all t : Tree) : Prop :=
+  Joint.Covered false c all t ∧ EachState test t
+
+theorem covered {c test all t s} (h : cover c test all t s = true) : Covered c test all t := by
+  obtain ⟨a, b⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨Joint.covered a, b⟩
+
+theorem Covered.node {c test all l v r} (a : Covered c test all l)
+    (b : Stepped c test all v) (d : Covered c test all r) : Covered c test all (.node l v r) :=
+  ⟨Joint.Covered.node a.1 b.1 d.1, EachState.node a.2 b.2 d.2⟩
+
+open Lean Elab Command in
+elab "alongslice " good:ident path:str at_:str : command => do
+  let test := mkConst (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo good)
+  let k := { single with
+    space := `F0.V11.Fast.Along
+    claim := ``Stepped
+    check := ``step
+    sound := ``step_sound
+    context := [mkConst `mapped, test] }
+  k.slice path.getString at_.getString
+
+end Fast.Along
+
 /-! ## Slices
 
 The commands only write terms, and the kernel checks each of them. -/
@@ -134,8 +179,7 @@ elab "nodetable " i:num path:str key:str : command => do
 its product and fair-path terms before the next state. Closure proofs can
 still check several states at once using the same named subtrees. -/
 elab "temporalTable " path:str : command => do
-  let k := { Fast.states with batch := 1 }
-  k.table path.getString
+  Fast.Along.single.table path.getString
 
 /-- `eachslice w x good "01"` proves `w_01 : EachState good t_01`, and `x_` for the state that separates this slice
 from the next. -/
