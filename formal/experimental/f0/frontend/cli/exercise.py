@@ -3535,6 +3535,40 @@ print(json.dumps(result))
             assert (plan["branching"], plan["forked"]) == found, (name, plan)
         print("the engine's word on branching time gives no credit", flush=True)
 
+    def loop_steps(self) -> None:
+        """A fair stutter can be repeated. It cannot jump back to the initial state."""
+        source = self.mutate("visits.spock", PRISONER, ("eventually(fn(s: State) { s.announced })",
+                             "all p: Prisoner { always(eventually(fn(s: State) { p in s.has_visited })) }"))
+        job, inputs = self.job("long-loop", source, "three", self.home,
+                               engine=self.exported(source, "three", cwd=self.home))
+        path = job / "temporal.json"
+        temporal = json.loads(path.read_bytes())
+        ways = temporal["properties"]["5.0"]["proof"]["ways"]
+        loop = ways[-1][1]
+        assert len(loop["states"]) == 1
+        loop["states"] *= 2 * check.LOOP_STEPS + 1
+        loop["back"] = 0
+        path.write_text(json.dumps(temporal))
+        # The mutation happened after planning. Exercise the long-loop split
+        # with the new estimate, then corrupt the last step at the same size.
+        plan = json.loads((job / "plan.json").read_bytes())
+        plan["loopSizes"].append([len(ways) - 1, len(loop["states"])])
+        (job / "plan.json").write_text(json.dumps(plan))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        loop["states"][-1] = ways[0][0]
+        path.write_text(json.dumps(temporal))
+        (job / "Verify.olean").unlink()
+        try:
+            check.prove(self.lean, self.lib, job, inputs)
+        except check.Refusal as error:
+            failed = str(error).removesuffix(" failed")
+            assert failed.startswith("Part") and "(kernel)" in (job / f"{failed}.log").read_text(), failed
+            print("invalid last loop step rejected:", error, flush=True)
+        else:
+            raise AssertionError("invalid last loop step accepted")
+        assert not (job / "Verify.olean").exists()
+
     def temporal_suffixes(self) -> None:
         """A large product can fit when its outer always is checked at every reachable state."""
         for source, model, position, count in [
@@ -3780,14 +3814,15 @@ print(json.dumps(result))
             (job / "missing.json").write_text(json.dumps(temporal))
             self.recompiled(f"product missing its {side} start", job, "Product0Data",
                             '"temporal.json"', '"missing.json"', "mismatch")
-        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
+        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "both_")
         self.recompiled("a property without its ways", job, "Verify", "checks 0 kernel_rfl% both_",
                         "checks 1 kernel_rfl% both_", "mismatch")
-        self.recompiled("a property without one of its slices", job, "Product0", "import Product0At11\n", "", "both_11")
-        self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1 w_ j0_", "mismatch")
+        self.recompiled("a product missing a closure slice", job, "Product0", "import Part11\n", "", "c_11")
+        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ c_0.2 begins0", "mismatch")
+        self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1.1 w_ j0_", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_.1)",
-                        "(Fast.reached starts c_0.1)", "mismatch")
+                        "(Fast.reached starts c_0.1.1)", "mismatch")
         verify = (job / "Verify.lean").read_text()
         inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
             "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
@@ -3804,6 +3839,41 @@ theorem verified""").encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
         self.rejected("a copy of holdsT_each", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
         assert "missing proof dependency F0.V11.holdsT_each" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+
+        # The joined reduction must still inspect the final successor and way.
+        slots = job / "slots_11.json"
+        original = slots.read_bytes()
+        hints = json.loads(original)
+        hints["slots"][-1].pop()
+        slots.write_text(json.dumps(hints))
+        (job / "Part11.olean").unlink()
+        self.rejected("missing final successor", "Part11 failed",
+                      check.compile_module, self.lean, self.lib, job, "Part11")
+        assert "(kernel)" in (job / "Part11.log").read_text() and not (job / "Part11.olean").exists()
+        slots.write_bytes(original)
+        check.compile_module(self.lean, self.lib, job, "Part11")
+
+        proof["nodes"] = nodes
+        ways = proof["ways"]
+        assert len(ways) == plan["states"]
+        proof["ways"] = ways[:-1]
+        (job / "temporal.json").write_text(json.dumps(temporal))
+        check.compile_module(self.lean, self.lib, job, "Product0Data")
+        (job / "Part11.olean").unlink()
+        self.rejected("missing final way", "Part11 failed",
+                      check.compile_module, self.lean, self.lib, job, "Part11")
+        assert "(kernel)" in (job / "Part11.log").read_text() and not (job / "Part11.olean").exists()
+        proof["ways"] = ways
+
+        # A failed arc can only be ignored for an impossible target guess.
+        # Keep every start and deny every arc, including the viable ones.
+        proof["empty"] = ["done"]
+        (job / "temporal.json").write_text(json.dumps(temporal))
+        check.compile_module(self.lean, self.lib, job, "Product0Data")
+        (job / "Part00.olean").unlink()
+        self.rejected("a viable arc denied", "Part00 failed",
+                      check.compile_module, self.lean, self.lib, job, "Part00")
+        assert "(kernel)" in (job / "Part00.log").read_text()
 
     def induction(self) -> None:
         """From the binary to the release: symbolic proofs in v1.1, from what the source says and nothing else."""
@@ -4674,6 +4744,25 @@ theorem verified""").encode()
         self.rejected("invalid way at the split", "Fair1 failed", check.compile_module, self.lean, self.lib, job, "Fair1")
         assert "(kernel)" in (job / "Fair1.log").read_text()
 
+        # A duplicate successor still lets a way take the chosen step. The
+        # station must nevertheless agree exactly with the legal steps.
+        job, inputs = self.job("station-steps", PROCS, "every", engine=self.exported(PROCS, "every"))
+        plan = json.loads((job / "plan.json").read_text())
+        write(job, "plan.json", dict(plan, fairPieces=True, ms=0))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        fair = json.loads((job / "fair.json").read_text())
+        proof = fair["requests"][plan["keeping"][0]]["proof"]
+        v, step = next((v, y) for v, y in proof["ways"] if isinstance(y, list))
+        successors = next(row[2] for w, row in proof["stations"] if v == w)
+        assert step[1] in successors
+        successors.append(step[1])
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        (job / "Fair.olean").unlink()
+        self.rejected("duplicate successor", "Fair failed", check.compile_module, self.lean, self.lib, job, "Fair")
+        assert "(kernel)" in (job / "Fair.log").read_text()
+
     def fair_corpus(self) -> None:
         """The checks of a closure with many states are modules of their own, one of the corpus here."""
         found = self.run(PAR, "mc", "verified-full")
@@ -4939,7 +5028,8 @@ theorem verified""").encode()
                   exercise.constrained_sets, exercise.cap, exercise.large_closure, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
-                  exercise.temporal_boundary, exercise.temporal_slices, exercise.temporal_suffixes, exercise.past, exercise.past_receipts,
+                  exercise.temporal_boundary, exercise.temporal_slices, exercise.loop_steps, exercise.temporal_suffixes,
+                  exercise.past, exercise.past_receipts,
                   exercise.branching, exercise.branching_receipts, exercise.branching_boundary,
                   exercise.chances, exercise.chances_receipts, exercise.chances_boundary,
                   exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,

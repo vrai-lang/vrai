@@ -890,6 +890,56 @@ def decided (T : Tables) : List Frame → Nat → Nat → Bool
 
 theorem decided_none {T : Tables} {rs a} : decided T rs a 0 = true := by cases rs <;> cases a <;> rfl
 
+private theorem zipAll_cut {α β} {f : α → β → Bool} (n : Nat) (xs : List α) (ys : List β)
+    (l : zipAll f (xs.take n) (ys.take n) = true)
+    (r : zipAll f (xs.drop n) (ys.drop n) = true) : zipAll f xs ys = true := by
+  induction n generalizing xs ys with
+  | zero => exact r
+  | succ n ih =>
+    cases xs <;> cases ys <;> simp only [List.take, List.drop, zipAll, Bool.and_eq_true] at l r ⊢
+    · contradiction
+    · contradiction
+    · exact ⟨l.1, ih _ _ l.2 r⟩
+
+/-- Keep the two halves of a wide case split in different kernel declarations.
+Cut the contexts and the children at the same position, retaining the arity check. -/
+private def caseHalves (n : Nat) (T : Tables) (f : Ctx → Unit → Bool) (k : Nat) (x : Ctx) :
+    Case Unit → Bool × Bool
+  | .leaf a => (f x a, true)
+  | .move m kids => match m.open T x with
+    | none => (false, false)
+    | some xs =>
+      let check := Case.check T f k
+      (zipAll check (xs.take n) (kids.take n), zipAll check (xs.drop n) (kids.drop n))
+
+private theorem caseHalves_sound {n T f k x t} (l : (caseHalves n T f k x t).1 = true)
+    (r : (caseHalves n T f k x t).2 = true) : Case.check T f (k + 1) x t = true := by
+  cases t with
+  | leaf => exact l
+  | move m kids =>
+    cases e : m.open T x <;> simp only [caseHalves, Case.check, e] at l r ⊢
+    · contradiction
+    · exact zipAll_cut n _ _ l r
+
+def decidedHalves (n : Nat) (T : Tables) (rs : List Frame) (i : Nat) : Bool × Bool :=
+  match nth rs i with
+  | none => (true, true)
+  | some r => caseHalves n T
+    (fun x _ => known x.cube (sev (T r.table) x.cube budget [r.pat] (.call r.f [.var 0])))
+    (deep - 1) ⟨r.cube, []⟩ r.tree
+
+theorem decided_halves (n : Nat) {T rs i} (l : (decidedHalves n T rs i).1 = true)
+    (r : (decidedHalves n T rs i).2 = true) : decided T rs i (i + 1) = true := by
+  induction rs generalizing i with
+  | nil => rfl
+  | cons a rs ih =>
+    cases i with
+    | zero =>
+      simp only [decided, Bool.and_eq_true]
+      simp only [decidedHalves, nth] at l r
+      exact ⟨caseHalves_sound l r, decided_none⟩
+    | succ i => exact ih l r
+
 theorem decided_join {T : Tables} : ∀ {rs a b d}, decided T rs a b = true → decided T rs b d = true →
     decided T rs a d = true
   | [], _, _, _, _, _ => rfl

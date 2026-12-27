@@ -117,11 +117,13 @@ model cycling {
     # only in the last property. The preceding map must not stand in for it.
     job, inputs = exercise.job("response-ways", mixed, "cycling", exercise.home,
                                engine=exercise.exported(mixed, "cycling", cwd=exercise.home))
-    holding = json.loads((job / "plan.json").read_bytes())["holding"]
+    plan = json.loads((job / "plan.json").read_bytes())
+    holding = plan["holding"]
     path = job / "temporal.json"
     proofs = json.loads(path.read_bytes())
     whole, earlier, later = [proofs["properties"][key]["proof"] for key in holding]
     assert "suffixes" not in whole and "suffixes" in earlier and "suffixes" in later
+    assert plan.get("suffixKeys") == holding[1:], plan
     ways = later["ways"]
     assert ways == earlier["ways"] and len(ways) == 2
     ways[1] = ways[0]

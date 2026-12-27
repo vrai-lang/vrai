@@ -49,6 +49,17 @@ def main (args : List String) : IO Unit := do
     ([1, 2, 3, 4, 5].map fun i => .val (.int i))
   let some [.val (.int 1), .val (.int 2), .val (.int 5)] := mixed.elems marked
     | throw (.userError "wrong rows after a mark, repeated cell or backward lookup")
+  let partialRows := Sv.pick [.cell 3, .cell 2, .cell 0, .cell 0, .any [0, 1], .cell 1]
+    ([1, 2, 3, 4, 5].map fun i => .val (.int i))
+  let unknown := { marked with doms := marked.doms ++ [.fin [.bool false, .bool true]] }
+  let some [(.cell 3, .val (.int 1)), (.lit true, .val (.int 2)), (.lit false, .val (.int 3)),
+      (.lit false, .val (.int 4)), (.lit true, .val (.int 5))] := partialRows.items unknown
+    | throw (.userError "undecided rows lost a guard or changed order")
+  let leadingFalse := Sv.pick [.lit false, .cell 0, .lit true] [bool true, bool false, bool true]
+  let some [(.lit false, _), (.cell 0, _), (.lit true, _)] := leadingFalse.items c
+    | throw (.userError "an unknown guard lost the earlier false row")
+  let some [(.lit true, .val (.bool true))] := leadingFalse.items (c.fix 0 (.bool false))
+    | throw (.userError "an absent row survived all decisions")
   let domain := Sv.pick [.cell 0] [.val (.int 42)]
   let over := fun all (r : Sr) =>
     sOver c all (fun _ e => match e with | .var 0 => .ok domain | _ => r) [] (.var 0) (.var 1)

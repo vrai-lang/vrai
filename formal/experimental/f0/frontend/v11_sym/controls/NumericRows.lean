@@ -3,6 +3,15 @@ import CheckSkeleton
 open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
 def main (args : List String) : IO Unit := do
+  -- The first pivot changes the second row and its right-hand side.
+  let row := fun (xs : Array Float) => FloatArray.mk xs
+  unless support 2 #[row #[1, 0, 1], row #[1, 1, 3]] == some [0, 1] do
+    throw (.userError "lost a column in a two-pivot system")
+  let wide := (Array.replicate 256 (0 : Float)).push 2 |>.push 4
+  unless support 257 #[row wide] == some [256] do
+    throw (.userError "lost the last column of a wide row")
+  unless support 1 #[row #[1, 1], row #[1, 2]] == none do
+    throw (.userError "found support for inconsistent right-hand sides")
   let [dump] := args | throw (.userError "expected surface_ast_dump")
   let values := [V.int (-9), .int (-5), .int (-13), .int (-9)]
   unless overDomain 3 values == some (-15) && overDomain (-2) values == some 26 &&
@@ -26,6 +35,12 @@ def main (args : List String) : IO Unit := do
   checkModel dump "mc_reachability" "graph_7" (steps := 3)
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
   checkModel dump "tlcmc" "graph_7" (steps := 5)
+  -- Only the zero integer and false flag together satisfy the tight bound.
+  let bound := fun (k : Int) => (⟨[.fin [.int 2, .int 0], .fin [.bool false, .bool true], .mark 1 [.bool true]],
+    [⟨k, [(2, 0), (3, 1)]⟩]⟩ : Cube)
+  let some ws := contradiction (bound 1) | throw (.userError "lost a strict positive lower bound")
+  unless (bound 1).refutes ws && (contradiction (bound 0)).isNone do
+    throw (.userError "lost the satisfying zero values")
   checkModel dump "btree" "mc" (proposedOnly := true)
   -- The first pivot has ratio zero. The next fixes y = 1, so
   -- 3x - 2y = 0 needs a fractional x, and 3x + 2y = 0 is impossible.
@@ -77,6 +92,19 @@ def main (args : List String) : IO Unit := do
   let some weights := contradiction (marked 1) | throw (.userError "missed an inconsistent marked system")
   unless (marked 1).refutes weights && (contradiction (marked 0)).isNone do
     throw (.userError "wrong marked solution with a free integer")
+  -- Combine ordinary and marked columns with a free integer.
+  -- At x = 0 either value of d gives d + 2[d = -1] = 1.
+  let mixed := fun (lo : Int) => (⟨[.fin [.int (-1), .int 1], .mark 0 [.int (-1)], .int],
+    [⟨-1, [(3, 2), (2, 1), (1, 0)]⟩, ⟨lo, [(-1, 2)]⟩]⟩ : Cube)
+  let some ws := contradiction (mixed 1) | throw (.userError "missed the mixed lower bound")
+  unless (mixed 1).refutes ws && (contradiction (mixed 0)).isNone do
+    throw (.userError "wrong witness for mixed columns")
+  -- A zero column separates the two facts needed to cancel x.
+  let sparse := fun (lo : Int) => (⟨[.int, .fin [.bool false], .mark 1 [.bool true]],
+    [⟨0, [(1, 0)]⟩, ⟨0, [(1, 2)]⟩, ⟨lo, [(-1, 0)]⟩]⟩ : Cube)
+  let some witness := contradiction (sparse 1) | throw (.userError "missed separated coefficients")
+  unless (sparse 1).refutes witness && (contradiction (sparse 0)).isNone do
+    throw (.userError "wrong witness across a zero column")
   let (tree, rows) ← IO.ofExcept (make (.set (.tuple [axis, axis])))
   unless fits tree rows (.list [pairOf (.int (-6)) (.int (-3))]) &&
       !fits tree rows (.list [pairOf (.int (-8)) (.int 0)]) do
@@ -85,6 +113,13 @@ def main (args : List String) : IO Unit := do
   unless fits level slots (.list [pairOf (.int (-3)) (.int 30)]) &&
       !fits level slots (.list [pairOf (.int (-1)) (.int 30)]) do
     throw (.userError "an initially empty map did not use its key range")
+  -- The final result fits in both orders. The intermediate sum must
+  -- still fault if it crosses either end of the signed range.
+  let sum := fun (xs : List Int) => sTotal ⟨[], []⟩ (.const 0) (xs.map fun x => .val (.int x))
+  for (edge, step) in [(lowest true 64, -1), (highest true 64, 1)] do
+    let .fault := sum [edge, step, -step] | throw (.userError "missed an overflowing partial sum")
+    let .ok (.val (.int z)) := sum [edge, -step, step] | throw (.userError "rejected an in-range sum")
+    unless z == edge do throw (.userError "wrong sum at the signed limit")
   -- 2x ≤ y, x ≥ 1 and y ≤ 1 require two eliminations. The unused
   -- bound on z keeps its slot in the middle of the witness.
   let system := fun (lo : Int) => (⟨[.int, .int, .int],
