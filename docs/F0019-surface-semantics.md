@@ -868,6 +868,11 @@ Bare `invariant` and `step_property` expectations stay outside the claim
 like their named forms. A model may have implicit range invariants.
 It must list a step property before it can expect a step property failure.
 
+An invariant or terminal predicate on the state type may take `self`
+or one named parameter of that same type. The experimental reader checks
+the declared type even if another record has identical fields. A free
+assumption still takes no arguments.
+
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader

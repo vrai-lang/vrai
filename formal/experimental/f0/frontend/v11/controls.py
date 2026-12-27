@@ -248,6 +248,8 @@ def saturate(name: str, new: str, why: str) -> tuple:
 
 
 SOURCES += [
+    ("an invariant on a different record", CONTROLS / "state_parameter.spock", "bounded",
+     "fn bounded(s: State)", "fn bounded(s: Other)", "predicate signature"),
     terminal("an unknown terminal predicate", "terminal = State::finished;", "finished"),
     terminal("a terminal predicate of another type", "terminal = Small::done;", "terminal owner"),
     terminal("a terminal predicate that is a free function", "terminal = other;", "terminal path"),
@@ -575,6 +577,7 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         *(("terminal", m, "violation", ["false", 0])
           for m in ("bad_end", "bad_start", "bad_beyond", "bad_on_the_way", "invariant_first")),
         *(("terminal", m, "violation", ["deadlock"]) for m in ("stuck", "half_done", "constrained_stuck")),
+        ("state_parameter", "too_small", "violation", ["false", 0]),
         ("terminal", "faults", "violation", ["fault", 0]),
         ("terminal", "ranged_faults", "violation", ["fault", 1]),
         ("terminal", "step_faults", "violation", ["step"]),

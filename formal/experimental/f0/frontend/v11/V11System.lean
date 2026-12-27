@@ -195,8 +195,16 @@ def defsOf (env : Env) : M Defs := do
 def functionNamed (env : Env) (owner name : String) : M Nat :=
   match callable env.funcs owner name with
   | some (i, f) => do
-    unless f.params.isEmpty && f.selfParam.isSome == (owner != "") do
-      throw (.frame "predicate signature")
+    -- Rust counts the state once, whether written as self or a named parameter.
+    match f.params with
+    | [] =>
+      unless f.selfParam.isSome == (owner != "") do throw (.frame "predicate signature")
+    | [.mk _ t _] =>
+      unless owner != "" && f.selfParam.isNone do throw (.frame "predicate signature")
+      let some d := declAt env owner | throw (.name owner)
+      unless sameTy depth (← typeOf { env with owner } depth t) (.data d) do
+        throw (.frame "predicate signature")
+    | _ => throw (.frame "predicate signature")
     match ← result env owner f with
     | .bool => pure i
     | _ => throw (.frame "predicate signature")
