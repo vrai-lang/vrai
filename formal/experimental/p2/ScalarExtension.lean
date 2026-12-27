@@ -32,6 +32,7 @@ def membership (x : Option Reading) (i j : Int) : Option Reading := do
 -- helper pass here would presuppose admission of the entire program.
 def core : Expr → Bool
   | .mk (.int _) _ => true
+  | .mk (.bool _) _ => true
   | .mk (.path ⟨[_],_⟩) _ => true
   | .mk (.field (.mk .selfValue _) _) _ => true
   | _ => false
@@ -40,6 +41,7 @@ theorem coreDerives {e} (ok : core e = true) : Derives e := by
   unfold core at ok
   split at ok
   · exact Derives.flat (.int _ _)
+  · exact Derives.flat (.bool _ _)
   · exact Derives.flat (.path _ _ _)
   · exact Derives.project _ _ _
   · contradiction
