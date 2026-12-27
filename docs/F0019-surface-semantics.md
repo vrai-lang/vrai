@@ -709,7 +709,11 @@ rounds away from zero. Comparing the magnitude of the remainder with the
 distance to the next integer avoids doubling a large remainder. Taking an
 absolute value still faults if the positive numerator would overflow.
 
-The experimental f0 elaborator accepts a source variant named `Err` on the same
+Like Spock, the experimental f0 elaborator resolves a source type named
+`Result` before the built-in type. A declaration without parameters cannot
+be used as `Result<T, E>`.
+
+The elaborator accepts a source variant named `Err` on the same
 terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
 Spock can also resolve mixed uses by their expected types.
 
