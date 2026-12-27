@@ -190,6 +190,18 @@ class Refresh(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong counterexample loop"):
             evaluate(data, data["revision"], ALL)
 
+    def test_unfair_stutter_requires_the_audited_loop(self):
+        data = snapshot()
+        case = data["cases"]["fair.property"][1]
+        attempt, = case["attempts"]
+        attempt["route"] = "whole"
+        with self.assertRaisesRegex(ValueError, "audit mismatch"):
+            evaluate(data, data["revision"], ALL)
+        attempt["route"] = "lasso"
+        case["answer"][1]["result"]["behavior"]["lasso"]["states"] = [{"n": 1}]
+        with self.assertRaisesRegex(ValueError, "wrong stuttering counterexample"):
+            evaluate(data, data["revision"], ALL)
+
     def test_import_drift(self):
         data = snapshot()
         case = data["cases"]["UseImports.Path"][0]

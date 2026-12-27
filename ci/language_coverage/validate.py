@@ -45,13 +45,10 @@ TARGET = {
 ALL = CASES | additions()
 LINEAR = {name for stem, name, _ in EXERCISES.values() if stem == "linear"}
 HISTORY = {name for stem, name, _ in EXERCISES.values() if stem == "history_pairs"}
-TEMPORAL = ("via_helper", "via_closure", "via_result", "free_goal", "inline_goal",)
-FAIR_EXIT = ("weak_exit", "strong_exit",)
+TEMPORAL = ("via_helper", "via_closure", "via_result", "free_goal", "inline_goal")
+FAIR_EXIT = ("weak_exit", "strong_exit")
 for key, (stem, name, _) in EXERCISES.items():
-    if stem in TEMPORAL + FAIR_EXIT:
-        TARGET[key] = ("property", name, 3)
-        continue
-    if stem == "linear":
+    if stem in ("linear", *TEMPORAL, *FAIR_EXIT):
         TARGET[key] = ("property", name, 3)
         continue
     if stem == "history_pairs":
@@ -163,8 +160,8 @@ def observation(case, entry, model):
         require(all(a["request"] == receipt["request"] and a["model"] == model
                     for a in case["attempts"]), "attempt for another request")
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
-        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad"):
-            routes = {"lasso" if model == "visits_bad" else "round"}
+        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad", "unfair"):
+            routes = {"round" if model == "bounded_bad" else "lasso"}
         if Path(entry).stem in ("linear", *TEMPORAL, *FAIR_EXIT):
             routes = {"lasso" if r["status"] == "refuted" else "whole"}
         if entry == str(HERE / "history_pairs.spock"):
@@ -196,7 +193,7 @@ def source_target(entry, model, key):
                 settings[field.strip()] = value.strip()
         models[name] = settings
     kind, name, position = TARGET[key]
-    if model in ("unfair", *(target + "_bad" for target in FAIR_EXIT)):
+    if model == "unfair" or model in {target + "_bad" for target in FAIR_EXIT}:
         position = 2
     field = {"invariant": "invariants", "step_property": "step_properties", "property": "properties"}[kind]
     settings = models[model]
@@ -216,7 +213,7 @@ def ordinary(case, kind, name, broken):
         require(stock.get("back_to") == (None if name == "starts" else 0), "wrong Rust loop")
     if broken and kind == "property" and name in HISTORY:
         require(stock.get("back_to") is None, "unexpected Rust loop")
-    if broken and name in ("visits", "bounded", *TEMPORAL, *FAIR_EXIT):
+    if broken and name in ("visits", "bounded", "schedule", *TEMPORAL, *FAIR_EXIT):
         require(stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
     # Names may repeat in unrelated fixtures. History traces apply only to properties.
@@ -264,7 +261,7 @@ def check_target(r, kind, name, position, broken):
         if name in ("visits", "bounded", *TEMPORAL) and broken:
             require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 2, "wrong counterexample loop")
-        if name in FAIR_EXIT and broken:
+        if name in ("schedule", *FAIR_EXIT) and broken:
             require(block["lasso"] == dict(back=None, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 1, "wrong stuttering counterexample")
         failure = {"propertyFalse": dict(position=position, index=0)}
