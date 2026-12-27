@@ -3291,3 +3291,37 @@ fn fixed_field_counts_keep_distinct_rows_and_reject_unfixed_slices() {
         assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
     }
 }
+
+#[test]
+fn head_search_rejects_missing_keys_and_takes_the_first_match() {
+    let check = |arg: &str, key: i64, answer: i64| {
+        let source = format!(
+            r#"
+            fn lookup(xs: Seq<(Int,Int)>, key: Int) -> Int {{
+                if xs.head().1 == key {{ xs.head().0 }} else {{ lookup({arg}, key) }}
+            }}
+            struct State {{ value: Int }}
+            impl State {{
+                action init() -> State {{ State {{ value: lookup([(5,1),(6,2),(7,2)], {key}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.value == {answer} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("xs.tail()", 2, 6), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("xs.tail()", 2, 7);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("xs.tail()", 3, 6);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("xs", 2, 6);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
