@@ -131,10 +131,16 @@ the following, and conjunctions of them. Here `p` and `q` have no temporal opera
 
 - `p`, `always(p)`, `p ==> always(q)` and `always(p ==> always(q))`
 - `eventually(q)`, `eventually(always(q))`, `p ==> eventually(q)` and `always(eventually(q))`
+- `always(p) ==> eventually(q)`
 - `always(p ==> eventually(q))` and `leads_to(p, q)`, each also with `always(q)` in place of `q`
 
 The experimental checker can also discharge an eventuality at entry. In that case `immediate` in the proposal asks
 for a proof that the goal holds wherever the duty begins. No fallback region is allowed in this check.
+
+For `always(p) ==> eventually(q)`, the proof seeks a state satisfying `p ==> q`. If `p` holds throughout
+the behavior, this witness gives `q`. A single failure of `p` also suffices, even after the start.
+In [the shipment control](auto/controls/shipment.spock) a lost tracking label can halt delivery.
+Requiring the label only at dispatch makes the promise false.
 
 For `p ==> always(q)`, [ProgressGuard.lean](ProgressGuard.lean) checks a second invariant. Every start must either
 falsify `p` or enter that invariant. Every successor must stay in the invariant even if `p` no longer holds. Every
