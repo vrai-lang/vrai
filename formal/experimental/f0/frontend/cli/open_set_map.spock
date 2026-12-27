@@ -1,0 +1,28 @@
+type Worker;
+type Slot;
+
+struct Pool {
+    active: Set<Worker>,
+    last: Map<Slot, Worker>,
+}
+
+impl Pool {
+    action init() -> Pool { Pool { active: {}, last: {} } }
+
+    action next(self) -> Pool {
+        any w: Worker, k: Slot {
+            any {
+                Self { active: self.active | {w}, last: self.last.update(k, w) },
+                Self { ..self, active: self.active - {w} },
+            }
+        }
+    }
+}
+
+model pool {
+    type Slot = {left_slot, right_slot};
+    type Worker = {ada, bea};
+    init = Pool::init;
+    next = Pool::next;
+    deadlock = true;
+}

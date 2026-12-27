@@ -29,6 +29,26 @@ def main(binary: Path, sets_only: bool = False) -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    def check_open_collection(filename: str, model: str, field: str) -> None:
+        fixture = Path(__file__).with_name(filename)
+        row = prove(fixture, model, "Worker")
+        assert row["scope"] == "every" and row["method"] == "symbolic-preservation", row
+        assert set(row["checked"]) == {"fault freedom", "deadlock freedom"}, row
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            choice = "any w: Worker"
+            blocked.write_text(fixture.read_text().replace(choice, f"require self.{field} != {{}};\n        {choice}"))
+            run = subprocess.run([binary, "check", blocked, "--model", model, "--json", "--no-cache"],
+                                 capture_output=True, text=True)
+            assert run.returncode != 0, run.stdout
+            report = json.loads(run.stdout)
+            assert report["outcome"]["kind"] == "deadlock", report
+            assert [step["state"][field] for step in report["trace"]] == [[]], report
+            refused = prove(blocked, model, "Worker", exit_code=15)
+            assert not refused["checked"], refused
+
+    check_open_collection("open_set_map.spock", "pool", "active")
+
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
                              capture_output=True, text=True)
