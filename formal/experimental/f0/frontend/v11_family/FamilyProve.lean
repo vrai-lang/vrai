@@ -305,21 +305,22 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ replayBudget | none
     return states
   let code := candidate .invariants
-  let replayProof (why : MessageData) : Except MessageData (Replay × Nat × Model) := do
+  -- Attach the same replay diagnostics whichever check ran first.
+  let replayProof (_ : Unit) : Except (MessageData → MessageData) (Replay × Nat × Model) := do
     -- Try the one-worker execution graph. Only the values enter the proof.
     -- Lean still checks all starts, all combinations and all successors.
-    let some states := replay 1 | throw why
+    let some states := replay 1 | throw id
     let rows := Replay.workers (states.map (point 0 shape))
-    let some b := width rows | throw why
+    let some b := width rows | throw id
     let retry := candidate rows
     if let some (count, _) := retry.fails new.init b then
-      let reason := m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+      let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
       let some samples := replay 3 | throw reason
       let pairs := Replay.pairs (pairViews shape samples)
       let some limit := width pairs | throw reason
       let paired := candidate pairs
       if let some (k, _) := paired.fails new.init limit then
-        throw m!"{reason}. The pair views do not suffice with {someAtoms k}"
+        throw fun why => m!"{reason why}. The pair views do not suffice with {someAtoms k}"
       pure (pairs, limit, paired)
     else pure (rows, b, retry)
   let direct (_ : Unit) : Except MessageData (Replay × Nat × Model) := do
@@ -328,13 +329,13 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   -- A shared product can exceed the replay budget before even one worker
   -- enters the view. Prefer the smaller search, with the other as fallback.
   let attempt : Except MessageData (Replay × Nat × Model) := if rootCount shape > replayBudget then
-      match replayProof m!"no closed replay" with
+      match replayProof () with
       | .ok a => .ok a
-      | .error _ => direct ()
+      | .error explain => (direct ()).mapError explain
     else
       match direct () with
       | .ok a => .ok a
-      | .error why => replayProof why
+      | .error why => (replayProof ()).mapError (· why)
   let (rows, b, code) ← match attempt with
     | .ok a => pure a
     | .error why => no why
