@@ -662,6 +662,12 @@ the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
 or `Err` value.
 
+These rules also apply inside blocks and `if` arms that return the
+function's result. In `if ready { let x = read()?; Some(x) } else { None }`,
+only the selected arm evaluates its bindings. A failed read returns from
+the function. This rule does not move a `?` out of a condition or a
+conditional used to compute a local value.
+
 The reader follows `?` in tuple, sequence and set elements in source
 order. In a map it visits each key before its value. In
 `Some({n -> read(n)?, 0 -> value(n)})`, a missing value returns `None`
