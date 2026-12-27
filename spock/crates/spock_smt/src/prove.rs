@@ -207,6 +207,14 @@ struct VcTask {
     uncertain_order: bool,
 }
 
+impl VcTask {
+    fn traversal_exit(&self) -> bool {
+        self.kind == ObligationKind::WellDefined
+            && !self.has_post
+            && self.target == crate::encode::TRAVERSAL_EXIT
+    }
+}
+
 /// Proves the safety invariants, step properties, and initial properties of `program`'s model
 /// by induction using an external SMT solver.
 pub fn prove(program: &Program, options: &ProveOptions) -> ProveReport {
@@ -435,35 +443,40 @@ fn prove_smt_body(
 
     // 2. Automatically prove total-map domain invariants for `State` map fields (soundness:
     //    only kept if Z3 proves both `Init => dom_f` and `TypeOK /\ dom_f /\ Next => dom_f'`).
-    let (proved_dom_fns, proved_total_maps) = if scope == Scope::Initiation {
-        // No inductive domain facts are available when NV0 fails.
-        (Vec::new(), Vec::new())
-    } else {
-        if !enc.total_map_candidates.is_empty() {
-            progress.phase(ProvePhase::TotalMaps);
-        }
-        match prove_total_maps(&enc, &assumptions, vc_cache.as_ref(), options) {
-            Ok(res) => res,
-            Err(message) => {
-                commit_cache(vc_cache.as_ref(), progress);
-                return ProveReport {
-                    obligations: 0,
-                    proved: 0,
-                    failed: 0,
-                    unknown: 0,
-                    unknowns: Vec::new(),
-                    proved_total_maps: Vec::new(),
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Error { message, span: None },
-                };
+    let (proved_dom_fns, proved_total_maps) =
+        if scope == Scope::Initiation || enc.needs_traversal_exit() {
+            // No domain facts from an empty init or an unchecked traversal.
+            (Vec::new(), Vec::new())
+        } else {
+            if !enc.total_map_candidates.is_empty() {
+                progress.phase(ProvePhase::TotalMaps);
             }
-        }
-    };
+            match prove_total_maps(&enc, &assumptions, vc_cache.as_ref(), options) {
+                Ok(res) => res,
+                Err(message) => {
+                    commit_cache(vc_cache.as_ref(), progress);
+                    return ProveReport {
+                        obligations: 0,
+                        proved: 0,
+                        failed: 0,
+                        unknown: 0,
+                        unknowns: Vec::new(),
+                        proved_total_maps: Vec::new(),
+                        liveness: None,
+                        elapsed: started.elapsed(),
+                        outcome: ProveOutcome::Error { message, span: None },
+                    };
+                }
+            }
+        };
 
     // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
+    let Plan { mut tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
+    // Keep auxiliary liveness queries in their original slots.
+    if tasks[..required].iter().any(VcTask::traversal_exit) {
+        tasks[..required].sort_by_key(|task| !task.traversal_exit());
+    }
     let retained = failures.len();
     let total = retained + required + statically_proved;
     progress.planned(ObligationPlan { statically_proved, queued: retained + tasks.len() });
@@ -585,8 +598,8 @@ fn solve_tasks(
             .start(ObligationId::new(index), failure.kind, &failure.label)
             .finish(ObligationOutcome::Failed);
     }
-    let run_all = || -> Vec<VcResult> {
-        let query_id = |index| ObligationId::new(retained.len() + index);
+    let run_batch = |tasks: &[VcTask], offset: usize| -> Vec<VcResult> {
+        let query_id = |index| ObligationId::new(retained.len() + offset + index);
         if options.dump_smt {
             tasks
                 .par_iter()
@@ -621,6 +634,32 @@ fn solve_tasks(
                 )
                 .collect()
         }
+    };
+    let run_all = || {
+        // Without the exit proofs, the bounded successor is neither a
+        // verified value nor evidence of a violation. Withhold all queries
+        // that could depend on it, including reports of counterexamples.
+        let n = tasks.iter().take_while(|task| task.traversal_exit()).count();
+        if n == 0 {
+            return run_batch(tasks, 0);
+        }
+        let mut results = run_batch(&tasks[..n], 0);
+        if results.iter().all(|result| matches!(result, VcResult::Proved(_))) {
+            results.extend(run_batch(&tasks[n..], n));
+        } else {
+            for (index, task) in tasks.iter().enumerate().skip(n) {
+                let id = ObligationId::new(retained.len() + index);
+                let res = VcResult::Unknown(UnknownObligation {
+                    kind: task.kind,
+                    label: task.label.clone(),
+                    reason: "recursive traversal exit not established".to_owned(),
+                    smt: None,
+                });
+                progress.start(id, task.kind, &task.label).finish(res.progress_outcome());
+                results.push(res);
+            }
+        }
+        results
     };
     if cfg!(target_family = "wasm") {
         return Ok(run_all());
@@ -2433,6 +2472,14 @@ fn finish_task(
     match sat {
         Ok((CheckSat::Unsat, _)) => VcResult::Proved(ProofSource::Solver),
         Ok((CheckSat::Sat, abstract_card)) => {
+            if task.traversal_exit() {
+                return VcResult::Unknown(UnknownObligation {
+                    kind: task.kind,
+                    label: task.label.clone(),
+                    reason: task.target.clone(),
+                    smt: session.transcript().map(str::to_owned),
+                });
+            }
             if task.uncertain_order {
                 return VcResult::Unknown(UnknownObligation {
                     kind: task.kind,

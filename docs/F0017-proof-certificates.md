@@ -405,6 +405,8 @@ Both routes can inline a helper whose outer conditional compares an exact intege
 
 For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness, choose a member unconditionally in the nonempty arm and remove that member before recurring. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
 
+Experimental SMT can expand a recursive sequence traversal in a final successor expression through four concatenations. It must prove that every continuing path has reached the empty base arm at the boundary. Failure to establish that condition leaves the result unknown, including when the truncated sequence would happen to satisfy the property. Guards, enabledness checks and intermediate action results do not use this expansion.
+
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**

@@ -866,6 +866,17 @@ fn check_branches_eval_checks(
         for ax in &b.axioms {
             writeln!(prefix, "(assert {})", rename_all(ax.clone()));
         }
+        // A placeholder beyond the traversal budget is never a state
+        // value or evidence of a violation. Require the base arm first.
+        for ev in b.eval_checks.iter().filter(|ev| ev.reason == crate::encode::TRAVERSAL_EXIT) {
+            let cmd = format!("{prefix}(assert (not {}))\n", rename_all(ev.smt.clone()));
+            let reason = match run_query(enc, solver, session, base_script, &cmd, false)? {
+                (CheckSat::Unsat, _) => continue,
+                (CheckSat::Sat, _) => ev.reason.clone(),
+                (CheckSat::Unknown(reason), _) => reason,
+            };
+            return Ok(Some(SymbolicOutcome::Unknown { depth: d, reason }));
+        }
         if !b.choose_defined.is_empty() {
             let renamed_defs: Vec<String> =
                 b.choose_defined.iter().map(|c| rename_all(c.clone())).collect();
@@ -890,7 +901,7 @@ fn check_branches_eval_checks(
                 }
             }
         }
-        for ev in &b.eval_checks {
+        for ev in b.eval_checks.iter().filter(|ev| ev.reason != crate::encode::TRAVERSAL_EXIT) {
             if let Some(simple) = &ev.simple_smt {
                 let fast_cmd = format!("{prefix}(assert (not {}))\n", rename_all(simple.clone()));
                 if let Ok((CheckSat::Unsat, _)) =
@@ -1456,6 +1467,10 @@ fn triage_single_cti(
     deadline: Option<Instant>,
     on_depth: &dyn Fn(usize),
 ) -> Option<CtiReachability> {
+    // Triage consumes the raw step relation without proving exit.
+    if enc.needs_traversal_exit() {
+        return None;
+    }
     if enc.init_branches.is_empty() {
         return Some(CtiReachability::Unreachable { depth: options.max_depth });
     }

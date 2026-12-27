@@ -2440,3 +2440,48 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn recursive_sequence_traversal_requires_the_exit_on_every_step() {
+    let check = |n: i64, next: &str, expected: &str| {
+        let source = format!(
+            r#"
+            fn path(i: Int) -> Seq<Int> {{
+                if i <= 0 {{ [] }} else {{
+                    let prev = {next};
+                    path(prev) ++ [i]
+                }}
+            }}
+            struct State {{ n: Int, ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ n: {n}, ok: true }} }}
+                action next(self) -> State {{
+                    require self.n == {n};
+                    Self {{ ..self, ok: path(self.n) == {expected} }}
+                }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check(4, "i - 1", "[1,2,3,4]"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(3, "i - 1", "[3,2,1]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // A partial path can make the comparison look either true or false.
+    for expected in ["[2,3,4,5]", "[1,2,3,4,5]"] {
+        let (pr, sym) = check(5, "i - 1", expected);
+        assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check(1, "if i == 1 { 0 } else { i / 0 }", "[1]");
+    assert_eq!((pr, sym), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(1, "(i / 0) * 0", "[1]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

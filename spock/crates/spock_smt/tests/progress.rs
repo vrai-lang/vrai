@@ -565,3 +565,33 @@ fn triage_that_cannot_start_reports_nothing() {
     assert!(results.is_empty());
     assert!(events.into_inner().expect("recorder lock").is_empty());
 }
+
+#[test]
+fn traversal_limits_never_report_a_truncated_counterexample() {
+    let source = r#"
+fn append(n: Int) -> Seq<Int> {
+    if n <= 0 { [] } else { append(n - 1) ++ [n] }
+}
+struct State { ok: Bool }
+impl State {
+    action init() -> State { State { ok: true } }
+    action next(self) -> State { State { ok: append(N) == [1,2,3,4,5] } }
+    fn valid(self) -> Bool { self.ok }
+}
+model m { init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }
+"#;
+    for (n, dump_smt) in [("5", false), ("5", true), ("2", false)] {
+        let p = load_inline(&source.replace("append(N)", &format!("append({n})")), "m");
+        let options = ProveOptions { dump_smt, no_cache: true, ..Default::default() };
+        let (report, events) = prove_recorded(&p, &options);
+        check_against_report(&check_stream(&events), &report);
+        if n == "5" {
+            assert!(matches!(report.outcome, ProveOutcome::Unknown { .. }), "{report:?}");
+            assert_eq!(report.failed, 0);
+        } else {
+            assert!(matches!(report.outcome, ProveOutcome::Failed { .. }), "{report:?}");
+            let triage = triage_failure_ctis(&p, &report, &TriageOptions::default());
+            assert!(!triage.is_empty() && triage.iter().all(Option::is_none));
+        }
+    }
+}
