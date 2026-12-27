@@ -578,6 +578,11 @@ CHECKS = [
      "runs (ctx []) [] (maps (many 20) (many 10)) (.maps (.done (.case (.leaf ()))))", False),
     # Frames.
     ("reuse a quantified hypothesis with symbolic sequence membership and payloads", "maskedHistory", True),
+    ("reuse a helper reading an unchanged field", "helperRead (bool true) false", True),
+    ("the helper reads a changed field", "helperRead (bool true) true", False),
+    ("the helper receives a changed gate", "helperRead (.op (.proj 1) [.var 0]) false", False),
+    ("the helper argument faults after the write",
+     "helperRead (.ite (.op (.proj 1) [.var 0]) (bool true) (.op (.arith .div true 64) [int 1, int 0])) false", False),
     ("reuse a quantified hypothesis across an unrelated write",
      "preserved (int 0) (pair (.list [.con 1 [val 1]]) (val 2))", True),
     ("a sequence gains an invalid element",
