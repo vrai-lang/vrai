@@ -107,9 +107,19 @@ def mixed(paths: dict[str, Path]) -> str:
     run, record = attempt(paths, entry, "starvation", "mixed")
     need(record["outcome"] == "open" and record["blame"] == "descent", f"starvation: {record}")
     counterexample = fixed["disproved"](run, "starvation")
-    _, record = attempt(paths, entry, "missing", "mixed")
+    run, record = attempt(paths, entry, "missing", "mixed")
     need(record["outcome"] == "open" and record["blame"] == "safety" and "serve1" in record["detail"],
          f"missing: {record}")
+    # Force a retry on the broken action. A bad measure should fail first,
+    # but even a decreasing measure cannot make tick a step of blink.
+    run.measures_first = True
+    budget = auto["Budget"](run.policy.search, run.policy.memory)
+    first, second = run.later
+    said = run.attempt(budget, [(first, auto["Guess"](None, None))])
+    need(said is not None and "entry0x0" in said, f"missing: retried fairness before rejecting the measure: {said}")
+    tick = auto["Guess"](auto["Syntax"]().field("left"), 1)
+    said = run.attempt(budget, [(first, tick), (second, tick)])
+    need(said is not None and "serve1" in said and not (run.dir / "progress.json").exists(), f"missing: lost fairness check: {said}")
     return f"won\tmixed\n{audit}\nno proof\tstarvation, {counterexample}\nno proof\tmissing, {record['detail']}"
 
 
