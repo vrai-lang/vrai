@@ -1046,7 +1046,11 @@ Build rows directly in the representation used by each solve. -/
   -- The weights, the bound of each group as a difference, and what each value leaves over.
   let width := n + 2 * g + lines.length
   let zero := zeros (width + 1)
-  let weights := fun (v : Array Int) => v.zipIdx.foldl (fun r (a, i) => put r i a) zero
+  -- Copy in column order without allocating a pair for every coefficient.
+  let weights := fun (v : Array Int) => Id.run do
+    let mut r := zero
+    for h : i in [:v.size] do r := put r i v[i]
+    return r
   let rows := free.map (fun i => weights (facts.map (coef · i))) ++
     lines.zipIdx.map (fun ((k, v), l) =>
       let r := put (weights v) (n + 2 * k) (-1)

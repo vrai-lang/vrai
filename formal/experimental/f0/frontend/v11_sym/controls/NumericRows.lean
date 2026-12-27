@@ -80,6 +80,12 @@ def main (args : List String) : IO Unit := do
   let some ws := contradiction (mixed 1) | throw (.userError "missed the mixed lower bound")
   unless (mixed 1).refutes ws && (contradiction (mixed 0)).isNone do
     throw (.userError "wrong witness for mixed columns")
+  -- A zero column separates the two facts needed to cancel x.
+  let sparse := fun (lo : Int) => (⟨[.int, .fin [.bool false], .mark 1 [.bool true]],
+    [⟨0, [(1, 0)]⟩, ⟨0, [(1, 2)]⟩, ⟨lo, [(-1, 0)]⟩]⟩ : Cube)
+  let some witness := contradiction (sparse 1) | throw (.userError "missed separated coefficients")
+  unless (sparse 1).refutes witness && (contradiction (sparse 0)).isNone do
+    throw (.userError "wrong witness across a zero column")
   let (tree, rows) ← IO.ofExcept (make (.set (.tuple [axis, axis])))
   unless fits tree rows (.list [pairOf (.int (-6)) (.int (-3))]) &&
       !fits tree rows (.list [pairOf (.int (-8)) (.int 0)]) do
