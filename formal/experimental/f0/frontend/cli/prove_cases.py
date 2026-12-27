@@ -226,7 +226,7 @@ model m {
             (stages.with_name("rosters.spock"), "rosters", "Worker", "2", "ready",
              "require i == j;", "require true;", 3),
             (stages.with_name("tags.spock"), "tags", "Worker", "2", "unique",
-             "t.0 == k && t.1 == i", "t.0 == k", 5),
+             "t.0 == k && t.1 == i", "t.0 == k", 4),
             (stages.with_name("clerks.spock"), "clerks", "Worker", "2", "vacant",
              "require i == j;", "require true;", 4),
             # Two workers over seven fixed desks give 16,384 possible
