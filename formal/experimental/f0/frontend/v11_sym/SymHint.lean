@@ -462,9 +462,9 @@ def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) :=
     guard (!vs.isEmpty)
     return vs
 
-/-- Constants in the source need not bound the numbers carried by a queue.
+/-- Constants in the source need not bound numbers in sequence elements or map keys.
 Keep a numeric payload in its own cell, alongside exact finite fields. -/
-def queueCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
+def slotCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
   let variants ← variantFields env cap e
   guard (variants.any fun ts => ts.any fun t => (t matches .int) || (wideRange cap t).isSome)
   variants.mapM fun ts => ts.mapM fun t => do
@@ -509,7 +509,8 @@ def slotCell (dom : RowDomain) (g : Nat) (name : String) : StateT Skeleton (Exce
 
 /-- Each position contributes at most one constructor. Bounding each sum of
 tag bits by the previous sum (initially one) also enforces prefix order. -/
-def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String) :
+def taggedSlots (variants : List (List RowDomain)) (count : Nat) (name : String)
+    (entry : String → Sv → StateT Skeleton (Except String) Sv) :
     StateT Skeleton (Except String) Sv := do
   let mut gs := #[]
   let mut xs := #[]
@@ -522,7 +523,7 @@ def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String)
       tags := j :: tags
       gs := gs.push (Bit.cell j)
       let fields ← args.zipIdx.mapM fun (d, k) => slotCell d j s!"{label}.{k}"
-      xs := xs.push (Sv.con tag fields)
+      xs := xs.push (← entry label (.con tag fields))
     tags := tags.reverse
     let terms : List (Int × Nat) := prev.map (fun j => (-1, j)) ++ tags.map (fun j => (1, j))
     let bound : Atom := ⟨if prev.isEmpty then -1 else 0, terms⟩
@@ -612,8 +613,14 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       if let some variants := mapCases env cap v then
         fix v
         return ← taggedMap variants ps name
-    if ps.isEmpty then
-      if let .int := v then
+    -- A bag may gain or lose keys even when the initial sample is nonempty.
+    -- A numeric payload can prevent listing the universe of possible keys.
+    if let .int := v then
+      if ps.length ≤ cap then
+        if let some variants := slotCases env cap k then
+          return ← taggedSlots variants cap name fun label key => do
+            return .con 0 [key, ← newCell .int s!"{label}.value"]
+      if ps.isEmpty then
         if let some (a, b) := wideRange cap k then
           let fields := [RowField.mk "key" none (.range a b), RowField.mk "value" none .int]
           return ← slots cap (rowSlot fields)
@@ -648,7 +655,8 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
         return ← newCell (.fin ((List.range (word.length + 1)).map fun n => .list (word.take n))) name
     if seq > 0 then
       if let some (a, b) := wideRange cap e then return ← slots seq (slotCell (.range a b))
-      if let some variants := queueCases env cap e then return ← taggedQueue variants seq name
+      if let some variants := slotCases env cap e then
+        return ← taggedSlots variants seq name fun _ x => pure x
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => cellValues env cap e
@@ -1770,9 +1778,16 @@ def keyedEntries : List Sv → Bool
   | .con 0 [.val _, _] :: _ => true
   | _ => false
 
-/-- Only tagged sequences have consecutive alternatives 0, 1, ... at each position. -/
-def queueWidth : List Sv → Option Nat
-  | .con 0 _ :: .con 1 _ :: rest => some (2 + rest.findIdx (· matches .con 0 _))
+structure TaggedLayout where
+  width : Nat
+  onKey : Bool
+
+/-- Consecutive alternatives 0, 1, ... at each position, on the element
+itself for sequences or on the first field of a map entry. -/
+def taggedLayout : List Sv → Option TaggedLayout
+  | .con 0 _ :: .con 1 _ :: rest => some ⟨2 + rest.findIdx (· matches .con 0 _), false⟩
+  | .con 0 [.con 0 _, _] :: .con 0 [.con 1 _, _] :: rest =>
+    some ⟨2 + rest.findIdx (· matches .con 0 [.con 0 _, _]), true⟩
   | _ => none
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1810,15 +1825,19 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | some (.lit true, _) => .fault
       | some (h, _) => Bit.ask c h
       | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
-    else if let some width := queueWidth xs then match s.elems c with
+    else if let some ⟨width, onKey⟩ := taggedLayout xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
         let slots := (gs.zip xs).toArray
         if ss.length * width > slots.size then .fault else
         let σ := gs.foldl (fun σ g => put σ g (bool false)) σ
         ss.zipIdx.foldl (init := .ok σ) fun r (y, i) => r.bind fun σ =>
-          match y.fields c with
-          | none => undecided c [y]
+          let target := if !onKey then y else
+            match y.fields c with
+            | some (0, [key, _]) => key
+            | _ => y
+          match target.fields c with
+          | none => undecided c [target]
           | some (tag, _) =>
             if tag ≥ width then .fault else
             match slots[i * width + tag]? with
@@ -2680,7 +2699,7 @@ def Own.weight : Own → Nat
 
 /-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs xs => if keyedEntries xs || (queueWidth xs).isSome || xs.all (· matches .val _) then []
+  | .pick gs xs => if keyedEntries xs || (taggedLayout xs).isSome || xs.all (· matches .val _) then []
     else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
@@ -3307,7 +3326,7 @@ def withSources (h : Hint) (labels : List String) (fs : List Nat) : Hint × List
    labels ++ fs.map fun f => s!"{f}: whole declaration")
 
 private partial def hasTaggedQueue : Sv → Bool
-  | .pick _ xs => (queueWidth xs).isSome || xs.any hasTaggedQueue
+  | .pick _ xs => (taggedLayout xs).any (fun t => !t.onKey) || xs.any hasTaggedQueue
   | .con _ xs | .list xs => xs.any hasTaggedQueue
   | _ => false
 
