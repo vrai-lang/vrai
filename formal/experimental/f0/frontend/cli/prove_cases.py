@@ -397,6 +397,25 @@ model m {
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 expected = reason[0] if reason else "one-worker views do not suffice with 2 atoms"
                 need(expected in refused["result"]["reason"], refused)
+        # The worker filter needs fewer atoms for a bad transition than
+        # for the capacity test. A third signup must still be rejected.
+        signup = stages.with_name("signup.spock")
+        closed = prove(signup, "signup", "Worker")
+        need(closed["scope"] == "every" and not closed["omissions"], closed)
+        need(set(closed["checked"]) == {"fault freedom", "deadlock freedom", "State::capacity"}, closed)
+        need(closed["result"]["detail"] == "cutoff-enumeration (bound=3)", closed)
+        need(closed["result"]["cpu_seconds"] <= 600 and closed["result"]["peak_mb"] <= 8000, closed)
+        with tempfile.TemporaryDirectory() as temp:
+            opened = Path(temp) / "opened.spock"
+            opened.write_text(signup.read_text().replace("accepting: false", "accepting: true"))
+            run = subprocess.run([binary, "check", opened, "--model", "signup", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+            need(report["outcome"]["name"] == "State::capacity" and len(report["trace"]) >= 4, report)
+            refused = prove(opened, "signup", "Worker", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need("one-worker views do not suffice with 3 atoms" in refused["result"]["reason"], refused)
         # A decisive right operand suffices for true disjunctions and
         # false conjunctions, provided that the first test is total.
         with tempfile.TemporaryDirectory() as temp:

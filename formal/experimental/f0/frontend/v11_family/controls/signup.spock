@@ -1,0 +1,40 @@
+// Workers may withdraw while the signup desk is closed. Opening the
+// desk without checking capacity would let three workers sign up.
+type Worker;
+
+struct State {
+    accepting: Bool,
+    signed: Map<Worker, 0..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State { accepting: false, signed: {w -> 0 for w: Worker} }
+    }
+
+    action next(self) -> State {
+        any w: Worker {
+            any {
+                Self { ..self, signed: self.signed.update(w, 0) },
+                {
+                    require self.accepting;
+                    Self { ..self, signed: self.signed.update(w, 1) }
+                },
+            }
+        }
+    }
+
+    fn capacity(self) -> Bool {
+        all i: Worker, j: Worker, k: Worker {
+            (self.signed[i] == 1 && self.signed[j] == 1 && self.signed[k] == 1)
+                ==> (i == j || j == k || i == k)
+        }
+    }
+}
+
+model signup {
+    type Worker = {ivy, jay, kay};
+    init = State::init;
+    next = State::next;
+    invariants = [State::capacity];
+}

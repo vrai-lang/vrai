@@ -170,6 +170,19 @@ the source invariants, avoid faults and gaps, have a step when required, and
 keep every successor's views in the list. Missing reachable views therefore
 block the proof.
 
+The cutoff is the larger of two limits. The first covers a false or
+faulting invariant. The second covers starts, faults, gaps, successor
+closure and any requested deadlock check. Lean keeps growing the
+views through the larger limit. It evaluates the transition and the
+invariant separately, each through its own limit. A failed check
+would have survived on a view that small.
+
+In [signup](controls/signup.spock), one worker can change only
+their own entry. The closed desk admits withdrawals. Opening it
+without a capacity check allows a third signup. The CLI recipe
+`prove-cutoff` checks that this failure still reaches the invariant
+test even above the transition limit.
+
 If the first replay fails its closure check, the command explores a
 three-worker execution graph with the same 10,000-state limit. This graph
 can show a worker observing another worker's action. When the projected

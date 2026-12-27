@@ -19,7 +19,7 @@ def checkNext (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
     else checkAll (fun t => holdsAll p.prog c t p.invariants) xs
   | .done _ true => .ok false
 
-theorem checkNext_ok {limit size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : checkNext p c s = .ok true)
+theorem checkNext_ok {limit : Limits} {size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : checkNext p c s = .ok true)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     stepsWell p (nice p.prog p.invariants) limit size (s.inst ρ) = true := by
   have run : AgreesRun ρ (p.transition (s.inst ρ))
@@ -33,7 +33,7 @@ theorem checkNext_ok {limit size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) 
   rename_i live
   have post := checkAll_ok (f := fun t => nice p.prog p.invariants (Sv.inst ρ t))
     (fun _ _ => holdsAll_ok sat) h
-  unfold stepsWell
+  unfold stepsWell movesWell
   rw [show p.transition (s.inst ρ) = .done (insts ρ xs) false from run]
   simp [insts_map, List.all_map, Function.comp_def, post, live, pre]
 
@@ -45,7 +45,7 @@ def leaf (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
   | next => (holdsAll p.prog c s p.invariants).bind fun b =>
     if b then next else .ok true
 
-theorem leaf_ok {limit size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok true)
+theorem leaf_ok {limit : Limits} {size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok true)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     stepsWell p (nice p.prog p.invariants) limit size (s.inst ρ) = true := by
   refine checkNext_ok sat ?_ pre
@@ -71,7 +71,7 @@ def attempt (mode : Mode) (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
   | .need w => .need (refineRequest c w)
   | x => x
 
-theorem attempt_ok {limit size : Nat} {mode p c s ρ} (sat : c.Sat ρ) (h : attempt mode p c s = .ok true)
+theorem attempt_ok {limit : Limits} {size : Nat} {mode p c s ρ} (sat : c.Sat ρ) (h : attempt mode p c s = .ok true)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     stepsWell p (nice p.prog p.invariants) limit size (s.inst ρ) = true := by
   cases mode <;> simp only [attempt] at h <;> split at h <;> try cases h
@@ -87,7 +87,7 @@ def check (mode : Mode) (p : Program) (s : Sv) : Nat → Cube → Bool
       | none => false
     | _ => false
 
-theorem check_ok {limit size : Nat} {mode} {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+theorem check_ok {limit : Limits} {size : Nat} {mode} {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     ∀ {n c}, Cube.Sat c ρ → check mode p s n c = true →
       stepsWell p (nice p.prog p.invariants) limit size (s.inst ρ) = true
   | 0, _, _, h => by cases h
@@ -132,7 +132,7 @@ def sizeTest (P : Nat → Program) (S : Sh) (k : Nat) : Bool :=
 def grouped (P : Nat → Program) (S : Sh) (b : Nat) : Bool :=
   (List.range b).all (sizeTest P S)
 
-theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b extra limit : Nat}
+theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b extra : Nat} {limit : Limits}
     (inv : ∀ N, (P N).invariants = invs)
     (room : slots S = some extra)
     (starts : ((List.range b).all fun k => startsWell (P (k + 1)) (retain P S invs .invariants (k + 1)) init) = true)

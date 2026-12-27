@@ -429,7 +429,7 @@ def separate (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
       | .done _ _ => .ok false
   | none => .fault
 
-theorem separate_ok {limit size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s = .ok true)
+theorem separate_ok {limit : Limits} {size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s = .ok true)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     stepsWell p (nice p.prog p.invariants) limit size (s.inst ρ) = true := by
   unfold separate at h
@@ -440,7 +440,7 @@ theorem separate_ok {limit size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (
   case isFalse => split at h <;> cases h
   rename_i good
   obtain ⟨ws, u, post, l⟩ := branches_ok sat pre k
-  unfold stepsWell Program.transition
+  unfold stepsWell movesWell Program.transition
   rw [enterA e, show run p.prog (budget - 1) [s.inst ρ] a = .done ws false from u]
   rcases Bool.or_eq_true_iff.mp good with d | d
   · simp [post, pre, Bool.not_eq_true' _ |>.mp d]
