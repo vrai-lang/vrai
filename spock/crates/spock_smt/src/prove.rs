@@ -2189,7 +2189,8 @@ const RESTART_SLICES: [Duration; 3] =
 /// seeds ([`RESTART_SLICES`]), where `sat` or `unsat` is; `body` for the whole timeout under the
 /// default seed, the query as it was always put. So the earlier runs change an answer only from
 /// `unknown` to one they decide. Slices over a quarter of the timeout are not run, nor any
-/// under a solver other than z3.
+/// under a solver other than z3. An undecided integer sequence search can also
+/// try the equivalent native encoding once, for at most one second.
 fn check_restarting<'t>(
     enc: &Encoded<'_>,
     session: &mut Session,
@@ -2197,11 +2198,11 @@ fn check_restarting<'t>(
     task: &'t VcTask,
     options: &ProveOptions,
 ) -> (Result<CheckSat, String>, &'t str) {
-    let put = |session: &mut Session, setup: &str, body: &str| {
+    let put = |session: &mut Session, setup: &str, body: &str, preamble: &str| {
         session
             .reset()
             .and_then(|()| session.send(setup))
-            .and_then(|()| session.send(&enc.preamble))
+            .and_then(|()| session.send(preamble))
             .and_then(|()| session.send(assumptions))
             .and_then(|()| session.send(body))
             .and_then(|()| session.check_sat())
@@ -2217,17 +2218,39 @@ fn check_restarting<'t>(
         .iter()
         .filter(|s| options.solver == Solver::Z3 && s.saturating_mul(4) <= options.timeout);
     if let (Some(relaxed), Some(&first)) = (&task.relaxed, slices.clone().next())
-        && let Ok(CheckSat::Unsat) = put(session, &slice(0, first), relaxed)
+        && let Ok(CheckSat::Unsat) = put(session, &slice(0, first), relaxed, &enc.preamble)
     {
         return (Ok(CheckSat::Unsat), relaxed);
     }
+    // Quantified indexing and native sequence membership are equivalent, but
+    // Z3 can decide different queries in the two theories. Retry just the first
+    // undecided full obligation, leaving the ordinary restarts in place.
+    let mut native = enc.search_preamble.as_deref().filter(|_| {
+        options.solver == Solver::Z3
+            && enc.abstract_sorts.is_empty()
+            && task.body.contains("(spock_has_int ")
+    });
+    let mut full = |session: &mut Session, setup: &str| {
+        let result = put(session, setup, &task.body, &enc.preamble);
+        if matches!(result, Ok(CheckSat::Unknown(_)))
+            && let Some(alt) = native.take()
+        {
+            let budget = if options.timeout.is_zero() {
+                Duration::from_secs(1)
+            } else {
+                options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+            };
+            return put(session, &slice(0, budget), &task.body, alt);
+        }
+        result
+    };
     for (seed, &s) in slices.enumerate() {
-        match put(session, &slice(seed, s), &task.body) {
+        match full(session, &slice(seed, s)) {
             Ok(CheckSat::Unknown(_)) => {}
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    (full(session, ""), &task.body)
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;

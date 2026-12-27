@@ -1872,6 +1872,84 @@ model fine { const DZ = 1; const CH = 0; const OV = 0; const KM = 1; init = Stat
 }
 
 #[test]
+fn sequence_search_survives_concatenation_and_refutes_absence() {
+    let source = r#"
+fn contains(xs: Seq<Int>, x: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == x }
+}
+struct State { a: Seq<Int>, b: Seq<Int> }
+impl State {
+    action init() -> State { State { a: [5], b: [8] } }
+    action append(self) -> State { Self { ..self, a: self.a.push(7) } }
+    action concat(self) -> State { Self { ..self, a: self.a ++ self.b } }
+    action swap(self) -> State { Self { ..self, a: self.b ++ self.a } }
+    action drop(self) -> State {
+        require !self.a.is_empty() && self.a.head() != 5;
+        Self { ..self, a: self.a.tail() }
+    }
+    fn kept(self) -> Bool { contains(self.a, 5) }
+    fn absent(self) -> Bool { !contains(self.a, 7) }
+}
+model join { init = State::init; next = State::concat; invariants = [State::kept]; deadlock = false; }
+model swap { ..join; next = State::swap; }
+model drop { ..join; next = State::drop; }
+model bad { ..join; next = State::append; invariants = [State::absent]; }
+"#;
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_millis(1600),
+        ..ProveOptions::default()
+    };
+    for model in ["join", "swap", "drop"] {
+        let good = prove(&load_inline(source, Some(model)), &opts);
+        assert_eq!(good.outcome, ProveOutcome::Proved, "{model}: {good:#?}");
+    }
+    let bad = prove(&load_inline(source, Some("bad")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive)),
+        "{bad:#?}"
+    );
+}
+
+#[test]
+fn sequence_search_keeps_the_index_and_its_domain() {
+    let source = r#"
+fn suffix(xs: Seq<Int>) -> Bool { exists i in 1..xs.len() { xs[i] == 5 } }
+fn other(xs: Seq<Int>, ys: Seq<Int>) -> Bool { exists i in 0..ys.len() { xs[i] == 5 } }
+fn positional(xs: Seq<Int>) -> Bool { exists i in 0..xs.len() { xs[i] == i } }
+fn inclusive(xs: Seq<Int>) -> Bool { exists i in 0..=xs.len() { xs[i] == 8 } }
+struct State { a: Seq<Int> }
+impl State {
+    action init() -> State { State { a: [5] } }
+    action stay(self) -> State { self }
+    fn later(self) -> Bool { suffix(self.a) }
+    fn wrong_length(self) -> Bool { other(self.a, []) }
+    fn matches_index(self) -> Bool { positional(self.a) }
+    fn past_end(self) -> Bool { !inclusive(self.a) }
+}
+model later { init = State::init; next = State::stay; invariants = [State::later]; deadlock = false; }
+model other { ..later; invariants = [State::wrong_length]; }
+model index { ..later; invariants = [State::matches_index]; }
+model inclusive { ..later; invariants = [State::past_end]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for (model, kind) in [
+        ("later", ObligationKind::InitInductive),
+        ("other", ObligationKind::InitInductive),
+        ("index", ObligationKind::InitInductive),
+        ("inclusive", ObligationKind::WellDefined),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn audit12_const_errors_short_circuit_runtime_errors_and_seq_update() {
     // 1. P2-J rest: duplicate map key, checked remainder, slice out of range.
     let p2j = r#"

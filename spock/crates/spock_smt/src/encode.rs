@@ -147,6 +147,8 @@ pub struct Encoded<'p> {
     pub program: &'p Program,
     /// Preamble declaring sorts, datatypes, helper functions, constants, and `TypeOK`.
     pub preamble: String,
+    /// Same declarations with native singleton membership, for undecided Z3 queries.
+    pub search_preamble: Option<String>,
     /// The `State` struct's type, which every action reads and writes.
     pub state_ty: Ty,
     /// SMT sort of the `State` struct.
@@ -417,11 +419,17 @@ pub(crate) fn probability_eligibility(program: &Program) -> Result<(), EncodeErr
     Err(EncodeError::new(message, Some(program.model.span)))
 }
 
+const INDEX_SEARCH: &str = "(define-fun spock_has_int ((xs (Seq Int)) (x Int)) Bool \
+    (exists ((i Int)) (and (<= 0 i) (< i (seq.len xs)) (= (seq.nth xs i) x))))\n";
+const NATIVE_SEARCH: &str = "(define-fun spock_has_int ((xs (Seq Int)) (x Int)) Bool \
+    (seq.contains xs (seq.unit x)))\n";
+
 struct Encoder<'p> {
     p: &'p Program,
     standard_smt: bool,
     preamble: Source,
     byte_len_defined: bool,
+    search_definition: Option<usize>,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -538,6 +546,7 @@ impl<'p> Encoder<'p> {
             standard_smt,
             preamble: Source::default(),
             byte_len_defined: false,
+            search_definition: None,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -777,8 +786,15 @@ impl<'p> Encoder<'p> {
             });
         }
 
+        // Replace only the definition we emitted, never text in a source literal.
+        let search_preamble = self.search_definition.and_then(|start| {
+            let before = self.preamble.get(..start)?;
+            let after = self.preamble.get(start..)?.strip_prefix(INDEX_SEARCH)?;
+            Some(format!("{before}{NATIVE_SEARCH}{after}"))
+        });
         Ok(Encoded {
             program: self.p,
+            search_preamble,
             preamble: self.preamble.into_string(),
             state_ty,
             state_sort,
@@ -4181,6 +4197,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                 }
                 let b = b?;
+                if *exists
+                    && !self.enc.standard_smt
+                    && let Some(search) = self.sequence_search(binders, body)
+                {
+                    if self.enc.search_definition.is_none() {
+                        self.enc.search_definition = Some(self.enc.preamble.len());
+                        self.enc.preamble.push_str(INDEX_SEARCH);
+                    }
+                    return Ok(search);
+                }
                 let q = if *exists { "exists" } else { "forall" };
                 let inner = if conds.is_empty() {
                     b
@@ -6404,6 +6430,43 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         } else {
             Ok(format!("(let ({}) {body})", bindings.join(" ")))
         }
+    }
+
+    /// A singleton occurs in a sequence iff some valid index holds its value.
+    /// Require the same sequence local in the bound and the read, and a search
+    /// key independent of the bound index. Keep all normal evaluation checks.
+    fn sequence_search(&self, binders: &[(LocalId, Domain)], body: &Expr) -> Option<String> {
+        let [(index, Domain::Set(range))] = binders else { return None };
+        let ExprKind::Builtin(Builtin::RangeSetExcl, bounds) = &range.kind else { return None };
+        let [lo, hi] = bounds.as_slice() else { return None };
+        if !matches!(lo.kind, ExprKind::Int(0)) {
+            return None;
+        }
+        let ExprKind::Builtin(Builtin::Len, args) = &hi.kind else { return None };
+        let [seq] = args.as_slice() else { return None };
+        let ExprKind::Local(xs) = seq.kind else { return None };
+        if !matches!(self.enc.p.tys[seq.ty.index()], Type::Seq(_)) {
+            return None;
+        }
+        let ExprKind::Binary(BinOp::Eq, left, right) = &body.kind else { return None };
+        for (read, key) in [(left, right), (right, left)] {
+            if let ExprKind::Index(base, at) = &read.kind
+                && matches!(base.kind, ExprKind::Local(s) if s == xs)
+                && matches!(at.kind, ExprKind::Local(i) if i == *index)
+                && matches!(
+                    self.enc.p.tys[read.ty.index()],
+                    Type::Int | Type::Nat | Type::Range { .. }
+                )
+            {
+                let value = match key.kind {
+                    ExprKind::Local(x) if x != *index => self.env.get(&x)?.clone(),
+                    ExprKind::Int(n) => smt_int(n),
+                    _ => return None,
+                };
+                return Some(format!("(spock_has_int {} {value})", self.env.get(&xs)?));
+            }
+        }
+        None
     }
 
     fn materialize_range(&mut self, op: Builtin, args: &[Expr]) -> Result<RangeTerms, EncodeError> {
