@@ -40,6 +40,24 @@ impl Oven {
     fn visits() -> Temporal {
         always(eventually(Oven::cold))
     }
+
+    fn lit(self) -> Bool { self.light }
+
+    fn stays() -> Temporal {
+        always(Oven::cold ==> always(Oven::cold))
+    }
+
+    fn after_light() -> Temporal {
+        always(Oven::lit ==> eventually(always(Oven::cold)))
+    }
+
+    fn on_light() -> Temporal {
+        always(Oven::lit ==> always(Oven::cold))
+    }
+
+    fn leads() -> Temporal {
+        leads_to(Oven::lit, always(Oven::cold))
+    }
 }
 
 model holds {
@@ -70,4 +88,21 @@ model stalled {
 model already {
     ..stalled;
     const START = 0;
+}
+
+model triggered {
+    ..holds;
+    properties = [Oven::stays, Oven::after_light, Oven::leads];
+}
+
+// The light can first come on while the oven is still hot.
+model too_soon {
+    ..holds;
+    const START = 2;
+    properties = [Oven::on_light];
+}
+
+model reheated {
+    ..cycling;
+    properties = [Oven::after_light];
 }

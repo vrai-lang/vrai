@@ -127,8 +127,11 @@ claim then names every one of them, in the order of the source. It cannot leave 
 (`claim_fixed`), and without the option the kernel refuses the proof, since the source does not pass for one without step properties.
 
 A stutter changes nothing, so it keeps the region and the rank, and fairness is what ends it. The forms with a rule are
-`eventually(q)`, `eventually(always(q))`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and
-`p`, `always(p)` and `p ==> always(q)` without progress, where `p` and `q` have no temporal operator, and conjunctions of these.
+the following, and conjunctions of them. Here `p` and `q` have no temporal operator.
+
+- `p`, `always(p)`, `p ==> always(q)` and `always(p ==> always(q))`
+- `eventually(q)`, `eventually(always(q))`, `p ==> eventually(q)` and `always(eventually(q))`
+- `always(p ==> eventually(q))` and `leads_to(p, q)`, each also with `always(q)` in place of `q`
 
 The experimental checker can also discharge an eventuality at entry. In that case `immediate` in the proposal asks
 for a proof that the goal holds wherever the duty begins. No fallback region is allowed in this check.
@@ -143,6 +146,10 @@ For `eventually(always(q))`, the proof reaches `q` at entry, by a rank or by int
 If `q` holds before the step it must hold afterward, even on an action outside the fairness clauses.
 Induction from the first witness covers the rest of the behavior, including stutters. This sufficient
 condition can miss a goal that becomes false again before settling permanently.
+
+For `always(p ==> always(q))`, every state in the invariant where `p` holds must already satisfy `q`.
+For `leads_to(p, always(q))` or its expanded form, the proof may reach `q` later. In both cases
+the same preservation check keeps `q` true even after `p` stops holding.
 
 In `just auto-controls`, [a cooling oven](auto/controls/stable.spock) reaches zero under weak fairness.
 Adding a restart preserves recurrence but breaks stability. Without fairness the oven can stutter

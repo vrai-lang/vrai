@@ -369,7 +369,7 @@ def progressMain (args : List String) : IO UInt32 := do
       for (p, m) in j.form.conjuncts.zipIdx do
         let at_ := s!"{n}x{m}"
         let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
-        if d.persistent && !d.later then
+        if d.persistent && !d.later && !d.every then
           let cube ← guarded s!"guard{at_}" here (guardCube init d)
           let a : Job := { here with
             h := { here.h with cube }
