@@ -1,0 +1,102 @@
+struct Counter { n: Int }
+struct Outer { sub: Counter }
+impl Outer {
+    action inc(self) -> Outer { Outer { sub: Counter { n: self.sub.n + 1 } } }
+}
+impl Counter {
+    action tick(self) -> Counter { Counter { n: self.n + 1 } }
+    action jump(self) -> Counter { Counter { n: self.n + 10 } }
+    action idle(self) -> Counter { any { self, self } }
+    action read_tick(self) -> (Counter, Int) { (Counter { n: self.n + 1 }, self.n) }
+}
+struct State { outer: Outer, clock: Counter, done: Bool }
+impl State {
+    action init() -> State {
+        State { outer: Outer { sub: Counter { n: 0 } }, clock: Counter { n: 0 }, done: false }
+    }
+    action projected_call(self) -> State {
+        require !self.done;
+        let o = self.outer.inc();
+        let s = o.sub;
+        let a = self.clock.idle();
+        State { outer: Outer { sub: Counter { n: s.n + 1 } }, clock: a, done: true }
+    }
+    action projected_choice(self) -> State {
+        require !self.done;
+        let o = self.outer.inc();
+        let s = o.sub;
+        any x in {0, 1} {
+            State { ..self, outer: Outer { sub: Counter { n: s.n + 1 } }, done: true }
+        }
+    }
+    action sibling_tick(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        any {
+            State { ..self, clock: Counter { n: 99 }, done: true },
+            { let b = c.tick(); State { ..self, clock: b, done: true } }
+        }
+    }
+    action sibling_read(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        any {
+            State { ..self, clock: Counter { n: 99 }, done: true },
+            State { ..self, clock: c, done: true }
+        }
+    }
+    action parent_first(self) -> State {
+        require !self.done;
+        let o = self.outer.inc();
+        let x = self.outer.sub.jump();
+        State { outer: o, clock: x, done: true }
+    }
+    action child_first(self) -> State {
+        require !self.done;
+        let x = self.outer.sub.jump();
+        let o = self.outer.inc();
+        State { outer: o, clock: x, done: true }
+    }
+    action pair(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        let (b, old) = c.read_tick();
+        State { clock: b, outer: Outer { sub: Counter { n: old } }, done: true }
+    }
+    fn twice(self) -> Bool { !self.done || self.outer.sub.n == 2 }
+    fn ticks(self) -> Bool { !self.done || self.clock.n == 2 || self.clock.n == 99 }
+    fn no_one(self) -> Bool { self.clock.n != 1 }
+    fn both(self) -> Bool { !self.done || (self.outer.sub.n == 1 && self.clock.n == 10) }
+    fn previous(self) -> Bool { !self.done || (self.outer.sub.n == 1 && self.clock.n == 2) }
+}
+model projected_call {
+    init = State::init; next = State::projected_call; deadlock = false;
+    invariants = [State::twice];
+}
+model projected_choice {
+    init = State::init; next = State::projected_choice; deadlock = false;
+    invariants = [State::twice];
+}
+model sibling_tick {
+    init = State::init; next = State::sibling_tick; deadlock = false;
+    invariants = [State::ticks];
+}
+model sibling_read {
+    init = State::init; next = State::sibling_read; deadlock = false;
+}
+model false_safe {
+    init = State::init; next = State::sibling_read; deadlock = false;
+    invariants = [State::no_one];
+}
+model parent_first {
+    init = State::init; next = State::parent_first; deadlock = false;
+    invariants = [State::both];
+}
+model child_first {
+    init = State::init; next = State::child_first; deadlock = false;
+    invariants = [State::both];
+}
+model pair {
+    init = State::init; next = State::pair; deadlock = false;
+    invariants = [State::previous];
+}
