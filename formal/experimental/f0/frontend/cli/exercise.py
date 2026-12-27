@@ -845,11 +845,19 @@ class Exercise:
         check.compile_module(self.lean, self.lib, job, "Deep")
         deep = json.loads((job / "plan.json").read_text())
         assert deep["depth"] == 6, deep
-        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
         (job / "cert.json").read_text()
         check.prove(self.lean, self.lib, job, inputs)
         inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
         assert inspect()["status"] == "verified-full-constrained"
+        # The first half has no excluded successor, even at the separator.
+        # The slice still proves closure, without compiling empty action blocks.
+        parts = sorted(p.stem for p in job.glob("Part0*.olean"))
+        assert parts == ["Part0"], parts
+        first = json.loads((job / "slots_0.json").read_bytes())
+        assert first["after"], first
+        (job / "missing.json").write_text(json.dumps(dict(first, after=[])))
+        self.recompiled("missing in-table separator target", job, "Part0", "slots_0.json", "missing.json", "(kernel)")
         (job / "audited.json").unlink()
         hints = json.loads((job / "slots_1.json").read_text())
         assert hints["slots"][-1] == [0] and hints["slots"][0] != [0], hints
