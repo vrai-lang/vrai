@@ -111,8 +111,15 @@ structure Space where
   next : Out
 
 def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.steps c.base) : Option Space := do
-  let sorted := (all.foldl (fun m v => m.insert v 0) (∅ : Std.TreeMap V Nat V.cmp)).toList.map (·.1)
-  let number := sorted.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
+  -- Store an input position at each distinct key. The sorted walk
+  -- gives its state number without inserting every state a second time.
+  let index := all.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
+  let mut ranks := Array.replicate all.length 0
+  let mut sorted := Array.emptyWithCapacity index.size
+  for (v, i) in index do
+    ranks := ranks.set! i sorted.size
+    sorted := sorted.push v
+  let number := index.map fun _ i => ranks[i]!
   let next ← sorted.mapM fun v => do
     let ws ← (v :: step v).mapM (number.get? ·)
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
@@ -123,7 +130,7 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
       let took := xs.contains w
       if strong then (if idle then [2 * n] else []) ++ (if took then [2 * n + 1] else [])
       else if idle || took then [2 * n] else []))).toArray
-  pure ⟨sorted.toArray, number, next.toArray⟩
+  pure ⟨sorted, number, next⟩
 
 /-- The same walk without a state that comes twice in a row. -/
 def short : List Nat → List Nat
