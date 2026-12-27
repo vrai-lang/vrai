@@ -205,7 +205,15 @@ def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
 
 /-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
 def slots (depth first count : Nat) : IO Unit := do
-  try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
+  try
+    -- Only the first writer needs the initial states for starts.json.
+    -- The others use the same program and constraints for transitions.
+    -- Bound still checks the source load and Verify checks every start.
+    let c ← if first == 0 then Report.context else do
+      let .ok c := F0.V11.Loads.readCR (fun _ _ => .done [.bool false] false) (← Report.input) (← Report.model)
+        | throw (IO.userError "the model has no meaning")
+      pure { c with base.starts := [] }
+    F0.V11.Hint.writeSlotsOf c depth first count
   catch e => refuse s!"no closure: {e}"
 
 /-- For a failure at a start, partition a large first choice of init. The numbers
