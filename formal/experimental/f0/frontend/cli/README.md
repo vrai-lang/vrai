@@ -637,6 +637,13 @@ unsupported property, which stays open. Suffix search coalesces identical steps 
 concrete step. All products for one property together must fit the 1,250-arc limit. Each product
 search takes at most 512 input states. See `bound_properties` in `just exercise-some`.
 
+For a conjunction of `eventually(q)` visits with one-state predicates, each visit
+can happen at a different time. The experimental behavior selector tries a separate
+product from the initial states for each visit when the number of states times
+the number of truth vectors exceeds the arc budget. This estimates search cost.
+If the separate proofs do not fit the shared budget, the selector still tries the
+whole conjunction. See `eventual_visits` in `just exercise-some`.
+
 For a one-state response the experimental selector can also group states before searching.
 It stops at the reply predicate, then labels the remaining components by the fairness clause
 a run would miss if it stayed there. States in the same class agree on the label and every atom
