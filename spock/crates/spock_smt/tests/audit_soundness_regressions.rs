@@ -2361,3 +2361,41 @@ fn compound_set_emptiness_still_requires_a_size_bound() {
     assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
     assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
 }
+
+#[test]
+fn local_integer_sets_require_capacity_before_singleton_tests() {
+    let check = |values: &str, expected: bool| {
+        let source = format!(
+            r#"
+            struct State {{ groups: Set<Set<Int>>, ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ groups: {{{values}}}, ok: true }} }}
+                action next(self) -> State {{
+                    require self.groups == {{{values}}};
+                    any group in self.groups {{
+                        State {{ groups: self.groups, ok: (group.len() == 1) == {expected} }}
+                    }}
+                }}
+                fn valid(self) -> Bool {{
+                    self.ok && (self.groups != {{{values}}}
+                        || all group in self.groups {{ group.is_empty() == (group == {{}}) }})
+                }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (group, expected) in [("(1 + 1)..2", false), ("(7 + 1)..=8", true)] {
+        assert_eq!(check(group, expected), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check("(7 + 1)..=8", false);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("(0..=9223372036854775806) | {-1}", false);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
