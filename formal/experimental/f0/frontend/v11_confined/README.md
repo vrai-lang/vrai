@@ -53,9 +53,13 @@ starting at every state in the checked table. Every position of an admitted beha
 For example, a response only needs a product starting where its trigger holds and the goal has yet to hold.
 The checker still verifies each stutter, admitted successor, fairness condition and continuation. A failing
 suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
-Above the full-product search limit, the experimental driver tries selected occurrences made
-entirely of atomic responses (`leads_to(A, B)`) or persistence duties
-(`always(A ==> always(B))`). Responses start at unanswered triggers and follow admitted
+Above the full-product search limit, the experimental driver tries properties whose live
+duties are responses or atomic persistence duties
+(`always(A ==> always(B))`). A property must have at least one such duty. Initial, state and
+step conjuncts in it still cover excluded starts and raw exits as required above. Only live
+duties consume products. In `leads_to(A, B)` and `always(A ==> eventually(B))`, each side
+may combine predicates of the same state with Boolean operators. The `reply_predicates`
+group in `just exercise-some` covers both forms. Responses start at unanswered triggers and follow admitted
 moves until the reply. Persistence starts at every trigger and follows all admitted moves.
 If B fails at the trigger or later, the search declines that proof. Both searches include
 stutters and follow the obligation even after A disappears.
@@ -63,11 +67,24 @@ stutters and follow the obligation even after A disappears.
 All conjuncts and binder instances in one occurrence share the 512 pending states
 and 1,250 arcs. Each instance keeps the reader's own bound values.
 
+If that search fails, the driver tries the response quotient from `V11TemporalLinear`
+for `leads_to(A, B)`, its expansion `always(A ==> eventually(B))` and recurring visits
+`always(eventually(B))`. Here `A` and `B` can be Boolean formulas about a single state.
+It groups admitted states by predicate values and progress toward a reply. All instances
+share the same limits of 512 classes and 1,250 product arcs. The proposer expands the node
+assignment to every concrete member. The kernel checks the emptiness proof against each
+admitted step and stutter with its original fairness marks, including raw enablement.
+
+Even a small table can have too many edges. If the ordinary proof exceeds the arc limit,
+the driver can keep its fair continuation and try the same quotient for the replies.
+The `dense_replies` group in `just exercise-some` covers this case.
+
 The kernel checks predicate values, product starts and fair continuations on the same slices
-as safety. Only the product edges and emptiness proof use the smaller pending set. Sampling
-can help find a fair loop, but every reachable state needs a checked route to one. The result
-says nothing about whether a trigger occurs or how long a reply takes. Open siblings stay open.
-The CLI groups `confined_suffixes` and `pending_responses` in `just exercise-some` exercise both paths.
+as safety. Sampling can help find a fair loop, but every reachable state needs a checked route
+to one. The result says nothing about whether a trigger occurs or how long a reply takes.
+Open siblings stay open.
+The CLI groups `confined_suffixes`, `pending_responses`, `confined_quotient` and `mixed_replies` in
+`just exercise-some` exercise these checks.
 
 ## Models
 
