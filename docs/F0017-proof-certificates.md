@@ -189,6 +189,22 @@ The prover checks each intermediate operation for every alternative and
 falls back on a failed checked operation, even on an infeasible alternative.
 Guards cannot use these operations.
 
+### Small intervals in Rust EPR [impl]
+
+A top-level range field can use a nonempty interval of at most 64
+values with literal bounds. Every alternative in a yielded state has to
+fit the interval. An out-of-range alternative sends the proof to SMT.
+
+Map reads and updates can use a single such integer key domain. A key
+must originate at a binder over that domain. Passing a local through a
+call or let preserves its origin. A parameter annotation alone gives
+no evidence that the argument is in range. Totality on the interval
+still requires the usual initiation and preservation checks.
+
+Before projection, a direct initializer can witness these restrictions
+with an in-range literal or a map comprehension over exactly the key
+domain with unrestricted values.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
