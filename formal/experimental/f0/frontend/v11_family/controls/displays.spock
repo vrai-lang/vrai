@@ -1,0 +1,46 @@
+// A refresh copies the pending message to the corresponding screen.
+type Screen;
+type Message = | Off | Boarding | Open | Closed | Delayed
+
+struct State {
+    pending: Map<Screen, Message>,
+    shown: Map<Screen, Message>,
+    refreshed: Set<Screen>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pending: { i -> Off for i: Screen },
+            shown: { i -> Off for i: Screen },
+            refreshed: {},
+        }
+    }
+
+    action refresh(self, i: Screen, j: Screen) -> State {
+        require i == j && self.shown[i] != self.pending[i];
+        Self { ..self, shown: self.shown.update(i, self.pending[j]), refreshed: {i} }
+    }
+
+    action next(self) -> State {
+        any i: Screen {
+            any {
+                any m: Message {
+                    Self { ..self, pending: self.pending.update(i, m), refreshed: {} }
+                },
+                any j: Screen { self.refresh(i, j) },
+            }
+        }
+    }
+
+    fn current(self) -> Bool {
+        all i: Screen { i in self.refreshed ==> self.shown[i] == self.pending[i] }
+    }
+}
+
+model displays {
+    type Screen = {gate_a, gate_b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::current];
+}

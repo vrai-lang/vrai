@@ -276,7 +276,9 @@ comparisons can trigger a split over a finite input. Lean checks coverage of
 all child cases when the proof spans several parts. The step obligations
 at each size through the cutoff stay the same. A successor that
 establishes the invariant independently can leave the input fields
-symbolic. Each alternative can split several inputs independently,
+symbolic. For a guard known to return a Boolean, a smaller finite split requested
+by its body can go first. Every case still checks the entire action.
+Each alternative can split several inputs independently,
 dividing a fixed allowance among the children at each split. Lean
 checks all cases for safety. For these independent alternatives the
 kernel checks each split on a shared input in a separate proof part.
@@ -291,8 +293,10 @@ failed alternative may only be dismissed on inputs that Lean shows
 violate the declared invariant. If both branches of a conditional
 give the same Boolean, a proof that the guard itself returns a Boolean
 can suffice without choosing its value. This also works for negation
-when the operand provably returns a Boolean. The method remains
-`cutoff-enumeration`.
+when the operand provably returns a Boolean. If a `require` returns a
+Boolean and the body is safe on all admitted states, Lean can discharge
+safety for the guarded action without deciding the guard. No successor
+is guaranteed by this rule. The method remains `cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.

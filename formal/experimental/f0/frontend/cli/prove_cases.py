@@ -357,6 +357,12 @@ model m {
             (stages.with_name("duty.spock"), "duty", "Worker", "2", "trained_on_duty",
              "require self.trained[i];", "require exists j: Worker { self.trained[j] };", 4,
              "the grouped checks with stored atoms did not close"),
+            (stages.with_name("displays.spock"), "displays", "Screen", "2", "current",
+             "require i == j && self.shown[i] != self.pending[i];",
+             "require self.shown[i] != self.pending[i];", 3),
+            (stages.with_name("heating.spock"), "heating", "Room", "2", "applied",
+             "require i == j && self.actual[i] != self.desired[i];",
+             "require self.actual[i] != self.desired[i];", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -533,6 +539,7 @@ model m {
         for model, axis, guard, disabled in (
             ("renewals", "Client", request, "{ require r in self.pending; " + request + " }"),
             ("sessions", "Pilot", "require !self.active;", "require self.active;"),
+            ("displays", "Screen", "any m: Message {", "any m: Message { require false;"),
         ):
             with tempfile.TemporaryDirectory() as temp:
                 blocked = Path(temp) / "blocked.spock"
