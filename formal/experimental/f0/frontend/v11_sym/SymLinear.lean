@@ -470,7 +470,7 @@ theorem lt_agrees {c : Cube} {a b ρ} (sat : c.Sat ρ) :
     rw [ile_iff, ilt_iff, add_eval, sub_eval, const_eval]; omega)] at h
 
 /-- The overflow check of `fit`. -/
-def Cube.fit (c : Cube) (signed : Bool) (w : Nat) (a : Atom) : Sr :=
+@[inline] def Cube.fit (c : Cube) (signed : Bool) (w : Nat) (a : Atom) : Sr :=
   (c.le (.const (lowest signed w)) a).bind fun
     | false => .fault
     | true => (c.le a (.const (highest signed w))).bind fun
