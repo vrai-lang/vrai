@@ -1427,7 +1427,8 @@ private def earlyBranches (opt : Bool) : Nat → Expr → Expr
     .mk (.block (.mk ss t b)) s
   | _, e => e
 
-private def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
+/-- Lower early returns at the boundary of a function or callback. -/
+def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
   let .mk ss tail s := body
   let lower := fun opt => early opt ss (earlyBranches opt depth tail)
   let (ss, tail) := match ret with
