@@ -2361,3 +2361,43 @@ fn compound_set_emptiness_still_requires_a_size_bound() {
     assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
     assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
 }
+
+#[test]
+fn flattened_permutations_require_exact_membership_without_repeats() {
+    let check = |input: &str, candidate: &str, remove: &str| {
+        let source = format!(
+            r#"
+            fn orders(s: Set<Int>) -> Set<Seq<Int>> {{
+                if s.is_empty() {{ {{[]}} }} else {{
+                    {{{{[v] ++ rest for rest in orders(s - {{{remove}}})}} for v in s}}.flatten()
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: {candidate} in orders({input}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (input, candidate) in [("{1,2,1}", "[2,1]"), ("{1,2}", "[1,2]"), ("{}", "[]")] {
+        assert_eq!(check(input, candidate, "v"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    for wrong in ["[1,1,2]", "[1]", "[1,2,3]"] {
+        let (pr, sym) = check("{1,2}", wrong, "v");
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("{1,1 / 0}", "[1]", "v");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("{1,2}", "[1,2]", "1");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

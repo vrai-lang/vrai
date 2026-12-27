@@ -3847,6 +3847,40 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Builtin(b, args) => self.builtin(*b, args, e.ty, e.span),
             ExprKind::Call(fid, args) => {
                 let callee = &self.enc.p.fns[fid.index()];
+                if callee.recursive
+                    && let [set] = args.as_slice()
+                    && let Type::Set(elem) = self.enc.p.tys[set.ty.index()]
+                    && let Type::Set(seq) = self.enc.p.tys[e.ty.index()]
+                    && is_permutation_generator(*fid, callee)
+                {
+                    // Every nonempty input contributes exactly one head
+                    // followed by a permutation of the remaining members.
+                    // Equivalently, each input occurs exactly once and no
+                    // other value occurs. The base case gives just [].
+                    let source = self.expr(set)?;
+                    if !self.length_fits(set, elem) {
+                        // The initial emptiness check evaluates the largest
+                        // length. Each recursive call removes one member.
+                        self.check_set_capacity(elem, &source);
+                    }
+                    let q = self.enc.fresh("perm");
+                    let x = self.enc.fresh("member");
+                    let i = self.enc.fresh("i");
+                    let j = self.enc.fresh("j");
+                    let sort = self.enc.sort(elem);
+                    let same = format!(
+                        "(forall (({x} {sort})) (= (select {source} {x}) (seq.contains {q} (seq.unit {x}))))"
+                    );
+                    let distinct = format!(
+                        "(forall (({i} Int) ({j} Int)) (=> (and (<= 0 {i}) (< {i} {j}) (< {j} (seq.len {q}))) (distinct (seq.nth {q} {i}) (seq.nth {q} {j}))))"
+                    );
+                    return Ok(self.emit_array_lambda(
+                        &self.enc.sort(seq),
+                        "Bool",
+                        &q,
+                        format!("(and {same} {distinct})"),
+                    ));
+                }
                 let mut evaled = Vec::with_capacity(args.len());
                 let mut arg_tok = Vec::with_capacity(args.len());
                 let mut arg_origins = Vec::with_capacity(args.len());
@@ -5761,6 +5795,29 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn check_set_capacity(&mut self, key: Ty, sc: &str) {
+        // Require an injective numbering into [0, i64::MAX). This is
+        // an obligation under this use's guards, never an assumption.
+        let sort = self.enc.sort(key);
+        let x = self.enc.fresh("x");
+        let y = self.enc.fresh("y");
+        let rank = self.enc.fresh("rank");
+        let i = format!("(select {rank} {x})");
+        let fits = format!(
+            "(exists (({rank} (Array {sort} Int))) \
+                     (forall (({x} {sort})) (=> (select {sc} {x}) \
+                     (and (<= 0 {i}) (< {i} 9223372036854775807) \
+                     (forall (({y} {sort})) (=> (and (select {sc} {y}) \
+                     (= {i} (select {rank} {y}))) (= {x} {y})))))))"
+        );
+        // A constant rank suffices on an empty set or singleton.
+        // Expose this witness without quantifying over arrays.
+        let singleton = format!(
+            "(forall (({x} {sort}) ({y} {sort})) (=> (and (select {sc} {x}) (select {sc} {y})) (= {x} {y})))"
+        );
+        self.emit_eval_check(INT_OVERFLOW, format!("(or {singleton} {fits})"));
+    }
+
     /// Recognizes small exact cardinality comparisons (`== 0`, `!= 0`, `> 0`, `<= 0`, `>= 1`,
     /// `< 1`, and — for unbounded sets/maps where finite summation is unavailable — `<= 1`,
     /// `< 2`, `>= 2`, `> 1`, `== 1`, `!= 1` and swapped operands), lowering them directly to
@@ -5876,29 +5933,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 "collection length requires a finite key domain",
                 format!("(typeok_{} {sc})", coll.ty.0),
             ),
-            Bound::Injection(key) => {
-                // The state may contain fewer members than the entire sort.
-                // Require an injective numbering into [0, i64::MAX). This is
-                // an obligation under this use's guards, never an assumption.
-                let sort = self.enc.sort(key);
-                let x = self.enc.fresh("x");
-                let y = self.enc.fresh("y");
-                let rank = self.enc.fresh("rank");
-                let i = format!("(select {rank} {x})");
-                let fits = format!(
-                    "(exists (({rank} (Array {sort} Int))) \
-                     (forall (({x} {sort})) (=> (select {sc} {x}) \
-                     (and (<= 0 {i}) (< {i} 9223372036854775807) \
-                     (forall (({y} {sort})) (=> (and (select {sc} {y}) \
-                     (= {i} (select {rank} {y}))) (= {x} {y})))))))"
-                );
-                // A constant rank suffices on an empty set or singleton.
-                // Expose this witness without quantifying over arrays.
-                let singleton = format!(
-                    "(forall (({x} {sort}) ({y} {sort})) (=> (and (select {sc} {x}) (select {sc} {y})) (= {x} {y})))"
-                );
-                self.emit_eval_check(INT_OVERFLOW, format!("(or {singleton} {fits})"));
-            }
+            Bound::Injection(key) => self.check_set_capacity(key, &sc),
         }
         let ty = self.enc.p.tys[coll.ty.index()].clone();
         match ty {
@@ -6692,6 +6727,40 @@ fn smt_string_checked(s: &str, span: Option<Span>) -> Result<String, EncodeError
         ));
     }
     Ok(smt_string(s))
+}
+
+/// Match just the pure recursion that prepends each member to every
+/// ordering of the set without that member, then flattens the result.
+fn is_permutation_generator(fid: FnId, f: &spock_ir::Function) -> bool {
+    let local = |e: &Expr, id| matches!(e.kind, ExprKind::Local(l) if l == id);
+    let input = LocalId(0);
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, lhs, zero) = &cond.kind else { return false };
+    let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind else { return false };
+    let ExprKind::Set(base) = &then.kind else { return false };
+    if !matches!(xs.as_slice(), [s] if local(s, input))
+        || !matches!(zero.kind, ExprKind::Int(0))
+        || !matches!(base.as_slice(), [empty] if matches!(&empty.kind, ExprKind::Seq(items) if items.is_empty()))
+    {
+        return false;
+    }
+    let ExprKind::Builtin(Builtin::UnionAll, sets) = &otherwise.kind else { return false };
+    let [outer] = sets.as_slice() else { return false };
+    let ExprKind::SetOf { binders, filter: None, value } = &outer.kind else { return false };
+    let [(x, Domain::Set(s))] = binders.as_slice() else { return false };
+    let ExprKind::SetOf { binders, filter: None, value } = &value.kind else { return false };
+    let [(tail, Domain::Set(call))] = binders.as_slice() else { return false };
+    let ExprKind::Call(id, args) = &call.kind else { return false };
+    let [rest] = args.as_slice() else { return false };
+    let ExprKind::Binary(BinOp::Diff, source, removed) = &rest.kind else { return false };
+    let ExprKind::Binary(BinOp::Concat, prefix, suffix) = &value.kind else { return false };
+    let singleton = |items: &[Expr]| matches!(items, [v] if local(v, *x));
+    *id == fid
+        && local(s, input)
+        && local(source, input)
+        && matches!(&removed.kind, ExprKind::Set(items) if singleton(items))
+        && matches!(&prefix.kind, ExprKind::Seq(items) if singleton(items))
+        && local(suffix, *tail)
 }
 
 fn is_uninhabited_apply_fn(p: &Program, f: &spock_ir::Function) -> bool {
