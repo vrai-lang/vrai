@@ -108,7 +108,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
     smallest of the trees at a depth has `(states + 1) / 2 ^ depth - 1` states. It is split only
-    if that is more than a grain, because `table` names nothing below one. -/
+    if that is more than a grain. The table can split the proofs further inside each file. -/
 partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
   let seconds := ms.toFloat * rate
   let each := max 2.5 (min 8 (seconds / 48))
