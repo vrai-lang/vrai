@@ -1814,9 +1814,11 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
         pure (.op .sum [nest .collect steps (.list [c])], .int)
       | .all, _ => return (nest .all steps (← coerce .bool t c bs'), .bool)
       | .exists_, _ => return (nest .exists_ steps (← coerce .bool t c bs'), .bool)
-      | .choose, [(d, none)] => do
-        let some (_, u) := nth ls' 0 | no "choose" s
-        return (.choose d (← coerce .bool t c bs'), u)
+      | .choose, [_] => do
+        -- The binder pushes the whole element first, then any pattern names.
+        -- Only the predicate sees the parts. The result is the whole element.
+        let some (_, u) := (ls'.take (ls'.length - ls.length)).getLast? | no "choose" s
+        return (nest .choose steps (← coerce .bool t c bs'), u)
       | .choose, _ => no "choose" s
     | _ => no "expression" s
 

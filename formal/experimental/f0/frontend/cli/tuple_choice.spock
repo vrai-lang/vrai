@@ -1,0 +1,20 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn selected(self) -> Bool {
+        let choices = {((0, 7), 1), ((1, 8), 2), ((2, 9), 3), ((1, 0), 9)};
+        let picked = choose ((k, _), v) in choices { k == self.n && v == k + 1 };
+        picked.0.1 <= 8 && picked.1 == self.n + 1
+    }
+}
+
+model selected_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::selected];
+}
+model selected_bad { ..selected_ok; next = State::jump; }
