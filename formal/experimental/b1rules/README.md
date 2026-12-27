@@ -56,8 +56,9 @@ kernel still runs the producer once to see that it does.
 
 * `emitted` is about the transition. The initial states and the predicates of a program
   outside the B1 classifier are not covered. For `die_hard`, `Production.Produced` covers them.
-* No model constants, draws, `if` between actions, call with arguments, or call whose
-  result is bound. Remainder, `&&` and membership do not yet nest under a comparison or a sum.
+* No model constants or method calls with arguments or a bound result.
+  An action `if` needs an `else`. A draw binds one name over a set of one or two
+  Boolean literals or one or two integer literals that fit the producer's bounds.
 * The exporter and the graph decoder are trusted, as in `../p2`.
 * No safety verdict. `Translates` relates the translated model, not a search result.
 
