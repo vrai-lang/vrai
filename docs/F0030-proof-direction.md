@@ -200,6 +200,9 @@ can use the execution graph of one worker to restrict the small states it checks
 Lean verifies that the views cover all starts, stay closed under every step,
 and satisfy the original duties in combination. For the published `two_phase`,
 the bound is two and the original three-manager claim follows by specialization.
+The invariant check needs only enough workers to witness a failed clause.
+The kernel still checks transitions through the full bound, including any
+additional workers needed to witness a violation of successor closure.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 For experimental requests, syntax errors exit 2. Invalid input, checker

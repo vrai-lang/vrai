@@ -100,6 +100,7 @@ structure Model where
   P : Lean.Expr
   SE : Lean.Expr
   keepE : Lean.Expr
+  limit : Nat
   /-- Where to put the parts of the proof. -/
   part : Name
 
@@ -125,8 +126,8 @@ def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.r
     let p := m.at_ count
     level := level.flatMap (more m.S m.keep k)
     unless startsWell p (m.keep count) init do return (count, m!"an invariant fails at the start with {someAtoms count}")
-    if level.all (stepsWell p (m.keep count)) then continue
-    if level.all (stepsWell { p with deadlock := false } (m.keep count)) then
+    if level.all (stepsWell p (m.keep count) m.limit count) then continue
+    if level.all (stepsWell { p with deadlock := false } (m.keep count) m.limit count) then
       return (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
     return (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
   return none
@@ -143,16 +144,17 @@ def Model.theorem_ (m : Model) (type value : Lean.Expr) : Proof Lean.Expr := do
   withCurrHeartbeats (declare name type value true)
   pure (mkConst name)
 
-/-- `deep P S keep n k u = true`, in parts. -/
+/-- `deep P S keep limit n k u = true`, in parts. -/
 partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .node u size next => do
   let (nE, kE, uE, yes) := (mkRawNatLit n, mkRawNatLit k, toExpr u, mkConst ``Bool.true)
-  let goal ← mkEq (mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, nE, kE, uE]) yes
+  let limit := mkRawNatLit m.limit
+  let goal ← mkEq (mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, limit, nE, kE, uE]) yes
   if n ≤ 1 || size ≤ steps then return ← m.theorem_ goal (← evaluated goal)
   let parts ← next.mapM (m.deep (n - 1) (k + 1))
   withCurrHeartbeats do
   let (n', k') := (mkRawNatLit (n - 1), mkRawNatLit (k + 1))
-  let step (w : Lean.Expr) := mkAppN (mkConst ``stepsWell) #[mkApp m.P k', mkApp m.keepE k', w]
-  let rest (w : Lean.Expr) := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, n', k', w]
+  let step (w : Lean.Expr) := mkAppN (mkConst ``stepsWell) #[mkApp m.P k', mkApp m.keepE k', limit, k', w]
+  let rest (w : Lean.Expr) := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, limit, n', k', w]
   let both := mkLambda `w .default (mkConst ``V) (mkApp2 (mkConst ``Bool.and) (step (.bvar 0)) (rest (.bvar 0)))
   let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
   let mut tail : List V := []
@@ -161,13 +163,14 @@ partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .no
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, a, all]
     tail := w :: tail
   let e ← evaluated (← mkEq (mkAppN (mkConst ``more) #[m.SE, m.keepE, kE, uE]) (toExpr tail))
-  m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.keepE, n', kE, uE, toExpr tail, e, all])
+  m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.keepE, limit, n', kE, uE, toExpr tail, e, all])
 
 def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) : Proof Lean.Expr := do
   let parts ← grown.mapM (m.deep b 0)
   withCurrHeartbeats do
   let (bE, zero, yes) := (mkRawNatLit b, mkRawNatLit 0, mkConst ``Bool.true)
-  let both := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, bE, zero]
+  let limit := mkRawNatLit m.limit
+  let both := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, limit, bE, zero]
   let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
   let mut tail : List V := []
   for (.node w .., part) in (grown.zip parts).reverse do
@@ -179,9 +182,9 @@ def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) 
     let i ← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]
     mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P i, mkApp m.keepE i, init])
   let starts ← evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
-  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, toExpr tail, bE, e, all]
-  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, init, bE, whole, starts, steps]
-  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, init, bE]) value
+  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, limit, toExpr tail, bE, e, all]
+  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, limit, init, bE, whole, starts, steps]
+  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, limit, init, bE]) value
 
 /-- See the head of this file. -/
 elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM do
@@ -218,6 +221,7 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let at_ (k : Nat) : Program := { program with prog := { program.prog with funcs := fills k fs, acts := fillAs k ts } }
   let candidate (rows : Option (List V)) : Model :=
     { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
+      limit := invariantLimit fs shape program.invariants,
       keepE := mkAppN (mkConst ``retain) #[P, S, invs, toExpr rows], part := ns ++ `part }
   let code := candidate none
   let (rows, b, code) ← match code.fails new.init b with

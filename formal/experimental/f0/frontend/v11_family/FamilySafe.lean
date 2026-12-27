@@ -49,19 +49,21 @@ def pool (S : Sh) (keep : FilterAt) : Nat → List V
   | 0 => (values 0 S).filter (keep 0)
   | k + 1 => ((pool S keep k).flatMap (ext k S)).filter (keep (k + 1))
 
-/-- Check the invariant here and closure on every successor, including a
-nonempty successor list if the source requests deadlock freedom. -/
-def stepsWell (p : Program) (keep : V → Bool) (v : V) : Bool := match p.transition v with
-  | .done ws false => ws.all keep && !(p.deadlock && ws.isEmpty) && nice p.prog p.invariants v
+/-- Check closure and requested deadlock freedom at every transition size.
+An invariant failure already has a view of size at most `limit`. -/
+def stepsWell (p : Program) (keep : V → Bool) (limit size : Nat) (v : V) : Bool := match p.transition v with
+  | .done ws false => ws.all keep && !(p.deadlock && ws.isEmpty) &&
+      (Nat.blt limit size || nice p.prog p.invariants v)
   | _ => false
 
 def more (S : Sh) (keep : FilterAt) (k : Nat) (u : V) : List V :=
   (ext k S u).filter (keep (k + 1))
 
 /-- The steps go well from all states of `pool` that come from `u` by up to `n` more atoms. -/
-def deep (P : Nat → Program) (S : Sh) (keep : FilterAt) : Nat → Nat → V → Bool
+def deep (P : Nat → Program) (S : Sh) (keep : FilterAt) (limit : Nat) : Nat → Nat → V → Bool
   | 0, _, _ => true
-  | n + 1, k, u => (more S keep k u).all fun w => stepsWell (P (k + 1)) (keep (k + 1)) w && deep P S keep n (k + 1) w
+  | n + 1, k, u => (more S keep k u).all fun w =>
+      stepsWell (P (k + 1)) (keep (k + 1)) limit (k + 1) w && deep P S keep limit n (k + 1) w
 
 def startsWell (p : Program) (keep : V → Bool) (init : Nat) : Bool :=
   match run p.prog budget [] (.call init []) with
@@ -93,14 +95,20 @@ def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : Li
     | none => none
   | _, _, _, _ => none
 
+/-- Even if no atom is needed to see failure, the family starts at one. -/
+def invariantLimit (fs : List Core) (S : Sh) (invs : List Nat) : Nat :=
+  max 1 ((widI fs S invs).getD 0)
+
 /-- What the kernel evaluates, for sizes up to `b`. The command cuts it in parts (`deep_of`). -/
-structure Checked (P : Nat → Program) (S : Sh) (keep : FilterAt) (init b : Nat) : Prop where
+structure Checked (P : Nat → Program) (S : Sh) (keep : FilterAt) (limit init b : Nat) : Prop where
   whole : S.whole = true
   starts : ((List.range b).all fun k => startsWell (P (k + 1)) (keep (k + 1)) init) = true
-  steps : (pool S keep 0).all (deep P S keep b 0) = true
+  steps : (pool S keep 0).all (deep P S keep limit b 0) = true
 
-theorem deep_of {P S keep n k u ws} (e : more S keep k u = ws)
-    (h : (ws.all fun w => stepsWell (P (k + 1)) (keep (k + 1)) w && deep P S keep n (k + 1) w) = true) : deep P S keep (n + 1) k u = true := by
+theorem deep_of {P S keep limit n k u ws} (e : more S keep k u = ws)
+    (h : (ws.all fun w =>
+      stepsWell (P (k + 1)) (keep (k + 1)) limit (k + 1) w && deep P S keep limit n (k + 1) w) = true) :
+    deep P S keep limit (n + 1) k u = true := by
   subst e
   exact h
 
@@ -110,12 +118,13 @@ theorem all_of {f : V → Bool} {w ws} (a : f w = true) (b : ws.all f = true) : 
 
 theorem and_of {a b : Bool} (h : a = true) (k : b = true) : (a && b) = true := by rw [h, k]; rfl
 
-theorem steps_of {P S keep ws b} (e : pool S keep 0 = ws) (h : ws.all (deep P S keep b 0) = true) :
-    (pool S keep 0).all (deep P S keep b 0) = true := by
+theorem steps_of {P S keep limit ws b} (e : pool S keep 0 = ws) (h : ws.all (deep P S keep limit b 0) = true) :
+    (pool S keep 0).all (deep P S keep limit b 0) = true := by
   rw [e]
   exact h
 
-theorem Checked.at_ {P S keep init b} (c : Checked P S keep init b) : ∀ k, k ≤ b → ∀ u ∈ pool S keep k, deep P S keep (b - k) k u = true
+theorem Checked.at_ {P S keep limit init b} (c : Checked P S keep limit init b) :
+    ∀ k, k ≤ b → ∀ u ∈ pool S keep k, deep P S keep limit (b - k) k u = true
   | 0, _, u, m => List.all_eq_true.mp c.steps u m
   | k + 1, h, w, m => by
     obtain ⟨m, good⟩ := List.mem_filter.mp m
@@ -124,8 +133,9 @@ theorem Checked.at_ {P S keep init b} (c : Checked P S keep init b) : ∀ k, k �
     rw [show b - k = (b - (k + 1)) + 1 by omega] at this
     exact (Bool.and_eq_true_iff.mp (List.all_eq_true.mp this w (List.mem_filter.mpr ⟨e, good⟩))).2
 
-theorem Checked.small {P S keep init b} (c : Checked P S keep init b) (k) (h : k < b) :
-    (∀ w ∈ pool S keep (k + 1), stepsWell (P (k + 1)) (keep (k + 1)) w = true) ∧ startsWell (P (k + 1)) (keep (k + 1)) init = true := by
+theorem Checked.small {P S keep limit init b} (c : Checked P S keep limit init b) (k) (h : k < b) :
+    (∀ w ∈ pool S keep (k + 1), stepsWell (P (k + 1)) (keep (k + 1)) limit (k + 1) w = true) ∧
+    startsWell (P (k + 1)) (keep (k + 1)) init = true := by
   refine ⟨fun w m => ?_, List.all_eq_true.mp c.starts k (List.mem_range.mpr h)⟩
   obtain ⟨m, good⟩ := List.mem_filter.mp m
   obtain ⟨u, m, e⟩ := List.mem_flatMap.mp m
@@ -485,7 +495,7 @@ theorem look_nice {p : Program} {v ws} (b : Ranged p v) (z : p.terminal = none) 
 
 theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs stuck) (free : ∀ N, K N = [])
     {rows b} (hb : bound fs ts S next init invs stuck rows = some b)
-    (c : Checked P S (retain P S invs rows) init b) : ∀ N, 0 < N → SafeAt P K init N := by
+    (c : Checked P S (retain P S invs rows) (invariantLimit fs S invs) init b) : ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
   have whole := c.whole
   unfold bound at hb
@@ -497,6 +507,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
   have hb := Option.some.inj hb
   obtain ⟨a, ha, hw⟩ := Option.bind_eq_some_iff.mp hw
   have small := c.small
+  simp only [invariantLimit, hi, Option.getD_some] at small
   have locality := retain_local U.funcs hi whole rows
   have nextAt : ∀ M v, (P M).transition v = run (P M).prog (budget - 1) [v] (fillA M a) := fun M v => by
     unfold Program.transition
@@ -570,15 +581,18 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
       | true => rfl
       | false =>
         obtain ⟨js, len, lt, bad⟩ := (nice_view U.funcs hi v).2 h
-        obtain ⟨is, W, sub, k, hk, size⟩ := keep_few pos lt (Nat.le_trans len (by omega : i ≤ b)) (by omega)
+        -- A failed check survives restriction to its own witnesses, even if
+        -- another duty forced the transition cutoff to be larger.
+        obtain ⟨is, W, sub, k, hk, size⟩ := keep_few pos lt (Nat.le_trans len (by omega : i ≤ max 1 i)) (by omega)
         obtain ⟨u, mem, rel⟩ := pool_view locality whole fits good _ is size W
-        have step := (small k hk).1 u mem
+        have step := (small k (by omega)).1 u mem
         rw [← size] at step
         unfold stepsWell at step
         split at step
         · have ok := (Bool.and_eq_true_iff.mp step).2
-          rw [U.invariants, bad is W sub u rel] at ok
-          cases ok
+          rw [U.invariants, bad is W sub u rel, Bool.or_false] at ok
+          have := Nat.blt_eq.mp ok
+          omega
         · cases step
     · change (P N).transition v = _
       rw [nextAt]

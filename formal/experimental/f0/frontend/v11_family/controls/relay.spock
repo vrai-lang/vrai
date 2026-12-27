@@ -1,0 +1,48 @@
+// A relay can send only after its channel has been tested. Trusting
+// the sender's test is safe. Trusting the receiver's test needs a guard.
+type Channel;
+
+struct State {
+    tested: Map<Channel, Bool>,
+    armed: Map<Channel, Bool>,
+    valid: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            tested: { c -> false for c: Channel },
+            armed: { c -> false for c: Channel },
+            valid: true,
+        }
+    }
+
+    action next(self) -> State {
+        any c: Channel {
+            any {
+                Self { ..self, tested: self.tested.update(c, true) },
+                {
+                    require self.tested[c];
+                    Self { ..self, armed: self.armed.update(c, true) }
+                },
+                any dest: Channel {
+                    require self.armed[c];
+                    Self {
+                        ..self,
+                        valid: self.tested[c],
+                        armed: self.armed.update(dest, false),
+                    }
+                },
+            }
+        }
+    }
+
+    fn certified(self) -> Bool { self.valid }
+}
+
+model relay {
+    type Channel = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::certified];
+}

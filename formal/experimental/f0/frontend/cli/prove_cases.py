@@ -38,17 +38,19 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
-        for source, model, axis, anchor, invariant, guard, weakened in (
+        for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
-             " && all rm: RM { rm in self.tm_prepared }", ""),
+             " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
-             "require exists k: Job { k in self.issued };"),
+             "require exists k: Job { k in self.issued };", 2),
+            (stages.with_name("relay.spock"), "relay", "Channel", "2", "certified",
+             "valid: self.tested[c]", "valid: self.tested[dest]", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
             need(row["varying"][0]["anchor"] == anchor and row["varying"][0]["domain"] == "1..", row)
             need(set(row["checked"]) == {"fault freedom", "deadlock freedom", f"State::{invariant}"}, row)
-            need(not row["omissions"] and row["result"]["detail"] == "cutoff-enumeration (bound=2)", row)
+            need(not row["omissions"] and row["result"]["detail"] == f"cutoff-enumeration (bound={bound})", row)
             print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
             need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
             with tempfile.TemporaryDirectory() as temp:
