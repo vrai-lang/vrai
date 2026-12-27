@@ -45,6 +45,11 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       return max 3 (← statements read (fun env => action read calls d env b)
         {env with vars := bs} ss) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
+        (.in_ (.mk (.set [.mk (.bool _) _]) _)) _] (.block (.mk ss b _))) _ => do
+      let bs ← Lex.extend env.vars ⟨x.text,x.span,.flag⟩
+      return max 3 (← statements read (fun env => action read calls d env b)
+        {env with vars := bs} ss) + 1
+    | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.set [.mk (.int a) _]) _)) _] (.block (.mk ss b _))) _ => do
       guard (Lex.fits a)
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
@@ -130,6 +135,13 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       cases (step_eq step).1
       have seed := h.enter step (.flag false) .flag (.inl rfl) []
       exact chooseFlags h step (sequence S (fun g h hit => ih g h hit)
+        (S.under g ⟨x.text,x.span,.flag⟩ none) seed body)
+    · next x p q a i r k ss tail u sp =>
+      simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨bs,step,n,body,rfl⟩ := hit
+      cases (step_eq step).1
+      have seed := h.enter step (.flag a) .flag (.inl rfl) []
+      exact drawFlag h step (sequence S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.flag⟩ none) seed body)
     · next x p q a i r k ss tail u sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
