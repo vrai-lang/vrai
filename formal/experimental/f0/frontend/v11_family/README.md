@@ -1,9 +1,10 @@
 # One proof for every size (experimental)
 
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
-`tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` and `two_phase_btm` have one too, but
-only for a copy in which an author wrote more clauses (`models/`), three and seven of them, so those are no automatic proofs. These
-claims are counted apart from the results for single models. `barrier::six` is listed apart from these again, under **all admitted counts,
+`tcommit::three_rms` and `two_phase::three_rms` use the published source and invariant.
+The two strengthened copies in `models/` remain separate benchmarks. The proof of
+`two_phase_btm` uses the author's seven clauses and leaves fairness open.
+Family results stay separate from single models. `barrier::six` is listed under **all admitted counts,
 N from 1 to 16,777,216** (see "A constant that varies"). Beside it are the three models of `coffee_can`, proved in [`v11_number`](../v11_number/README.md), as
 
 > **f0 safety + steps (partial: omits fairness & 2 eventualities), N = 1..=2^62 - 1 (Lean overflow-safe domain; Rust range cap 2^55 - 1)**
@@ -113,18 +114,31 @@ Its components keep their order and must each have a supported shape. For exampl
 has the same input and proves what the bridge left open. It gives `p.safe` (`SafeAt` for all `N > 0`), `p.every` (`FamilyClaim`) and
 `p.source` (today's `Claim` on the source as it is, which follows from `p.every`).
 
-Take any `N` and any state of `N` atoms on which the invariants hold. If its step goes wrong (a fault, a gap, a next state
-that breaks an invariant, or no step at all where deadlock is checked), then a few atoms show it: those that the step acts on, and
-those that decide a guard or an invariant. `bound` computes how many from the text of the model. For `tcommit` it is three: the
-manager that acts, and the two that `consistent` compares. Keep those atoms of the state and drop the others. This *view* is a
-state of a few atoms on which the invariants hold too, and the same step goes wrong there. So the kernel looks for such a small
-state (`Checked`), and if there is none, no state of any size goes wrong (`safe_every`).
+The first check considers every state satisfying the declared invariants. A few atoms
+suffice to witness a bad step. For example, in `tcommit` these are the acting manager
+and the pair compared by `consistent`. The kernel checks that the text of the
+model gives this bound and that no such small view goes wrong.
 
-This is no test of the model at sizes 1 to 3. The small states need not be reachable, and stand for the views of states of all
-sizes. `N` is a variable from the first line of the theorem to the last. But the kernel does go through all states of up to `bound`
-atoms on which the invariants hold, and that is where the cost grows. It gets them by one atom at a time (`pool`), and checks
-them in theorems of about 24 steps each, so that memory does not grow with their number. Lean's default heartbeat limit counts for
-each of these theorems.
+Some small states are unreachable. In `two_phase`, consistency alone allows
+a finished transaction manager with no decision message and no enabled step.
+If the first check fails, the command explores the one-worker program from its
+actual start. This search stops at a budget of 10,000 states. Exhausting it
+leaves the request open. A worker's view keeps shared fields, its map entries
+and set members that mention no other worker. The search supplies only a list
+of these views.
+Lean checks all starts and all combinations of the listed views up to the derived
+bound, including steps taken by a different worker. Each combination must satisfy
+the source invariants, avoid faults and gaps, have a step when required, and
+keep every successor's views in the list. Missing reachable views therefore
+block the proof.
+
+For `two_phase`, a missing view needs one witness in addition to the acting
+manager, and inconsistent decisions need two managers. The bound is two.
+`safe_every` lifts these checks to arbitrary positive `N` using the fact that
+a view retaining a given worker preserves its one-worker view. There is no
+search for additional clauses. The cost grows with the combinations visited
+by `pool`, which adds one atom at a time. The kernel checks the work in parts
+under Lean's default heartbeat limit.
 
 | File | What it proves |
 | --- | --- |
@@ -132,11 +146,27 @@ each of these theorems.
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
+| `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
 
-All of this is proved once, for any program. The command only writes down the program and the declared type of the state, and the
-kernel checks both. If there is no proof, it says why: with how many atoms the invariants are not preserved, or that no fixed number is enough. A
-refusal is no counterexample, since the small state may be unreachable. `family_breaks` replays a real trace, if today's search finds one.
+The same theorems apply to any program in the fragment. A refusal can report
+a failed check at a small size even when that state is unreachable.
+`family_breaks` replays a real trace when the source has one and the search finds it.
+
+### Matching a local enum
+
+A view keeps the constructor tag of an enum with no payloads. For an expression
+such as `match self.vlc_state[v]`, the checker infers the shape of the value and
+checks each arm against the same result shape. Only unguarded tags and wildcards
+are allowed here. `arms_rel` follows the evaluator in source order. The same
+arm runs in both states, or both evaluations report a gap. A gap still fails
+the safety check.
+
+In `voucher_life_cycle::three_vouchers`, one voucher witnesses a failure of
+`consistent`. A step acts on one voucher, so the bound is two. The published
+model disables deadlock checking. The controls also match inside a map update
+in `lights.spock` and replay a cancellation after excluding it from the
+`Done` arm of a copy of the invariant.
 
 ## The proof by an inductive invariant
 
@@ -268,8 +298,9 @@ Each of these is refused, and none is read wrongly:
   guard that is true only because of some atom among all, such as `exists a: T` as an invariant or `all` under `exists`
   (`controls/some.spock`). The other method covers both;
 - a state that holds something other than Booleans, structs, variants, sets of those, and maps from `T`;
-- an invariant that is true but not inductive, as in `two_phase` and `two_phase_btm` as published. No clause is found here: the author
-  writes them, in `inductive` or, for the cutoff, in `invariants`.
+- an invariant that needs additional clauses when the one-worker views fail to
+  close under steps or allow a bad combination. Authors can supply clauses
+  in `inductive` or, for the cutoff, in `invariants`.
 
 The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
 
@@ -294,7 +325,10 @@ census or such a source with more clauses, holds each to 600 CPU seconds and 8,0
 no other. The controls:
 
 - without `can_commit()` in `commit`, the invariants are not preserved with two atoms, and a failing trace of that source is replayed;
-- the strengthened `two_phase` is refused if the manager commits without all votes, and `two_phase` as published is refused;
+- published `two_phase` proves consistency and deadlock freedom. Removing the votes guard
+  blocks both versions and gives a checked failing trace for two managers on the published version.
+  The CLI recipe `prove-cutoff` checks the published version and the independent
+  `controls/stages.spock` job queue, including a broken copy of each and concrete Spock traces.
 - the bridge of one source is refused for the other, and so is a type that the model does not give atoms;
 - `controls/late.spock` fails with three atoms and with no fewer, and is refused at three;
 - `controls/stuck.spock` ends without a step, is refused for that, and its trace to the deadlock is replayed;

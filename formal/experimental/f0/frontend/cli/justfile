@@ -62,3 +62,7 @@ prove-scopes binary:
 # Cardinality proofs and ordinary Spock counterexamples, from prove-scopes.
 prove-sets binary:
     python3 -B prove_cases.py {{quote(binary)}} sets
+
+# Every-size cutoff proofs and concrete violations after weakening a guard.
+prove-cutoff binary:
+    python3 -B prove_cases.py {{quote(binary)}} cutoff

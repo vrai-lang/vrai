@@ -350,6 +350,23 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
         {2 - self.n -> 1}.filter(fn(k: Nat, v) { k == v }).is_empty()""", FAULT, None),
     ("map annotations keep the key and captured value distinct", "", """
         {1 -> 2, 2 -> self.n}.filter(fn(k: Nat, v: Nat) { k < v && v == self.n }) == {1 -> 2}""", FALSE, None),
+    ("local set filter captures before shadowing", "", """
+        let bound = self.n;
+        let keep = fn(x: Int) { x <= bound };
+        let bound = 0;
+        {1, self.n, 5}.filter(keep) == {1, self.n}""", SAFE, None),
+    ("local set count changes with the state", "", """
+        let below = fn(x: Int) { x < self.n };
+        {1, 2, 3}.count(below) < 3""", FALSE, None),
+    ("local set flat map merges overlapping images", "", """
+        let expand = fn(x: Int) { {x, x + 1} };
+        {self.n, self.n + 1}.flat_map(expand) == {self.n, self.n + 1, self.n + 2}""", SAFE, None),
+    ("local map filter receives key before value", "", """
+        let keep = fn(k: Int, v: Int) { k + self.n > v };
+        {1 -> 5, 3 -> 0}.filter(keep) == {3 -> 0}""", SAFE, None),
+    ("local map values visits a faulting entry", "", """
+        let divide = fn(v: Int) { self.n / v };
+        {1 -> 2, 2 -> 0}.map_values(divide).len() == 2""", FAULT, None),
     ("map callbacks see entries in key order", "", """
         let m = {2 -> 0, 1 -> self.n};
         m.any(fn(k, v) { k == 1 || 1 / v > 0 }) && !m.all(fn(k, v) { k > 1 && 1 / v > 0 })""", SAFE, None),

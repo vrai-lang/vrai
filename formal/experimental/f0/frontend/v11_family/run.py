@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
-           "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
+           "FamilyWindow FamilyAct FamilyPoint FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
            "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
@@ -525,6 +525,20 @@ example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three
     family.refused("NeedsTwo", family.read("needsTwo", "three", "RM"), "(kernel) application type mismatch")
 
 
+def enum_controls(family: Family) -> None:
+    """Check a match in an update, then break one arm of the published invariant."""
+    family.graph("lights", HERE / "controls/lights.spock")
+    family.proved("Lights", family.safe("lights", "pair", "Lamp") + stated("lights", "pair", "Lamp"),
+                  ["lights.every", "lights.source"])
+    model, kind = "three_vouchers", "Voucher"
+    family.changed("voided", (ROOT / "spock/specs/voucher_life_cycle.spock").read_text(),
+                   "Done => self.v_state[v] in {Redeemed, Cancelled}", "Done => self.v_state[v] == Redeemed")
+    family.refused("Voided", family.safe("voided", model, kind), "the invariants are not preserved by a step that involves 1 atom")
+    breaks = family.read("voided", model, kind) + f'family_breaks voided "voided.json" "{model}"\n'
+    ran = family.proved("VoidedTrace", breaks + "#check @voided.broken\n", ["voided.broken"])
+    need("Outcome.violation" in ran.log and "Failure.predicateFalse 0" in ran.log, ran.log[:2000])
+
+
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
     family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
@@ -533,12 +547,6 @@ def linker_controls(family: Family) -> None:
     family.graph("entry", HERE / "controls/entry.spock")
     entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
     need(entry.code == 0, entry.log[:4000])
-    # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
-    # Check the reader's conditional result, leaving safety as a hypothesis.
-    family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))
-    text = family.read("voucher", "three_vouchers", "Voucher")
-    family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
-                  [f"voucher.{p}" for p in READ])
     # Temporal built-ins must stay unshadowed for every fresh list of clients.
     family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
     family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
@@ -657,6 +665,21 @@ def map_controls(family: Family) -> None:
     print("checked guarded insertions and replayed a binding replacement at source size", flush=True)
 
 
+def published_controls(family: Family, model: str, kind: str) -> None:
+    # Prove the unchanged source, including deadlock freedom. One manager alone
+    # cannot exhibit mixed decisions, so dropping the guard tests the lift.
+    ran = family.proved("Published", family.safe("two_phase", model, kind) + stated("two_phase", model, kind, "true"),
+                        [f"two_phase.{p}" for p in READ + SAFE])
+    need(method(ran) == "cutoff-enumeration (bound=2)" and ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], ran)
+    print(f"safe     published two_phase, {method(ran)}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+    family.edited("early", (ROOT / "spock/specs/two_phase.spock").read_text(),
+                  [(VOTES, ""), ("{r1, r2, r3}", "{r1, r2}")])
+    family.refused("Early", family.safe("early", model, kind), "one-worker views do not suffice with 2 atoms")
+    breaks = family.read("early", model, kind) + f'family_breaks early "early.json" "{model}"\n'
+    ran = family.proved("EarlyTrace", breaks + "#check @early.broken\n", ["early.broken"])
+    need("Failure.predicateFalse 0" in ran.log, f"early: another outcome\n{ran.log[:2000]}")
+
+
 def main() -> None:
     need(len(sys.argv) in (5, 7), __doc__ or "")
     build, out, lean, dump = (Path(p).resolve() for p in sys.argv[1:5])
@@ -710,6 +733,7 @@ def main() -> None:
 
     assumption_controls(family)
     linker_controls(family)
+    enum_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
         try:
@@ -757,8 +781,7 @@ def main() -> None:
     ran = family.proved("StuckTrace", family.read("stuck", "three", kind) + 'family_breaks stuck "stuck.json" "three"\n'
                         "#check @stuck.broken\n", ["stuck.broken"])
     need("Failure.deadlock" in ran.log, f"stuck: another outcome\n{ran.log[:2000]}")
-    # As published, the invariant of two_phase is true but not inductive. With the author's invariants, a commit without all votes fails.
-    family.refused("Published", family.safe("two_phase", model, kind), "the invariants allow a state without a step, seen on 1 atom")
+    published_controls(family, model, kind)
     text = (HERE / "models/two_phase_inductive.spock").read_text()
     family.changed("unvoted", text, VOTES)
     family.refused("Unvoted", family.safe("unvoted", model, kind), "the invariants are not preserved by a step that involves 1 atom")

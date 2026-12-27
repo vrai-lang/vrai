@@ -446,7 +446,7 @@ class Exercise:
         # engine that is asked first.
         for name, settings in [("call", "expect = ok(State::within);"), ("other-word", "expect = nonsense;"),
                                ("pair", "expect = State::ok;"), ("list", "expect = [ok];"),
-                               ("bare-invariant", "expect = invariant;"),
+                               ("absent-step", "expect = step_property;"),
                                ("no-deadlock", "deadlock = false; expect = deadlock;"),
                                ("twice", "expect = ok; expect = ok;"),
                                ("view", "expect = ok; view = State::within;"),
@@ -1973,6 +1973,8 @@ print(json.dumps(result))
                 (ROUTES, "can_wait_forever", "verified-full", "BranchStatementV11.Claim"),
                 (COIN, "fair_coin", "verified-full", "ProbStatementV11.Claim"),
                 (CONFINED, "known", "verified-full-constrained", "ConfinedStatementV11.Claim"),
+                ("formal/experimental/f0/frontend/v11_recurrence/controls.spock", "finished",
+                 "verified-full-constrained", "RecurrenceStatementV11.Claim"),
                 (FAIRLY, "arrives", "verified-full", "FairRefineStatementV11.Claim"),
                 (MAIL, "hr", "verified-full", "ComposeStatementV11.Claim"),
                 (RING, "fifo", "verified-full", "ComposeStatementV11.ImportClaim"),

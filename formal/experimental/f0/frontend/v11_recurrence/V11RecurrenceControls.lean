@@ -30,4 +30,16 @@ example : route finished (loopAt one []) one = true := kernel_rfl%
 def circular : Map Way := .node .leaf zero (.step 1 one) (.node .leaf one (.step 1 zero) .leaf)
 example : route raw circular zero = false := kernel_rfl%
 
+-- The local condition itself must refuse a common change and an
+-- undefined goal, even without the engine's independent refusal.
+def rejectedAtStart (g : Surface.Graph) (model : String) : Bool := Id.run do
+  let .ok c := readQ g model | return false
+  let [(k, _)] := c.standings | return false
+  let some r := readRule g model c k | return false
+  return !row c r zero
+
+def graph : Surface.Graph := inputGraph% "graph.json"
+example : rejectedAtStart graph "common" = true := kernel_rfl%
+example : rejectedAtStart graph "bad_goal" = true := kernel_rfl%
+
 end F0.V11.Recurrence.Controls

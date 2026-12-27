@@ -54,9 +54,13 @@ For example, a response only needs a product starting where its trigger holds an
 The checker still verifies each stutter, admitted successor, fairness condition and continuation. A failing
 suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
 Above the full-product search limit, the experimental driver tries selected occurrences made
-entirely of atomic `leads_to` duties. It seeds each product at unanswered triggers and follows
-every admitted successor and stutter while the reply is outstanding, even after the trigger
-disappears. All conjuncts and binder instances in one occurrence share the 512 pending states
+entirely of atomic responses (`leads_to(A, B)`) or persistence duties
+(`always(A ==> always(B))`). Responses start at unanswered triggers and follow admitted
+moves until the reply. Persistence starts at every trigger and follows all admitted moves.
+If B fails at the trigger or later, the search declines that proof. Both searches include
+stutters and follow the obligation even after A disappears.
+
+All conjuncts and binder instances in one occurrence share the 512 pending states
 and 1,250 arcs. Each instance keeps the reader's own bound values.
 
 The kernel checks predicate values, product starts and fair continuations on the same slices
@@ -96,9 +100,10 @@ proved of each. The first three have the start 0, only the move from 0 to 1, and
 
 ## The corpus
 
-What became of the 13 models of the corpus that seemed to lack only such properties:
+These were the results for 13 corpus models before the reader expanded finite binders and the driver
+checked pending responses. See [Certificates](#certificates) for what the checker supports today.
 
-| Models | Now |
+| Models | Original result |
 | --- | --- |
 | `replicated_log`: `stuttering`, `insufficiently_fair_a`, `_b`, `_c` | refuted, by a fair behavior within the constraints |
 | `replicated_log`: `mc`, `exec_fair`, `effectively_false_a`, `_b` | open: a binder in the formula |

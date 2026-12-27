@@ -38,6 +38,15 @@ impl State {
             eventually(always(fn(s: State, t: State) { t == t || steps_to(s.direction(i), s) }))
         }) ==> always(eventually(State::outside))
     }
+    fn faulty(self) -> Bool { 1 / self.x == 1 }
+    fn fault() -> Temporal {
+        State::restricted() ==> always(eventually(State::faulty))
+    }
+    fn bare() -> Temporal {
+        (all i in 0..2 {
+            eventually(always(fn(s: State, t: State) { steps_to(s.direction(i), t) }))
+        }) ==> always(eventually(State::done))
+    }
     fn overlap() -> Temporal {
         (all i in 0..2 {
             eventually(always(fn(s: State, t: State) { steps_to(s.either(i), t) }))
@@ -98,4 +107,19 @@ model trapped {
 model malformed_guard {
     ..separate;
     properties = [State::wrong_target];
+}
+
+model bad_goal {
+    ..finished;
+    properties = [State::fault];
+}
+
+model implicit_idle {
+    ..finished;
+    properties = [State::bare];
+}
+
+model siblings {
+    ..finished;
+    properties = [State::bare, State::progress];
 }
