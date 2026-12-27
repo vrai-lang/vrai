@@ -15,6 +15,7 @@ private def predicates (es : List ModelEntry) (key : String) : Option (List Expr
   match setting es key with
   | none => some []
   | some (.mk (.seq xs) _, _) => some xs
+  | some (value@(.mk (.path _) _), _) => some [value]
   | _ => none
 
 private def pathOf (e : Expr) : Option (String × String) := do

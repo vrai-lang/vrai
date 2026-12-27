@@ -41,8 +41,10 @@ lists it, so the result is at most `verified-projected` and needs consent, and
 statement that the receipt names, and the binary refuses a reason that is not
 what the engine read. It says nothing about whether the expectation holds: a
 model with `expect = empty_init` and a start gets its verdict. A second
-`expect`, `expect = deadlock` beside `deadlock = false` and every other value
-stay refused, as do `view` and unknown settings. A model without states
+`expect`, `expect = deadlock` beside `deadlock = false` and unknown values
+stay refused, as do `view` and unknown settings. Bare `invariant` and
+`step_property` expectations have the same omission as their named forms.
+The latter requires at least one step property. A model without states
 already omits `expect` of any form, and has no `omissions`.
 
 The experimental [inductive claim](../statement_v11/InductiveStatementV11.lean)
@@ -656,6 +658,9 @@ If the separate proofs do not fit the shared budget, the selector still tries th
 whole conjunction. See `eventual_visits` in `just exercise-some`.
 
 For a one-state response the experimental selector can also group states before searching.
+On closures within the search bound this fallback also applies to a conjunction
+of recurring visits, even when no response is requested. Each visit supplies
+its own goal. See `recurring_visits` in `just exercise-some`.
 It stops at the reply predicate, then labels the remaining components by the fairness clause
 a run would miss if it stayed there. States in the same class agree on the label and every atom
 of the conjunct. Search includes steps from all class members and takes the union of the fairness

@@ -38,8 +38,9 @@ private def steps (env : Env) : Nat → List Nat → List Nat → Option (List N
 reachability transitively, starting at next alone. A refusal leaves the setting open. -/
 def listing (g : Graph) (m : String) : Option Listing := do
   let .ok (p, _) := prepare g m | none
-  let [(.set _ (.mk (.seq xs) _) _, pos)] := p.view.metadata.excluded.filter
+  let [(.set _ value _, pos)] := p.view.metadata.excluded.filter
     (fun e => sets ["hidden"] e.1) | none
+  let xs := listOf value
   guard (!xs.isEmpty)
   let .ok (_, all) := entryItems p.view.graph | none
   let items := all.filter (!isTest ·)

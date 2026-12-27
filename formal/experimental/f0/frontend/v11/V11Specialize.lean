@@ -965,7 +965,13 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
 
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
-  if hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
+  -- A local function is already a closure variant. Let the receiver decide
+  -- whether it is applied here before treating the argument as an escape.
+  let g ← get
+  let hasCallback := args.any fun
+    | .mk _ (.mk (.path ⟨[x], _⟩) _) => ((lookup x.text ls).bind (fnAt g)).isSome
+    | .mk _ e => literal e
+  if hofs.contains m.text || hasCallback then
     match ← c.infer ls none r with
     | .seq t =>
       if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
