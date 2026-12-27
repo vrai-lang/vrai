@@ -43,7 +43,11 @@ TARGET = {
 
 
 ALL = CASES | additions()
+HISTORY = {name for stem, name, _ in EXERCISES.values() if stem == "history_pairs"}
 for key, (_, name, _) in EXERCISES.items():
+    if name in HISTORY:
+        TARGET[key] = ("property", name, 2)
+        continue
     TARGET[key] = ("property", name, 3 if name == "visits" else 4) if name in ("visits", "bounded") else ("invariant", name, 2)
 
 
@@ -62,6 +66,16 @@ NEGATIVE_PREFIX = {
 
 for _, name, _ in EXERCISES.values():
     NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 2}]
+# Rust reports the trigger for a missed deadline. The checked trace
+# continues through the detour to the state beyond the deadline.
+DEADLINES = {"on_time": [{"n": 0}], "respond_again": [{"n": 0}, {"n": 1}]}
+for name in HISTORY:
+    NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 3}, {"n": 2}]
+for name in ("after_start", "excluded"):
+    NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 3}]
+# Stuttering at 3 already gives the weak previous operator an unsafe predecessor.
+NEGATIVE_PREFIX["initial_or_safe"] = [{"n": 0}, {"n": 3}, {"n": 3}]
+NEGATIVE_PREFIX.update(DEADLINES)
 NEGATIVE_PREFIX["wraps"] = [{"n": {"type": "u8", "value": v}} for v in ("254", "253")]
 NEGATIVE_PREFIX["bounded"] = [{"n": 0}, {"n": -1}]
 
@@ -139,6 +153,8 @@ def observation(case, entry, model):
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
         if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad"):
             routes = {"lasso" if model == "visits_bad" else "round"}
+        if entry == str(HERE / "history_pairs.spock"):
+            routes = {"miss" if r["status"] == "refuted" else "whole"}
         if r["engine"] == "induction":
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
@@ -180,6 +196,8 @@ def ordinary(case, kind, name, broken):
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
+    if broken and name in HISTORY:
+        require(stock.get("back_to") is None, "unexpected Rust loop")
     if broken and name in ("visits", "bounded"):
         require(stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
@@ -189,6 +207,8 @@ def ordinary(case, kind, name, broken):
 def check_target(r, kind, name, position, broken):
     if kind == "property":
         part, asks, statement = {
+            **{target: ("past", {"within": 1} if target in DEADLINES else "past", "Past")
+               for target in HISTORY},
             "visits": ("behavior", None, "Behavior"),
             "bounded": ("confined", None, "Confined"),
             "moves": ("behavior", None, "Behavior"),
@@ -206,6 +226,12 @@ def check_target(r, kind, name, position, broken):
             fair = CORPUS["fair_evidence"](r)
             expected = [dict(index=0, names=[], position=2, strong=False, values=[])] if position == 3 else []
             require(not fair["vacant"] and fair["fairness"] == expected, "wrong fairness")
+        if name in HISTORY and broken:
+            states = NEGATIVE_PREFIX[name]
+            if name in DEADLINES:
+                states = states + [{"n": 3}, {"n": 2}]
+            require(block["lasso"] == dict(back=None, states=states)
+                    and r["states"] == len(states), "wrong past trace")
         if name in ("visits", "bounded") and broken:
             require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 2, "wrong counterexample loop")
