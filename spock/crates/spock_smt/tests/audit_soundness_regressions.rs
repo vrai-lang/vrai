@@ -2371,3 +2371,40 @@ fn symbolic_record_choice_is_the_first_satisfying_message() {
         assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
     }
 }
+
+#[test]
+fn ordered_set_choice_uses_size_then_the_first_different_member() {
+    let check = |sets: &str, expected: &str| {
+        let source = format!(
+            r#"
+            fn lookup(sets: Set<Set<Int>>, key: Int) -> Set<Int> {{
+                choose s in sets {{ key in s }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok && lookup({sets}, 5) == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let sizes = "{{0,5},{5},{1}}";
+    let tied = "{{5,9},{5,7}}";
+    for (rows, first) in [(sizes, "{5}"), (tied, "{5,7}")] {
+        assert_eq!(check(rows, first), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    for (rows, later) in [(sizes, "{0,5}"), (tied, "{5,9}")] {
+        let (pr, sym) = check(rows, later);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("{{1},{2}}", "{1}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

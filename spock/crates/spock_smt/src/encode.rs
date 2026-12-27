@@ -2572,6 +2572,49 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// For finite sets, cancel common members, then inject the left
+    /// difference into the right. An unused target means shorter. For
+    /// equal sizes the least differing element must be on the left.
+    fn set_before(&mut self, elem: Ty, a: &str, b: &str) -> Option<String> {
+        let sort = self.sort(elem);
+        let x = self.fresh("x");
+        let y = self.fresh("y");
+        let f = self.fresh("pair");
+        let left = |z: &str| format!("(and (select {a} {z}) (not (select {b} {z})))");
+        let right = |z: &str| format!("(and (select {b} {z}) (not (select {a} {z})))");
+        let fx = format!("(select {f} {x})");
+        let lt = self.smt_value_lt(elem, &x, &y)?;
+        let first = format!(
+            "(exists (({x} {sort})) (and {} (forall (({y} {sort})) (=> {} {lt}))))",
+            left(&x),
+            right(&y)
+        );
+        let spare = format!(
+            "(exists (({y} {sort})) (and {} (forall (({x} {sort})) (=> {} (distinct {fx} {y})))))",
+            right(&y),
+            left(&x)
+        );
+        // A difference with at most one member needs no pairing array.
+        let many = |u: String, v: String| {
+            format!("(exists (({x} {sort}) ({y} {sort})) (and {u} {v} (distinct {x} {y})))")
+        };
+        let two_left = many(left(&x), left(&y));
+        let two_right = many(right(&x), right(&y));
+        let has_left = format!("(exists (({x} {sort})) {})", left(&x));
+        let has_right = format!("(exists (({x} {sort})) {})", right(&x));
+        let paired = format!(
+            "(exists (({f} (Array {sort} {sort}))) (and (or {first} {spare}) \
+             (forall (({x} {sort})) (=> {} (and {} \
+             (forall (({y} {sort})) (=> (and {} (= {fx} (select {f} {y}))) (= {x} {y}))))))))",
+            left(&x),
+            right(&fx),
+            left(&y)
+        );
+        Some(format!(
+            "(ite {two_left} (and {two_right} {paired}) (and {has_right} (or (not {has_left}) {two_right} {first})))"
+        ))
+    }
+
     /// Strict RFD0001 `<` relation between two SMT terms of type `ty`, used to pick the least
     /// element of a finite set literal `choose x in {e1, ..., ek} { P(x) }`.
     fn smt_value_lt(&self, ty: Ty, a: &str, b: &str) -> Option<String> {
@@ -4390,7 +4433,19 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     self.enc.p.tys[lty.index()],
                     Type::Int | Type::Nat | Type::Range { .. }
                 );
-                if !integer && !self.enc.supports_symbolic_order(lty, 8) {
+                // A local membership predicate cannot fault, so it has
+                // no order-dependent predicate checks to discharge.
+                let set_element = match (&self.enc.p.tys[lty.index()], &body.kind) {
+                    (Type::Set(elem), ExprKind::Binary(BinOp::In, key, row))
+                        if matches!(key.kind, ExprKind::Local(k) if k != *local)
+                            && matches!(row.kind, ExprKind::Local(l) if l == *local)
+                            && self.enc.supports_symbolic_order(*elem, 8) =>
+                    {
+                        Some(*elem)
+                    }
+                    _ => None,
+                };
+                if !integer && set_element.is_none() && !self.enc.supports_symbolic_order(lty, 8) {
                     return Err(EncodeError::new(
                         "choose over this type or domain is not supported in SMT yet",
                         Some(e.span),
@@ -4437,17 +4492,33 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     self.eval_mode = saved_mode;
                     self.emit_choose_body_eval_checks(*local, lty, domain, body)?;
                     let candidate = self.enc.fresh("candidate");
-                    let earlier =
-                        self.enc.smt_value_lt(lty, &witness, &candidate).ok_or_else(|| {
-                            EncodeError::new("unsupported choice order", Some(e.span))
-                        })?;
+                    let unsupported = || EncodeError::new("unsupported choice order", Some(e.span));
+                    let no_later = if let Some(elem) = set_element {
+                        let before = self
+                            .enc
+                            .set_before(elem, &candidate, &witness)
+                            .ok_or_else(unsupported)?;
+                        let after = self
+                            .enc
+                            .set_before(elem, &witness, &candidate)
+                            .ok_or_else(unsupported)?;
+                        // Require a unique minimum even on SMT arrays with
+                        // infinite support, where injections can go both ways.
+                        format!("(or (= {candidate} {witness}) (and {before} (not {after})))")
+                    } else {
+                        let earlier = self
+                            .enc
+                            .smt_value_lt(lty, &witness, &candidate)
+                            .ok_or_else(unsupported)?;
+                        format!("(not {earlier})")
+                    };
                     // Reuse the same qualified predicate (including any nested
                     // Skolems). Arbitrary SMT arrays can have matches but no
                     // minimum. Require a least witness before constraining it.
                     let matches = format!("(and {in_w} {pred_w})");
                     let least = format!(
                         "(and (let (({witness} {candidate})) {matches}) \
-                         (forall (({witness} {csort})) (=> {matches} (not {earlier}))))"
+                         (forall (({witness} {csort})) (=> {matches} {no_later})))"
                     );
                     let exists = format!("(exists (({candidate} {csort})) {least})");
                     self.emit_choose_defined(exists.clone());
