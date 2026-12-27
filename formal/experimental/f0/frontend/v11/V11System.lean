@@ -99,6 +99,7 @@ structure Given where
   entry : Nat
   type : TypeExpr
   value : Expr
+  fromModel : Bool
 
 def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   let bound := es.zipIdx.filterMap fun
@@ -110,8 +111,8 @@ def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   for (x, _) in bound do
     unless consts.any (·.name.text == x) do throw (.name x)
   consts.mapM fun c => match bound.find? (·.1 == c.name.text), c.value with
-    | some (x, i, v), none => pure ⟨x, i, c.ty, v⟩
-    | none, some v => pure ⟨c.name.text, es.length, c.ty, v⟩
+    | some (x, i, v), none => pure ⟨x, i, c.ty, v, true⟩
+    | none, some v => pure ⟨c.name.text, es.length, c.ty, v, false⟩
     | some _, some _ => no "constant bound twice" c.span
     | none, none => throw (.name c.name.text)
 
@@ -131,7 +132,8 @@ def Load.of {α} : M α → Load α
 /-- Evaluate a closed expression, compiling the functions it calls. -/
 def closed (env : Env) (t : Ty) (e : Expr) : M (Res V) := do
   let c ← (elaborator elabFuel env).check [] t e
-  let p ← link env (coreCalls budget c)
+  -- A helper called in a binding is still a function from the spec.
+  let p ← link { env with modelValue := false } (coreCalls budget c)
   pure (eval p budget [] c)
 
 /-- One pass over the waiting constants. A constant that names another waiting one waits. -/
@@ -140,7 +142,7 @@ def constPass (env : Env) : List Given → List Given → Load (Env × List Give
   | g :: rest, later =>
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
-      pure (t, ← closed env t g.value)
+      pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
     match step with
     | .ok (t, .ok v) =>
       constPass { env with

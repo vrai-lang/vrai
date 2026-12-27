@@ -613,6 +613,12 @@ can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
 
+Two atom domains may share labels. When a model supplies the value of a
+constant, the experimental f0 reader uses the expected type to resolve a
+shared label. For example, if `Node` and `Role` both contain `left`,
+a binding of `left` to a constant of type `Role` selects the `Role` atom.
+Without a known domain, the shared label remains ambiguous.
+
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
 `-128i8` fits and the outer negation in `-(-128i8)` remains a checked
