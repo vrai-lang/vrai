@@ -1080,14 +1080,46 @@ def walk : Nat → Go
   | 0, _, _, _, _ => throw "too deep a tree"
   | n + 1, c, ls, hint, e => expr (walk n) c ls hint e
 
+/-- Keep formula operators and predicate parameters in place for the temporal reader.
+Only the body of a typed state predicate is an ordinary Boolean expression. Its
+callbacks can capture both the state parameter and surrounding binder values. -/
+private def formulaWalk : Nat → Go
+  | 0, _, _, _, _ => throw "too deep a tree"
+  | n + 1, c, ls, _, .mk k s => do
+    let sub := formulaWalk n c ls none
+    let k ← match k with
+      | .lambda .fn [p@(.mk pat (some t) _)] ret e => do
+        let inner ← c.pattern ls pat (← c.known t)
+        pure (.lambda .fn [p] ret (← walk n c inner (some .bool) e))
+      | .closure [p@(.mk x t _)] e => do
+        let inner := (x.text, ← c.known t) :: ls
+        pure (.closure [p] (← walk n c inner (some .bool) e))
+      | .call f args => do pure (.call f (← c.args (formulaWalk n) ls [] args))
+      | .quant q bs (.mk [] e a) => do
+        let (bs, inner) ← binders (walk n) c ls bs
+        pure (.quant q bs (.mk [] (← formulaWalk n c inner none e) a))
+      | .block (.mk [] e a) => do pure (.block (.mk [] (← sub e) a))
+      | .unary op e => do pure (.unary op (← sub e))
+      | .binary op a b => do pure (.binary op (← sub a) (← sub b))
+      | _ => do
+        need (every c.free.unnamed deep (.expr (.mk k s))) "a generic call outside a typed state predicate"
+        pure k
+    return .mk k s
+
 /-! ## Declarations -/
+
+private def walkFor (env : Env) (f : FnItem) : T (Go × Option Ty) := do
+  if let .mk (.path ⟨[x], _⟩ []) _ := f.ret then
+    if x.text == "Temporal" then return (formulaWalk deep, none)
+  let ret ← lift s!"result of {f.name.text}" (typeOf env depth f.ret)
+  return (walk deep, some ret)
 
 /-- The body of a function. Its signature is first-order already. -/
 def Ctx.fn (c : Ctx) (f : FnItem) : T FnItem := do
   let env ← c.env
   let ls ← lift s!"parameters of {f.name.text}" (parameters env ⟨c.owner, f⟩)
-  let ret ← lift s!"result of {f.name.text}" (typeOf env depth f.ret)
-  return { f with body := ← body (walk deep) c ls (some ret) f.body }
+  let route ← walkFor env f
+  return { f with body := ← body route.1 c ls route.2 f.body }
 
 /-- The reason of a refusal, with the function that it is about. -/
 def inside (x : String) (t : T FnItem) : T FnItem := fun g => match t g with

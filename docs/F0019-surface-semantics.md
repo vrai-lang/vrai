@@ -622,6 +622,12 @@ locally bound function. For example, a set can reuse a predicate in
 `filter` and `count`, and a map can apply a captured function to its values
 with `map_values`. An escaping closure still gives no verdict.
 
+When f0 specializes a model, a generic call inside a typed single-state
+predicate in a `Temporal` function can use the same copies as its actions.
+For example, in `all k in 0..2 { eventually(fn(s: State) { ... }) }`
+a sequence callback can compare each element of `s.readings` with `k`.
+The temporal reader still checks the predicate signature and formula.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver

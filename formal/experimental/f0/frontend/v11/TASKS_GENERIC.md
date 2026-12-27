@@ -133,8 +133,9 @@ What a closure captures is every local that its body reads, but for the names th
 The type or the constructor in front of a pattern is none of these: in `fn(P { a: q }: P) { P < 2 }` the body reads the
 local `P`, also if a constant has that name (controls).
 
-A closure in a formula, such as `eventually(fn(s: State) { .. })`, stays as it is. `readC` reads no property, and the
-scope says so.
+In a `Temporal` function that names a generic, `formulaWalk` preserves the formula and its predicate signatures.
+It specializes the bodies of typed single-state predicates with the enclosing binder values in scope. The ordinary
+`readC` path still reads no property. A generic call only in a property does not itself select specialization.
 
 Where the two differ the other way: `let ys: Seq<Nat> = xs` with `xs: Seq<Int>` is a type error in Rust. `readC`
 accepts it and checks the elements, with or without generic functions. A source that Rust refuses can therefore
