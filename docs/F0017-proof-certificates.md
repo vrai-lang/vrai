@@ -459,6 +459,8 @@ A helper that unions a set with new members and recurs on the union only when th
 
 An early return may precede the zero test when a countdown starts at the size of a set over at most 16 concrete atoms. The sort bounds the number of decrements. The actual set can be smaller, so each step retains its zero test until the upper bound reaches zero. The early return still runs on the last call.
 
+A deterministic recursive walk can start each call by reading a Boolean map at the current key and either return the key or follow a link. The receiver must satisfy its type bounds, the map key range must contain at most eight values, and every argument except the key must remain fixed. Reaching another call after exhausting that range fails an evaluation obligation. The key must be missing or the call repeats without reaching an exit.
+
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
