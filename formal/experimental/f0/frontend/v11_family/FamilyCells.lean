@@ -86,9 +86,41 @@ theorem covers_entries {vs x} (h : ∀ v ∈ vs, Covers Sv.inst x v) :
 def wrap (f : List Sv → Sv) (xs : Layout (List Sv)) : Layout Sv :=
   ⟨xs.doms, fun a => f (xs.make a)⟩
 
+/-- Keep each possible element in its original position, gated by one
+Boolean cell. In particular no equality test or sort is involved. -/
+def selection (vs : List V) : Layout Sv :=
+  ⟨vs.map fun _ => .fin [.bool false, .bool true],
+    fun i => .pick ((List.range' i vs.length).map Bit.cell) (vs.map Sv.val)⟩
+
+theorem covers_selection : ∀ {vs ws}, ws ∈ subs vs → Covers Sv.inst (selection vs) (.list ws)
+  | [], ws, m => by
+    obtain rfl : ws = [] := List.mem_singleton.mp m
+    exact ⟨[], .nil, fun _ _ _ => rfl⟩
+  | x :: xs, ws, m => by
+    have choose (b : Bool) (tail : List V) (h : tail ∈ subs xs) :
+        Covers Sv.inst (selection (x :: xs)) (.list (if b then x :: tail else tail)) := by
+      obtain ⟨bs, fill, eq⟩ := covers_selection h
+      refine ⟨.bool b :: bs, .cons (by cases b <;> simp) fill, ?_⟩
+      intro ρ a read
+      have hd : ρ a = .bool b := read 0 _ rfl
+      have rest : Reads ρ (a + 1) bs := by
+        intro j v e
+        rw [show a + 1 + j = a + (j + 1) by omega]
+        exact read (j + 1) v e
+      have ih := eq ρ _ rest
+      simp only [selection, Sv.inst] at ih
+      simp only [selection, List.length_cons, List.range'_succ, List.map_cons, Sv.inst, Bit.inst, hd, insts, pickOf,
+        V.list.inj ih]
+      cases b <;> rfl
+    rcases List.mem_append.mp m with h | h
+    · exact choose false _ h
+    · obtain ⟨tail, mem, rfl⟩ := List.mem_map.mp h
+      exact choose true _ mem
+
 mutual
 def layout (k : Nat) : Sh → Layout Sv
   | .data [ss] => wrap (.con 0) (fields k ss)
+  | .set s => selection (values k s)
   | .table s => wrap .list (entries (layout k s) 0 k)
   | .keyed m s => wrap .list (entries (layout k s) 0 m)
   | s => ⟨[.fin (values k s)], Sv.cell⟩
@@ -115,9 +147,12 @@ theorem covers_layout (k : Nat) : ∀ s v, v ∈ values k s → Covers Sv.inst (
     obtain ⟨ws, m, rfl⟩ := m
     obtain ⟨us, f, r⟩ := covers_fields k ss ws m
     exact ⟨us, f, fun ρ i read => congrArg (V.con 0) (r ρ i read)⟩
+  | .set _, _, m => by
+    obtain ⟨xs, mem, rfl⟩ := List.mem_map.mp m
+    exact covers_selection mem
   | .table s, _, m => covers_map (covers_layout k s) m
   | .keyed _ s, _, m => covers_map (covers_layout k s) m
-  | .data [], _, m | .data (_ :: _ :: _), _, m | .bool, _, m | .atom, _, m | .set _, _, m => covers_cell m
+  | .data [], _, m | .data (_ :: _ :: _), _, m | .bool, _, m | .atom, _, m => covers_cell m
 theorem covers_fields (k : Nat) : ∀ ss ws, ws ∈ valuesAll k ss → Covers insts (fields k ss) ws
   | [], ws, m => by
     obtain rfl : ws = [] := List.mem_singleton.mp m

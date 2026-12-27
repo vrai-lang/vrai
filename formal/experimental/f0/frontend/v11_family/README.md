@@ -169,8 +169,15 @@ every value of one cell. A leaf either rules out the precondition or checks
 the entire step, including faults, the deadlock setting and the invariant
 on every successor. Only a decided result can discharge a leaf.
 
-This attempt handles records and maps with flat leaves. If it cannot
-finish within one proof part, the command tries the explicit pool.
+For a set of flat values, one Boolean cell selects each possible
+element in order. Every subset used by a view has such a selection.
+In [the parcel model](controls/parcels.spock), this covers two sets of
+couriers and a fixed set of possible badges per courier. Delivery depends
+on collection by the same courier. A change to the badges can leave their
+membership bits symbolic.
+
+If grouping cannot finish within one proof part, the command tries the
+explicit pool.
 The cutoff, initial-state check, lift to arbitrary size and specialization
 to the original claim are shared. The `prove-cutoff` recipe also checks
 the copy that admits a worker on someone else's invitation.

@@ -139,10 +139,11 @@ def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.r
 counts for each of these theorems, as it does for theorems that somebody writes one after the other. -/
 def steps : Nat := 24
 
-/-- Avoid materializing a powerset or a sum containing maps as a single cell. -/
+/-- Avoid materializing a sum containing maps or sets as a single cell. -/
 partial def cellShape : Sh → Bool
   | .data [ss] => ss.all cellShape
   | .keyed _ s | .table s => cellShape s
+  | .set s => s.flat
   | s => s.flat
 
 /-- Try grouping only when all sizes together fit in one part. This is a
