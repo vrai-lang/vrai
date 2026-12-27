@@ -646,6 +646,12 @@ Only a function-valued local takes precedence in call position. In
 with the local integer. A locally bound closure named `bump` would
 instead supply the function.
 
+The experimental f0 reader uses the receiver type when specializing
+generic calls passed to sequence `push` and `update`, or to map `update`.
+For example, appending `missing<T>() -> Option<T>` to a sequence of
+optional integers determines `T` as `Int`. The ordinary argument and
+storage checks still apply.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
