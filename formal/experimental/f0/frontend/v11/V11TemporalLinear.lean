@@ -120,17 +120,21 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     ranks := ranks.set! i sorted.size
     sorted := sorted.push v
   let number := index.map fun _ i => ranks[i]!
+  -- Weak clauses use the same bit for disabled and taken. Strong
+  -- clauses use the following bit for taken. Compute both once per clause.
+  let clauses := c.fairness.clauses.zipIdx.map fun (k, n) =>
+    let idle : Nat := 1 <<< (2 * n)
+    (k, idle, if k.strong then idle <<< 1 else idle)
   let next ← sorted.mapIdxM fun i v => do
     -- The first edge is the stutter at the rank just assigned to v.
     let ws := i :: (← (step v).mapM (number.get? ·))
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
-    let moves ← c.fairness.clauses.mapM fun k => do
+    let moves ← clauses.mapM fun (k, idle, taken) => do
       let .ok xs := c.fairness.changes k v | none
-      pure (k.strong, xs.isEmpty, xs.filterMap (number.get? ·))
-    pure (ws.map fun w => (w, maskOf (moves.zipIdx.flatMap fun ((strong, idle, xs), n) =>
-      let took := xs.contains w
-      if strong then (if idle then [2 * n] else []) ++ (if took then [2 * n + 1] else [])
-      else if idle || took then [2 * n] else []))).toArray
+      -- Check whether the action is disabled before filtering out missing targets.
+      pure (if xs.isEmpty then idle else 0, taken, xs.filterMap (number.get? ·))
+    pure (ws.map fun w => (w, moves.foldl (init := 0) fun marks (idle, taken, xs) =>
+      marks ||| (if xs.contains w then taken else idle))).toArray
   pure ⟨sorted, number, next⟩
 
 /-- The same walk without a state that comes twice in a row. -/
