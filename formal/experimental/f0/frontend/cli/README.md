@@ -567,10 +567,10 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   finite evidence for a temporal replay. With expanded fairness the experimental selector can also use this
   search for `eventually(P)` where `P` reads one state. It separates stutters by the enabled fairness instances
   so states that enable different actions cannot create an artificial fair loop.
-  Above the search threshold, a fair refinement certificate takes priority.
-  Only when no such certificate is selected does the expanded fairness route
-  try layered eventualities. It checks each occurrence separately and leaves
-  other obligations open. See the `temporal_quotient` and `layered_behavior` groups of `just exercise-some`.
+  Above the search threshold, the selector can prove layered properties and fair refinements
+  together. It checks each occurrence separately and leaves unsupported obligations open.
+  See the `temporal_quotient`, `layered_behavior` and `layered_behavior_temporal` groups of
+  `just exercise-some`.
 * For a larger closure with a fair refinement, the experimental selector looks
   for a path from every state to a fair stutter. For each target clause it
   groups states on steps that can avoid the clause. If the smaller graph
