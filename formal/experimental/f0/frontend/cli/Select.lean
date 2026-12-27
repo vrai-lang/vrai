@@ -1041,7 +1041,7 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
 /-- Check each recurring duty from every state. The bound is for the sum
 over the original property, including all the instances of a binder. -/
 private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Space) (ways : F0.V11.Map F0.V11.Way)
-    (j : F0.V11.JudgedT) (grouped : Bool) : Option Json := do
+    (encoded : Thunk Json) (j : F0.V11.JudgedT) (grouped : Bool) : Option Json := do
   -- Several enabled actions may give the same marked step, including a
   -- stutter. Replay still checks every concrete successor with Product.tight.
   let space := { space with next := space.next.map fun row => row.toList.eraseDups.toArray }
@@ -1056,7 +1056,7 @@ private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Spac
     guard (p.arcs.length ≤ left)
     left := left - p.arcs.length
     parts := parts.push (Json.mkObj [("nodes", p.nodes.toJson toJson), ("empty", p.empty.toJson)])
-  return Json.mkObj [("ways", ways.toJson F0.V11.Way.toJson), ("suffixes", .arr parts)]
+  return Json.mkObj [("ways", encoded.get), ("suffixes", .arr parts)]
 
 /-- Prove every conjunct from the initial states. The arc budget belongs
     to the source occurrence, not to each of its parts. -/
@@ -1157,6 +1157,10 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let found := do
     let space ← F0.V11.Search.Linear.spaceOf c.temporal states
     pure (space, ← F0.V11.Search.Linear.waysOf c.temporal space large)
+  -- The same path table appears in every successful suffix proof.
+  -- Encode it once, only if a complete set of suffixes fits.
+  let suffixes := found.map fun (space, paths) =>
+    (space, paths, Thunk.mk fun _ => paths.toJson F0.V11.Way.toJson)
   let verdict := F0.V11.Search.Linear.inSpace c.temporal found fun j =>
     F0.V11.Search.judge c.temporal states ways.get j
   let reached := Thunk.mk fun _ => match F0.V11.Search.exploreR c.refined searchable with
@@ -1171,18 +1175,18 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     -- closure. Its cycles cannot establish a counterexample.
     if large then
       if word j.at_ == "holds" then
-        if let some (space, paths) := found then
-          if let some proof := suffixProof c.temporal space paths j true then
+        if let some (space, paths, encoded) := suffixes then
+          if let some proof := suffixProof c.temporal space paths encoded j true then
             proofs := proofs ++ [(j.at_, proof)]
       continue
     if word j.at_ == "holds" then
       let least := requiredArcs j.form reached
       if recurring && least > 0 && j.form.conjuncts.length > 1 then
-        if let some (space, paths) := found then
+        if let some (space, paths, encoded) := suffixes then
           -- A recurrence has its own goal to group by, even without a
           -- leads_to sibling. Replay still checks every concrete step.
-          let proof := suffixProof c.temporal space paths j false <|>
-            suffixProof c.temporal space paths j true
+          let proof := suffixProof c.temporal space paths encoded j false <|>
+            suffixProof c.temporal space paths encoded j true
           if let some proof := proof then
             proofs := proofs ++ [(j.at_, proof)]
             continue
