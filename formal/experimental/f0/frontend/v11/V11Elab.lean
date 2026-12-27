@@ -521,6 +521,11 @@ def alternatives (rs : List (MatchPat × Locals)) (s : Span) : M (MatchPat × Lo
     Core.match_ input (arms ++ [(.wild, none, .con 0 [])])
   return ({ shape, test := .con 1 (bs.map fun _ => .bind), adapt := some adapt }, bs)
 
+/-- A bare constructor requires zero fields, including declarations written with `()` or `{}`. -/
+private def fieldless : Payload → Bool
+  | .none | .positional [] | .named [] => true
+  | _ => false
+
 /-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
 def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
   | 0, _, _ => .error .fuel
@@ -552,8 +557,9 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         if (ctorPath env none p).isSome then no "constructor of another type" s else
         pure (.plain .bind, [(x.text, t)])
       | _, _ => match ctorPath env (some t) p, t, p.segments with
-        | some (i, j, .none), .data d, _ =>
-          if i == d then pure (.con j [], []) else no "constructor of another type" s
+        | some (i, j, load), .data d, _ =>
+          if !fieldless load then no "constructor pattern" s
+          else if i == d then pure (.con j [], []) else no "constructor of another type" s
         | some _, _, _ => no "constructor pattern" s
         | none, _, [x] =>
           if x.text.toList.head?.any (fun c => c.isLower || c == '?') then pure (.plain .bind, [(x.text, t)])
@@ -1099,9 +1105,8 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
 /-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
   let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
-  let value := fun (d, j, (load : Payload)) => match load with
-    | .none => pure (Core.lit (.con j []), Ty.data d)
-    | _ => no "constructor arguments" s
+  let value := fun (d, j, (load : Payload)) =>
+    if fieldless load then pure (Core.lit (.con j []), Ty.data d) else no "constructor arguments" s
   match p.segments with
   | [x] =>
     if let some i := position (· == x.text) (ls.map (·.1)) then
