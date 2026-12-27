@@ -1,0 +1,20 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn via_result() -> Temporal { eventually(fn(s: State) -> Bool { s.n == 1 }) }
+}
+
+model via_result_ok {
+    init = State::init;
+    next = State::toggle;
+    fairness = [weakly_fair(State::toggle)];
+    properties = [State::via_result];
+}
+model via_result_bad {
+    init = State::init;
+    next = State::jump;
+    fairness = [weakly_fair(State::jump)];
+    properties = [State::via_result];
+}
