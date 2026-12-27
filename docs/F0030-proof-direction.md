@@ -245,7 +245,10 @@ hide an earlier failure.
 For a [map indexed by a fixed enumeration](../formal/experimental/f0/frontend/v11_family/README.md#maps-indexed-by-a-fixed-enumeration),
 a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
-constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
+constructor in both views. The worker and shared projections traverse
+the entries once. Lean checks that projecting each value preserves
+the key order, including on the seven desks in [office](../formal/experimental/f0/frontend/v11_family/controls/clerks.spock).
+It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
 when each fixed key leads to a value whose equality survives restriction
 in both directions.
 

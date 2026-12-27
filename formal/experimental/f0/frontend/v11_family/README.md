@@ -613,7 +613,9 @@ from a view. A map keyed by a fixed enumeration keeps every key, in
 constructor order. Lean restricts each entry instead. A one-worker
 view takes the same entry at each fixed key, then takes that worker's
 view of the entry. Extending a view extends the existing entries and
-adds no keys to this map.
+adds no keys to this map. For replay, both the worker's view and
+the shared fields use one pass over the entries. Lean checks that
+mapping the values preserves the complete list of keys.
 
 The cutoff checker accepts total maps over constructors without
 payloads. It checks the initial list of keys against exactly those
@@ -624,6 +626,10 @@ in the source.
 
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
+In the [office](controls/clerks.spock) control, seven desks give
+16,384 possible assignments for two workers. Replay keeps only the
+empty assignment. Withdrawing another worker's assignment instead
+of one's own leaves an occupied desk.
 
 ### Comparing entire maps
 
