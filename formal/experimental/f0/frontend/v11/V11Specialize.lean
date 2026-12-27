@@ -988,8 +988,26 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
     return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
+/-- Resolve a generic name only in a callback position. The payload fixes
+the input type. Only Option.filter also supplies a result type. -/
+private def Ctx.payloadCallback? (c : Ctx) (ls : Locals) (r : Expr) (m : String) (args : List Arg) :
+    T (Option Arg) := do
+  let [.mk none (.mk (.path ⟨[x], _⟩) s)] := args | return none
+  if (lookup x.text ls).isSome then return none
+  let some f := c.free.generic? x.text | return none
+  let input := match ← c.infer ls none r, m with
+    | .opt u, "map" | .opt u, "and_then" | .opt u, "filter"
+    | .res u _, "map" | .res u _, "and_then" | .res _ u, "map_err" => some u
+    | _, _ => none
+  let some input := input | return none
+  let want := if m == "filter" then some Ty.bool else none
+  let item ← c.free.callbackCopy f [input] want s
+  return some (.mk none (var s item.name.text))
+
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
+  if let some arg ← c.payloadCallback? ls r m.text args then
+    return .mk (.method r m [arg]) s
   -- A local function is already a closure variant. Let the receiver decide
   -- whether it is applied here before treating the argument as an escape.
   let g ← get
