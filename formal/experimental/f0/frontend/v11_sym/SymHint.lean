@@ -1028,12 +1028,21 @@ inductive SourceTest where
   | guarded (i : Nat) (v : V) (h : Hyp)
   | full (h : Hyp)
 
+/-- Reuse the hash across lookup, insertion and table growth. Equality
+still compares the entire cube, including the order of its facts. -/
+structure SourceKey where
+  code : UInt64
+  cube : Cube
+  deriving BEq
+
+instance : Hashable SourceKey := ⟨(·.code)⟩
+
 /-- Scoped to a single step search. The last `count` hypotheses are the source invariant.
 The same cube can recur in different action arms and in the assertions on that source. -/
 structure SourceChecks where
   count : Nat
   tests : List SourceTest
-  saved : IO.Ref (Std.HashMap Cube (Option Move))
+  saved : IO.Ref (Std.HashMap SourceKey (Option Move))
 
 structure Job where
   checks : Option SourceChecks := none
@@ -1200,12 +1209,13 @@ def dead (x : Ctx) : Make (Option Move) := do
   let some checks := j.checks | return disproved x.cube x.hyps (Hyp.refuted j.T x.cube)
   let n := x.hyps.length - checks.count
   if let some i := (x.hyps.take n).findIdx? (Hyp.refuted j.T x.cube) then return some (.vacuous i)
-  let d ← match (← checks.saved.get)[x.cube]? with
+  let key : SourceKey := ⟨hash x.cube, x.cube⟩
+  let d ← match (← checks.saved.get)[key]? with
     | some d => pure d
     | none => do
       let d := disproved x.cube checks.tests (SourceTest.refuted j.T x.cube)
       -- Bound storage by the existing case budget. Eviction only repeats work.
-      checks.saved.modify fun old => if old.size ≥ j.limit then {} else old.insert x.cube d
+      checks.saved.modify fun old => if old.size ≥ j.limit then {} else old.insert key d
       pure d
   match d with
   | some (.vacuous i) => return some (.vacuous (i + n))

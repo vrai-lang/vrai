@@ -97,6 +97,10 @@ def main : IO Unit := do
   let trivial : Hyp := ⟨.model, budget, [], .lit (.bool true), true⟩
   let src := one.assume trivial
   let checks := SourceChecks.mk src.hyps.length (src.hyps.map (sourceTest j.T cube)) (← IO.mkRef {})
+  -- Force a collision with the live child. The false child's refutation
+  -- must not prune true, even if both keys have the same hash.
+  let collision : SourceKey := ⟨hash (cube.fix 0 (.bool true)), cube.fix 0 (.bool false)⟩
+  checks.saved.modify (·.insert collision (some (.vacuous 1)))
   for x in [src, src.assume trivial] do
     let some tree ← (casesUpTo 2 decided x (prune := true)).run { j with checks := some checks }
       | throw (.userError "source clause failed to prune at the exact budget")
