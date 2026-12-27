@@ -229,7 +229,17 @@ the direct check if replay fails to close. This only orders attempts.
 The CLI recipe `prove-cutoff` checks a [registry](controls/registry.spock)
 with thirteen shared channels and [stations](controls/stations.spock)
 with no shared fields. Two stations have 10,201 possible pairs of
-readings before filtering. Only the initial reading survives replay.
+readings before filtering. In the alignment check only the initial
+reading survives replay.
+
+For a map indexed by workers, each worker's entry is at its position
+in the population. Lean proves this for the complete table and for
+each restricted table. A worker at position `i` can move to position
+`j` when other workers are omitted. The projection reads the original
+entry at `i` and the restricted entry at `j`. In `reservation`, any one
+station can be occupied. The CLI recipe `prove-cutoff` checks the pair
+filter through four stations and rejects a reservation that can
+occupy two stations.
 
 An invariant can need fewer witnesses than a transition. A failure of any
 clause survives in a view containing its witnesses, so Lean checks the clauses
