@@ -150,6 +150,7 @@ partial def cellShape : Sh → Bool
 cases have to be covered. Keep small subtrees together. -/
 inductive Groups where
   | direct
+  | separate
   | split (i : Nat) (ds : List (V × Sym.Cube)) (parts : List Groups)
 
 /-- Limit search across the whole request. Spending a unit per node also
@@ -175,7 +176,10 @@ def Model.groups (m : Model) (init b : Nat) : Option (List Groups) := do
     let p := m.at_ (k + 1)
     guard (startsWell p (m.keep (k + 1)) init)
     let l := Cells.layout (k + 1) m.S
-    groupCases p (l.make 0) (l.doms.length + 1) ⟨l.doms, []⟩
+    let c := Sym.Cube.mk l.doms []
+    if let .need _ := Cells.attempt p c (l.make 0) then
+      if Cells.separate p c (l.make 0) then return Groups.separate
+    groupCases p (l.make 0) (l.doms.length + 1) c
   plan.run' 10000
 
 abbrev Proof := StateT Nat MetaM
@@ -246,7 +250,14 @@ def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b : Nat) (group
   let parts ← groups.zipIdx.mapM fun (g, k) => do
     let l := Cells.layout (k + 1) m.S
     let size := toExpr (k + 1)
-    m.groupPart (mkApp m.P size) (mkApp2 (mkConst ``Cells.state) size m.SE) (l.doms.length + 1) ⟨l.doms, []⟩ g
+    let p := mkApp m.P size
+    let s := mkApp2 (mkConst ``Cells.state) size m.SE
+    let n := l.doms.length + 1
+    let c := Sym.Cube.mk l.doms []
+    if let .separate := g then
+      let goal ← mkEq (mkApp4 (mkConst ``Cells.verify) p s (toExpr n) (toExpr c)) (mkConst ``Bool.true)
+      return ← m.theorem_ goal (← evaluated goal)
+    pure (mkAppN (mkConst ``Cells.verify_joint) #[p, s, toExpr n, toExpr c, ← m.groupPart p s n c g])
   withCurrHeartbeats do
   let bE := mkRawNatLit b
   let eq ← mkEq (mkApp3 (mkConst ``Cells.grouped) m.P m.SE bE) (mkConst ``Bool.true)

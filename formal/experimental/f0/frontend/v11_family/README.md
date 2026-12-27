@@ -149,6 +149,7 @@ under Lean's default heartbeat limit.
 | `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
 | `FamilyCells` | a simultaneous assignment for each value in a finite view |
+| `FamilyBranches` | independent checks of action alternatives, including progress |
 | `FamilyCellSteps` | step preservation for all assignments in a group |
 
 The same theorems apply to any program in the fragment. A refusal can report
@@ -175,6 +176,15 @@ the proof can use its hypothesis that the input satisfies the invariant
 without splitting on the old grants. All starts and all successors still
 have to establish the invariant. If the run needs a split or fails, the
 checker can still exclude input states that violate the invariant.
+
+In [lease renewal](controls/renewals.spock), each client's renewal
+depends on its own pending bit. The checker can split one input
+separately for each alternative, including each element of an `any`.
+Every case of every alternative must run without faults and preserve the
+invariant on every successor. To rule out deadlock this way, at least
+one alternative must have a successor under **every** case of its
+split. If no such guarantee follows, the joint check can still try
+the combinations of inputs.
 
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.

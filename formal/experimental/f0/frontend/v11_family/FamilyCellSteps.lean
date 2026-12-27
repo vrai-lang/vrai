@@ -1,4 +1,4 @@
-import FamilyCells
+import FamilyBranches
 
 /-!
 # Checking cutoff cases in groups
@@ -10,43 +10,6 @@ step obligation for every assignment that satisfies the declared invariants.
 
 namespace F0.V11.Family.Cells
 open Sym
-
-def checkAll {α : Type} (test : α → Sx Bool) : List α → Sx Bool
-  | [] => .ok true
-  | x :: xs => (test x).bind fun b => if b then checkAll test xs else .ok false
-
-theorem checkAll_ok {α : Type} {test : α → Sx Bool} {f : α → Bool}
-    (ok : ∀ x b, test x = .ok b → f x = b) :
-    ∀ {xs b}, checkAll test xs = .ok b → xs.all f = b
-  | [], _, h => by cases h; rfl
-  | x :: xs, b, h => by
-    rw [checkAll] at h
-    cases e : test x with
-    | ok a =>
-      rw [e] at h
-      rw [List.all_cons, ok x _ e]
-      cases a with
-      | false => cases h; rfl
-      | true => exact checkAll_ok ok h
-    | fault | need => rw [e] at h; cases h
-
-def holdsAll (p : Prog) (c : Cube) (s : Sv) (is : List Nat) : Sx Bool :=
-  checkAll (fun i => (sev p c budget [s] (.call i [.var 0])).bind (Sv.truth c)) is
-
-theorem holdsAll_ok {p c s is ρ b} (sat : c.Sat ρ) (h : holdsAll p c s is = .ok b) :
-    nice p is (s.inst ρ) = b := by
-  unfold holdsAll at h
-  unfold nice
-  refine checkAll_ok ?_ h
-  intro i a e
-  cases r : sev p c budget [s] (.call i [.var 0]) with
-  | ok t =>
-    rw [r] at e
-    have v : eval p budget [] (.call i [.lit (s.inst ρ)]) = .ok (V.bool a) :=
-      (sev_ok sat r).trans (congrArg _ (truth_sound sat (s := t) e))
-    rw [v]
-    cases a <;> rfl
-  | fault | need => rw [r] at e; cases e
 
 def checkNext (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
   match (sinterp p.prog c budget).rn [s] (.call p.next [.var 0]) with
@@ -94,18 +57,6 @@ theorem leaf_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok tr
       rw [e, (holdsAll_ok sat e).symm.trans pre] at h
       exact h
     | fault | need => rw [e] at h; cases h
-
-/-- A request about membership in a finite domain or a linear comparison
-can be resolved by splitting one of its inputs. The evaluator still has
-to decide the question on each branch. -/
-def refineRequest (c : Cube) : Want → Want
-  | .mark i _ => .split i
-  | .ask a =>
-    let i := a.ts.findSome? fun (_, i) => match nth c.doms i with
-      | some (.fin (_ :: _ :: _)) => some i
-      | _ => none
-    (i.map Want.split).getD (.ask a)
-  | w => w
 
 def attempt (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
   match leaf p c s with
@@ -157,9 +108,15 @@ theorem cons_of {α : Type} {f : α → Bool} {w ws} (a : f w = true) (b : ws.al
 
 def state (k : Nat) (S : Sh) : Sv := (layout k S).make 0
 
+def verify (p : Program) (s : Sv) (n : Nat) (c : Cube) : Bool :=
+  separate p c s || check p s n c
+
+theorem verify_joint {p s n c} (h : check p s n c = true) : verify p s n c = true := by
+  simp [verify, h]
+
 def sizeTest (P : Nat → Program) (S : Sh) (k : Nat) : Bool :=
   let l := layout (k + 1) S
-  check (P (k + 1)) (state (k + 1) S) (l.doms.length + 1) ⟨l.doms, []⟩
+  verify (P (k + 1)) (state (k + 1) S) (l.doms.length + 1) ⟨l.doms, []⟩
 
 def grouped (P : Nat → Program) (S : Sh) (b : Nat) : Bool :=
   (List.range b).all (sizeTest P S)
@@ -181,6 +138,8 @@ theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b : Na
   have ok := List.all_eq_true.mp small k (List.mem_range.mpr hk)
   unfold retain at pre ⊢
   rw [← eq, ← inv (k + 1)] at pre ⊢
-  exact check_ok pre sat ok
+  rcases Bool.or_eq_true_iff.mp ok with h | h
+  · exact separate_ok sat h pre
+  · exact check_ok pre sat h
 
 end F0.V11.Family.Cells
