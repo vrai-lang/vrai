@@ -20,6 +20,26 @@ impl State {
     fn aligned(self) -> Bool {
         all i: Station, j: Station { self.reading[i] == self.reading[j] }
     }
+
+    // One occupied station can appear at any position in the table.
+    action reserve(self) -> State {
+        any {
+            self,
+            {
+                require all s: Station { self.reading[s] == 0 };
+                any i: Station, j: Station {
+                    require j == i;
+                    Self { reading: self.reading.update(i, 100).update(j, 1) }
+                }
+            },
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all i: Station, j: Station {
+            (self.reading[i] != 0 && self.reading[j] != 0) ==> i == j
+        }
+    }
 }
 
 model stations {
@@ -27,4 +47,11 @@ model stations {
     init = State::init;
     next = State::next;
     invariants = [State::aligned];
+}
+
+model reservation {
+    type Station = {east, west};
+    init = State::init;
+    next = State::reserve;
+    invariants = [State::exclusive];
 }

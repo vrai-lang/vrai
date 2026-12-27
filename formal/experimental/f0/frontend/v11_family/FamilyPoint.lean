@@ -81,11 +81,21 @@ private theorem mapEntries_tab (p : V → V) (m : Nat) (f : Nat → V) :
   simp only [mapEntries, tab, List.map_map]
   rfl
 
+/-- Worker maps are tabulated in population order. Selecting an entry
+needs only the position, even when a small view renumbers its worker. -/
+private def entryAt (i : Nat) (xs : List V) : V := match xs[i]? with
+  | some (.con 0 [_, x]) => x
+  | _ => default
+
+private theorem entryAt_tab {i n} (f : Nat → V) (hi : i < n) :
+    entryAt i (tab n f) = f i := by
+  simp [entryAt, tab, List.getElem?_map, List.getElem?_range hi, pairOf]
+
 mutual
 def point (i : Nat) : Sh → V → V
   | .data rs, .con t vs => .con t (pointAt i rs t vs)
   | .keyed _ s, .list xs => .list (mapEntries (point i s) xs)
-  | .table s, .list xs => point i s ((find (atomV i) xs).getD default)
+  | .table s, .list xs => point i s (entryAt i xs)
   | .set s, .list xs => .list ((values 1 s).filter fun x => mem (instanceAt i s x) xs)
   | _, v => v
 def pointAt (i : Nat) : List (List Sh) → Nat → List V → List V
@@ -120,8 +130,7 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
     obtain ⟨f, g, rfl, rfl, h⟩ := h
     have hi := W.small _ (List.mem_of_getElem? at_)
     have hj := (List.getElem?_eq_some_iff.mp at_).1
-    simp only [point, tab_from, find_tab (Nat.zero_le i) (by omega : i < 0 + N),
-      find_tab (Nat.zero_le j) (by omega : j < 0 + is.length), Option.getD]
+    simp only [point, entryAt_tab _ hi, entryAt_tab _ hj]
     exact point_view W at_ (s := s) o (h j i at_)
   | .set s, _, _, o, h => by
     obtain ⟨xs, ys, rfl, rfl, _, _, h⟩ := h

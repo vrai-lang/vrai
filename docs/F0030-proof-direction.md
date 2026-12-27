@@ -211,7 +211,10 @@ For published
 managers update their own entries, while a transaction manager can
 write shared fields. The checker keeps all fields in individual views
 and pairs just the resource managers' map entries. Lean verifies that
-each transaction manager copies both maps unchanged. The `floor` and
+each transaction manager copies both maps unchanged. Each worker
+table lists its keys in population order. Lean proves that the entry
+at a retained worker's new position is the restriction of its entry
+at the original position. The `floor` and
 `discussion` controls check when these pairs suffice and when the
 session field must stay in the pair. With `--vary RM` the cutoff of
 two for `two_phase_btm` covers fault
