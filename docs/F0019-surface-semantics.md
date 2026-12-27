@@ -574,6 +574,17 @@ and `Nat` coercions, which are structural over tuples, sets and maps and placed 
 boundaries (`lower/nat.rs:1-8`, `lower.rs:1543-1560`), so their position decides when an error is
 raised.
 
+Once a constructor resolves, the experimental f0 reader accepts its bare name
+as a value or match pattern exactly when it has no fields. The declarations
+`A`, `A()` and `A {}` all meet that test. A constructor with fields still
+requires its payload syntax.
+
+The experimental module linker keeps every owner of a fieldless constructor.
+Two variants in the same file may share a name such as `On`. A qualified
+path or the expected field type selects the owner. Without either, the
+linker refuses the ambiguous name. Repeating it within one variant is
+still a duplicate declaration.
+
 The experimental f0 linker for [imports and effects](../formal/experimental/f0/frontend/v11/TASKS_IMPORTS.md)
 uses the declared type for a bare value in a model constant binding. As in Spock's
 `define_consts` and `path_expr`, an in-scope constant takes precedence. An otherwise
@@ -622,10 +633,23 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+A variant can have the name of an integer width. With `type u8 = | Start`,
+the experimental reader resolves `u8::Start` on the variant. In a field
+declaration such as `n: u8`, the same spelling still means an unsigned
+eight-bit integer.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
+
+When a model selects a generic state such as `Ring::<Node>::init`,
+the experimental f0 reader binds the named arguments to the struct and
+its single unconstrained inherent impl by position. The scoped linker
+resolves fields, signatures and local annotations under those bindings.
+A [control](../formal/experimental/f0/frontend/cli/generic_state.spock)
+changes just the next action. Mixing arguments across the endpoints or
+the invariant gives no verdict.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
@@ -730,13 +754,33 @@ rounds away from zero. Comparing the magnitude of the remainder with the
 distance to the next integer avoids doubling a large remainder. Taking an
 absolute value still faults if the positive numerator would overflow.
 
-The experimental f0 elaborator accepts a source variant named `Err` on the same
+Like Spock, the experimental f0 elaborator resolves a source type named
+`Result` before the built-in type. A declaration without parameters cannot
+be used as `Result<T, E>`.
+
+The elaborator accepts a source variant named `Err` on the same
 terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
 Spock can also resolve mixed uses by their expected types.
+
+A source variant can declare constructors named `Some` and `None` beside an
+`Option`. In the experimental reader, `Reply::Some(x)` and `Reply::None`
+use the tags and payloads declared by `Reply`. A bare `Some(x)` still
+constructs an `Option`, as in Spock.
+
+A qualified constructor can name a variant declared as `type Self`.
+The experimental reader resolves `Self::Open` against that declaration.
+A return type of `Self` and a `Self { ... }` record literal still refer
+to the enclosing implementation.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
+
+With experimental struct lets, the f0 module linker resolves the name in
+`let bits::Pair { right, left } = pair;` as a type. The elaborator checks
+that the value has that struct type and binds the fields by name. The
+`linked_struct_lets` group of `just exercise-some` checks a transition and
+refutes an invariant that denies its effect.
 
 When the entry file directly imports the same leaf module with different givens,
 the experimental f0 linker gives each use its own declarations, as in Spock's
@@ -760,6 +804,12 @@ evaluates every constant once at load (`compile.rs:709-731`; `Ctx.load`, `SpockI
 ConstId }`, `spock_ir/src/lib.rs:157-163`; 113 models), while Typed TLA's `range (lo hi : Int)`
 takes integers. So the pipeline is `check` with a constant evaluator interleaved, not a straight
 `check → elab → eval`.
+
+After loading constants, the experimental f0 reader evaluates calls in
+range bounds in the same closed environment. The surrounding function's
+locals are invisible. A helper may call another function. If computing
+the bound faults or needs a further bound call during elaboration, the
+reader refuses the model before search.
 
 ### Inlined functions, an action table
 
@@ -881,18 +931,34 @@ spec sets it" is stale) need `Model` and `Safe` extensions (F0018 cost table: 50
 Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
 
+A state action selected by `next` can take `self` or name the input state
+explicitly. The experimental reader binds the current state once in
+either case. The input and output must have the same state type as
+`init`.
+
 For stateful models the experimental f0 v1.1 reader accepts a single path
 in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
 a list of one, following Rust's `Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
 Bare `invariant` and `step_property` expectations stay outside the claim
-like their named forms. A model may have implicit range invariants.
+like their named forms. A named `invariant` expectation can refer to a
+predicate listed in either `invariants` or `inductive`, including a list
+inherited from a base model. A model may have implicit range invariants.
 It must list a step property before it can expect a step property failure.
+
+An invariant or terminal predicate on the state type may take `self`
+or one named parameter of that same type. The experimental reader checks
+the declared type even if another record has identical fields. A free
+assumption still takes no arguments.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
 tries finite quantifier expansion independently for each open formula.
+
+When linking an imported spec, the experimental reader recognizes
+`when` cases and the absent helper `none` in `rankings`. It still
+resolves guard and action paths. Safety lists the ranking as omitted.
 
 The experimental f0 ranking reader accepts a single `ranking(...)`, a
 single property path and a single `weakly_fair(...)` with or without
@@ -1781,6 +1847,16 @@ In a `let` or domain binder, a bare name always introduces a local, even
 inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
 first component even if `Wrap` is also a constructor. Match arms and
 `require let` still test constructors.
+
+In the experimental fallback linker, a bare constructor from a used file
+can take its type from the right operand of `==` or `!=`. For example,
+`Cs == self.pc` can name the `Cs` of the field's imported type. A local
+binding still wins. Two bare imported constructors provide no type.
+
+When an expected source variant declares `None`, the experimental
+elaborator uses its constructor position. A field of type `Option<T>`
+still gets the built-in empty option. A different variant cannot supply
+a missing `None`.
 
 Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
 `experimental-compat-profile` combines that flag with generic functions and

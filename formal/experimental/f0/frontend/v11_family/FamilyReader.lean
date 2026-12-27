@@ -93,6 +93,11 @@ theorem flatMap_relabel {T ls ds} {f : String × Decl → List String} (h : ∀ 
     (relabel T ls ds).flatMap f = ds.flatMap f := by
   simp only [relabel, List.flatMap_map, h]
 
+private theorem filterMap_relabel {T ls ds} {f : String × Decl → Option String}
+    (h : ∀ p, f (relabelOne T ls p) = f p) :
+    (relabel T ls ds).filterMap f = ds.filterMap f := by
+  simp only [relabel, List.filterMap_map, Function.comp_def, h]
+
 theorem any_relabel {T ls ds} {f : String × Decl → List String} {b : String → Bool}
     (h : ∀ p, (f (relabelOne T ls p)).any b = true → (f p).any b = true) :
     ((relabel T ls ds).flatMap f).any b = true → (ds.flatMap f).any b = true := by
@@ -104,9 +109,10 @@ theorem unreserved_relabel {T ls env cs env'} (h : unreserved env cs = .ok env')
     unreserved (reenv T ls env) cs = .ok (reenv T ls env') := by
   have clean : ls.any builtinNames.contains = false := List.any_eq_false.mpr fun x hx => by rw [free x hx]; simp
   unfold unreserved at h ⊢
-  simp only [reenv, relabel_names, lookup_relabel, List.any_append, Bind.bind, Except.bind, Pure.pure,
+  simp only [reenv, lookup_relabel, List.any_append, Bind.bind, Except.bind, Pure.pure,
     Except.pure] at h ⊢
   rw [flatMap_relabel (by rintro ⟨x, d⟩; cases d <;> rfl)]
+  rw [filterMap_relabel (by rintro ⟨x, d⟩; cases d <;> rfl)]
   rcases found : lookup "Rational" env.decls with _ | d
   all_goals try cases d
   all_goals
