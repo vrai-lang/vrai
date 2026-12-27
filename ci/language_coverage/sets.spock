@@ -1,0 +1,139 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn largest(self) -> Bool {
+        {x for x in {0, self.n}}.max() <= 1
+    }
+
+    fn smallest(self) -> Bool {
+        {x for x in {3, self.n} if x < 3}.min() <= 1
+    }
+
+    fn power_set(self) -> Bool {
+        {0, self.n} in {0, 1}.subsets()
+    }
+
+    fn flattened(self) -> Bool {
+        {{0, 1}, {self.n}}.flatten() == {0, 1}
+    }
+
+    fn empty_set(self) -> Bool {
+        ({self.n} - {0, 1}).is_empty()
+    }
+
+    fn set_size(self) -> Bool {
+        {0, 1, self.n}.len() == 2
+    }
+
+    fn every_member(self) -> Bool {
+        {0, self.n}.all(fn(x) { x < 2 })
+    }
+
+    fn some_member(self) -> Bool {
+        {0, 1}.any(fn(x) { x == self.n })
+    }
+
+    fn member_count(self) -> Bool {
+        {0, 1, 2}.count(fn(x) { x <= self.n }) <= 2
+    }
+
+    fn kept_members(self) -> Bool {
+        {0, 1, self.n}.filter(fn(x) { x > 0 }) == {1}
+    }
+
+    fn expanded(self) -> Bool {
+        {0, self.n}.flat_map(fn(x) { {x, x + 1} }) <= {0, 1, 2}
+    }
+
+    fn images(self) -> Bool {
+        {0, 1}.map(fn(x) { x + self.n }) <= {0, 1, 2}
+    }
+}
+
+model largest_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::largest];
+}
+model largest_bad { ..largest_ok; next = State::jump; }
+
+model smallest_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::smallest];
+}
+model smallest_bad { ..smallest_ok; next = State::jump; }
+
+model power_set_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::power_set];
+}
+model power_set_bad { ..power_set_ok; next = State::jump; }
+
+model flattened_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::flattened];
+}
+model flattened_bad { ..flattened_ok; next = State::jump; }
+
+model empty_set_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::empty_set];
+}
+model empty_set_bad { ..empty_set_ok; next = State::jump; }
+
+model set_size_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::set_size];
+}
+model set_size_bad { ..set_size_ok; next = State::jump; }
+
+model every_member_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::every_member];
+}
+model every_member_bad { ..every_member_ok; next = State::jump; }
+
+model some_member_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::some_member];
+}
+model some_member_bad { ..some_member_ok; next = State::jump; }
+
+model member_count_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::member_count];
+}
+model member_count_bad { ..member_count_ok; next = State::jump; }
+
+model kept_members_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::kept_members];
+}
+model kept_members_bad { ..kept_members_ok; next = State::jump; }
+
+model expanded_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::expanded];
+}
+model expanded_bad { ..expanded_ok; next = State::jump; }
+
+model images_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::images];
+}
+model images_bad { ..images_ok; next = State::jump; }
