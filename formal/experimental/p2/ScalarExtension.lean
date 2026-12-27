@@ -14,6 +14,11 @@ def binary (k out : Lex.Kind) (x y : Option Reading) : Option Reading := do
   guard (b.1.kind == k)
   return (⟨out,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
 
+def negate (x : Option Reading) : Option Reading := do
+  let a ← x
+  guard (a.1.kind == .flag)
+  return (a.1,node [a.2])
+
 def pairSize := node [leaf,leaf]
 
 def membership (x : Option Reading) (i j : Int) : Option Reading := do
@@ -60,6 +65,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .eq a b) _ | .mk (.binary .ne a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
+    | .mk (.unary .not a) _ => negate (child a)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
     | _ => do
@@ -220,6 +226,30 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
               | exact notLess j i
               | exact integerEq i j
               | exact integerNe i j
+
+theorem negateResult (x : Result mode bs ctx l s ρ a .flag u ta) :
+    Result mode bs ctx l s ρ (.mk (.unary .not a) sp) .flag (node [u]) (.negate ta) := by
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .flag
+  · intros; rfl
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,eq,⟨ev⟩⟩ := x.proof scope Φ
+    cases Option.some.inj eq
+    exact ⟨.bool,rfl,⟨.negate ev⟩⟩
+  · intro xs n hn depth δ
+    simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hn
+    obtain ⟨m,rfl⟩ : ∃ m, n = m+1 := ⟨n-1,by omega⟩
+    have run := x.run xs m (by omega) depth δ
+    rw [SourceSem.eval,Machine.Term.evalIn]
+    simp only [SourceSem.support]
+    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at run ⊢
+    cases run with
+    | fault => exact .fault
+    | ok same => cases same with | flag b => exact .ok (.flag (!b))
 
 theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :

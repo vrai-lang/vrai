@@ -55,9 +55,21 @@ private theorem derive
     unfold read at ok
     try dsimp only at ok
     split at ok
-    -- Handle membership and the B1 core separately, then the shared
+    -- Handle negation, membership and the B1 core separately, then the shared
     -- operand hints and recursive reads.
-    rotate_right 2
+    rotate_right 3
+    · simp only [negate,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,_,kind,eq⟩ := ok
+      cases eq
+      have ax := ih hx
+      rw [eq_of_beq kind] at ax ⊢
+      intro d hd w nw
+      simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
+      obtain ⟨j,rfl⟩ : ∃ j, d = j+1 := ⟨d-1,by omega⟩
+      obtain ⟨ta,ra,pa⟩ := ax j (by omega) none (by decide)
+      refine ⟨.negate ta,?_,negateResult pa⟩
+      rw [visit]
+      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra] <;> rfl
     · split at ok <;> try contradiction
       simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at ok
