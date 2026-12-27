@@ -309,6 +309,7 @@ EXERCISES = {
     "within.deadline": ("history_pairs", "on_time", "A step to 1 meets the deadline. A change to 3 consumes the allowance before readiness."),
     "bounded.leads_to": ("history_pairs", "respond_again", "The trigger is reached after startup. The route from 1 directly to 2 meets the bound. A detour through 3 is late."),
     "helper.qualified": ("via_helper", "via_helper", "The qualified call forwards the goal of reaching 1. Only the fair toggle can reach it."),
+    "predicate.closure": ("via_closure", "via_closure", "The predicate reads the changing state. The toggle reaches 1 while the jump cycle skips it."),
 }
 
 

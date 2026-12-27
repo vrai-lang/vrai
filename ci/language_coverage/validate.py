@@ -45,7 +45,7 @@ TARGET = {
 ALL = CASES | additions()
 LINEAR = {name for stem, name, _ in EXERCISES.values() if stem == "linear"}
 HISTORY = {name for stem, name, _ in EXERCISES.values() if stem == "history_pairs"}
-TEMPORAL = ("via_helper",)
+TEMPORAL = ("via_helper", "via_closure",)
 FAIR_EXIT = (,)
 for key, (stem, name, _) in EXERCISES.items():
     if stem in TEMPORAL + FAIR_EXIT:
