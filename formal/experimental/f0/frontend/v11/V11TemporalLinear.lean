@@ -280,10 +280,10 @@ def layers (c : TemporalContext) (s : Space) : Option (Array Nat × Map Way) := 
 /-- Group states with a common label that agree on every atom. Include every marked
     transition from every member, even when two members have different successors.
     The overapproximation can lose proofs. It never supplies a counterexample. -/
-def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) : Option Space := do
+def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
+    Option (Space × Array Nat) := do
   let mut classes : Std.HashMap (Nat × List Bool) Nat := ∅
   let mut reps : Array V := #[]
-  let mut number : Std.TreeMap V Nat V.cmp := ∅
   let mut ids : Array Nat := #[]
   for i in [0:s.states.size] do
     let v := s.states[i]!
@@ -299,7 +299,14 @@ def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) : Opti
       classes := classes.insert key k
       reps := reps.push v
     ids := ids.push k
-    number := number.insert v k
+  -- A concrete space already indexes each state by position. Reuse
+  -- the tree when it covers precisely these states, keeping the
+  -- original insertion order for repeated or differently indexed inputs.
+  let number := if s.number.size == ids.size &&
+      s.number.all (fun v i => s.states[i]?.any (v.same ·)) then
+    s.number.map fun _ i => ids[i]!
+  else
+    s.states.zipIdx.foldl (fun m (v, i) => m.insert v ids[i]!) (∅ : Std.TreeMap V Nat V.cmp)
   let mut next : Out := .replicate reps.size #[]
   let mut seen : Std.HashSet (Nat × Nat × Nat) := ∅
   for i in [0:s.states.size] do
@@ -309,7 +316,7 @@ def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) : Opti
       unless seen.contains (a, b, marks) do
         seen := seen.insert (a, b, marks)
         next := next.modify a (·.push (b, marks))
-  pure ⟨reps, number, next⟩
+  pure (⟨reps, number, next⟩, ids)
 
 /-- Label the reply-free graph, from the bottom components up. Each
 level picks one fairness clause in source order. A component can stay at
@@ -361,30 +368,39 @@ private def combineMarks (row : Array (Nat × Nat)) : Array (Nat × Nat) := Id.r
 
 /-- Lift a node assignment back to all concrete members of each class.
 The arc list describes the quotient and cannot serve a one-piece checker. -/
-private def expand (s q : Space) (proof : Proof) : Proof :=
-  let rows := s.states.toList.filterMap fun v => do
-    let id ← q.number.get? v
+private def expand (s q : Space) (ids : Array Nat) (proof : Proof) : Proof :=
+  -- The quotient already assigned a class to each input position. If a
+  -- state occurred twice, keep the map's last assignment as before.
+  let distinct := q.number.size == ids.size
+  let rows := s.states.toList.zipIdx.filterMap fun (v, i) => do
+    let id ← if distinct then ids[i]? else q.number.get? v
     let representative ← q.states[id]?
     let row ← proof.nodes.find representative
     pure (v, row)
   { proof with nodes := treeOf rows }
 
+/-- The goal of a one-state response or recurrence. Both response spellings
+give the same outer always and body in Form.plain. Keep the original formula
+and its predicate indices for the product and replay. -/
+def responseGoal : Form Nat → Option (Form Nat)
+  | .leadsTo p q | .always (.implies p (.eventually q)) =>
+    if p.still && q.still then some q else none
+  | .always (.eventually q) => if q.still then some q else none
+  | _ => none
+
 /-- For a response, stop the component walk at the reply. Restore all
 steps for the quotient and check the body from every class. -/
 def responseProduct (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
     (part : Form Nat) (limit : Nat) : Option (Nat × Proof) := do
-  let goal ← match part with
-    | .leadsTo p q => do guard (p.still && q.still); pure q
-    | .always (.eventually q) => do guard q.still; pure q
-    | _ => none
+  let goal ← responseGoal part
   let .always body := part.plain | none
   let waiting := s.states.mapIdx fun i v =>
     if goal.plain.value (j.reads · v) [] [] then #[] else s.next[i]!
   let labels := responseLevels (fairConds 0 c.fairness.clauses).toArray waiting
   let one := { j with form := part }
-  let q ← quotient s labels one limit
+  let (q, ids) ← quotient s labels one limit
   let p ← judge c { q with next := q.next.map combineMarks } ways one body q.states.toList
-  pure (q.states.size, expand s q p)
+  pure (q.states.size, expand s q ids p)
 
 def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
     (part : Form Nat) (limit : Nat) : Option Proof :=
@@ -412,9 +428,9 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
     pure (s, labels, ways)
   fun j => do
     let (s, labels, ways) ← setup
-    let q ← quotient s labels j limit
+    let (q, ids) ← quotient s labels j limit
     let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
-    pure (expand s q proof)
+    pure (expand s q ids proof)
 
 /-- What `Search.judge` says of each property, from this search where it has a proof. Only for the others does the older
     one run, which also tells why there is none. -/

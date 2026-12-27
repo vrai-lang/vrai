@@ -1,0 +1,45 @@
+// The split proof preserves the square across a flag change, but cannot
+// derive the source declaration by evaluating a symbolic product.
+struct Counter {
+    n: Int,
+    flag: Bool,
+}
+
+impl Counter {
+    action init() -> Counter { Counter { n: 1, flag: false } }
+    action flip(self) -> Counter { Self { ..self, flag: !self.flag } }
+
+    fn valid(self) -> Bool {
+        self.n >= 0 && self.n * self.n >= 0
+    }
+}
+
+model retry_whole {
+    init = Counter::init;
+    next = Counter::flip;
+    invariants = [Counter::valid];
+    deadlock = false;
+}
+
+// Reset changes one conjunct's input. The split proof can reuse the
+// unchanged queue predicate without enumerating its payloads at the step.
+struct Queue {
+    entries: Seq<Option<Int>>,
+    pending: Int,
+}
+
+impl Queue {
+    action init() -> Queue { Queue { entries: [Some(1)], pending: 1 } }
+    action reset(self) -> Queue { Self { ..self, pending: 0 } }
+
+    fn valid(self) -> Bool {
+        self.entries.elements().len() == 1 && (self.pending == 0 || self.pending == 1)
+    }
+}
+
+model retry_split {
+    init = Queue::init;
+    next = Queue::reset;
+    invariants = [Queue::valid];
+    deadlock = false;
+}

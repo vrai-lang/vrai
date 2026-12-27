@@ -5543,3 +5543,100 @@ fn symbolic_action_checks_share_queries_without_hiding_faults_or_violations() {
     };
     assert_eq!(queries(8), queries(2), "safe alternatives should share a solver query");
 }
+
+#[test]
+fn sparse_symbolic_updates_share_the_state_and_keep_the_selected_branch() {
+    use spock_ir::Value::Int;
+    let source = r#"
+struct State { x: Int, y: Int, kept: Int }
+impl State {
+    action init() -> State { State { x: 0, y: 0, kept: 7 } }
+    action left(self) -> State { Self { ..self, x: 1 } }
+    action right(self) -> State { Self { ..self, y: 2 } }
+    action blocked(self) -> State {
+        require self.x == 9;
+        Self { ..self, x: 3 }
+    }
+    action next(self) -> State { any { self.left(), self.blocked(), self.right(), self } }
+    fn consistent(self) -> Bool { self.kept == 7 && self.x != 3 && (self.x == 0 || self.y == 0) }
+    fn no_right(self) -> Bool { self.y == 0 }
+}
+model both { init = State::init; next = State::next; invariants = [State::consistent]; }
+model wrong { ..both; invariants = [State::no_right]; }
+"#;
+    let check = |model, depth| {
+        check_symbolic(
+            &load_inline(source, Some(model)),
+            &SymbolicOptions { depth, dump_smt: true, ..Default::default() },
+        )
+    };
+    let one = check("both", 1);
+    assert_eq!(one.outcome, SymbolicOutcome::Ok);
+    for (model, depth, expected) in
+        [("wrong", 1, vec![Int(0), Int(2), Int(7)]), ("both", 2, vec![Int(1), Int(2), Int(7)])]
+    {
+        let report = check(model, depth);
+        let SymbolicOutcome::InvariantViolated { trace, .. } = report.outcome else {
+            panic!("missing violation for {model}: {:?}", report.outcome);
+        };
+        assert_eq!(trace.len(), depth + 1);
+        assert_eq!(trace[depth].fields, expected);
+    }
+    // The transition should describe each successor once per query, regardless
+    // of how many alternatives copy the untouched fields.
+    let script = one.smt.unwrap();
+    let widths: Vec<_> = script
+        .split("(check-sat)")
+        .map(|q| q.matches("(= s_1 ").count())
+        .filter(|&n| n > 0)
+        .collect();
+    assert!(!widths.is_empty() && widths.iter().all(|&n| n == 1), "{widths:?}");
+}
+
+#[test]
+fn small_elevator_keeps_all_four_induction_counterexamples() {
+    let p = load_spec("elevator.spock", Some("safety_small"));
+    let opts = ProveOptions { no_cache: true, workers: 2, ..Default::default() };
+    let report = prove(&p, &opts);
+    let ProveOutcome::Failed { failures } = report.outcome else {
+        panic!("expected induction counterexamples, got {:?}", report.outcome);
+    };
+    assert_eq!(failures.len(), 4);
+    for (action, part) in [("enter", 3), ("exit", 1), ("move", 2), ("dispatch", 2)] {
+        let label = format!("State::{action}_elevator preserves State::safety_invariant#{part}");
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.label == label && f.cti.pre.is_some() && f.cti.post.is_some()),
+            "missing {label}, unresolved {:?}",
+            report.unknowns
+        );
+    }
+    assert!(report.unknowns.is_empty());
+}
+
+#[test]
+fn one_dense_update_keeps_the_branch_relation() {
+    // More copies than writes overall, but the last arm writes two of three.
+    let source = r#"
+struct State { x: Int, y: Int, z: Int }
+impl State {
+    action init() -> State { State { x: 0, y: 0, z: 0 } }
+    action next(self) -> State {
+        any { Self { ..self, x: 1 }, Self { ..self, y: 1 }, Self { ..self, x: 2, y: 3 } }
+    }
+    fn at_most_one(self) -> Bool { self.x == 0 || self.y == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::at_most_one]; }
+"#;
+    let report = check_symbolic(
+        &load_inline(source, Some("m")),
+        &SymbolicOptions { depth: 1, dump_smt: true, ..Default::default() },
+    );
+    let SymbolicOutcome::InvariantViolated { trace, .. } = report.outcome else {
+        panic!("missing two-field update: {:?}", report.outcome);
+    };
+    assert_eq!(trace.len(), 2);
+    assert_eq!(trace[1].fields, [2, 3, 0].map(spock_ir::Value::Int));
+    assert!(report.smt.unwrap().split("(check-sat)").any(|q| q.matches("(= s_1 ").count() == 3));
+}

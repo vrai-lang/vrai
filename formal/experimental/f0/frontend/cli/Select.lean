@@ -645,10 +645,7 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
     Each such choice therefore needs at least the stutter arc at every reachable state. -/
 private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
   let parts := f.conjuncts
-  if parts.all (fun
-    | .always (.eventually q) => q.still
-    | .leadsTo p q => p.still && q.still
-    | _ => false) then
+  if parts.all (fun f => (F0.V11.Search.Linear.responseGoal f).isSome) then
     (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
   else 0
 
@@ -1113,21 +1110,25 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     let requests := quotientRequests c.fair states rs
     let holding := c.judged.filter (word ·.at_ == "holds")
     let proofs := if holding.isEmpty then [] else layered c.temporal states holding (byEnabled := true)
-    if proofs.isEmpty && requests.isEmpty then
+    if !proofs.isEmpty || !requests.isEmpty then
+      let some ms ← sample s states.toArray | return false
+      if !proofs.isEmpty then
+        write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+      if !requests.isEmpty then
+        write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+      let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
+      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
+      return true
+    -- A cycle need not have a fair stutter. If layers gave no proof,
+    -- try the same bounded suffix search as for an explicit leads_to.
+    unless recurring && holding.any (fun j =>
+        j.form.conjuncts.all fun f => (F0.V11.Search.Linear.responseGoal f).isSome) do
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
       let why := if holding.isEmpty && rs.isEmpty then noSearch states.length
         else if !holding.isEmpty && !rs.isEmpty then s!"{noSearch states.length}, no layered proof or fair quotient selected"
         else if !holding.isEmpty then s!"{noSearch states.length}, no layered proof selected"
         else s!"{noSearch states.length}, no fair quotient selected"
       return ← skipped (unread s.plan s.model why ks) c.asks
-    let some ms ← sample s states.toArray | return false
-    if !proofs.isEmpty then
-      write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
-    if !requests.isEmpty then
-      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
-    let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
-    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
-    return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
       certifyMap (claim (.violation cert.states cert.failure)) cert

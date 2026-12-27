@@ -22,6 +22,11 @@ fn load(source: &str) -> Program {
         .unwrap_or_else(|e| panic!("{}", e.render("proof.spock", source)))
 }
 
+fn load_ghost(source: &str) -> Program {
+    spock_types::load_ghost_fixture("proof.spock", source, "m")
+        .unwrap_or_else(|e| panic!("{}", e[0].render("proof.spock", source)))
+}
+
 fn solvers() -> Vec<Solver> {
     let mut out = vec![Solver::Z3];
     if std::process::Command::new("cvc5").arg("--version").output().is_ok() {
@@ -355,7 +360,7 @@ model m {
     inductive = [State::observable_bisimulation];
 }
 "#;
-    let p_bisim = load(bisim);
+    let p_bisim = load_ghost(bisim);
 
     // Part B: Verify COI actually projects BOTH dead `#field`s out of `State` EVEN THOUGH both
     // `next` and `observable_bisimulation` use `let State { obs_a, obs_b, .. } = self;`!
@@ -743,7 +748,7 @@ model m {
     inductive = [State::mutex];
 }
 "#;
-    let p_rg = load(range_ghost);
+    let p_rg = load_ghost(range_ghost);
     let coi_rg = spock_ir::coi::project_dead_fields(&p_rg)
         .expect("range-aware COI must project dead #entered: Seq<Proc>");
     assert_eq!(coi_rg.dead_fields, vec!["#entered"]);
@@ -786,7 +791,7 @@ model m {
     properties = [eventually(State::reaches_two)];
 }
 "#;
-    let p_lg = load(liveness_ghost);
+    let p_lg = load_ghost(liveness_ghost);
     let coi_lg = spock_ir::coi::project_dead_fields(&p_lg)
         .expect("ghost-only COI must project dead #audit on liveness+fairness model");
     assert_eq!(coi_lg.dead_fields, vec!["#audit"]);
@@ -828,7 +833,7 @@ model m {
     properties = [eventually(State::reaches_two)];
 }
 "#;
-    let p_gs = load(ghost_stutter_struct);
+    let p_gs = load_ghost(ghost_stutter_struct);
     assert!(
         spock_ir::coi::project_dead_fields(&p_gs).is_none(),
         "COI must NOT project #audit when a liveness transition modifies ONLY #audit via Struct literal"

@@ -200,22 +200,30 @@ def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
     | .nat, _, .lit (.int z) => if isNeg z then pure (.store want c) else pure c
     | _, _, _ => pure (.store want c)
 
-/-- An integer over literals, evaluated constants and closed calls, for a range bound. -/
+/-- What a declared type may call in a range bound: nothing. Spock lowers the fields, constructors and aliases before
+it knows a function, and a signature before the functions after it. -/
+def noCall : List (String × Decl) → Expr → M Int := fun _ => fun | .mk _ s => no "range bound" s
+
+/-- The environment in which a declared type is read. -/
+def Env.declared (env : Env) : Env := { env with boundCall := noCall }
+
+/-- An integer over literals, evaluated constants and closed calls, for a range bound. Spock evaluates each bound as a
+constant, so every operand and every result on the way must fit in 64 signed bits, not only the last one. -/
 def bound (env : Env) : Nat → Expr → M Int
   | 0, _ => .error .fuel
   | n + 1, .mk k s => do
     let z ← match k with
       | .int z => pure z
       | .path ⟨[x], _⟩ => match lookup x.text env.consts with
-        | some (_, .int z) => pure z
+        | some (t, .int z) => if t.integral then pure z else no "range bound type" s
         | _ => throw (.name x.text)
       | .call .. => env.boundCall env.decls (.mk k s)
-      | .unary .neg e => return -(← bound env n e)
-      | .binary .add a b => return (← bound env n a) + (← bound env n b)
-      | .binary .sub a b => return (← bound env n a) - (← bound env n b)
-      | .binary .mul a b => return (← bound env n a) * (← bound env n b)
+      | .unary .neg e => do pure (-(← bound env n e))
+      | .binary .add a b => do pure ((← bound env n a) + (← bound env n b))
+      | .binary .sub a b => do pure ((← bound env n a) - (← bound env n b))
+      | .binary .mul a b => do pure ((← bound env n a) * (← bound env n b))
       | _ => no "range bound" s
-    if ile (lowest true 64) z && ile z (highest true 64) then pure z else no "literal" s
+    if ile (lowest true 64) z && ile z (highest true 64) then pure z else no "range bound overflow" s
 
 def fixedWidth : String → Option (Bool × Nat)
   | "u8" => some (false, 8) | "u16" => some (false, 16)
@@ -235,7 +243,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
-      | none, some t => typeOf { env with owner := "" } n t
+      | none, some t => typeOf { env.declared with owner := "" } n t
       | none, none => match name with
         | "Bool" => pure .bool
         | "Int" => pure .int
@@ -265,6 +273,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
     | .range a b inc => do
       let lo ← bound env n a
       let hi ← bound env n b
+      -- One below the least integer is below every `lo`.
       let hi := if inc then hi else hi - 1
       if ile lo hi then pure (.range lo hi) else no "empty range" s
     | _ => no "type" s
@@ -280,12 +289,12 @@ def decl (env : Env) (i : Nat) : M Decl :=
   match nth env.decls i with | some (_, d) => pure d | none => .error (.frame "declaration")
 
 def fieldTypes (env : Env) (fs : List FieldDecl) : M (List (String × Ty)) :=
-  fs.mapM fun f => do pure (f.name.text, ← typeOf env depth f.ty)
+  fs.mapM fun f => do pure (f.name.text, ← typeOf env.declared depth f.ty)
 
 /-- Constructor argument types, with names where the payload has them. -/
 def payload (env : Env) : Payload → M (List (String × Ty))
   | .none => pure []
-  | .positional ts => ts.mapM fun t => do pure ("", ← typeOf env depth t)
+  | .positional ts => ts.mapM fun t => do pure ("", ← typeOf env.declared depth t)
   | .named fs => fieldTypes env fs
 
 def signature (env : Env) (i : Nat) : M (List (List (String × Ty))) := do
@@ -829,9 +838,9 @@ def Rec.arguments (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnIt
   unless f.typeParams.isEmpty do no "generic function" s
   unless args.length == f.params.length do no "argument count" s
   (f.params.zip args).mapM fun (.mk _ t _, e) => do
-    r.check ls (← typeOf { env with owner } depth t) e
+    r.check ls (← typeOf { env.declared with owner } depth t) e
 
-def result (env : Env) (owner : String) (f : FnItem) : M Ty := typeOf { env with owner } depth f.ret
+def result (env : Env) (owner : String) (f : FnItem) : M Ty := typeOf { env.declared with owner } depth f.ret
 
 /-- A declared self occupies the first argument of a qualified call. -/
 private def Rec.pathArgs (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnItem)
@@ -2107,7 +2116,7 @@ def unreserved (env : Env) (consts : List String) : M Env := do
 /-! ## Linking the reached functions -/
 
 def parameters (env : Env) (c : Callable) : M Locals := do
-  let ps ← c.item.params.mapM fun | .mk x t _ => do pure (x.text, ← typeOf env depth t)
+  let ps ← c.item.params.mapM fun | .mk x t _ => do pure (x.text, ← typeOf env.declared depth t)
   let self ← match c.item.selfParam with
     | some _ => match declAt env c.owner with
       | some i => pure [("self", Ty.data i)]
@@ -2125,14 +2134,14 @@ def compileFn (env : Env) (c : Callable) : M Core := do
   let env := scopeOf env c
   unless c.item.typeParams.isEmpty do throw (.frame "generic function")
   let ls ← parameters env c
-  let ret ← typeOf env depth c.item.ret
+  let ret ← typeOf env.declared depth c.item.ret
   (elaborator elabFuel env).check ls ret (functionBody env ret c.item)
 
 def compileAct (env : Env) (c : Callable) : M Act := do
   let env := scopeOf env c
   unless c.item.typeParams.isEmpty do throw (.frame "generic function")
   let ls ← parameters env c
-  (elaborator elabFuel env).act ls (← typeOf env depth c.item.ret)
+  (elaborator elabFuel env).act ls (← typeOf env.declared depth c.item.ret)
     (.mk (.block c.item.body) c.item.span)
 
 /-- A table entry, by table (`true` for actions) and index. -/
@@ -2197,5 +2206,104 @@ def link (env : Env) (roots : List Entry) : M Prog := do
       | some (.inr a) => a
       | _ => .unused
     defs := [] }
+
+/-! ## Range bounds that nothing reaches
+
+Spock evaluates the bounds of every range type in the declarations before the first state, also in a function that
+nothing calls and in an alias that nothing names. So one that overflows is an error of every model of the source. `link`
+reads only what the roots reach, and `linkModel` checks the bounds in the rest. A bound that cannot be read could
+overflow, so it refuses the model too. A generic function has no bounds until a call makes a copy of it. -/
+
+namespace Bounds
+
+/-- A place that can hold a type. Patterns hold none. -/
+inductive Node where
+  | type (t : TypeExpr)
+  | expr (e : Expr)
+
+def ofArg : Arg → Node | .mk _ e => .expr e
+
+def ofBinder : Binder → Node
+  | .mk _ (.in_ e) _ => .expr e
+  | .mk _ (.type t) _ => .type t
+
+def ofStmt : Stmt → List Node
+  | .let_ _ t e _ => t.toList.map .type ++ [.expr e]
+  | .require e _ | .requireLet _ e _ => [.expr e]
+
+def ofBlock : Block → List Node
+  | .mk ss e _ => ss.flatMap ofStmt ++ [.expr e]
+
+def ofParam : Param → Node | .mk _ t _ => .type t
+
+/-- The types and expressions directly inside, one arm for each constructor, so that a new one cannot be passed over. -/
+def parts : Node → List Node
+  | .type (.mk k _) => match k with
+    | .path _ ts | .anyTrait _ ts | .tuple ts => ts.map .type
+    | .fnType ts t => ts.map .type ++ [.type t]
+    | .range a b _ => [.expr a, .expr b]
+  | .expr (.mk k _) => match k with
+    | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue | .hole => []
+    | .genericPath _ ts _ => ts.map .type
+    | .tuple xs | .set xs | .seq xs => xs.map .expr
+    | .setOf v bs f | .seqOf v bs f => .expr v :: bs.map ofBinder ++ f.toList.map .expr
+    | .map xs => xs.flatMap fun (a, b) => [.expr a, .expr b]
+    | .mapOf a b bs => .expr a :: .expr b :: bs.map ofBinder
+    | .struct _ ts fs base => ts.map .type ++ fs.filterMap (fun (_, e) => e.map .expr) ++ base.toList.map .expr
+    | .call f xs => .expr f :: xs.map ofArg
+    | .method r _ xs => .expr r :: xs.map ofArg
+    | .field e _ | .component e _ _ | .unary _ e | .try_ e => [.expr e]
+    | .index a b | .binary _ a b | .range a b _ => [.expr a, .expr b]
+    | .if_ c t e => .expr c :: ofBlock t ++ e.toList.map .expr
+    | .match_ e as => .expr e :: as.map fun | .mk _ b _ => .expr b
+    | .guardedMatch e as => .expr e :: as.flatMap fun | (.mk _ b _, g) => .expr b :: g.toList.map .expr
+    | .block b | .within _ b => ofBlock b
+    | .quant _ bs b | .any bs (.block b) => bs.map ofBinder ++ ofBlock b
+    | .any bs (.arms es) => bs.map ofBinder ++ es.map .expr
+    | .random _ e b => .expr e :: ofBlock b
+    | .closure ps e => ps.map ofParam ++ [.expr e]
+    | .lambda _ ps t e => ps.flatMap (fun | .mk _ t _ => t.toList.map .type) ++ t.toList.map .type ++ [.expr e]
+
+/-- Both ends of every range type in a node have a value. The range may be empty. -/
+def check (env : Env) : Nat → Node → M Unit
+  | 0, _ => .error .fuel
+  | n + 1, x => match x with
+    | .type (.mk (.range a b _) _) => do
+      let _ ← bound env depth a
+      let _ ← bound env depth b
+      pure ()
+    | x => (parts x).forM (check env n)
+
+def checkAll (env : Env) (xs : List Node) : M Unit := xs.forM (check env depth)
+
+/-- The signature and the body of a function that is not compiled. -/
+def callable (env : Env) (c : Callable) : M Unit := do
+  if c.item.typeParams.isEmpty then
+    checkAll env.declared (.type c.item.ret :: c.item.params.map ofParam)
+    checkAll env (ofBlock c.item.body)
+
+/-- What `link` did not compile. -/
+def rest (env : Env) (p : Prog) : M Unit := do
+  checkAll env.declared (env.aliases.map (.type ·.2))
+  (env.funcs.zip p.funcs).forM fun | (c, .unused) => callable env c | _ => pure ()
+  (env.acts.zip p.acts).forM fun | (c, .unused) => callable env c | _ => pure ()
+
+end Bounds
+
+/-- The program of a model: what the roots reach, if every range bound of the source has a value. -/
+def linkModel (env : Env) (roots : List Entry) : M Prog := do
+  let p ← link env roots
+  Bounds.rest env p
+  pure p
+
+theorem linkModel_link {env roots p} (h : linkModel env roots = .ok p) : link env roots = .ok p := by
+  unfold linkModel at h
+  cases e : link env roots with
+  | error => rw [e] at h; cases h
+  | ok q =>
+    rw [e] at h
+    cases r : Bounds.rest env q with
+    | error => simp only [Bind.bind, Except.bind, r] at h; cases h
+    | ok => simp only [Bind.bind, Except.bind, r, Pure.pure, Except.pure] at h; exact h
 
 end F0.V11

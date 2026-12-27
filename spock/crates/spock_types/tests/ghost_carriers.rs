@@ -35,6 +35,14 @@ fn refuses(source: &str, reason: &str) {
     assert!(d.message.contains(reason), "expected {reason}, got {}", d.message);
 }
 
+#[cfg(feature = "test-ghost-fixtures")]
+#[test]
+fn fixture_loading_still_rejects_a_monitor_that_blocks_the_workload() {
+    let blocking = SOURCE.replace("{ (Book", "{ require self.last == 0; (Book");
+    let errors = spock_types::load_ghost_fixture("ghost.spock", &blocking, "m").unwrap_err();
+    assert!(errors[0].message.contains("ghost operation"), "{errors:?}");
+}
+
 #[test]
 fn keyed_results_can_feed_ghost_updates_without_committing() {
     if !cfg!(feature = "experimental-ghost-carriers") {
