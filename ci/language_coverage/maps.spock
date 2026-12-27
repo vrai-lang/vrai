@@ -1,0 +1,117 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn has_key(self) -> Bool {
+        {0 -> 5, 1 -> 6}.contains_key(self.n)
+    }
+
+    fn key_set(self) -> Bool {
+        {self.n -> 5, 3 -> 6}.keys() <= {0, 1, 3}
+    }
+
+    fn removed(self) -> Bool {
+        {0 -> 5, 1 -> 6}.remove(self.n).len() == 1
+    }
+
+    fn empty_map(self) -> Bool {
+        {self.n -> 5}.remove(0).remove(1).is_empty()
+    }
+
+    fn map_size(self) -> Bool {
+        {0 -> 5, 1 -> 6}.update(self.n, 7).len() == 2
+    }
+
+    fn replaced(self) -> Bool {
+        {3 -> 9}.update(3, self.n)[3] <= 1
+    }
+
+    fn every_entry(self) -> Bool {
+        {0 -> 0, 1 -> self.n}.all(fn(k, v) { v <= k })
+    }
+
+    fn some_entry(self) -> Bool {
+        {0 -> 1, 1 -> 2}.any(fn(k, v) { k == self.n && v == k + 1 })
+    }
+
+    fn kept_entries(self) -> Bool {
+        {0 -> 1, 1 -> self.n}.filter(fn(k, v) { k < v }) == {0 -> 1}
+    }
+
+    fn shifted(self) -> Bool {
+        {3 -> 1, 4 -> 2}.map_values(fn(v) { v + self.n })[4] <= 3
+    }
+}
+
+model has_key_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::has_key];
+}
+model has_key_bad { ..has_key_ok; next = State::jump; }
+
+model key_set_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::key_set];
+}
+model key_set_bad { ..key_set_ok; next = State::jump; }
+
+model removed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::removed];
+}
+model removed_bad { ..removed_ok; next = State::jump; }
+
+model empty_map_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::empty_map];
+}
+model empty_map_bad { ..empty_map_ok; next = State::jump; }
+
+model map_size_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::map_size];
+}
+model map_size_bad { ..map_size_ok; next = State::jump; }
+
+model replaced_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::replaced];
+}
+model replaced_bad { ..replaced_ok; next = State::jump; }
+
+model every_entry_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::every_entry];
+}
+model every_entry_bad { ..every_entry_ok; next = State::jump; }
+
+model some_entry_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::some_entry];
+}
+model some_entry_bad { ..some_entry_ok; next = State::jump; }
+
+model kept_entries_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::kept_entries];
+}
+model kept_entries_bad { ..kept_entries_ok; next = State::jump; }
+
+model shifted_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::shifted];
+}
+model shifted_bad { ..shifted_ok; next = State::jump; }
