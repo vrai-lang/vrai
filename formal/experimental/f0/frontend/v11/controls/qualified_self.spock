@@ -1,0 +1,24 @@
+type Self = | Open | Closed
+type Other = | Locked
+
+struct Door { open: Bool }
+impl Door {
+    action start() -> Door { Door { open: false } }
+    action step(self) -> Self {
+        let flag = match Self::Open { Self::Open => true, _ => false };
+        Self { open: flag }
+    }
+    fn consistent(self) -> Bool { !self.open || Self::Open != Self::Closed }
+    fn shut(self) -> Bool { !self.open }
+}
+
+model opens {
+    init = Door::start;
+    next = Door::step;
+    invariants = [Door::consistent];
+}
+
+model stays_shut {
+    ..opens;
+    invariants = [Door::shut];
+}
