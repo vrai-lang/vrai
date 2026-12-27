@@ -529,6 +529,62 @@ private theorem single {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List
     cases e
     exact .inr ⟨y, List.mem_cons_self, writes_sound (ta N) (fun t h e => returned hi has r t h e) writes (.cons rfl (.cons rfl .nil)) H⟩
 
+/-- A guard before the choice has its own positive witnesses. Keep
+them even when the chosen worker's write is invisible in a view. -/
+private def guardedCost (fs : List Core) (ts : List Act) (S : Sh) : Nat → Act → Wa → Nat
+  | n + 1, .require c a, w =>
+    match wid fs (n+2) [S] c, widA fs ts S (n+2) [S] a with
+    | some wc, some wa => wc.t.getD 0 + guardedCost fs ts S n a wa
+    | _, _ => w.to
+  | n, a, w => singleCost fs (n+1) ts S a w
+
+private theorem guarded {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
+    (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts)
+    (hw : widA fs ts S (n+2) Γ a = some w) (le : n+2 ≤ k)
+    (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
+    (step : Has (run (P N) k env (fillA N a)) (.to u)) :
+    Seen N Γ env (some (guardedCost fs ts S n a w)) fun is vs =>
+      Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u) ∨
+      ∃ y ∈ vs, Rel N is S u y := by
+  induction n generalizing a w k with
+  | zero => exact single (n := 0) T ta hw le input step
+  | succ n ih =>
+    cases a <;> try exact single (n := n+1) T ta hw le input step
+    rename_i c a
+    rcases input with ⟨_, h⟩ | ⟨v, rfl, rfl⟩
+    · cases h
+    obtain ⟨k, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    have le : n + 2 ≤ k := by omega
+    rw [widA] at hw
+    split at hw <;> try cases hw
+    rename_i wc wa hc ha
+    rw [guardedCost, hc, ha]
+    change Has (onBool (eval (P N) k [v] (fill N c))
+      (fun _ => run (P N) k [v] (fillA N a)) (fun _ => .done [] false)
+      (.done [] true) .gap) (.to u) at step
+    generalize yes : eval (P N) k [v] (fill N c) = r at step
+    cases r <;> try cases step
+    rename_i x
+    cases x <;> try cases step
+    rename_i b
+    cases b <;> try cases step
+    have guard := wid_seen (N := N) T hc k le [v]
+    rw [yes] at guard
+    have body := ih ha le (.inr ⟨v, rfl, rfl⟩) step
+    have cost : Most (lplus wc.t (some (guardedCost fs ts S n a wa)))
+        (some (wc.t.getD 0 + guardedCost fs ts S n a wa)) := by
+      cases wc.t <;> intro m eq <;> cases eq
+      exact ⟨_, rfl, Nat.le_refl _⟩
+    refine (guard.both body (R := fun is vs =>
+      Shown N is S (run (P is.length) (k+1) vs (fillA is.length (.require c a))) (.to u) ∨
+      ∃ y ∈ vs, Rel N is S u y) ?_).mono cost (fun _ _ _ _ h => h)
+    intro is vs _ _ good seen
+    change Shown N is S (onBool (eval (P is.length) k vs (fill is.length c))
+      (fun _ => run (P is.length) k vs (fillA is.length a)) (fun _ => .done [] false)
+      (.done [] true) .gap) (.to u) ∨ _
+    rw [same_bool good]
+    exact seen
+
 /-- A failure of a check on table entries alone cannot have come from
 an alternative that copies all those tables. Other checks still pay
 for this alternative, including any changes to shared fields. -/
@@ -547,14 +603,14 @@ private theorem preserved {ts a S k u}
 alternatives still pay their full cost for a successor. -/
 private def alternative (tables : Bool) (fs : List Core) (ts : List Act) (S : Sh) (a : Act) : Option Wa :=
   (widA fs ts S 999 [S] a).map fun w => { w with
-    to := if tables && preservesTables ts a S then 0 else singleCost fs 998 ts S a w }
+    to := if tables && preservesTables ts a S then 0 else guardedCost fs ts S 997 a w }
 
 def cost (tables : Bool) (fs : List Core) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
   match a with
   | .arms bs => match widArms (alternative tables fs ts S) bs with
     | some u => u.to
     | none => w.to
-  | a => singleCost fs 999 ts S a w
+  | a => guardedCost fs ts S 998 a w
 
 theorem successor {tables : Bool} {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
     (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts)
@@ -588,11 +644,11 @@ theorem successor {tables : Bool} {P : Nat → Prog} {fs ts S a w k u} {Γ : Lis
         cases right
         exact different h v List.mem_cons_self r (preserved (ta N) r copies act)
       simp only [off, Bool.false_eq_true, ite_false] at lim
-      have seen := single (n := 997) T ta body (by omega) (.inr ⟨v, rfl, rfl⟩) act
+      have seen := guarded (n := 997) T ta body (by omega) (.inr ⟨v, rfl, rfl⟩) act
       refine seen.mono (.nat (lim (.to u))) fun is vs _ _ result => ?_
       exact result.imp_left (shown_runs (f := run (P is.length) k vs) (fillAs_mem ma))
-    · exact single (n := 998) T ta hw le input step
-  · exact single (n := 998) T ta hw le input step
+    · exact guarded (n := 998) T ta hw le input step
+  · exact guarded (n := 998) T ta hw le input step
 
 end Writes
 end F0.V11.Family

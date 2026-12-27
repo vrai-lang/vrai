@@ -222,6 +222,8 @@ model m {
              "if all d: Candidate", "if exists d: Candidate", 3),
             (stages.with_name("election.spock"), "election", "Worker", "2", "unique",
              "} else {\n            self", "} else {\n            Self { ..self, flags: self.flags.update(w, 1) }", 2),
+            (stages.with_name("election.spock"), "nomination", "Worker", "2", "unique",
+             "require all q: Worker", "require exists q: Worker", 2),
             (stages.with_name("poll.spock"), "poll", "Member", "2", "unanimous",
              "require all m: Member { self.votes[m] == Yes };",
              "require exists m: Member { self.votes[m] == Yes };", 2),

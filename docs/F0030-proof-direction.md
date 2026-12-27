@@ -182,7 +182,9 @@ Lean checks the effect of each alternative separately. When a worker
 [updates only its own entries](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries),
 a branch that returns the input state cannot break successor closure.
 The election control in `prove-cutoff` checks both the saving and a
-broken return that changes the winner.
+broken return that changes the winner. The nomination variant checks
+the board before choosing a worker. Lean keeps the witnesses for all
+successful guards before applying the same rule to the choice.
 
 For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
