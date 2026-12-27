@@ -686,7 +686,10 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
 
 [check.py](check.py) applies the same rules to every source.
 
-1. A violation that the engine's bounded search found is replayed. Nothing else is tried.
+1. A supplied trace or loop goes straight to replay. If the engine instead reports
+   a failed property or fair refinement with a complete state set, Lean first
+   looks for a counterexample there. A checked refutation ends the run. Otherwise
+   the proposer still gets its turn and the driver keeps the finite result for comparison.
 2. When the engine reports only that the state count exceeds the cap and the selected model
    has a nonempty `inductive` list, try the declared proof first. This includes a list inherited
    in the entry file. A checked result covering the list can end the check. Any remaining omissions

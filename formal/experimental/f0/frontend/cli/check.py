@@ -2376,10 +2376,19 @@ def check(request: dict, digest: str | None = None) -> dict:
     if conditional := recurrence(lean, lib, request, digest):
         return conditional
 
+    other = None
+    # For some failed properties and fair refinements the engine sends a closure
+    # without a loop. Try to reconstruct the counterexample before induction.
+    # Only a checked refutation settles it. Reuse any other result below.
+    if isinstance(found, dict) and "certificate" in found and (
+            "fails" in found.get("temporal", {}).get("answers", []) or "fails" in found.get("fair", [])):
+        other = ordinary()
+        if other["status"] == "refuted":
+            return other
+
     # Here the engine exceeded the state cap with no other evidence to replay.
     # Give the author's induction argument its existing attempt before discovery
     # can spend the whole run on a different proof. Never retry a failed attempt.
-    other = None
     if found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
         other = ordinary()
         if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
