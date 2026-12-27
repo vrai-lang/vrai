@@ -48,6 +48,47 @@ fn proves_tcommit_directly() {
 }
 
 #[test]
+fn record_set_witness_preserves_nonuniform_counterexamples() {
+    let source = r#"
+type Key;
+const GROUPS: Set<Set<Key>>;
+const FIRST: Key;
+struct Entry { key: Key, flag: Bool }
+struct State { items: Set<Entry>, bad: Bool }
+impl State {
+    action init() -> State { State { items: { Entry { key: k, flag: k == FIRST } for k: Key }, bad: false } }
+    action step(self) -> State {
+        require exists group in GROUPS {
+            exists x in self.items, y in self.items {
+                x.key in group && y.key in group && x.flag != y.flag
+            }
+        };
+        Self { ..self, bad: true }
+    }
+    fn ok(self) -> Bool { !self.bad }
+}
+model mixed {
+    type Key = {a, b};
+    const FIRST = a;
+    const GROUPS = {{a,b}};
+    init = State::init;
+    next = State::step;
+    invariants = [State::ok];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, Some("mixed"));
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn proves_simple_allocator_without_proof_script() {
     let program = load_spec("simple_allocator.spock", None);
     let report = prove(&program, &ProveOptions::default());

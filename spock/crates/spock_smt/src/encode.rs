@@ -422,6 +422,7 @@ struct Encoder<'p> {
     standard_smt: bool,
     preamble: Source,
     byte_len_defined: bool,
+    constants_ready: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -538,6 +539,7 @@ impl<'p> Encoder<'p> {
             standard_smt,
             preamble: Source::default(),
             byte_len_defined: false,
+            constants_ready: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -598,6 +600,7 @@ impl<'p> Encoder<'p> {
         self.declare_consts();
         self.emit_typeok_fns()?;
         self.define_consts()?;
+        self.constants_ready = true;
 
         // Emit non-recursive pure functions that don't require extra Skolem axioms.
         self.emit_functions()?;
@@ -6498,6 +6501,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         init_choice: bool,
     ) -> Result<String, EncodeError> {
         match &set_expr.kind {
+            // A constant family of literal atom sets has exactly the
+            // members of its defining literal. Reuse the equality encoding
+            // below so Z3 need not synthesize an array-valued index for
+            // another array. Avoid re-evaluating any computed elements.
+            ExprKind::Const(id)
+                if !self.enc.standard_smt
+                    && self.enc.constants_ready
+                    && let Some(value) = &self.enc.p.consts[id.index()].value
+                    && let ExprKind::Set(items) = &value.kind
+                    && items.len() <= 8
+                    && items.iter().all(|item| {
+                        matches!(&item.kind, ExprKind::Set(xs)
+                        if xs.len() <= 8 && xs.iter().all(|x| matches!(x.kind, ExprKind::Atom(..))))
+                    }) =>
+            {
+                self.set_member(var, ty, value, init_choice)
+            }
             ExprKind::Set(elems) => {
                 let mut disj = Vec::with_capacity(elems.len());
                 for el in elems {
