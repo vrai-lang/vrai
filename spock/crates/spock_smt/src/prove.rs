@@ -2227,7 +2227,76 @@ fn check_restarting<'t>(
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    let result = put(session, "", &task.body);
+    // Z3 can struggle to construct an array of arrays. Restrict the
+    // pre-state only in a separate search for a counterexample to the
+    // original obligation. Keep the original Unknown on every other result.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.has_pre
+        && task.kind == ObligationKind::StepInductive
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+        && let Some(extra) = empty_inner_maps(enc)
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+    {
+        let limit = if options.timeout.is_zero() {
+            Duration::from_secs(1)
+        } else {
+            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+        };
+        let query = format!("{}{extra}", task.body);
+        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query) {
+            *session = trial;
+            return (Ok(CheckSat::Sat), &task.body);
+        }
+    }
+    (result, &task.body)
+}
+
+/// Try tables of integer-indexed maps with every outer key present and
+/// every inner map empty. Any conflicting domain facts still apply.
+fn empty_inner_maps(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut out = Source::default();
+    let mut domains = Vec::new();
+    for (i, f) in fields.iter().enumerate() {
+        let Type::Map(key, row) = p.tys[f.ty.index()] else { continue };
+        let Type::Def(id) = p.tys[key.index()] else { continue };
+        let Type::Map(index, value) = p.tys[row.index()] else { continue };
+        if !matches!(p.types[id.index()].kind, TypeDefKind::Atoms(_))
+            || !matches!(p.tys[index.index()], Type::Int | Type::Nat)
+        {
+            continue;
+        }
+        let cv = enc.canonical_tys[value.index()].0;
+        let cr = enc.canonical_tys[row.index()].0;
+        let empty = format!("((as const {}) OptNone_{cv})", enc.sort(row));
+        let table = format!("((as const {}) (OptSome_{cr} {empty}))", enc.sort(f.ty));
+        writeln!(out, "(assert (= (T_{}_f{i} s_cur) {table}))", p.state.0);
+        domains.push(key);
+    }
+    if domains.is_empty() {
+        return None;
+    }
+    // For binary relations on these same domains try the full relation.
+    // This keeps a second family of array lookups constant in the sample.
+    for (i, f) in fields.iter().enumerate() {
+        if let Type::Map(pair, value) = p.tys[f.ty.index()]
+            && matches!(p.tys[value.index()], Type::Bool)
+            && let Type::Tuple(keys) = &p.tys[pair.index()]
+            && let [left, right] = keys.as_slice()
+            && left == right
+            && domains.contains(left)
+        {
+            let cv = enc.canonical_tys[value.index()].0;
+            let full = format!("((as const {}) (OptSome_{cv} true))", enc.sort(f.ty));
+            writeln!(out, "(assert (= (T_{}_f{i} s_cur) {full}))", p.state.0);
+        }
+    }
+    Some(out.into_string())
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2689,6 +2758,50 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn replication_can_break_safety_with_empty_logs() {
+        let path =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/checkpoint_coordination.spock");
+        let source = std::fs::read_to_string(path).expect("read Checkpoint Coordination");
+        for model in ["three", "failure"] {
+            let program =
+                spock_types::load_all(path, &source, Some(model)).expect("Checkpoint Coordination");
+            let options = ProveOptions {
+                timeout: Duration::from_millis(1500),
+                no_cache: true,
+                workers: 2,
+                ..Default::default()
+            };
+            let enc = encode_for(&program, options.solver).expect("encodes");
+            let assumptions = assumptions_smt(&enc);
+            let (domains, _) =
+                prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+            let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+            tasks.retain(|task| {
+                task.label == "State::send_replicated_request preserves State::safety_invariant"
+            });
+            assert_eq!(tasks.len(), 1);
+            let results = solve_tasks(
+                &enc,
+                &assumptions,
+                None,
+                QueuedObligations { retained: &[], tasks: &tasks },
+                &options,
+                &ProveProgress::new(&Silent),
+                rayon::ThreadPoolBuilder::build,
+            )
+            .expect("solver pool");
+            for (task, result) in tasks.iter().zip(results) {
+                let VcResult::Failed(failure) = result else {
+                    panic!("{}: {:?}", task.label, result.progress_outcome());
+                };
+                assert_eq!(failure.kind, ObligationKind::StepInductive);
+                assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+            }
+        }
     }
 
     #[test]
