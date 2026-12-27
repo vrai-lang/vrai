@@ -1108,7 +1108,12 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
-    if x.text == "None" then return absent
+    if x.text == "None" then
+      -- A source variant wins only when the expected type declares this constructor.
+      if let some (.data d) := hint then
+        if let some r := ctorNamed env hint x.text then
+          if d == r.1 then return ← value r
+      return absent
     if let some r := ctorNamed env hint x.text then return ← value r
     let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
       | .atoms ls => (position (· == x.text) ls).map (i, ·)

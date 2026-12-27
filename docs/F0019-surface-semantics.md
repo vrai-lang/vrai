@@ -1761,6 +1761,11 @@ inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
 first component even if `Wrap` is also a constructor. Match arms and
 `require let` still test constructors.
 
+When an expected source variant declares `None`, the experimental
+elaborator uses its constructor position. A field of type `Option<T>`
+still gets the built-in empty option. A different variant cannot supply
+a missing `None`.
+
 Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
 `experimental-compat-profile` combines that flag with generic functions and
 ghost fields so a standalone VM can run the order, generic and escrow examples.

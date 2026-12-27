@@ -633,4 +633,19 @@ theorem prior_refuses :
       (fun m => (F0.Canonical.read omitting m).toOption.isNone) = true ∧
     (F0.Canonical.read ending "ends").toOption.isNone = true := by decide +kernel
 
+/-- The second constructor of Reply and the first of Option have the same spelling. -/
+private def checkNone (want : Ty) : M Core :=
+  let s : Surface.Span := ⟨0, 4⟩
+  let ctor := fun x => Surface.CtorDecl.mk ⟨x, s⟩ .none s
+  let env : Env := {
+    decls := [("Reply", .variant [ctor "Ready", ctor "None"]), ("Flag", .variant [ctor "On"])]
+    aliases := [], funcs := [], acts := [] }
+  (elaborator 2 env).check [] want (.mk (.path ⟨[⟨"None", s⟩], s⟩) s)
+
+theorem none_in_reply : checkNone (.data 0) = .ok (.lit (.con 1 [])) := by rfl
+
+theorem none_in_option : checkNone (.opt .int) = .ok (.lit (.con 0 [])) := by rfl
+
+theorem no_none_in_flag : checkNone (.data 1) = .error (.construct "type mismatch" ⟨0, 4⟩) := by rfl
+
 end F0.V11.Controls
