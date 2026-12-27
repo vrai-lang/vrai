@@ -1,0 +1,24 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action retry(self) -> State { random k in {0, 1} { State { n: k } } }
+    action once_only(self) -> State {
+        random k in {1, 2} { State { n: if self.n == 0 { k } else { self.n } } }
+    }
+    action optional(self) -> State { any { self, random k in {0, 1} { State { n: k } } } }
+    action misses(self) -> State { random k in {0, 2} { State { n: k } } }
+    fn goal(self) -> Bool { self.n == 1 }
+    fn certain() -> Temporal { almost_surely(eventually(State::goal)) }
+    fn every_choice() -> Temporal { positively_all(eventually(State::goal)) }
+    fn some_choice() -> Temporal { positively_exists(eventually(State::goal)) }
+}
+
+model retrying { init = State::init; next = State::retry; deadlock = false; }
+// A single toss has a positive probability of permanent loss.
+model certain_ok { ..retrying; properties = [State::certain]; }
+model certain_bad { ..certain_ok; next = State::once_only; }
+// Waiting forever defeats the universal scheduler but leaves a winning choice.
+model every_choice_ok { ..retrying; next = State::once_only; properties = [State::every_choice]; }
+model every_choice_bad { ..every_choice_ok; next = State::optional; }
+model some_choice_ok { ..retrying; next = State::optional; properties = [State::some_choice]; }
+model some_choice_bad { ..some_choice_ok; next = State::misses; }
