@@ -437,7 +437,7 @@ def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : Judged
     statewise replay, where the kernel recomputes the arcs at every concrete state.
     The arc list describes the quotient and cannot serve a one-piece checker. -/
 def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
-    (byEnabled : Bool := false) : Option (JudgedT → Option Proof) := do
+    (byEnabled : Bool := false) : JudgedT → Option Proof :=
   let setup := do
     let s ← spaceOf c states
     let some (height, ways) := layers c s | do
@@ -453,8 +453,8 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
       height.mapIdx fun i h => (h <<< (2 * c.fairness.clauses.length)) ||| s.next[i]![0]!.2
       else height
     pure (s, labels, ways)
-  let (s, labels, ways) ← setup
-  return fun j => do
+  fun j => do
+    let (s, labels, ways) ← setup
     let (q, ids) ← quotient s labels j limit
     let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
     pure (expand s q ids proof)
