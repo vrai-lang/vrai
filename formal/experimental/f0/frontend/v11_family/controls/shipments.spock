@@ -1,0 +1,42 @@
+// A dispatch files and stamps a parcel, then records a receipt.
+// Parcels outside the dispatch retain their status.
+type Parcel;
+
+struct State {
+    sent: Map<Parcel, Bool>,
+    stamped: Map<Parcel, Bool>,
+    receipt: Map<Parcel, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            sent: { i -> false for i: Parcel },
+            stamped: { i -> false for i: Parcel },
+            receipt: { i -> false for i: Parcel },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Parcel, j: Parcel {
+            require i == j;
+            State {
+                sent: self.sent.update(i, true),
+                stamped: self.stamped.update(i, true),
+                receipt: self.receipt.update(j, true),
+            }
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all i: Parcel { self.sent[i] ==> self.stamped[i] }
+            && all i: Parcel { self.stamped[i] ==> self.receipt[i] }
+    }
+}
+
+model shipments {
+    type Parcel = {box, crate};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

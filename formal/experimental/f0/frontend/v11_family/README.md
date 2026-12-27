@@ -202,6 +202,14 @@ of the output domain. If a test is carried over, it must come from
 an actual element of the input domain with the same operator and equal
 operands. A new element cannot pass just because an old one did.
 
+For [a shipment](controls/shipments.spock), both implications about
+the parcel must hold. The checker treats conjunction and implication as
+the source evaluator does, through conditional expressions. It considers
+both paths that could give the required Boolean on the input. It must
+establish the same guard and result on the output for each such path.
+It can rule out a path only with evidence that the input guard or
+result has the opposite value. An undecided test gives no such evidence.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of

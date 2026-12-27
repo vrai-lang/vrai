@@ -11,24 +11,26 @@ No correspondence between the two domains is assumed.
 namespace F0.V11.Family.Cells
 open Sym
 
-def Stands (p : Prog) (ρ : Nat → V) (n : Nat) (env : List Sv) (e : Core) : Prop :=
-  eval p n (insts ρ env) e = .ok (.bool true)
+def ReadsBool (p : Prog) (ρ : Nat → V) (n : Nat) (env : List Sv) (e : Core) (b : Bool) : Prop :=
+  eval p n (insts ρ env) e = .ok (.bool b)
 
-def settled (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (e : Core) : Bool :=
-  (sev p c n env e).bind (Sv.truth c) matches .ok true
+def settled (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (e : Core) (b : Bool) : Bool :=
+  match (sev p c n env e).bind (Sv.truth c) with
+  | .ok a => a == b
+  | _ => false
 
-theorem settled_ok {p c n env e ρ} (sat : c.Sat ρ) (h : settled p c n env e = true) :
-    Stands p ρ n env e := by
+theorem settled_ok {p c n env e b ρ} (sat : c.Sat ρ) (h : settled p c n env e b = true) :
+    ReadsBool p ρ n env e b := by
   unfold settled at h
+  split at h <;> try cases h
+  rename_i a z
+  rw [eq_of_beq h] at z
   cases k : sev p c n env e with
   | ok s =>
-    rw [k] at h
-    have z : Sv.truth c s = .ok true := by
-      change (Sv.truth c s matches .ok true) = true at h
-      split at h <;> first | assumption | cases h
-    unfold Stands
-    rw [insts_map, sev_ok sat k, truth_sound sat z]
-  | need | fault => rw [k] at h; cases h
+    rw [k] at z
+    unfold ReadsBool
+    rw [insts_map, sev_ok sat k, truth_sound sat (s := s) z]
+  | need | fault => rw [k] at z; cases z
 
 def sameInput (p : Prog) (c : Cube) (n : Nat) (old new : List Sv) (e : Core) : Bool :=
   match sev p c n old e, sev p c n new e with
@@ -72,7 +74,7 @@ theorem quant_iff {f : V → SourceSem.Res V} : ∀ {xs}, quant true f xs = .ok 
 
 theorem all_stands {p c n env d body xs ρ} (sat : c.Sat ρ)
     (h : sElements c (sev p c n env d) = .ok xs) :
-    Stands p ρ (n + 1) env (.all d body) ↔ ∀ x ∈ xs, Stands p ρ n (x :: env) body := by
+    ReadsBool p ρ (n + 1) env (.all d body) true ↔ ∀ x ∈ xs, ReadsBool p ρ n (x :: env) body true := by
   have a := elements_agrees sat ((mirror (p := p) sat n).ev env d)
   change sElements c ((sinterp p c n).ev env d) = _ at h
   rw [h] at a
@@ -83,32 +85,95 @@ theorem all_stands {p c n env d body xs ρ} (sat : c.Sat ρ)
   simp only [quant_iff, insts_map (xs := xs), List.forall_mem_map]
   rfl
 
+/-- Given that a test returned the requested Boolean on the input,
+prove that it returns the same Boolean on the output. -/
+def transfer (p : Prog) (c : Cube) (n : Nat) (old new : List Sv) (next : Core → Bool → Bool)
+    (e : Core) (b : Bool) : Bool :=
+  settled p c n new e b || sameInput p c n old new e || next e b
+
+theorem transfer_ok {p c n old new next ρ e b} (sat : c.Sat ρ)
+    (ih : ∀ a z, next a z = true → ReadsBool p ρ n old a z → ReadsBool p ρ n new a z)
+    (h : transfer p c n old new next e b = true) (pre : ReadsBool p ρ n old e b) :
+    ReadsBool p ρ n new e b := by
+  rcases Bool.or_eq_true_iff.mp h with direct | recur
+  · rcases Bool.or_eq_true_iff.mp direct with known | same
+    · exact settled_ok sat known
+    · unfold ReadsBool at pre
+      rw [sameInput_ok sat same] at pre
+      exact pre
+  · exact ih _ _ recur pre
+
+/-- A branch can be ignored only if the guard or the result contradicts
+a successful evaluation on that input path. -/
+def path (p : Prog) (c : Cube) (n : Nat) (old new : List Sv) (next : Core → Bool → Bool)
+    (g : Core) (side : Bool) (e : Core) (want : Bool) : Bool :=
+  settled p c n old e (!want) || settled p c n old g (!side) ||
+    (transfer p c n old new next g side && transfer p c n old new next e want)
+
+theorem path_ok {p c n old new next ρ g side e want} (sat : c.Sat ρ)
+    (ih : ∀ a z, next a z = true → ReadsBool p ρ n old a z → ReadsBool p ρ n new a z)
+    (h : path p c n old new next g side e want = true)
+    (guard : ReadsBool p ρ n old g side) (result : ReadsBool p ρ n old e want) :
+    ReadsBool p ρ n new g side ∧ ReadsBool p ρ n new e want := by
+  rcases Bool.or_eq_true_iff.mp h with impossible | both
+  · rcases Bool.or_eq_true_iff.mp impossible with v | v
+    · have bad := (settled_ok sat v).symm.trans result
+      cases want <;> cases bad
+    · have bad := (settled_ok sat v).symm.trans guard
+      cases side <;> cases bad
+  · have z := Bool.and_eq_true_iff.mp both
+    exact ⟨transfer_ok sat ih z.1 guard, transfer_ok sat ih z.2 result⟩
+
+theorem condition_iff {p ρ n env g a b want} :
+    ReadsBool p ρ (n + 1) env (.ite g a b) want ↔
+    (ReadsBool p ρ n env g true ∧ ReadsBool p ρ n env a want) ∨
+    (ReadsBool p ρ n env g false ∧ ReadsBool p ρ n env b want) := by
+  unfold ReadsBool
+  change onBool (eval p n (insts ρ env) g) (fun _ => eval p n (insts ρ env) a)
+    (fun _ => eval p n (insts ρ env) b) .fault .gap = .ok (.bool want) ↔ _
+  cases eval p n (insts ρ env) g with
+  | ok v =>
+    cases v <;> simp [onBool]
+    rename_i d
+    cases d <;> simp
+  | fault | gap => simp [onBool]
+
 /-- Each output element needs either a direct proof or a successful
 implication from a checked input element. -/
-def carry (p : Prog) (c : Cube) : Nat → List Sv → List Sv → Core → Bool
-  | n + 1, old, new, .op _ es => es.all (sameInput p c n old new)
-  | n + 1, old, new, .all d a =>
+def carry (p : Prog) (c : Cube) : Nat → List Sv → List Sv → Core → Bool → Bool
+  | n + 1, old, new, .op _ es, _ => es.all (sameInput p c n old new)
+  | n + 1, old, new, .ite g a b, want =>
+    path p c n old new (carry p c n old new) g true a want &&
+      path p c n old new (carry p c n old new) g false b want
+  | n + 1, old, new, .all d a, true =>
     match sElements c (sev p c n old d), sElements c (sev p c n new d) with
     | .ok xs, .ok ys => ys.all fun y =>
-      settled p c n (y :: new) a || xs.any fun x => carry p c n (x :: old) (y :: new) a
+      settled p c n (y :: new) a true || xs.any fun x => carry p c n (x :: old) (y :: new) a true
     | _, _ => false
-  | _, _, _, _ => false
+  | _, _, _, _, _ => false
 
 theorem carry_ok {p : Prog} {c ρ} (sat : c.Sat ρ) :
-    ∀ {n old new e}, carry p c n old new e = true →
-      Stands p ρ n old e → Stands p ρ n new e := by
+    ∀ {n old new e want}, carry p c n old new e want = true →
+      ReadsBool p ρ n old e want → ReadsBool p ρ n new e want := by
   intro n
   induction n with
-  | zero => intro old new e h; cases h
+  | zero => intro old new e want h; cases h
   | succ n ih =>
-    intro old new e h pre
+    intro old new e want h pre
     cases e <;> try cases h
     case op o es =>
       rw [carry] at h
-      change (evals (eval p n (insts ρ old)) es).bind (apply o) = .ok (.bool true) at pre
+      change (evals (eval p n (insts ρ old)) es).bind (apply o) = .ok (.bool want) at pre
       rw [inputs_ok sat h] at pre
       exact pre
+    case ite g a b =>
+      rw [carry, Bool.and_eq_true] at h
+      rw [condition_iff] at pre ⊢
+      rcases pre with ⟨q, z⟩ | ⟨q, z⟩
+      · exact Or.inl (path_ok sat (fun _ _ => ih) h.1 q z)
+      · exact Or.inr (path_ok sat (fun _ _ => ih) h.2 q z)
     case all d body =>
+      cases want <;> try cases h
       rw [carry] at h
       split at h <;> try cases h
       rename_i xs ys a b
@@ -122,7 +187,7 @@ theorem carry_ok {p : Prog} {c ρ} (sat : c.Sat ρ) :
 
 def carries (p : Prog) (c : Cube) (s t : Sv) (is : List Nat) : Bool :=
   is.all fun i => match nth p.funcs i with
-    | some e => carry p c (budget - 1) [s] [t] e
+    | some e => carry p c (budget - 1) [s] [t] e true
     | none => false
 
 theorem carries_ok {p c s t is ρ} (sat : c.Sat ρ) (h : carries p c s t is = true)
