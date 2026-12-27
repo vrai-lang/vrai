@@ -698,9 +698,13 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
    has a nonempty `inductive` list, try the declared proof first. This includes a list inherited
    in the entry file. A checked result covering the list can end the check. Any remaining omissions
    still require projection consent. A failed attempt leaves the proposer its turn.
-3. Otherwise the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
+3. When the engine supplies a complete state set and every reported property or
+   fair refinement answer is positive, try finite replay first. Only a full proof
+   (including one within constraints) or a checked refutation can finish here.
+4. Otherwise the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
    ([induction.py](induction.py), a process of its own). A proposal is proved and audited as any certificate is.
-4. Unless that proof is `verified-full`, the finite route runs as well. Past the cap this route checks
+5. Unless that proof is `verified-full`, use the earlier replay result or run the
+   finite route if still untried. Past the cap this route checks
    the source declarations once, if still untried and the proposer proved nothing. History is a separate case below.
 
 The declared proof starts with the effective `constraints`, `invariants` and `inductive` predicates.

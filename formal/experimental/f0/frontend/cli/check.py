@@ -2365,7 +2365,7 @@ def declared_spec(lean: Path, lib: Path, request: dict, digest: str) -> dict | N
 
 def check(request: dict, digest: str | None = None) -> dict:
     """Replay violations first. Past the finite cap, check an explicit induction argument
-    before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
+    before asking for a proposal. Try complete property evidence before safety induction."""
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
@@ -2403,6 +2403,14 @@ def check(request: dict, digest: str | None = None) -> dict:
         other = ordinary()
         if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
             return other
+    # Safety induction leaves temporal duties open. When the engine has
+    # positive answers and a closure, let Lean try the whole request first.
+    if isinstance(found, dict) and "certificate" in found:
+        answers = found.get("temporal", {}).get("answers", []) + found.get("fair", [])
+        if answers and all(word == "holds" for word in answers):
+            other = ordinary()
+            if other["status"] in ("verified-full", "verified-full-constrained", "refuted"):
+                return other
     try:
         induction, violated = induced(lean, lib, request, digest)
     except STOPPED as error:

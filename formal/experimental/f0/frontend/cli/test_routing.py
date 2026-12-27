@@ -122,6 +122,30 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
             engine = dict(temporal=dict(answers=["holds"]), certificate={})
             self.assertEqual(search(Path("lean"), Path("lib"), REQUEST | dict(engine=engine)), projection)
 
+    def test_a_complete_finite_property_proof_needs_no_safety_proposal(self) -> None:
+        partial = said("verified-projected", "induction", "properties")
+        for engine in (dict(certificate={}, temporal=dict(answers=["holds", "holds"])),
+                       dict(certificate={}, fair=["holds"])):
+            for status in ("verified-full", "verified-full-constrained", "refuted"):
+                with self.subTest(engine=engine, status=status):
+                    self.asked.clear()
+                    finite = said(status)
+                    self.assertIs(self.route(partial, finite, engine=engine), finite)
+                    self.assertEqual(self.asked, ["finite"])
+
+    def test_incomplete_property_replay_keeps_the_other_routes_and_conflict_check(self) -> None:
+        engine = dict(certificate={}, temporal=dict(answers=["holds"]))
+        full = said("verified-full", "induction")
+        partial = said("verified-projected", "finite", "properties")
+        for finite in (partial, said("unverified")):
+            self.asked.clear()
+            self.assertIs(self.route(full, finite, engine=engine), full)
+            self.assertEqual(self.asked, ["finite", "induction"])
+        self.asked.clear()
+        conflict = self.route(said("unverified"), partial, violated=True, engine=engine)
+        self.assertIn("conflicting evidence", conflict["reason"])
+        self.assertEqual(self.asked, ["finite", "induction"])
+
     def test_history_proof_can_strengthen_a_projection_or_fall_back_to_it(self) -> None:
         engine = dict(large=True, history=True)
         partial = said("verified-projected", "induction", "properties")
