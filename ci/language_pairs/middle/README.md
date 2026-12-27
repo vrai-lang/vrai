@@ -12,8 +12,8 @@ Run `just probe` here on a Linux proof runner, or select IDs, for example
 `just probe BinaryOp.Subset method.seq.find`. Only the source and model go to
 the checker. The probes use the matrix collector and receipt checks for
 accepted sources. A lowering error prevents collection, so the atom pattern
-probe runs both CLIs directly. The two known refusals below are checked as
-refusals. The recipe exits nonzero after reporting all rejected receipts.
+probe checks the refusal on both CLIs directly. The recipe exits nonzero
+after reporting all rejected receipts.
 A successful diagnostic run gives no matrix credit.
 
 ## What should change
@@ -35,24 +35,21 @@ index in every state and changes the protected element only at 2.
   the healthy model and 0 for the deadlocked model because it grades the
   expectation. The raw outcomes determine the suffixes.
 
-## Source refusals
+- `try-in-expression` checks [a fallible right operand](nested_try.spock).
+  The reader now handles `Ok(1 + read(n)?)`. The toggle must verify and
+  the jump must violate `State::added` at 2. A refusal fails the probe.
+
+## Source refusal
 
 - `just probe Pattern.Atom` runs [the qualified arm](atom_pattern.spock)
   with `chosen` bound first to red and then to blue. Both ordinary runs exit
   150 with “Color::red isn't a constructor of `Color`”. The experimental
   CLI exits 15 with the same engine refusal before verification. A bare
   `red` in this pattern would introduce a binding and accept both colors.
-- `just probe try-in-expression` isolates [a fallible right operand](nested_try.spock).
-  `read` returns `Ok(n)` for 0 and 1 and `Err(2)` for 2. Ordinary Spock
-  accepts `added_ok` and reports `State::added` on the 0 to 2 step in
-  `added_bad`. Both experimental runs exit 15 with
-  `unsupported source: gap: expression at 122`. That byte starts `read(n)?`
-  in `Ok(1 + read(n)?)`.
 
 ## Receipt controls
 
-Run `just receipts` here to replay the saved binding and refinement pairs and
-an empty callback receipt from the original diagnostics. Each record includes
+Run `just receipts` here to replay the saved positive and negative examples. Each record includes
 the source digest, ordinary outcome, checker response and attempts. Mutations
 test the statement, target, occurrence, route and audit independently. This
 recipe needs neither a checker build nor a matrix update.
@@ -60,20 +57,24 @@ recipe needs neither a checker build nor a matrix update.
 The original run had 13 rejected receipts across seven pairs. To repeat
 the live comparison, run
 `just probe ModelEntry.Type ModelEntry.Refines method.seq.all method.seq.any method.seq.fold method.seq.map expect.deadlock`.
-Use a checkout with the generated declarations from #1576 and the test
-expectation support from #1570 for that comparison.
+The live callback comparison needs the generated declarations from #1576.
+The saved controls exercise both callback outcomes with that schema. On
+the older schema they require rejection of the unsupported field.
 
 - [Binding](binding.spock) requires the local composition claim for One
   and the import claim for Two. The latter must retain the three inherited
   settings after the override. Both require the selected handler at position 0.
 - [Refinement](refinement.spock) requires one closed request for `unit` via
   `State::image`. Only a finite refutation at the requested occurrence
-  (position 2, index 0) can use the `map` audit. The positive side still
-  goes through the [matrix observation check](../../language_coverage/validate.py).
+  (position 2, index 0) can use the `map` audit. Successful refinements
+  and ordinary invariants require a final proof on the route identified by
+  the engine and invariant source. A later contradictory verdict fails.
 - [All](seq_all.spock), [any](seq_any.spock), [fold](seq_fold.spock) and
   [map](seq_map.spock) require composition evidence for one callback each.
   Only fold needs a fold helper. The eight original empty reports still fail.
-- [Deadlock](deadlock.spock) relies on the corpus check for the omitted
-  test expectation at position 3. This probe adds no omission rule.
+- [Deadlock](deadlock.spock) requires a plain source claim and the exact
+  omitted deadlock expectation at position 3. A projected proposal may
+  precede the final `whole` audit only if both report the same projection.
+  The two-state refutation requires `spans`.
 
 These checks apply only to the paired diagnostics. They grant no matrix credit.

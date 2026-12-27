@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 from probe import compare, pairs
+from validate import CORPUS
 
 
 class Receipts(unittest.TestCase):
@@ -34,6 +35,111 @@ class Receipts(unittest.TestCase):
             self.check("follows_ok", lambda r, a: a.update(route="map"))
         with self.assertRaises(ValueError):
             self.check("follows_ok", lambda r, a: r["refinements"][0].update(spec=["other"]))
+
+    def test_deadlock_explains_the_exact_omission(self):
+        for model in ("live_ok", "live_bad"):
+            self.check(model)
+            for field, change in {
+                "missing": lambda r, a: r.pop("omissions"),
+                "expectation": lambda r, a: r["omissions"][0].update(reason={"test-expectation": "ok"}),
+                "position": lambda r, a: r["omissions"][0].update(setting=["expect", 2]),
+                "route": lambda r, a: a.update(route="edge"),
+                "reason": lambda r, a: a.update(reason="unrelated"),
+            }.items():
+                with self.subTest(model=model, field=field), self.assertRaises(ValueError):
+                    self.check(model, change)
+
+    def test_deadlock_rejects_consistent_claims_about_other_parts(self):
+        def step(result, attempt):
+            result["receipt"]["statement"] = attempt["statement"] = "StepStatementV11.Claim"
+            result["step_properties"] = dict(position=0, names=[])
+
+        def compose(result, attempt):
+            result["receipt"]["statement"] = attempt["statement"] = "ComposeStatementV11.Claim"
+            result["handlers"] = [dict(effect="Fake", handler="Fake", position=0)]
+
+        for model, change in (("live_ok", step), ("live_bad", compose)):
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                self.check(model, change)
+            # The original probe also accepted the forged claim without an explanation.
+            del self.records[model]["answer"][1]["result"]["omissions"]
+            with self.subTest(model=model, missing=True), self.assertRaises(ValueError):
+                self.check(model, change)
+
+    def test_only_the_matching_proposal_may_precede_the_projection(self):
+        case = self.records["live_ok"]
+        proposal, final = case["attempts"]
+        for change in (dict(reason="-"), dict(statement="other"), dict(route="whole"),
+                       dict(status="refuted"), dict(audit=False)):
+            case["attempts"] = [dict(proposal, **change), final]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.check("live_ok")
+
+    def test_finite_proofs_reject_trace_and_symmetry_routes(self):
+        for model in ("follows_ok", "successor_ok"):
+            result = self.records[model]["answer"][1]["result"]
+            result["engine"] = "finite"
+            del result["receipt"]["invariants"]
+            for route in ("whole", "slots"):
+                self.check(model, lambda r, a: a.update(route=route))
+            for route in ("edge", "spans", "spansC", "orbit", "map"):
+                with self.subTest(model=model, route=route), self.assertRaises(ValueError):
+                    self.check(model, lambda r, a: a.update(route=route))
+
+    def test_induction_route_agrees_with_receipt(self):
+        self.check("follows_ok")
+        with self.assertRaises(ValueError):
+            self.check("follows_ok", lambda r, a: a.update(route="symbolic"))
+        self.records["follows_ok"]["answer"][1]["result"]["receipt"]["invariants"] = "declared"
+        self.check("follows_ok", lambda r, a: a.update(route="symbolic"))
+        with self.assertRaises(ValueError):
+            self.check("follows_ok")
+
+    def test_a_success_has_no_failure_even_if_null(self):
+        for model in ("follows_ok", "live_ok", "successor_ok"):
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                self.check(model, lambda r, a: r.update(failure=None))
+
+    def test_no_trailing_contradictory_verdict(self):
+        for model in ("follows_ok", "successor_ok", "live_ok"):
+            attempts = self.records[model]["attempts"]
+            attempts.append(dict(attempts[-1], status="refuted", route="map"))
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                self.check(model)
+
+    def test_only_the_requested_invariant_trace_is_accepted(self):
+        self.check("successor_bad")
+        with self.assertRaises(ValueError):
+            self.check("successor_bad", lambda r, a: a.update(route="edge"))
+        with self.assertRaises(ValueError):
+            self.check("successor_bad", lambda r, a: r["failure"]["predicateFalse"].update(slot=False))
+
+    def test_ordinary_exit_and_state_are_integers(self):
+        stock = self.records["successor_bad"]["stock"]
+        stock[0] = True
+        with self.assertRaises(ValueError):
+            self.check("successor_bad")
+        stock[0] = 1
+        stock[1]["trace"][0]["state"]["n"] = False
+        with self.assertRaises(ValueError):
+            self.check("successor_bad")
+
+    def test_nested_try_uses_the_invariant_verdict(self):
+        self.check("added_bad")
+        with self.assertRaises(ValueError):
+            self.check("added_ok")
+
+    def test_generated_helpers_match_the_callback(self):
+        for model, wrong in (("any_small_ok", ["Fn?0", "apply?0", "fold?0"]),
+                             ("decimal_digits_bad", ["Fn?0", "apply?0"])):
+            if "specialization" in CORPUS:
+                self.check(model)
+            else:
+                # The older corpus schema must still refuse generated declarations.
+                with self.assertRaisesRegex(ValueError, "a part that says nothing"):
+                    self.check(model)
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "wrong composition"):
+                self.check(model, lambda r, a: r["generics"].update(generated=wrong))
 
     def test_empty_callback_evidence_stays_rejected(self):
         with self.assertRaises(ValueError):

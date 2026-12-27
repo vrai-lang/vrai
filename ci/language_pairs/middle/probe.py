@@ -8,9 +8,8 @@ import tempfile
 
 from cases import BIN, FLAGS
 from inventory import require
-from receipt_checks import composed_invariant, refinement
+from receipt_checks import composed_invariant, deadlock, exact, invariant, refinement
 from run import collect
-from validate import check_target, observation
 
 HERE = Path("ci/language_pairs/middle")
 
@@ -42,41 +41,26 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
     model = name + ("_bad" if broken else "_ok")
     code, stock = case["stock"]
     violation = {"kind": "invariant", "name": f"State::{name}"}
-    failure = {"predicateFalse": {"slot": 0}}
     if key == "ModelEntry.Refines":
         violation = {"kind": "step_property", "name": "refines unit via State::image"}
-        failure = {"refinementStep": {"position": 2, "index": 0}}
     elif key == "expect.deadlock":
         violation = {"kind": "deadlock"}
-        failure = "deadlock"
     require(stock["outcome"] == (violation if broken else {"kind": "ok"}) and not stock["unchecked"], stock)
     # Ordinary Spock grades expect separately from the outcome.
     expected_exit = int(not broken) if key == "expect.deadlock" else int(broken)
-    require(code == expected_exit, (model, code))
+    require(type(code) is int and code == expected_exit, (model, code))
     trace = [step["state"]["n"] for step in stock["trace"]]
-    require(trace == ([0, 2] if broken else []), (model, trace))
+    exact(trace, [0, 2] if broken else [], "wrong ordinary trace")
 
-    result = case["answer"][1]["result"]
-    if key == "try-in-expression":
-        require(result["status"] == "unverified" and
-                result["reason"].startswith("unsupported source: gap: expression at 122"), result)
-        observation(case, entry, model)
-        print(model, result["reason"], flush=True)
-        return
-    positive = "verified-projected" if key == "expect.deadlock" else "verified-full"
-    require(result["status"] == ("refuted" if broken else positive), result)
-    require(result.get("failure") == (failure if broken else None), result)
-    require("engine_comparison" not in result, result)
-    if broken:
-        require(result["states"] == len(trace), result)
-    omitted = [["expect", 3]] if key == "expect.deadlock" else []
-    scope = dict(constraints=[], omitted=omitted, pending=[]) if broken or omitted else {}
-    require(result.get("scope", {}) == scope, result)
-
+    require(case["answer"][1]["result"]["status"] != "unverified", "missing paired verdict")
     try:
+        if key == "expect.deadlock":
+            deadlock(case, entry, model, broken, position=3)
+            return
         if key == "ModelEntry.Refines":
             target = dict(position=2, index=0, spec=["unit"], map=["State", "image"], standing="selected", open=False)
-            refinement(case, entry, model, target, failure if broken else None)
+            failure = {"refinementStep": {"position": 2, "index": 0}} if broken else None
+            refinement(case, entry, model, target, failure)
             return
         if key == "ModelEntry.Type":
             expected = dict(handlers=[dict(position=0, effect="Limit", handler="Two" if broken else "One")])
@@ -95,12 +79,10 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
             expected = dict(generics=dict(copies=[], idle=[], generated=generated))
             composed_invariant(case, entry, model, broken, expected)
             return
-        observation(case, entry, model)
-        if violation["kind"] == "invariant":
-            check_target(result, "invariant", name, 2, broken)
+        invariant(case, entry, model, name, broken)
     except (AssertionError, ValueError) as error:
         routes = [a["route"] for a in case["attempts"]]
-        detail = str(error) or str(result)
+        detail = str(error) or str(case["answer"][1]["result"])
         raise ValueError(f"receipt rejected ({routes}): {detail}") from error
 
 
