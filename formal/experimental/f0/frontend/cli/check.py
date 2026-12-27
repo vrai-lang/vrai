@@ -2089,11 +2089,16 @@ def declared_spec(lean: Path, lib: Path, request: dict, digest: str) -> dict | N
         (job / "bin" / name).symlink_to(writer(lean, lib, name))
         begun = monotonic()
         script = HERE.parent / "v11_ranked_map/spec_run.py"
-        code, _ = limited([sys.executable, "-I", "-B", str(script), str(lib)], ATTEMPT_SECONDS,
-                          DISCOVERY_TIMEOUT, job / "spec.log", job, dict(os.environ), JOB_MEMORY)
-        if code:
+        try:
+            code, _ = limited([sys.executable, "-I", "-B", str(script), str(lib)], ATTEMPT_SECONDS,
+                              DISCOVERY_TIMEOUT, job / "spec.log", job, dict(os.environ), JOB_MEMORY)
+        except (subprocess.TimeoutExpired, MemoryError) as error:
+            reason = type(error).__name__
+        else:
+            reason = (job / "spec.log").read_text()[-500:] if code else None
+        if reason is not None:
             logged(lambda: dict(model=request["model"], request=digest, route="spec_rank",
-                                status="unverified", reason=(job / "spec.log").read_text()[-500:],
+                                status="unverified", reason=reason,
                                 statement="-", wall_s=round(monotonic() - begun, 1), **costs(job)))
             return None
         if any((job / key).read_bytes() != data for key, data in inputs.items() if key != "graph.json"):

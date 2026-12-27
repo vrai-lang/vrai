@@ -43,6 +43,32 @@ class Routing(unittest.TestCase):
                                                induced=induced, searched=searched)
         return self.check["check"](REQUEST | request)
 
+    def test_spec_wrapper_limits_leave_the_ordinary_route_available(self) -> None:
+        full = said("verified-full", "induction")
+        for error in (MemoryError(), subprocess.TimeoutExpired("spec_run", 1)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as tmp:
+                log = Path(tmp) / "attempts"
+                with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                    self.check["check"].__globals__.update(writer=lambda *_: Path("/unused"),
+                                                           limited=mock.Mock(side_effect=error))
+                    self.assertEqual(self.route(full, said("verified-full"), spec_rank=True,
+                                                graph={"files": [], "inductive": []}), full)
+                self.assertIn(type(error).__name__, log.read_text())
+
+    def test_optimized_spec_controls_cannot_pass_on_unverified_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "spock"
+            stub.write_text("""#!/bin/sh
+echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_rank":{}}}'
+""")
+            stub.chmod(0o700)
+            for name in ("spec_command", "spec_controls"):
+                script = HERE.parent / "v11_ranked_map" / (name + ".py")
+                run = subprocess.run([sys.executable, "-B", script, stub], capture_output=True, text=True,
+                                     env=dict(os.environ, PYTHONOPTIMIZE="2"))
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("require assertions", run.stderr)
+
     def test_every_model_is_offered_to_the_proposer_and_a_full_proof_ends_there(self) -> None:
         full = said("verified-full", "induction")
         for engine in (None, {"certificate": {}}, {"large": True}):

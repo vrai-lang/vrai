@@ -4,6 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+if not __debug__:
+    sys.exit("spec ranking controls require assertions")
+
 from ranked import HERE, ROOT
 
 

@@ -3,6 +3,9 @@ from pathlib import Path
 import sys
 import tempfile
 
+if not __debug__:
+    sys.exit("spec ranking controls require assertions")
+
 from ranked import HERE, ROOT, certify, check, declarations, export, replay
 
 
