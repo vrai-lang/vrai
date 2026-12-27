@@ -306,30 +306,6 @@ def spend (env : Env) : Nat → Nat → Ty → Nat
 def withinLimits (env : Env) (copies : Nat) (args : List Ty) : Bool :=
   Nat.blt copies maxInstances && !Nat.beq (args.foldl (spend env maxNodes) maxNodes) 0
 
-/-! ## The types that Rust lets meet -/
-
-/-- `needs_coerce`: the value has to be rebuilt, or an integer checked. -/
-def rebuilt : Nat → Ty → Ty → Bool
-  | 0, _, _ => true
-  | n + 1, a, b => !sameTy depth a b && match a, b with
-    | a, .nat => a.integral
-    | .opt _, .opt _ => true
-    | .set a, .set b | .seq a, .seq b => rebuilt n a b
-    | .map k v, .map k' v' => rebuilt n k k' || rebuilt n v v'
-    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).any fun (a, b) => rebuilt n a b
-    | _, _ => false
-
-/-- `compatible`: a value of the first type goes where the second is expected. -/
-def fits : Nat → Ty → Ty → Bool
-  | 0, _, _ => false
-  | n + 1, a, b => sameTy depth a b || match a, b with
-    | .never, _ => true
-    | .opt a, .opt b | .set a, .set b => fits n a b
-    | .seq a, .seq b => fits n a b && !rebuilt n a b
-    | .map k v, .map k' v' => fits n k k' && !rebuilt n k k' && fits n v v'
-    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => fits n a b
-    | a, b => a.integral && b.integral
-
 /-! ## The state of the walk -/
 
 /-- One closure, or one function taken as a value: the constructor, the locals it holds, and its arm. -/
@@ -544,8 +520,8 @@ def learn (ps : List String) : Nat → TypeExpr → Ty → Found → Check Found
         match lookup x.text found with
         | none => .ok (replace x.text wide found)
         | some old =>
-          if sameTy depth old wide || fits depth t old then .ok found
-          else if fits depth old wide then .ok (replace x.text wide found)
+          if sameTy depth old wide || Ty.fits depth t old then .ok found
+          else if Ty.fits depth old wide then .ok (replace x.text wide found)
           else .error s!"type parameter {x.text} matched two types"
       | [a], .set t => if x.text == "Set" then learn ps n a t found else .ok found
       | [a], .seq t => if x.text == "Seq" then learn ps n a t found else .ok found
@@ -623,7 +599,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
-      need (h.all (fits depth t)) "the type of a closure parameter"
+      need (h.all (Ty.fits depth t)) "the type of a closure parameter"
       pure t
     | none, some t => pure t
     | none, none => throw "a closure parameter needs a type"
@@ -646,7 +622,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let inner ← (ps.zip ts).foldlM (fun ls ((p, _), t) => c'.pattern ls p t) inner
   let declared ← ret.mapM c.known
   if let (some t, some w) := (declared, want) then
-    need (fits depth t w) "the result type of a closure"
+    need (Ty.fits depth t w) "the result type of a closure"
   -- Lower ? before inferring locals such as `let y = read(x)? + 1;`.
   -- Each callback has its own return scope inside the generated dispatch.
   let env ← c'.env
@@ -818,11 +794,33 @@ def foldFor (s : Span) (f : Fold) : T String := do
     set { g with folds := g.folds ++ [f], env := { g.env with funcs := g.env.funcs ++ [(⟨"", item⟩ : Callable)] } }
     return foldName h
 
+/-- Spock applies a predicate of `all` and `any` in place, while the walk makes a function of it. So an
+annotation that the element does not take on is left out. -/
+def Ctx.predicate (c : Ctx) (elem : Ty) (f : Expr) : T Expr := do
+  let read := fun (p : Pattern) (t : TypeExpr) (body : Expr) => do
+    let declared ← c.known t
+    need (Ty.fits depth declared elem) "the type of a closure parameter"
+    if leavesEarly depth body then return true
+    let has ← lift "the type of a callback parameter" (declared.settle elem (SourceSem.exprSpan body))
+    if sameTy depth declared has then return true
+    -- A parameter called `self` hides one only inside a method.
+    need (!(patternNames deep p).contains "self") "a closure parameter called self"
+    return false
+  match f with
+  | .mk (.lambda .fn [.mk p (some t) a] ret body) s =>
+    if ← read p t body then return f
+    return .mk (.lambda .fn [.mk p none a] ret body) s
+  | .mk (.closure [.mk x t a] body) s =>
+    let p : Pattern := .mk (.path ⟨[x], x.span⟩) a
+    if ← read p t body then return f
+    return .mk (.lambda .fn [.mk p none a] none body) s
+  | f => return f
+
 /-- Spock quantifies over set elements and over the indices of a sequence.
 Keep the predicate inside the quantifier so that it short-circuits on the same element. -/
 def Ctx.quantified (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m : String)
     (f : Expr) (s : Span) (indexed : Bool) : T Expr := do
-  let (f, k) ← callback go c ls (some [elem]) (some .bool) f
+  let (f, k) ← callback go c ls (some [elem]) (some .bool) (← c.predicate elem f)
   let xs := var s "xs?"
   let name := if indexed then "i?" else "x?"
   let x := var s name
@@ -840,6 +838,7 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
   match m, args with
   | "map", [f] => do
     let (f, k) ← callback go c ls (some [elem]) none f
+    -- `Rec.expr` knows the binder `x?`, and gives this sequence its own type.
     return block s [let_ s "xs?" recv, let_ s "f?" f]
       (.mk (.seqOf (call s (applyName k) [v "f?", v "x?"]) [.mk (bind s "x?") (.in_ (v "xs?")) s] none) s)
   | "all", [f] | "any", [f] => c.quantified go ls recv elem m f s (indexed := true)
@@ -878,6 +877,38 @@ def Ctx.returned? (c : Ctx) (ls : Locals) (e : Expr) : Option (FnItem × List Ar
   guard (returnsCallback f)
   return (f, args, s)
 
+/-- An expression with a name for the payload of each `?` in it, and the types of these names. -/
+def Ctx.payloads (c : Ctx) : Nat → Locals → Expr → T (Locals × Expr)
+  | 0, _, _ => throw "too many question marks"
+  | n + 1, ls, e => do
+    let some (before, value, x, rest) := firstTry n e | return (ls, e)
+    let ls ← before.foldlM (fun ls st => match st with
+      | .let_ p none e _ => do c.pattern ls p (← c.infer ls none e)
+      | _ => throw "an operand before a question mark") ls
+    match ← c.infer ls none value with
+    | .res t _ | .opt t => c.payloads n ((x, t) :: ls) rest
+    | _ => throw "? on no result"
+
+/-- The type of a local whose `let` is annotated: the value's own unless the annotation rebuilds it. The payload
+of a `?` has the written type. An action call has exactly it. -/
+def Ctx.annotated (c : Ctx) (ls : Locals) (want : Ty) (e : Expr) : T Ty := do
+  -- With no `Int` and no range in it, only the written type is left.
+  if !anyIn (fun | .int | .range .. => true | _ => false) depth want then return want
+  match e with
+  | .mk (.try_ _) _ => return want
+  | .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) s =>
+    if f.text == "one_of" then
+      let has ← c.infer ls (some (.set want)) x
+      let .set t ← lift "one_of" ((Ty.set want).settle has s) | throw "one_of on no set"
+      return t
+  | _ => pure ()
+  let env ← c.env
+  match ← lift "untyped" ((elaborator elabFuel env).action? env ls e) with
+  | some _ => return want
+  | none =>
+    let (ls, e) ← c.payloads depth ls e
+    lift "the type of a let" (want.settle (← c.infer ls (some want) e) (SourceSem.exprSpan e))
+
 def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
   | .require e s => do return (.require (← go c ls (some .bool) e) s, ls)
   | .requireLet p e s => do
@@ -895,7 +926,7 @@ def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
     let want ← t.mapM c.known
     let e ← go c ls want e
     let has ← match want with
-      | some t => pure t
+      | some t => c.annotated ls t e
       | none => c.given ls e
     return (.let_ p (t.map c.type) e s, ← c.pattern ls p has)
 
@@ -1008,9 +1039,19 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
   | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p hint) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
+/-- The type of a callback's parameter, as in `Rec.callback`: the declared one if Spock calls the callback as a
+function, and otherwise that of an annotated `let`. -/
+def Ctx.parameter (c : Ctx) (inPlace : Bool) (body : Expr) (declared : Option TypeExpr) (actual : Ty) : T Ty := do
+  let some t := declared | return actual
+  let t ← c.known t
+  need (Ty.fits depth t actual) "the type of a callback parameter"
+  if inPlace && !leavesEarly depth body then
+    lift "the type of a callback parameter" (t.settle actual (SourceSem.exprSpan body))
+  else return t
+
 /-- Walk the body of a callback applied in place. Map predicates take
 both the key and value. All other callbacks here take one argument. -/
-def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
+def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) (inPlace : Bool := true) : Arg → T Arg
   | .mk label e@(.mk (.path ⟨[x], _⟩) s) => do
     let g ← get
     if let some k := (lookup x.text ls).bind (fnAt g) then
@@ -1025,12 +1066,13 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
     return .mk label (← go c ls none e)
   | .mk x (.mk (.closure ps body) s) => do
     need (ps.length == ts.length) "callback arity"
-    let ls ← ps.foldlM (fun ls (.mk y t _) => do pure ((y.text, ← c.known t) :: ls)) ls
+    let ls ← (ps.zip ts).foldlM (fun ls (.mk y t _, u) => do
+      pure ((y.text, ← c.parameter inPlace body (some t) u) :: ls)) ls
     let body ← go c ls none body
     return .mk x (.mk (.closure (ps.map fun | .mk y t a => .mk y (c.type t) a) body) s)
   | .mk x (.mk (.lambda .fn ps ret body) s) => do
     need (ps.length == ts.length) "callback arity"
-    let ls ← (ps.zip ts).foldlM (fun ls (.mk p t _, u) => do c.pattern ls p ((← t.mapM c.known).getD u)) ls
+    let ls ← (ps.zip ts).foldlM (fun ls (.mk p t _, u) => do c.pattern ls p (← c.parameter inPlace body t u)) ls
     let body ← go c ls (← ret.mapM c.known) body
     return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
@@ -1068,7 +1110,7 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | .seq t =>
       if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
       if ["filter", "count", "flat_map", "find"].contains m.text then
-        return .mk (.method r m (← args.mapM (c.applied go ls [t]))) s
+        return .mk (.method r m (← args.mapM (c.applied go ls [t] (inPlace := false)))) s
     | .set t =>
       if ["map", "filter", "count", "flat_map"].contains m.text then
         return .mk (.method r m (← args.mapM (c.applied go ls [t]))) s

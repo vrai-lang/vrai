@@ -1,0 +1,24 @@
+// The type of an annotated name decides which method it has. Both readings below differ in it.
+impl Nat { fn to_nat(self) -> Nat { 0 } }
+
+struct State { x: 0..=150000 }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { State { x: if self.x < 150000 { self.x + 1 } else { 0 } } }
+
+    // An `Int` that is given a `Nat` stays a `Nat`, so this method is the one above.
+    fn scalar(self) -> Bool { let n: Nat = 1; let x: Int = n; self.x < 140000 || x.to_nat() == 1 }
+    fn scalar_kept(self) -> Bool { let n: Nat = 1; let x: Int = n; self.x < 140000 || x.to_nat() == 0 }
+    fn elements(self) -> Bool { let n: Seq<Nat> = [1]; let s: Seq<Int> = n; self.x < 140000 || s[0].to_nat() == 1 }
+    fn elements_kept(self) -> Bool {
+        let n: Seq<Nat> = [1];
+        let s: Seq<Int> = n;
+        self.x < 140000 || s[0].to_nat() == 0
+    }
+}
+
+model scalar { init = State::init; next = State::next; invariants = [State::scalar]; }
+model scalar_kept { ..scalar; invariants = [State::scalar_kept]; }
+model elements { ..scalar; invariants = [State::elements]; }
+model elements_kept { ..scalar; invariants = [State::elements_kept]; }

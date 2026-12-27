@@ -128,6 +128,7 @@ def anyIn (p : Ty → Bool) : Nat → Ty → Bool
 
 def Ty.hasNat (t : Ty) : Bool := anyIn (fun | .nat => true | _ => false) depth t
 
+/-- Nothing in the type is still open. -/
 def Ty.decided (t : Ty) : Bool := !anyIn (fun | .never => true | _ => false) depth t
 
 /-- What a sibling is read against when an earlier one has this type: `Nat` widens to `Int`, so
@@ -149,6 +150,34 @@ def probe : Ty → Ty
   | .nat => .int
   | .set .nat => .set .int
   | t => t
+
+/-- `needs_coerce`: the value has to be rebuilt, or an integer checked. -/
+def Ty.rebuilt : Nat → Ty → Ty → Bool
+  | 0, _, _ => true
+  | n + 1, a, b => !sameTy depth a b && match a, b with
+    | a, .nat => a.integral
+    | .opt _, .opt _ => true
+    | .set a, .set b | .seq a, .seq b => Ty.rebuilt n a b
+    | .map k v, .map k' v' => Ty.rebuilt n k k' || Ty.rebuilt n v v'
+    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).any fun (a, b) => Ty.rebuilt n a b
+    | _, _ => false
+
+/-- `compatible`: a value of the first type goes where the second is expected. -/
+def Ty.fits : Nat → Ty → Ty → Bool
+  | 0, _, _ => false
+  | n + 1, a, b => sameTy depth a b || match a, b with
+    | .never, _ => true
+    | .opt a, .opt b | .set a, .set b => Ty.fits n a b
+    | .seq a, .seq b => Ty.fits n a b && !Ty.rebuilt n a b
+    | .map k v, .map k' v' => Ty.fits n k k' && !Ty.rebuilt n k k' && Ty.fits n v v'
+    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => Ty.fits n a b
+    | a, b => a.integral && b.integral
+
+/-- The type of a construct that Spock gives the type its context wants, such as a literal or a `match`. An
+integer that nobody has stored as the wanted `Nat` yet keeps its own type, so that whoever wants it does. -/
+def Ty.expected (want have_ : Ty) : Ty := match want with
+  | .nat => have_
+  | want => if want.decided then want else have_
 
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
 declarations and aliases? Skip a name already being checked. Treat unread types as unordered. -/
@@ -202,6 +231,16 @@ def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
     | .nat, .nat, _ => pure c
     | .nat, _, .lit (.int z) => if isNeg z then pure (.store want c) else pure c
     | _, _, _ => pure (.store want c)
+
+/-- The type of a value read where `want` is written, as Spock's `expr` leaves it. The value keeps its own type
+unless the conversion rebuilds it. So `let x: Int = n` gives a `Nat` if `n` is one, and `x` has the methods of
+`Nat`. -/
+def Ty.settle (want have_ : Ty) (s : Span) : M Ty := do
+  let some t := unify depth want have_ | no "type mismatch" s
+  if !want.decided then return t
+  if !have_.decided then return want
+  unless Ty.fits depth have_ want do no "type mismatch" s
+  return if Ty.rebuilt depth have_ want then want else have_
 
 /-- What a declared type may call in a range bound: nothing. Spock lowers the fields, constructors and aliases before
 it knows a function, and a signature before the functions after it. -/
@@ -851,6 +890,13 @@ def Rec.check (r : Rec) (ls : Locals) (want : Ty) (e : Expr) : M Core := do
   let (c, t) ← r.inf ls (some want) e
   coerce want t c (SourceSem.exprSpan e)
 
+/-- A value read where a type is written, with the type that it then has. `Rec.check` is for the places that
+have the written type whatever the value is: parameters, results, fields and constants. -/
+def Rec.settle (r : Rec) (ls : Locals) (want : Ty) (e : Expr) : M (Core × Ty) := do
+  let s := SourceSem.exprSpan e
+  let (c, t) ← r.inf ls (some want) e
+  return (← coerce want t c s, ← want.settle t s)
+
 def callable (cs : List Callable) (owner name : String) : Option (Nat × FnItem) :=
   (cs.zipIdx.find? fun (c, _) => c.owner == owner && c.item.name.text == name).map
     fun (c, i) => (i, c.item)
@@ -935,6 +981,23 @@ def mapDomainHint (hint : Option Ty) (key : Expr) (bs : List Binder) : Option Ty
     if x.text == y.text then some (.set k) else none
   | _, _, _ => none
 
+/-- A map's domain read against the declared key type, as Spock's value_domain does with expr. The elements
+take the key type where the conversion rebuilds them. A negative literal never becomes a `Nat`. -/
+def domainAs (key elem : Ty) (c : Core) (s : Span) : M (Core × Ty) := do
+  unless Ty.fits depth elem key do no "type mismatch" s
+  if elem matches .never then return (c, key)
+  if !Ty.rebuilt depth elem key then return (c, elem)
+  if !key.hasNat then return (c, key)
+  let parts := match c with
+    | .op .toSet [.list es] => es
+    | c => [c]
+  for part in parts do
+    if let .lit v := part then
+      let t := if c matches .lit _ then Ty.set key else key
+      unless (natural [] typeDepth t v) matches .ok true do no "a negative Nat" s
+  if c matches .lit _ then return (c, key)
+  return (.store (.set key) c, key)
+
 /-- Binders as nested domains, outermost first, each with a pattern to take its element apart.
 Only a comprehension that keeps order, or a sum, may read a sequence. With `acts` they are the choices of an action. -/
 def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
@@ -948,7 +1011,9 @@ def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
       | .in_ e => do
         match ← r.inf ls hint e with
         | (c, .set t) =>
-          let t := match t, hint with | .never, some (.set k) => k | _, _ => t
+          let (c, t) ← match hint with
+            | some (.set k) => domainAs k t c s
+            | _ => pure (c, t)
           pure (← if acts then r.choice ls e c else pure c, t)
         | (c, .seq t) => if sequences then pure (c, t) else no "sequence domain" s
         | _ => no "binder domain" s
@@ -991,31 +1056,43 @@ def Rec.pair (r : Rec) (ls : Locals) (a b : Expr) (s : Span) :
     meet x (← r.inf ls (some (sibling depth x.2)) b)
 
 /-- Spock's `join_siblings` starts with the item that supplied the context,
-not necessarily the first in source order. Only Nat widens, never a range. -/
-private def joinSiblings {α} (first : Ty) (xs : List α) (type : α → Ty) : Ty :=
-  if xs.all (fun x => sameTy depth first (type x)) then first else sibling depth first
+not necessarily the first in source order. Only Nat widens, never a range.
+Each of the others has the type that reading it against the widened one gives it. -/
+private def joinSiblings (first : Ty) (others : List Ty) (s : Span) : M Ty := do
+  let want := sibling depth first
+  let others ← others.mapM (want.settle · s)
+  pure (if others.all (sameTy depth first) then first else want)
 
 /-- Read the item that supplies the type once, without imposing its own sibling
 type on it. As in Spock's `same_type`, the resulting values stay in source order.
-For example, in `[None, Option::Some(n)]` only `None` needs the inferred type. -/
+For example, in `[None, Option::Some(n)]` only `None` needs the inferred type.
+Also gives the type that they share. -/
 private def readSiblings {α β} (hint : Option Ty) (xs : List α) (value : α → Expr)
     (why : String) (s : Span) (read : Option Ty → α → M (β × Ty)) : M (List β × Ty) := do
   let (before, rest) := if hint.isSome then (xs, []) else xs.span (needsContext depth ∘ value)
-  let (rs, first) ← match rest with
-    | [] => do pure (← xs.mapM (read hint), none)
+  let rs ← match rest with
+    | [] => xs.mapM (read hint)
     | x :: after => do
       let first ← read none x
       let other := read (some (sibling depth first.2))
-      pure ((← before.mapM other) ++ first :: (← after.mapM other), some first.2)
+      pure ((← before.mapM other) ++ first :: (← after.mapM other))
   let t ← rs.foldlM (fun t (_, u) => match unify depth t u with
     | some t => pure t
     | none => no why s) Ty.never
-  let t := match first with | some a => joinSiblings a rs (·.2) | none => t
-  pure (rs.map (·.1), t)
+  let whole ← match hint, nth rs before.length with
+    | some want, _ => do
+      for (_, u) in rs do let _ ← want.settle u s
+      pure (want.expected t)
+    | none, some (_, first) =>
+      if first.decided then joinSiblings first ((rs.eraseIdx before.length).map (·.2)) s else pure t
+    | none, none => pure t
+  pure (rs.map (·.1), whole)
 
 def Rec.items (r : Rec) (ls : Locals) (hint : Option Ty) (xs : List Expr) (s : Span) :
-    M (List Core × Ty) :=
-  readSiblings hint xs id "element types" s (r.inf ls)
+    M (List Core × Ty) := do
+  let (cs, t) ← readSiblings hint xs id "element types" s (r.inf ls)
+  -- Whoever wants the collection stores all of it, so its element type need not wait for that.
+  pure (cs, match hint with | some .nat => .nat | _ => t)
 
 /-- Unlike sets and sequences, maps get no look-ahead. Without an annotation
 the first entry must supply both types. Check even entries later overwritten. -/
@@ -1030,8 +1107,13 @@ private def Rec.table (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty)
   let nextV := hv.getD (sibling depth val.2)
   let pairs ← rest.mapM fun (k, v) => do
     pure (← r.inf ls (some nextK) k, ← r.inf ls (some nextV) v)
-  let tk := hk.getD (joinSiblings key.2 pairs (·.1.2))
-  let tv := hv.getD (joinSiblings val.2 pairs (·.2.2))
+  let whole := fun (hint : Option Ty) (first : Ty) (others : List Ty) => match hint with
+    | some want => do
+      for u in first :: others do let _ ← want.settle u s
+      pure want
+    | none => joinSiblings first others s
+  let tk ← whole hk key.2 (pairs.map (·.1.2))
+  let tv ← whole hv val.2 (pairs.map (·.2.2))
   let entries ← ((key, val) :: pairs).mapM fun ((k, a), (v, b)) => do
     unless (unify depth tk a).isSome && (unify depth tv b).isSome do no "element types" s
     let k ← if hk.isSome then coerce tk a k s else pure k
@@ -1142,15 +1224,27 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
     | _, _ => false
   -- `-` and `&` drop elements, but only after each side is read as what is wanted.
   let side := fun t => match op with | .sub | .intersect => probe t | _ => t
+  -- The type of the result, as in `binary_values`.
+  let kept := fun (l r : Ty) => match op with
+    | .sub | .intersect => l
+    | _ => if sameTy depth l r then l else sibling depth l
   let ((x, tx), (y, ty), t) ← match keeps, hint with
     | true, some want => do
-      let (x, tx) ← r.inf ls (some (side want)) a
-      let some t := unify depth (side want) tx | no "operand types" s
-      let x ← coerce (side want) tx x s
-      let y ← r.check ls (side t) b
-      -- A widened probe does not retype the left set.
-      pure ((x, tx), (y, t), t)
-    | _, _ => r.pair ls a b s
+      -- The right side is read against the type that the left one has then.
+      let (x, tx) ← r.settle ls (side want) a
+      let (y, ty) ← r.settle ls (side tx) b
+      pure ((x, tx), (y, ty), kept tx ty)
+    | _, _ => do
+      let ((x, tx), (y, ty), t) ← r.pair ls a b s
+      let t ← match t with
+        | .set _ | .seq _ => do
+          if !tx.decided || !ty.decided then pure t else
+          -- As in `pair_checked`, two types of which one has to be rebuilt meet at the wider one.
+          let meet := Ty.rebuilt depth tx ty || Ty.rebuilt depth ty tx
+          let own := fun (u : Ty) => if meet then (sibling depth tx).settle u s else pure u
+          pure (kept (← own tx) (← own ty))
+        | _ => pure t
+      pure ((x, tx), (y, ty), t)
   match t, op with
   | .bits sg w, .intersect => return (mkOp (.bitAnd sg w) [x, y], t)
   | .bits sg w, .union => return (mkOp (.bitOr sg w) [x, y], t)
@@ -1158,10 +1252,8 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | .bits sg w, .shl => return (mkOp (.shl sg w) [x, y], t)
   | .bits sg w, .shr => return (mkOp (.shr sg w) [x, y], t)
   | .set _, .union => return (mkOp .union [x, y], t)
-  -- Integers retained from the left keep their type. Compound elements
-  -- can be rebuilt at a common type by pair_checked (e.g. Option<Nat>).
-  | .set u, .intersect => return (mkOp .inter [x, y], if u.integral then tx else t)
-  | .set u, .sub => return (mkOp .diff [x, y], if u.integral then tx else t)
+  | .set _, .intersect => return (mkOp .inter [x, y], t)
+  | .set _, .sub => return (mkOp .diff [x, y], t)
   | .set _, .le => return (mkOp .subset [x, y], .bool)
   | .seq _, .concat => return (mkOp .concat [x, y], t)
   | .text, .concat => return (TextCore.concat x y, t)
@@ -1280,7 +1372,9 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | "Some", [e] => do
       let inner := match hint with | some (.opt t) => some t | _ => none
       let (c, t) ← r.inf ls inner e
-      return (mkCon 1 [c], .opt t)
+      let some want := inner | return (mkCon 1 [c], .opt t)
+      let t ← want.settle t s
+      return (mkCon 1 [c], .opt (if want.decided then want else t))
     | "Ok", [e] => do
       let some (.res t u) := hint | no "result type" s
       return (mkCon 0 [← r.check ls t e], .res t u)
@@ -1318,6 +1412,12 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     let (c, got) ← r.inf ls none e
     unless sameTy depth want got do no "type mismatch" s
     pure (c, want)
+  -- A place where Spock converts the value to exactly the written type before it binds it.
+  | ["?", "declared"], [e] => do
+    let some want := hint | no "declared type" s
+    let (c, got) ← r.inf ls none e
+    let _ ← want.settle got s
+    pure (c, want.expected got)
   | ["?", "Err"], [e] => do
     let some (.res t u) := hint | no "result type" s
     let (c, got) ← r.inf ls none e
@@ -1492,6 +1592,12 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
       strict xs fun ys => some (.call (.mk (.path p) u) (ys.map (Arg.mk none)))
     | _ => none
 
+/-- The operands to bind first, the option or result of the first `?`, and the rest of the expression, in which
+the returned name stands for the payload. -/
+def firstTry (n : Nat) (e : Expr) : Option (List Stmt × Expr × String × Expr) :=
+  let id := "?" ++ toString n
+  (leadingTry id depth e).map fun (before, value, rest) => (before, value, id, rest)
+
 /-- Peel one `?` at a time. The success arm may reach another `?` in the
 same expression. Give each payload and its earlier operands fresh names so
 the next match cannot capture them. Only success continues the expression. -/
@@ -1520,6 +1626,11 @@ where
       .mk (.match_ e [arm "Ok" body,
         arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
 
+/-- The value of a `let` whose name has the written type also where the value has another one. No source can
+write the qualifier. -/
+private def asDeclared (e : Expr) (s : Span) : Expr :=
+  .mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"declared", s⟩], s⟩) s) [.mk none e]) s
+
 private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
   | [], tail => expandTry opt (SourceSem.exprSpan tail) (fun x => ([], x)) depth tail
   | .let_ p ann value u :: rest, tail =>
@@ -1528,6 +1639,8 @@ private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
       let inner := match opt, ann, value with
         | false, some _, .mk (.try_ _) s =>
           Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
+        -- Spock converts the whole option before it takes the payload out.
+        | true, some _, .mk (.try_ _) s => asDeclared inner s
         | _, _, _ => inner
       (.let_ p ann inner u :: rest, tail)
     expandTry opt u finish depth value
@@ -1545,6 +1658,17 @@ private def earlyBranches (opt : Bool) : Nat → Expr → Expr
     .mk (.block (.mk ss t b)) s
   | _, e => e
 
+/-- Does the body of a callback leave early? A `?` in a place that this does not visit is refused later. -/
+def leavesEarly : Nat → Expr → Bool
+  | 0, _ => true
+  | n + 1, e =>
+    let at_ := fun e => (leadingTry "?" depth e).isSome
+    let lets := fun (ss : List Stmt) => ss.any fun | .let_ _ _ e _ => at_ e | _ => false
+    match e with
+    | .mk (.if_ _ (.mk ss t _) (some other)) _ => lets ss || leavesEarly n t || leavesEarly n other
+    | .mk (.block (.mk ss t _)) _ => lets ss || leavesEarly n t
+    | e => at_ e
+
 /-- Lower early returns at the boundary of a function or callback. -/
 def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
   let .mk ss tail s := body
@@ -1560,9 +1684,10 @@ def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
 Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
 
 /-- Local 0 is the payload, or the pair (key, payload) for a map predicate.
-Bind a literal's parameters as a `let` does, or call a named function. -/
+Bind a literal's parameters as a `let` does, or call a named function. Spock calls a literal that leaves early,
+and one that it does not apply `inPlace`, as a function, whose parameters have their declared types. -/
 def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr)
-    (key : Option Ty := none) : M (Core × Ty) := do
+    (key : Option Ty := none) (inPlace : Bool := true) : M (Core × Ty) := do
   let s := SourceSem.exprSpan f
   let finish := fun (want : Option Ty) (c : Core) (t : Ty) => match want with
     | some w => do pure (← coerce w t c s, w)
@@ -1570,15 +1695,24 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
   let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
     -- No source can write the empty name of the payload.
     let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    -- A parameter called `self` hides one only inside a method. Refuse it where that decides a type.
+    let bindsSelf := ps.any fun (p, _) => (patternNames depth p).contains "self"
+    let param := fun (p : Pattern) (t : Option TypeExpr) (actual : Ty) (value : Expr) => do
+      let some a := t | return Stmt.let_ p none value s
+      let declared ← typeOf env depth a
+      unless Ty.fits depth declared actual do no "callback parameter type" s
+      if sameTy depth declared (← declared.settle actual s) then return Stmt.let_ p t value s
+      if bindsSelf then no "callback parameter type" s
+      return Stmt.let_ p t (if !inPlace || leavesEarly depth body then asDeclared value s else value) s
     let (params, input) ← match key, ps with
-      | none, [(p, t)] => pure ([Stmt.let_ p t payload s], u)
+      | none, [(p, t)] => pure ([← param p t u payload], u)
       | some k, [(p, none), (q, none)] =>
         pure ([Stmt.let_ (.mk (.tuple [p, q]) s) none payload s], Ty.tuple [k, u])
       | some k, [(p, a), (q, b)] => do
         -- As in lower_hof_call, coerce each argument when visiting this entry.
         unless distinct (patternNames depth p ++ patternNames depth q) do no "repeated name" s
-        pure ([Stmt.let_ p a (.mk (.component payload 0 s) s) s,
-               Stmt.let_ q b (.mk (.component payload 1 s) s) s], Ty.tuple [k, u])
+        pure ([← param p a k (.mk (.component payload 0 s) s),
+               ← param q b u (.mk (.component payload 1 s) s)], Ty.tuple [k, u])
       | _, _ => no "callback" s
     let own ← ret.mapM (typeOf env depth)
     -- A failed `?` returns from this callback, inside the parameter binding.
@@ -1750,21 +1884,21 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let (body, elem) ← r.callback env ls u none f
     pure (.op .toSet [.collect c (.list [body])], ← setOf env elem s)
   | .set u, "flat_map", [f] | .seq u, "flat_map", [f] => do
-    let (body, out) ← r.callback env ls u none f
+    let (body, out) ← r.callback env ls u none f (inPlace := t matches .set _)
     match t, out with
     | .set _, .set _ => pure (.op .toSet [.collect c body], out)
     | .seq _, .seq _ => pure (.collect c body, out)
     | _, _ => no "flat_map result" s
   | .set u, "filter", [f] | .seq u, "filter", [f]
   | .set u, "count", [f] | .seq u, "count", [f] => do
-    let (body, _) ← r.callback env ls u (some .bool) f
+    let (body, _) ← r.callback env ls u (some .bool) f (inPlace := t matches .set _)
     -- Dropping elements preserves the order and multiplicity of the input.
     let kept := Core.collect c (.ite body (.list [.var 0]) (.list []))
     if m.text == "count" then pure (.op .len [kept], .int) else pure (kept, t)
   | .seq u, "find", [f] => do
     -- Choose the first matching Some, with a final None for no match.
     -- The match pushes the element above the option bound by choose.
-    let (body, _) ← r.callback env (("", .opt u) :: ls) u (some .bool) f
+    let (body, _) ← r.callback env (("", .opt u) :: ls) u (some .bool) f (inPlace := false)
     let xs := Core.collect c (.list [.con 1 [.var 0]])
     let test := Core.match_ (.var 0) [(.con 1 [.bind], none, body), (.con 0 [], none, .lit (.bool true))]
     pure (.choose (.op .concat [xs, .list [.con 0 []]]) test, .opt u)
@@ -1879,8 +2013,7 @@ def Rec.block (r : Rec) (env : Env) (hint : Option Ty) : Locals → List Stmt �
   | ls, .let_ p ann e s :: rest, tail => do
     let (c, t) ← match ann with
       | some a => do
-        let t ← typeOf env depth a
-        pure (← r.check ls t e, t)
+        r.settle ls (← typeOf env depth a) e
       | none => r.inf ls none e
     match p with
     | .mk (.path ⟨[x], _⟩) _ => do
@@ -1931,7 +2064,11 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .path p => nameOf env ls hint p s
     | .tuple xs => do
       let hints := match hint with | some (.tuple ts) => ts.map some | _ => []
-      let rs ← xs.zipIdx.mapM fun (x, i) => r.inf ls ((nth hints i).join) x
+      let rs ← xs.zipIdx.mapM fun (x, i) => do
+        let want := (nth hints i).join
+        let (c, t) ← r.inf ls want x
+        -- The whole tuple is stored where it is wanted. Each part has its own type.
+        pure (c, ← match want with | some want => want.settle t s | none => pure t)
       pure (mkCon 0 (rs.map (·.1)), .tuple (rs.map (·.2)))
     -- An empty literal takes the exact type supplied by its context. In
     -- particular, a right sibling of Set<Nat> can be read as Set<Int>.
@@ -1951,9 +2088,14 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .map es => r.table env ls hint es s
     | .setOf v bs f | .seqOf v bs f => do
       let ordered := match k with | .seqOf .. => true | _ => false
+      -- The walk of closures writes `map` on a sequence out with this binder. No context gives a method's result a type.
+      let inner := match bs with
+        | [.mk (.mk (.path ⟨[x], _⟩) _) _ _] => if x.text == "x?" then none else inner
+        | _ => inner
       let (steps, ls) ← r.binders env ordered ls bs
       let cond ← f.mapM (r.check ls .bool)
       let (c, t) ← r.inf ls inner v
+      let t ← match inner with | some want => want.settle t s | none => pure t
       let leaf := match cond with
         | none => .list [c]
         | some g => .ite g (.list [c]) (.lit (.list []))
@@ -1990,6 +2132,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
         | [b] => pure b
         | bs => pure (.con 0 (bs.map (·.1)), .tuple (bs.map (·.2)))
       let (c, tv) ← r.inf ls' hv v
+      let tv ← match hv with | some want => want.settle tv s | none => pure tv
       pure (.op .toMap [nest .collect steps (.list [.con 0 [k, c]])], ← mapOf env tk tv s)
     | .struct p [] fs base => r.structure_ env ls hint p fs base s
     | .call (.mk (.path p) _) args => do r.call env ls hint p (← plain args s) s
@@ -2045,13 +2188,24 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .if_ c (.mk ss t _) (some o) => do
       let c ← r.check ls .bool c
       let then_ := fun h => r.block env h ls ss t
-      let ((x, tx), (y, ty)) ← if hint.isNone && needsContext depth t && !needsContext depth o then do
+      let otherFirst := hint.isNone && needsContext depth t && !needsContext depth o
+      let ((x, tx), (y, ty)) ← if otherFirst then do
           let y ← r.inf ls none o
           pure (← then_ (some (sibling depth y.2)), y)
         else do
           let x ← then_ hint
           pure (x, ← r.inf ls (some (hint.getD (sibling depth x.2))) o)
       let some u := unify depth tx ty | no "branch types" s
+      let (first, other) := if otherFirst then (ty, tx) else (tx, ty)
+      -- As in `lower_if_branches`, branches of one type give that type, also where another is wanted.
+      let u ← match hint with
+        | some want => do
+          let a ← want.settle tx s
+          let b ← want.settle ty s
+          pure (if u.integral || !want.decided then u else if sameTy depth a b then a else want)
+        | none =>
+          if u.integral || !first.decided then pure u
+          else joinSiblings first [other] s
       pure (.ite c x y, u)
     | .match_ e arms => branches e (arms.map (·, none))
     | .guardedMatch e arms => branches e arms
@@ -2097,6 +2251,7 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
         let (c, .set has) ← r.inf ls (ann.map .set) set | no "one_of" s
         let t := ann.getD has
         let c ← coerce (.set t) (.set has) (← r.choice ls set c) s
+        let .set t ← Ty.settle (.set t) (.set has) s | no "one_of" s
         return .any c (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
     if let some (a, t) ← r.action? env ls e then
       if let some u := ann then
@@ -2113,7 +2268,7 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
         let body ← r.actionBlock env state (bindAll bs (("", t) :: ls)) rest tail
         return .bind a (.match_ false (.var 0) [(q, none, body)])
     let (c, t) ← match ann with
-      | some t => do pure (← r.check ls t e, t)
+      | some t => r.settle ls t e
       | none => r.inf ls none e
     match p with
     | .mk (.path ⟨[x], _⟩) _ =>
