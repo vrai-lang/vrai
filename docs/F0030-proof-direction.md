@@ -250,7 +250,9 @@ preserve both integers.
 
 The cutoff proof can [quantify up to a stored integer](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-up-to-a-stored-integer).
 It charges for the longest possible interval but checks the actual
-ordered list of values, including the empty list.
+ordered list of values, including the empty list. A bounded endpoint
+can include addition and subtraction. The source evaluator still
+reports overflow at each operation.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,

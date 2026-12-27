@@ -1,0 +1,39 @@
+// Levels not yet complete must stay unsigned. The last level is one.
+type Worker;
+
+struct State {
+    last: Map<Worker, -1..=1>,
+    signed: Set<Worker>,
+}
+
+impl State {
+    action init() -> State {
+        State { last: {w -> -1 for w: Worker}, signed: {} }
+    }
+
+    action next(self) -> State {
+        any i: Worker, j: Worker {
+            require i == j;
+            require self.last[i] + 1 >= 0;
+            Self {
+                ..self,
+                last: self.last.update(i, 1),
+                signed: self.signed | {j},
+            }
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all w: Worker {
+            (all n in self.last[w] + 1..=1 { n == 1 ==> !(w in self.signed) })
+                && (w in self.signed ==> exists n in 0..=self.last[w] - 1 { n == 0 })
+        }
+    }
+}
+
+model checkoffs {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

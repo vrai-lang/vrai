@@ -177,6 +177,8 @@ model m {
              "require self.ceiling[j] >= 1;", "require self.ceiling[i] >= 1;", 3),
             (stages.with_name("training.spock"), "training", "Worker", "2", "recorded",
              "require i == j;", "require true;", 3),
+            (stages.with_name("checkoffs.spock"), "checkoffs", "Worker", "2", "complete",
+             "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
@@ -207,6 +209,21 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        # The first mark is legal. Repeating it overflows the guard.
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "overflow.spock"
+            text = stages.with_name("checkoffs.spock").read_text()
+            guard = "self.last[i] + 1 >= 0"
+            need(text.count(guard) == 1, text)
+            broken.write_text(text.replace(guard, "self.last[i] + 9223372036854775807 >= 0"))
+            run = subprocess.run([binary, "check", broken, "--model", "checkoffs", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            need(run.returncode == 150, (run.stdout, run.stderr))
+            error = json.loads(run.stdout)["outcome"]
+            need(error["kind"] == "error" and "integer overflow" in error["message"], error)
+            refused = prove(broken, "checkoffs", "Worker", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need("a step that involves 1 atom" in refused["result"]["reason"], refused)
         # A write outside the declared range fails even if the authored invariant holds.
         with tempfile.TemporaryDirectory() as temp:
             invalid = Path(temp) / "invalid.spock"
