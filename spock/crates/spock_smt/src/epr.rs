@@ -17,7 +17,7 @@
 //! covers every domain size `1, 2, ..., bound`. Every `Unsat` verdict is checked in-process
 //! by [`crate::cdcl::verify_rup`] before returning [`EprStatus::Proved`].
 //!
-//! Any obligation outside this fragment (integers, sequences, `choose`, recursive functions,
+//! Any obligation outside this fragment (general integers, sequences, `choose`, recursive functions,
 //! `∀∃` alternation over abstract sorts, maps returning abstract sorts, or `Sat` results
 //! needing CTI decoding) returns [`EprStatus::Fallback`] and is handled seamlessly by the
 //! SMT-LIB2 backend.
@@ -669,6 +669,12 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
     if !ty_in_epr(program, state_ty, false, &mut FxHashSet::default()) {
         return false;
     }
+    for (i, f) in program.state_fields().iter().enumerate() {
+        if matches!(program.tys[f.ty.index()], Type::Int) && declared_values(i, inductive).is_none()
+        {
+            return false;
+        }
+    }
     for c in &program.consts {
         if is_pure_int_literal_const(program, c) {
             continue;
@@ -739,9 +745,10 @@ fn ty_in_epr(
             let ok = match &program.types[tid.index()].kind {
                 TypeDefKind::Atoms(names) => !names.is_empty(),
                 TypeDefKind::Abstract => !forbid_abstract,
-                TypeDefKind::Struct(fields) => {
-                    fields.iter().all(|f| ty_in_epr(program, f.ty, forbid_abstract, visiting))
-                }
+                TypeDefKind::Struct(fields) => fields.iter().all(|f| {
+                    (*tid == program.state && matches!(program.tys[f.ty.index()], Type::Int))
+                        || ty_in_epr(program, f.ty, forbid_abstract, visiting)
+                }),
                 TypeDefKind::Variant(ctors) => {
                     !ctors.is_empty()
                         && ctors.iter().all(|c| {
@@ -796,11 +803,55 @@ fn key_ty_in_epr(program: &Program, ty: Ty, visiting: &mut FxHashSet<TypeId>) ->
     }
 }
 
+fn literal_membership(e: &Expr) -> Option<(&Expr, &[Expr])> {
+    let ExprKind::Binary(BinOp::In, x, set) = &e.kind else { return None };
+    let ExprKind::Set(values) = &set.kind else { return None };
+    (!values.is_empty()
+        && values.len() <= MAX_KEYS
+        && values.iter().all(|v| matches!(v.kind, ExprKind::Int(_))))
+    .then_some((x, values))
+}
+
+/// Only direct conjuncts of the supplied induction hypothesis constrain a
+/// pre-state. A goal, disjunction or test on an intermediate state cannot.
+fn declared_values<'a>(field: usize, inductive: &[(&str, FnId, &'a Expr)]) -> Option<&'a [Expr]> {
+    inductive.iter().find_map(|(_, _, e)| {
+        let (x, values) = literal_membership(e)?;
+        let ExprKind::Field(base, i) = &x.kind else { return None };
+        (*i as usize == field && matches!(base.kind, ExprKind::Local(LocalId(0)))).then_some(values)
+    })
+}
+
+/// Only final state writes may use checked arithmetic. A guard can fail
+/// before reaching a yield, so the branch expansion cannot check it there.
+fn output_field(program: &Program, e: &Expr) -> bool {
+    if let ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Rem, lhs, rhs) = &e.kind
+        && matches!(rhs.kind, ExprKind::Int(_))
+        && matches!(program.tys[e.ty.index()], Type::Int)
+    {
+        return output_field(program, lhs);
+    }
+    expr_in_epr(program, e)
+}
+
 fn step_in_epr(program: &Program, step: &Step) -> bool {
     match step {
         Step::Random { .. } => false,
         Step::Stop => true,
-        Step::Yield(e) => expr_in_epr(program, e),
+        Step::Yield(e) => match &e.kind {
+            ExprKind::Struct(id, fields) if *id == program.state => {
+                fields.iter().all(|v| output_field(program, v))
+            }
+            ExprKind::Update { base, updates }
+                if matches!(program.tys[e.ty.index()], Type::Def(id) if id == program.state)
+                    && updates
+                        .iter()
+                        .all(|(path, _)| matches!(path.as_slice(), [PathStep::Field(_)])) =>
+            {
+                expr_in_epr(program, base) && updates.iter().all(|(_, v)| output_field(program, v))
+            }
+            _ => expr_in_epr(program, e),
+        },
         Step::Let { value, then, .. } => expr_in_epr(program, value) && step_in_epr(program, then),
         Step::OneOf { domain, then, .. } => {
             domain_in_epr(program, domain) && step_in_epr(program, then)
@@ -848,6 +899,16 @@ fn pattern_in_epr(p: &Pattern) -> bool {
 }
 
 fn expr_in_epr(program: &Program, e: &Expr) -> bool {
+    if let Some((x, _)) = literal_membership(e) {
+        return expr_in_epr(program, x);
+    }
+    if matches!(program.tys[e.ty.index()], Type::Int) {
+        return match &e.kind {
+            ExprKind::Int(_) => true,
+            ExprKind::Field(base, _) => expr_in_epr(program, base),
+            _ => false,
+        };
+    }
     if !ty_in_epr(program, e.ty, false, &mut FxHashSet::default()) {
         return false;
     }
@@ -1037,7 +1098,7 @@ fn expand_step(
 /// Adds ground occurrences of each `Abstract` sort inside `ty` to `bounds`.
 fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Set(_) | Type::Map(_, _) => true,
+        Type::Bool | Type::Int | Type::Set(_) | Type::Map(_, _) => true,
         Type::Tuple(tys) => tys.iter().all(|&t| add_ty_bounds(program, t, bounds)),
         Type::Def(tid) => match &program.types[tid.index()].kind {
             TypeDefKind::Abstract => {
@@ -1105,7 +1166,7 @@ fn count_consts_bounds(program: &Program, bounds: &mut FxHashMap<TypeId, usize>)
 /// field allows arbitrary later inspection under universal quantifiers.
 fn ty_has_extensional_abstract(program: &Program, ty: Ty) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool => false,
+        Type::Bool | Type::Int => false,
         Type::Set(et) => ty_contains_abstract(program, *et),
         Type::Map(kt, vt) => {
             ty_contains_abstract(program, *kt) || ty_has_extensional_abstract(program, *vt)
@@ -1197,7 +1258,7 @@ fn add_extensional_witness_bounds(
     bounds: &mut FxHashMap<TypeId, usize>,
 ) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool => true,
+        Type::Bool | Type::Int => true,
         Type::Set(et) => {
             if ty_contains_abstract(program, *et) {
                 if under_univ {
@@ -1248,7 +1309,11 @@ fn count_expr_bounds(
     bounds: &mut FxHashMap<TypeId, usize>,
 ) -> bool {
     match &e.kind {
-        ExprKind::Bool(_) | ExprKind::Atom(_, _) | ExprKind::Const(_) | ExprKind::Local(_) => true,
+        ExprKind::Int(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Atom(_, _)
+        | ExprKind::Const(_)
+        | ExprKind::Local(_) => true,
         ExprKind::Unary(UnOp::Not, x) => count_expr_bounds(program, x, !pos, under_univ, bounds),
         ExprKind::Binary(BinOp::And, a, b) | ExprKind::Binary(BinOp::Or, a, b) => {
             count_expr_bounds(program, a, pos, under_univ, bounds)
@@ -1620,6 +1685,8 @@ fn ty_contains_abstract(program: &Program, ty: Ty) -> bool {
 #[derive(Clone)]
 enum Val {
     Bool(Lit),
+    /// Exactly one selected alternative. A result may leave its input domain.
+    Int(Vec<(i64, Lit)>),
     /// One-hot over `0..dom_size[tid]`.
     Atom(TypeId, Vec<Lit>),
     Struct(TypeId, Vec<Val>),
@@ -1995,8 +2062,39 @@ impl<'a> EprCtx<'a> {
         Some(())
     }
 
+    fn pre_state(&mut self, inductive: &[(&str, FnId, &Expr)]) -> Option<Val> {
+        let mut fields = Vec::new();
+        for (i, f) in self.p.state_fields().iter().enumerate() {
+            if matches!(self.p.tys[f.ty.index()], Type::Int) {
+                let choices = declared_values(i, inductive)?;
+                let bits: Vec<_> = choices.iter().map(|_| Lit::pos(self.cnf.fresh())).collect();
+                self.exactly_one(&bits);
+                let mut values = Vec::new();
+                for (value, bit) in choices.iter().zip(bits) {
+                    let ExprKind::Int(n) = value.kind else { return None };
+                    values.push((n, bit));
+                }
+                fields.push(Val::Int(values));
+            } else {
+                fields.push(self.fresh_val(f.ty)?);
+            }
+        }
+        Some(Val::Struct(self.p.state, fields))
+    }
+
     fn eq(&mut self, a: &Val, b: &Val) -> Option<Lit> {
         match (a, b) {
+            (Val::Int(xs), Val::Int(ys)) => {
+                let mut equal = Vec::new();
+                for &(x, a) in xs {
+                    for &(y, b) in ys {
+                        if x == y {
+                            equal.push(self.and_all(&[a, b]));
+                        }
+                    }
+                }
+                Some(self.or_all(&equal))
+            }
             (Val::Bool(x), Val::Bool(y)) => {
                 if x == y {
                     Some(self.lit_true)
@@ -2123,7 +2221,31 @@ impl<'a> EprCtx<'a> {
     }
 
     fn eval(&mut self, e: &Expr, env: &FxHashMap<LocalId, Val>) -> Option<Val> {
+        if let Some((x, choices)) = literal_membership(e) {
+            let Val::Int(values) = self.eval(x, env)? else { return None };
+            let mut hits = Vec::new();
+            for (n, active) in values {
+                if choices.iter().any(|v| matches!(v.kind, ExprKind::Int(m) if m == n)) {
+                    hits.push(active);
+                }
+            }
+            return Some(Val::Bool(self.or_all(&hits)));
+        }
         match &e.kind {
+            ExprKind::Int(n) => Some(Val::Int(vec![(*n, self.lit_true)])),
+            ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Rem), lhs, rhs) => {
+                let ExprKind::Int(k) = rhs.kind else { return None };
+                let Val::Int(mut values) = self.eval(lhs, env)? else { return None };
+                for (n, _) in &mut values {
+                    *n = match op {
+                        BinOp::Add => n.checked_add(k)?,
+                        BinOp::Sub => n.checked_sub(k)?,
+                        BinOp::Rem => n.checked_rem(k)?,
+                        _ => return None,
+                    };
+                }
+                Some(Val::Int(values))
+            }
             ExprKind::Bool(b) => Some(Val::Bool(if *b { self.lit_true } else { self.lit_false })),
             ExprKind::Atom(tid, idx) => {
                 let n = self.domains[tid].len();
@@ -2837,7 +2959,6 @@ fn check_step_inductive_vc(
     _fid: FnId,
     conj: &Expr,
 ) -> Option<bool> {
-    let state_ty = Ty(program.tys.iter().position(|t| *t == Type::Def(program.state))? as u32);
     let mut bounds = FxHashMap::default();
     if !count_consts_bounds(program, &mut bounds)
         || !count_state_bounds(program, &mut bounds)
@@ -2858,7 +2979,7 @@ fn check_step_inductive_vc(
     }
     let mut ctx = EprCtx::new(program, &bounds)?;
     ctx.assert_assumptions()?;
-    let s_cur = ctx.fresh_val(state_ty)?;
+    let s_cur = ctx.pre_state(inductive)?;
     for &fi in total_maps {
         ctx.assert_map_total(&s_cur, fi)?;
     }
@@ -2902,7 +3023,7 @@ fn check_step_property_vc(
     }
     let mut ctx = EprCtx::new(program, &bounds)?;
     ctx.assert_assumptions()?;
-    let s_cur = ctx.fresh_val(state_ty)?;
+    let s_cur = ctx.pre_state(inductive)?;
     for &fi in total_maps {
         ctx.assert_map_total(&s_cur, fi)?;
     }
@@ -2925,7 +3046,6 @@ fn check_safety_vc(
     total_maps: &[usize],
     inv_id: FnId,
 ) -> Option<bool> {
-    let state_ty = Ty(program.tys.iter().position(|t| *t == Type::Def(program.state))? as u32);
     let inv_body = &program.fns[inv_id.index()].body;
     let mut bounds = FxHashMap::default();
     if !count_consts_bounds(program, &mut bounds)
@@ -2946,7 +3066,7 @@ fn check_safety_vc(
     }
     let mut ctx = EprCtx::new(program, &bounds)?;
     ctx.assert_assumptions()?;
-    let s_cur = ctx.fresh_val(state_ty)?;
+    let s_cur = ctx.pre_state(inductive)?;
     for &fi in total_maps {
         ctx.assert_map_total(&s_cur, fi)?;
     }
@@ -3265,5 +3385,44 @@ model weak {
         // Weakened TwoPhase MUST NOT be falsely proved!
         let tp_weak = load_inline(two_phase_src, Some("weak"));
         assert_eq!(try_prove(&tp_weak, true), EprStatus::Fallback);
+    }
+
+    #[test]
+    fn declared_integer_domains_check_initial_values_and_every_update() {
+        let src = r#"
+struct State { bit: Int }
+impl State {
+    action init() -> State { State { bit: 0 } }
+    action wrong() -> State { State { bit: 2 } }
+    action flip(self) -> State { State { bit: (self.bit + 1) % 2 } }
+    action inc(self) -> State { State { bit: self.bit + 1 } }
+    action overflow(self) -> State { State { bit: (self.bit + 9223372036854775807) % 2 } }
+    fn binary(self) -> Bool { self.bit in {0, 1} }
+    fn zero(self) -> Bool { self.bit == 0 }
+}
+model safe { init = State::init; next = State::flip; invariants = [State::binary]; }
+model bad_init { ..safe; init = State::wrong; }
+model escape { ..safe; next = State::inc; }
+model fault { ..safe; next = State::overflow; }
+model false_goal { ..safe; inductive = [State::binary]; invariants = [State::zero]; }
+"#;
+        for model in ["bad_init", "escape", "false_goal"] {
+            let p = load_inline(src, Some(model));
+            let report = spock_engine::check(&p, &spock_engine::Options::exact());
+            assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+            assert_eq!(try_prove(&p, true), EprStatus::Fallback, "{model}");
+        }
+        let fault = load_inline(src, Some("fault"));
+        let report = spock_engine::check(&fault, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::Error { .. }));
+        assert_eq!(try_prove(&fault, true), EprStatus::Fallback);
+        for (src, model) in
+            [(src, "safe"), (include_str!("../../../specs/two_phase_handshake.spock"), "mc")]
+        {
+            let p = load_inline(src, Some(model));
+            let coi = spock_ir::coi::project_dead_fields(&p);
+            let p = coi.as_ref().map_or(&p, |c| &c.program);
+            assert!(matches!(try_prove(p, true), EprStatus::Proved { .. }), "{model}");
+        }
     }
 }

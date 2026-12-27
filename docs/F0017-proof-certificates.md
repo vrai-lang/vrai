@@ -176,6 +176,19 @@ theorem SafeCertC.leadsToFC (C : SafeCertC M) (Reg : Val → Prop) (enter …) (
 - In Lean these are the fields of `SafeCertC` and `RefCertC`: 1 is `init` and `global`; 2 is `step`; 3, 4 and 5 are `local_`; 6 is `sim`.
 - The VCs are encoded over mathematical `Int`. Where the bounds VCs hold, every checked result equals the mathematical one, so the encoded `next` is the checked `next` (rev 5 §4).
 
+### Declared integer domains in Rust EPR [impl]
+
+A direct inductive conjunct such as `self.bit in {0, 1}` supplies the
+alternatives for that integer field in a pre-state. Each integer field
+needs its own declaration. The prover checks the initial and successor
+values against the original conjuncts without clipping the results.
+An invariant outside the induction hypothesis cannot restrict the choices.
+
+Final field writes may add, subtract or take the remainder by a literal.
+The prover checks each intermediate operation for every alternative and
+falls back on a failed checked operation, even on an infeasible alternative.
+Guards cannot use these operations.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
