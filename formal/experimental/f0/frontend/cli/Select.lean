@@ -687,6 +687,20 @@ private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List 
   certify s ⟨s.model,none,states⟩ ms
   return true
 
+/-- The ordinary temporal claim can check one always body from every
+state. A cycle may have no decreasing layers, but admit a bounded
+quotient after stopping the walk at the response goal. -/
+private def groupedCycles (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT) :
+    List (Occurrence × Json) := Id.run do
+  let eligible := holding.filter fun j => (F0.V11.Search.Linear.responseGoal j.form).isSome
+  if eligible.isEmpty then return []
+  let some space := F0.V11.Search.Linear.spaceOf c states | return []
+  let some ways := F0.V11.Search.Linear.waysOf c space true | return []
+  return eligible.filterMap fun j => do
+    let p ← F0.V11.Search.Linear.responseProof c space ways j j.form searchable
+    guard (p.arcs.length ≤ arcs)
+    pure (j.at_, p.toJson.setObjVal! "suffix" (toJson true))
+
 /-- A claim that decides a property or a request whose spec states a fairness, if there is one to be had: a fair
     behavior on which the first of them fails, or a proof for each that holds. Only one that the engine has the same
     word for is attempted, except that a behavior found here against its word goes out too, and then the binary
@@ -734,6 +748,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     let requests := match keeping with
       | some (f, rs) => quotientRequests f states rs
       | none => []
+    let proofs := if proofs.isEmpty && keeping.isNone then groupedCycles c states holding else proofs
     if proofs.isEmpty && requests.isEmpty then
       let why := if keeping.any (!·.2.isEmpty) then "no layered proof or fair quotient selected"
         else "no layered proof selected"
