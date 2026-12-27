@@ -74,21 +74,26 @@ theorem checkNext_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : checkNext p c 
   rw [show p.transition (s.inst ρ) = .done (insts ρ xs) false from run]
   simp [insts_map, List.all_map, Function.comp_def, post, live, pre]
 
+/-- The precondition is a hypothesis. If the entire run already checks,
+there is no need to split input cells just to re-establish that hypothesis. -/
 def leaf (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
-  (holdsAll p.prog c s p.invariants).bind fun b =>
-    if b then checkNext p c s else .ok true
+  match checkNext p c s with
+  | .ok true => .ok true
+  | next => (holdsAll p.prog c s p.invariants).bind fun b =>
+    if b then next else .ok true
 
 theorem leaf_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok true)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true := by
+  refine checkNext_ok sat ?_ pre
   unfold leaf at h
-  cases e : holdsAll p.prog c s p.invariants with
-  | ok b =>
-    rw [e] at h
-    have eq := (holdsAll_ok sat e).symm.trans pre
-    rw [eq] at h
-    exact checkNext_ok sat h pre
-  | fault | need => rw [e] at h; cases h
+  split at h
+  · assumption
+  · cases e : holdsAll p.prog c s p.invariants with
+    | ok b =>
+      rw [e, (holdsAll_ok sat e).symm.trans pre] at h
+      exact h
+    | fault | need => rw [e] at h; cases h
 
 /-- A request about membership in a finite domain or a linear comparison
 can be resolved by splitting one of its inputs. The evaluator still has

@@ -169,6 +169,13 @@ every value of one cell. A leaf either rules out the precondition or checks
 the entire step, including faults, the deadlock setting and the invariant
 on every successor. Only a decided result can discharge a leaf.
 
+In [a lease handoff](controls/leases.spock), the new grants replace
+the old grants. When a group passes the entire successor check already,
+the proof can use its hypothesis that the input satisfies the invariant
+without splitting on the old grants. All starts and all successors still
+have to establish the invariant. If the run needs a split or fails, the
+checker can still exclude input states that violate the invariant.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of

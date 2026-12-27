@@ -172,8 +172,9 @@ together. For a set of flat values, a Boolean cell per possible element
 preserves membership and order in each view. Membership and linear
 comparisons can trigger a split over a finite input. Lean checks coverage of
 all child cases when the proof spans several parts. The step obligations
-at each size through the cutoff stay the same. The method remains
-`cutoff-enumeration`.
+at each size through the cutoff stay the same. A successor that
+establishes the invariant independently can leave the input fields
+symbolic. The method remains `cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.

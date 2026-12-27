@@ -38,31 +38,33 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
-        for source, model, axis, anchor, invariant, guard, weakened in (
+        for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
-             " && all rm: RM { rm in self.tm_prepared }", ""),
+             " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
-             "require exists k: Job { k in self.issued };"),
+             "require exists k: Job { k in self.issued };", 2),
             (stages.with_name("palette.spock"), "batch", "Station", "2", "certified",
-             "require Base in colors;", "require Base in colors || exists j: Station { self.ready[j] && j != i };"),
+             "require Base in colors;", "require Base in colors || exists j: Station { self.ready[j] && j != i };", 2),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
-             "require self.open[d] && exists h: Guard { self.clearance[h] };"),
+             "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
             (stages.with_name("roster.spock"), "roster", "Worker", "2", "admission",
-             "require self.invited[w];", "require exists v: Worker { self.invited[v] };"),
+             "require self.invited[w];", "require exists v: Worker { self.invited[v] };", 2),
             (stages.with_name("parcels.spock"), "parcels", "Courier", "2", "collected_first",
-             "require c in self.collected;", "require exists d: Courier { d in self.collected };"),
+             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 2),
             (stages.with_name("readings.spock"), "readings", "Node", "2", "ready",
-             "require self.connected[n];", "require exists m: Node { self.connected[m] };"),
+             "require self.connected[n];", "require exists m: Node { self.connected[m] };", 2),
             (stages.with_name("shifts.spock"), "shifts", "Operator", "2", "qualified",
              "require i in self.trained && i in self.licensed;",
-             "require i in self.trained && exists j: Operator { j in self.licensed };"),
+             "require i in self.trained && exists j: Operator { j in self.licensed };", 2),
+            (stages.with_name("leases.spock"), "leases", "Client", "2", "exclusive",
+             "require r == w;", "require true;", 4),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
             need(row["varying"][0]["anchor"] == anchor and row["varying"][0]["domain"] == "1..", row)
             need(set(row["checked"]) == {"fault freedom", "deadlock freedom", f"State::{invariant}"}, row)
-            need(not row["omissions"] and row["result"]["detail"] == "cutoff-enumeration (bound=2)", row)
+            need(not row["omissions"] and row["result"]["detail"] == f"cutoff-enumeration (bound={bound})", row)
             print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
             need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
             with tempfile.TemporaryDirectory() as temp:
