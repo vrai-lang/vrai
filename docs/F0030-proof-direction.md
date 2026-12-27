@@ -164,6 +164,15 @@ witness a failed invariant. Lean checks fault freedom and the published
 The `prove-cutoff` recipe also checks a shared write that breaks this
 argument and exposes an invariant violation at two workers.
 
+Lean checks the effect of each alternative separately. For published
+[`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
+managers update their own entries, while a transaction manager can
+write shared fields. With `--vary RM` the cutoff of three covers fault
+freedom, deadlock freedom and the declared `State::consistency` for
+every positive size. The command remains incomplete for `fairness@6`.
+The `prove-cutoff` recipe checks this and a copy that permits conflicting
+decisions.
+
 An action can also [choose a worker from a set](../formal/experimental/f0/frontend/v11_family/README.md#choosing-a-worker-from-a-set).
 Each retained worker must have the same membership on both sides.
 Keeping a chosen worker preserves a branch. In the other direction,

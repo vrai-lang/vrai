@@ -2,8 +2,9 @@
 
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
 `tcommit::three_rms` and `two_phase::three_rms` use the published source and invariant.
-The two strengthened copies in `models/` remain separate benchmarks. The proof of
-`two_phase_btm` uses the author's seven clauses and leaves fairness open.
+The two strengthened copies in `models/` remain separate benchmarks.
+For `two_phase_btm` the cutoff proof uses just the published invariant.
+The symbolic proof uses the author's seven additional clauses. Both leave fairness open.
 Family results stay separate from single models. `barrier::six` is listed under **all admitted counts,
 N from 1 to 16,777,216** (see "A constant that varies"). Beside it are the three models of `coffee_can`, proved in [`v11_number`](../v11_number/README.md), as
 
@@ -226,6 +227,23 @@ the worker, the input is already a view of the successor. It passed
 the same filter, so the successor cannot fail on that view. This saves
 one witness for successor checks. Faults, gaps, deadlock, state shapes
 and initial states still have their ordinary checks.
+
+For a choice among actions, Lean takes the largest successor cost
+after checking each alternative separately. A worker updating a
+single bin can save a witness even if a different action closes
+the shared lock. One worker suffices for [bins](controls/bins.spock).
+An alternative that closes the lock must still pay for every witness
+it needs.
+
+In [two-phase commit with a backup](../../../../../spock/specs/two_phase_btm.spock),
+each resource manager writes only its own entries. The two transaction
+managers can update shared state. A successor needs at most one
+witness besides the two for a failed pair check. With the shared
+guard and short-circuit rules, three managers suffice for the
+deadlock check too. The CLI recipe `prove-cutoff` checks fault freedom,
+deadlock freedom and `State::consistency` at every positive size and
+keeps `fairness@6` open. It also rejects a copy in which a resource
+manager can commit before the transaction manager decides.
 
 The CLI recipe `prove-cutoff` checks a facility where workers enter
 and leave independently. One worker suffices. If a departing worker
@@ -819,7 +837,7 @@ no other. The controls:
 - `controls/late.spock` fails with three atoms and with no fewer, and is refused at three;
 - `controls/stuck.spock` ends without a step, is refused for that, and its trace to the deadlock is replayed;
 - each source named above is refused for its own reason;
-- `two_phase_btm` is refused as published, without any one of the author's seven clauses, and without `terminating` (a state without a step);
+- symbolic preservation refuses published `two_phase_btm`, copies without any one of the author's seven clauses, and a copy without `terminating` (a state without a step);
 - without `require self.tm_state == Commit` in `rs` it is refused, and a trace to two different decisions is replayed;
 - a certificate of `tcommit` closes no other goal of it, and the one for `commit` does not close that goal without `can_commit()`;
 - `controls/some.spock` is refused by cutoff and proved by the other method;
