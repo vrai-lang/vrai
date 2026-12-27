@@ -100,7 +100,32 @@ def receipt(value: str, extra: str = "") -> list[Edit]:
     ]
 
 
+BARE_ARMS = [(BOX, "wire::Sent::Delivered =>", "Delivered =>"), (BOX, "wire::Sent::Full =>", "Full =>")]
+
 SOURCES: list[Change] = [
+    ("bare imported arms", BOX, "slot", BARE_ARMS, "safe 17", None),
+    ("bare imported arms observe a lost send", BOX, "slot_loses", BARE_ARMS, 'state ["false",2]', None),
+    ("bare imported arm belongs to another type", BOX, "slot",
+     [("wire", "type Sent =", "type Other = | Absent;\ntype Sent ="),
+      (BOX, "wire::Sent::Delivered =>", "Absent =>")],
+     "unread gap: constructor of another type at 1409", "safe 17"),
+    ("bare imported arm has two possible owners", BOX, "slot",
+     [*BARE_ARMS, (BOX, "const SIZE: Int;", "const SIZE: Int;\ntype Other = | Delivered;")],
+     "refused imports: ambiguous constructor Delivered", "safe 17"),
+    ("imported effect wrapper", BOX, "slot", [
+        ("wire", "struct Bag {", """struct Relay { slot: Slot }
+impl Net for Relay {
+    action new() -> Self { let slot = Slot::new(); Relay { slot } }
+    action send(self, to: Id) -> (Self, Sent) {
+        let (slot, result) = self.slot.send(to);
+        (Relay { slot }, result)
+    }
+    action recv(self) -> (Self, Id) {
+        let (slot, id) = self.slot.recv();
+        (Relay { slot }, id)
+    }
+}
+struct Bag {""")], "safe 17", None),
     # inherited bindings and substituted constants
     ("the declared type supplies the constructor", BOX, "slot", receipt("Delivered"), "safe 17", None),
     ("another constructor of the same type", BOX, "slot", receipt("Full"), 'state ["false",1]', None),
@@ -124,7 +149,7 @@ SOURCES: list[Change] = [
     ("the receiver of the delivery is stale", RING, "lossy", [(RING, ARRIVES, ARRIVES.replace(", net }", " }"))],
      "refused handlers: deliver: net keeps a stale instance", None),
     ("the pass gives the old network back", RING, "lossy", [(RING, LOST, LOST.replace("net }", "net: self.net }"))],
-     "refused handlers: pass: net takes an instance", None),
+     "refused handlers: pass: net keeps a stale instance", None),
     ("the names of the nested pair are swapped", RING, "lossy",
      [(RING, "let (net, (to, m)) =", "let (net, (m, to)) =")],
      "unread gap: constructor pattern at 2667", None),
@@ -206,8 +231,11 @@ SOURCES: list[Change] = [
      "refused imports: unresolved name moved", None),
     ("an imported name that is here too", PIPE, "units", [(PIPE, "use stages;", "use stages;\nuse stages::{count};")],
      "refused imports: ambiguous import", "state"),
-    ("a closure escapes", PIPE, "captures",
+    ("a closure stays in a local", PIPE, "captures",
      [(PIPE, "let xs = [n, 0];", "let xs = [n, 0];\n        let f = fn(x: Int) { x };")],
+     "safe 22", None),
+    ("a closure escapes into a sequence", PIPE, "captures",
+     [(PIPE, LAST, LAST + " && [fn(x: Int) { x }].len() == 1")],
      "refused generics: captures: a closure escapes", "safe 22"),
     ("a function gives a closure", PIPE, "captures",
      [(STAGES, SCALE, SCALE + "\nfn adder(k: Int) -> fn(Int) -> Int { fn(x: Int) { x + k } }"),

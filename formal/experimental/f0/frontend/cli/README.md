@@ -381,12 +381,16 @@ was refuted before, although the ordinary check always refused that file.
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
 The first invocation builds the shared modules, up to four at a time, under
-`~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
-source and entire library inventory against the local unsigned manifest.
+`~/.cache/spock-source/`. The cache key includes the checkout path and the
+names and contents of the Lean library sources. After those sources change,
+the next check builds a separate library. Earlier versions remain available
+to running checks and to a checkout that returns to those sources.
+Each run compares the compiler, source and entire library inventory against
+the local unsigned manifest.
 If two checks build the library at once, both validate the first published
 copy against that same inventory before using it.
-Remove the affected checkout cache to rebuild after drift. This detects
-stale files assuming a trusted local account and manifest.
+A changed compiler or damaged cache entry still stops the check. Remove the
+affected entry to rebuild it. This assumes a trusted local account and manifest.
 
 Each job creates a fresh private directory. [Propose](Propose.lean) runs
 [Select](Select.lean), which is untrusted and picks one path:
@@ -616,7 +620,9 @@ in source order. See `just exercise-some` group `fair_progress`.
 
 The proof requires every step property, property and fairness clause to be covered.
 Only that whole proof can return `verified-full`. A state or step constraint rules out
-this route. The command keeps the earlier result, including any omissions.
+this route. The driver skips the search if the earlier proof reports `inductive`
+or `hidden`, or if its scope leaves anything besides properties, fairness and step
+properties open. The command keeps the earlier result, including any omissions.
 
 On the finite route the past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
@@ -686,14 +692,22 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
 
 [check.py](check.py) applies the same rules to every source.
 
-1. A violation that the engine's bounded search found is replayed. Nothing else is tried.
+1. A supplied trace or loop goes straight to replay. If the engine instead reports
+   a failed property or fair refinement with a complete state set, Lean first
+   looks for a counterexample there. A checked refutation ends the run. Otherwise
+   the proposer still gets its turn and the driver keeps the finite result for comparison.
 2. When the engine reports only that the state count exceeds the cap and the selected model
    has a nonempty `inductive` list, try the declared proof first. This includes a list inherited
    in the entry file. A checked result covering the list can end the check. Any remaining omissions
-   still require projection consent. A failed attempt leaves the proposer its turn.
-3. Otherwise the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
+   still require projection consent. A module resolution error ends the check because
+   both routes load the same source. Other failures leave the proposer its turn.
+3. When the engine supplies a complete state set and every reported property or
+   fair refinement answer is positive, try finite replay first. Only a full proof
+   (including one within constraints) or a checked refutation can finish here.
+4. Otherwise the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
    ([induction.py](induction.py), a process of its own). A proposal is proved and audited as any certificate is.
-4. Unless that proof is `verified-full`, the finite route runs as well. Past the cap this route checks
+5. Unless that proof is `verified-full`, use the earlier replay result or run the
+   finite route if still untried. Past the cap this route checks
    the source declarations once, if still untried and the proposer proved nothing. History is a separate case below.
 
 The declared proof starts with the effective `constraints`, `invariants` and `inductive` predicates.
@@ -725,9 +739,9 @@ certificate, a false step property and a deadlock. This path has no effect on Fo
 
 **Experimental history induction.** When Spock reports more states than a replay may hold and independently
 confirms safety and every past property, the driver can try a full proof without a state list. It requires only
-past properties, no constraints, step obligations, refinement requests, hints or omitted settings. It skips
-the ordinary proposer without projection consent, since that proposal would leave the properties out.
-With consent a projected proof can still stand if the history proof fails.
+past properties, no constraints, step obligations, refinement requests, hints or omitted settings.
+The driver tries history induction first. If it fails and the caller accepts projections, the ordinary
+proposer can still prove safety with the past properties left open.
 
 The writer takes only the requested source graph. Lean rechecks safety and each history invariant at starts,
 on stutters and on raw transitions. The receipt identifies `PastStatementV11.Claim` and proposed invariants.

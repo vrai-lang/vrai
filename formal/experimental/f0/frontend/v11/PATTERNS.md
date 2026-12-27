@@ -17,10 +17,10 @@ refuse more. `controls/generic/shapes.py` compares the two on every shape below,
 | `1u8`, `1.5`, `'a'`, `"a"` (read only) | a literal of its type | refused |
 | `x`, a constructor of the type | the constructor. Refused if it has fields | the same |
 | `x`, a constructor of one other type, for a variant or `Option` | refused | the same |
-| `x`, the same, for a struct, a tuple, `Int` or `Bool` | lowercase binds, uppercase refused | refused |
+| `x`, the same, for a struct, a tuple, `Int` or `Bool` | lowercase binds, uppercase refused | the same |
 | `x`, a constructor of several other types | lowercase binds, uppercase refused | the same |
-| `x`, no constructor, a constant or not | binds | lowercase binds, uppercase refused |
-| `None` | the constructor for `Option`, else binds | the constructor for `Option`, else refused |
+| `x`, no constructor, a constant or not | binds | binds, including names starting with `_`. Uppercase refused for variants, `Option` and `Result` |
+| `None` | the constructor for `Option`, else binds | the constructor for `Option`, refused for other variants and `Result`, otherwise binds |
 | `T::x` | the constructor, also by an alias of `T`. Never binds | the constructor or refused |
 | `Option::None`, `Option::Some(p)`, `Result::Ok(p)` | refused | refused |
 | `C(p, q)`, `Some(p)`, `Ok(p)`, `Err(p)` | that constructor, with as many fields. Each part is a pattern | the same |

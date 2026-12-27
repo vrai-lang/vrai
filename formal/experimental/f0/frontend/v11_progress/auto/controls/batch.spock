@@ -1,0 +1,57 @@
+// The only decreasing quantity occurs in an action on the updated state.
+struct Batch {
+    remaining: 0..=6,
+    flag: Bool,
+}
+
+impl Batch {
+    action init() -> Batch {
+        Batch { remaining: 6, flag: false }
+    }
+
+    action finish_one(self) -> Batch {
+        require self.remaining > 0;
+        Self { ..self, remaining: self.remaining - 1 }
+    }
+
+    action step(self) -> Batch {
+        let marked = Self { ..self, flag: !self.flag };
+        marked.finish_one()
+    }
+
+    action mark(self) -> Batch {
+        Self { ..self, flag: !self.flag }
+    }
+
+    action composed(self) -> Batch {
+        let marked = self.mark();
+        marked.finish_one()
+    }
+
+    action refill(self) -> Batch {
+        any { self.step(), Self { ..self, remaining: 6 } }
+    }
+
+    fn done() -> Temporal {
+        eventually(fn(b: Batch) { b.remaining == 0 })
+    }
+}
+
+model holds {
+    init = Batch::init;
+    next = Batch::step;
+    fairness = [weakly_fair(Batch::step)];
+    properties = [Batch::done];
+    deadlock = false;
+}
+
+model refilled {
+    ..holds;
+    next = Batch::refill;
+}
+
+model composed {
+    ..holds;
+    next = Batch::composed;
+    fairness = [weakly_fair(Batch::composed)];
+}

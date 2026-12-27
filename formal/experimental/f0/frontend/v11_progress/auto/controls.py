@@ -39,13 +39,14 @@ def attempt(paths: dict[str, Path], entry: str, model: str, name: str) -> tuple[
     return run, run.run_it()
 
 
-def won(paths: dict[str, Path], file: str) -> str:
-    run, record = attempt(paths, f"{PLACE}/{file}.spock", "holds", file)
-    need(record["outcome"] == "won", f"{file}::holds: {record}")
+def won(paths: dict[str, Path], file: str, model: str = "holds") -> str:
+    label = f"{file}::{model}"
+    run, record = attempt(paths, f"{PLACE}/{file}.spock", model, file)
+    need(record["outcome"] == "won", f"{label}: {record}")
     found = proposed(run)
-    need(found["rank"] != 0, f"{file}::holds: the rank zero is enough")
+    need(found["rank"] != 0, f"{label}: the rank zero is enough")
     axioms = (run.dir / "SettledAudit.log").read_text().strip()
-    return f"won\t{file}::holds after {record['guesses']} guesses\n{axioms}"
+    return f"won\t{label} after {record['guesses']} guesses\n{axioms}"
 
 
 def proposed(run: Any) -> dict[str, Any]:
@@ -57,7 +58,7 @@ def guarded(paths: dict[str, Path], file: str, entry: str, model: str) -> str:
     """Ask only the source, including for queue, which also has a hand-written proposal elsewhere."""
     label = f"{file}::{model}"
     run, record = attempt(paths, entry, model, file)
-    if model == "holds":
+    if model in ("holds", "inline"):
         need(record["outcome"] == "won", f"{label}: {record}")
         return f"won\t{label} after {record['guesses']} guesses"
     need(record["outcome"] == "open" and record["blame"] in ("enabledness", "descent"), f"{label}: {record}")
@@ -68,6 +69,10 @@ def broken(paths: dict[str, Path], file: str, model: str) -> str:
     label = f"{file}::{model}"
     run, record = attempt(paths, f"{PLACE}/{file}.spock", model, file)
     need(record["outcome"] == "open" and record["blame"] == BROKEN[model], f"{label}: {record}")
+    # Each broken model inherits the property from holds.
+    start = (HERE / f"controls/{file}.spock").read_bytes().index(b"properties = [") + len(b"properties = [")
+    expected = f"properties[0] part 0 at {PLACE}/{file}.spock byte {start}"
+    need(expected in record["detail"], f"{label}: expected {expected}, got {record['detail']}")
     return f"no proof\t{label}, {record['guesses']} guesses, {record['blame']}; {fixed['disproved'](run, label)}"
 
 
@@ -156,6 +161,35 @@ def fires(paths: dict[str, Path], model: str) -> str:
     return f"fires\trules::{model} after {run.guesses} guesses"
 
 
+def reader_messages(paths: dict[str, Path]) -> str:
+    """An unsupported formula, a missing progress rule and an unsupported fairness have different sites."""
+    for file, model, setting, text in (
+            ("fair_recovery", "fair", "properties@4[0]", "within(1)"),
+            ("fair_recovery", "unfair_parking", "properties@4[0]", "possibly_fair(State::parked)"),
+            ("token_ring", "six", "properties@6[0] part 0", "State::stab"),
+            ("hour_clock", "live", "properties@3[0]", "fn(s: State, next: State)"),
+            ("flash_with_mutex", "live", "fairness@5", "all n: Node {")):
+        entry = f"spock/specs/{file}.spock"
+        source = (auto["prove"]["ROOT"] / entry).read_bytes()
+        if file == "token_ring":
+            # Stability now reaches rank search. Keep the missing-rule case on the same
+            # property occurrence, with one more temporal operator in its definition.
+            _, row = attempt(paths, entry, model, "stability_ring")
+            site = f"properties[0] part 0 at {entry} byte {source.index(text.encode())}"
+            need(row["outcome"] == "open" and row["blame"] == "descent" and site in row["detail"], str(row))
+            goal = b"eventually(always(State::unique_token))"
+            source = source.replace(goal, b"always(" + goal + b")")
+            entry = str(paths["out"] / "nested.spock")
+            Path(entry).write_bytes(source)
+        after = source.index(b"fairness =") if setting.startswith("fairness") else 0
+        offset = source.index(text.encode(), after)
+        _, row = attempt(paths, entry, model, f"reader_{file}")
+        need(row["outcome"] == "open" and row["blame"] == "reader", f"{model}: {row}")
+        need(setting in row["detail"] and f"{entry} byte {offset}" in row["detail"],
+             f"{model}: expected {setting} at {entry} byte {offset}, got {row['detail']}")
+    return "open\tfive reader refusals and one rank failure with their source locations"
+
+
 def unread(paths: dict[str, Path]) -> str:
     """A source that does not parse, and one that is not there, are open rows. So the requests after them still run."""
     bad = paths["out"] / "bad.spock"
@@ -196,6 +230,43 @@ def faults(paths: dict[str, Path]) -> str:
     return "fault\tgap::both: a file that was left, an earlier duty, and a writer that says nothing"
 
 
+def stability(paths: dict[str, Path]) -> str:
+    """The same fair cycle satisfies recurrence and violates eventual stability."""
+    entry = f"{PLACE}/stable.spock"
+    lines = []
+    for model in ("holds", "already", "recurrent"):
+        run, row = attempt(paths, entry, model, "stable")
+        need(row["outcome"] == "won", f"stable::{model}: {row}")
+        lines.append(f"won\tstable::{model}")
+        if model == "holds":
+            piece = (run.dir / "Preserve0x0p0.lean").read_text()
+            lines.append(fixed["rejected"](run, 0, "cooling fails to preserve the opposite goal",
+                                          piece.replace("duty0x0.goal", "(.not duty0x0.goal)")))
+    for model, blame in (("cycling", "safety"), ("stalled", "enabledness")):
+        run, row = attempt(paths, entry, model, "stable")
+        label = f"stable::{model}"
+        need(row["outcome"] == "open" and row["blame"] == blame, f"{label}: {row}")
+        lines.append(f"no proof\t{label}, {fixed['disproved'](run, label)}")
+    _, row = attempt(paths, f"{PLACE}/windows.spock", "stable", "windows")
+    need(row["outcome"] == "won" and row["helper"] == "window", f"windows::stable: {row}")
+    lines.append("won\twindows::stable")
+    return "\n".join(lines)
+
+
+def triggers(paths: dict[str, Path]) -> str:
+    """A trigger can first hold after the start. Only an eventual response may be delayed."""
+    entry = f"{PLACE}/stable.spock"
+    _, row = attempt(paths, entry, "triggered", "stable")
+    need(row["outcome"] == "won", f"stable::triggered: {row}")
+    lines = ["won\tstable::triggered"]
+    for model in ("too_soon", "reheated"):
+        run, row = attempt(paths, entry, model, "stable")
+        label = f"stable::{model}"
+        need(row["outcome"] == "open" and row["blame"] == "safety", f"{label}: {row}")
+        lines.append(f"no proof\t{label}, {fixed['disproved'](run, label)}")
+    return "\n".join(lines)
+
+
 def conditional(paths: dict[str, Path]) -> str:
     """Recheck the start, the step and the end of a guarded invariant independently."""
     entry = f"{PLACE}/parcel.spock"
@@ -233,19 +304,24 @@ def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
+    for model in ("holds", "composed"):
+        print(won(paths, "batch", model), flush=True)
     for file, entry, models in (
+        ("batch", f"{PLACE}/batch.spock", ("refilled",)),
         ("queue", f"{HERE.parent.relative_to(auto['prove']['ROOT'])}/controls/queue.spock",
          ("holds", "escaping", "blocked", "raising", "unfair")),
-        ("parked", f"{PLACE}/parked.spock", ("holds", "escaping")),
+        ("parked", f"{PLACE}/parked.spock", ("holds", "escaping", "inline", "interrupted")),
         ("stride", f"{PLACE}/stride.spock", ("holds", "escaping")),
+        ("shipment", f"{PLACE}/shipment.spock", ("holds", "stalled", "initially")),
     ):
         for model in models:
             print(guarded(paths, file, entry, model), flush=True)
-    jobs = [lambda: combined(paths), lambda: conditional(paths), lambda: windows(paths), lambda: mixed(paths)] + \
+    jobs = [lambda: stability(paths), lambda: triggers(paths), lambda: combined(paths), lambda: conditional(paths),
+            lambda: windows(paths), lambda: mixed(paths)] + \
         [lambda f=f: won(paths, f) for f in FAMILIES] + \
         [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
-        [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
+        [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: reader_messages(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process
         print("\n".join(pool.map(lambda job: job(), jobs)))
     print(len(jobs), "controls of the automatic ranks passed")

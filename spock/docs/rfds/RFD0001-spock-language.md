@@ -228,8 +228,10 @@ Use explicit sets for domains; full-type enumeration is not implemented.
 The [contract](../../formal/TypedTLA/TypedTLA/BitVec.lean) covers the
 representable values, overflow, shifts and ordering. Both compiled CPU backends
 use the same exact arithmetic kernel and intern a scalar by **both** its type and
-raw bits, not by an `i64` conversion. GPU and SMT explicitly decline these models
-rather than approximate them. A JSON report or log writes the full scalar as
+raw bits, not by an `i64` conversion. The GPU declines these models. Experimental SMT supports unsigned scalar
+state fields with equality, checked or wrapping addition, and checked conversion
+from integers in programs without collections or tuples. Other fixed-width operations
+remain unsupported. A JSON report or log writes the full scalar as
 `{"type":"u64","value":"18446744073709551615"}`, including in map keys;
 JSON numbers are not a second spelling of fixed-width values.
 

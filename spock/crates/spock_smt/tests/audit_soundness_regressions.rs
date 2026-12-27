@@ -2440,3 +2440,1453 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn permutations_remove_the_current_comprehension_member() {
+    let check = |remove: &str, candidate: &str| {
+        let source = format!(
+            r#"
+            type Item;
+            const X: Item;
+            const Y: Item;
+            fn orders(s: Set<Item>) -> Set<Seq<Item>> {{
+                if s.is_empty() {{ {{[]}} }} else {{
+                    {{q.push(x) for x in s, q in orders(s - {{{remove}}})}}
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: {candidate} in orders({{X,Y}}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{
+                type Item = {{a,b}};
+                const X = a;
+                const Y = b;
+                init = State::init;
+                next = State::next;
+                invariants = [State::valid];
+                deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome
+    };
+    assert_eq!(check("x", "[X,Y]"), ProveOutcome::Proved);
+    assert!(matches!(check("x", "[X,X]"), ProveOutcome::Failed { .. }));
+    assert!(matches!(check("X", "[X,Y]"), ProveOutcome::Error { .. }));
+}
+
+#[test]
+fn symbolic_record_choice_is_the_first_satisfying_message() {
+    let check = |predicate: &str, expected: i64| {
+        let source = format!(
+            r#"
+            struct Msg {{ sender: Int, value: Int }}
+            fn first(ms: Set<Msg>) -> Int {{
+                (choose m in ms {{ {predicate} }}).value
+            }}
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{
+                    State {{ x: first({{Msg {{ sender: 1, value: 0 }},
+                                       Msg {{ sender: 0, value: 3 }},
+                                       Msg {{ sender: 0, value: 2 }}}}) }}
+                }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.x == {expected} }}
+            }}
+            model m {{
+                init = State::init;
+                next = State::next;
+                invariants = [State::valid];
+                deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("true", 2), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("m.value > 2", 3), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("1 / (3 - m.value) == 1", 2), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("true", 0);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for pred in ["false", "1 / (m.value - 2) == 1"] {
+        let (pr, sym) = check(pred, 3);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
+
+#[test]
+fn countdown_keeps_every_length_in_the_action_domain() {
+    let check = |domain: &str, invariant: &str| {
+        let source = format!(
+            r#"
+            fn triangle(n: Int) -> Int {{
+                if n == 0 {{ 0 }} else {{ n + triangle(n - 1) }}
+            }}
+            struct State {{ n: Int, total: Int }}
+            impl State {{
+                action init() -> State {{
+                    any n in {domain} {{ State {{ n, total: triangle(n) }} }}
+                }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ {invariant} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome
+    };
+    let correct = "self.total == (if self.n == 0 { 0 } else { if self.n == 1 { 1 } else { 3 } })";
+    assert_eq!(check("0..=2", correct), ProveOutcome::Proved);
+    for wrong in ["self.total != 0", "self.total != 1", "self.total != 3"] {
+        let pr = check("0..=2", wrong);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    }
+    for unbounded in ["-1..=2", "0..=17"] {
+        let pr = check(unbounded, correct);
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    }
+}
+
+#[test]
+fn filtered_range_counts_preserve_bounds_and_evaluation_errors() {
+    let check = |count: &str, expected: i64| {
+        let source = format!(
+            r#"
+            struct State {{ count: Int }}
+            impl State {{
+                action init() -> State {{ State {{ count: {count} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.count == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let count = "{ i for i in -2..=2 if i != 0 }.len()";
+    for (term, expected) in [
+        (count, 4),
+        ("{ i for i in -2..2 if i != 0 }.len()", 3),
+        ("{ i for i in 3..1 if 1 / i == 0 }.len()", 0),
+    ] {
+        assert_eq!(check(term, expected), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(count, 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for term in [
+        "{ i for i in 0..2 if 1 / i == 0 }.len()",
+        "{ i for i in -1..=9223372036854775807 if false }.len()",
+    ] {
+        let (pr, sym) = check(term, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
+
+#[test]
+fn set_recursion_counts_variants_and_payloads_without_narrowing_ranges() {
+    let check = |ty: &str, items: &str, expected: i64| {
+        let source = format!(
+            r#"
+            type Item = | Stop | Data({ty});
+            fn count(s: Set<Item>) -> Int {{
+                if s.is_empty() {{ 0 }} else {{
+                    let x = choose i in s {{ true }};
+                    1 + count(s - {{x}})
+                }}
+            }}
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: count({items}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.n == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome
+    };
+    let items = "{Data(true), Stop, Data(false)}";
+    assert_eq!(check("Bool", items, 3), ProveOutcome::Proved);
+    let wrong = check("Bool", items, 2);
+    assert!(matches!(wrong, ProveOutcome::Failed { .. }), "{wrong:?}");
+    let unbounded = check("0..=1", "{Stop, Data(0)}", 2);
+    assert!(matches!(unbounded, ProveOutcome::Error { .. }), "{unbounded:?}");
+}
+
+#[test]
+fn sequence_padding_stops_at_the_limit_and_preserves_the_prefix() {
+    let check = |next: &str, limit: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Cell = | Byte(Int) | Blank
+            fn extend(s: Seq<Cell>, n: Int) -> Seq<Cell> {{
+                if s.len() >= n {{ s }} else {{ extend({next}, n) }}
+            }}
+            struct State {{ data: Seq<Cell> }}
+            impl State {{
+                action init() -> State {{ State {{ data: extend([Byte(1)], {limit}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.data == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let push = "s.push(Blank)";
+    for (n, result) in [("3", "[Byte(1), Blank, Blank]"), ("0", "[Byte(1)]")] {
+        assert_eq!(check(push, n, result), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(push, "2", "[Blank, Blank]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(push, "1 / 0", "[Byte(1)]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    for next in ["s", "s.push(Byte(1 / 0))"] {
+        let (pr, sym) = check(next, "2", "[Byte(1)]");
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
+
+#[test]
+fn constant_majority_uses_the_checked_length_comparison() {
+    let check = |votes: &str| {
+        let source = format!(
+            r#"
+            type Node;
+            type Reply = (Node, Node, Node, Node);
+            const MAJORITY: Int = {{ n for n: Node }}.len() / 2 + 1;
+            const VOTES: Set<Reply>;
+            struct State {{ votes: Set<Reply> }}
+            impl State {{
+                action init() -> State {{ State {{ votes: VOTES }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.votes.len() >= MAJORITY }}
+            }}
+            model m {{
+                type Node = {{a,b,c}};
+                const VOTES = {votes};
+                init = State::init;
+                next = State::next;
+                invariants = [State::ok];
+                deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("{(a,a,a,a),(a,a,a,b)}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("{(a,a,a,a)}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+}
+
+#[test]
+fn sequence_folds_check_later_iterations_as_well_as_the_result() {
+    let check = |step: &str, rest: &str, input: &str, expected: i64| {
+        let source = format!(
+            r#"
+            fn accumulate(a: Int, xs: Seq<Int>) -> Int {{
+                if xs.is_empty() {{ a }} else {{ accumulate({step}, {rest}) }}
+            }}
+            struct State {{ total: Int }}
+            impl State {{
+                action init() -> State {{ State {{ total: accumulate(0, {input}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.total == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let digit = "10 * a + xs.head()";
+    let tail = "xs.tail()";
+    for (xs, value) in [("[]", 0), ("[1,2,3]", 123)] {
+        assert_eq!(check(digit, tail, xs, value), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(digit, tail, "[1,2,3]", 321);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for (step, xs) in
+        [("a + 1 / xs.head()", "[1,0]"), ("a + xs.head()", "[9223372036854775807,1,-1]")]
+    {
+        let (pr, sym) = check(step, tail, xs, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check(digit, "xs", "[1]", 1);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn sequence_folds_filter_without_losing_repeated_elements() {
+    for expected in ["[3,3]", "[3]"] {
+        let source = format!(
+            r#"
+            fn keep(xs: Seq<Int>, omit: Set<Int>) -> Seq<Int> {{
+                if xs.is_empty() {{ [] }}
+                else if xs.head() in omit {{ keep(xs.tail(), omit) }}
+                else {{ [xs.head()] ++ keep(xs.tail(), omit) }}
+            }}
+            struct State {{ data: Seq<Int> }}
+            impl State {{
+                action init() -> State {{ State {{ data: keep([3,1,3], {{1}}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.data == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        if expected == "[3,3]" {
+            assert_eq!(pr, ProveOutcome::Proved);
+        } else {
+            assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        }
+    }
+}
+
+#[test]
+fn compound_set_emptiness_still_requires_a_size_bound() {
+    let check = |value: &str, assertion: &str| {
+        let source = format!(
+            r#"
+            struct State {{ pending: Set<Seq<Int>> }}
+            impl State {{
+                action init() -> State {{ State {{ pending: {value} }} }}
+                action next(self) -> State {{ State {{ pending: {value} - {{[0]}} }} }}
+                fn ok(self) -> Bool {{ {assertion} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let empty = "self.pending.is_empty()";
+    assert_eq!(check("{}", empty), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(
+        check("{[1]}", "!self.pending.is_empty()"),
+        (ProveOutcome::Proved, SymbolicOutcome::Ok)
+    );
+    let (pr, sym) = check("{[1]}", empty);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Both ranges individually fit. Their disjoint images have 2^63 members.
+    let too_many = "{ [i] for i in 0..=9223372036854775806 } | {[-1]}";
+    let (pr, sym) = check(too_many, "!self.pending.is_empty()");
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
+
+#[test]
+fn recursive_quantifiers_keep_the_exclusive_limit_and_guarded_faults() {
+    let check = |body: &str, assertion: &str| {
+        let source = format!(
+            r#"
+            fn accepts(n: Int) -> Bool {{
+                n == 0 || exists j in -1..n {{ {body} }}
+            }}
+            struct State {{ n: Int, ok: Bool }}
+            impl State {{
+                action init() -> State {{
+                    any n in 0..=3 {{ State {{ n, ok: accepts(n) }} }}
+                }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ {assertion} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let body = "j == n - 2 && accepts(j)";
+    assert_eq!(
+        check(body, "self.ok == (self.n % 2 == 0)"),
+        (ProveOutcome::Proved, SymbolicOutcome::Ok)
+    );
+    let (pr, sym) = check(body, "self.ok");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("j == n - 1 && (1 / j == 0 || accepts(j))", "true");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("accepts(n)", "self.ok");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_unions_stop_only_after_all_possible_additions() {
+    let check = |step: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Item;
+            const A: Item;
+            const B: Item;
+            const C: Item;
+            const EXPECTED: Set<Item>;
+            fn grow(s: Set<Item>) -> Set<Item> {{
+                let next = s | {{{step}}};
+                if next == s {{ s }} else {{ grow(next) }}
+            }}
+            struct State {{ found: Set<Item> }}
+            impl State {{
+                action init() -> State {{ State {{ found: grow({{}}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.found == EXPECTED }}
+            }}
+            model m {{
+                type Item = {{a,b,c}};
+                const A = a;
+                const B = b;
+                const C = c;
+                const EXPECTED = {expected};
+                init = State::init; next = State::next; invariants = [State::ok]; deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "if B in s { C } else if A in s { B } else { A }";
+    assert_eq!(check(step, "{a,b,c}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("B", "{b}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(step, "{a,b}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Even the final, stable union must be evaluated.
+    let fault = format!("if C in s && 1 / 0 == 0 {{ A }} else {{ {step} }}");
+    let (pr, sym) = check(&fault, "{a,b,c}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_scans_require_a_read_and_the_next_index() {
+    let check = |position: &str, start: i64, expected: bool| {
+        let source = format!(
+            r#"
+            fn agrees(x: Seq<Int>, y: Seq<Int>, i: Int) -> Bool {{
+                if i == x.len() || i == y.len() {{ x.len() == y.len() }}
+                else if x[i] != y[i] {{ false }}
+                else {{ agrees(x, y, {position}) }}
+            }}
+            struct State {{ result: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ result: agrees([3,1,2], [3,1,5], {start}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.result == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "i + 1";
+    assert_eq!(check(step, 0, false), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check(step, 3, true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(step, 0, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for invalid in [-1, 4] {
+        let (pr, sym) = check(step, invalid, false);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("i", 0, false);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_range_unions_stop_only_after_all_possible_additions() {
+    let check = |rule: &str, expected: &str| {
+        let source = format!(
+            r#"
+            fn grow(s: Set<Int>) -> Set<Int> {{
+                let next = s | {{ i for i in 1..=3 if {rule} }};
+                if next == s {{ s }} else {{ grow(next) }}
+            }}
+            struct State {{ found: Set<Int> }}
+            impl State {{
+                action init() -> State {{ State {{ found: grow({{0}}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.found == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "(i - 1) in s";
+    assert_eq!(check(step, "{0,1,2,3}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("false", "{0}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(step, "{0,1,2}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Even the final, stable union must be evaluated.
+    let (pr, sym) = check("if 3 in s { 1 / (i - 1) == 0 } else { (i - 1) in s }", "{0,1,2,3}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn unsigned_addition_checks_conversions_and_decodes_full_width_values() {
+    let check = |term: &str, expected: u8| {
+        let source = format!(
+            r#"
+            struct State {{ byte: u8, tag: u64 }}
+            impl State {{
+                action init() -> State {{
+                    State {{ byte: {term}, tag: 18446744073709551615u64 }}
+                }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.byte == {expected} && self.tag == 18446744073709551615u64 }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let wrapped = "255u8.wrapping_add(1)";
+    for (term, expected) in [(wrapped, 0), ("250u8 + (5).to_u8()", 255)] {
+        assert_eq!(check(term, expected), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(wrapped, 1);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    let SymbolicOutcome::InvariantViolated { trace, .. } = sym else { panic!("{sym:?}") };
+    let [spock_ir::Value::BitVec(byte), spock_ir::Value::BitVec(tag)] = trace[0].fields.as_slice()
+    else {
+        panic!("{trace:?}")
+    };
+    assert_eq!((byte.bits(), byte.ty().width.bits()), (0, 8));
+    assert_eq!((tag.bits(), tag.ty().width.bits()), (u64::MAX, 64));
+    for bad in ["255u8 + 1", "(256).to_u8()", "(-1).to_u8()"] {
+        let (pr, sym) = check(bad, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{bad}: {pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{bad}: {sym:?}");
+    }
+    let (pr, sym) = check("1u8.saturating_add(1)", 2);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn sequence_comprehensions_keep_order_duplicates_and_guards() {
+    let check = |term: &str, expected: &str| {
+        let source = format!(
+            r#"
+            struct State {{ xs: Seq<Int> }}
+            impl State {{
+                action init() -> State {{ State {{ xs: {term} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.xs == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let nested = "[6 / j for i in 1..=2, j in [3, 0, i, i] if j != 0]";
+    let ok = (ProveOutcome::Proved, SymbolicOutcome::Ok);
+    assert_eq!(check(nested, "[2,6,6,2,3,3]"), ok);
+    assert_eq!(check("[i for i in 2..2, j in [1 / 0]]", "[]"), ok);
+    for wrong in ["[2,6,2,3]", "[2,3,3,2,6,6]"] {
+        let (pr, sym) = check(nested, wrong);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    for bad in ["[0 for i in [1 / 0] if false]", "[1 / i for i in 0..1]"] {
+        let (pr, sym) = check(bad, "[]");
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("[i for i in 0..=4096]", "[]");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn named_integer_sets_keep_deduplication_and_range_overflow() {
+    let check = |value: &str, expected: i64| {
+        let source = format!(
+            r#"
+            const N: Int = 2;
+            const MEMBERS: Set<Int>;
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: MEMBERS.len() }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.n == {expected} }}
+            }}
+            model m {{
+                const MEMBERS = {value};
+                init = State::init; next = State::next;
+                invariants = [State::ok]; deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (value, n) in [("{1, N, 2}", 2), ("-1..=N", 4), ("1..N", 1), ("N..1", 0)] {
+        assert_eq!(check(value, n), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+        let (pr, sym) = check(value, n + 1);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{value}: {pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{value}: {sym:?}");
+    }
+    let (pr, sym) = check("0..=9223372036854775807", 0);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn remainder_folds_keep_signs_and_check_later_arithmetic() {
+    let check = |step: &str, a: i64, b: i64, expected: i64| {
+        let source = format!(
+            r#"
+            fn reduce(x: Int, y: Int) -> Int {{
+                if y == 0 {{ x }} else {{ {step} }}
+            }}
+            struct State {{ result: Int }}
+            impl State {{
+                action init() -> State {{ State {{ result: reduce({a}, {b}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.result == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "reduce(y, x % y)";
+    for (x, y, n) in [(36, 15, 3), (36, -15, -3), (-7, 0, -7)] {
+        assert_eq!(check(step, x, y, n), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(step, 36, -15, 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("reduce(y, x % y) + 1 / (y - 6)", 36, 15, 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("reduce(y, x % 8)", 3, 3, 3);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn early_exit_preserves_the_last_countdown_test_and_argument_checks() {
+    let check = |step: &str, stop: i64, expected: bool, members: &str| {
+        let source = format!(
+            r#"
+            type Item;
+            const MEMBERS: Set<Item>;
+            fn reached(at: Int, n: Int) -> Bool {{
+                if at == {stop} {{ true }} else if n == 0 {{ false }}
+                else {{ reached({step}, n - 1) }}
+            }}
+            struct State {{ found: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ found: reached(0, MEMBERS.len()) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.found == {expected} }}
+            }}
+            model m {{
+                type Item = {{a,b,c}};
+                const MEMBERS = {members};
+                init = State::init; next = State::next; invariants = [State::ok]; deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (stop, result) in [(0, true), (2, true), (3, false)] {
+        assert_eq!(
+            check("at + 1", stop, result, "{a,b}"),
+            (ProveOutcome::Proved, SymbolicOutcome::Ok)
+        );
+    }
+    assert_eq!(check("at + 1", 3, true, "{a,b,c}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("at + 1", 3, true, "{a,b}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("1 / (n - 1)", 3, false, "{a,b}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn projected_tuple_sets_count_distinct_keys_without_trusting_narrowing() {
+    let check = |source: &str, count: i64| {
+        let source = format!(
+            r#"
+            type Key = 1..=3;
+            struct State {{ pairs: Set<(Key, Bool)> }}
+            impl State {{
+                action init() -> State {{ State {{ pairs: {{ (1, true), (1, false), (3, false) }} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ {{ k for (k, bit) in {source} }}.len() == {count} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("self.pairs", 2), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("self.pairs", 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // A union can add keys outside the declared interval of the original field.
+    let (pr, sym) = check("self.pairs | {(4, true)}", 2);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
+
+#[test]
+fn flattened_permutations_require_exact_membership_without_repeats() {
+    let check = |input: &str, candidate: &str, remove: &str| {
+        let source = format!(
+            r#"
+            fn orders(s: Set<Int>) -> Set<Seq<Int>> {{
+                if s.is_empty() {{ {{[]}} }} else {{
+                    {{{{[v] ++ rest for rest in orders(s - {{{remove}}})}} for v in s}}.flatten()
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: {candidate} in orders({input}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (input, candidate) in [("{1,2,1}", "[2,1]"), ("{1,2}", "[1,2]"), ("{}", "[]")] {
+        assert_eq!(check(input, candidate, "v"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    for wrong in ["[1,1,2]", "[1]", "[1,2,3]"] {
+        let (pr, sym) = check("{1,2}", wrong, "v");
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("{1,1 / 0}", "[1]", "v");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("{1,2}", "[1,2]", "1");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn fixed_field_counts_keep_distinct_rows_and_reject_unfixed_slices() {
+    let check = |predicate: &str, n: i64, k: i64| {
+        let source = format!(
+            r#"
+            struct Row {{ tag: Int, bit: Bool, yes: Bool }}
+            fn slice(rows: Set<Row>, t: Int) -> Set<Row> {{
+                {{ r for r in rows if {predicate} }}
+            }}
+            fn counts(xs: Set<Row>) -> Bool {{
+                xs.len() == {n} && {{ r for r in xs if r.yes }}.len() == {k}
+            }}
+            struct State {{ valid: Bool }}
+            impl State {{
+                action init() -> State {{
+                    let rows = {{
+                        Row {{ tag: 4, bit: false, yes: false }},
+                        Row {{ tag: 4, bit: true, yes: true }},
+                        Row {{ tag: 5, bit: true, yes: true }}
+                    }};
+                    let xs = slice(rows, 4);
+                    State {{ valid: counts(xs) }}
+                }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.valid }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let fixed = "r.tag == t && (r.bit || !r.yes)";
+    assert_eq!(check(fixed, 2, 1), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    for (n, k) in [(3, 1), (2, 2)] {
+        let (pr, sym) = check(fixed, n, k);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    for moving in ["r.tag == t || r.bit", "r.tag == r.tag"] {
+        let (pr, sym) = check(moving, 2, 1);
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
+
+#[test]
+fn head_search_rejects_missing_keys_and_takes_the_first_match() {
+    let check = |arg: &str, key: i64, answer: i64| {
+        let source = format!(
+            r#"
+            fn lookup(xs: Seq<(Int,Int)>, key: Int) -> Int {{
+                if xs.head().1 == key {{ xs.head().0 }} else {{ lookup({arg}, key) }}
+            }}
+            struct State {{ value: Int }}
+            impl State {{
+                action init() -> State {{ State {{ value: lookup([(5,1),(6,2),(7,2)], {key}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.value == {answer} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("xs.tail()", 2, 6), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("xs.tail()", 2, 7);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("xs.tail()", 3, 6);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("xs", 2, 6);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn enabled_record_choice_must_use_the_first_match_per_binder() {
+    let check = |last: i64, enabled: bool, ids: &str, via_map: bool| {
+        let choice = "(choose row in rows { row.key == i }).val";
+        let result = if via_map { format!("table[{choice}]") } else { choice.to_owned() };
+        let source = format!(
+            r#"
+            struct Entry {{ key: Int, val: Int }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ self }}
+                action lookup(self) -> State {{
+                    let rows = {{ Entry {{ key: 1, val: 4 }}, Entry {{ key: 2, val: 9 }},
+                                  Entry {{ key: 2, val: 5 }}, Entry {{ key: 3, val: 8 }} }};
+                    let table = {{4 -> 4, 5 -> 5, 9 -> 9}};
+                    require all i in {ids} {{
+                        {result} == if i == 1 {{ 4 }} else {{ {last} }}
+                    }};
+                    self
+                }}
+                fn valid(self) -> Bool {{ enabled(self.lookup()) == {enabled} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (value, enabled) in [(5, true), (9, false)] {
+        assert_eq!(
+            check(value, enabled, "{1,2}", false),
+            (ProveOutcome::Proved, SymbolicOutcome::Ok)
+        );
+    }
+    assert_eq!(check(5, true, "{1,2}", true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    // Selecting just any matching row would enable the branch for 9.
+    let (pr, sym) = check(9, true, "{1,2}", true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Exhausted witness search and a missing key are evaluation faults.
+    for (ids, map) in [("{4}", false), ("{3}", true)] {
+        let (pr, sym) = check(5, false, ids, map);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
+
+#[test]
+fn filtered_integer_pair_counts_respect_filters_and_projection_order() {
+    let check = |output: &str, filter: &str, n: i64| {
+        let source = format!(
+            r#"
+            fn count() -> Int {{
+                let points = {{ (x, y) for x in -1..=1, y in 2..4 if x != 0 }};
+                {{ {output} for (x, y) in points if {filter} }}.len()
+            }}
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: count() }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.n == {n} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let keep = "x + y > 1";
+    assert_eq!(check("(x, y)", keep, 3), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("(x, y)", keep, 4);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("(x, y)", "1 / (x - 1) == 0", 0);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    // Reusing the old coordinate bounds after a swap would give zero.
+    let (pr, sym) = check("(y, x)", keep, 0);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn multiplicative_countdowns_check_bounds_and_short_circuit() {
+    let check = |step: &str, property: &str| {
+        let source = format!(
+            r#"
+            fn scale(n: Int) -> Int {{
+                if n == 0 {{ 2 }} else {{ {step} }}
+            }}
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: 3 }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ {property} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "3 * scale(n - 1)";
+    for ok in [
+        "scale(0) == 2",
+        "exists i in 0..=100 { scale(i) == 54 }",
+        "self.n != 3 || scale(self.n) == 54",
+    ] {
+        assert_eq!(check(step, ok), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(step, "self.n != 3 || scale(self.n) == 53");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for fault in ["scale(62) > 0", "scale(-9223372036854775808) > 0"] {
+        let (pr, sym) = check("2 * scale(n - 1)", fault);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("3 * scale(n)", "scale(3) == 54");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn indexed_record_sets_check_presence_and_length_before_emptiness() {
+    let check = |messages: &str, key: i64, expected: bool| {
+        let source = format!(
+            r#"
+            struct Msg {{ n: Int }}
+            struct State {{ queues: Map<Int, Set<Msg>> }}
+            impl State {{
+                action init() -> State {{ State {{ queues: {{0 -> {messages}}} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.queues[{key}].is_empty() == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let one = "{Msg { n: 1 }}";
+    for (rows, empty) in [("{}", true), (one, false)] {
+        assert_eq!(check(rows, 0, empty), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(one, 0, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(one, 1, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let huge = "{ Msg { n: i } for i in 0..=9223372036854775806 } | {Msg { n: -1 }}";
+    let (pr, sym) = check(huge, 0, false);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
+
+#[test]
+fn indexed_right_folds_respect_order_bounds_and_combiner_faults() {
+    let check = |step: &str, position: &str, start: i64, expected: i64| {
+        let source = format!(
+            r#"
+            const END: Int = 0;
+            fn combine(x: Int, acc: Int) -> Int {{ {step} }}
+            fn fold(xs: Seq<Int>, i: Int) -> Int {{
+                if i == xs.len() {{ END }} else {{ combine(xs[i], fold(xs, {position})) }}
+            }}
+            struct State {{ result: Int }}
+            impl State {{
+                action init() -> State {{ State {{ result: fold([2,5,3], {start}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.result == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let combine = "x + 10 * acc";
+    for (start, n) in [(0, 352), (1, 35), (3, 0)] {
+        assert_eq!(check(combine, "i + 1", start, n), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(combine, "i + 1", 0, 253);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for (op, start) in [(combine, -1), (combine, 4), ("acc + 1 / (x - 5)", 0)] {
+        let (pr, sym) = check(op, "i + 1", start, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check(combine, "i", 0, 352);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn set_intersection_emptiness_checks_both_operands_and_size() {
+    let check = |left: &str, right: &str, expected: bool| {
+        let source = format!(
+            r#"
+            fn disjoint(a: Set<(Int,Int)>, b: Set<(Int,Int)>) -> Bool {{ (a & b).is_empty() }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: disjoint({left} | {{}}, {right} | {{}}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let point = "{(1,2)}";
+    assert_eq!(check(point, "{(2,1)}", true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check(point, point, false), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(point, point, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{}", "{(1,1 / 0)}", true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let huge = "{ (i,0) for i in 0..=9223372036854775806 } | {(-1,0)}";
+    let (pr, sym) = check(huge, huge, false);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
+
+#[test]
+fn local_integer_sets_require_capacity_before_singleton_tests() {
+    let check = |values: &str, expected: bool| {
+        let source = format!(
+            r#"
+            struct State {{ groups: Set<Set<Int>>, ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ groups: {{{values}}}, ok: true }} }}
+                action next(self) -> State {{
+                    require self.groups == {{{values}}};
+                    any group in self.groups {{
+                        State {{ groups: self.groups, ok: (group.len() == 1) == {expected} }}
+                    }}
+                }}
+                fn valid(self) -> Bool {{
+                    self.ok && (self.groups != {{{values}}}
+                        || all group in self.groups {{ group.is_empty() == (group == {{}}) }})
+                }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (group, expected) in [("(1 + 1)..2", false), ("(7 + 1)..=8", true)] {
+        assert_eq!(check(group, expected), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check("(7 + 1)..=8", false);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("(0..=9223372036854775806) | {-1}", false);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
+
+#[test]
+fn sequence_permutations_preserve_multiplicity_and_require_exact_slices() {
+    let check = |source: &str, candidate: &str, start: &str| {
+        let src = format!(
+            r#"
+            fn orders(s: Seq<Int>) -> Set<Seq<Int>> {{
+                if s.is_empty() {{ {{[]}} }} else {{
+                    {{ [s[i]] ++ t for i in 0..s.len(),
+                        t in orders(s.slice(0,i) ++ s.slice({start},s.len())) }}
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: {candidate} in orders({source}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&src, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let input = "[1,2,1]";
+    for (s, t) in [("[]", "[]"), (input, "[1,1,2]"), (input, "[2,1,1]")] {
+        assert_eq!(check(s, t, "i + 1"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    for wrong in ["[1,2,2]", "[1,2]", "[1,2,1,1]"] {
+        let (pr, sym) = check(input, wrong, "i + 1");
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("[1 / 0]", "[1]", "i + 1");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check(input, input, "i");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn map_walks_require_a_defined_exit_and_a_fixed_receiver() {
+    let check = |stop: bool, target: &str, expected: i64, token: &str| {
+        let source = format!(
+            r#"
+            type Key = 1..=3;
+            struct State {{ done: Map<Key,Bool>, link: Map<Key,Option<Key>>, ok: Bool }}
+            impl State {{
+                fn follow(self, k: Key, t: Int) -> Key {{
+                    if self.done[k] {{ k }} else {{
+                        match self.link[k] {{
+                            Some(v) => self.follow(v,{token}),
+                            None => k,
+                        }}
+                    }}
+                }}
+                action init() -> State {{ State {{
+                    done: {{1 -> false, 2 -> false, 3 -> {stop}}},
+                    link: {{1 -> Some(2), 2 -> Some(3), 3 -> {target}}},
+                    ok: true,
+                }} }}
+                action next(self) -> State {{
+                    require self.done == {{1 -> false, 2 -> false, 3 -> {stop}}};
+                    require self.link == {{1 -> Some(2), 2 -> Some(3), 3 -> {target}}};
+                    Self {{ ..self, ok: self.follow(1,0) == {expected} }}
+                }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (stop, target) in [(true, "Some(1)"), (false, "None")] {
+        assert_eq!(check(stop, target, 3, "t"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(true, "Some(1)", 2, "t");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(false, "Some(1)", 1, "t");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check(true, "Some(1)", 3, "t + 1");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn ordered_set_choice_uses_size_then_the_first_different_member() {
+    let check = |sets: &str, expected: &str| {
+        let source = format!(
+            r#"
+            fn lookup(sets: Set<Set<Int>>, key: Int) -> Set<Int> {{
+                choose s in sets {{ key in s }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.ok && lookup({sets}, 5) == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let sizes = "{{0,5},{5},{1}}";
+    let tied = "{{5,9},{5,7}}";
+    for (rows, first) in [(sizes, "{5}"), (tied, "{5,7}")] {
+        assert_eq!(check(rows, first), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    for (rows, later) in [(sizes, "{0,5}"), (tied, "{5,9}")] {
+        let (pr, sym) = check(rows, later);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("{{1},{2}}", "{1}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn enabled_pair_search_requires_the_first_matching_key() {
+    let check = |rows: &str, key: i64, value: &str, expected: bool| {
+        let source = format!(
+            r#"
+            fn lookup(rows: Set<(Int, Int)>, key: Int) -> Int {{
+                (choose row in rows {{ row.1 == key }}).0
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ self }}
+                action branch(self) -> State {{
+                    require lookup({rows}, {key}) == {value};
+                    self
+                }}
+                fn valid(self) -> Bool {{ enabled(self.branch()) == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let rows = "{(5,1), (-7,1), (-9,2), (9223372036854775807,3)}";
+    for (key, value) in [(1, "-7"), (3, "9223372036854775807")] {
+        assert_eq!(check(rows, key, value, true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(rows, 1, "5", true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(rows, 4, "5", false);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_sequence_traversal_requires_the_exit_on_every_step() {
+    let check = |n: i64, next: &str, expected: &str| {
+        let source = format!(
+            r#"
+            fn path(i: Int) -> Seq<Int> {{
+                if i <= 0 {{ [] }} else {{
+                    let prev = {next};
+                    path(prev) ++ [i]
+                }}
+            }}
+            struct State {{ n: Int, ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ n: {n}, ok: true }} }}
+                action next(self) -> State {{
+                    require self.n == {n};
+                    Self {{ ..self, ok: path(self.n) == {expected} }}
+                }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check(4, "i - 1", "[1,2,3,4]"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(3, "i - 1", "[3,2,1]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // A partial path can make the comparison look either true or false.
+    for expected in ["[2,3,4,5]", "[1,2,3,4,5]"] {
+        let (pr, sym) = check(5, "i - 1", expected);
+        assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check(1, "if i == 1 { 0 } else { i / 0 }", "[1]");
+    assert_eq!((pr, sym), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(1, "(i / 0) * 0", "[1]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_frontier_requires_an_empty_exit_even_through_a_helper() {
+    let check = |edges: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Node = 1..=5;
+            fn visit(edges: Set<(Node,Node)>, todo: Set<Node>) -> Set<Node> {{
+                if todo.is_empty() {{ {{}} }} else {{
+                    let more = {{ v for v: Node if exists u in todo {{ (u,v) in edges }} }};
+                    more | visit(edges, more)
+                }}
+            }}
+            fn reach(edges: Set<(Node,Node)>) -> Set<Node> {{ visit(edges, {{1}}) }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ Self {{ ..self, ok: reach({edges}) == {expected} }} }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let acyclic = "{(1,2),(1,3),(2,4)}";
+    assert_eq!(check(acyclic, "{2,3,4}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(acyclic, "{2,3}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{(1,2),(2,1)}", "{1,2}");
+    assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_push_checks_the_chosen_element_and_the_empty_exit() {
+    let check = |input: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Key = 1..=6;
+            fn sorted(s: Set<Key>) -> Seq<Key> {{
+                if s.is_empty() {{ [] }} else {{
+                    let item = choose x in s {{ true }};
+                    sorted(s - {{item}}).push(item)
+                }}
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ Self {{ ..self, ok: sorted({input}) == {expected} }} }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let input = "{2,1,4}";
+    assert_eq!(check(input, "[4,2,1]"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(input, "[1,2,4]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{1,2,3,4,5}", "[4,3,2,1]");
+    assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
+}

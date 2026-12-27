@@ -189,12 +189,11 @@ struct VcTask {
     label: String,
     action: Option<ActionId>,
     target: String,
-    /// Optional stronger queries (short-circuit-free and/or without `wd(Ind)(s_cur)` hypotheses)
+    /// Optional stronger queries (e.g. type checking the operands of a sequence update)
     /// tried in order first; if any is `Unsat`, `body` is guaranteed `Unsat`.
     fast_bodies: Vec<String>,
-    /// `body` without its hypothesis that the constraints hold of the successor: a stronger
-    /// query, run first for one restart slice. `Unsat` proves the obligation; any other answer
-    /// says nothing, since a successor the constraints exclude owes less.
+    /// A stronger query with fewer hypotheses, tried for one restart slice.
+    /// Only `Unsat` proves the obligation. Any other answer needs the full query.
     relaxed: Option<String>,
     /// Assertions and declarations specific to this obligation (after `preamble` + assumptions).
     body: String,
@@ -205,6 +204,14 @@ struct VcTask {
     /// True when this obligation is an evaluation check inside an unordered short-circuiting
     /// quantifier/choose. A `Sat` counterexample degrades to `Unknown` ("evaluation order").
     uncertain_order: bool,
+}
+
+impl VcTask {
+    fn traversal_exit(&self) -> bool {
+        self.kind == ObligationKind::WellDefined
+            && !self.has_post
+            && self.target == crate::encode::TRAVERSAL_EXIT
+    }
 }
 
 /// Proves the safety invariants, step properties, and initial properties of `program`'s model
@@ -435,35 +442,41 @@ fn prove_smt_body(
 
     // 2. Automatically prove total-map domain invariants for `State` map fields (soundness:
     //    only kept if Z3 proves both `Init => dom_f` and `TypeOK /\ dom_f /\ Next => dom_f'`).
-    let (proved_dom_fns, proved_total_maps) = if scope == Scope::Initiation {
-        // No inductive domain facts are available when NV0 fails.
-        (Vec::new(), Vec::new())
-    } else {
-        if !enc.total_map_candidates.is_empty() {
-            progress.phase(ProvePhase::TotalMaps);
-        }
-        match prove_total_maps(&enc, &assumptions, vc_cache.as_ref(), options) {
-            Ok(res) => res,
-            Err(message) => {
-                commit_cache(vc_cache.as_ref(), progress);
-                return ProveReport {
-                    obligations: 0,
-                    proved: 0,
-                    failed: 0,
-                    unknown: 0,
-                    unknowns: Vec::new(),
-                    proved_total_maps: Vec::new(),
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Error { message, span: None },
-                };
+    let (proved_dom_fns, proved_total_maps) =
+        if scope == Scope::Initiation || enc.needs_traversal_exit() {
+            // No domain facts from an empty init or an unchecked traversal.
+            (Vec::new(), Vec::new())
+        } else {
+            if !enc.total_map_candidates.is_empty() {
+                progress.phase(ProvePhase::TotalMaps);
             }
-        }
-    };
+            match prove_total_maps(&enc, &assumptions, vc_cache.as_ref(), options) {
+                Ok(res) => res,
+                Err(message) => {
+                    commit_cache(vc_cache.as_ref(), progress);
+                    return ProveReport {
+                        obligations: 0,
+                        proved: 0,
+                        failed: 0,
+                        unknown: 0,
+                        unknowns: Vec::new(),
+                        proved_total_maps: Vec::new(),
+                        liveness: None,
+                        elapsed: started.elapsed(),
+                        outcome: ProveOutcome::Error { message, span: None },
+                    };
+                }
+            }
+        };
 
     // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
+    let Plan { mut tasks, statically_proved, required } =
+        build_tasks(&enc, &proved_dom_fns, scope, options);
+    // Keep auxiliary liveness queries in their original slots.
+    if tasks[..required].iter().any(VcTask::traversal_exit) {
+        tasks[..required].sort_by_key(|task| !task.traversal_exit());
+    }
     let retained = failures.len();
     let total = retained + required + statically_proved;
     progress.planned(ObligationPlan { statically_proved, queued: retained + tasks.len() });
@@ -585,8 +598,8 @@ fn solve_tasks(
             .start(ObligationId::new(index), failure.kind, &failure.label)
             .finish(ObligationOutcome::Failed);
     }
-    let run_all = || -> Vec<VcResult> {
-        let query_id = |index| ObligationId::new(retained.len() + index);
+    let run_batch = |tasks: &[VcTask], offset: usize| -> Vec<VcResult> {
+        let query_id = |index| ObligationId::new(retained.len() + offset + index);
         if options.dump_smt {
             tasks
                 .par_iter()
@@ -621,6 +634,32 @@ fn solve_tasks(
                 )
                 .collect()
         }
+    };
+    let run_all = || {
+        // Without the exit proofs, the bounded successor is neither a
+        // verified value nor evidence of a violation. Withhold all queries
+        // that could depend on it, including reports of counterexamples.
+        let n = tasks.iter().take_while(|task| task.traversal_exit()).count();
+        if n == 0 {
+            return run_batch(tasks, 0);
+        }
+        let mut results = run_batch(&tasks[..n], 0);
+        if results.iter().all(|result| matches!(result, VcResult::Proved(_))) {
+            results.extend(run_batch(&tasks[n..], n));
+        } else {
+            for (index, task) in tasks.iter().enumerate().skip(n) {
+                let id = ObligationId::new(retained.len() + index);
+                let res = VcResult::Unknown(UnknownObligation {
+                    kind: task.kind,
+                    label: task.label.clone(),
+                    reason: "recursive traversal exit not established".to_owned(),
+                    smt: None,
+                });
+                progress.start(id, task.kind, &task.label).finish(res.progress_outcome());
+                results.push(res);
+            }
+        }
+        results
     };
     if cfg!(target_family = "wasm") {
         return Ok(run_all());
@@ -929,7 +968,153 @@ enum Scope {
     Full,
 }
 
-fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Plan {
+/// Try to simulate a step with its own arguments and the fields of a chosen record.
+/// A universal hypothesis implies its instance. An instance of a positive
+/// existential goal implies that goal. Thus only UNSAT transfers to the original VC.
+fn record_step_instance(
+    enc: &Encoded<'_>,
+    b: &Branch,
+    sp: &NamedPred,
+    typed_pre: &str,
+    branch: &str,
+) -> Option<String> {
+    use crate::decode::format_sexp;
+    use Sexp::{Atom, List};
+    use spock_ir::TypeDefKind;
+
+    fn parse(s: &str) -> Option<Sexp> {
+        let (term, rest) = parse_one(s).ok()?;
+        // Quoted symbols and strings can lose spelling in the model parser.
+        // Never rewrite a term unless it round-trips byte for byte.
+        (rest.is_empty() && format_sexp(&term) == s).then_some(term)
+    }
+
+    // Descend only through positive positions. Never specialize a condition,
+    // a let binding or the argument of a negation.
+    fn specialize(term: &mut Sexp, terms: &[(String, Sexp)]) -> bool {
+        let List(items) = term else { return false };
+        match items.as_mut_slice() {
+            [Atom(op), _, body] if op == "let" => specialize(body, terms),
+            [Atom(op), args @ ..] if op == "or" || op == "and" => {
+                let mut changed = false;
+                for arg in args {
+                    changed |= specialize(arg, terms);
+                }
+                changed
+            }
+            [Atom(op), List(vars), _] if op == "exists" => {
+                let mut bindings = Vec::new();
+                for var in vars.iter() {
+                    let Some([name, Atom(sort)]) = var.as_list() else { return false };
+                    let Some((_, arg)) = terms.iter().find(|(s, _)| s == sort) else {
+                        return false;
+                    };
+                    bindings.push(List(vec![name.clone(), arg.clone()]));
+                }
+                *op = "let".into();
+                *vars = bindings;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    if enc.has_abstract_model()
+        || !sp.smt.contains("(exists ")
+        || !sp.skolems.is_empty()
+        || !sp.axioms.is_empty()
+    {
+        return None;
+    }
+    // Sort matching is only a guess. All guards, including erased source
+    // type bounds, remain in the instantiated goal.
+    let mut terms = Vec::new();
+    let mut record = None;
+    for sk in b.skolems.iter().filter(|sk| sk.args.is_empty()) {
+        let arg = Atom(sk.name.clone());
+        terms.push((sk.ret.clone(), arg.clone()));
+        if let Some(id) = sk.ret.strip_prefix("T_").and_then(|id| id.parse::<usize>().ok())
+            && let TypeDefKind::Struct(fields) = &enc.program.types.get(id)?.kind
+        {
+            record = Some((sk.ret.as_str(), arg.clone()));
+            for (i, field) in fields.iter().enumerate() {
+                let proj = List(vec![Atom(format!("T_{id}_f{i}")), arg.clone()]);
+                terms.push((enc.sort(field.ty), proj));
+            }
+        }
+    }
+    let (sort, arg) = record?;
+    let mut goal = parse(&sp.smt)?;
+    if !specialize(&mut goal, &terms) {
+        return None;
+    }
+
+    let mut out = Source::from(format!("{typed_pre}{branch}"));
+    // Give Z3 the concrete instance and goal before the remaining
+    // quantified premises. Keep all of them in the same query.
+    let mut other = Source::default();
+    let mut instantiated = false;
+    for ind in &enc.inductive {
+        if !ind.skolems.is_empty() || !ind.axioms.is_empty() {
+            return None;
+        }
+        if ind.smt.starts_with("(forall ")
+            && let Some(List(expr)) = parse(&ind.smt)
+            && let [Atom(op), List(vars), body] = expr.as_slice()
+            && op == "forall"
+            && let [var] = vars.as_slice()
+            && let Some([Atom(name), Atom(ty)]) = var.as_list()
+            && ty == sort
+        {
+            instantiated = true;
+            writeln!(out, "(assert (let (({name} {})) {}))", format_sexp(&arg), format_sexp(body));
+        } else {
+            writeln!(other, "(assert {})", ind.smt);
+        }
+    }
+    if !instantiated {
+        return None;
+    }
+    writeln!(out, "(assert (not {}))", format_sexp(&goal));
+    writeln!(out, "(assert (not (= s_cur s_next)))");
+    out.push_str(&other);
+    Some(out.into_string())
+}
+
+/// A map of bounded sets can force a separate finite-support equality for
+/// every key in the post-state. Instead ask for a violating entry. Absent
+/// keys impose no condition. Every present entry must satisfy both original
+/// predicates, including keys outside the declared range.
+fn set_map_type_goal(enc: &Encoded<'_>, field: usize) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let Type::Map(key, value) = p.tys[fields.get(field)?.ty.index()] else { return None };
+    let Type::Range { lo, hi } = p.tys[key.index()] else { return None };
+    let Type::Set(element) = p.tys[value.index()] else { return None };
+    // Both TypeOK predicates exist. For larger key ranges the ordinary
+    // encoding already quantifies over the keys.
+    if !matches!(p.tys[element.index()], Type::Range { .. })
+        || enc.const_ints.get(&hi)?.abs_diff(*enc.const_ints.get(&lo)?) >= 16
+    {
+        return None;
+    }
+    let cv = enc.canonical_tys[value.index()].0;
+    let entry = format!("(select (T_{}_f{field} s_next) __k)", p.state.0);
+    Some(format!(
+        "(forall ((__k Int)) (=> ((_ is OptSome_{cv}) {entry}) \
+         (and (typeok_{} __k) (typeok_{} (opt_val_{cv} {entry})))))",
+        key.0, value.0
+    ))
+}
+
+fn build_tasks(
+    enc: &Encoded<'_>,
+    proved_dom_fns: &[String],
+    scope: Scope,
+    options: &ProveOptions,
+) -> Plan {
     let mut tasks = Vec::new();
     let mut statically_proved = 0usize;
     let state_def_id = enc.program.state.0 as usize;
@@ -967,6 +1152,20 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     for fact in enc.scalar_i64_facts("s_cur") {
         writeln!(pre_block, "(assert {fact})");
     }
+    // The typed pre-state, before adding any conjuncts or constraints.
+    let pre_core = pre_block.clone();
+    // Field types often follow from just the typed state and the transition.
+    // Try that before introducing the model's quantified predicates. Keep
+    // abstract queries on their original finite cross-check path.
+    let type_pre =
+        enc.abstract_sorts.is_empty() && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
+    // Save the typed pre-state before adding constraints and induction hypotheses.
+    // Bound this extra attempt. Session::reset restores the ordinary query timeout.
+    let eval_pre =
+        (options.solver == Solver::Z3 && !options.timeout.is_zero() && type_pre).then(|| {
+            let ms = options.timeout.as_millis().clamp(1, 500);
+            format!("(set-option :timeout {ms})\n{pre_block}")
+        });
     // `pre_block` without the constraints, for the `relaxed` queries.
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
@@ -1010,28 +1209,16 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
         let skolems = pred
             .skolems
             .iter()
-            .map(|sk| Skolem {
-                name: format!("{}_post", sk.name),
-                args: sk.args.clone(),
-                ret: sk.ret.clone(),
-            })
+            .map(|sk| Skolem { name: format!("{}_post", sk.name), ..sk.clone() })
             .collect::<Vec<_>>();
         let mut smt = rename(&pred.smt);
         let mut axioms: Vec<String> = pred.axioms.iter().map(|a| rename(a)).collect();
         let mut choose_defined: Vec<String> =
             pred.choose_defined.iter().map(|c| rename(c)).collect();
-        let mut eval_checks: Vec<crate::encode::EvalCheck> = pred
-            .eval_checks
-            .iter()
-            .map(|ev| crate::encode::EvalCheck {
-                reason: ev.reason.clone(),
-                smt: rename(&ev.smt),
-                simple_smt: ev.simple_smt.as_deref().map(rename),
-                span: ev.span,
-                uncertain_order: ev.uncertain_order,
-                map_dom_fn: ev.map_dom_fn.clone(),
-            })
-            .collect();
+        let mut eval_checks = pred.eval_checks.clone();
+        for ev in &mut eval_checks {
+            ev.map_formulas(rename);
+        }
         for sk in &pred.skolems {
             let new = format!("{}_post", sk.name);
             smt = replace_ident(&smt, &sk.name, &new);
@@ -1042,10 +1229,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                 *ch = replace_ident(ch, &sk.name, &new);
             }
             for ev in &mut eval_checks {
-                ev.smt = replace_ident(&ev.smt, &sk.name, &new);
-                if let Some(s) = &mut ev.simple_smt {
-                    *s = replace_ident(s, &sk.name, &new);
-                }
+                ev.map_formulas(|s| replace_ident(s, &sk.name, &new));
             }
         }
         (skolems, axioms, smt, choose_defined, eval_checks)
@@ -1372,6 +1556,21 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     //    inductive conjunct, and step_properties, statically pruning obligations untouched by the
     //    branch's write set.
     let has_pre_wd = !pre_wd_asserts.is_empty();
+    // An evaluation can follow from just the typed state and local hypotheses.
+    // Drop the pre-state predicates from the stronger query only, leaving the
+    // entire suffix (transition, definitions and any step restrictions) intact.
+    // A SAT result here cannot refute a check that relies on those predicates.
+    let eval_bodies = |no_wd: &str, full: &str, ev: &EvalCheck| {
+        let mut bodies =
+            wd_fast_bodies(has_pre_wd.then_some(no_wd), full, &ev.smt, ev.simple_smt.as_deref());
+        if let Some(pre) = &eval_pre
+            && let Some(step) = no_wd.strip_prefix(pre_block.as_str())
+        {
+            let goal = ev.simple_smt.as_ref().unwrap_or(&ev.smt);
+            bodies.insert(0, format!("{pre}{step}(assert (not {goal}))\n"));
+        }
+        bodies
+    };
     for b in &enc.next_branches {
         let act_name = &enc.program.actions[b.action.index()].name;
         let writes = written_fields(&b.next, state_def_id, num_fields);
@@ -1425,13 +1624,14 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(eval_prefix_no_wd.as_str()),
-                    &eval_prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
-                let mut body = eval_prefix.clone();
+                // Step queries consume the expanded successor under pre_block.
+                // Proving exit only under wd(Ind) or wd(C) would leave other
+                // admitted states free to produce a truncated counterexample.
+                let (fast_bodies, mut body) = if ev.reason == crate::encode::TRAVERSAL_EXIT {
+                    (Vec::new(), eval_prefix_no_wd.clone())
+                } else {
+                    (eval_bodies(&eval_prefix_no_wd, &eval_prefix, ev), eval_prefix.clone())
+                };
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
                     kind: ObligationKind::WellDefined,
@@ -1456,16 +1656,20 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                         statically_proved += 1;
                         continue;
                     }
-                    let mut body = Source::from(step_prefix.clone());
-                    writeln!(body, "(assert (not ({typeok_fn} (T_{state_def_id}_f{fi} s_next))))");
+                    let goal =
+                        format!("(assert (not ({typeok_fn} (T_{state_def_id}_f{fi} s_next))))\n");
                     tasks.push(VcTask {
                         kind: ObligationKind::StepType,
                         label: format!("{act_name} preserves State types"),
                         action: Some(b.action),
                         target: "State types".to_owned(),
-                        fast_bodies: Vec::new(),
-                        relaxed: None,
-                        body: body.into_string(),
+                        fast_bodies: sequence_type_goal(enc, b, fi)
+                            .or_else(|| set_map_type_goal(enc, fi))
+                            .map(|goal| format!("{step_prefix}(assert (not {goal}))\n"))
+                            .into_iter()
+                            .collect(),
+                        relaxed: type_pre.then(|| format!("{pre_core}{branch_str}{goal}")),
+                        body: format!("{step_prefix}{goal}"),
                         has_pre: true,
                         has_post: true,
                         step_args: b.args.clone(),
@@ -1561,7 +1765,23 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
             let (sk, ax, post_smt, post_choose, post_evals) = at_next(ind);
             let mut prefix = Source::from(format!("{step_prefix}{step_in}"));
             let mut wd_prefix = Source::from(format!("{step_prefix_with_wd}{step_in}"));
-            let mut relaxed = relaxed_prefix.clone().map(Source::from);
+            // For alternating quantifiers, unrelated invariants can make
+            // instantiation expensive. Try preservation from this conjunct
+            // alone before the full query. Only UNSAT can discharge the goal.
+            let mut relaxed = relaxed_prefix.clone().map(Source::from).or_else(|| {
+                if enc.inductive.len() < 2
+                    || !enc.abstract_sorts.is_empty()
+                    || !ind.smt.contains("(forall ")
+                    || !ind.smt.contains("(exists ")
+                {
+                    return None;
+                }
+                let mut isolated = pre_core.clone();
+                declare(&mut isolated, &ind.skolems, &ind.axioms);
+                writeln!(isolated, "(assert {})", ind.smt);
+                isolated.push_str(&branch_str);
+                Some(isolated)
+            });
             for s in &sk {
                 s.declare(&mut prefix);
                 s.declare(&mut wd_prefix);
@@ -1602,12 +1822,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(prefix.as_str()),
-                    &wd_prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&prefix, &wd_prefix, ev);
                 let mut body = wd_prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -1634,7 +1849,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                 label: format!("{act_name} preserves {}", ind.name),
                 action: Some(b.action),
                 target: ind.name.clone(),
-                fast_bodies: Vec::new(),
+                fast_bodies: sequence_guard_query(enc, b, &post_smt, &sk).into_iter().collect(),
                 relaxed,
                 body: body.into_string(),
                 has_pre: true,
@@ -1672,7 +1887,9 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     (Vec::new(), body),
                 ));
             }
-            let relaxed = relaxed.map(|r| format!("{r}(assert (not {}))\n", sp.smt));
+            let relaxed = relaxed
+                .map(|r| format!("{r}(assert (not {}))\n", sp.smt))
+                .or_else(|| record_step_instance(enc, b, sp, &pre_core, &branch_str));
             body.push_str(step_in);
             writeln!(body, "(assert (not {}))", sp.smt);
             tasks.push(VcTask {
@@ -1785,12 +2002,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                 statically_proved += 1;
                 continue;
             }
-            let fast_bodies = wd_fast_bodies(
-                has_pre_wd.then_some(prefix_no_wd.as_str()),
-                &prefix,
-                &ev.smt,
-                ev.simple_smt.as_deref(),
-            );
+            let fast_bodies = eval_bodies(&prefix_no_wd, &prefix, ev);
             let mut body = prefix.clone();
             writeln!(body, "(assert (not {}))", ev.smt);
             tasks.push(VcTask {
@@ -1856,12 +2068,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(prefix_no_wd.as_str()),
-                    &prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&prefix_no_wd, &prefix, ev);
                 let mut body = prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -1929,12 +2136,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(prefix_no_wd.as_str()),
-                    &prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&prefix_no_wd, &prefix, ev);
                 let mut body = prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -1971,6 +2173,67 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     live.agree(&mut tasks);
 
     Plan { tasks, statically_proved, required }
+}
+
+/// A sufficient type check for sequence constructors. A slice of a typed
+/// sequence is typed, as is a choice between two typed sequences. The converse
+/// need not hold (e.g. a slice can drop an out-of-range element). Only unsat
+/// can discharge the original goal, which we keep for every other answer.
+fn sequence_type_goal(enc: &Encoded<'_>, branch: &Branch, field: usize) -> Option<String> {
+    let ty = enc.program.state_fields().get(field)?.ty;
+    let spock_ir::Type::Seq(elem) = enc.program.tys[ty.index()] else { return None };
+    let term = branch.next_fields.as_ref()?.get(field)?;
+
+    // Keep the exact source slices, including quoting and escaping of literals.
+    fn args<'a>(term: &'a str, op: &str) -> Option<Vec<&'a str>> {
+        let (head, mut rest) = term.strip_prefix('(')?.strip_suffix(')')?.split_once(' ')?;
+        if head != op {
+            return None;
+        }
+        let mut args = Vec::new();
+        while !rest.is_empty() {
+            let (_, tail) = parse_one(rest).ok()?;
+            args.push(rest.get(..rest.len() - tail.len())?);
+            rest = tail.trim_start();
+        }
+        Some(args)
+    }
+
+    // Action-local lets are guarded equalities. Follow one level of
+    // unconditional equality so a local denoting an append is checked
+    // compositionally too. Never look inside a disjunction or implication.
+    let guards = args(&branch.guard, "and").unwrap_or_else(|| vec![branch.guard.as_str()]);
+    let mut pending = vec![(term.as_str(), true)];
+    let mut goals = Vec::new();
+    while let Some((s, follow)) = pending.pop() {
+        if follow
+            && !s.starts_with('(')
+            && let Some(rhs) = guards.iter().find_map(|guard| {
+                let eq = args(guard, "=")?;
+                let [lhs, rhs] = eq.as_slice() else { return None };
+                (*lhs == s).then_some(*rhs)
+            })
+        {
+            pending.push((rhs, false));
+        } else if let Some([value]) = args(s, "seq.unit").as_deref() {
+            goals.push(format!("(typeok_{} {value})", elem.0));
+        } else if let Some([source, _, _]) = args(s, "seq.extract").as_deref() {
+            pending.push((*source, follow));
+        } else if let Some(parts) = args(s, "seq.++")
+            && parts.len() >= 2
+        {
+            pending.extend(parts.into_iter().map(|part| (part, follow)));
+        } else if let Some([_, yes, no]) = args(s, "ite").as_deref() {
+            pending.extend([(*yes, follow), (*no, follow)]);
+        } else if s == term {
+            return None;
+        } else {
+            goals.push(format!("(typeok_{} {s})", ty.0));
+        }
+    }
+    goals.sort_unstable();
+    goals.dedup();
+    Some(crate::encode::smt_and(&goals))
 }
 
 fn state_field_count(program: &Program) -> usize {
@@ -2053,6 +2316,32 @@ fn collect_reads(sexp: &Sexp, prefix: &str, num_fields: usize, mask: &mut u64) -
             items.iter().all(|child| collect_reads(child, prefix, num_fields, mask))
         }
     }
+}
+
+/// A step can check a property of a candidate sequence before storing
+/// it. Try proving the postcondition from that guard and the exact state
+/// update alone. Dropping the computation of the candidate leaves it
+/// arbitrary. Only UNSAT transfers, via the usual fast-body path.
+fn sequence_guard_query(
+    enc: &Encoded<'_>,
+    b: &Branch,
+    goal: &str,
+    post: &[Skolem],
+) -> Option<String> {
+    let guard = b.sequence_guard.as_ref()?;
+    if enc.has_abstract_model() || !goal.starts_with("(let ") {
+        return None;
+    }
+    let mut out = Source::default();
+    writeln!(out, "(declare-const s_cur {})", enc.state_sort);
+    for sk in b.skolems.iter().chain(post) {
+        sk.declare(&mut out);
+    }
+    writeln!(out, "(assert {guard})");
+    writeln!(out, "(declare-const s_next {})", enc.state_sort);
+    writeln!(out, "(assert {})", enc.branch_state_eq("s_next", &b.next, b.next_fields.as_deref()));
+    writeln!(out, "(assert (not {goal}))");
+    Some(out.into_string())
 }
 
 fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
@@ -2189,7 +2478,10 @@ const RESTART_SLICES: [Duration; 3] =
 /// seeds ([`RESTART_SLICES`]), where `sat` or `unsat` is; `body` for the whole timeout under the
 /// default seed, the query as it was always put. So the earlier runs change an answer only from
 /// `unknown` to one they decide. Slices over a quarter of the timeout are not run, nor any
-/// under a solver other than z3.
+/// under a solver other than z3. An undecided integer sequence search can also
+/// try the equivalent native encoding once, for at most one second.
+/// After an unknown on the complete query, a restricted pre-state
+/// can still supply a counterexample to that query.
 fn check_restarting<'t>(
     enc: &Encoded<'_>,
     session: &mut Session,
@@ -2197,11 +2489,11 @@ fn check_restarting<'t>(
     task: &'t VcTask,
     options: &ProveOptions,
 ) -> (Result<CheckSat, String>, &'t str) {
-    let put = |session: &mut Session, setup: &str, body: &str| {
+    let put = |session: &mut Session, setup: &str, body: &str, preamble: &str| {
         session
             .reset()
             .and_then(|()| session.send(setup))
-            .and_then(|()| session.send(&enc.preamble))
+            .and_then(|()| session.send(preamble))
             .and_then(|()| session.send(assumptions))
             .and_then(|()| session.send(body))
             .and_then(|()| session.check_sat())
@@ -2217,17 +2509,521 @@ fn check_restarting<'t>(
         .iter()
         .filter(|s| options.solver == Solver::Z3 && s.saturating_mul(4) <= options.timeout);
     if let (Some(relaxed), Some(&first)) = (&task.relaxed, slices.clone().next())
-        && let Ok(CheckSat::Unsat) = put(session, &slice(0, first), relaxed)
+        && let Ok(CheckSat::Unsat) = put(session, &slice(0, first), relaxed, &enc.preamble)
     {
         return (Ok(CheckSat::Unsat), relaxed);
     }
+    // Quantified indexing and native sequence membership are equivalent, but
+    // Z3 can decide different queries in the two theories. Retry just the first
+    // undecided full obligation, leaving the ordinary restarts in place.
+    let mut native = enc.search_preamble.as_deref().filter(|_| {
+        options.solver == Solver::Z3
+            && enc.abstract_sorts.is_empty()
+            && task.body.contains("(spock_has_int ")
+    });
+    let mut full = |session: &mut Session, setup: &str| {
+        let result = put(session, setup, &task.body, &enc.preamble);
+        if matches!(result, Ok(CheckSat::Unknown(_)))
+            && let Some(alt) = native.take()
+        {
+            let budget = if options.timeout.is_zero() {
+                Duration::from_secs(1)
+            } else {
+                options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+            };
+            return put(session, &slice(0, budget), &task.body, alt);
+        }
+        result
+    };
     for (seed, &s) in slices.enumerate() {
-        match put(session, &slice(seed, s), &task.body) {
+        match full(session, &slice(seed, s)) {
             Ok(CheckSat::Unknown(_)) => {}
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    let result = full(session, "");
+    // Restrict the complete counterexample query only after it was undecided.
+    // Only SAT transfers. UNSAT on a sample cannot prove the obligation or
+    // enter the proof cache. Keep the original session on any failed trial.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.has_pre
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+    {
+        let limit = if options.timeout.is_zero() {
+            Duration::from_secs(1)
+        } else {
+            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+        };
+        let restrict = |extra: String| format!("{}{extra}", task.body);
+        let mut samples = Vec::new();
+        if task.kind == ObligationKind::StepInductive {
+            samples.push(short_queue_witness(enc).map(restrict));
+            samples.push(uniform_record_witness(enc, &task.body));
+        }
+        if matches!(
+            task.kind,
+            ObligationKind::StepInductive | ObligationKind::StepType | ObligationKind::WellDefined
+        ) {
+            samples.push(uniform_queue_maps(enc, task.kind).map(restrict));
+        }
+        if task.kind == ObligationKind::StepInductive {
+            samples.push(single_pair_state(enc).map(restrict));
+        }
+        if matches!(
+            task.kind,
+            ObligationKind::WellDefined
+                | ObligationKind::StepInductive
+                | ObligationKind::StepProperty
+        ) && !task.uncertain_order
+        {
+            samples.push(sparse_relations(enc, task).map(restrict));
+        }
+        for query in samples.into_iter().flatten() {
+            if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+                && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query, &enc.preamble)
+            {
+                *session = trial;
+                return (Ok(CheckSat::Sat), &task.body);
+            }
+        }
+    }
+    (result, &task.body)
+}
+
+/// A restriction for counterexample search only. A small map of queues
+/// often witnesses a failed induction step even when quantified sequence
+/// constraints prevent Z3 from constructing an arbitrary array model.
+fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut out = Source::default();
+    let mut members = Vec::with_capacity(fields.len());
+    let mut has_queues = false;
+    for (i, field) in fields.iter().enumerate() {
+        if let Type::Map(key, value) = p.tys[field.ty.index()]
+            && let Type::Seq(item) = p.tys[value.index()]
+            && let Type::Def(kid) = p.tys[key.index()]
+            && let TypeDefKind::Atoms(atoms) = &p.types[kid.index()].kind
+            && atoms.len() <= 8
+        {
+            let cv = enc.canonical_tys[value.index()].0;
+            let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
+            for a in 0..atoms.len() {
+                let cell = format!("short_v_{i}_{a}");
+                has_queues = true;
+                writeln!(out, "(declare-const {cell} {})", enc.sort(item));
+                writeln!(out, "(declare-const short_b_{i}_{a} Bool)");
+                let term = format!(
+                    "(ite short_b_{i}_{a} (seq.unit {cell}) (as seq.empty {}))",
+                    enc.sort(value)
+                );
+                map = format!("(store {map} T_{}_a{a} (OptSome_{cv} {term}))", kid.0);
+            }
+            members.push(map);
+        } else {
+            writeln!(out, "(declare-const short_f{i} {})", enc.sort(field.ty));
+            members.push(format!("short_f{i}"));
+        }
+    }
+    if !has_queues {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
+    Some(out.into_string())
+}
+
+/// Restrict a counterexample search to sets of records that agree on
+/// their payload. Give a record with an atom key one entry per key and
+/// other records a singleton. For records stored in atom-keyed maps,
+/// try a shared record at every key and leave separate record sets
+/// empty. No cardinality bound transfers to a proof.
+fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut out = Source::default();
+    let mut members = Vec::with_capacity(fields.len());
+    let record_maps = fields.iter().any(|field| {
+        let Type::Map(key, val) = p.tys[field.ty.index()] else { return false };
+        let (Type::Def(k), Type::Def(v)) = (&p.tys[key.index()], &p.tys[val.index()]) else {
+            return false;
+        };
+        matches!(p.types[k.index()].kind, TypeDefKind::Atoms(_))
+            && matches!(p.types[v.index()].kind, TypeDefKind::Struct(_))
+    });
+    let mut keyed = false;
+    for (i, field) in fields.iter().enumerate() {
+        if let Type::Set(elem) = p.tys[field.ty.index()]
+            && let Type::Def(id) = p.tys[elem.index()]
+            && let TypeDefKind::Struct(parts) = &p.types[id.index()].kind
+            && !parts.is_empty()
+        {
+            let mut set = format!("((as const {}) false)", enc.sort(field.ty));
+            if record_maps {
+                members.push(set);
+                continue;
+            }
+            let (prefixes, payload) = if let Some((first, rest)) = parts.split_first()
+                && let Type::Def(key) = p.tys[first.ty.index()]
+                && let TypeDefKind::Atoms(atoms) = &p.types[key.index()].kind
+                && !rest.is_empty()
+                && atoms.len() <= 8
+            {
+                keyed = true;
+                let keys =
+                    (0..atoms.len()).map(|a| format!(" T_{}_a{a}", key.0)).collect::<Vec<_>>();
+                (keys, rest)
+            } else {
+                (vec![String::new()], parts.as_slice())
+            };
+            let mut args = Vec::new();
+            for (j, part) in payload.iter().enumerate() {
+                let value = format!("same_{i}_{j}");
+                writeln!(out, "(declare-const {value} {})", enc.sort(part.ty));
+                args.push(value);
+            }
+            let args = args.join(" ");
+            for prefix in prefixes {
+                set = format!("(store {set} (mk_T_{}{prefix} {args}) true)", id.0);
+            }
+            members.push(set);
+        } else if let Type::Map(key, value) = p.tys[field.ty.index()]
+            && let Type::Def(k) = p.tys[key.index()]
+            && matches!(p.types[k.index()].kind, TypeDefKind::Atoms(_))
+        {
+            let cv = enc.canonical_tys[value.index()].0;
+            writeln!(out, "(declare-const cell_{i} {})", enc.sort(value));
+            members.push(format!("((as const {}) (OptSome_{cv} cell_{i}))", enc.sort(field.ty)));
+        } else {
+            writeln!(out, "(declare-const full_{i} {})", enc.sort(field.ty));
+            members.push(format!("full_{i}"));
+        }
+    }
+    if !keyed && !record_maps {
+        return None;
+    }
+    // Define the sampled state up front so quantifiers see concrete
+    // stores immediately. Replace only the declaration, never an assertion.
+    let rest = body.strip_prefix(&format!("(declare-const s_cur {})\n", enc.state_sort))?;
+    writeln!(
+        out,
+        "(define-fun s_cur () {} (mk_T_{} {}))",
+        enc.state_sort,
+        p.state.0,
+        members.join(" ")
+    );
+    out.push_str(rest);
+    Some(out.into_string())
+}
+
+/// Pick a small queue length appearing in a source predicate. It is
+/// just a candidate counterexample size, never an assumed upper bound.
+fn queue_sample_size(p: &spock_ir::Program, ty: spock_ir::Ty) -> Option<usize> {
+    use spock_ir::{BinOp, Builtin, ExprKind};
+
+    let mut size = None;
+    for id in p.model.inductive.iter().chain(&p.model.invariants) {
+        p.fns[id.index()].body.visit(&mut |expr| {
+            if size.is_none()
+                && let ExprKind::Binary(BinOp::Le, left, right) = &expr.kind
+                && let ExprKind::Builtin(Builtin::Len, args) = &left.kind
+                && let [seq] = args.as_slice()
+                && seq.ty == ty
+                && let ExprKind::Int(n @ 1..=8) = right.kind
+            {
+                size = usize::try_from(n).ok();
+            }
+        });
+        if size.is_some() {
+            break;
+        }
+    }
+    size
+}
+
+/// Sample empty direct sequences and share one symbolic value across
+/// present keys in small maps. Only top-level Boolean maps can have
+/// holes. For a small length check, try a matrix of queues filled
+/// with one repeated symbolic message.
+fn uniform_queue_maps(enc: &Encoded<'_>, kind: ObligationKind) -> Option<String> {
+    use spock_ir::{Ty, Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let fill =
+        |map_ty: Ty, value: &str, field: Option<usize>, out: &mut Source| -> Option<String> {
+            let Type::Map(key, ty) = p.tys[map_ty.index()] else { return None };
+            let keys: Vec<_> = match &p.tys[key.index()] {
+                Type::Range { lo, hi } => {
+                    let (&start, &end) = (enc.const_ints.get(lo)?, enc.const_ints.get(hi)?);
+                    if end.saturating_sub(start) >= 8 {
+                        return None;
+                    }
+                    (start..=end).map(crate::encode::smt_int).collect()
+                }
+                Type::Def(id)
+                    if let TypeDefKind::Atoms(keys) = &p.types[id.index()].kind
+                        && keys.len() <= 8 =>
+                {
+                    (0..keys.len()).map(|a| format!("T_{}_a{a}", id.0)).collect()
+                }
+                _ => return None,
+            };
+            let cv = enc.canonical_tys[ty.index()].0;
+            let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(map_ty));
+            for (j, k) in keys.into_iter().enumerate() {
+                let mut entry = format!("(OptSome_{cv} {value})");
+                // Even an in-range key can be absent. The full obligation still
+                // enforces every proved domain fact for total maps.
+                if let Some(i) = field
+                    && matches!(p.tys[ty.index()], Type::Bool)
+                {
+                    writeln!(out, "(declare-const present_{i}_{j} Bool)");
+                    entry = format!("(ite present_{i}_{j} {entry} OptNone_{cv})");
+                }
+                map = format!("(store {map} {k} {entry})");
+            }
+            Some(map)
+        };
+    let mut out = Source::default();
+    let mut rows = Vec::with_capacity(fields.len());
+    let mut has_queues = false;
+    for (i, field) in fields.iter().enumerate() {
+        if matches!(p.tys[field.ty.index()], Type::Seq(_)) {
+            rows.push(format!("(as seq.empty {})", enc.sort(field.ty)));
+            has_queues = true;
+            continue;
+        }
+        let var = format!("uni_{i}");
+        // A record can hold the tables indexed by a queue reader. Sample each
+        // table independently and leave its non-map siblings symbolic.
+        if let Type::Def(id) = p.tys[field.ty.index()]
+            && let TypeDefKind::Struct(parts) = &p.types[id.index()].kind
+            && parts.iter().any(|part| matches!(p.tys[part.ty.index()], Type::Map(..)))
+        {
+            let mut cols = Vec::with_capacity(parts.len());
+            for (j, part) in parts.iter().enumerate() {
+                let name = format!("{var}_{j}");
+                if let Type::Map(_, ty) = p.tys[part.ty.index()]
+                    && let Some(map) = fill(part.ty, &name, None, &mut out)
+                {
+                    writeln!(out, "(declare-const {name} {})", enc.sort(ty));
+                    cols.push(map);
+                } else {
+                    writeln!(out, "(declare-const {name} {})", enc.sort(part.ty));
+                    cols.push(name);
+                }
+            }
+            rows.push(format!("(mk_T_{} {})", id.0, cols.join(" ")));
+            continue;
+        }
+        if let Type::Map(_, inner) = p.tys[field.ty.index()] {
+            let (ty, leaf, cell) = if let Type::Map(_, val) = p.tys[inner.index()] {
+                if kind == ObligationKind::StepInductive
+                    && let Type::Seq(elem) = p.tys[val.index()]
+                    && let Some(n) = queue_sample_size(p, val)
+                {
+                    let unit = format!("(seq.unit {var})");
+                    let queue =
+                        if n == 1 { unit } else { format!("(seq.++ {})", vec![unit; n].join(" ")) };
+                    (elem, val, fill(inner, &queue, None, &mut out))
+                } else {
+                    (val, val, fill(inner, &var, None, &mut out))
+                }
+            } else {
+                (inner, inner, Some(var.clone()))
+            };
+            if let Some(map) = cell.and_then(|value| fill(field.ty, &value, Some(i), &mut out)) {
+                writeln!(out, "(declare-const {var} {})", enc.sort(ty));
+                rows.push(map);
+                has_queues |= matches!(p.tys[leaf.index()], Type::Seq(_));
+                continue;
+            }
+        }
+        writeln!(out, "(declare-const {var} {})", enc.sort(field.ty));
+        rows.push(var);
+    }
+    if !has_queues {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, rows.join(" "));
+    Some(out.into_string())
+}
+
+/// Try a single pair in a set of sets over atoms. Maps on the same
+/// domain have a shared value and one possible exception at an endpoint.
+/// The endpoints and map values are all solver choices.
+fn single_pair_state(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    for (i, f) in fields.iter().enumerate() {
+        let Type::Set(inner) = p.tys[f.ty.index()] else { continue };
+        let Type::Set(atom) = p.tys[inner.index()] else { continue };
+        let Type::Def(id) = p.tys[atom.index()] else { continue };
+        if !matches!(p.types[id.index()].kind, TypeDefKind::Atoms(_)) {
+            continue;
+        }
+        let mut out = Source::default();
+        let ty = enc.sort(atom);
+        writeln!(out, "(declare-const pair_a {ty})");
+        writeln!(out, "(declare-const pair_b {ty})");
+        let pair = format!(
+            "(store (store ((as const {}) false) pair_a true) pair_b true)",
+            enc.sort(inner)
+        );
+        let value = format!("(store ((as const {}) false) {pair} true)", enc.sort(f.ty));
+        writeln!(out, "(assert (= (T_{}_f{i} s_cur) {value}))", p.state.0);
+        for (j, field) in fields.iter().enumerate() {
+            let Type::Map(key, val) = p.tys[field.ty.index()] else { continue };
+            if key != atom {
+                continue;
+            }
+            let cv = enc.canonical_tys[val.index()].0;
+            writeln!(out, "(declare-const pair_default_{j} {})", enc.sort(val));
+            writeln!(out, "(declare-const pair_value_{j} {})", enc.sort(val));
+            let map =
+                format!("((as const {}) (OptSome_{cv} pair_default_{j}))", enc.sort(field.ty));
+            writeln!(
+                out,
+                "(assert (= (T_{}_f{j} s_cur) (store {map} pair_a (OptSome_{cv} pair_value_{j}))))",
+                p.state.0
+            );
+        }
+        return Some(out.into_string());
+    }
+    None
+}
+
+/// Sample integers as neighboring keys. For records with a leading
+/// integer, use that key for the first field and leave the payload free.
+fn relation_member(
+    enc: &Encoded<'_>,
+    out: &mut Source,
+    elem: spock_ir::Ty,
+    other: i64,
+    name: &str,
+) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let key = crate::encode::smt_int(other);
+    let p = enc.program;
+    match p.tys[elem.index()] {
+        Type::Int => Some(key),
+        Type::Def(id) => {
+            let TypeDefKind::Struct(fields) = &p.types[id.index()].kind else { return None };
+            let (first, rest) = fields.split_first()?;
+            if !matches!(p.tys[first.ty.index()], Type::Int) {
+                return None;
+            }
+            let mut args = vec![key];
+            for (j, field) in rest.iter().enumerate() {
+                let var = format!("{name}_field_{j}");
+                writeln!(out, "(declare-const {var} {})", enc.sort(field.ty));
+                args.push(var);
+            }
+            Some(format!("(mk_T_{} {})", id.0, args.join(" ")))
+        }
+        _ => None,
+    }
+}
+
+/// Look for a small counterexample involving relations coded as
+/// `Map<Int, Set<Int>>`. Sample a short literal interval for the keys.
+/// Try the first integer argument at a pivot between two other keys.
+/// Alternate the direction at the pivot across set-valued fields so
+/// that one relation can connect it to a predecessor and another to a
+/// successor. Edges in either direction are optional.
+/// Other integer-keyed maps share a value throughout the interval.
+/// Evaluation checks can also leave them empty to expose missing keys.
+/// No proof depends on this sample covering the domain.
+fn sparse_relations(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
+    use spock_ir::{Builtin, ExprKind, Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let keys = p.consts.iter().find_map(|c| {
+        let ExprKind::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) =
+            &c.value.as_ref()?.kind
+        else {
+            return None;
+        };
+        let [a, b] = args.as_slice() else { return None };
+        let (ExprKind::Int(start), ExprKind::Int(end)) = (&a.kind, &b.kind) else { return None };
+        let last = end.checked_sub(i64::from(*op == Builtin::RangeSetExcl))?;
+        (*start < last && last.abs_diff(*start) < 8).then_some(*start..=last)
+    })?;
+    let mut out = Source::default();
+    let mut found = false;
+    let mut args = Vec::with_capacity(fields.len());
+    let pivot = *keys.start();
+    let second = keys.clone().nth(1)?;
+    let last = *keys.end();
+    let mut neighbors = [second, last].into_iter().cycle();
+    // Try a single nonempty record set at the pivot. Integer relations
+    // remain independent so a step can still traverse multiple edges.
+    writeln!(out, "(declare-const active_record_map Int)");
+    if let Some((_, _, term)) =
+        task.step_args.iter().find(|(_, ty, _)| matches!(p.tys[ty.index()], Type::Int))
+    {
+        writeln!(out, "(assert (= {term} {}))", crate::encode::smt_int(pivot));
+    }
+    for (i, field) in fields.iter().enumerate() {
+        let val = match p.tys[field.ty.index()] {
+            Type::Map(key, val) if matches!(p.tys[key.index()], Type::Int) => val,
+            _ => {
+                let var = format!("other_{i}");
+                writeln!(out, "(declare-const {var} {})", enc.sort(field.ty));
+                args.push(var);
+                continue;
+            }
+        };
+        let cv = enc.canonical_tys[val.index()].0;
+        let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
+        if let Type::Set(elem) = p.tys[val.index()] {
+            found |= matches!(p.tys[elem.index()], Type::Int);
+            let neighbor = neighbors.next()?;
+            for (row, k) in keys.clone().enumerate() {
+                let mut set = format!("((as const {}) false)", enc.sort(val));
+                if k == pivot || k == second || k == last {
+                    let other = if k == pivot { neighbor } else { pivot };
+                    let bit = format!("edge_{i}_{row}");
+                    if let Some(member) = relation_member(enc, &mut out, elem, other, &bit) {
+                        writeln!(out, "(declare-const {bit} Bool)");
+                        if k == pivot && !matches!(p.tys[elem.index()], Type::Int) {
+                            writeln!(out, "(assert (=> {bit} (= active_record_map {i})))");
+                        }
+                        set = format!("(store {set} {member} {bit})");
+                    }
+                }
+                map = format!("(store {map} {} (OptSome_{cv} {set}))", crate::encode::smt_int(k));
+            }
+        } else {
+            let empty = map.clone();
+            writeln!(out, "(declare-const shared_{i} {})", enc.sort(val));
+            for k in keys.clone() {
+                map = format!(
+                    "(store {map} {} (OptSome_{cv} shared_{i}))",
+                    crate::encode::smt_int(k)
+                );
+            }
+            if task.kind == ObligationKind::WellDefined {
+                writeln!(out, "(declare-const present_{i} Bool)");
+                map = format!("(ite present_{i} {map} {empty})");
+            }
+        }
+        args.push(map);
+    }
+    if !found {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, args.join(" "));
+    Some(out.into_string())
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2433,6 +3229,14 @@ fn finish_task(
     match sat {
         Ok((CheckSat::Unsat, _)) => VcResult::Proved(ProofSource::Solver),
         Ok((CheckSat::Sat, abstract_card)) => {
+            if task.traversal_exit() {
+                return VcResult::Unknown(UnknownObligation {
+                    kind: task.kind,
+                    label: task.label.clone(),
+                    reason: task.target.clone(),
+                    smt: session.transcript().map(str::to_owned),
+                });
+            }
             if task.uncertain_order {
                 return VcResult::Unknown(UnknownObligation {
                     kind: task.kind,
@@ -2568,6 +3372,44 @@ mod tests {
     use super::*;
     use crate::ProveEvent;
 
+    #[test]
+    fn proves_quantified_post_evaluation_in_paxos() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1600),
+            workers: 3,
+            no_cache: true,
+            ..ProveOptions::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        // The other proof obligations are independent and can be expensive.
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|t| t.kind == ObligationKind::WellDefined && t.has_pre && t.has_post);
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn empty_init_progress_survives_worker_pool_failure() {
@@ -2618,6 +3460,86 @@ mod tests {
     }
 
     #[test]
+    fn preserves_paxos_state_types_with_quantified_invariants() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(4),
+            workers: 3,
+            no_cache: true,
+            ..ProveOptions::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        // The other proof obligations are independent and can be expensive.
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|t| t.kind == ObligationKind::StepType);
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
+    #[test]
+    fn proves_range_binder_reads_after_a_graph_send() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/yo_yo.spock");
+        let source = std::fs::read_to_string(path).expect("read Yo-Yo");
+        let program = spock_types::load_all(path, &source, Some("five_nodes")).expect("Yo-Yo");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1600),
+            workers: 3,
+            no_cache: true,
+            ..ProveOptions::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        // The other proof obligations are independent and can be expensive.
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|t| {
+            t.kind == ObligationKind::WellDefined
+                && t.has_post
+                && t.action.is_some_and(|a| program.actions[a.index()].name == "State::down_source")
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
+    #[test]
     fn solver_errors_finish_their_obligation_and_later_obligations_still_run() {
         let source = r#"
 struct State { x: Int }
@@ -2632,7 +3554,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let options = ProveOptions { workers: 1, no_cache: true, ..ProveOptions::default() };
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
-        let Plan { mut tasks, .. } = build_tasks(&enc, &[], Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &[], Scope::Full, &options);
         assert!(!tasks.is_empty());
         // A query naming an undeclared constant: z3 answers it with an error, not a verdict.
         tasks.insert(
@@ -2688,6 +3610,567 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         assert!(
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn preserves_quantified_message_invariant_across_acceptor_steps() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(4),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        // The acceptor steps update ballots or votes without changing the proposals.
+        tasks.retain(|task| {
+            matches!(
+                task.label.as_str(),
+                "State::phase1b preserves State::inv3#2" | "State::phase2b preserves State::inv3#2"
+            )
+        });
+        assert_eq!(tasks.len(), 2);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn proposal_creation_can_violate_the_inductive_invariant() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_ballots")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.label == "State::phase2a preserves State::inv3#2");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn queue_map_updates_can_violate_type_preservation() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/disruptor_spmc.spock");
+        let source = std::fs::read_to_string(path).expect("read Disruptor");
+        let program = spock_types::load_all(path, &source, Some("spmc")).expect("Disruptor");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.label == "State::begin_read preserves State types");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepType);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn broadcast_steps_preserve_receiver_set_types() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/bcast_byz.spock");
+        let source = std::fs::read_to_string(path).expect("read Byzantine broadcast");
+        let program =
+            spock_types::load_all(path, &source, Some("no_bcast")).expect("Byzantine broadcast");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(4),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.kind == ObligationKind::StepType);
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn spanning_tree_step_can_violate_conditional_safety() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/span_tree_test.spock");
+        let source = std::fs::read_to_string(path).expect("read spanning tree");
+        let program =
+            spock_types::load_all(path, &source, Some("four_nodes")).expect("spanning tree");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.label == "State::next preserves State::safety");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn relation_maps_expose_a_missing_phase_key() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/yo_yo.spock");
+        let source = std::fs::read_to_string(path).expect("read Yo-Yo");
+        let program = spock_types::load_all(path, &source, Some("five_nodes")).expect("Yo-Yo");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label == "State::down_other evaluation well-defined: the key isn't in the map"
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            results.iter().any(|r| matches!(r, VcResult::Failed(f)
+                if f.kind == ObligationKind::WellDefined && f.cti.pre.is_some())),
+            "expected a missing phase key, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn receiving_a_request_can_overfill_the_reverse_queue() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/lamport_mutex.spock");
+        let source = std::fs::read_to_string(path).expect("read Lamport mutex");
+        let program =
+            spock_types::load_all(path, &source, Some("three_procs")).expect("Lamport mutex");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label.starts_with("State::receive ")
+                && task.kind == ObligationKind::StepInductive
+                && task.target == "State::bounded_network"
+        });
+        assert_eq!(tasks.len(), 2);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn relation_records_can_conflict_and_leave_an_empty_minimum() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/yo_yo.spock");
+        let source = std::fs::read_to_string(path).expect("read Yo-Yo");
+        let program = spock_types::load_all(path, &source, Some("five_nodes")).expect("Yo-Yo");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            matches!(
+                task.label.as_str(),
+                "State::down_source preserves State::type_ok"
+                    | "State::down_other preserves State::type_ok"
+                    | "State::up_other preserves State::neighbor_inv"
+                    | "State::up_other evaluation well-defined: min of an empty set"
+                    | "State::up_source preserves State::neighbor_inv"
+            )
+        });
+        assert_eq!(tasks.len(), 5);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, task.kind);
+            assert!(
+                failure.cti.pre.is_some() && (!task.has_post || failure.cti.post.is_some()),
+                "{failure:#?}"
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn moving_beyond_a_riders_floor_breaks_the_direction_invariant() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/elevator.spock");
+        let source = std::fs::read_to_string(path).expect("read Elevator");
+        let program = spock_types::load_all(path, &source, Some("safety_large")).expect("Elevator");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(900),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label == "State::move_elevator preserves State::safety_invariant#2"
+        });
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn guarded_sequence_assignments_preserve_the_checked_predicate() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/ddmin.spock");
+        let source = std::fs::read_to_string(path).expect("read DDMin");
+        let program = spock_types::load_all(path, &source, Some("ddmin_monotone")).expect("DDMin");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1250),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label.ends_with("_hit preserves ConcreteState::sound#2")
+                && task.kind == ObligationKind::StepInductive
+        });
+        assert_eq!(tasks.len(), 2);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn empty_snapshot_history_exposes_a_failed_safety_step() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/stale_shrink.spock");
+        let source = std::fs::read_to_string(path).expect("read Stale Shrink");
+        let program = spock_types::load_all(path, &source, Some("patient")).expect("Stale Shrink");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(900),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.label == "State::recheck preserves State::safety");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn nested_maps_expose_an_invalid_slot_at_end_read() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/disruptor_spmc.spock");
+        let source = std::fs::read_to_string(path).expect("read Disruptor");
+        let program = spock_types::load_all(path, &source, Some("spmc")).expect("Disruptor");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label == "State::end_read evaluation well-defined: the key isn't in the map"
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            results.iter().all(|r| matches!(r, VcResult::Proved(_) | VcResult::Failed(_)))
+                && results.iter().any(|r| matches!(r, VcResult::Failed(f)
+                if f.kind == ObligationKind::WellDefined && f.cti.pre.is_some())),
+            "expected a missing slot with no unresolved reads, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_record_vote_simulates_the_projected_step() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        for model in ["three_acceptors", "three_ballots"] {
+            let program = spock_types::load_all(path, &source, Some(model)).expect("Paxos");
+            let options = ProveOptions {
+                timeout: Duration::from_secs(4),
+                no_cache: true,
+                workers: 2,
+                ..Default::default()
+            };
+            let enc = encode_for(&program, options.solver).expect("encodes");
+            let assumptions = assumptions_smt(&enc);
+            let (domains, _) =
+                prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+            let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+            tasks.retain(|task| {
+                task.label == "State::phase2b satisfies refines voting::main via State::as_voting"
+            });
+            assert_eq!(tasks.len(), 1);
+            let results = solve_tasks(
+                &enc,
+                &assumptions,
+                None,
+                QueuedObligations { retained: &[], tasks: &tasks },
+                &options,
+                &ProveProgress::new(&Silent),
+                rayon::ThreadPoolBuilder::build,
+            )
+            .expect("solver pool");
+            for (task, result) in tasks.iter().zip(results) {
+                assert!(
+                    matches!(result, VcResult::Proved(_)),
+                    "{}: {:?}",
+                    task.label,
+                    result.progress_outcome()
+                );
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn queue_read_can_fail_even_at_an_in_range_key() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/disruptor_mpmc.spock");
+        let source = std::fs::read_to_string(path).expect("read Disruptor");
+        let program = spock_types::load_all(path, &source, Some("mpmc")).expect("Disruptor");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label == "State::begin_read evaluation well-defined: the key isn't in the map"
+        });
+        assert_eq!(tasks.len(), 3);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            results.iter().all(|r| matches!(r, VcResult::Failed(f)
+                if f.kind == ObligationKind::WellDefined && f.cti.pre.is_some())),
+            "expected three failed reads, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
         );
     }
 

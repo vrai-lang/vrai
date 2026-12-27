@@ -205,9 +205,24 @@ UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(s
 # The same with a constructor of two types, which only the expected type tells apart.
 TWO = UN.replace("| Un;", "| un;") + "type V = | un;\n"
 FIELDS = "type E = | A | B;\nstruct W { A: E }\ntype T = | C { A: E };\n"
+REPEAT = """fn repeat(f: fn(Int) -> Int, n: Int, x: Int) -> Int {
+    if n <= 0 { x } else { repeat(f, n - 1, f(x)) }
+}
+fn double(x: Int) -> Int { x * 2 }
+"""
+ADDER = "fn adder(n: Int) -> fn(Int) -> Int { fn(x) { n + x } }\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
+    ("recursive callback by name", REPEAT, "repeat(double, 2, self.n) == self.n * 4", MANY, None),
+    ("recursive callback keeps its capture", REPEAT,
+     "let n = self.n; repeat(fn(x) { x + n }, 2, 0) == n", FALSE, None),
+    ("returned callback captures its argument", ADDER,
+     "let f = adder(self.n); let g = adder(1); f(2) == self.n + 2 && g(2) == 3", MANY, None),
+    ("returned callbacks have different captures", ADDER,
+     "let f = adder(self.n); let g = adder(1); f(2) == g(2)", FALSE, None),
+    ("returned callback cannot escape into a sequence", ADDER,
+     "let f = adder(1); [f].len() == 1", "refused ok: the closure f escapes", "safe 3"),
     ("callback argument captures a local", "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n", """
         let n = self.n; apply(fn(x) { x + n }, 2) == n + 2""", MANY, None),
     ("callback argument called twice", "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n", """
@@ -280,8 +295,18 @@ PROGRAMS = [
      MANY, None),
     ("a plain function with a function for a parameter", "fn use(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n"
      .replace("use", "ap"), "ap(fn(x) { x + 1 }, 1) == 2", MANY, None),
-    ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", "refused ok: a generic function as a value",
-     "safe 3"),
+    ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", MANY, None),
+    ("generic callback sees a later state", ID + MAP, "map_seq([self.n], id) != [4]", FALSE, None),
+    ("generic callback at two signatures", ID + MAP,
+     "map_seq([true], id) == [true] && map_seq([self.n], id) == [self.n]", MANY, None),
+    ("generic callback takes a result type from its caller",
+     "fn empty<T>(x: Int) -> Option<T> { None }\n"
+     "fn test(f: fn(Int) -> Option<Bool>) -> Bool { f(1).is_none() }\n", "test(empty)", MANY, None),
+    ("generic callback cannot infer a missing type", MAP + "fn first<A, B>(x: A) -> A { x }\n",
+     "map_seq([1], first) == [1]", "refused ok: cannot infer type parameter B for first", None),
+    ("generic callback has incompatible argument and result types",
+     ID + "fn test(f: fn(Int) -> Bool) -> Bool { f(1) }\n", "test(id)",
+     "refused ok: type parameter T matched two types", None),
     # what the parameters of a closure bind: the type or the constructor in front of a pattern is no name of theirs
     ("all: a local has the name of the type of a pattern", P,
      "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { P < 3 })", FALSE, None),

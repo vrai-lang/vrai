@@ -27,7 +27,7 @@ From this the writer finds the case analysis with the search of `SymHint`. Nothi
 namespace F0.V11.Sym.Make
 open Lean Surface
 open F0.V11.Progress (Reason Opening Serve Measure Duty coreAt on readyCore fallCore dutyOf tells reasons enters
-  served answered oneGoal differ Opportunity opportunity)
+  served answered oneGoal differ Opportunity opportunity preserveCore)
 abbrev PRest := F0.V11.Progress.Rest
 
 instance : Enc Reason := ⟨fun
@@ -101,6 +101,10 @@ partial def reasoning (what : Ctx → Sv → Make String) (goal : Form Nat) (e :
   if let .ok true := same then return .leaf .same
   oneOf (← what x s) x [⟨.hint, [a, s], e, true, .measured⟩, ⟨.steps, [a], coreAt 0 goal, true, .past⟩,
     ⟨.steps, [s], coreAt 0 goal, true, .goal⟩] (needs same) (reasoning what goal e · p)
+
+partial def preserving (goal : Form Nat) (x : Ctx) (p : Sv) : Make (Case Total) := do
+  let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
+  oneOf "a step may lose the goal" x [⟨.steps, [a, s], preserveCore goal, true, id⟩] [] (preserving goal · p)
 
 /-- What is lost if a step is in no order: the region, or else the rank. -/
 def leaves (r : Measure) (x : Ctx) (s : Sv) : Make String := do
@@ -194,11 +198,14 @@ def givenOf (j : Json) (key : String) (default : Option Core := none) : Except S
   | .error _, some e => .ok (.body e)
   | _, _ => .error s!"the proposal has no {key}"
 
-/-- Inline predicates occupy property-local slots. Only named predicates have places in the source program. -/
-def premiseOf (env : Env) (p : Form Nat) : Option (Form Nat) := do
+/-- A proposed region and each inline predicate take just the state in variable 0.
+Copy the body from this property's table. Its slot can mean something else in another
+property or in the hint. Named calls still go through the source linker. -/
+def premiseOf (env : Env) (j : JudgedT) (p : Form Nat) : Option Core := do
   let given ← (← dutyOf p).given
-  guard (given.atoms.all (· < env.funcs.length))
-  return given
+  guard (given.atoms.all (· < j.table.funcs.length))
+  return F0.V11.Progress.coreWith (fun a =>
+    if a < env.funcs.length then .call a [.var 0] else (nth j.table.funcs a).getD .unused) given
 
 def proposalOf (env : Env) (js : List JudgedT) (text : String) : Except String (List Proposed) := do
   let ms ← (← (← Json.parse text).getObjVal? "measures").getArr?
@@ -209,8 +216,8 @@ def proposalOf (env : Env) (js : List JudgedT) (text : String) : Except String (
       | .ok (.bool true) => do
         let some j := nth js n | throw "unknown property"
         let some p := nth j.form.conjuncts k | throw "unknown part"
-        let some given := premiseOf env p | throw "no named premise"
-        pure (Given.body (coreAt 0 given))
+        let some region := premiseOf env j p | throw "no premise"
+        pure (Given.body region)
       | _ => givenOf m "region" (some (.lit (.bool true)))
     pure ⟨n, k, region, ← givenOf m "rank", ← givenOf m "helper",
       (m.getObjVal? "immediate" >>= Json.getBool?).toOption.getD false⟩
@@ -223,11 +230,12 @@ def relinked (g : Graph) (m : String) (q : Prog) (source : Env) (proposed : List
   let terms := proposed.flatMap fun p => [p.region, p.rank, p.helper]
   let names := terms.filterMap fun | .named s => some s | _ => none
   let calls := terms.flatMap fun | .body e => coreCalls budget e | _ => []
-  for (_, n) in calls do
-    let some a := nth source.funcs n | throw (.userError "unknown source predicate")
-    let some b := nth env.funcs n | throw (.userError "missing predicate in the hint")
+  for (act, n) in calls do
+    let table := fun (e : Env) => if act then e.acts else e.funcs
+    let some a := nth (table source) n | throw (.userError "unknown source call")
+    let some b := nth (table env) n | throw (.userError "missing call in the hint")
     unless a.owner == b.owner && a.item.name.text == b.item.name.text do
-      throw (.userError "a premise predicate moved in the hint")
+      throw (.userError "a premise call moved in the hint")
   let places ← names.mapM fun s => do
     let (o, f) := match s.splitOn "::" with | [o, f] => (o, f) | _ => ("", s)
     match callable env.funcs o f with
@@ -252,6 +260,32 @@ def ofE {α} (what : String) : Except String α → IO α
   | .ok a => pure a
   | .error e => throw (.userError s!"{what}: {e}")
 
+/-- A span alone does not identify a file in a graph with imports. Keep the setting
+and occurrence in that case, without attributing the span to the entry file. -/
+private def progressSite (g : Graph) (span : Span) : String :=
+  if g.files.length == 1 then s!" at {g.entry} byte {span.lo}" else ""
+
+/-- Only consulted after asks has refused the request. The temporal reader can
+distinguish a gap in the fairness from one in a particular property. -/
+private def progressRefusal (g : Graph) (model : String) (left : List (String × Nat)) : Option String := do
+  let (_, answers) ← (F0.V11.answers g model).toOption
+  let a ← answers.find? (·.judged.isNone)
+  let k := a.query.at_
+  let property := s!"properties@{k.position}[{k.index}]"
+  if a.asked == .reduced then return s!"{property} is not judged under symmetry"
+  let (setting, gap) ← match a.asked with
+    | .unfair gap => do
+      let (_, i) ← left.find? (·.1 == "fairness")
+      pure (s!"fairness@{i}", gap)
+    | .unsupported gap => some (property, gap)
+    | _ => none
+  let why := match gap with
+    | .construct r span => s!"unsupported {r}{progressSite g span}"
+    | .name x => s!"unknown name {x}"
+    | .frame r => r
+    | .fuel => "out of fuel"
+  return s!"{setting} is not judged: {why}"
+
 /-- What an automatic proposer may ask of a source: where its steps are, the clauses of its fairness, the parts of its
 properties, and which settings a proof has to name. No name decides anything here. -/
 def request (graph model out : String) : IO Unit := do
@@ -270,17 +304,27 @@ def request (graph model out : String) : IO Unit := do
     | none => Json.null
     | some (f, js) => .mkObj [("clauses", .arr (f.clauses.map fun l => Json.bool l.strong).toArray),
         ("duties", .arr (js.zipIdx.flatMap fun (j, n) => j.form.conjuncts.zipIdx.map fun (p, k) =>
-          Json.mkObj [("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env p).isSome),
-            ("later", match dutyOf p with
-            | some d => .bool d.later
-            | none => .null)]).toArray)]
+          let later := match dutyOf p with
+            | some d => [("later", Json.bool d.later)]
+            | none =>
+              let site := match F0.V11.queries plan with
+                | .ok qs => (qs[n]?.map fun (q : F0.V11.Query) => progressSite g (SourceSem.exprSpan q.written)).getD ""
+                | _ => ""
+              let note := s!"properties@{j.at_.position}[{j.at_.index}] part {k} has no progress rule{site}"
+              [("later", Json.null), ("readerNote", Json.str note)]
+          Json.mkObj ([("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env j p).isSome)] ++ later)).toArray)]
+  let note := if asked == Json.null then progressRefusal g model left else none
   -- The place of the step properties. A text says why they have no meaning here, and `null` that there are none.
   let steps := if stepFree g model then Json.null else match judgedOf g model with
     | .ok e => .num e.setting.position
     | .error why => .str why
-  IO.FS.writeFile out ((Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
+  let info := Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
     ("constraints", places (filters.map (·.setting))), ("steps", steps),
-    ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]).compress ++ "\n")
+    ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]
+  let info := match note with
+    | some why => info.mergeObj (.mkObj [("readerNote", .str why)])
+    | none => info
+  IO.FS.writeFile out (info.compress ++ "\n")
 
 def progressMain (args : List String) : IO UInt32 := do
   if let ["request", graph, model, out] := args then
@@ -365,7 +409,7 @@ def progressMain (args : List String) : IO UInt32 := do
       for (p, m) in j.form.conjuncts.zipIdx do
         let at_ := s!"{n}x{m}"
         let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
-        if d.persistent then
+        if d.persistent && !d.later && !d.every then
           let cube ← guarded s!"guard{at_}" here (guardCube init d)
           let a : Job := { here with
             h := { here.h with cube }
@@ -382,6 +426,10 @@ def progressMain (args : List String) : IO UInt32 := do
             written entryWeight opts.piece s!"goal{at_}" w
           duties := duties ++ [Json.mkObj [("later", .bool false), ("persistent", .bool true)]]
           continue
+        if d.persistent then
+          let t ← guarded s!"preserve{at_}" here (pair (pairs₁ Total.weight (preserving d.goal)
+            (fun T a s x => tells T .steps true x [a, s] (preserveCore d.goal))) c.base.next)
+          parts := parts ++ written Total.weight opts.piece s!"preserve{at_}" t
         if let some [_, _, u, v] := windows.find? (fun w => w[0]? == some n && w[1]? == some m) then
           let some k := nth f.clauses u | throw (.userError "missing finishing clause")
           let some l := nth f.clauses v | throw (.userError "missing opening clause")

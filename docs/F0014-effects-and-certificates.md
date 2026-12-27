@@ -68,12 +68,59 @@ The experimental f0 reader can substitute an explicitly bound local implementati
 plain trait with actions. It checks direct borrows of a field before it moves, reserves
 `spec fn` reads for observers and keeps the implementation's fields opaque. Plain traits
 contribute no F0014 operations. A wrapper may hold a concrete implementation of the
-same plain trait. The reader requires each moved instance back in its original field
-and refuses unpinned expansion.
+same plain trait. Two unkeyed fields of the same plain trait can exchange
+instances. Moving the same field twice is refused even if the second move
+is implicit in a state update. Effect and keyed instances must return to
+their original slots. The reader refuses unpinned expansion.
+
+A plain trait with actions can declare a constructor as a non-spec
+function with no receiver returning `Self`. During initialization the
+client may bind its result to a local or initialize a matching trait
+field directly. The arguments must be pure. Effect constructors still
+require actions, and a step cannot manufacture a new instance.
+
+An observer may call a plain trait's declared `spec fn` on the
+current instance by value as well as by reference. Its result must
+stay outside the handler and state types. Client actions still cannot
+call it, even from a guard.
+
+When an effect has several implementations, an unselected one can
+wrap the selected one if both implement only that effect. A local
+wrapper must be bound explicitly by another model. An imported module
+can declare the effect and both handlers together. For example,
+a model pinned to `Mem` can share a file with `Flaky` holding a `Mem`.
+Selecting the wrapper still fails the reader's isolation check.
+
+A model with handler slots can name a local behavior spec in experimental
+f0. The spec must supply just the `init` and `next` paths. The reader uses
+those paths to check which actions the model can call and keeps the spec
+reference in place. It refuses a missing spec, a second behavior setting,
+inline fairness or a refinement alongside that reference.
+
+A consuming action of a plain trait can return `(Self, data)` or
+`(data, Self)`. In a pair binding, the declared position of `Self` tells
+the reader which local owns the instance. The other component must be
+ordinary data. Effects still require the instance first.
+
+A non-spec function on a plain trait can take `self` by value and
+return the instance to the client. The caller must use the new binding
+and cannot read the old field again. The function does not commit the
+step, so a guard may still follow it if no earlier action committed.
 
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
+
+A handler with a plain trait or spec read can also declare an unused
+inherent `fn(&self)`. The experimental reader still checks its body.
+It refuses the method if a trait declares the same name, the reference
+walk reaches that name, or the walk is incomplete. The trait slot
+exposes only declared operations.
+
+The experimental f0 reader accepts a plain trait method call through an
+`if` or `match` receiver when all arms move the same unkeyed instance.
+It checks each arm from the incoming state and records one move. The
+arms must return the receiver directly, without statements or new bindings.
 
 A client action in experimental f0 can bind the state returned by another
 action, alone or paired with data. Binding the whole state moves every
@@ -82,6 +129,15 @@ the current name can supply an instance, serve as an update base or return
 the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
 borrow a returned instance.
+
+A step can return a full state literal without `..self`. It must supply
+every field exactly once. After an operation, the returned instance must
+go back to its own field and, for a keyed field, to its original key.
+
+In experimental f0, a tuple binding can move plain trait locals alongside
+data. In `let (k, h) = (h, k)`, both inputs move before either output name
+is bound. Each instance keeps its original slot. Using one input twice
+or discarding an instance is refused.
 
 In a full state literal, Spock checks plain trait moves in field declaration
 order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
