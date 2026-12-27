@@ -2326,3 +2326,41 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn enabled_pair_search_requires_the_first_matching_key() {
+    let check = |rows: &str, key: i64, value: &str, expected: bool| {
+        let source = format!(
+            r#"
+            fn lookup(rows: Set<(Int, Int)>, key: Int) -> Int {{
+                (choose row in rows {{ row.1 == key }}).0
+            }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ self }}
+                action branch(self) -> State {{
+                    require lookup({rows}, {key}) == {value};
+                    self
+                }}
+                fn valid(self) -> Bool {{ enabled(self.branch()) == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let rows = "{(5,1), (-7,1), (-9,2), (9223372036854775807,3)}";
+    for (key, value) in [(1, "-7"), (3, "9223372036854775807")] {
+        assert_eq!(check(rows, key, value, true), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(rows, 1, "5", true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(rows, 4, "5", false);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

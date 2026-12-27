@@ -3570,6 +3570,44 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    /// A pair lookup with a fixed second component orders matches by
+    /// their first component alone. Define a total, single-valued minimum
+    /// (zero on failure) and check definedness separately. Quantifying this
+    /// result inside enabled() cannot select a different matching row.
+    fn first_pair_key(&mut self, choice: &Expr) -> Result<Option<String>, EncodeError> {
+        let ExprKind::Choose { local, domain, body } = &choice.kind else { return Ok(None) };
+        let Domain::Set(rows) = domain.as_ref() else { return Ok(None) };
+        let Type::Tuple(fields) = &self.enc.p.tys[choice.ty.index()] else { return Ok(None) };
+        let ExprKind::Binary(BinOp::Eq, lhs, key) = &body.kind else { return Ok(None) };
+        let ExprKind::Component(row, 1) = &lhs.kind else { return Ok(None) };
+        if fields.len() != 2
+            || !fields.iter().all(|t| {
+                matches!(self.enc.p.tys[t.index()], Type::Range { .. } | Type::Int | Type::Nat)
+            })
+            || !matches!(rows.kind, ExprKind::Local(_))
+            || !matches!(row.kind, ExprKind::Local(l) if l == *local)
+            || !matches!(key.kind, ExprKind::Local(l) if l != *local)
+        {
+            return Ok(None);
+        }
+        let rows = self.expr(rows)?;
+        let key = self.expr(key)?;
+        let ty = self.enc.canon(choice.ty).0;
+        let member = |i: &str| format!("(select {rows} (mk_Tup_{ty} {i} {key}))");
+        let x = self.enc.fresh("index");
+        let least = |v: &str| {
+            format!("(and {} (forall (({x} Int)) (=> {} (<= {v} {x}))))", member(v), member(&x))
+        };
+        let candidate = self.enc.fresh("candidate");
+        let exists = format!("(exists (({candidate} Int)) {})", least(&candidate));
+        let result = self.emit_skolem("minimum", "Int".to_owned());
+        // Keep this definition satisfiable even for an infinite SMT array
+        // with no least match. The witness obligation still fails there.
+        self.emit_axiom(format!("(ite {exists} {} (= {result} 0))", least(&result)));
+        self.emit_choose_defined(exists);
+        Ok(Some(result))
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<String, EncodeError> {
         let prev_span = self.cur_span;
         self.cur_span = Some(e.span);
@@ -3606,6 +3644,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(T_{}_f{fi} {b})", tid.0))
             }
             ExprKind::Component(base, ci) => {
+                if *ci == 0
+                    && let Some(term) = self.first_pair_key(base)?
+                {
+                    return Ok(term);
+                }
                 let b = self.expr(base)?;
                 Ok(format!("(tup_{}_{ci} {b})", self.enc.canon(base.ty).0))
             }
