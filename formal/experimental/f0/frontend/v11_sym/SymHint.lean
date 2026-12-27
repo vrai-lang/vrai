@@ -943,8 +943,11 @@ def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
   let marked := (marks.map (·.2.1)).eraseDups.filterMap fun j => match nth c.doms j with
     | some (.fin us) =>
       let own := marks.filter (·.2.1 == j)
-      some (us.map fun u => facts.map fun f =>
-        own.foldl (fun (s : Int) (i, _, vs) => if F0.V11.mem u vs then s + coef f i else s) 0)
+      -- Membership depends on the cell value alone. One value can
+      -- activate several marks, each with its own coefficient per fact.
+      some (us.map fun u =>
+        let active := own.filterMap fun (i, _, vs) => if F0.V11.mem u vs then some i else none
+        facts.map fun f => active.foldl (fun s i => s + coef f i) 0)
     | _ => none
   let groups := (plain ++ marked).map (·.eraseDups)
   let g := groups.length

@@ -18,6 +18,13 @@ def main (args : List String) : IO Unit := do
     throw (.userError "a growing integer map did not fit")
   if fits p sk (.list [pairOf (.int 3) (.int 0)]) || fits p sk (.list [pairOf (.int 1) (.bool false)]) then
     throw (.userError "an invalid map key or value fit")
+  -- Both marks must be absent. Together they cover every value,
+  -- including one in both sets. Adding an uncovered value makes this possible.
+  let absent := fun (extra : List V) => (⟨[.fin ([.int 0, .int 1, .int 2] ++ extra),
+    .mark 0 [.int 0, .int 1], .mark 0 [.int 1, .int 2]], [⟨0, [(1, 1)]⟩, ⟨0, [(1, 2)]⟩]⟩ : Cube)
+  let some witness := contradiction (absent []) | throw (.userError "missed covering marks")
+  unless (absent []).refutes witness && (contradiction (absent [.int 3])).isNone do
+    throw (.userError "wrong contradiction for overlapping marks")
   let axis := Ty.range (-8) (-2)
   let partialEnv := { env with consts := [("one", .set axis, .list [.int (-8)])] }
   let make := fun t => (skeleton partialEnv 2 1 2 0 t (.list []) "s").run {}
