@@ -162,7 +162,7 @@ theorem fn_image {w : Free} {owner f} {g : Gen} {f' g'} (h : w.fn owner f g = .o
   · obtain ⟨rfl, _⟩ := run_pure h
     exact ⟨rfl, fun _ => rfl⟩
   · rename_i no
-    refine ⟨?_, fun yes => absurd yes no⟩
+    refine ⟨?_, fun yes => (no (by simp [yes])).elim⟩
     have h := inside_ok h
     unfold Ctx.fn at h
     obtain ⟨_, _, _, h⟩ := run_bind h

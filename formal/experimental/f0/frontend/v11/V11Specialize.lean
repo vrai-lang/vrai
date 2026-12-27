@@ -1094,9 +1094,11 @@ def inside (x : String) (t : T FnItem) : T FnItem := fun g => match t g with
   | .ok r => .ok r
   | .error e => .error (x ++ ": " ++ e)
 
-/-- A function without anything to do stays as it is. -/
+/-- Keep a free callback-taking declaration in place. Only its copy has a first-order
+signature, so even recursive calls in its body must wait for `drain`. -/
 def Free.fn (w : Free) (owner : String) (f : FnItem) : T FnItem :=
-  if w.plainFn f then pure f else inside f.name.text (Ctx.fn { free := w, owner } f)
+  if w.plainFn f || (owner.isEmpty && (w.higher? f.name.text).isSome) then pure f
+  else inside f.name.text (Ctx.fn { free := w, owner } f)
 
 /-- The declaration in the place of one of the source. A generic function has none: its copies come at the end. -/
 def Free.item (w : Free) : Item → T (Option Item)

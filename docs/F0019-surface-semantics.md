@@ -622,7 +622,8 @@ A call on a `Nat` must resolve to a declared method.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
-with no type arguments. A local closure captures its values when it is
+with no type arguments. A recursive call can pass its callback to
+the same copy. A local closure captures its values when it is
 bound. Application uses the same generated variants and dispatch as
 generic callbacks. A method that applies a callback can also take a
 locally bound function. For example, a set can reuse a predicate in

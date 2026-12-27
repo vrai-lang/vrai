@@ -205,9 +205,17 @@ UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(s
 # The same with a constructor of two types, which only the expected type tells apart.
 TWO = UN.replace("| Un;", "| un;") + "type V = | un;\n"
 FIELDS = "type E = | A | B;\nstruct W { A: E }\ntype T = | C { A: E };\n"
+REPEAT = """fn repeat(f: fn(Int) -> Int, n: Int, x: Int) -> Int {
+    if n <= 0 { x } else { repeat(f, n - 1, f(x)) }
+}
+fn double(x: Int) -> Int { x * 2 }
+"""
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
+    ("recursive callback by name", REPEAT, "repeat(double, 2, self.n) == self.n * 4", MANY, None),
+    ("recursive callback keeps its capture", REPEAT,
+     "let n = self.n; repeat(fn(x) { x + n }, 2, 0) == n", FALSE, None),
     ("callback argument captures a local", "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n", """
         let n = self.n; apply(fn(x) { x + n }, 2) == n + 2""", MANY, None),
     ("callback argument called twice", "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n", """
