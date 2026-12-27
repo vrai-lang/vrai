@@ -212,6 +212,17 @@ class ReceiptControls(unittest.TestCase):
             prove.MEMORY = old
 
 
+class WriterDiagnostics(unittest.TestCase):
+    def test_long_state_does_not_hide_the_failed_obligation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            row = dict(entry="toy.spock", model="toy", exclusions="-", constraints="-", states="-")
+            model = prove.Model(row, dict(build=Path(tmp), out=Path(tmp), writer=Path(sys.executable)))
+            refusal = "a fact is lost in the step obligation, next = State::next\n  at " + "x=1 " * 200
+            with self.assertRaises(RuntimeError) as caught:
+                model.run("weakhint", ["-c", "import sys; sys.exit(sys.argv[1])", refusal], None)
+            self.assertIn(refusal.strip(), str(caught.exception))
+
+
 class Grouping(unittest.TestCase):
     def test_light_neighbors_share_a_process_and_heavy_ones_do_not(self) -> None:
         third = prove.GROUP // 3
