@@ -3,6 +3,7 @@ from cases import HERE
 
 # Stable ID, file stem, source predicate, source dependence.
 EXERCISES = {
+    "predicate.closure": ("via_closure", "via_closure", "The predicate reads the changing state. The toggle reaches 1 while the jump cycle skips it."),
     "Item.Const": ("values", "permitted", "The declared ceiling accepts both 0 and 1 but rejects 2."),
     "ExprKind.If": ("values", "branch", "The toggle uses both arms. At 2 the nonzero arm fails."),
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),
