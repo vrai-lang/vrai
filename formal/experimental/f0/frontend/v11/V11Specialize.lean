@@ -245,7 +245,8 @@ def quote (env : Env) : Nat → Ty → Check TypeExpr
     | .int => pure (app s "Int" [])
     | .nat => pure (app s "Nat" [])
     | .rat => pure (app s "Rational" [])
-    | .char => pure (app s "Char" [])
+    -- The generated annotation would resolve to the alias on the second read.
+    | .char => if env.ownChar then throw "shadowed Char type" else pure (app s "Char" [])
     | .text => pure (app s "String" [])
     | .bits sg w => pure (app s ((if sg then "i" else "u") ++ toString w) [])
     | .float w => pure (app s ("f" ++ toString w) [])
