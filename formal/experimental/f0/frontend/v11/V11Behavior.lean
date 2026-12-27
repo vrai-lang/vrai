@@ -525,12 +525,39 @@ def weakFormula (env : Env) (defs : Defs) (state : Nat) (q : Query) : Option (Pr
     Form.always (.eventually (.atom (x.table.funcs.length + i)))) | none
   return ({ x.table with funcs := x.table.funcs ++ checks }, rest.foldl Form.and first)
 
-def expandedFormula (env : Env) (defs : Defs) (state : Nat) (q : Query) : Option (Prog × Form Nat) :=
-  boundFormula env defs state q.written <|> weakFormula env defs state q
+/-- Every change leaves the start or returns to it, and neither side can get stuck.
+Inspect the linked next action, dropping explicit stutters just as fairness does. -/
+def returnsToStart (p : Program) (start : V) : Bool :=
+  let k : Clause := ⟨false, p.next⟩
+  let f : Fairness := ⟨p.prog, [k]⟩
+  match f.changes k start with
+  | .ok ws => !ws.isEmpty && ws.all fun w =>
+    match f.changes k w with
+    | .ok vs => !vs.isEmpty && vs.all (·.same start)
+    | _ => false
+  | _ => false
+
+/-- For a single request for weak fairness of next, recurring visits to both
+sides of this partition mean infinitely many changes. The model's fairness
+assumptions play no part in deciding whether to use this translation. -/
+def returningFormula (plan : Plan) (m : String) (env : Env) (state : Nat) (e : Expr) :
+    Option (Prog × Form Nat) := do
+  let .ok [⟨false, a⟩] := clauses env state elabFuel 0 e | none
+  let .ok p := load plan m | none
+  let [v] := p.starts | none
+  guard (a == p.next && returnsToStart p v)
+  let i := p.prog.funcs.length
+  let t := { p.prog with funcs := p.prog.funcs ++ [.op .eq [.var 0, .lit v]] }
+  return (t, .and (.always (.eventually (.atom i))) (.always (.eventually (.not (.atom i)))))
+
+def expandedFormula (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (q : Query) :
+    Option (Prog × Form Nat) :=
+  boundFormula env defs state q.written <|> returningFormula plan m env state q.written <|>
+    weakFormula env defs state q
 
 def expandedProperty (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) :
     Option (Prog × Form Nat) :=
-  expandedFormula env defs state q <|> if more then finishingFormula plan m env state q.written else none
+  expandedFormula plan m env defs state q <|> if more then finishingFormula plan m env state q.written else none
 
 /-- Keep each ordinary answer. A neighboring formula cannot prevent a finite expansion here. -/
 def answerB (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) : Answer :=
@@ -804,7 +831,7 @@ theorem behaviors_fits {g m plan fs b} (p : prepare g m = .ok (plan, fs)) (h : b
       · rename_i t f bound
         refine ⟨rfl, env, owner, state, sets, rfl, Or.inr ⟨defs, types, ?_⟩⟩
         unfold expandedProperty at bound ⊢
-        cases h : expandedFormula env defs state q <;> rw [h] at bound
+        cases h : expandedFormula plan m env defs state q <;> rw [h] at bound
         · split at bound <;> first | exact bound | contradiction
         · exact bound
       · rfl

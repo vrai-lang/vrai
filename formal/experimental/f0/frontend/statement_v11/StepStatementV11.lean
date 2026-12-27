@@ -130,9 +130,9 @@ theorem listing_at {p : Plan} {m l} (h : listing p m = .ok l) {x : Setting} :
   · rename_i e
     cases h
     simp [e]
-  · rename_i k xs a b i e
+  · rename_i k value b i e
     have name : k.text = "step_properties" := by
-      have : (Surface.ModelEntry.set k (.mk (.seq xs) a) b, i) ∈
+      have : (Surface.ModelEntry.set k value b, i) ∈
           p.view.metadata.excluded.filter (isStepSetting ·.1) := by rw [e]; simp
       simpa [settingOf] using step_setting.mp (List.mem_filter.mp this).2
     simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
