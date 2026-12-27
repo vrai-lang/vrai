@@ -510,6 +510,60 @@ class AttemptReasons(unittest.TestCase):
         self.assertEqual(self.line(dict(status="verified-projected", reason="existing"))["reason"], "existing")
 
 
+class SymbolicRefusals(unittest.TestCase):
+    def refusal(self, detail: str, report: dict) -> str:
+        def setting(key: str, path: str, lo: int) -> dict:
+            span = dict(lo=lo, hi=lo + len(path))
+            segments = [dict(text=name) for name in path.split("::")]
+            expr = dict(kind=dict(Path=dict(segments=segments)), span=span)
+            return dict(Set=dict(key=dict(text=key), value=dict(kind=dict(Seq=[expr]))))
+
+        parent = dict(name=dict(text="base"), base=None, entries=[setting("constraints", "S::bound", 20)])
+        model = dict(name=dict(text="bag"), base=dict(text="base"), span=dict(lo=50, hi=120),
+                     entries=[setting("invariants", "S::safe", 90)])
+        graph = dict(models=["base", "bag"], files=[dict(path="sample.spock", ast=dict(
+            items=[dict(Model=parent), dict(Model=model)]))])
+        check = runpy.run_path(str(HERE / "check.py"))
+
+        def select(lean, lib, job, name, budget):
+            (job / "plan.json").write_text(json.dumps(dict(route="symbolic", past=False, edges=None, requests=None)))
+            (job / "packet.json").write_text("{}")
+
+        def fail(cmd, seconds, timeout, log, cwd, env, memory):
+            log.write_text("uncaught exception: " + detail)
+            (cwd / "sym.json.failure").write_text(json.dumps(report))
+            return 1, dict(cpu_s=0.1, peak_mb=1)
+
+        check["attempt"].__globals__.update(compile_module=select, limited=fail, writer=lambda *_: Path("symhint"))
+        with tempfile.TemporaryDirectory() as tmp:
+            result = check["attempt"](Path("lean"), Path(tmp), REQUEST | dict(graph=graph), digest="x")
+        self.assertEqual(result["status"], "unverified")
+        self.assertNotIn("receipt", result)
+        return result["reason"]
+
+    def test_lost_clause_names_the_source_predicate_after_constraints(self) -> None:
+        detail = "predicate 7 is lost: 3: [6,[1,0]]"
+        report = dict(phase="step", obligation=detail, refutes_model=False, lost=dict(invariant=1, clause=2))
+        reason = self.refusal(detail + "\n  at s.x=1", report)
+        self.assertIn("step obligation", reason)
+        self.assertIn("invariants[0] S::safe at sample.spock bytes 90..97", reason)
+        self.assertIn("clause 2", reason)
+        self.assertIn("s.x=1", reason)
+        self.assertNotIn("[6,[1,0]]", reason)
+        report.update(phase="start", lost=dict(invariant=0, clause=0))
+        reason = self.refusal(detail, report)
+        self.assertIn("start obligation", reason)
+        self.assertIn("constraints[0] S::bound at sample.spock bytes 20..28", reason)
+
+    def test_a_different_or_unusable_writer_report_cannot_relabel_the_failure(self) -> None:
+        detail = "predicate 7 is lost: 3: [6,[1,0]]"
+        report = dict(phase="step", obligation=detail, refutes_model=False, lost=dict(invariant=1, clause=2))
+        for bad in ({}, dict(report, obligation="a fact is lost"), dict(report, refutes_model=True),
+                    dict(report, lost=dict(invariant=-1, clause=2)), dict(report, lost=None)):
+            with self.subTest(report=bad):
+                self.assertEqual(self.refusal(detail, bad), "no symbolic certificate: " + detail)
+
+
 class Proposer(unittest.TestCase):
     """A proposer that crashes, hangs or proposes nothing gives no proof, and leaves a line in the log."""
 
