@@ -261,8 +261,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - `Option` and `Result`, with `?` on the first operand evaluated in a top-level
   `let` or return expression. This includes `Ok(read(n)? + 1)`, `read(n)?.field`,
   `read(n)?.1`, `read(n)?[i]` and `read(n)?.push(x)`. A right operand
-  ending in `?` also works under `&&`, `||` and `==>`, as in
-  `Some(ready && read()?)`. For eager binary operators such as
+  under `&&`, `||` or `==>` can contain `?`, as in
+  `Some(ready && read()? > 0)`. For eager binary operators such as
   `+`, the reader evaluates computed left operands before the right-hand `?`.
   This order also applies to `xs[i()?]`, `lo..=hi()?` and positional arguments
   such as `f(a(), b()?)` and `xs().push(read(n)?)`.

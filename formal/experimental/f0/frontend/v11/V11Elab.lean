@@ -1214,23 +1214,26 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
 
 /-! ### Early returns in functions and callbacks -/
 
-/-- Keep each guard inside the scrutinee of the generated match. For example,
-`a && b?` matches on `if a { b } else { success(false) }`. The evaluated arm
-comes first so the skipped arm learns the wrapper and error type from it. -/
-private def guardedTry : Nat → Expr → Option Expr
+/-- Lower the right operand of a short circuit without taking any of its
+bindings outside the guard. Map the rest of the expression over the first
+success. If the rest can also return early, and_then keeps its error. -/
+private def guardedOperand (step : String → Expr → Option (List Stmt × Expr × Expr))
+    (id : String) : Nat → Expr → Option Expr
   | 0, _ => none
-  | _ + 1, .mk (.try_ e) _ => some e
-  | n + 1, .mk (.binary op a b) s => do
-    let (test, skipped) ← match op with
-      | .and => some (a, false)
-      | .or => some (Expr.mk (.unary .not a) s, true)
-      | .implies => some (a, true)
-      | _ => none
-    let rhs ← guardedTry n b
-    let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
-    let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
-    return .mk (.if_ test (.mk [] rhs s) (some done)) s
-  | _, _ => none
+  | n + 1, value => do
+    let name := id ++ "/" ++ toString n
+    let (before, recv, body) ← step name value
+    let s := SourceSem.exprSpan value
+    let resume := fun (method : String) (b : Expr) =>
+      let pat := Pattern.mk (.path ⟨[⟨name, s⟩], s⟩) s
+      let callback := Expr.mk (.lambda .fn [.mk pat none s] none b) s
+      Expr.mk (.method recv ⟨method, s⟩ [.mk none callback]) s
+    let result := match body with
+      | .mk (.path ⟨[x], _⟩) _ => if x.text == name then recv else resume "map" body
+      | _ => match guardedOperand step id n body with
+        | some more => resume "and_then" more
+        | none => resume "map" body
+    return if before.isEmpty then result else .mk (.block (.mk before result s)) s
 
 /- A right-hand `?` in an eager operation must not skip a fault on the
 left. As in Spock's skip_plain_hoist, leave pure leaves and empty literals
@@ -1292,7 +1295,15 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
       match op with
       | .and | .or | .implies =>
         if let some step := follow a (fun x => .binary op x b) then return step
-        let e ← guardedTry (n + 1) (.mk k s)
+        let rhs ← guardedOperand (fun key expr => leadingTry key n expr) id n b
+        let (test, skipped) := match op with
+          | .and => (a, false)
+          | .or => (Expr.mk (.unary .not a) s, true)
+          | _ => (a, true)
+        -- The evaluated arm tells the skipped arm its wrapper and error type.
+        let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
+        let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
+        let e := Expr.mk (.if_ test (.mk [] rhs s) (some done)) s
         return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
       | _ => strictPair a b (ExprKind.binary op)
     | .unary op a => follow a fun x => .unary op x

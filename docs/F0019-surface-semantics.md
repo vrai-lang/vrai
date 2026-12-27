@@ -679,6 +679,11 @@ produces a successful true result without calling `read`. Only the
 remaining path can propagate a missing value or error from `read`.
 Implication skips its right operand with a true result when its
 antecedent is false. A `?` in the left operand runs before this test.
+When the right operand contains a comparison, the guard also controls
+the computations before the question mark. For example, a false
+`ready` in `ready && 8 / n < read(n)?` skips the division and the
+call. On success the reader resumes the comparison with the payload.
+A second `?` in that comparison runs only after the first succeeds.
 
 The experimental reader applies these rules inside a literal callback
 with a declared `Option` or `Result` return type. The callback parameters
