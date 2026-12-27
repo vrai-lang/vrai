@@ -406,6 +406,12 @@ Estimates are [guess] unless a measurement is cited.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
 - **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
+**Record projections in step simulation**
+
+When a map groups a state’s records by one field over a small atom type and returns tuples of all remaining fields exactly once, each key and tuple determine a unique record. Z3 can test membership by looking up that record directly. This applies to a direct set field with just the key equality as its filter. Computed domains and other filters keep their evaluation checks.
+
+For a step that chooses a record, the prover can try the chosen record as an instance of a universal hypothesis and use step arguments and record fields as witnesses for positive existential goals. This weakens the premise and strengthens the goal. Only an unsatisfiable counterexample query proves the original obligation. Any other result leaves the full query to run. The existing restart budget and all separate evaluation obligations still apply.
+
 **Small finite quantifiers in Z3**
 
 For a single binder over a bounded integer type or a locally bound set of booleans or atoms, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. An integer type domain supplies its own bounds. For a set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms.

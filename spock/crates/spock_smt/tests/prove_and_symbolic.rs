@@ -56,6 +56,98 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn projected_records_keep_the_key_and_every_tuple_component() {
+    let source = r#"
+type Key;
+const K: Key;
+struct Row { id: Int, owner: Key, bit: Bool }
+struct State { rows: Set<Row> }
+impl State {
+    action init() -> State {
+        State { rows: {Row { id: 9, owner: K, bit: true }} }
+    }
+    action stay(self) -> State { self }
+    fn index(self) -> Map<Key, Set<(Bool, Int)>> {
+        { k -> { (r.bit, r.id) for r in self.rows if r.owner == k } for k: Key }
+    }
+    fn exact(self) -> Bool {
+        all k: Key { ((true, 9) in self.index()[k]) == (k == K) }
+            && !((true, 8) in self.index()[K]) && !((false, 9) in self.index()[K])
+    }
+    fn absent(self) -> Bool { !((true, 9) in self.index()[K]) }
+}
+model good {
+    type Key = {a, b};
+    const K = b;
+    init = State::init;
+    next = State::stay;
+    invariants = [State::exact];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::absent]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::InitInductive && f.label.contains("State::absent") && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn step_arguments_cannot_specialize_a_negated_existential() {
+    let source = r#"
+struct Item { tag: 0..=2 }
+struct State { items: Set<Item>, marked: Bool }
+impl State {
+    action init() -> State {
+        State { items: {Item { tag: 0 }, Item { tag: 1 }}, marked: false }
+    }
+    action step(self) -> State {
+        any x in self.items {
+            require x.tag == 0;
+            Self { ..self, marked: true }
+        }
+    }
+    fn valid(self) -> Bool { all x in self.items { x.tag < 2 } }
+    fn present(self, next: State) -> Bool {
+        next.marked && exists x in self.items { x.tag == 0 }
+    }
+    fn wrong(self, next: State) -> Bool {
+        // The chosen item has tag 0. A different item invalidates the negation.
+        (exists x in self.items { x.tag == 2 }) || !exists x in self.items { x.tag == 1 }
+    }
+}
+model good {
+    init = State::init;
+    next = State::step;
+    invariants = [State::valid];
+    step_properties = [State::present];
+    deadlock = false;
+}
+model bad { ..good; step_properties = [State::wrong]; }
+"#;
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(4),
+        ..Default::default()
+    };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("bad")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepProperty
+            && f.label.contains("State::wrong")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());

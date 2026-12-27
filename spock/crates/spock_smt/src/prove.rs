@@ -929,6 +929,120 @@ enum Scope {
     Full,
 }
 
+/// Try to simulate a step with its own arguments and the fields of a chosen record.
+/// A universal hypothesis implies its instance. An instance of a positive
+/// existential goal implies that goal. Thus only UNSAT transfers to the original VC.
+fn record_step_instance(
+    enc: &Encoded<'_>,
+    b: &Branch,
+    sp: &NamedPred,
+    typed_pre: &str,
+    branch: &str,
+) -> Option<String> {
+    use crate::decode::format_sexp;
+    use Sexp::{Atom, List};
+    use spock_ir::TypeDefKind;
+
+    fn parse(s: &str) -> Option<Sexp> {
+        let (term, rest) = parse_one(s).ok()?;
+        // Quoted symbols and strings can lose spelling in the model parser.
+        // Never rewrite a term unless it round-trips byte for byte.
+        (rest.is_empty() && format_sexp(&term) == s).then_some(term)
+    }
+
+    // Descend only through positive positions. Never specialize a condition,
+    // a let binding or the argument of a negation.
+    fn specialize(term: &mut Sexp, terms: &[(String, Sexp)]) -> bool {
+        let List(items) = term else { return false };
+        match items.as_mut_slice() {
+            [Atom(op), _, body] if op == "let" => specialize(body, terms),
+            [Atom(op), args @ ..] if op == "or" || op == "and" => {
+                let mut changed = false;
+                for arg in args {
+                    changed |= specialize(arg, terms);
+                }
+                changed
+            }
+            [Atom(op), List(vars), _] if op == "exists" => {
+                let mut bindings = Vec::new();
+                for var in vars.iter() {
+                    let Some([name, Atom(sort)]) = var.as_list() else { return false };
+                    let Some((_, arg)) = terms.iter().find(|(s, _)| s == sort) else {
+                        return false;
+                    };
+                    bindings.push(List(vec![name.clone(), arg.clone()]));
+                }
+                *op = "let".into();
+                *vars = bindings;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    if enc.has_abstract_model()
+        || !sp.smt.contains("(exists ")
+        || !sp.skolems.is_empty()
+        || !sp.axioms.is_empty()
+    {
+        return None;
+    }
+    // Sort matching is only a guess. All guards, including erased source
+    // type bounds, remain in the instantiated goal.
+    let mut terms = Vec::new();
+    let mut record = None;
+    for sk in b.skolems.iter().filter(|sk| sk.args.is_empty()) {
+        let arg = Atom(sk.name.clone());
+        terms.push((sk.ret.clone(), arg.clone()));
+        if let Some(id) = sk.ret.strip_prefix("T_").and_then(|id| id.parse::<usize>().ok())
+            && let TypeDefKind::Struct(fields) = &enc.program.types.get(id)?.kind
+        {
+            record = Some((sk.ret.as_str(), arg.clone()));
+            for (i, field) in fields.iter().enumerate() {
+                let proj = List(vec![Atom(format!("T_{id}_f{i}")), arg.clone()]);
+                terms.push((enc.sort(field.ty), proj));
+            }
+        }
+    }
+    let (sort, arg) = record?;
+    let mut goal = parse(&sp.smt)?;
+    if !specialize(&mut goal, &terms) {
+        return None;
+    }
+
+    let mut out = Source::from(format!("{typed_pre}{branch}"));
+    let mut instances = Source::default();
+    for ind in &enc.inductive {
+        if !ind.skolems.is_empty() || !ind.axioms.is_empty() {
+            return None;
+        }
+        if ind.smt.starts_with("(forall ")
+            && let Some(List(expr)) = parse(&ind.smt)
+            && let [Atom(op), List(vars), body] = expr.as_slice()
+            && op == "forall"
+            && let [var] = vars.as_slice()
+            && let Some([Atom(name), Atom(ty)]) = var.as_list()
+            && ty == sort
+        {
+            writeln!(
+                instances,
+                "(assert (let (({name} {})) {}))",
+                format_sexp(&arg),
+                format_sexp(body)
+            );
+        } else {
+            writeln!(out, "(assert {})", ind.smt);
+        }
+    }
+    if instances.is_empty() {
+        return None;
+    }
+    out.push_str(&instances);
+    writeln!(out, "(assert (not (= s_cur s_next)))");
+    writeln!(out, "(assert (not {}))", format_sexp(&goal));
+    Some(out.into_string())
+}
+
 fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Plan {
     let mut tasks = Vec::new();
     let mut statically_proved = 0usize;
@@ -968,6 +1082,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
         writeln!(pre_block, "(assert {fact})");
     }
     // `pre_block` without the constraints, for the `relaxed` queries.
+    let typed_pre = pre_block.clone();
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
     for (i, ind) in enc.constraints.iter().chain(&enc.inductive).enumerate() {
@@ -1672,7 +1787,9 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     (Vec::new(), body),
                 ));
             }
-            let relaxed = relaxed.map(|r| format!("{r}(assert (not {}))\n", sp.smt));
+            let relaxed = relaxed
+                .map(|r| format!("{r}(assert (not {}))\n", sp.smt))
+                .or_else(|| record_step_instance(enc, b, sp, &typed_pre, &branch_str));
             body.push_str(step_in);
             writeln!(body, "(assert (not {}))", sp.smt);
             tasks.push(VcTask {
@@ -2689,6 +2806,49 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_record_vote_simulates_the_projected_step() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        for model in ["three_acceptors", "three_ballots"] {
+            let program = spock_types::load_all(path, &source, Some(model)).expect("Paxos");
+            let options = ProveOptions {
+                timeout: Duration::from_secs(4),
+                no_cache: true,
+                workers: 2,
+                ..Default::default()
+            };
+            let enc = encode_for(&program, options.solver).expect("encodes");
+            let assumptions = assumptions_smt(&enc);
+            let (domains, _) =
+                prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+            let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+            tasks.retain(|task| {
+                task.label == "State::phase2b satisfies refines voting::main via State::as_voting"
+            });
+            assert_eq!(tasks.len(), 1);
+            let results = solve_tasks(
+                &enc,
+                &assumptions,
+                None,
+                QueuedObligations { retained: &[], tasks: &tasks },
+                &options,
+                &ProveProgress::new(&Silent),
+                rayon::ThreadPoolBuilder::build,
+            )
+            .expect("solver pool");
+            for (task, result) in tasks.iter().zip(results) {
+                assert!(
+                    matches!(result, VcResult::Proved(_)),
+                    "{}: {:?}",
+                    task.label,
+                    result.progress_outcome()
+                );
+            }
+        }
     }
 
     #[test]
