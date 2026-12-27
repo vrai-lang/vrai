@@ -166,6 +166,10 @@ a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
 constructor in both views.
 
+For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
+the cutoff can include witnesses from every visited element. Lean checks
+the short-circuit order and that the same literals occur in every view.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

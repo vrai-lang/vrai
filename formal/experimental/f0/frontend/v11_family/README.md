@@ -187,6 +187,20 @@ color set stays fixed. Letting another station’s readiness bypass the guard
 allows a finished batch to lack its base color. This rule does not apply
 to a powerset that grows with the population.
 
+### Quantifying over a fixed list
+
+For `all` and `exists` over a literal list Lean checks the same condition
+on the elements as for `any`. A fixed list lets the body use witnesses even
+when the search continues. For each possible result the bound covers both
+stopping at the head and paying for a continuing head plus the rest of
+the list. Lean follows the original order up to the first deciding element,
+fault or gap. An empty list needs no witness.
+
+In `controls/clearances.spock` the guard asks whether any required code is
+missing. The invariant checks every code for everyone who entered. Letting
+a colleague's clearances count violates the invariant with two employees.
+The CLI recipe `prove-cutoff` checks both versions.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression

@@ -137,37 +137,6 @@ def widArms (f : Act → Option Wa) : List Act → Option Wa
     | some u, some w => some ⟨max u.to w.to, max u.x w.x⟩
     | _, _ => none
 
-/-! ## Choices that do not vary with the population -/
-
-mutual
-def fieldShapes : Sh → List Sh
-  | .data rs => .data rs :: rowShapes rs
-  | .table s => fieldShapes s
-  | .keyed m s => .data (List.replicate m []) :: fieldShapes s
-  | .set s => .set s :: fieldShapes s
-  | .bool | .atom => []
-def rowShapes : List (List Sh) → List Sh
-  | [] => []
-  | ss :: rs => localShapes ss ++ rowShapes rs
-def localShapes : List Sh → List Sh
-  | [] => []
-  | s :: ss => fieldShapes s ++ localShapes ss
-end
-
-/-- Infer one shape from the local environment. Every literal must be its
-own view at that shape, and the body is checked at the very same shape. -/
-def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
-  (.bool :: localShapes Γ).find? fun s => vs.all s.still
-
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
-    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
-    Seen N Γ env l fun is env' => Q is (v :: env') := by
-  obtain ⟨k, js, e, len, show_⟩ := seen
-  refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
-  unfold fixedChoice at choice
-  have all := List.find?_some choice
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
-
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
