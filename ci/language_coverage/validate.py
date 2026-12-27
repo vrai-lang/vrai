@@ -43,7 +43,11 @@ TARGET = {
 
 
 ALL = CASES | additions()
+LINEAR = {name for stem, name, _ in EXERCISES.values() if stem == "linear"}
 for key, (_, name, _) in EXERCISES.items():
+    if name in LINEAR:
+        TARGET[key] = ("property", name, 3)
+        continue
     TARGET[key] = ("property", name, 3 if name == "visits" else 4) if name in ("visits", "bounded") else ("invariant", name, 2)
 
 
@@ -62,6 +66,7 @@ NEGATIVE_PREFIX = {
 
 for _, name, _ in EXERCISES.values():
     NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 2}]
+NEGATIVE_PREFIX["starts"] = [{"n": 1}]
 NEGATIVE_PREFIX["wraps"] = [{"n": {"type": "u8", "value": v}} for v in ("254", "253")]
 NEGATIVE_PREFIX["bounded"] = [{"n": 0}, {"n": -1}]
 
@@ -139,6 +144,8 @@ def observation(case, entry, model):
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
         if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad"):
             routes = {"lasso" if model == "visits_bad" else "round"}
+        if entry == str(HERE / "linear.spock"):
+            routes = {"lasso" if r["status"] == "refuted" else "whole"}
         if r["engine"] == "induction":
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
@@ -180,6 +187,8 @@ def ordinary(case, kind, name, broken):
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
+    if broken and name in LINEAR:
+        require(stock.get("back_to") == (None if name == "starts" else 0), "wrong Rust loop")
     if broken and name in ("visits", "bounded"):
         require(stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
@@ -189,6 +198,9 @@ def ordinary(case, kind, name, broken):
 def check_target(r, kind, name, position, broken):
     if kind == "property":
         part, asks, statement = {
+            **{target: ("temporal", None, "Temporal") for target in LINEAR},
+            "exchanges": ("behavior", None, "Behavior"),
+            "odd": ("behavior", None, "Behavior"),
             "visits": ("behavior", None, "Behavior"),
             "bounded": ("confined", None, "Confined"),
             "moves": ("behavior", None, "Behavior"),
@@ -206,6 +218,10 @@ def check_target(r, kind, name, position, broken):
             fair = CORPUS["fair_evidence"](r)
             expected = [dict(index=0, names=[], position=2, strong=False, values=[])] if position == 3 else []
             require(not fair["vacant"] and fair["fairness"] == expected, "wrong fairness")
+        if name in LINEAR and broken:
+            # Rust stops at the initial failure. The certificate also shows the fair continuation.
+            states = [{"n": 1}, {"n": 0}] if name == "starts" else NEGATIVE_PREFIX[name]
+            require(block["lasso"] == dict(back=0, states=states) and r["states"] == 2, "wrong linear loop")
         if name in ("visits", "bounded") and broken:
             require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 2, "wrong counterexample loop")
