@@ -56,6 +56,41 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn set_map_updates_reject_bad_keys_bad_members_and_false_invariants() {
+    let source = r#"
+type Key = 1..=3;
+type Item = 0..=1;
+struct State { table: Map<Key, Set<Item>>, outside: Int }
+impl State {
+    action init() -> State { State { table: {}, outside: 4 } }
+    action add(self) -> State { Self { ..self, table: self.table.update(3, {1}) } }
+    action bad_key(self) -> State { Self { ..self, table: self.table.update(self.outside, {0}) } }
+    action bad_item(self) -> State { Self { ..self, table: self.table.update(2, {self.outside}) } }
+    fn empty(self) -> Bool { self.table.is_empty() }
+}
+model good { init = State::init; next = State::add; deadlock = false; }
+model bad_key { ..good; next = State::bad_key; }
+model bad_item { ..good; next = State::bad_item; }
+model stuck { ..good; invariants = [State::empty]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in [
+        ("bad_key", ObligationKind::StepType),
+        ("bad_item", ObligationKind::StepType),
+        ("stuck", ObligationKind::StepInductive),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.cti.pre.is_some() && f.cti.post.is_some())),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
