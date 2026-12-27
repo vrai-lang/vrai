@@ -2440,3 +2440,51 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn recursive_unions_stop_only_after_all_possible_additions() {
+    let check = |step: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Item;
+            const A: Item;
+            const B: Item;
+            const C: Item;
+            const EXPECTED: Set<Item>;
+            fn grow(s: Set<Item>) -> Set<Item> {{
+                let next = s | {{{step}}};
+                if next == s {{ s }} else {{ grow(next) }}
+            }}
+            struct State {{ found: Set<Item> }}
+            impl State {{
+                action init() -> State {{ State {{ found: grow({{}}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.found == EXPECTED }}
+            }}
+            model m {{
+                type Item = {{a,b,c}};
+                const A = a;
+                const B = b;
+                const C = c;
+                const EXPECTED = {expected};
+                init = State::init; next = State::next; invariants = [State::ok]; deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "if B in s { C } else if A in s { B } else { A }";
+    assert_eq!(check(step, "{a,b,c}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("B", "{b}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(step, "{a,b}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Even the final, stable union must be evaluated.
+    let fault = format!("if C in s && 1 / 0 == 0 {{ A }} else {{ {step} }}");
+    let (pr, sym) = check(&fault, "{a,b,c}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

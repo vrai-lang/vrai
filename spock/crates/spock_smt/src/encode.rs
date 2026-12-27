@@ -2911,6 +2911,7 @@ enum ValOrigin {
 
 #[derive(Clone, Copy)]
 enum Countdown {
+    Growing { function: FnId, remaining: usize },
     Integer { function: FnId, value: i64 },
     Set { function: FnId, max_size: usize },
 }
@@ -3866,6 +3867,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     // Evaluate every actual, even on the base case, and carry its checks.
                     return self.inline_call_with(*fid, args, |inner, _| {
                         inner.countdown = Some(countdown);
+                        if let Countdown::Growing { remaining: 0, .. } = countdown
+                            && let ExprKind::Let { value, body, .. } = &arm.kind
+                            && let ExprKind::If { then, .. } = &body.kind
+                        {
+                            // Even when stability is certain, computing the
+                            // final union may fail. Its checks still apply.
+                            inner.expr(value)?;
+                            return inner.expr(then);
+                        }
                         inner.expr(arm)
                     });
                 }
@@ -6288,6 +6298,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             return None;
         }
         let f = &self.enc.p.fns[fid.index()];
+        if matches!(f.body.kind, ExprKind::Let { .. }) {
+            let remaining = self.growth_bound(fid, args)?;
+            return Some((Countdown::Growing { function: fid, remaining }, &f.body));
+        }
         let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
         let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return None };
         if let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind
@@ -6333,6 +6347,44 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             Countdown::Integer { function: fid, value: n },
             if n == base { then } else { otherwise },
         ))
+    }
+
+    /// In `let t = s | extra; if t == s { s } else { f(t) }`, every
+    /// recursive edge adds at least one previously absent member. Count
+    /// possible additions, irrespective of the size of the starting set.
+    fn growth_bound(&self, fid: FnId, args: &[Expr]) -> Option<usize> {
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::Let { local, value, body } = &f.body.kind else { return None };
+        let ExprKind::Binary(BinOp::Union, seed, extra) = &value.kind else { return None };
+        let ExprKind::Local(param) = seed.kind else { return None };
+        let ExprKind::If { cond, then, otherwise } = &body.kind else { return None };
+        let ExprKind::Binary(BinOp::Eq, a, b) = &cond.kind else { return None };
+        let ExprKind::Call(id, actuals) = &otherwise.kind else { return None };
+        if *id != fid
+            || !matches!(a.kind, ExprKind::Local(l) if l == *local)
+            || !matches!(b.kind, ExprKind::Local(l) if l == param)
+            || !matches!(then.kind, ExprKind::Local(l) if l == param)
+            || !matches!(actuals.get(param.index())?.kind, ExprKind::Local(l) if l == *local)
+            || !actuals.iter().all(|a| matches!(a.kind, ExprKind::Local(_)))
+        {
+            return None;
+        }
+        if let Some(active) = self.countdown {
+            let Countdown::Growing { function, remaining } = active else { return None };
+            if function != fid
+                || !matches!(args.get(param.index())?.kind, ExprKind::Local(l) if l == *local)
+            {
+                return None;
+            }
+            return remaining.checked_sub(1);
+        }
+        let Type::Set(elem) = self.enc.p.tys[extra.ty.index()] else { return None };
+        if let Type::Def(tid) = self.enc.p.tys[elem.index()]
+            && let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind
+        {
+            return (names.len() <= 8).then_some(names.len());
+        }
+        None
     }
 
     /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
