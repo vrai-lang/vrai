@@ -22,6 +22,7 @@ def mainH (args : List String) : IO UInt32 := do
     | .ok c => pure c
     | .error e => IO.println s!"unread\t{describe e}"; return 1
   let some scope := n.scope c.base.scope | IO.println "unread\tscope"; return 1
+  unless (n.limits c).isSome do IO.println "unread\tlimits"; return 1
   unless n.commits model c do IO.println "uncommitted"; return 1
   let write := fun (vs : List V) f => IO.FS.writeFile out ((Certificate.mk model f vs).toJson.compress ++ "\n")
   match explore c limit.toNat! with

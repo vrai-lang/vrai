@@ -38,9 +38,32 @@ def history_induction(exercise: Exercise) -> None:
 
     # A refusal alone does not establish a violation. Check the same switch with one ID
     # and require a counterexample that uses two consecutive implicit stutters.
-    small = exercise.mutate("one_id.spock", switch, ("0..=1023", "0..=0"))
+    small = exercise.mutate("one_id.spock", switch, ("0..=1023", "1..=1"))
     bad = exercise.run(small, "repeated_stutter_breaks", "refuted", cwd=exercise.home, room=())
     assert [s["on"] for s in bad["past"]["lasso"]["states"]] == [False, True, True, True], bad
+
+    # The predicates stay fixed. A write to another field still makes a
+    # previous distinct state, even inside historically.
+    distinct = exercise.run(small, "clear_distinct", "refuted", cwd=exercise.home, room=())
+    assert [(s["id"], s["on"]) for s in distinct["past"]["lasso"]["states"]] == [
+        (1, False), (0, False)], distinct
+
+    # No invariant is declared for the level. Its stutter condition has to be
+    # established at the starts and preserved at every destination.
+    levels = "formal/experimental/f0/frontend/v11_past/controls/stays.spock"
+    wide = exercise.mutate(
+        "wide_levels.spock", levels,
+        ("level: Int", "level: Int, id: Int, shard: Int"),
+        ("State { level: 0 }", "let id = one_of(0..=127); let shard = one_of(0..=127); "
+                              "State { level: 0, id: id, shard: shard }"),
+        ("State { level: 3 }", "State { level: 3, id: 0, shard: 0 }"),
+        ("State { level: if self.level == 0 { 1 }", "Self { ..self, level: if self.level == 0 { 1 }"),
+        ("State { level: if self.level == 0 { 3 }", "Self { ..self, level: if self.level == 0 { 3 }"))
+    verified = exercise.run(wide, "low_levels", "verified-full", cwd=exercise.home, room=())
+    assert verified["engine"] == "induction" and len(verified["past"]["properties"]) == 5, verified
+    for name, trace in [("high_start", [3, 3]), ("high_step", [0, 3, 3])]:
+        high = exercise.run(levels, name, "refuted", room=())
+        assert [s["level"] for s in high["past"]["lasso"]["states"]] == trace, high
 
     # Even with matching provenance, a relabelled small finite proof disagrees with Spock's search.
     exercise.tampered("forged history induction",
