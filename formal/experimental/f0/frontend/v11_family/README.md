@@ -623,6 +623,21 @@ The CLI recipe `prove-cutoff` checks a reservation system. Ignoring
 current owners permits a double booking. Disabling returns can leave
 everyone blocked after one reservation.
 
+### Equality of fixed sets
+
+For a set whose elements are flat and contain no workers, a view
+preserves all memberships. The evaluator compares the underlying
+lists, so the proof also needs strict order. Lean requires that
+order of literals, proves it for normalized sets and filters, and
+puts enumerated sets in the evaluator's order when constructing and
+extending a view. A raw list of expressions with no order guarantee
+qualifies only at length zero or one. This check concerns the set's
+elements. A worker can index a table of these sets.
+
+The `prove-cutoff` recipe checks [seals](controls/seals.spock). Each
+worker must collect every seal. Allowing another worker to use the
+completed set violates the invariant at two workers.
+
 ### Equality of worker sets
 
 A view keeps the membership of each retained worker. For two equal
