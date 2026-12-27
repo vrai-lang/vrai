@@ -124,6 +124,21 @@ private def rows (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved every unconstrained row true")
 
+-- The empty branch needs no element proof. The present branch needs a
+-- Boolean split, so swapping the two children breaks replay.
+private def optionalRow (c : Context) : IO Unit := do
+  let every := Core.all (.var 0)
+  let prog : Prog := ⟨[every (.ite (.var 0) yes (.op .not [.var 0])), every (.var 0)], [], []⟩
+  let cube : Cube := ⟨List.replicate 2 (.fin [.bool false, .bool true]), []⟩
+  let shape := Sv.pick [.cell 0] [.cell 1]
+  let x : Ctx := ⟨cube, []⟩
+  let h : Hint := { shape, cube, q := prog, preds := [] }
+  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} {} "own"
+  let some w ← (whyTrue x .model 0 shape none none).run j | throw (.userError "lost an optional row")
+  unless w.check j.T [] x .model 0 true shape do throw (.userError "misordered presence cases")
+  if (← (whyTrue x .model 1 shape none none).run j).isSome then
+    throw (.userError "ignored a present false row")
+
 -- A fresh subset is one finite cell. After taking that choice, reading
 -- membership in the union can need just one bit of the old set.
 private def unionChoice (j : Job) : IO Unit := do
@@ -192,6 +207,7 @@ def main : IO Unit := do
   splitBeforeBinding j
   clauses c { own := 4096 }
   rows c
+  optionalRow c
   clauses c {}
   alternatives j
   repeatedBounds j

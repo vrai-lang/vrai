@@ -1462,10 +1462,19 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
   let branch := fun (w : Want) => do
     let some m ← moveFor w | return none
     let mut out := []
-    for y in m.cases (← job).T x do
+    let ys := m.cases j.T x
+    -- Try present elements first. Otherwise an early tag can stay absent
+    -- while we enumerate every ordering of later symbolic payloads.
+    -- The proof must still follow the original order of the move's cases.
+    let presentFirst := match e, m with
+      | .all .., .split i => match nth x.cube.doms i with
+        | some (.fin [.bool false, .bool true]) => true
+        | _ => false
+      | _, _ => false
+    for y in (if presentFirst then ys.reverse else ys) do
       let some t ← total tb want y n env e | return none
       out := t :: out
-    return some (.move m out.reverse)
+    return some (.move m (if presentFirst then out else out.reverse))
   let under := fun (c : Core) (b : Bool) => x.assume ⟨tb, k, env, c, b⟩
   let parts ← match e with
     | .op .not [a] => pure ((← total tb (want.map (!·)) x k env a).map .flip)
