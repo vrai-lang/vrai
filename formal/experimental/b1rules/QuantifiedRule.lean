@@ -644,7 +644,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
     guard (Extension.computed g || Extension.computed a || Extension.computed b)
     let x ← Extension.read env [] false 127 a
     guard (decide (x.2.height ≤ n+3))
-    Extension.conditional (arg g) (some x) (scalarAt (n+3) env b)
+    Extension.conditional (arg g) (some x) (arg b)
   | .mk (.unary .not a) _ => Extension.negate (arg a)
   | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
     Extension.singleMembership (arg a) (operand (n+2) item env b)
@@ -706,7 +706,7 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       cases eq
       obtain ⟨tg,pg⟩ := operandCompile fields h ih hg none (by decide)
       obtain ⟨ta,pa⟩ := Extension.compile (mode := .method cs) fields h hx (of_decide_eq_true room) safe
-      obtain ⟨tb,pb⟩ := scalarAtCompile fields h hy w safe
+      obtain ⟨tb,pb⟩ := operandCompile fields h ih hy w safe
       rw [eq_of_beq kg] at pg
       rw [← eq_of_beq kind] at pb
       refine ⟨.select tg ta tb,?_,
