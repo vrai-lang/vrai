@@ -1,0 +1,66 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn member(self) -> Bool { exists x in {0, 1} { x == self.n } }
+    fn repeated(self) -> Bool { (sum x in [self.n, self.n] { x }) <= 2 }
+    fn typed(self) -> Bool { exists b: Bool { self.n == (if b { 1 } else { 0 }) } }
+    fn universal(self) -> Bool { all (x, y) in {(0, 1), (1, 0)} { self.n <= x + y } }
+
+    fn witness(self) -> Bool {
+        exists (x, y) in {(0, 3), (1, 4)} { x == self.n && y == x + 3 }
+    }
+    fn chosen(self) -> Bool { (choose x in {0, 1, 2} { x == self.n }) < 2 }
+    fn total(self) -> Bool { (sum x in {1, 2} { self.n * x }) <= 3 }
+}
+
+model member_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::member];
+}
+model member_bad { ..member_ok; next = State::jump; }
+
+model repeated_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::repeated];
+}
+model repeated_bad { ..repeated_ok; next = State::jump; }
+
+model typed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::typed];
+}
+model typed_bad { ..typed_ok; next = State::jump; }
+
+model universal_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::universal];
+}
+model universal_bad { ..universal_ok; next = State::jump; }
+
+model witness_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::witness];
+}
+model witness_bad { ..witness_ok; next = State::jump; }
+
+model chosen_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::chosen];
+}
+model chosen_bad { ..chosen_ok; next = State::jump; }
+
+model total_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::total];
+}
+model total_bad { ..total_ok; next = State::jump; }

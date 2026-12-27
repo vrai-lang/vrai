@@ -1,0 +1,71 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn indexed(self) -> Bool { [true, true, false][self.n] }
+    fn ordered(self) -> Bool { [self.n, 1] != [2, 1] }
+    fn dedup(self) -> Bool { {0, 1, self.n} == {0, 1} }
+    fn table(self) -> Bool { {0 -> 1, 1 -> 0, 2 -> 2}[self.n] != self.n }
+    fn sequence(self) -> Bool { [x + self.n for x in [1, 0, 1]][2] <= 2 }
+    fn image(self) -> Bool { self.n in {x + y for (x, y) in {(0, 0), (0, 1)}} }
+    fn filtered(self) -> Bool { {x for x in {0, 1, 2} if x > self.n} != {} }
+    fn updated(self) -> Bool { [true, true, true].update(self.n, false)[2] }
+}
+
+model indexed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::indexed];
+}
+model indexed_bad { ..indexed_ok; next = State::jump; }
+
+model ordered_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::ordered];
+}
+model ordered_bad { ..ordered_ok; next = State::jump; }
+
+model dedup_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::dedup];
+}
+model dedup_bad { ..dedup_ok; next = State::jump; }
+
+model table_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::table];
+}
+model table_bad { ..table_ok; next = State::jump; }
+
+model sequence_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::sequence];
+}
+model sequence_bad { ..sequence_ok; next = State::jump; }
+
+model image_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::image];
+}
+model image_bad { ..image_ok; next = State::jump; }
+
+model filtered_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::filtered];
+}
+model filtered_bad { ..filtered_ok; next = State::jump; }
+
+model updated_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::updated];
+}
+model updated_bad { ..updated_ok; next = State::jump; }
