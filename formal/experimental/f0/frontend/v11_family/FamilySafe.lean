@@ -1,4 +1,4 @@
-import FamilyAct
+import FamilyIdle
 import FamilyPoint
 import FamilyRead
 
@@ -77,7 +77,7 @@ def widI (fs : List Core) (S : Sh) : List Nat → Option Nat
 
 /-- The atoms that it takes to see that a state has no step, if deadlock is checked. -/
 def widD (fs : List Core) (ts : List Act) (S : Sh) (next : Nat) (stuck : Bool) : Option Nat :=
-  if stuck then ((nth ts next).bind (widB fs ts 1000 [S])).map (·.getD 0) else some 0
+  if stuck then ((nth ts next).bind (IdleCheck.best fs ts S 1000)).map (·.getD 0) else some 0
 
 /-- A failed successor filter needs either the witnesses for an invariant
 failure or just one absent worker view. The invariant itself is always checked
@@ -545,7 +545,8 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
         | nil =>
           obtain ⟨o, ho, hd⟩ := Option.map_eq_some_iff.mp hd
           rw [ha] at ho
-          obtain ⟨m, W, l, len, s⟩ := widB_seen (P := fun N => (P N).prog) (N := N) ⟨U.funcs⟩ U.acts ho (budget - 1) enough [v] hws
+          obtain ⟨m, W, l, len, s⟩ := IdleCheck.best_seen (P := fun N => (P N).prog) (N := N)
+            (v := v) ⟨U.funcs⟩ U.acts ho (budget - 1) enough hws
           subst l
           have hd : m = d := hd
           obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : m ≤ b)) (by omega)
