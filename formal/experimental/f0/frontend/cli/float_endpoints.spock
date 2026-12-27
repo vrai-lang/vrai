@@ -1,0 +1,31 @@
+// The f64 spacing just below 2^63 is 1024. Past that power of two it is 2048.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    fn lower(self) -> Bool {
+        let x = -9223372036854775808.0f64 - 2048.0f64 * f64::from_int(self.n);
+        x.to_int() == -9223372036854775807 - 1
+    }
+    fn upper(self) -> Bool {
+        let x = 9223372036854774784.0f64 + 1024.0f64 * f64::from_int(self.n);
+        x.to_int() == 9223372036854774784
+    }
+    fn nonfinite(self) -> Bool {
+        let x = 1.0f32 / f32::from_int(1 - self.n);
+        x.to_int() == 1
+    }
+    fn invalid(self) -> Bool {
+        let x = f32::from_int(0 - self.n).sqrt();
+        x.to_int() == 0
+    }
+    fn fits(self) -> Bool {
+        let x = if self.n == 0 { -9223372036854775808.0f64 } else { 9223372036854774784.0f64 };
+        f64::from_int(x.to_int()) == x
+    }
+}
+model fits { init = State::init; next = State::toggle; invariants = [State::fits]; }
+model lower { ..fits; invariants = [State::lower]; }
+model upper { ..fits; invariants = [State::upper]; }
+model nonfinite { ..fits; invariants = [State::nonfinite]; }
+model invalid { ..fits; invariants = [State::invalid]; }
