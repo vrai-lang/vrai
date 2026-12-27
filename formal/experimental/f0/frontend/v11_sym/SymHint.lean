@@ -971,7 +971,9 @@ def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
     return r
   let mut rows := rows
   let mut basis := (List.range rows.size).toArray.map (n + ·)
-  let mut cost := rows.foldl (less (-1)) (FloatArray.mk (Array.replicate (n + 1) 0))
+  -- With multiplier -1 this is addition. Keep the running sum in
+  -- the argument that less updates, leaving the shared input rows alone.
+  let mut cost := rows.foldl (fun sum r => less (-1) r sum) (FloatArray.mk (Array.replicate (n + 1) 0))
   for turn in [0:2000] do
     if cost.get! n < 1e-7 then
       return some ((List.range rows.size).filterMap fun i =>
