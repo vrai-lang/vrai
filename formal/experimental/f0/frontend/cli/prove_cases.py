@@ -224,6 +224,8 @@ model m {
              "} else {\n            self", "} else {\n            Self { ..self, flags: self.flags.update(w, 1) }", 2),
             (stages.with_name("election.spock"), "nomination", "Worker", "2", "unique",
              "require all q: Worker", "require exists q: Worker", 2),
+            (stages.with_name("box_office.spock"), "box_office", "Customer", "2", "honored",
+             "require self.holder.is_empty();", "require self.waiting.is_empty();", 1),
             (stages.with_name("poll.spock"), "poll", "Member", "2", "unanimous",
              "require all m: Member { self.votes[m] == Yes };",
              "require exists m: Member { self.votes[m] == Yes };", 2),
@@ -440,11 +442,12 @@ model m {
     need(set(votes["checked"]) == {"fault freedom", "State::inv"} and not votes["omissions"], votes)
     result = votes["result"]
     print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
-    need(result["detail"] == "cutoff-enumeration (bound=3)", votes)
+    need(result["detail"] == "cutoff-enumeration (bound=2)", votes)
     need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, votes)
     live = prove(consensus, "live", "Value", exit_code=15)
     need(live["status"] == "incomplete" and live["checked"] == votes["checked"], live)
     need(live["omissions"] == ["properties@5", "fairness@6"], live)
+    need(live["result"]["detail"] == result["detail"], live)
 
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "choices.spock"
@@ -462,6 +465,12 @@ model m {
         need(report["outcome"]["name"] == "State::inv" and len(report["trace"][-1]["state"]["chosen"]) == 2, report)
         refused = prove(source, "three_values", "Value", exit_code=15)
         need(refused["scope"] == "every" and not refused["checked"], refused)
+
+        source.write_text(consensus.read_text().replace("self.chosen.is_empty()", "self.chosen.len() <= 0"))
+        zero = prove(source, "three_values", "Value")
+        need(zero["checked"] == votes["checked"] and not zero["omissions"], zero)
+        need(zero["result"]["detail"] == result["detail"], zero)
+        need(zero["result"]["cpu_seconds"] <= 600 and zero["result"]["peak_mb"] <= 8000, zero)
 
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],

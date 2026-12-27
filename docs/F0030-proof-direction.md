@@ -329,7 +329,11 @@ takes precedence over the right operand.
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive
-sizes. The `live` model still has temporal and fairness settings outside
+sizes. Two values suffice. A successful guard certifies that the
+input field is empty. Writing just the chosen value there leaves
+every view omitting that value unchanged. The checker must verify
+the field index and the identity of the worker in the singleton.
+The `live` model still has temporal and fairness settings outside
 this safety proof. The CLI recipe `prove-sets` exercises both requests.
 
 For [sets of fixed values](../formal/experimental/f0/frontend/v11_family/README.md#testing-sets-of-fixed-values),

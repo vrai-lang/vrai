@@ -1,0 +1,39 @@
+// A ticket remains assigned to the customer who paid for it.
+type Customer;
+
+struct State {
+    holder: Set<Customer>,
+    waiting: Set<Customer>,
+    paid: Map<Customer, 0..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State { holder: {}, waiting: {}, paid: {c -> 0 for c: Customer} }
+    }
+
+    action sell(self, c: Customer) -> State {
+        Self { ..self, holder: {c}, paid: self.paid.update(c, 1) }
+    }
+
+    action next(self) -> State {
+        any {
+            self,
+            {
+                require self.holder.is_empty();
+                any c: Customer { self.sell(c) }
+            },
+        }
+    }
+
+    fn honored(self) -> Bool {
+        all c: Customer { self.paid[c] == 1 ==> c in self.holder }
+    }
+}
+
+model box_office {
+    type Customer = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::honored];
+}
