@@ -5,13 +5,14 @@ type Vote = | Pending | Yes | No
 
 struct State {
     votes: Map<Member, Vote>,
-    polling: Bool,
+    // One open slot lets a member cast a ballot.
+    slots: 0..=1,
     published: Bool,
 }
 
 impl State {
     action init() -> State {
-        State { votes: {m -> Pending for m: Member}, polling: false, published: false }
+        State { votes: {m -> Pending for m: Member}, slots: 0, published: false }
     }
 
     fn decided(self) -> Bool {
@@ -25,12 +26,12 @@ impl State {
     action next(self) -> State {
         any {
             { require self.decided(); self },
-            { require self.undecided(); Self { ..self, polling: true } },
+            { require self.undecided(); Self { ..self, slots: 1 } },
             any m: Member {
-                require self.polling && self.votes[m] == Pending;
+                require self.slots == 1 && self.votes[m] == Pending;
                 any {
-                    Self { ..self, votes: self.votes.update(m, Yes), polling: false },
-                    Self { ..self, votes: self.votes.update(m, No), polling: false },
+                    Self { ..self, votes: self.votes.update(m, Yes), slots: 0 },
+                    Self { ..self, votes: self.votes.update(m, No), slots: 0 },
                 }
             },
             {
