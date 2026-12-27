@@ -87,6 +87,11 @@ fn held() -> Color { None }
 """, ["held() == Color::Red"]), "nnn"),
     # A local that is no function does not hide the callee. The third linker knows no types of locals.
     "callee": (({"lib": CALLED}, OWN + "fn h(g: Int) -> Int { g(g) }\n", ["lib::h(5) == 1", "h(5) == 2"]), "yyn"),
+    # Then the argument has the type of the constructor's payload, so `Red` is not the entry's.
+    "callee_constructor": (({"a": COLOR + "type Note = | One(Color) | Two\n"}, "use a::{Color, Note, One};\n" + FLAG + """
+fn more(One: Int) -> Note { One(Red) }
+fn same_name(One: Color) -> Note { One(One) }
+""", ["more(1) == Note::One(Color::Red)", "same_name(Color::Blue) == Note::One(Color::Blue)"]), "yyn"),
     "callee_let": (({"lib": CALLED + "fn k() -> Int { let g = 1 + 1; g(g) }\n"}, OWN, ["lib::k() == 1"]), "nnn"),
     "callee_generic": (({"lib": "fn g<T>(x: T) -> Int { 1 }\nfn h(g: Int) -> Int { g::<Int>(g) }\n"}, """use lib;
 fn g<T>(x: T) -> Int { 2 }

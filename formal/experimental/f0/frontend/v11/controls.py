@@ -534,8 +534,9 @@ SOURCES += [
     nested("one argument too many", ONE, "note: One(White, Black), last", BLACK),
     nested("an argument under a qualified constructor", ONE, "note: Note::One(Black), last", BLACK),
     aside("an extra argument of a function", "fn more() -> Bool { same(Black, Black) == parts::Color::White }", BLACK),
+    # Such a local hides the constructor if it is a function. The type of a sum is not known here.
     aside("an argument under a local with the name of a constructor",
-          "fn more(One: Int) -> Note { One(Black) }", BLACK),
+          "fn more() -> Note { let One = 1 + 1; One(Black) }", BLACK),
     # The elements of a set or a list, and the set operators.
     nested("an element of another type", "{Held { color: Black, at } for", "{Held { color: Grey, at } for",
            "type mismatch"),
