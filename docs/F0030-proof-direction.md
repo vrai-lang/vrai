@@ -174,6 +174,11 @@ the cutoff proof preserves the first member that stops evaluation.
 The kernel checks order as well as membership so a later answer cannot
 hide an earlier failure.
 
+For a [map indexed by a fixed enumeration](../formal/experimental/f0/frontend/v11_family/README.md#maps-indexed-by-a-fixed-enumeration),
+a cutoff view retains all keys and restricts their values. Lean checks
+that the map is total and that each lookup or update uses the same
+constructor in both views.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

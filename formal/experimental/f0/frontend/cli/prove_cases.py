@@ -73,6 +73,9 @@ def main(binary: Path, group: str = "") -> None:
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
             (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
              "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+            (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
+             "require self.open[d] && self.clearance[g];",
+             "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

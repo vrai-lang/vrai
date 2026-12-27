@@ -20,7 +20,7 @@ set_option linter.unusedSectionVars false
 variable [Elems]
 
 /-- The shape of a value: `atom` is an element of the type that varies, `data` has the arguments of each constructor,
-and `table` is a map from all atoms. -/
+`table` is a map from all workers, and `keyed` is a map from a fixed enumeration. -/
 inductive Sh where
   | bool
   | atom
@@ -29,12 +29,14 @@ inductive Sh where
   | table (s : Sh)
   /-- Used only in the idle check. The retained rows must cover all members. -/
   | covered (s : Sh)
+  | keyed (size : Nat) (s : Sh)
 
 mutual
 def Sh.same : Sh → Sh → Bool
   | .bool, .bool | .atom, .atom => true
   | .data a, .data b => Sh.sameRows a b
   | .set a, .set b | .table a, .table b | .covered a, .covered b => Sh.same a b
+  | .keyed m a, .keyed n b => (m == n) && Sh.same a b
   | _, _ => false
 def Sh.sameRows : List (List Sh) → List (List Sh) → Bool
   | [], [] => true
@@ -65,6 +67,12 @@ theorem same_sh : ∀ {s t : Sh}, s.same t = true → s = t
   | .covered a, t, h => by
     cases t with
     | covered b => exact congrArg _ (same_sh (s := a) h)
+    | _ => cases h
+  | .keyed m a, t, h => by
+    cases t with
+    | keyed n b =>
+      obtain ⟨size, rows⟩ := Bool.and_eq_true_iff.mp h
+      rw [eq_of_beq size, same_sh (s := a) rows]
     | _ => cases h
 theorem sameRows_sh : ∀ {a b : List (List Sh)}, Sh.sameRows a b = true → a = b
   | [], b, h => by cases b <;> first | rfl | cases h
@@ -124,7 +132,7 @@ def Sh.whole : Sh → Bool
   | .atom => false
   | .data rows => Sh.wholeRows rows
   | .set s => s.flat
-  | .table s => s.whole
+  | .table s | .keyed _ s => s.whole
   | .covered _ => false
 def Sh.wholeRows : List (List Sh) → Bool
   | [] => true
@@ -162,6 +170,8 @@ def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
   | .covered s, v, w => Covers N is v ∧
       ∃ f g, v = .list (tab N f) ∧ w = .list (tab is.length g) ∧
         ∀ j i, is[j]? = some i → Rel N is s (f i) (g j)
+  | .keyed m s, v, w => ∃ f g, v = .list (@tab atomElems m f) ∧ w = .list (@tab atomElems m g) ∧
+      ∀ j, j < m → Rel N is s (f j) (g j)
 def RelAt (N : Nat) (is : List Nat) : List (List Sh) → Nat → List V → List V → Prop
   | [], _, _, _ => False
   | r :: _, 0, vs, ws => RelAll N is r vs ws
@@ -215,6 +225,7 @@ theorem rel_eq {N is} (W : Win N is) : ∀ {s : Sh} {x y x' y'}, s.flat = true �
   | .set _, _, _, _, _, f, _, _ => by cases f
   | .covered _, _, _, _, _, f, _, _ => by cases f
   | .table _, _, _, _, _, f, _, _ => by cases f
+  | .keyed _ _, _, _, _, _, f, _, _ => by cases f
 theorem relAt_eq {N is} (W : Win N is) : ∀ {rs : List (List Sh)} {t x y x' y'}, Sh.flatRows rs = true →
     RelAt N is rs t x y → RelAt N is rs t x' y' → (x = x' ↔ y = y')
   | [], _, _, _, _, _, _, h, _ => h.elim
@@ -242,6 +253,7 @@ theorem rel_still {N is} : ∀ {s : Sh} {x y}, s.flat = true → s.whole = true 
   | .bool, _, _, _, _, h => by obtain ⟨b, rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
   | .atom, _, _, _, h, _ => by cases h
   | .covered _, _, _, h, _, _ => by cases h
+  | .keyed _ _, _, _, h, _, _ => by cases h
   | .table _, _, _, h, _, _ | .set _, _, _, h, _, _ => by cases h
   | .data rs, _, _, f, o, h => by
     obtain ⟨t, xs, ys, rfl, rfl, r⟩ := h
@@ -300,6 +312,7 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
       exact (rel_eq W h.1 (still_rel W (s := s) (List.all_eq_true.mp h.2 y m)) r).mpr rfl ▸ m
   | .covered _, _, h => by cases h
   | .table _, _, h => by cases h
+  | .keyed _ _, _, h => by cases h
 theorem stillAt_rel {N is} (W : Win N is) : ∀ {rs : List (List Sh)} {t vs}, Sh.stillAt rs t vs = true → RelAt N is rs t vs vs
   | [], _, _, h => by cases h
   | r :: _, 0, _, h => stillAll_rel W (ss := r) h
@@ -346,6 +359,7 @@ def values (k : Nat) : Sh → List V
   | .set s => (subs (values k s)).map .list
   | .covered _ => []
   | .table s => (tabs (values k s) 0 k).map .list
+  | .keyed m s => (@tabs atomElems (values k s) 0 m).map .list
 def valuesAt (k : Nat) : Nat → List (List Sh) → List V
   | _, [] => []
   | t, r :: rs => (valuesAll k r).map (.con t) ++ valuesAt k (t + 1) rs
@@ -378,6 +392,7 @@ theorem rel_values {N is} : ∀ {s : Sh} {v w}, s.flat = true → Rel N is s v w
   | .set _, _, _, f, _ => by cases f
   | .covered _, _, _, f, _ => by cases f
   | .table _, _, _, f, _ => by cases f
+  | .keyed _ _, _, _, f, _ => by cases f
 theorem relAt_values {N is} : ∀ {rs : List (List Sh)} {t a vs ws}, Sh.flatRows rs = true → RelAt N is rs t vs ws →
     V.con (a + t) ws ∈ valuesAt is.length a rs
   | [], _, _, _, _, _, h => h.elim
@@ -471,6 +486,23 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
     refine mem_tabs fun j _ hj => ?_
     have hj : j < is.length := by omega
     exact (hg j is[j] (List.getElem?_eq_getElem hj)).1
+  | .keyed m s, _, o, h => by
+    obtain ⟨f, g, rfl, e, h⟩ := h
+    have pick : ∀ j, ∃ w, j < m → w ∈ values is.length s ∧ Rel N is s (f j) w := by
+      intro j
+      by_cases hj : j < m
+      · have r := h j hj
+        rw [← @tab_inj atomElems m f g (V.list.inj e) j hj] at r
+        obtain ⟨w, hw⟩ := view W (s := s) o r
+        exact ⟨w, fun _ => hw⟩
+      · exact ⟨.bool false, fun h => absurd h hj⟩
+    obtain ⟨g', hg⟩ := Classical.axiomOfChoice pick
+    refine ⟨.list (@tab atomElems m g'), ?_, f, g', rfl, rfl, fun j hj => (hg j hj).2⟩
+    simp only [values, List.mem_map]
+    refine ⟨_, ?_, rfl⟩
+    unfold tab
+    rw [List.range_eq_range']
+    exact @mem_tabs atomElems _ g' m 0 fun j _ hj => (hg j (by omega)).1
 theorem viewAt {N is} (W : Win N is) : ∀ {rs : List (List Sh)} {t a vs}, Sh.wholeRows rs = true →
     RelAt N (List.range N) rs t vs vs → ∃ ws, V.con (a + t) ws ∈ valuesAt is.length a rs ∧ RelAt N is rs t vs ws
   | [], _, _, _, _, h => h.elim
@@ -534,6 +566,9 @@ def ext (k : Nat) : Sh → V → List V
     | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (old ++ new)
     | _ => []
   | .covered _, _ => []
+  | .keyed _ s, w => match w with
+    | .list es => (entries (ext k s) es).map .list
+    | _ => []
   | .table s, w => match w with
     | .list es => let last := values (k + 1) s
       (entries (ext k s) es).flatMap fun es => last.map fun w => .list (es ++ [pairOf (atomV k) w])
@@ -560,6 +595,7 @@ theorem holds_rel {N js i} : ∀ {s : Sh} {x y}, Rel N (js ++ [i]) s x y → s.h
   | .set _, _, _, _, b => by cases b
   | .covered _, _, _, _, b => by cases b
   | .table _, _, _, _, b => by cases b
+  | .keyed _ _, _, _, _, b => by cases b
 theorem holdsAt_rel {N js i} : ∀ {rs : List (List Sh)} {t vs ws}, RelAt N (js ++ [i]) rs t vs ws →
     Sh.holdsAt js.length rs t ws = true → RelAt N js rs t vs ws
   | [], _, _, _, h, _ => h.elim
@@ -649,6 +685,21 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
         · exact (old b).mpr m
         · exact (rel_eq W o r r').mpr rfl ▸ m
   | .covered _, _, _, o, _, _ => by cases o
+  | .keyed m s, _, _, o, fits, h => by
+    obtain ⟨f, g, rfl, rfl, h⟩ := h
+    obtain ⟨f', g', e1, e2, fits⟩ := fits
+    have pick : ∀ j, ∃ w, j < m → w ∈ ext js.length s (g j) ∧ Rel N (js ++ [i]) s (f j) w := by
+      intro j
+      by_cases hj : j < m
+      · have r := fits j hj
+        rw [← tab_inj (V.list.inj e1) j hj, ← tab_inj (V.list.inj e2) j hj] at r
+        obtain ⟨w, hw⟩ := ext_view W (s := s) o r (h j hj)
+        exact ⟨w, fun _ => hw⟩
+      · exact ⟨.bool false, fun h => absurd h hj⟩
+    obtain ⟨c, hc⟩ := Classical.axiomOfChoice pick
+    refine ⟨.list (tab m c), ?_, f, c, rfl, rfl, fun j hj => (hc j hj).2⟩
+    simp only [ext, List.mem_map]
+    exact ⟨_, mem_entries fun j hj => (hc j (List.mem_range.mp hj)).1, rfl⟩
   | .table s, _, _, o, fits, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
     obtain ⟨f', g', e1, e2, fits⟩ := fits
