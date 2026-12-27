@@ -88,6 +88,7 @@ model both {
     res_stab = exercise.finite(forged_stab)
     assert res_stab["status"] == "verified-projected", res_stab
     assert [p["open"] for p in res_stab["behavior"]["properties"]] == [False, True], res_stab
+    assert "properties" in dict(res_stab["scope"]["omitted"]), res_stab
 
     # Negative control 2: drop fairness for role 1 so states at left == 1 can
     # stutter forever. Even a forged positive engine answer must leave both
@@ -106,6 +107,7 @@ model both {
     res_unfair = exercise.finite(forged_unfair)
     assert res_unfair["status"] == "verified-projected", res_unfair
     assert "behavior" not in res_unfair, res_unfair
+    assert {"properties", "fairness", "refines"} <= set(dict(res_unfair["scope"]["omitted"])), res_unfair
 
     # Negative control 3: a fault on a non-representative state in a quotient
     # class must not be treated as false.
@@ -136,7 +138,7 @@ model both {
     temporal_path.write_text(json.dumps(temporal))
     try:
         check.prove(exercise.lean, exercise.lib, job_tamper, inputs_tamper)
-    except Exception:
-        pass
+    except check.Refusal as error:
+        assert check.UNPROVED.fullmatch(str(error)), error
     else:
         raise AssertionError("kernel accepted layered behavior proof with missing node row")

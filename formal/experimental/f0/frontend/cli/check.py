@@ -2183,14 +2183,31 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
         # The safety proof can still succeed with the setting left open.
         result = attempt(lean, lib, request, digest, plain)
     found = request.get("engine")
-    for words in ("chances", "branching", "past", "fair", "temporal"):
+    retryable = ("resource timeout", "resource limit")
+    for words in ("chances", "branching", "past"):
         if (request.get("hint") is None and isinstance(found, dict) and found.get(words) is not None
-                and unproved(result, ("resource timeout", "resource limit"))):
-            # A claim that leaves branching time open, then the past and deadlines, then every fair request, and then
-            # every property, may still have a proof. It gives no credit for any of them.
+                and unproved(result, retryable)):
+            # A claim that leaves branching time open, then the past and deadlines, may still have a proof.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
             result = attempt(lean, lib, request, digest, plain)
+    if request.get("hint") is None and isinstance(found, dict) and unproved(result, retryable):
+        if found.get("fair") is not None and found.get("temporal") is not None:
+            # Keep a provable fair refinement first, then a provable temporal property, before dropping both.
+            for omit in (("temporal",), ("fair",), ("fair", "temporal")):
+                if not unproved(result, retryable):
+                    break
+                reduced = {k: v for k, v in found.items() if k not in omit}
+                result = attempt(lean, lib, dict(request, engine=reduced), digest, plain)
+                if not unproved(result, retryable) or omit == ("fair", "temporal"):
+                    found = reduced
+                    request = dict(request, engine=found)
+        else:
+            for words in ("fair", "temporal"):
+                if found.get(words) is not None and unproved(result, retryable):
+                    found = {k: v for k, v in found.items() if k != words}
+                    request = dict(request, engine=found)
+                    result = attempt(lean, lib, request, digest, plain)
     # The engine already established that a history job has too many states for finite replay.
     if found == {"large": True, "history": True}:
         return result
