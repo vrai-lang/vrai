@@ -521,6 +521,20 @@ whether a room is online suffices to verify an adjustment even if
 the current and desired settings remain unknown. The `prove-cutoff`
 recipe rejects applying another room's setting.
 
+For membership and emptiness guards the checker can prove that the
+collection evaluates to a list without deciding which members it
+contains. This includes unions, differences and intersections when
+both operands are lists. In [lines](controls/lines.spock) either
+network can make a line available. Checking in must still activate
+the same line. The `prove-cutoff` recipe rejects a copy that activates
+a different line.
+
+A positive membership test on either side of a union also proves
+membership in the union. The proof still checks both operands at
+the remaining evaluation depth. In [boarding](controls/boarding.spock)
+a booking from either channel covers the flight. The `prove-cutoff`
+recipe rejects updating another passenger's booking.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of

@@ -1,0 +1,37 @@
+// A passenger boards a flight with an online or a counter booking.
+type Passenger;
+type Flight = | North | South | East | West
+
+struct State {
+    online: Set<Flight>,
+    counter: Set<Flight>,
+    booked: Map<Passenger, Flight>,
+    boarding: Set<Passenger>,
+}
+
+impl State {
+    action init() -> State {
+        State { online: {}, counter: {}, booked: { i -> North for i: Passenger }, boarding: {} }
+    }
+
+    action next(self) -> State {
+        any i: Passenger, j: Passenger, f: Flight {
+            require i == j;
+            any {
+                Self { ..self, online: self.online | {f}, boarding: {i}, booked: self.booked.update(j, f) },
+                Self { ..self, counter: self.counter | {f}, boarding: {i}, booked: self.booked.update(j, f) },
+            }
+        }
+    }
+
+    fn ticketed(self) -> Bool {
+        all i: Passenger { i in self.boarding ==> self.booked[i] in (self.online | self.counter) }
+    }
+}
+
+model boarding {
+    type Passenger = {ana, eli};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ticketed];
+}
