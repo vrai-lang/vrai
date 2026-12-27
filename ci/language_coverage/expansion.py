@@ -15,6 +15,11 @@ EXERCISES = {
     "ArithMode.Wrapping": ("byte", "wraps", "254 plus two wraps to zero. From 253 the same addition yields 255."),
     "UseImports.Path": ("imported", "below", "The qualified imported bound accepts 0 and 1 but rejects 2."),
     "flag.experimental-struct-lets": ("destructure", "extracted", "A struct let reads the reachable field at 0, 1 and the failing 2."),
+    "Item.Struct": ("quotes", "invoiced", "At 0 the error skips division. At 1 the quote costs 1 plus 2. At 2 the two stored fields swap values."),
+    "Item.Impl": ("quotes", "applied", "The discount method supplies the spread base for 0 and 1. At 2 the discount exceeds the price and returns None."),
+    "derived-field": ("quotes", "recomputed", "Updating the fee recomputes the total from 3 to 4. The jump raises it to 5."),
+    "SelfMode.Move": ("quotes", "charged", "The method takes the quote by value. Increasing its fee by 0 or 1 stays within 2. Adding 2 raises it to 3."),
+    "SelfMode.Borrow": ("quotes", "affordable", "Two reads borrow the same quote. Only the jump puts price plus fee above the budget of 2."),
     "fair.visits": ("visits", "visits", "Weak fairness forces visits to 0 and 1. The jump cycle visits only 0 and 2."),
     "constrained.fair.visits": ("visits", "bounded", "The constraint excludes the jump to 2. The admitted toggle visits 1. The broken cycle alternates between 0 and -1."),
 }

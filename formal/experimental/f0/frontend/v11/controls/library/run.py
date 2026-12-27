@@ -292,6 +292,43 @@ fn calc(n: Int) -> Option<Set<Int>> { let xs = {half(n)?, n}; Some(xs) }
     ("literal try preserves the inclusive range endpoint", HELP + """
 fn calc(n: Int) -> Option<Set<Int>> { Some(half(n)?..=n) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some((self.n / 2)..=self.n) })", SAFE, None),
+    ("record try returns Err before a later field", HELP + """
+struct Quote { fee: Int, amount: Int }
+fn quote(n: Int) -> Result<Quote, Int> {
+    Ok(Quote { amount: low(n)?, fee: 8 / (n - 3) })
+}
+""", "quote(self.n) == (if self.n == 2 { Ok(Quote { fee: -8, amount: 2 }) } else { Err(self.n) })",
+     SAFE, None),
+    ("record try evaluates later fields on success", HELP + """
+struct Quote { amount: Int, fee: Int }
+fn quote(n: Int) -> Option<Quote> { Some(Quote { amount: half(n)?, fee: 8 / (n - 2) }) }
+""", "quote(self.n).is_some()", FAULT, None),
+    ("record try propagates a missing spread base", """
+struct Quote { amount: Int, fee: Int }
+fn base(n: Int) -> Option<Quote> {
+    if n == 3 { None } else { Some(Quote { amount: n, fee: 0 }) }
+}
+fn quote(n: Int) -> Option<Quote> {
+    let q = Quote { ..base(n)?, fee: 8 / (n - 3) };
+    Some(q)
+}
+""", "quote(self.n) == (if self.n == 3 { None } else { Some(Quote { amount: self.n, fee: 8 / (self.n - 3) }) })",
+     SAFE, None),
+    ("record try retains the spread payload", """
+struct Quote { amount: Int, fee: Int }
+fn base(n: Int) -> Result<Quote, Int> { Ok(Quote { amount: n, fee: 1 }) }
+fn quote(n: Int) -> Result<Quote, Int> { Ok(Quote { ..base(n)?, fee: 0 }) }
+""", "quote(self.n) == Ok(Quote { amount: 2, fee: 0 })", FALSE, None),
+    ("record try skips shorthand names", HELP + """
+struct Reading { n: Int, value: Int }
+fn read(n: Int) -> Option<Reading> { Some(Reading { n, value: half(n)? }) }
+""", "read(self.n).is_none() == (self.n == 3)", SAFE, None),
+    ("record try never jumps ahead of the base", """
+struct Quote { amount: Int, fee: Int }
+fn base(n: Int) -> Quote { Quote { amount: n, fee: 8 / (n - 2) } }
+fn missing() -> Option<Int> { None }
+fn quote(n: Int) -> Option<Quote> { Some(Quote { ..base(n), amount: missing()? }) }
+""", "quote(self.n).is_none()", "unread gap: expression at AT", "error"),
     ("option propagates inside a generic call", """
 fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
 fn id<T>(x: T) -> T { x }
