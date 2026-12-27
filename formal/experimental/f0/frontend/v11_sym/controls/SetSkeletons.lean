@@ -2,6 +2,18 @@ import CheckSkeleton
 
 open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
+-- An unchanged slot should reduce without looking up its domain, even in a
+-- cube the kernel cannot unfold. A different slot still needs evidence.
+example (c : Cube) : c.fits [.cell 17] (.cell 0) (.cell 17) = true := rfl
+
+private def bits : Cube := ⟨List.replicate 2 (.fin [.bool false, .bool true]), []⟩
+
+example : bits.fits [.cell 0] (.cell 0) (.cell 1) = false := rfl
+example : bits.still 0 [true] [.cell 1] = false := rfl
+
+-- Distinct slots can still denote the same value after a split.
+example : ((bits.fix 0 (.bool true)).fix 1 (.bool true)).fits [.cell 0] (.cell 0) (.cell 1) = true := rfl
+
 /-- A member-only test can be enforced by the shape. Check every subset
 against the original invariant, including sets with a forbidden member. -/
 private def checkMembership (axis : Ty) (shape : Sv) (sk : Skeleton) : IO Unit := do
