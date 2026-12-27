@@ -1,0 +1,54 @@
+// Poll one member at a time until there is a veto or unanimous consent.
+// With an outstanding vote and no veto, another poll must be possible.
+type Member;
+type Vote = | Pending | Yes | No
+
+struct State {
+    votes: Map<Member, Vote>,
+    // One open slot lets a member cast a ballot.
+    slots: 0..=1,
+    published: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { votes: {m -> Pending for m: Member}, slots: 0, published: false }
+    }
+
+    fn decided(self) -> Bool {
+        all m: Member { self.votes[m] == Yes } || exists m: Member { self.votes[m] == No }
+    }
+
+    fn undecided(self) -> Bool {
+        exists m: Member { self.votes[m] == Pending } && !exists m: Member { self.votes[m] == No }
+    }
+
+    action next(self) -> State {
+        any {
+            { require self.decided(); self },
+            { require self.undecided(); Self { ..self, slots: 1 } },
+            any m: Member {
+                require self.slots == 1 && self.votes[m] == Pending;
+                any {
+                    Self { ..self, votes: self.votes.update(m, Yes), slots: 0 },
+                    Self { ..self, votes: self.votes.update(m, No), slots: 0 },
+                }
+            },
+            {
+                require all m: Member { self.votes[m] == Yes };
+                Self { ..self, published: true }
+            },
+        }
+    }
+
+    fn unanimous(self) -> Bool {
+        all m: Member { self.published ==> self.votes[m] == Yes }
+    }
+}
+
+model poll {
+    type Member = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::unanimous];
+}

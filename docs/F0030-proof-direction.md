@@ -180,7 +180,10 @@ Lean checks the effect of each alternative separately. For published
 managers update their own entries, while a transaction manager can
 write shared fields. With `--vary RM` the cutoff of three covers fault
 freedom, deadlock freedom and the declared `State::consistency` for
-every positive size. The command remains incomplete for `fairness@6`.
+every positive size. The [deadlock check](../formal/experimental/f0/frontend/v11_family/README.md#repeated-guards)
+needs only two managers because the decision guards test for a
+committed manager with opposite signs. The command remains incomplete
+for `fairness@6`.
 The `prove-cutoff` recipe checks this and a copy that permits conflicting
 decisions.
 

@@ -214,6 +214,9 @@ model m {
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
+            (stages.with_name("poll.spock"), "poll", "Member", "2", "unanimous",
+             "require all m: Member { self.votes[m] == Yes };",
+             "require exists m: Member { self.votes[m] == Yes };", 2),
             (stages.with_name("posters.spock"), "posters", "Artist", "2", "complete",
              "require self.sealed[a];", "require exists other: Artist { self.sealed[other] };", 1),
             (stages.with_name("assembly.spock"), "assembly", "Worker", "2", "complete",
@@ -334,6 +337,31 @@ model m {
             need(len(witness["trace"][-1]["state"]["signed"]) == 1, witness)
             refused = prove(broken, "document", "Signer", exit_code=15)
             need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
+        # Opposite votes are different tests. The second copy needs
+        # three separate witnesses to a deadlock, Yes, No and Pending.
+        poll = stages.with_name("poll.spock").read_text()
+        for size, edits in (
+            (2, [("!exists m: Member { self.votes[m] == No }", "!exists m: Member { self.votes[m] == Yes }")]),
+            (3, [("{east, west}", "{east, west, north}"),
+                 ("| Yes | No", "| Yes | No | Withdrawn"),
+                 ("== Yes } || exists m: Member { self.votes[m] == No",
+                  "!= Yes } || exists m: Member { self.votes[m] == Withdrawn"),
+                 ("require all m: Member { self.votes[m] == Yes };", "require all m: Member { self.votes[m] != Pending };"),
+                 ("Self { ..self, published: true }", "self")]),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                blocked = Path(temp) / "blocked.spock"
+                text = poll
+                for old, new in edits:
+                    need(text.count(old) == 1, old)
+                    text = text.replace(old, new)
+                blocked.write_text(text)
+                run = subprocess.run([binary, "check", blocked, "--model", "poll", "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+                refused = prove(blocked, "poll", "Member", exit_code=15)
+                need(not refused["checked"] and f"without a step, seen on {size} atoms" in refused["result"]["reason"], refused)
         # A complete replay at size three cannot see this action. Closure
         # still has to hold with four distinct desks.
         with tempfile.TemporaryDirectory() as temp:
