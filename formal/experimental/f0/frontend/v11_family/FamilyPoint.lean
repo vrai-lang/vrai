@@ -117,4 +117,49 @@ theorem points_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
     simp only [points, point_view W at_ (s := s) o.1 a, points_view W at_ (ss := ss) o.2 b]
 end
 
+/-- A point can occur on its own, and it has a set of possible peers.
+The proposer uses a single bit for each distinct point and a mask of bits
+for the points seen on *other* workers in the same state. No property of
+the tree or the bit assignment is trusted. -/
+inductive Peers where
+  | empty
+  | node (point : V) (bit mask : Nat) (left right : Peers)
+
+def Peers.lookup (v : V) : Peers → Nat × Nat
+  | .empty => (0, 0)
+  | .node x bit mask left right => match v.cmp x with
+    | .lt => lookup v left
+    | .eq => (bit, mask)
+    | .gt => lookup v right
+
+def Peers.allow (rows : Peers) (same : Bool) (x y : V) : Bool :=
+  let (bit, mask) := rows.lookup x
+  if same then !(bit == 0) else !((mask &&& (rows.lookup y).1) == 0)
+
+def Peers.keep (rows : Peers) (S : Sh) (N : Nat) (v : V) : Bool :=
+  (List.range N).all fun i => (List.range N).all fun j =>
+    rows.allow (i == j) (point i S v) (point j S v)
+
+theorem Peers.view {N is} {i j x y : Nat} {S : Sh} {v w} (rows : Peers) (W : Win N is)
+    (a : is[i]? = some x) (b : is[j]? = some y) (whole : S.whole = true) (r : Rel N is S v w) :
+    rows.allow (x == y) (point x S v) (point y S v) =
+      rows.allow (i == j) (point i S w) (point j S w) := by
+  rw [point_view W a whole r, point_view W b whole r]
+  by_cases e : x = y
+  · subst y
+    rw [W.unique a b]
+    simp
+  · have ne : i ≠ j := by
+      intro h
+      subst j
+      exact e (Option.some.inj (a.symm.trans b))
+    rw [beq_eq_false_iff_ne.mpr ne, beq_eq_false_iff_ne.mpr e]
+
+/-- Check one of these predicates for closure. The invariant itself is
+checked in every case, even when replay rejects unreachable states. -/
+inductive Replay where
+  | invariants
+  | workers (xs : List V)
+  | pairs (rows : Peers)
+
 end F0.V11.Family

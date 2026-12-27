@@ -92,6 +92,44 @@ def unfillAs (n : Nat) : List Act → List Act
 end
 end
 
+/-- Form a balanced search tree of points with the bits of their peers.
+The kernel rechecks the induced predicate even if this proposal is wrong. -/
+private def peerTree (entries : Array (V × Nat × Nat)) (start : Nat) : Nat → Peers
+  | 0 => .empty
+  | n + 1 =>
+    let left := n / 2
+    match entries[start + left]? with
+    | some (x, bit, mask) =>
+      .node x bit mask (peerTree entries start left) (peerTree entries (start + left + 1) (n - left))
+    | none => .empty
+termination_by n => n
+decreasing_by all_goals omega
+
+/-- Project the three-worker replay. A pair can be observed while a third
+worker acts, even when that pair cannot occur in a two-worker execution. -/
+private def pairViews (S : Sh) (states : List V) : Peers := Id.run do
+  let samples := states.map fun s => (List.range 3).map fun i => point i S s
+  let mut bits : Std.TreeMap V Nat V.cmp := ∅
+  for xs in samples do
+    for x in xs do
+      unless bits.contains x do bits := bits.insert x (1 <<< bits.size)
+  let mut masks : Std.TreeMap V Nat V.cmp := ∅
+  for xs in samples do
+    for (x, i) in xs.zipIdx do
+      for (y, j) in xs.zipIdx do
+        if i != j then masks := masks.insert x (masks.getD x 0 ||| bits.getD y 0)
+  let rows := bits.toArray.map fun (x, b) => (x, b, masks.getD x 0)
+  return peerTree rows 0 rows.size
+
+private def quotePeers : Peers → Lean.Expr
+  | .empty => mkConst ``Peers.empty
+  | .node x b m l r => mkApp5 (mkConst ``Peers.node) (toExpr x) (mkRawNatLit b) (mkRawNatLit m) (quotePeers l) (quotePeers r)
+
+private def quoteReplay : Replay → Lean.Expr
+  | .invariants => mkConst ``Replay.invariants
+  | .workers xs => mkApp (mkConst ``Replay.workers) (toExpr xs)
+  | .pairs rows => mkApp (mkConst ``Replay.pairs) (quotePeers rows)
+
 /-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/
 structure Model where
   at_ : Nat → Program
@@ -213,32 +251,42 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let free ← every fun N => do mkEq (mkApp K N) (toExpr ([] : List Constraint))
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
   let width := Family.bound fs ts shape program.next new.init program.invariants program.deadlock
-  let some b := width none
+  let some b := width .invariants
     | no "no fixed number of atoms decides a step"
   let at_ (k : Nat) : Program := { program with prog := { program.prog with funcs := fills k fs, acts := fillAs k ts } }
-  let candidate (rows : Option (List V)) : Model :=
+  let candidate (rows : Replay) : Model :=
     { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
-      keepE := mkAppN (mkConst ``retain) #[P, S, invs, toExpr rows], part := ns ++ `part }
-  let code := candidate none
+      keepE := mkAppN (mkConst ``retain) #[P, S, invs, quoteReplay rows], part := ns ++ `part }
+  let replay (k : Nat) : Option (List V) := do
+    let p := at_ k
+    let .done starts false := run p.prog budget [] (.call new.init []) | none
+    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | none
+    return states
+  let code := candidate .invariants
   let (rows, b, code) ← match code.fails new.init b with
-    | none => pure (none, b, code)
+    | none => pure (.invariants, b, code)
     | some (_, why) => do
       -- Try the one-worker execution graph. Only the values enter the proof.
       -- Lean still checks all starts, all combinations and all successors.
-      let p := at_ 1
-      let .done starts false := run p.prog budget [] (.call new.init []) | no why
-      let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | no why
-      let rows := some (states.map (point 0 shape))
+      let some states := replay 1 | no why
+      let rows := Replay.workers (states.map (point 0 shape))
       let some b := width rows | no why
       let retry := candidate rows
       if let some (count, _) := retry.fails new.init b then
-        no m!"{why}. The one-worker views do not suffice with {someAtoms count}"
-      pure (rows, b, retry)
+        let reason := m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+        let some samples := replay 3 | no reason
+        let pairs := Replay.pairs (pairViews shape samples)
+        let some limit := width pairs | no reason
+        let paired := candidate pairs
+        if let some (k, _) := paired.fails new.init limit then
+          no m!"{reason}. The pair views do not suffice with {someAtoms k}"
+        pure (pairs, limit, paired)
+      else pure (rows, b, retry)
   let grown := (pool shape code.keep 0).map (code.grown b 0)
   let (checked, _) ← (code.checked init b grown).run 0
   withCurrHeartbeats do
-  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, toExpr rows]) (toExpr (some b)))
-  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, toExpr rows, mkRawNatLit b, bounded, checked]
+  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, quoteReplay rows]) (toExpr (some b)))
+  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, quoteReplay rows, mkRawNatLit b, bounded, checked]
   declare (ns ++ `safe) (← safeGoal P K init) safe true
   -- How it is proved. The kernel has just checked that `bound` gives this number.
   logInfo m!"cutoff-enumeration (bound={b})"

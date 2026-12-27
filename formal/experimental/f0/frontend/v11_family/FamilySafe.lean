@@ -9,7 +9,7 @@ Take any number of atoms and any state that passes the cutoff filter. If its ste
 the step acts on, those that decide its guards, and those at which an invariant fails afterwards. `bound` computes how
 many that can be from the text of the model. The view of the state on these atoms passes the same filter, and the same step goes wrong there. So it is enough that there is no such small state (`Checked`,
 `safe_every`). The filter is either the declared invariants or membership of every worker’s view
-in a proposed one-worker closure. In both cases every retained state must satisfy the declared invariants.
+in a proposed closure of workers or pairs. Every retained state must satisfy the declared invariants.
 
 The number of atoms of the model is a variable throughout.
 -/
@@ -35,12 +35,13 @@ def nice (p : Prog) (invs : List Nat) (v : V) : Bool := invs.all fun i =>
   | _ => false
 
 /-- The normal cutoff checks preservation of the declared invariants.
-Alternatively, check that each worker stays in a finite replay, and check the
+Alternatively, check each worker or pair against a finite replay, and check the
 declared invariants on every combination that this allows. -/
-def retain (P : Nat → Program) (S : Sh) (invs : List Nat) (rows : Option (List V)) (N : Nat) (v : V) : Bool :=
+def retain (P : Nat → Program) (S : Sh) (invs : List Nat) (rows : Replay) (N : Nat) (v : V) : Bool :=
   match rows with
-  | none => nice (P N).prog invs v
-  | some xs => (List.range N).all fun i => mem (point i S v) xs
+  | .invariants => nice (P N).prog invs v
+  | .workers xs => (List.range N).all fun i => mem (point i S v) xs
+  | .pairs peers => peers.keep S N v
 
 abbrev FilterAt := Nat → V → Bool
 
@@ -80,11 +81,14 @@ def widD (fs : List Core) (ts : List Act) (S : Sh) (next : Nat) (stuck : Bool) :
   if stuck then ((nth ts next).bind (widB fs ts 1000 [S])).map (·.getD 0) else some 0
 
 /-- A failed successor filter needs either the witnesses for an invariant
-failure or just one absent worker view. The invariant itself is always checked
+failure or one missing view of a worker or pair. The invariant itself is always checked
 on current states, so its full width still enters the bound. -/
-def filterWidth (rows : Option (List V)) (i : Nat) : Nat := if rows.isSome then 1 else i
+def filterWidth (rows : Replay) (i : Nat) : Nat := match rows with
+  | .invariants => i
+  | .workers _ => 1
+  | .pairs _ => 2
 
-def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) (rows : Option (List V)) : Option Nat :=
+def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) (rows : Replay) : Option Nat :=
   match widI fs S invs, (nth ts next).bind (widA fs ts S 1000 [S]), widD fs ts S next stuck, nth ts init with
   | some i, some w, some d, some (.ret e) => match widA fs ts S 1000 [] (.ret e) with
     | some u =>
@@ -336,11 +340,11 @@ def LocalFilter (S : Sh) (keep : FilterAt) (m : Nat) : Prop :=
       ∀ w, Rel N js S v w → keep js.length w = false)
 
 theorem retain_local (T : ∀ N, (P N).prog.funcs = fills N fs) {m} (hi : widI fs S invs = some m)
-    (whole : S.whole = true) (rows : Option (List V)) :
+    (whole : S.whole = true) (rows : Replay) :
     LocalFilter S (retain P S invs rows) (filterWidth rows m) := by
   cases rows with
-  | none => exact fun _ v => nice_view T hi v
-  | some xs =>
+  | invariants => exact fun _ v => nice_view T hi v
+  | workers xs =>
     intro N v
     simp only [retain, List.all_eq_true, List.mem_range, List.all_eq_false]
     constructor
@@ -352,6 +356,23 @@ theorem retain_local (T : ∀ N, (P N).prog.funcs = fills N fs) {m} (hi : widI f
       refine ⟨[i], Nat.le_refl 1, by simpa using hi, fun js W sub w r => ?_⟩
       obtain ⟨j, at_⟩ := List.mem_iff_getElem?.mp (sub i (by simp))
       exact ⟨j, (List.getElem?_eq_some_iff.mp at_).1, by rwa [← point_view W at_ whole r]⟩
+  | pairs rows =>
+    intro N v
+    simp only [retain, Peers.keep, List.all_eq_false, Bool.not_eq_true, List.mem_range]
+    simp only [List.all_eq_true, List.mem_range]
+    constructor
+    · intro good js W w r j hj k hk
+      have a := List.getElem?_eq_getElem hj
+      have b := List.getElem?_eq_getElem hk
+      rw [← rows.view W a b whole r]
+      exact good _ (W.small _ (List.mem_of_getElem? a)) _ (W.small _ (List.mem_of_getElem? b))
+    · rintro ⟨x, hx, y, hy, bad⟩
+      refine ⟨[x, y], Nat.le_refl 2, ?_, fun js W sub w r => ?_⟩
+      · simp [hx, hy]
+      obtain ⟨j, a⟩ := List.mem_iff_getElem?.mp (sub x (by simp))
+      obtain ⟨k, b⟩ := List.mem_iff_getElem?.mp (sub y (by simp))
+      exact ⟨j, (List.getElem?_eq_some_iff.mp a).1, k, (List.getElem?_eq_some_iff.mp b).1,
+        by rwa [← rows.view W a b whole r]⟩
 
 theorem pool_view {keep m} (locality : LocalFilter S keep m) (whole : S.whole = true) {v}
     (fits : Fits N S v) (good : keep N v = true) : ∀ n (is : List Nat), is.length = n → Win N is →

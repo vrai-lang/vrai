@@ -132,6 +132,20 @@ the source invariants, avoid faults and gaps, have a step when required, and
 keep every successor's views in the list. Missing reachable views therefore
 block the proof.
 
+If one-worker views fail, the command tries pairs from a three-worker
+execution graph with the same 10,000-state limit. A third worker can change
+a shared field without acting on either member of the pair. In
+`controls/meeting.spock`, for example, the two unreserved desks can see
+a meeting in progress while a third desk holds the reservation.
+
+For each observed worker view, the proposal records which other views it
+occurred with. Two distinct workers may have equal views, so the proposal
+records that possibility only when two workers in the same state have
+that view. Seeing a single worker is insufficient. Lean checks the resulting
+predicate for all small states as before. A missing pair needs at most
+two witnesses. The projection lemma preserves both workers' views and
+whether the indices are equal. The replay size is independent of the cutoff.
+
 For `two_phase`, a missing view needs one witness in addition to the acting
 manager, and inconsistent decisions need two managers. The bound is two.
 `safe_every` lifts these checks to arbitrary positive `N` using the fact that
@@ -146,7 +160,7 @@ under Lean's default heartbeat limit.
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
-| `FamilyPoint` | a retained worker has the same one-worker view |
+| `FamilyPoint` | retained workers have the same views and pair test |
 | `FamilySafe` | `safe_every` |
 
 The same theorems apply to any program in the fragment. A refusal can report
@@ -298,7 +312,7 @@ Each of these is refused, and none is read wrongly:
   guard that is true only because of some atom among all, such as `exists a: T` as an invariant or `all` under `exists`
   (`controls/some.spock`). The other method covers both;
 - a state that holds something other than Booleans, structs, variants, sets of those, and maps from `T`;
-- an invariant that needs additional clauses when the one-worker views fail to
+- an invariant that needs additional clauses when both replay checks fail to
   close under steps or allow a bad combination. Authors can supply clauses
   in `inductive` or, for the cutoff, in `invariants`.
 

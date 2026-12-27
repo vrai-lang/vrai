@@ -38,17 +38,20 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
-        for source, model, axis, anchor, invariant, guard, weakened in (
+        meeting = stages.with_name("meeting.spock")
+        for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
-             " && all rm: RM { rm in self.tm_prepared }", ""),
+             " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
-             "require exists k: Job { k in self.issued };"),
+             "require exists k: Job { k in self.issued };", 2),
+            (meeting, "council", "Desk", "3", "one_speaker",
+             "require !exists other: Desk { other in self.reserved };", "", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
             need(row["varying"][0]["anchor"] == anchor and row["varying"][0]["domain"] == "1..", row)
             need(set(row["checked"]) == {"fault freedom", "deadlock freedom", f"State::{invariant}"}, row)
-            need(not row["omissions"] and row["result"]["detail"] == "cutoff-enumeration (bound=2)", row)
+            need(not row["omissions"] and row["result"]["detail"] == f"cutoff-enumeration (bound={bound})", row)
             print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
             need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
             with tempfile.TemporaryDirectory() as temp:
@@ -64,6 +67,22 @@ def main(binary: Path, group: str = "") -> None:
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        # A complete replay at size three cannot see this action. Closure
+        # still has to hold with four distinct desks.
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "four.spock"
+            extra = """any a: Desk, b: Desk, c: Desk, d: Desk {
+                require a != b && a != c && a != d && b != c && b != d && c != d;
+                Self { ..self, speaking: self.speaking | {a, b} }
+            },"""
+            broken.write_text(meeting.read_text().replace("self.begin(),", "self.begin(), " + extra)
+                              .replace("{north, east, west}", "{north, east, west, south}"))
+            run = subprocess.run([binary, "check", broken, "--model", "council", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"] == {"kind": "invariant", "name": "State::one_speaker"}, report)
+            refused = prove(broken, "council", "Desk", exit_code=15)
+            need(not refused["checked"] and "pair views do not suffice with 4 atoms" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 
