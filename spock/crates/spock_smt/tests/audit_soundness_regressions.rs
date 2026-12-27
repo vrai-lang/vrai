@@ -2440,3 +2440,53 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn map_walks_require_a_defined_exit_and_a_fixed_receiver() {
+    let check = |stop: bool, target: &str, expected: i64, token: &str| {
+        let source = format!(
+            r#"
+            type Key = 1..=3;
+            struct State {{ done: Map<Key,Bool>, link: Map<Key,Option<Key>>, ok: Bool }}
+            impl State {{
+                fn follow(self, k: Key, t: Int) -> Key {{
+                    if self.done[k] {{ k }} else {{
+                        match self.link[k] {{
+                            Some(v) => self.follow(v,{token}),
+                            None => k,
+                        }}
+                    }}
+                }}
+                action init() -> State {{ State {{
+                    done: {{1 -> false, 2 -> false, 3 -> {stop}}},
+                    link: {{1 -> Some(2), 2 -> Some(3), 3 -> {target}}},
+                    ok: true,
+                }} }}
+                action next(self) -> State {{
+                    require self.done == {{1 -> false, 2 -> false, 3 -> {stop}}};
+                    require self.link == {{1 -> Some(2), 2 -> Some(3), 3 -> {target}}};
+                    Self {{ ..self, ok: self.follow(1,0) == {expected} }}
+                }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (stop, target) in [(true, "Some(1)"), (false, "None")] {
+        assert_eq!(check(stop, target, 3, "t"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(true, "Some(1)", 2, "t");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(false, "Some(1)", 1, "t");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check(true, "Some(1)", 3, "t + 1");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

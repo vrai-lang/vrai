@@ -2913,6 +2913,7 @@ enum ValOrigin {
 enum Countdown {
     Integer { function: FnId, value: i64 },
     Set { function: FnId, max_size: usize },
+    Walk { function: FnId, remaining: usize },
 }
 
 struct ExprCtx<'a, 'p> {
@@ -3865,6 +3866,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     self.enc.recursive_calls_left -= 1;
                     // Evaluate every actual, even on the base case, and carry its checks.
                     return self.inline_call_with(*fid, args, |inner, _| {
+                        if matches!(countdown, Countdown::Walk { remaining: 0, .. }) {
+                            // Every previous key must have been present for
+                            // evaluation to reach here. A new key is missing
+                            // or repeats an identical call. Neither can return.
+                            inner.emit_eval_check(
+                                "recursive map walk has no defined exit",
+                                "false".to_owned(),
+                            );
+                        }
                         inner.countdown = Some(countdown);
                         inner.expr(arm)
                     });
@@ -6279,6 +6289,64 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         Ok(format!("(+ 0 {})", terms.join(" ")))
     }
 
+    /// The first operation on every path reads a fixed map at the
+    /// current key. Only that key may change in a tail call. A terminating
+    /// walk therefore visits at most as many keys as the map can contain.
+    fn map_walk(&self, fid: FnId, args: &[Expr]) -> Option<(Countdown, &'p Expr)> {
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+        let ExprKind::Index(map, node) = &cond.kind else { return None };
+        let ExprKind::Field(owner, field) = &map.kind else { return None };
+        let ExprKind::Local(key) = node.kind else { return None };
+        let ExprKind::Match { scrutinee, arms } = &otherwise.kind else { return None };
+        let receiver = f.locals.first()?.ty;
+        let Type::Def(id) = self.enc.p.tys[receiver.index()] else { return None };
+        let TypeDefKind::Struct(fields) = &self.enc.p.types[id.index()].kind else { return None };
+        let Type::Map(domain, _) = self.enc.p.tys[fields.get(*field as usize)?.ty.index()] else {
+            return None;
+        };
+        let current = |x: &Expr| matches!(x.kind, ExprKind::Local(l) if l == key);
+        if !matches!(owner.kind, ExprKind::Local(LocalId(0)))
+            || key.0 == 0
+            || key.0 >= f.params
+            || !current(then)
+            || !matches!(self.enc.p.tys[domain.index()], Type::Range { .. })
+        {
+            return None;
+        }
+        let mut pure = true;
+        scrutinee.visit(&mut |e| {
+            pure &= match &e.kind {
+                ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) => true,
+                ExprKind::Call(id, _) => !self.enc.p.fns[id.index()].recursive,
+                _ => false,
+            }
+        });
+        if !pure
+            || !arms.iter().all(|(_, arm)| {
+                current(arm)
+                    || matches!(&arm.kind, ExprKind::Call(id, xs) if *id == fid
+                && xs.iter().enumerate().all(|(i,x)| matches!(x.kind, ExprKind::Local(l)
+                    if i == key.index() || i == l.index())))
+            })
+        {
+            return None;
+        }
+        let remaining = match self.countdown {
+            None if self.expr_within_ty(args.first()?, receiver) => {
+                self.enc.domain_type_elements(domain, 8)?.len()
+            }
+            Some(Countdown::Walk { function, remaining }) if function == fid => {
+                remaining.checked_sub(1)?
+            }
+            _ => return None,
+        };
+        Some((
+            Countdown::Walk { function: fid, remaining },
+            if remaining == 0 { then } else { &f.body },
+        ))
+    }
+
     /// Specialize a countdown at function entry. The exact
     /// parameter belongs to this call frame, never to an arbitrary local with
     /// the same ID in a helper. No approximation at the expansion limit:
@@ -6286,6 +6354,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     fn countdown_arm(&self, fid: FnId, args: &[Expr]) -> Option<(Countdown, &'p Expr)> {
         if self.enc.recursive_calls_left == 0 {
             return None;
+        }
+        if let Some(walk) = self.map_walk(fid, args) {
+            return Some(walk);
         }
         let f = &self.enc.p.fns[fid.index()];
         let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };

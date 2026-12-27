@@ -405,6 +405,8 @@ Both routes can inline a helper whose outer conditional compares an exact intege
 
 For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness, choose a member unconditionally in the nonempty arm and remove that member before recurring. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
 
+A deterministic recursive walk can start each call by reading a Boolean map at the current key and either return the key or follow a link. The receiver must satisfy its type bounds, the map key range must contain at most eight values, and every argument except the key must remain fixed. Reaching another call after exhausting that range fails an evaluation obligation. The key must be missing or the call repeats without reaching an exit.
+
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
