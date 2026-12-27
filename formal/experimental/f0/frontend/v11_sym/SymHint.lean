@@ -934,8 +934,13 @@ def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
     | some .int => true
     | _ => false
   -- For each group of cells that vary together, what the facts have at each value.
+  -- A zero value contributes the same row for every cell. Keep it in
+  -- its original position, including when it is the only possible value.
+  let zero := Array.replicate n (0 : Int)
   let plain := cells.filterMap fun i => match nth c.doms i with
-    | some (.fin vs) => some (vs.map fun v => facts.map fun f => coef f i * num v)
+    | some (.fin vs) => some (vs.map fun v =>
+      let k := num v
+      if k == 0 then zero else facts.map fun f => coef f i * k)
     | _ => none
   let marks := cells.filterMap fun i => match nth c.doms i with
     | some (.mark j vs) => some (i, j, vs)
