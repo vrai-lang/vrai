@@ -149,6 +149,7 @@ under Lean's default heartbeat limit.
 | `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
 | `FamilyCells` | a simultaneous assignment for each value in a finite view |
+| `FamilyGuards` | checking that a guard returns a Boolean when either value suffices |
 | `FamilyCarry` | transferring an invariant test when the operands are unchanged |
 | `FamilyBranches` | independent checks of action alternatives, including progress |
 | `FamilyCellSteps` | step preservation for all assignments in a group |
@@ -216,6 +217,14 @@ The checker can exclude an unsuccessful alternative only on assignments
 where Lean establishes that the input fails the invariant. A pending
 question about the input needs a split. Enabling that update between
 distinct ports gives a violation on two ports.
+
+In [the scanner model](controls/scanners.spock), each new reading gets
+a review mark. A marked reading satisfies the implication whether or
+not it differs from the baseline. Lean checks that both operands of
+the comparison evaluate successfully. The guard therefore returns a
+Boolean. Only then can agreement of both paths establish the result
+without deciding which path runs. An unsupported or faulty guard
+cannot be skipped this way.
 
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.

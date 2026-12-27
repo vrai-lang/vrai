@@ -69,6 +69,8 @@ def main(binary: Path, group: str = "") -> None:
              "require i == j;", "require true;", 3),
             (stages.with_name("signals.spock"), "signals", "Port", "2", "synchronized",
              "require !self.send;", "require !self.send || i != j;", 3),
+            (stages.with_name("scanners.spock"), "scanners", "Scanner", "2", "marked",
+             "require i == j;", "require true;", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

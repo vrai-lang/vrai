@@ -1,4 +1,4 @@
-import FamilyCells
+import FamilyGuards
 
 /-!
 # Preserving a predicate through unchanged operands
@@ -15,8 +15,8 @@ def ReadsBool (p : Prog) (ρ : Nat → V) (n : Nat) (env : List Sv) (e : Core) (
   eval p n (insts ρ env) e = .ok (.bool b)
 
 def settled (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (e : Core) (b : Bool) : Bool :=
-  match (sev p c n env e).bind (Sv.truth c) with
-  | .ok a => a == b
+  match answer p c env n e with
+  | .known a => a == b
   | _ => false
 
 theorem settled_ok {p c n env e b ρ} (sat : c.Sat ρ) (h : settled p c n env e b = true) :
@@ -24,13 +24,9 @@ theorem settled_ok {p c n env e b ρ} (sat : c.Sat ρ) (h : settled p c n env e 
   unfold settled at h
   split at h <;> try cases h
   rename_i a z
-  rw [eq_of_beq h] at z
-  cases k : sev p c n env e with
-  | ok s =>
-    rw [k] at z
-    unfold ReadsBool
-    rw [insts_map, sev_ok sat k, truth_sound sat (s := s) z]
-  | need | fault => rw [k] at z; cases z
+  have t := answer_ok (p := p) (env := env) sat n e
+  rw [z, eq_of_beq h] at t
+  exact t
 
 def sameInput (p : Prog) (c : Cube) (n : Nat) (old new : List Sv) (e : Core) : Bool :=
   match sev p c n old e, sev p c n new e with

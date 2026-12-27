@@ -183,7 +183,10 @@ also follow from the same test on an input element when Lean checks
 equality of all its operands. For a conditional, Lean can check the
 guard and chosen result on each possible input path separately. A
 failed alternative may only be dismissed on inputs that Lean shows
-violate the declared invariant. The method remains `cutoff-enumeration`.
+violate the declared invariant. If both branches of a conditional
+give the same Boolean, a proof that the guard itself returns a Boolean
+can suffice without choosing its value. The method remains
+`cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
