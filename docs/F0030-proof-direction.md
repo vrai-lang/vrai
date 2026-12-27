@@ -175,7 +175,13 @@ combination it admits satisfies the same checks. Lean also checks that
 a tree lookup can accept a worker's view only if that view occurs in
 the tree. This holds regardless of how the proposer ordered the tree.
 
-Lean checks the effect of each alternative separately. For published
+Lean checks the effect of each alternative separately. When a worker
+[updates only its own entries](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries),
+a branch that returns the input state cannot break successor closure.
+The election control in `prove-cutoff` checks both the saving and a
+broken return that changes the winner.
+
+For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
 managers update their own entries, while a transaction manager can
 write shared fields. With `--vary RM` the cutoff of three covers fault

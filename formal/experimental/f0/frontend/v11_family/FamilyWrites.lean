@@ -280,11 +280,128 @@ private theorem unchanged {ts ss} (ta : p.acts = fillAs N ts) (hi : i < N) (miss
       exact unchanged ta hi miss r h (t.pass ev .nil) H
     · cases h
 
+/-- Only the tracked input state can certify an unchanged return. -/
+private def stutters (slots : List Slot) : Act → Bool
+  | .ret e => match slot slots e with
+    | .state => true
+    | _ => false
+  | _ => false
+
+/-- A state-changing return can only take a non-stuttering path. Require
+zero additional witnesses for each guard along such a path. -/
+private def changesLocal (fs : List Core) (ts : List Act) (S : Sh) :
+    Nat → List Sh → List Slot → Act → Bool
+  | 0, _, _, _ => false
+  | n+1, Γ, slots, a => match a with
+    | .require c a => match wid fs n Γ c with
+      | some w => w.t.getD 0 == 0 && changesLocal fs ts S n Γ slots a
+      | _ => false
+    | .ite c a b => match wid fs n Γ c with
+      | some w =>
+        (stutters slots a || (w.t.getD 0 == 0 && changesLocal fs ts S n Γ slots a)) &&
+        (stutters slots b || (w.f.getD 0 == 0 && changesLocal fs ts S n Γ slots b))
+      | _ => false
+    | .arms bs => bs.all (changesLocal fs ts S n Γ slots)
+    | .call f es => match infs (inf n Γ) es, nth ts f with
+      | some ss, some b => changesLocal fs ts S n ss.reverse (pass slots es []) b
+      | _, _ => false
+    | a => match widA fs ts S (n+1) Γ a with
+      | some w => w.to == 0
+      | _ => false
+
+private theorem changed {a k u slots} (t : Tracks v i slots env) (diff : u ≠ v)
+    (step : Has (run p k env (fillA N a)) (.to u)) : stutters slots a = false := by
+  cases k with
+  | zero => cases step
+  | succ k =>
+    unfold stutters
+    split <;> try rfl
+    rename_i e
+    split <;> try rfl
+    rename_i src
+    change Has (Run.after (eval p k env (fill N e)) fun x => .done [x] false) (.to u) at step
+    obtain ⟨x, ev, mem⟩ := after step
+    cases List.mem_singleton.mp mem
+    have same := t.read ev
+    rw [src] at same
+    exact (diff same).elim
+
+private theorem changes_seen {P : Nat → Prog} {fs ts S u}
+    (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts) (diff : u ≠ v) :
+    ∀ {n Γ slots a k env}, changesLocal fs ts S n Γ slots a = true → n ≤ k →
+      Tracks v i slots env → Has (run (P N) k env (fillA N a)) (.to u) →
+      Seen N Γ env (some 0) fun is vs =>
+        Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u)
+  | 0, _, _, _, _, _, h, _, _, _ => by cases h
+  | n+1, Γ, slots, a, k, env, h, le, t, step => by
+    obtain ⟨k, rfl⟩ : ∃ j, k = j+1 := ⟨k-1, by omega⟩
+    have le := Nat.le_of_succ_le_succ le
+    unfold changesLocal at h
+    split at h
+    · rename_i c a
+      split at h <;> try cases h
+      rename_i wc hc
+      obtain ⟨zero, body⟩ := Bool.and_eq_true_iff.mp h
+      change Has (onBool (eval (P N) k env (fill N c)) (fun _ => run (P N) k env (fillA N a))
+        (fun _ => .done [] false) (.done [] true) .gap) (.to u) at step
+      refine branch_seen (S := S) (wid_seen T hc) le
+        (f' := fun is vs _ => run (P is.length) k vs (fillA is.length a))
+        (g' := fun _ _ _ => .done [] false) step (fun _ => rfl)
+        (fun H => ⟨0, changes_seen T ta diff body le t H, ?_⟩)
+        (fun H => by cases H) (fun ne => (ne u rfl).elim)
+      exact Nat.le_of_eq (beq_iff_eq.mp zero)
+    · rename_i c a b
+      split at h <;> try cases h
+      rename_i wc hc
+      obtain ⟨yes, no⟩ := Bool.and_eq_true_iff.mp h
+      change Has (onBool (eval (P N) k env (fill N c)) (fun _ => run (P N) k env (fillA N a))
+        (fun _ => run (P N) k env (fillA N b)) (.done [] true) .gap) (.to u) at step
+      refine branch_seen (S := S) (wid_seen T hc) le
+        (f' := fun is vs _ => run (P is.length) k vs (fillA is.length a))
+        (g' := fun is vs _ => run (P is.length) k vs (fillA is.length b))
+        step (fun _ => rfl) ?_ ?_ (fun ne => (ne u rfl).elim)
+      · intro H
+        rw [changed t diff H, Bool.false_or] at yes
+        obtain ⟨zero, body⟩ := Bool.and_eq_true_iff.mp yes
+        exact ⟨0, changes_seen T ta diff body le t H, Nat.le_of_eq (beq_iff_eq.mp zero)⟩
+      · intro H
+        rw [changed t diff H, Bool.false_or] at no
+        obtain ⟨zero, body⟩ := Bool.and_eq_true_iff.mp no
+        exact ⟨0, changes_seen T ta diff body le t H, Nat.le_of_eq (beq_iff_eq.mp zero)⟩
+    · rename_i bs
+      change Has (runs (run (P N) k env) (fillAs N bs)) (.to u) at step
+      obtain ⟨_, m, H⟩ := has_runs step
+      obtain ⟨b, mb, rfl⟩ := mem_fillAs m
+      refine (changes_seen T ta diff (List.all_eq_true.mp h b mb) le t H).mono (.refl _) ?_
+      exact fun is vs _ _ s => shown_runs (f := run (P is.length) k vs) (fillAs_mem mb) s
+    · rename_i f es
+      split at h <;> try cases h
+      rename_i ss b args src
+      simp only [run_filled_call ta src k es] at step ⊢
+      obtain ⟨xs, ev, H⟩ := after step
+      have tracks := t.pass ev .nil
+      rw [frame_eq, List.append_nil] at tracks
+      obtain ⟨m, W, eq, len, see⟩ := changes_seen T ta diff h le tracks H
+      refine ⟨m, W, eq, len, fun is win sub vs R => ?_⟩
+      have rel := infs_rel (p := P N) (q := P is.length) win le R args
+      rw [ev] at rel
+      dsimp only
+      generalize evals (eval (P is.length) k vs) (fills is.length es) = r at rel ⊢
+      cases r <;> try exact rel.elim
+      exact see is win sub _ (relAll_reverse rel)
+    · split at h <;> try cases h
+      rename_i w hw
+      rw [← beq_iff_eq.mp h]
+      exact widA_seen T ta hw (k+1) (Nat.succ_le_succ le) env (.to u) step
+
+private def changeCost (fs : List Core) (ts : List Act) (S : Sh) (n : Nat) (a : Act) (w : Nat) :=
+  if changesLocal fs ts S n [.atom, S] [.actor, .state] a then 0 else w
+
 /-- Only a successful successor may omit the acting worker. -/
-private def singleCost (n : Nat) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
+private def singleCost (fs : List Core) (n : Nat) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
   match a, S with
   | .any everyAtom b, .data [ss] =>
-    if localWrites ts ss n [.actor, .state] b then w.to - 1 else w.to
+    if localWrites ts ss n [.actor, .state] b then changeCost fs ts S n b (w.to - 1) else w.to
   | _, _ => w.to
 
 /-- A retained actor gives the usual transition. An omitted actor gives
@@ -294,7 +411,7 @@ private theorem single {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List
     (hw : widA fs ts S (n+2) Γ a = some w) (le : n+2 ≤ k)
     (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
     (step : Has (run (P N) k env (fillA N a)) (.to u)) :
-    Seen N Γ env (some (singleCost (n+1) ts S a w)) fun is vs =>
+    Seen N Γ env (some (singleCost fs (n+1) ts S a w)) fun is vs =>
       Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u) ∨
       ∃ y ∈ vs, Rel N is S u y := by
   have plain := (widA_seen T ta hw k le env (.to u) step).mono (.refl _) (Q := fun is vs =>
@@ -314,9 +431,22 @@ private theorem single {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List
   obtain ⟨_, m, H⟩ := has_runs step
   obtain ⟨i, mi, rfl⟩ := List.mem_map.mp m
   have hi := List.mem_range.mp mi
-  obtain ⟨n, W, eq, len, showIt⟩ := widA_seen T ta body (k+1) (by omega) [atomV i, v] (.to u) H
+  by_cases diff : u = v
+  · refine .always fun is vs _ R => ?_
+    obtain ⟨_, y, _, _, e, rfl, r, _, rfl⟩ := R
+    cases e
+    exact .inr ⟨y, List.mem_cons_self, diff.symm ▸ r⟩
+  have seen : Seen N [.atom, .data [ss]] [atomV i, v]
+      (some (changeCost fs ts (.data [ss]) (n+1) b width.to)) fun is vs =>
+        Shown N is (.data [ss]) (run (P is.length) (k+1) vs (fillA is.length b)) (.to u) := by
+    unfold changeCost
+    split
+    · rename_i ok
+      exact changes_seen (i := i) T ta diff ok (by omega) (.cons rfl (.cons rfl .nil)) H
+    · exact widA_seen T ta body (k+1) (by omega) [atomV i, v] (.to u) H
+  obtain ⟨_, W, eq, len, showIt⟩ := seen
   cases eq
-  refine ⟨width.to, W, rfl, len, fun is win kept vs R => ?_⟩
+  refine ⟨_, W, rfl, len, fun is win kept vs R => ?_⟩
   by_cases has : i ∈ is
   · obtain ⟨j, at_⟩ := List.mem_iff_getElem?.mp has
     have see := showIt is win kept (atomV j :: vs) ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩
@@ -331,14 +461,14 @@ private theorem single {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List
 /-- Each alternative has its own actor and write check. Other
 alternatives still pay their full cost for a successor. -/
 private def alternative (fs : List Core) (ts : List Act) (S : Sh) (a : Act) : Option Wa :=
-  (widA fs ts S 999 [S] a).map fun w => { w with to := singleCost 998 ts S a w }
+  (widA fs ts S 999 [S] a).map fun w => { w with to := singleCost fs 998 ts S a w }
 
 def cost (fs : List Core) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
   match a with
   | .arms bs => match widArms (alternative fs ts S) bs with
     | some u => u.to
     | none => w.to
-  | a => singleCost 999 ts S a w
+  | a => singleCost fs 999 ts S a w
 
 theorem successor {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
     (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts)

@@ -214,6 +214,8 @@ model m {
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
+            (stages.with_name("election.spock"), "election", "Worker", "2", "unique",
+             "} else {\n            self", "} else {\n            Self { ..self, flags: self.flags.update(w, true) }", 2),
             (stages.with_name("poll.spock"), "poll", "Member", "2", "unanimous",
              "require all m: Member { self.votes[m] == Yes };",
              "require exists m: Member { self.votes[m] == Yes };", 2),

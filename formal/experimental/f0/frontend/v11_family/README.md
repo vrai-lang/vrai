@@ -276,6 +276,15 @@ the same filter, so the successor cannot fail on that view. This saves
 one witness for successor checks. Faults, gaps, deadlock, state shapes
 and initial states still have their ordinary checks.
 
+A guard can also need a witness just to return the input unchanged.
+For [election](controls/election.spock), trying to win when somebody
+has already won takes that path. Because the input passed the filter,
+only a state-changing return can break closure. Lean checks that each
+such path needs no extra witness in a view retaining the actor. It
+recognizes an unchanged branch only when the return refers to the
+tracked input. Two workers suffice to prove uniqueness. The CLI recipe
+`prove-cutoff` rejects a copy that raises a second flag on that branch.
+
 For a choice among actions, Lean takes the largest successor cost
 after checking each alternative separately. A worker updating a
 single bin can save a witness even if a different action closes
@@ -284,7 +293,8 @@ An alternative that closes the lock must still pay for every witness
 it needs.
 
 In [two-phase commit with a backup](../../../../../spock/specs/two_phase_btm.spock),
-each resource manager writes only its own entries. The two transaction
+each resource manager writes only its own entries. A failed attempt to
+become the first failed manager returns the input. The two transaction
 managers can update shared state. A successor needs at most one
 witness besides the two for a failed pair check. With the shared
 guard and short-circuit rules, only two managers are needed for
