@@ -251,8 +251,13 @@ number of alternatives and the number of starts they produce. Only use
 the existing literal for the raw output when compaction removed nothing. -/
 def loadPieces (s : Subject) : Option Json := do
   let p := s.context.base
-  guard (s.listing.isSome && p.starts.length > 1024)
+  let listed := s.listing.isSome
+  guard (if listed then p.starts.length > 1024 else s.steps.isSome)
   let (_, c) ← (F0.V11.Loads.choiceOf s.graph s.model p).toOption
+  -- A bind can discard most of a wide choice after doing the work.
+  -- For the single load, size reductions by inputs as well as outputs.
+  unless listed do
+    guard (!c.stack.isEmpty && c.values.length >= 256 && c.values.length > 2 * p.starts.length)
   let mut parts := #[]
   let mut size := 0
   let mut count := 0
@@ -261,7 +266,7 @@ def loadPieces (s : Subject) : Option Json := do
     let .done vs false := c.run p.prog [x] | none
     size := size + vs.length
     count := count + 1
-    if size >= 512 then
+    if (if listed then size >= 512 else count >= 4 || size > 0) then
       parts := parts.push (count, size)
       total := total + size
       size := 0

@@ -2005,6 +2005,21 @@ model counter {
             self.recompiled("missing last choice in " + module, job, module,
                             "first context.base.starts 32 35 32 33", "first context.base.starts 32 34 32 33", "(kernel)")
 
+        # A temporal property without a step listing needs just the original
+        # initializer. Its filtered choices can be proved in imported leaves.
+        text = text.replace("step_properties = [State::same]", "properties = [State::stays]")
+        text = text.replace("    fn same", "    fn stays() -> Temporal { always(State::bounded) }\n    fn same")
+        self.place("single.spock", text)
+        job, inputs = self.job("single-starts", "single.spock", "counter", self.home,
+                               engine=self.exported("single.spock", "counter", cwd=self.home))
+        plan = json.loads((job / "plan.json").read_bytes())
+        assert plan["route"] == "slots" and plan["temporal"] and not plan["listedSteps"], plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2, loads=[[32, 32], [35, 33]])))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        self.recompiled("missing last initial state", job, "Leaf0",
+                        "first context.base.starts 32 35 32 33", "first context.base.starts 32 35 32 32", "(kernel)")
+
         # The same within a constraint, which excludes the step from 70 to 71. The properties judge it anyway.
         text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
         text = text.replace("<= 8", "<= 70").replace("    fn low", "    fn turns(self, next: State) -> Bool { {} }\n    fn low")

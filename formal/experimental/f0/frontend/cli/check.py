@@ -1354,8 +1354,10 @@ theorem m{at} : Refines {of} t t{at} := checked{at}.2.2
 INITIAL = "theorem initial : readC subject model = .ok context := kernel_rfl%\n"
 
 
-def initial_pieces(cuts: list[list[int]]) -> tuple[str, str]:
-    """Check both executions of init against the ordered starts, one choice range at a time."""
+def initial_pieces(cuts: list[list[int]], listed: bool) -> tuple[str, str, dict[str, str]]:
+    """Check each execution of init against the ordered starts, one choice range at a time."""
+    leaves: dict[str, str] = {}
+
     def run(name: str, program: str, place: str) -> str:
         text = f"""theorem {name}Choice : Loads.focus {program} budget [] [] (.call {place} []) =
     some first := kernel_rfl%
@@ -1364,8 +1366,14 @@ def initial_pieces(cuts: list[list[int]]) -> tuple[str, str]:
         pieces = []
         for index, (n, k) in enumerate(cuts):
             piece = f"{name}Piece{index}"
-            text += (f"theorem {piece} : Loads.Piece {program} first context.base.starts "
+            proof = (f"theorem {piece} : Loads.Piece {program} first context.base.starts "
                      f"{i} {n} {a} {k} := Loads.piece kernel_rfl%\n")
+            if listed:
+                text += proof
+            else:
+                # A single surviving alternative can require many intermediate states.
+                leaf = f"Leaf{index // 4}"
+                leaves[leaf] = leaves.get(leaf, "") + proof
             pieces.append(piece)
             i += n
             a += k
@@ -1378,19 +1386,25 @@ def initial_pieces(cuts: list[list[int]]) -> tuple[str, str]:
 def first : Loads.Choice := firstChoice%
 theorem around : Loads.AroundC subject model context place :=
   Loads.aroundC askedOf% kernel_rfl% fun _ => kernel_rfl%
-""" + run("entered", "context.base.prog", "place")
+"""
+    entered = run("entered", "context.base.prog", "place")
+    if not listed:
+        return base, entered + """theorem initial : readC subject model = .ok context :=
+  (Loads.boundC (scope := scope) around entered nofun kernel_rfl%).1
+""", leaves
+    base += entered
     table = """def linked : Sym.Judged := judgedOf%
 theorem aroundTable : Sym.AroundS subject model linked := fun _ => kernel_rfl%
 """ + run("reentered", "linked.table.prog", "linked.place")
     return base, table + """theorem initialized : readS subject model = .ok stepped :=
   (Sym.boundS (Loads.boundC (scope := scope) around entered nofun kernel_rfl%)
     aroundTable kernel_rfl% reentered nofun).1
-"""
+""", leaves
 
 
 def after_initial(plan: dict, bound: str) -> str:
     """Rewrite with the reader equations. Unfolding readS instead can force readC again."""
-    readers = ["initialized"] if plan.get("loads") else ["readS", "initial"]
+    readers = ["initialized"] if plan.get("loads") and plan["listedSteps"] else ["readS", "initial"]
     if plan["maps"]:
         readers.insert(0, "readR")
     if plan["confined"]:
@@ -1474,11 +1488,15 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     # other slices assigned to that worker. The scheduler still bounds concurrency.
     count = len(paths) if held else min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
-    if plan["listedSteps"]:
-        first, second = initial_pieces(plan["loads"]) if plan.get("loads") else (INITIAL, "")
+    leaves = {}
+    if plan["listedSteps"] or plan.get("loads"):
+        first, second, leaves = (initial_pieces(plan["loads"], plan["listedSteps"]) if plan.get("loads")
+                                 else (INITIAL, "", {}))
         table += first
         bound = second + after_initial(plan, bound)
-    modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
+    modules = {"Subject": (set(), table), "Bound": ({"Subject", *leaves}, bound)}
+    for name, body in leaves.items():
+        modules[name] = ({"Subject"}, body)
     data = "Subject"
     if paired:
         # Keep the response certificate out of the table writer's peak.
@@ -2118,6 +2136,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             subject = subject.replace("def mapped", "def _root_.mapped")
             if plan.get("loads"):
                 subject = subject.replace("import Report", "import SymReport")
+                if not plan["listedSteps"]:
+                    workers = max(1, HEAVY // 2)
         # A property join can also import batches. Render each such consumer
         # only after the scheduler knows which child modules succeeded.
         batches = part_claims.keys() | slot_batches.keys()
