@@ -225,7 +225,9 @@ def declAt (env : Env) (x : String) : Option Nat := position (· == x) (env.decl
 def typeOf (env : Env) : Nat → TypeExpr → M Ty
   | 0, _ => .error .fuel
   | n + 1, .mk k s => match k with
-    | .path ⟨[x], _⟩ [] =>
+    | .path ⟨[x], _⟩ [] => do
+      -- Spock reads an integer width before consulting local type declarations.
+      if let some (sg, w) := fixedWidth x.text then return .bits sg w
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
@@ -241,9 +243,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "f16" => pure (.float 16)
         | "f32" => pure (.float 32)
         | "f64" => pure (.float 64)
-        | w => match fixedWidth w with
-          | some (s, w) => pure (.bits s w)
-          | none => no "type" s
+        | _ => no "type" s
     | .path ⟨[x], _⟩ [t] => do
       let t ← typeOf env n t
       match x.text with
@@ -1958,7 +1958,11 @@ def unreserved (env : Env) (consts : List String) : M Env := do
   let ownRational := match lookup "Rational" env.decls with
     | some (.struct _) => true
     | _ => false
-  let types := env.decls.map (·.1) ++ (env.aliases.map (·.1)).filter (· != "Char")
+  -- A variant can still supply constructors under that name, e.g. u8::Start.
+  let checked := env.decls.filterMap fun (name, d) => match d with
+    | .variant _ => if (fixedWidth name).isSome then none else some name
+    | _ => some name
+  let types := checked ++ (env.aliases.map (·.1)).filter (· != "Char")
   if types.any (fun t => builtinTypes.contains t && !(ownRational && t == "Rational"))
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")

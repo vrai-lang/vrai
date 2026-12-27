@@ -608,6 +608,11 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+A variant can have the name of an integer width. With `type u8 = | Start`,
+the experimental reader resolves `u8::Start` on the variant. In a field
+declaration such as `n: u8`, the same spelling still means an unsigned
+eight-bit integer.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
