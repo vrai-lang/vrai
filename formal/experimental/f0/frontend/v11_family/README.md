@@ -183,6 +183,7 @@ under Lean's default heartbeat limit.
 | `FamilyRanges` | how a bounded loop can keep its exact interval when a view has fewer workers |
 | `FamilyMembers` | which workers to retain to keep one flat member and how to lift a view member |
 | `FamilyTests` | when a comparison always gives a Boolean on related inputs |
+| `FamilyTotal` | when a test always returns a Boolean in a restricted view |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
 | `FamilyWrites` | when an omitted worker's writes leave a view unchanged |
@@ -386,6 +387,24 @@ too. Otherwise the view can keep one deciding entry. Even if another
 entry stops the loop earlier it gives the same Boolean, since every
 test in the view returns a Boolean. Evaluating the domain can still
 fail, and the original fault and gap rules apply there.
+
+### Stopping early on a fixed list
+
+The [clerks](controls/clerks.spock) invariant asks whether some
+desk is vacant. A view that omits a worker may find an earlier
+desk vacant as well. Keeping the witnesses that establish vacancy
+for one desk suffices if every test in the view returns a Boolean.
+A fault or gap on the way to that desk could hide the answer.
+
+Lean checks totality separately for the smaller view. The check
+uses typed reads, set membership, comparisons of bounded integers,
+Boolean branches, calls and loops over workers or ordered groups.
+It allows the two views to disagree on earlier tests. The deciding
+test itself must still agree by the ordinary witness rule.
+
+This saves workers only for a successful existential or a failed
+universal over a literal list. A full traversal, fault or gap keeps
+the old bound, as does any test whose totality is unknown.
 
 ### Maps indexed by a fixed enumeration
 

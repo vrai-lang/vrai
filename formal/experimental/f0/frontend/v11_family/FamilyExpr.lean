@@ -438,7 +438,11 @@ private theorem enum_key {m v w} (h : Rel N is (.data (List.replicate m [])) v w
   obtain ⟨hi, rfl, rfl⟩ := enum_at r
   exact ⟨i, hi, rfl, rfl⟩
 
-theorem inf_rel (W : Win N is) : ∀ {n Γ e s}, inf n Γ e = some s → Agree N is p q Γ n e s
+/-- Unlike the general expression check, shape inference handles
+only reads that succeed on related environments. -/
+theorem inf_values (W : Win N is) : ∀ {n Γ e s}, inf n Γ e = some s →
+    ∀ k, n ≤ k → ∀ env env', RelAll N is Γ env env' →
+      ∃ v w, eval p k env (fill N e) = .ok v ∧ eval q k env' (fill is.length e) = .ok w ∧ Rel N is s v w
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, s, h => by
     intro k le env env' R
@@ -448,41 +452,59 @@ theorem inf_rel (W : Win N is) : ∀ {n Γ e s}, inf n Γ e = some s → Agree N
     split at h
     · obtain ⟨v, w, a, b, r⟩ := relAll_nth R h
       simp only [fill, evalAt, evalStep, evLocal, a, b]
-      exact r
+      exact ⟨v, w, rfl, rfl, r⟩
     · rename_i i e
       split at h <;> try cases h
       rename_i row e1
-      have a := inf_rel W e1 k le env env' R
-      simp only [fill, fills, evalAt, evalStep, evals_cons]
-      refine SameR.bind (P := RelAll N is [.data [row]]) (a.bind fun v w r => ⟨v, w, [], [], rfl, rfl, r, rfl, rfl⟩) ?_
-      rintro _ _ ⟨v, w, _, _, rfl, rfl, r, rfl, rfl⟩
-      obtain ⟨t, vs, ws, rfl, rfl, r⟩ := r
-      obtain ⟨x, y, a, b, r⟩ := relAll_nth (relAt_one r) h
-      simp only [apply, opProj, a, b]
-      exact r
+      obtain ⟨_, _, a, b, t, vs, ws, rfl, rfl, r⟩ := inf_values W e1 k le env env' R
+      obtain ⟨x, y, left, right, rel⟩ := relAll_nth (relAt_one r) h
+      refine ⟨x, y, ?_, ?_, rel⟩
+      · change (evals (eval p k env) [fill N e]).bind (apply (.proj i)) = _
+        rw [evals_cons, a]
+        change apply (.proj i) [.con t vs] = _
+        simp only [apply, opProj, left]
+      · change (evals (eval q k env') [fill is.length e]).bind (apply (.proj i)) = _
+        rw [evals_cons, b]
+        change apply (.proj i) [.con t ws] = _
+        simp only [apply, opProj, right]
     · rename_i m x
+      have lookup : ∀ {z : Prog} {M env v key}, eval z k env (fill M m) = .ok v →
+          eval z k env (fill M x) = .ok key →
+          eval z (k+1) env (fill M (.op .get [m,x])) = apply .get [v,key] := by
+        intro z M env v key table index
+        change (evals (eval z k env) [fill M m, fill M x]).bind (apply .get) = _
+        rw [evals_cons, table, evals_cons, index]
+        rfl
       split at h <;> try cases h
       · rename_i t e1 e2
-        have a := (inf_rel W e1 k le env env' R).mono (fun _ _ => table_of_entry h)
-        refine two m x _ _ a (inf_rel W e2 k le env env' R) ?_
-        rintro _ _ _ _ ⟨f, g, rfl, rfl, r⟩ ⟨j, i, at_, rfl, rfl⟩
+        obtain ⟨_, _, a, b, r⟩ := inf_values W e1 k le env env' R
+        obtain ⟨f, g, rfl, rfl, pairs⟩ := table_of_entry h r
+        obtain ⟨_, _, l, u, j, i, at_, rfl, rfl⟩ := inf_values W e2 k le env env' R
         have hi := W.small i (List.mem_of_getElem? at_)
         have hj := (List.getElem?_eq_some_iff.mp at_).1
+        rw [lookup a l, lookup b u]
         simp only [apply, opListWith, tab_from, find_tab (Nat.zero_le i) (by omega : i < 0 + N),
           find_tab (Nat.zero_le j) (by omega : j < 0 + is.length)]
-        exact r j i at_
+        exact ⟨_, _, rfl, rfl, pairs j i at_⟩
       · split at h <;> cases h
         rename_i size key _ _ _ _
         have keyShape : key.same (.data (List.replicate size [])) = true := by assumption
         have e2 : inf n Γ x = some key := by assumption
         have e1 : inf n Γ m = some (.keyed size s) := by assumption
         rw [same_sh (s := key) keyShape] at e2
-        refine two m x _ _ (inf_rel W e1 k le env env' R) (inf_rel W e2 k le env env' R) ?_
-        rintro _ _ _ _ ⟨f, g, rfl, rfl, r⟩ pair
+        obtain ⟨_, _, a, b, f, g, rfl, rfl, r⟩ := inf_values W e1 k le env env' R
+        obtain ⟨_, _, l, u, pair⟩ := inf_values W e2 k le env env' R
         obtain ⟨i, hi, rfl, rfl⟩ := enum_key pair
+        rw [lookup a l, lookup b u]
         simp only [apply, opListWith, tab_from, @find_tab atomElems _ i size 0 (Nat.zero_le i) (by omega)]
-        exact r i hi
+        exact ⟨_, _, rfl, rfl, r i hi⟩
     · cases h
+
+theorem inf_rel (W : Win N is) {n Γ e s} (h : inf n Γ e = some s) : Agree N is p q Γ n e s := by
+  intro k le env env' R
+  obtain ⟨v, w, a, b, r⟩ := inf_values (p := p) (q := q) W h k le env env' R
+  rw [a, b]
+  exact r
 
 theorem one (a : Core) (s : Sh) {k env env'} (h : SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)))
     {Q : V → V → Prop} {o : Op} (ok : ∀ v w, Rel N is s v w → SameR Q (apply o [v]) (apply o [w])) :

@@ -185,6 +185,8 @@ model m {
              "require i == j;", "require true;", 3),
             (stages.with_name("tags.spock"), "tags", "Worker", "2", "unique",
              "t.0 == k && t.1 == i", "t.0 == k", 5),
+            (stages.with_name("clerks.spock"), "clerks", "Worker", "2", "vacant",
+             "require i == j;", "require true;", 4),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
