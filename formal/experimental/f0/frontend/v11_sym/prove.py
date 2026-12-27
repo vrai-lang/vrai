@@ -238,7 +238,9 @@ class Model:
         over = bool(lean.returncode) and memory is not None and "excessive memory consumption" in said
         self.tally(name, seconds, peak, kept=not over)
         if lean.returncode:
-            raise (OverMemory if over else RuntimeError)(f"{name}: {lean.returncode} {said.strip()[-600:]}")
+            # A writer names the failed obligation before the (possibly large) state.
+            detail = said.strip() if memory is None else said.strip()[-600:]
+            raise (OverMemory if over else RuntimeError)(f"{name}: {lean.returncode} {detail}")
         return said
 
     def tally(self, name: str, seconds: float, peak: float, kept: bool = True) -> None:

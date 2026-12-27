@@ -47,6 +47,71 @@ FAILED = FULL | dict(status="refuted", failure=dict(refinementStart=dict(positio
                      scope=dict(omitted=[["fairness", 10]], constraints=[], pending=[]))
 
 
+class ClauseRefutation(unittest.TestCase):
+    def setUp(self) -> None:
+        self.result = claim(2, "goal", "view", "refuted", [])
+        self.result.update(receipt=dict(statement="FairRefineStatementV11.Claim", request="4d" * 32),
+                           failure=dict(fairnessFalse=dict(position=2, index=0, clause=0)), states=1)
+        self.result["fair"]["lasso"] = dict(back=None, states=[dict(done=False)])
+
+    def test_one_state_stutter_is_a_clause_counterexample(self) -> None:
+        corpus["shaped"](self.result)
+        # Shape validation gives no new ledger credit.
+        with self.assertRaises(AssertionError):
+            corpus["requests"](self.result)
+
+    def test_behavior_can_name_a_later_instance_and_an_explicit_loop(self) -> None:
+        r = self.result
+        r["receipt"]["statement"] = "BehaviorStatementV11.Claim"
+        r["behavior"] = dict(r.pop("fair"), views=[], properties=[], lasso=dict(back=0, states=[dict(x=0), dict(x=1)]))
+        r["states"] = 2
+        r["behavior"]["requests"][0]["standing"]["selected"].append(dict(CLAUSE, index=1))
+        r["failure"]["fairnessFalse"]["clause"] = 1
+        corpus["shaped"](r)
+        r["behavior"]["properties"].append(dict(position=4, index=0, open=False, standing="selected"))
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](r)
+
+    def test_only_the_named_request_closes(self) -> None:
+        r = self.result
+        r["failure"]["fairnessFalse"]["index"] = 1
+        for block in (r["refinements"], r["fair"]["requests"]):
+            block.append(dict(block[0], index=1))
+            block[0]["open"] = True
+        r["scope"].update(omitted=[["refines", 2]], pending=[[2, ["goal"], ["State", "view"]]])
+        corpus["shaped"](r)
+        r["scope"]["pending"].clear()
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](r)
+        for block in (r["refinements"], r["fair"]["requests"]):
+            block[0]["open"] = False
+        r["scope"]["omitted"].clear()
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](r)
+
+    def test_broken_clause_evidence_cannot_support_a_refutation(self) -> None:
+        for update in (dict(index=1), dict(position=3), dict(clause=1), dict(clause=False), dict(clause=-1)):
+            bad = copy.deepcopy(self.result)
+            bad["failure"]["fairnessFalse"].update(update)
+            with self.subTest(update=update), self.assertRaises(AssertionError):
+                corpus["shaped"](bad)
+        for path, value in [
+                (("fair", "request"), "ff" * 32), (("fair", "lasso"), None), (("fair", "lasso", "states"), []),
+                (("fair", "lasso", "back"), 0), (("fair", "lasso", "back"), False),
+                (("fair", "requests", 0, "standing"), dict(selected=[{}])),
+                (("fair", "requests", 0, "open"), True), (("fair", "requests", 0, "index"), False),
+                (("refinements", 0, "standing"), "selected"), (("refinements", 0, "position"), 3),
+                (("refinements", 0, "open"), True), (("engine",), "induction"), (("states",), 2),
+                (("failure",), dict(refinementStep=dict(position=2, index=0)))]:
+            bad = copy.deepcopy(self.result)
+            part = bad
+            for key in path[:-1]:
+                part = part[key]
+            part[path[-1]] = value
+            with self.subTest(path=path, value=value), self.assertRaises(AssertionError):
+                corpus["shaped"](bad)
+
+
 class DeclaredSpec(unittest.TestCase):
     key = ("spock/specs/ewd998.spock", "small_live")
 
