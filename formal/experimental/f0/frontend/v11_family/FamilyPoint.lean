@@ -4,9 +4,9 @@ import FamilyExpr
 # One worker's view
 
 A point keeps the shared fields, the worker's entry in each table and those
-set members that mention no other worker. For a set, test membership in the
-order of the one-worker universe. This forgets representation order without
-assuming that two equal tags have equal payloads.
+set members that mention no other worker. Keep fixed sets in their strict
+order. For other sets, test membership in the one-worker universe. This ignores
+representation order there without assuming that two equal tags have equal payloads.
 
 If a larger view retains this worker, taking the point there gives exactly
 the same value. Thus exclusion by a one-worker replay has a witness of width
@@ -96,7 +96,8 @@ def point (i : Nat) : Sh → V → V
   | .data rs, .con t vs => .con t (pointAt i rs t vs)
   | .keyed _ s, .list xs => .list (mapEntries (point i s) xs)
   | .table s, .list xs => point i s (entryAt i xs)
-  | .set s, .list xs => .list ((values 1 s).filter fun x => mem (instanceAt i s x) xs)
+  | .set s, .list xs => if s.whole then .list xs else
+      .list ((values 1 s).filter fun x => mem (instanceAt i s x) xs)
   | _, v => v
 def pointAt (i : Nat) : List (List Sh) → Nat → List V → List V
   | [], _, _ => []
@@ -133,7 +134,12 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
     simp only [point, entryAt_tab _ hi, entryAt_tab _ hj]
     exact point_view W at_ (s := s) o (h j i at_)
   | .set s, _, _, o, h => by
+    by_cases c : s.whole = true
+    · rw [fixed_set_eq W c h]
+      obtain ⟨xs, ys, _, rfl, _⟩ := h
+      simp only [point, c, ↓reduceIte]
     obtain ⟨xs, ys, rfl, rfl, _, _, h⟩ := h
+    simp only [point, ite_eq_right c]
     apply congrArg V.list
     apply List.filter_congr
     intro x hx
@@ -269,7 +275,8 @@ def shared : Sh → V → V
   | .data rs, .con t vs => .con t (sharedAt rs t vs)
   | .keyed _ s, .list xs => .list (mapEntries (shared s) xs)
   | .table _, _ => .list []
-  | .set s, .list xs => .list (setView s ((values 0 s).filter fun y => mem y xs))
+  | .set s, .list xs => if s.whole then .list xs else
+      .list (setView s ((values 0 s).filter fun y => mem y xs))
   | _, v => v
 def sharedAt : List (List Sh) → Nat → List V → List V
   | [], _, _ => []
@@ -301,9 +308,13 @@ theorem shared_view {N} : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
     obtain ⟨f, _, rfl, _⟩ := h
     exact ⟨f, f, rfl, rfl, fun j _ e => by simp at e⟩
   | .set s, _, o, h => by
-    obtain ⟨xs, _, rfl, _, vx, _⟩ := h
     have W : Win N [] := ⟨by simp, by simp⟩
-    simp only [point, shared]
+    by_cases c : s.whole = true
+    · have same := fixed_set_view W c o h
+      obtain ⟨_, _, rfl, _⟩ := h
+      simpa only [point, shared, c, ↓reduceIte] using same
+    obtain ⟨xs, _, rfl, _, vx, _⟩ := h
+    simp only [point, shared, ite_eq_right c]
     refine ⟨xs, _, rfl, rfl, vx, ⟨?_, ?_, ordered_setView⟩, fun x y r => ?_⟩
     · rintro rfl
       simp [setView, Sh.whole, values, atoms, Ascending]

@@ -1,0 +1,42 @@
+// Every operator must receive the full inventory before starting.
+type Operator;
+type Part;
+
+struct State {
+    inventory: Set<Part>,
+    supplied: Map<Operator, Set<Part>>,
+    started: Set<Operator>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            inventory: {p for p: Part},
+            supplied: {i -> {} for i: Operator},
+            started: {},
+        }
+    }
+
+    action next(self) -> State {
+        any i: Operator, j: Operator {
+            require i == j;
+            Self {
+                ..self,
+                supplied: self.supplied.update(i, self.inventory),
+                started: self.started | {j},
+            }
+        }
+    }
+
+    fn ready(self) -> Bool {
+        all i: Operator { i in self.started ==> self.supplied[i] == self.inventory }
+    }
+}
+
+model stock {
+    type Operator = {ann, ben};
+    type Part = {gear, spring, rotor, wheel};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ready];
+}

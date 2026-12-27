@@ -789,10 +789,23 @@ For a set whose elements are flat and contain no workers, a view
 preserves all memberships. The evaluator compares the underlying
 lists, so the proof also needs strict order. Lean requires that
 order of literals, proves it for normalized sets and filters, and
-puts enumerated sets in the evaluator's order when constructing and
-extending a view. A raw list of expressions with no order guarantee
-qualifies only at length zero or one. This check concerns the set's
-elements. A worker can index a table of these sets.
+puts enumerated sets in the evaluator's order. A raw list of expressions
+with no order guarantee qualifies only at length zero or one.
+
+Strict order and equal membership determine the entire list. The checker
+can therefore reuse a fixed set when projecting one worker, extracting
+the shared fields or extending an existing view by a worker. A new
+worker's own map entry still ranges over all subsets. In
+[stock](controls/stock.spock), the shared inventory and each operator's
+supplies have a fixed element type. The set of operators who have started
+changes with the population.
+
+For [simple_allocator](../../../../../spock/specs/simple_allocator.spock),
+varying `Client` keeps the resources fixed. The cutoff proof covers
+`State::resource_mutex`, fault freedom and deadlock freedom at every
+positive client count. The CLI still reports `fairness@4` and
+`properties@6` as omissions. Ignoring availability allows two clients
+to acquire the same resource.
 
 The `prove-cutoff` recipe checks [seals](controls/seals.spock). Each
 worker must collect every seal. Allowing another worker to use the

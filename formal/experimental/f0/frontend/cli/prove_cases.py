@@ -131,29 +131,6 @@ model m {
             return
 
     if group != "sets":
-        backup = SPECS / "two_phase_btm.spock"
-        projected = prove(backup, "three_rms", "RM", exit_code=15)
-        need(projected["scope"] == "every" and projected["status"] == "incomplete", projected)
-        need(projected["method"] == "cutoff-enumeration" and projected["omissions"] == ["fairness@6"], projected)
-        need(set(projected["checked"]) == {"fault freedom", "deadlock freedom", "State::consistency"}, projected)
-        result = projected["result"]
-        print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
-        need(result["detail"] == "cutoff-enumeration (bound=2)", projected)
-        need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, projected)
-        with tempfile.TemporaryDirectory() as temp:
-            broken = Path(temp) / "unguarded.spock"
-            text = backup.read_text()
-            condition = "require self.tm_state == Commit;"
-            need(text.count(condition) == 1, backup)
-            broken.write_text(text.replace(condition, "require true;"))
-            run = subprocess.run([binary, "check", broken, "--model", "three_rms", "--json", "--no-cache"],
-                                 capture_output=True, text=True, timeout=60)
-            report = json.loads(run.stdout)
-            need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
-            need(report["outcome"]["name"] == "State::consistency" and report["trace"], report)
-            refused = prove(broken, "three_rms", "RM", exit_code=15)
-            need(refused["scope"] == "every" and not refused["checked"], refused)
-            need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
         tickets = stages.with_name("tickets.spock")
         meeting = stages.with_name("meeting.spock")
@@ -173,6 +150,22 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+
+        for source, model, axis, invariant, omitted, guard, weakened in (
+            (SPECS / "two_phase_btm.spock", "three_rms", "RM", "consistency",
+             ["fairness@6"], "require self.tm_state == Commit;", "require true;"),
+            (SPECS / "simple_allocator.spock", "three_clients", "Client", "resource_mutex",
+             ["fairness@4", "properties@6"], "self.available() & ", ""),
+        ):
+            projected = prove(source, model, axis, exit_code=15)
+            need(projected["scope"] == "every" and projected["status"] == "incomplete", projected)
+            need(projected["method"] == "cutoff-enumeration" and projected["omissions"] == omitted, projected)
+            need(set(projected["checked"]) == {"fault freedom", "deadlock freedom", f"State::{invariant}"}, projected)
+            result = projected["result"]
+            print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
+            need(result["detail"] == "cutoff-enumeration (bound=2)", projected)
+            need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, projected)
+            pair_failure(source, model, axis, invariant, guard, weakened)
 
         for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
@@ -262,6 +255,8 @@ model m {
              "require j == i;", "require true;", 4),
             (stages.with_name("registry.spock"), "registry", "Worker", "2", "complete",
              "require self.ready == {w for w: Worker};", "require !self.ready.is_empty();", 1),
+            (stages.with_name("stock.spock"), "stock", "Operator", "2", "ready",
+             "require i == j;", "require true;", 3),
             (stages.with_name("seals.spock"), "seals", "Worker", "2", "confirmed",
              "require i == j;", "require true;", 3),
             (stages.with_name("roll.spock"), "release", "Worker", "2", "confirmed",
