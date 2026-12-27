@@ -210,6 +210,8 @@ when the choice ranges over a fixed powerset.
 Set intersection and difference preserve membership at each retained
 element, so both can occur in guards and updates on this route.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
+It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
+over a fixed tool type as the number of workshops varies.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,

@@ -1,0 +1,40 @@
+// Each workshop gets a complete kit before it can start a job.
+type Workshop;
+type Tool = | Hammer | Saw
+
+struct State {
+    kits: Map<Workshop, Set<Tool>>,
+    started: Map<Workshop, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            kits: { w -> {} for w: Workshop },
+            started: { w -> false for w: Workshop },
+        }
+    }
+
+    action next(self) -> State {
+        any w: Workshop {
+            any {
+                Self { ..self, kits: self.kits.update(w, {t for t: Tool}) },
+                {
+                    require Hammer in self.kits[w];
+                    Self { ..self, started: self.started.update(w, true) }
+                },
+            }
+        }
+    }
+
+    fn equipped(self) -> Bool {
+        all w: Workshop { self.started[w] ==> Saw in self.kits[w] }
+    }
+}
+
+model kits {
+    type Workshop = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::equipped];
+}

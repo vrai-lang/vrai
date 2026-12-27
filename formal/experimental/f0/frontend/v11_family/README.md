@@ -258,6 +258,18 @@ The CLI recipe `prove-cutoff` checks the invariant that every badge used
 at a terminal was issued there. Letting one terminal use a badge issued
 at another breaks that invariant with two terminals.
 
+### Collecting a set unchanged
+
+For a comprehension such as `{t for t: Tool}`, each iteration emits its
+bound variable once. Lean checks the evaluator has enough fuel for that
+body and proves that the collected list equals the input list, in order.
+The input must itself check as a set, and its evaluation can still fail.
+The enclosing set conversion still sorts and removes duplicates.
+
+The CLI recipe `prove-cutoff` checks a workshop that stocks every tool
+before starting work. A copy that accepts a hammer at any workshop lets
+another workshop start without its saw.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression

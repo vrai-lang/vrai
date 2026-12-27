@@ -57,6 +57,8 @@ def main(binary: Path, group: str = "") -> None:
              "require i in self.requests && exists j: User { j in self.approvals };", 2),
             (stages.with_name("badges.spock"), "badges", "Terminal", "2", "authorized",
              "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 2),
+            (stages.with_name("kits.spock"), "kits", "Workshop", "2", "equipped",
+             "require Hammer in self.kits[w];", "require exists j: Workshop { Hammer in self.kits[j] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
