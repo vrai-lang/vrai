@@ -6,6 +6,7 @@ P1 installed driver. The two Lean checks have distinct roles.
 
 * ScalarExtension reads receiver fields, local bindings, Boolean literals and
   checked integer literals through the prefix-independent B1 rules.
+  A unary minus on a nonnegative signed 64-bit literal charges both nodes.
   Addition, subtraction, multiplication, division, remainder,
   integer comparisons (`<`, `>`, `>=`, `<=`), same-type equality and inequality,
   Boolean negation, short-circuit conjunction, disjunction and implication, and
