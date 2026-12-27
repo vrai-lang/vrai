@@ -11,7 +11,7 @@ never agrees with anything.
 
 | File | Rules |
 |---|---|
-| `ActionRules` | `require`, `let`, block, `any { .. }`, terminal `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
+| `ActionRules` | `require`, `let`, block, action `if` with `else`, `any { .. }`, terminal `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
 | `RecordRule` | Complete record literals and partial updates of `self`, with explicit or shorthand fields. A fault of any written field is the fault of the update. |
 | `ActionReader` | One total reader for all these forms and its soundness (`walks`), a method body as the producer reads it (`method`), and a table of methods in declaration order (`table`). |
 
@@ -37,6 +37,10 @@ The extended reader also accepts a scalar `if` with statement-free arms of
 the same type and a computed condition or arm. It uses the existing rule
 for evaluating only the selected arm. The simple reader still handles
 conditionals whose three children are all literals or local names.
+
+An action `if` uses the producer's two complementary guards. Its test can fault,
+and the selected arm can disable the action or emit repeated choices. The
+source charge covers the test and both arms and consumes one action step.
 
 The guard variants of `calls.spock` test division by zero, truncation toward zero,
 a strict comparison between quotient and remainder, and an operand fault on the right.

@@ -54,6 +54,7 @@
       "B1.V1.Actions.Rules.Scalars.under",
       "B1.V1.Actions.Rules.any",
       "B1.V1.Actions.Rules.block",
+      "B1.V1.Actions.Rules.branch",
       "B1.V1.Actions.Rules.bound",
       "B1.V1.Actions.Rules.call",
       "B1.V1.Actions.Rules.empty",
@@ -169,6 +170,11 @@
       "B1.V1.Actions.Rules.Models.two_phase_handshake"
     ],
     "Controls": [
+      "B1.V1.Actions.Rules.Controls.actionIf_disabled",
+      "B1.V1.Actions.Rules.Controls.actionIf_else",
+      "B1.V1.Actions.Rules.Controls.actionIf_fault",
+      "B1.V1.Actions.Rules.Controls.actionIf_then",
+      "B1.V1.Actions.Rules.Controls.actionIf_translates",
       "B1.V1.Actions.Rules.Controls.admitted",
       "B1.V1.Actions.Rules.Controls.agrees",
       "B1.V1.Actions.Rules.Controls.atLeastGuard_below",

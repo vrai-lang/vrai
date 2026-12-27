@@ -348,4 +348,21 @@ theorem flagNe_disabled : SourceSem.step flagNeCtx (row 2 3 true) =
 theorem flagNe_fault : SourceSem.step flagNeCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- A conditional action may produce two, one or no candidates. A fault
+-- in its test must survive beside the two other alternatives in next.
+def actionIf : Graph := graph% "actionIf"
+def actionIfCtx := ((ready actionIf "calls").get (by decide +kernel)).1
+
+theorem actionIf_translates : Translates actionIf "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce actionIf "calls").get (by decide +kernel)) (by rfl')
+theorem actionIf_then : SourceSem.step actionIfCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 1 true,row 3 3 true] false := by rfl'
+theorem actionIf_else : SourceSem.step actionIfCtx (row 2 4 true) =
+    .done [row 2 4 false,row 2 1 true,row 3 4 true] false := by rfl'
+theorem actionIf_disabled : SourceSem.step actionIfCtx (row 2 2 true) =
+    .done [row 2 1 true,row 3 2 true] false := by rfl'
+theorem actionIf_fault : SourceSem.step actionIfCtx (row 2 0 true) =
+    .done [row 2 1 true,row 3 0 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

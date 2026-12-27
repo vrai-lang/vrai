@@ -30,6 +30,12 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
   | d+1,env,e => match e with
     | .mk (.block (.mk ss b _)) _ => do
       return (← statements read (fun env => action read calls d env b) env ss) + 1
+    | .mk (.if_ test (.mk ss a _) (some b)) _ => do
+      let (v,q) ← read env test
+      guard (v.kind == .flag)
+      let left ← statements read (fun env => action read calls d env a) env ss
+      let right ← action read calls d env b
+      return max (2*q.expanded) (max left right) + 1
     | .mk (.any [] (.arms es)) _ => do
       guard (!es.isEmpty)
       return most (← es.mapM (action read calls d env)) + 1
@@ -86,6 +92,13 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
     · simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨m,first,rfl⟩ := hit
       exact block (sequence S (fun g h hit => ih g h hit) g h first)
+    · simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨⟨v,q⟩,first,_,flag,left,yes,right,no,rfl⟩ := hit
+      obtain ⟨t,em⟩ := S.compile g h first (some .bool) (by decide)
+      rw [show v.kind = .flag from eq_of_beq flag] at em
+      refine branch em (Nat.le_max_left ..) ?_ ?_
+      · exact mono (sequence S (fun g h hit => ih g h hit) g h yes) (by omega)
+      · exact mono (ih g h no) (by omega)
     · next es sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨_,ne,ns,all,rfl⟩ := hit
