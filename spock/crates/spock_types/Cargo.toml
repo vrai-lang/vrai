@@ -15,6 +15,8 @@ experimental-source-certificate = []
 experimental-ghost-carriers = []
 # Struct patterns in `let`.
 experimental-struct-lets = []
+# Opt-in loader for optimization tests. Does not change ordinary source admission.
+test-ghost-fixtures = []
 # Functions with type parameters, and nothing else that the comparison below admits.
 experimental-generic-functions = []
 # `match` arms with an `if` guard in actions. Functions have them without a flag.
