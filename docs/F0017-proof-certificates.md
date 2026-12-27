@@ -389,6 +389,10 @@ Estimates are [guess] unless a measurement is cited.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
 - **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
+**Sequence folds in experimental SMT**
+
+For a two-argument helper returning a parameter or an empty sequence in the empty case, every recursive call must consume the tail of that same sequence. The SMT encoder emits the result and a separate recursive Boolean predicate for evaluation checks. Each step checks its local operations and the remaining fold under the original guards. A later successful step cannot cancel an earlier fault.
+
 **Sequence padding in experimental SMT**
 
 For a helper that returns its sequence once the length meets a target and otherwise appends one literal or constant and calls itself with the same target, the SMT encoder can emit a recursive definition. The positive shortfall drops by one per call. Argument evaluation stays checked. The body must need no additional evaluation obligations or axioms.

@@ -2366,3 +2366,74 @@ fn sequence_padding_stops_at_the_limit_and_preserves_the_prefix() {
         assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
     }
 }
+
+#[test]
+fn sequence_folds_check_later_iterations_as_well_as_the_result() {
+    let check = |step: &str, rest: &str, input: &str, expected: i64| {
+        let source = format!(
+            r#"
+            fn accumulate(a: Int, xs: Seq<Int>) -> Int {{
+                if xs.is_empty() {{ a }} else {{ accumulate({step}, {rest}) }}
+            }}
+            struct State {{ total: Int }}
+            impl State {{
+                action init() -> State {{ State {{ total: accumulate(0, {input}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.total == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let digit = "10 * a + xs.head()";
+    let tail = "xs.tail()";
+    for (xs, value) in [("[]", 0), ("[1,2,3]", 123)] {
+        assert_eq!(check(digit, tail, xs, value), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(digit, tail, "[1,2,3]", 321);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for (step, xs) in
+        [("a + 1 / xs.head()", "[1,0]"), ("a + xs.head()", "[9223372036854775807,1,-1]")]
+    {
+        let (pr, sym) = check(step, tail, xs, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check(digit, "xs", "[1]", 1);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn sequence_folds_filter_without_losing_repeated_elements() {
+    for expected in ["[3,3]", "[3]"] {
+        let source = format!(
+            r#"
+            fn keep(xs: Seq<Int>, omit: Set<Int>) -> Seq<Int> {{
+                if xs.is_empty() {{ [] }}
+                else if xs.head() in omit {{ keep(xs.tail(), omit) }}
+                else {{ [xs.head()] ++ keep(xs.tail(), omit) }}
+            }}
+            struct State {{ data: Seq<Int> }}
+            impl State {{
+                action init() -> State {{ State {{ data: keep([3,1,3], {{1}}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.data == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        if expected == "[3,3]" {
+            assert_eq!(pr, ProveOutcome::Proved);
+        } else {
+            assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        }
+    }
+}

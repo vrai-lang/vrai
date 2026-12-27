@@ -428,6 +428,7 @@ struct Encoder<'p> {
     tuple_tys: FxHashSet<Ty>,
     needs_typeok: Vec<bool>,
     fn_defined: FxHashSet<FnId>,
+    checked_folds: FxHashSet<FnId>,
     const_checks: Vec<ConstCheck>,
     init_instances: Option<FxHashMap<String, InitInstance>>,
     fresh_id: u32,
@@ -556,6 +557,49 @@ fn is_sequence_padding(fid: FnId, f: &spock_ir::Function) -> bool {
         }
 }
 
+// Every self-call consumes the tail of the same nonempty parameter.
+// No other calls, binders with unordered iteration, or action expressions.
+fn is_sequence_fold(fid: FnId, f: &spock_ir::Function) -> bool {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return false };
+    let ExprKind::Builtin(Builtin::Len, args) = &lhs.kind else { return false };
+    let [seq] = args.as_slice() else { return false };
+    let ExprKind::Local(param) = seq.kind else { return false };
+    if f.params != 2
+        || !matches!(rhs.kind, ExprKind::Int(0))
+        || !(matches!(then.kind, ExprKind::Local(_))
+            || matches!(&then.kind, ExprKind::Seq(es) if es.is_empty()))
+    {
+        return false;
+    }
+    let consumes_tail = |e: &Expr| {
+        matches!(&e.kind, ExprKind::Builtin(Builtin::Tail, xs)
+        if matches!(xs.as_slice(), [x] if matches!(x.kind, ExprKind::Local(l) if l == param)))
+    };
+    let mut valid = true;
+    otherwise.visit(&mut |e| {
+        valid &= match &e.kind {
+            ExprKind::Call(id, args) => {
+                *id == fid && args.get(param.index()).is_some_and(consumes_tail)
+            }
+            ExprKind::Seq(_)
+            | ExprKind::Ctor(..)
+            | ExprKind::If { .. }
+            | ExprKind::Local(_)
+            | ExprKind::Const(_)
+            | ExprKind::Int(_)
+            | ExprKind::Component(..)
+            | ExprKind::Field(..)
+            | ExprKind::Match { .. }
+            | ExprKind::Binary(..)
+            | ExprKind::Update { .. }
+            | ExprKind::Builtin(Builtin::Head | Builtin::Tail, _) => true,
+            _ => false,
+        };
+    });
+    valid
+}
+
 impl<'p> Encoder<'p> {
     fn new(p: &'p Program, standard_smt: bool) -> Self {
         let canonical_tys = compute_canonical_tys(p);
@@ -570,6 +614,7 @@ impl<'p> Encoder<'p> {
             tuple_tys: FxHashSet::default(),
             needs_typeok: typeok_flags(p),
             fn_defined: FxHashSet::default(),
+            checked_folds: FxHashSet::default(),
             const_checks: Vec::new(),
             init_instances: None,
             fresh_id: 0,
@@ -1544,8 +1589,9 @@ impl<'p> Encoder<'p> {
             self.fn_defined.insert(fid);
             return Ok(());
         }
+        let fold = f.recursive && is_sequence_fold(fid, f);
         let definition = if f.recursive {
-            if !is_sequence_padding(fid, f) {
+            if !fold && !is_sequence_padding(fid, f) {
                 return Ok(());
             }
             "define-fun-rec"
@@ -1569,9 +1615,11 @@ impl<'p> Encoder<'p> {
             env.insert(LocalId(i), pname);
         }
         let ret_sort = self.sort(f.ret);
-        // Permit the single decreasing self-call while encoding the body.
-        // If any check or auxiliary axiom is needed, withdraw the declaration.
-        if f.recursive {
+        // Folds have a separate recursive definedness predicate. Never
+        // expose one through the unchecked function shortcut.
+        if fold {
+            self.checked_folds.insert(fid);
+        } else if f.recursive {
             self.fn_defined.insert(fid);
         }
         let mut ctx = ExprCtx::new(self, &f.locals, env);
@@ -1580,17 +1628,28 @@ impl<'p> Encoder<'p> {
                 if ctx.skolems.is_empty()
                     && ctx.axioms.is_empty()
                     && ctx.choose_defined.is_empty()
-                    && ctx.eval_checks.is_empty() =>
+                    && (fold || ctx.eval_checks.is_empty()) =>
             {
                 b
             }
             _ => {
+                self.checked_folds.remove(&fid);
                 self.fn_defined.remove(&fid);
                 return Ok(());
             }
         };
+        let checks: Vec<_> = ctx.eval_checks.into_iter().map(|check| check.smt).collect();
         writeln!(self.preamble, "({definition} fn_{} ({params}) {ret_sort} {body})", fid.0);
-        self.fn_defined.insert(fid);
+        if fold {
+            writeln!(
+                self.preamble,
+                "(define-fun-rec fold_ok_{} ({params}) Bool {})",
+                fid.0,
+                smt_and(&checks)
+            );
+        } else {
+            self.fn_defined.insert(fid);
+        }
         Ok(())
     }
 
@@ -6378,6 +6437,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         arg_origins: &[Option<ValOrigin>],
         arg_bounds: &[Option<(i64, i64)>],
     ) -> Result<String, EncodeError> {
+        if self.enc.checked_folds.contains(&fid) {
+            let actuals = args.join(" ");
+            self.emit_eval_check(
+                "sequence fold evaluation",
+                format!("(fold_ok_{} {actuals})", fid.0),
+            );
+            return Ok(format!("(fn_{} {actuals})", fid.0));
+        }
         if self.enc.fn_defined.contains(&fid) {
             return if args.is_empty() {
                 Ok(format!("fn_{}", fid.0))
