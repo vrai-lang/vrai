@@ -4443,6 +4443,21 @@ theorem verified""").encode()
         good = json.loads((job / "fair.json").read_text())
         proof = good["requests"]["3.0"]["proof"]
         assert {"ways", "stations", "images", "graphs"} <= set(proof), list(proof)
+        # The same request in pieces. Both indexes must cover the whole
+        # tree, even when every remaining list entry is well formed.
+        pieces, staged = self.job("kept-pieces", FAIRLY, "asked", engine=self.exported(FAIRLY, "asked"))
+        plan = json.loads((pieces / "plan.json").read_text())
+        write(pieces, "plan.json", dict(plan, fairPieces=True))
+        check.prove(self.lean, self.lib, pieces, staged)
+        assert check.inspect_job(self.lean, self.lib, pieces, staged)["status"] == "verified-full"
+        for field in ("ways", "stations"):
+            missing = dict(proof, **{field: proof[field][1:]})
+            write(pieces, "fair.json", dict(good, requests={"3.0": dict(proof=missing)}))
+            check.compile_module(self.lean, self.lib, pieces, "Subject")
+            (pieces / "Covers0.olean").unlink(missing_ok=True)
+            self.rejected(f"missing entry in {field}", "Covers0 failed", check.compile_module,
+                          self.lean, self.lib, pieces, "Covers0")
+            assert "(kernel)" in (pieces / "Covers0.log").read_text()
         other = self.home / "jobs" / "kept-broken"
         for field in ("ways", "stations", "images", "graphs"):
             shutil.copytree(job, other)

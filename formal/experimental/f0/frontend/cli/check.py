@@ -944,18 +944,29 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
         right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1")
         return f"(FairPieces.halves (xs := {rows}) (test := {test}) {n} {left} {right})"
 
+    # Split both whole-table lookups before reducing them. Each declaration
+    # releases its subtree's reductions, including those for the way index
+    # that previously stayed live while Verify joined the fair request.
+    piece = "?_"
+    for _ in range(min(depth, 5)):
+        piece = f"(EachState.node {piece} ?_ {piece})"
     for i in range(len(plan["keeping"])):
-        for name in ("Here", "Covers", "Images"):
+        for name in ("Here", "Images"):
             parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
         p = f"kept{i}"
+        parts[f"Covers{i}"] = f"""theorem present{i} : EachState (FairPieces.indexed {p}) t := by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%
+"""
         ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
         stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
         edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
         join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
-  exact ⟨kernel_rfl%, {ways}⟩
+  exact ⟨(FairPieces.indexes present{i}).1, {ways}⟩
 theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
-  FairPieces.proves (p := {p}) here{i} closed{i} covers{i} {stations} images{i} kernel_rfl% {edges}
+  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 {stations} images{i} kernel_rfl% {edges}
 """
     return parts, join
 

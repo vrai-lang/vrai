@@ -6,6 +6,20 @@ import V11FairRefineCert
     Empty.check as FairProof.dead. -/
 namespace F0.V11.FairPieces
 
+/-- Check both indexes while visiting a state. The checks on the entries
+themselves still range over the entire lists, including any extra entries. -/
+def indexed (p : FairProof) (v : V) : Bool :=
+  (p.ways.find v).isSome && p.covers (.node .leaf v .leaf)
+
+theorem indexes {p : FairProof} {t : Tree} (h : t.every (indexed p) = true) :
+    (t.every fun v => (p.ways.find v).isSome) = true ∧ p.covers t = true := by
+  induction t with
+  | leaf => exact ⟨rfl, rfl⟩
+  | node l v r left right =>
+    simp only [Tree.every, indexed, FairProof.covers, Bool.and_eq_true, true_and, and_true] at *
+    obtain ⟨a, ⟨b, c⟩, d⟩ := h
+    exact ⟨⟨(left a).1, b, (right d).1⟩, (left a).2, c, (right d).2⟩
+
 theorem halves {α : Type} {xs : List α} {test : α → Bool} (n : Nat)
     (l : (xs.take n).all test = true) (r : (xs.drop n).all test = true) : xs.all test = true := by
   rw [← List.take_append_drop n xs, List.all_append, l, r]
