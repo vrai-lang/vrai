@@ -286,10 +286,10 @@ theorem drawScalar {x : Ident} {p u r k source sp t kind}
       have one := go (rel.enter step same known (.inl rfl) []) (n+2) (by omega) depth
       cases same <;> cases source <;> exact one.join (empty false)
 
-private def ordered (a b : Int) :=
+def ordered (a b : Int) :=
   if a = b then [a] else if a < b then [a,b] else [b,a]
 
-private theorem orderPair (a b : Int) :
+theorem orderPair (a b : Int) :
     SourceSem.canon [.int a,.int b] = some ((ordered a b).map SourceSem.Val.int) ∧
     TypedTLA.sortVals (TypedTLA.canonSet [.int a,.int b]) =
       (ordered a b).map TypedTLA.Val.int := by

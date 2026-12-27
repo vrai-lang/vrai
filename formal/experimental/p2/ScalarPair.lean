@@ -31,7 +31,7 @@ private theorem literal {i} (hi : Lex.fits i = true) (ctx s n p) :
   rw [SourceSem.eval]
   simp only [SourceSem.support,ok,ite_true]
 
-private theorem sourcePair {i j vs} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
+theorem sourcePair {i j vs} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
     (hc : SourceSem.canon [.int i,.int j] = some vs) (ctx s n p q r) :
     SourceSem.eval (n+2) ctx s (pair i j p q r) =
       .ok (.set (.ofList vs)) := by
@@ -48,13 +48,13 @@ private theorem machineLiteral {i} (hi : Lex.fits i = true) (p depth δ ρ) :
   simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,
     Raw.literal,bounds] <;> rfl
 
-private theorem machinePair {i j} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
+theorem machinePair {i j} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
     (p q depth δ ρ) :
     (pairTerm i j p q).evalIn depth δ ρ =
       .ok (.set (TypedTLA.canonSet [.int i,.int j])) := by
   rw [pairTerm,Machine.Term.evalIn,machineLiteral hi,Machine.Term.evalIn,machineLiteral hj]
 
-private theorem pairEvidence (i j p q) {Φ Γ} :
+theorem pairEvidence (i j p q) {Φ Γ} :
     Nonempty (Machine.ValueIn Φ Γ (pairTerm i j p q) (.set .int)) := by
   have lit (z : Int) (sp : Span) :
       Machine.ValueIn Φ Γ (Flat.raw (.mk (.int z) sp)) .int :=

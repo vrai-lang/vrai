@@ -10,17 +10,18 @@ variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.En
 
 private def flags (a b : Bool) := if a = b then [a] else [false,true]
 
-private theorem everyFlag (xs : List Bool) (src : Bool → SourceSem.Res SourceSem.Val)
+private theorem everyFlag {α : Type} (pack : α → TypedTLA.Val) (xs : List α)
+    (src : α → SourceSem.Res SourceSem.Val)
     (dst : TypedTLA.Val → TypedTLA.EvalRes)
-    (run : ∀ v, Related .flag (src v) (dst (.bool v))) :
+    (run : ∀ v, Related .flag (src v) (dst (pack v))) :
     Related .flag (SourceSem.allOf src xs)
-      (Machine.every dst (xs.map TypedTLA.Val.bool)) := by
+      (Machine.every dst (xs.map pack)) := by
   induction xs with
   | nil => exact .ok (.flag true)
   | cons v vs ih =>
     have same := run v
     rw [SourceSem.allOf,List.map_cons,Machine.every]
-    generalize src v = y, dst (.bool v) = z at same ⊢
+    generalize src v = y, dst (pack v) = z at same ⊢
     cases same with
     | fault => exact .fault
     | ok value =>
@@ -35,17 +36,18 @@ private def invert : TypedTLA.EvalRes → TypedTLA.EvalRes
   | _ => .err
 
 -- The producer uses not (all (not body)). A fault stays a fault at both negations.
-private theorem someFlag (xs : List Bool) (src : Bool → SourceSem.Res SourceSem.Val)
+private theorem someFlag {α : Type} (pack : α → TypedTLA.Val) (xs : List α)
+    (src : α → SourceSem.Res SourceSem.Val)
     (dst : TypedTLA.Val → TypedTLA.EvalRes)
-    (run : ∀ v, Related .flag (src v) (dst (.bool v))) :
+    (run : ∀ v, Related .flag (src v) (dst (pack v))) :
     Related .flag (SourceSem.anyOf src xs)
-      (invert (Machine.every (fun v => invert (dst v)) (xs.map TypedTLA.Val.bool))) := by
+      (invert (Machine.every (fun v => invert (dst v)) (xs.map pack))) := by
   induction xs with
   | nil => exact .ok (.flag false)
   | cons v vs ih =>
     have same := run v
     rw [SourceSem.anyOf,List.map_cons,Machine.every]
-    generalize src v = y, dst (.bool v) = z at same ⊢
+    generalize src v = y, dst (pack v) = z at same ⊢
     cases same with
     | fault => exact .fault
     | ok value =>
@@ -93,9 +95,9 @@ private theorem quantResult {ex : Bool}
     let src := fun v => SourceSem.eval (n+2) ctx (s.bind x.text (.bool v) (some .bool)) e
     let dst := fun v => t.evalIn depth δ ((stage ρ xs).extend x.text v)
     cases ex
-    · have all := everyFlag (flags a b) src dst run
+    · have all := everyFlag TypedTLA.Val.bool (flags a b) src dst run
       cases a <;> cases b <;> exact all
-    · have existsResult := someFlag (flags a b) src dst run
+    · have existsResult := someFlag TypedTLA.Val.bool (flags a b) src dst run
       cases a <;> cases b <;> exact existsResult
 
 private theorem visitQuant {items w vals ex}
@@ -163,15 +165,84 @@ private theorem singleQuant {ex : Bool} {item kind size term}
       | ok same =>
         have run := (body.uniform (rel.enter step same known (.inl rfl) xs)).run []
           (n+1) (by omega) depth δ
-        have all := everyFlag [true] (fun _ => _) (fun _ => _) (fun _ => run)
-        have anyOne := someFlag [true] (fun _ => _) (fun _ => _) (fun _ => run)
+        have all := everyFlag TypedTLA.Val.bool [true] (fun _ => _) (fun _ => _) (fun _ => run)
+        have anyOne := someFlag TypedTLA.Val.bool [true] (fun _ => _) (fun _ => _) (fun _ => run)
         cases same <;> first | exact all | exact anyOne
+
+private theorem integerQuant {ex : Bool} {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
+    (body : Emitted (.method cs) ctx (push l x.text none) (⟨x.text,x.span,.int⟩ :: bs)
+      e .flag u 255 (some .bool) t)
+    (rel : Runtime (.method cs) bs ctx l s ρ) :
+    Result (.method cs) bs ctx l s ρ
+      (.mk (.quant (if ex then .exists_ else .all)
+        [setBinder x p q r k [.mk (.int a) i,.mk (.int b) j]] (.mk [] e m)) sp)
+      .flag (node [Extension.pairSize,u]) (quantTerm ex x.text (Extension.pairTerm a b i j) t) := by
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .flag
+  · intro n hn; cases ex <;> rfl
+  · cases ex <;> exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨set⟩ := Extension.pairEvidence a b i j (Γ := Γ) (Φ := Φ)
+    obtain ⟨_,shape,ev,_⟩ := body.infer (scope.under step (show shapeOf .int = some .int from rfl)) Φ
+    cases Option.some.inj shape
+    cases ex
+    · exact ⟨.bool,rfl,⟨.all _ set ev⟩⟩
+    · exact ⟨.bool,rfl,⟨.negate (.all _ set (.negate ev))⟩⟩
+  · intro xs n hn depth δ
+    simp only [Extension.pairSize,node,leaf,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+      List.foldr_nil] at hn
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have run (v : Int) := (body.uniform (rel.enter step (.int v) .int (.inl rfl) xs)).run
+      [] (n+2) (by omega) depth δ
+    let src := fun v => SourceSem.eval (n+2) ctx (s.bind x.text (.int v) (some .int)) e
+    let dst := fun v => t.evalIn depth δ ((stage ρ xs).extend x.text v)
+    have all := everyFlag TypedTLA.Val.int (ordered a b) src dst run
+    have anyOne := someFlag TypedTLA.Val.int (ordered a b) src dst run
+    have domain : SourceSem.domain (n+3) ctx s
+        (.in_ (.mk (.set [.mk (.int a) i,.mk (.int b) j]) r)) =
+        .ok ((ordered a b).map SourceSem.Val.int) := by
+      have vals := Extension.sourcePair ha hb (orderPair a b).1 ctx s n i j r
+      unfold Extension.pair at vals
+      rw [SourceSem.domain]
+      simp only [vals]
+      unfold ordered
+      split <;> first | rfl | split <;> rfl
+      intro lo hi inc span eq
+      cases eq
+    have machine := Extension.machinePair ha hb i j depth δ (stage ρ xs)
+    cases ex <;> rw [SourceSem.eval] <;>
+      simp only [setBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+        domain,quantTerm,Bool.false_eq_true,ite_false,ite_true,Machine.Term.evalIn,machine,
+        (orderPair a b).2]
+    all_goals
+      by_cases eq : a = b
+      · simp only [ordered,ite_eq_left eq] at all anyOne ⊢
+        first | exact all | exact anyOne
+      by_cases lt : a < b
+      · simp only [ordered,ite_eq_right eq,ite_eq_left lt] at all anyOne ⊢
+        first | exact all | exact anyOne
+      · simp only [ordered,ite_eq_right eq,ite_eq_right lt] at all anyOne ⊢
+        first | exact all | exact anyOne
 
 def quantified : Reads := fun env e => match e with
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.set [.mk (.bool _) _,.mk (.bool _) _]) _)) _] (.mk [] body _)) _ => do
     guard (quant == .all || quant == .exists_)
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.flag⟩
+    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    guard (v.kind == .flag)
+    guard (decide (q.height ≤ 255))
+    return (⟨.flag,[]⟩,node [Extension.pairSize,q])
+  | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
+      (.in_ (.mk (.set [.mk (.int a) _,.mk (.int b) _]) _)) _] (.mk [] body _)) _ => do
+    guard (quant == .all || quant == .exists_)
+    guard (Lex.fits a)
+    guard (Lex.fits b)
+    let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
     guard (decide (q.height ≤ 255))
@@ -216,6 +287,25 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     · exact fun scope Φ => (quantResult (ex := ex) (p := p) (q := q) (r := r) (k := k)
         (m := m) (sp := sp) step em h).infer scope Φ
     · exact fun rel => quantResult (ex := ex) step em rel
+
+  next quant x p q a i b j r k e m sp =>
+    simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+    obtain ⟨_,allowed,_,ha,_,hb,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
+      cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
+    cases eq
+    cases (step_eq step).1
+    obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+    have seed := h.enter step (.int 0) .int (.inl rfl) []
+    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+      (env := {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars}) fields seed lex
+      (of_decide_eq_true room) (w := some .bool) (by decide)
+    rw [show v.kind = .flag from eq_of_beq kind] at em
+    refine ⟨quantTerm ex x.text (Extension.pairTerm a b i j) t,?_,?_,?_⟩
+    · exact visitQuant valid ne safe rfl em.read
+    · exact fun scope Φ => (integerQuant (ex := ex) (p := p) (q := q) (r := r) (k := k)
+        (m := m) (sp := sp) ha hb step em h).infer scope Φ
+    · exact fun rel => integerQuant (ex := ex) ha hb step em rel
 
   next quant x p q item r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
