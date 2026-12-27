@@ -2581,6 +2581,28 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    // Restrict symbolic record comparison to finite-depth, totally ordered
+    // fields. A recursive datatype must never recurse in the encoder.
+    fn supports_symbolic_order(&self, ty: Ty, depth: usize) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let ordered = |t| self.supports_symbolic_order(t, depth - 1);
+        match &self.p.tys[ty.index()] {
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Bool => true,
+            Type::Tuple(fields) => fields.iter().all(|&t| ordered(t)),
+            Type::Def(id) => match &self.p.types[id.index()].kind {
+                TypeDefKind::Atoms(_) => true,
+                TypeDefKind::Abstract => false,
+                TypeDefKind::Struct(fields) => fields.iter().all(|f| ordered(f.ty)),
+                TypeDefKind::Variant(ctors) => {
+                    ctors.iter().all(|c| c.fields.iter().all(|f| ordered(f.ty)))
+                }
+            },
+            _ => false,
+        }
+    }
+
     /// Strict RFD0001 `<` relation between two SMT terms of type `ty`, used to pick the least
     /// element of a finite set literal `choose x in {e1, ..., ek} { P(x) }`.
     fn smt_value_lt(&self, ty: Ty, a: &str, b: &str) -> Option<String> {
@@ -4430,14 +4452,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                 }
 
-                // Case C: unbounded/out-of-range integer `choose` — pin the exact least witness
-                // via `(forall o. cond(o) => ch <= o)`. Any other non-enumerable type cannot pin
-                // the least witness deterministically and is refused cleanly instead of picking an
-                // arbitrary witness (which would cause spurious violations in `--symbolic`).
-                if !matches!(
+                // Case C: a symbolic least witness in the engine's order.
+                let integer = matches!(
                     self.enc.p.tys[lty.index()],
                     Type::Int | Type::Nat | Type::Range { .. }
-                ) {
+                );
+                if !integer && !self.enc.supports_symbolic_order(lty, 8) {
                     return Err(EncodeError::new(
                         "choose over this type or domain is not supported in SMT yet",
                         Some(e.span),
@@ -4480,6 +4500,27 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         return Err(e);
                     }
                 };
+                if !integer {
+                    self.eval_mode = saved_mode;
+                    self.emit_choose_body_eval_checks(*local, lty, domain, body)?;
+                    let candidate = self.enc.fresh("candidate");
+                    let earlier =
+                        self.enc.smt_value_lt(lty, &witness, &candidate).ok_or_else(|| {
+                            EncodeError::new("unsupported choice order", Some(e.span))
+                        })?;
+                    // Reuse the same qualified predicate (including any nested
+                    // Skolems). Arbitrary SMT arrays can have matches but no
+                    // minimum. Require a least witness before constraining it.
+                    let matches = format!("(and {in_w} {pred_w})");
+                    let least = format!(
+                        "(and (let (({witness} {candidate})) {matches}) \
+                         (forall (({witness} {csort})) (=> {matches} (not {earlier}))))"
+                    );
+                    let exists = format!("(exists (({candidate} {csort})) {least})");
+                    self.emit_choose_defined(exists.clone());
+                    self.emit_axiom(format!("(=> {exists} (let (({candidate} {cterm})) {least}))"));
+                    return Ok(cterm);
+                }
                 let in_dom = match self.in_domain(&cterm, lty, domain) {
                     Ok(v) => v,
                     Err(e) => {

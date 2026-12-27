@@ -2478,3 +2478,48 @@ fn permutations_remove_the_current_comprehension_member() {
     assert!(matches!(check("x", "[X,X]"), ProveOutcome::Failed { .. }));
     assert!(matches!(check("X", "[X,Y]"), ProveOutcome::Error { .. }));
 }
+
+#[test]
+fn symbolic_record_choice_is_the_first_satisfying_message() {
+    let check = |predicate: &str, expected: i64| {
+        let source = format!(
+            r#"
+            struct Msg {{ sender: Int, value: Int }}
+            fn first(ms: Set<Msg>) -> Int {{
+                (choose m in ms {{ {predicate} }}).value
+            }}
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{
+                    State {{ x: first({{Msg {{ sender: 1, value: 0 }},
+                                       Msg {{ sender: 0, value: 3 }},
+                                       Msg {{ sender: 0, value: 2 }}}}) }}
+                }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.x == {expected} }}
+            }}
+            model m {{
+                init = State::init;
+                next = State::next;
+                invariants = [State::valid];
+                deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("true", 2), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("m.value > 2", 3), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("1 / (3 - m.value) == 1", 2), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("true", 0);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for pred in ["false", "1 / (m.value - 2) == 1"] {
+        let (pr, sym) = check(pred, 3);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
