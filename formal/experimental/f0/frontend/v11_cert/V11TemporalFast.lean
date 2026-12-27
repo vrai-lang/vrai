@@ -75,6 +75,58 @@ theorem each_steps {p : Program} {all t : Tree} (body : Covered p all t) (test :
       exact k
     · cases k
 
+/-! On a plain slot table, check the state predicate on the very successors
+    that proved closure. Only the current state's lookup is shared. -/
+namespace WithSteps
+
+def step (p : Program) (test : V → List V → Bool) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  match p.look v with
+  | .ok (ws, none) => hits all ws ns && test v ws
+  | _ => false
+
+def Stepped (p : Program) (test : V → List V → Bool) (all : Tree) (v : V) : Prop :=
+  Fast.Stepped p all v ∧ test v (legal.steps p v) = true
+
+theorem step_sound {p test all v ns} (h : step p test all v ns = true) : Stepped p test all v := by
+  unfold step at h
+  split at h
+  next ws look =>
+    obtain ⟨slots, ok⟩ := Bool.and_eq_true_iff.mp h
+    exact ⟨⟨ws, look, mem_hits slots⟩, by simpa only [legal.steps, look] using ok⟩
+  next => cases h
+
+def cover (p : Program) (test : V → List V → Bool) (all : Tree) : Tree → Slots → Bool
+  | .leaf, .leaf => true
+  | .node l v r, .node a ns b => cover p test all l a && (step p test all v ns && cover p test all r b)
+  | _, _ => false
+
+def Covered (p : Program) (test : V → List V → Bool) (all t : Tree) : Prop :=
+  Fast.Covered p all t ∧ EachState (fun v => test v (legal.steps p v)) t
+
+theorem Covered.node {p test all l v r} (a : Covered p test all l)
+    (b : Stepped p test all v) (d : Covered p test all r) : Covered p test all (.node l v r) :=
+  ⟨Fast.Covered.node a.1 b.1 d.1, EachState.node a.2 b.2 d.2⟩
+
+theorem covered {p test all} : ∀ {t s}, cover p test all t s = true → Covered p test all t
+  | .leaf, _, _ => ⟨fun _ m => False.elim m, rfl⟩
+  | .node .., .leaf, h => by cases h
+  | .node l v r, .node a ns b, h => by
+    simp only [cover, Bool.and_eq_true] at h
+    exact Covered.node (covered h.1) (step_sound h.2.1) (covered h.2.2)
+
+open Lean Elab Command in
+elab "sliceWith " test:ident path:str at_:str : command => do
+  let predicate ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo test
+  let k := { states with
+    space := `F0.V11.Fast.WithSteps
+    claim := ``Stepped
+    check := ``step
+    sound := ``step_sound
+    context := [mkConst `program, mkConst predicate] }
+  k.slice path.getString at_.getString
+
+end WithSteps
+
 theorem judged {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : c.at_ k = some j)
     (reached : ∀ v, Reached c.base v → all.Mem v) (body : Covered c.base all all)
     (on : EachState (onSteps c.base (c.goesOnWith ways)) all)

@@ -38,3 +38,27 @@ def continuation(exercise: Exercise) -> None:
     plan.write_text(json.dumps(dict(json.loads(plan.read_bytes()), continuation=True)))
     exercise.rejected("illegal exit", "Verify failed", check.prove, exercise.lean, exercise.lib, bad, inputs)
     assert "goes" in (bad / "Verify.log").read_text()
+
+    # A root between two slot slices. Closure alone still holds when the
+    # continuation table loses all its paths.
+    wide = exercise.mutate("wide.spock", source,
+                           ("any { State { x: 1 }, State { x: 2 } }", "any i in 1..=32 { State { x: i } }"),
+                           ("self.x <= 2", "self.x <= 32"))
+    for missing in (False, True):
+        job, inputs = exercise.job(f"slot-future-{missing}", wide, "both", exercise.home)
+        plan = job / "plan.json"
+        selected = json.loads(plan.read_text())
+        assert selected["continuation"] and selected["route"] == "slots", selected
+        plan.write_text(json.dumps(dict(selected, depth=1)))
+        if missing:
+            (job / "continuation.json").write_text("[]")
+            try:
+                check.prove(exercise.lean, exercise.lib, job, inputs)
+            except check.Refusal as error:
+                assert str(error) in ("Part0 failed", "Part1 failed"), error
+                assert "(kernel)" in (job / f"{str(error).split()[0]}.log").read_text()
+            else:
+                raise AssertionError("closure with no continuation paths was accepted")
+        else:
+            check.prove(exercise.lean, exercise.lib, job, inputs)
+            assert check.inspect_job(exercise.lean, exercise.lib, job, inputs)["status"] == "verified-full"

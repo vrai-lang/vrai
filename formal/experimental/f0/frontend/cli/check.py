@@ -1259,10 +1259,14 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
                                   ("table", "slice", "Fast", "program"))
+    separate = state_checks(plan)
+    continuing = depth > 0 and "Continuation" in separate and not (held or plan["steps"] or plan["maps"])
     if plan["maps"]:
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
+    elif continuing:
+        verb, space, of = "sliceWith proceed", "Fast.WithSteps", "program proceed"
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
@@ -1278,9 +1282,15 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    body = "c_.1" if plan["maps"] else "c_"
+    elif continuing:
+        # The closure proves both the slots and the original state predicate.
+        table += separate["Continuation"].declarations + """noncomputable def proceed (v : V) (ws : List V) : Bool :=
+  continuing.fairness.answered v && continuing.goesOnWith paths v ws
+"""
+        joins += "theorem w_ : EachState goes t_ := c_.2\n"
+        whole = "safeC_of_safe (Fast.safe bound starts c_.1)"
+    body = "c_.1" if plan["maps"] or continuing else "c_"
     reached = f"(Fast.reached starts {body})"
-    separate = state_checks(plan)
     if plan["route"] == "slots" and "Ways" in separate:
         # The raw transition checks need the closure itself as well as reachability.
         temporal = "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body) for i in range(len(plan["holding"])))
@@ -1289,6 +1299,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
              temporal + safe(plan, whole, f"(FastC.inside starts {body})" if held else reached))
     judges = judgements(plan, depth, sliced=True)
+    if continuing:
+        del judges["Continuation"]
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
                            "".join(judges.values()) + proof)}

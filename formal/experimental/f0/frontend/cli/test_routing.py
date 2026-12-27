@@ -45,6 +45,16 @@ class Routing(unittest.TestCase):
                                                induced=induced, searched=searched)
         return self.check["check"](REQUEST | request)
 
+    def test_plain_continuation_needs_only_one_replay_per_slot_slice(self) -> None:
+        plan = dict(route="slots", depth=2, continuation=True, constrained=False, maps=False, steps=False,
+                    listedSteps=False, composed=False, temporal=False, past=False, branching=False, chances=False,
+                    confined=False, behavior=False, fair=False, holding=[], within=[], recalled=[], odds=[],
+                    forks=[], forked=False, unlikely=False)
+        modules = self.check["slices"](plan)
+        self.assertEqual({name for name in modules if name.startswith(("Part", "ContinuationAt"))},
+                         {"Part00", "Part01", "Part10", "Part11"})
+        self.assertIn("ContinuationStatementV11.checked", modules["Verify"][1])
+
     def test_spec_wrapper_limits_leave_the_ordinary_route_available(self) -> None:
         full = said("verified-full", "induction")
         for error in (MemoryError(), subprocess.TimeoutExpired("spec_run", 1)):
