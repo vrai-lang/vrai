@@ -78,6 +78,9 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("captains.spock"), "captains", "Crew", "2", "qualified",
              "require self.trained[i];", "require exists j: Crew { self.trained[j] };", 3,
              "the grouped checks with stored atoms did not close"),
+            (stages.with_name("duty.spock"), "duty", "Worker", "2", "trained_on_duty",
+             "require self.trained[i];", "require exists j: Worker { self.trained[j] };", 4,
+             "the grouped checks with stored atoms did not close"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
