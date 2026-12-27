@@ -1,0 +1,85 @@
+struct Quote {
+    price: Int,
+    fee: Int,
+    total: Int = self.price + self.fee,
+}
+
+impl Quote {
+    fn charge(self, extra: Int) -> Quote { Quote { ..self, fee: self.fee + extra } }
+    fn fits(&self, budget: Int) -> Bool { self.price + self.fee <= budget }
+    fn discount(self, amount: Int) -> Option<Quote> {
+        if amount > self.price { None } else { Some(Quote { ..self, price: self.price - amount }) }
+    }
+}
+
+fn price(n: Int) -> Result<Int, Int> { if n == 0 { Err(7) } else { Ok(n) } }
+fn invoice(n: Int) -> Result<Quote, Int> {
+    Ok(Quote { price: price(n)?, fee: 2 / n })
+}
+fn discounted(n: Int) -> Option<Quote> {
+    let q = Quote { price: 1, fee: 0 };
+    Some(Quote { ..q.discount(n)?, fee: n })
+}
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn invoiced(self) -> Bool {
+        let expected: Result<Quote, Int> = if self.n == 0 { Err(7) } else { Ok(Quote { price: 1, fee: 2 }) };
+        invoice(self.n) == expected
+    }
+    fn applied(self) -> Bool {
+        discounted(self.n) == Some(Quote { price: 1 - self.n, fee: self.n })
+    }
+    fn recomputed(self) -> Bool {
+        let q = Quote { price: 3, fee: 0 };
+        let updated = Quote { ..q, fee: self.n };
+        updated.total == (if self.n == 0 { 3 } else { 4 })
+    }
+    fn charged(self) -> Bool {
+        let q = Quote { price: 5, fee: 1 };
+        q.charge(self.n).fee <= 2
+    }
+    fn affordable(self) -> Bool {
+        let q = Quote { price: self.n, fee: 1 };
+        q.fits(2) && !q.fits(0)
+    }
+}
+
+model invoiced_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::invoiced];
+}
+model invoiced_bad { ..invoiced_ok; next = State::jump; }
+
+model applied_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::applied];
+}
+model applied_bad { ..applied_ok; next = State::jump; }
+
+model recomputed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::recomputed];
+}
+model recomputed_bad { ..recomputed_ok; next = State::jump; }
+
+model charged_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::charged];
+}
+model charged_bad { ..charged_ok; next = State::jump; }
+
+model affordable_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::affordable];
+}
+model affordable_bad { ..affordable_ok; next = State::jump; }

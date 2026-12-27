@@ -1257,6 +1257,15 @@ private def leadingTry : Nat → Expr → Option (Expr × Expr)
   | n + 1, .mk k s => do
     match k with
     | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    -- Spock's try_op visits the spread before any explicit initializer.
+    -- Shorthand fields have no expression to hoist.
+    | .struct p [] fs (some base) =>
+      let (e, base) ← leadingTry n base
+      return (e, .mk (.struct p [] fs (some base)) s)
+    | .struct p [] fs none =>
+      let (names, (id, some a) :: rest) := fs.span (·.2.isNone) | none
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.struct p [] (names ++ (id, some a) :: rest) none) s)
     | .tuple (a :: rest) =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.tuple (a :: rest)) s)

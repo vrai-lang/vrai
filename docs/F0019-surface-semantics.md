@@ -662,6 +662,12 @@ bound. In `Some({read(n)? -> value(n)})`, a missing key returns `None`
 without evaluating `value(n)`. A `?` in a later element still gives
 no verdict.
 
+For records, Spock evaluates the spread base first. In
+`Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
+`None` before computing the fee. Without a spread, the reader follows
+the first explicit initializer in source order, skipping shorthand
+names. It leaves a later `?` unsupported to preserve evaluation order.
+
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
 produces a successful false result without evaluating `b`. A true `b`
