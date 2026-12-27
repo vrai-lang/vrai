@@ -198,12 +198,6 @@ theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])
 def setBinder (x : Ident) (p q r k : Span) (items : List Expr) : Binder :=
   .mk (.mk (.path ⟨[x],p⟩) q) (.in_ (.mk (.set items) r)) k
 
-def flagDomain (x : Ident) (p q r i j k : Span) (a b : Bool) :=
-  setBinder x p q r k [.mk (.bool a) i,.mk (.bool b) j]
-
-def flagValues (i j : Span) (a b : Bool) : Machine.Term :=
-  .insert (Flat.raw (.mk (.bool a) i)) (.singleton (Flat.raw (.mk (.bool b) j)))
-
 private theorem iterations {x : Ident} {p q r k items t}
     (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false)
     (values : Machine.expression l true (Flat.names bs) none (.mk (.set items) r) = some t) :
@@ -247,34 +241,6 @@ theorem readIteration {x : String} {b t body sp code hint}
     rw [mapped]
     change (Machine.pack Machine.Step.either xs >>= fun a => some (Machine.Step.over x t a)) = _
     rw [packed]; rfl
-
-/-- The two written Booleans form a set. Equal entries run once and
-distinct entries run false first, regardless of the written order. -/
-theorem chooseFlags {x : Ident} {p q r i j k a b source sp}
-    (h : Runtime (.method cs) env.vars ctx l s ρ)
-    (step : Lex.extend env.vars ⟨x.text,x.span,.flag⟩ = some (⟨x.text,x.span,.flag⟩ :: env.vars))
-    (body : BoundBody cs ctx hs d (push l x.text none)
-      (⟨x.text,x.span,.flag⟩ :: env.vars) fuel source) :
-    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
-      (.mk (.any [flagDomain x p q r i j k a b] source) sp) := by
-  obtain ⟨code,hit,typed,go⟩ := body
-  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
-  refine ⟨.over x.text (flagValues i j a b) code,?_,?_,?_⟩
-  · exact readIteration (iterations valid ne rfl) hit
-  · intro Γ scope
-    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
-    have lit (f : Bool) (p : Span) :
-        Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.bool f) p)) .bool :=
-      .piece (.raw (t := .scalar .bool) rfl rfl (.bool f (.inl rfl)))
-    exact ⟨.over _ (.insert (lit a i) (.singleton (lit b j))) inner⟩
-  · intro s ρ rel n enough depth
-    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
-    have one (v : Bool) := go (rel.enter step (.flag v) .flag (.inl rfl) []) (n+3) (by omega) depth
-    cases a <;> cases b
-    · cases source <;> exact (one false).join (empty false)
-    · cases source <;> exact (one false).join ((one true).join (empty false))
-    · cases source <;> exact (one false).join ((one true).join (empty false))
-    · cases source <;> exact (one true).join (empty false)
 
 /-- Evaluate the domain once, before binding. A fault has no iterations. -/
 theorem drawScalar {x : Ident} {p u r k source sp t kind}
@@ -360,14 +326,14 @@ private theorem intType {n : Nat} (ok : plainInt e = true)
       simp only [SourceSem.tyOf] at eq
       repeat' first | cases eq | split at eq
 
-theorem chooseIntegers {x : Ident} {p q r k source sp a b ta tb u w}
+theorem choosePair {x : Ident} {p q r k source sp a b ta tb u w kind}
     (h : Runtime (.method cs) env.vars ctx l s ρ)
-    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
-    (pa : plainInt a = true) (pb : plainInt b = true)
-    (first : Emitted (.method cs) ctx l env.vars a .int u 255 none ta)
-    (second : Emitted (.method cs) ctx l env.vars b .int w 255 none tb)
+    (step : Lex.extend env.vars ⟨x.text,x.span,kind⟩ = some (⟨x.text,x.span,kind⟩ :: env.vars))
+    (plain : kind = .int → plainInt a = true ∧ plainInt b = true)
+    (first : Emitted (.method cs) ctx l env.vars a kind u 255 none ta)
+    (second : Emitted (.method cs) ctx l env.vars b kind w 255 none tb)
     (body : BoundBody cs ctx hs d (push l x.text none)
-      (⟨x.text,x.span,.int⟩ :: env.vars) fuel source) :
+      (⟨x.text,x.span,kind⟩ :: env.vars) fuel source) :
     Walks cs ctx hs l env.vars (d+1) (max (max (2*u.expanded) (2*w.expanded) + 2) fuel + 1)
       (.mk (.any [setBinder x p q r k [a,b]] source) sp) := by
   obtain ⟨code,hit,typed,go⟩ := body
@@ -381,20 +347,28 @@ theorem chooseIntegers {x : Ident} {p q r k source sp a b ta tb u w}
   · intro Γ scope
     obtain ⟨sl,hl,left,_⟩ := first.infer scope Machine.Signatures.empty
     obtain ⟨sr,hr,right,_⟩ := second.infer scope Machine.Signatures.empty
-    cases Option.some.inj (show some Machine.Shape.int = some sl from hl)
-    cases Option.some.inj (show some Machine.Shape.int = some sr from hr)
-    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
+    cases Option.some.inj (hl.symm.trans hr)
+    obtain ⟨inner⟩ := typed (scope.under step hl)
     exact ⟨.over _ (.insert left (.singleton right)) inner⟩
   · intro s ρ rel n enough depth
     obtain ⟨n,rfl⟩ : ∃ j, n = j+3 := ⟨n-3,by omega⟩
-    have one (z : Int) := go (rel.enter step (.int z) .int (.inl rfl) []) (n+2) (by omega) depth
     have ty : SourceSem.domainTyWith ctx (SourceSem.tyOf ctx (n+2) s.tys)
-        (.in_ (.mk (.set [a,b]) r)) = some .int := by
+        (.in_ (.mk (.set [a,b]) r)) = some (if kind = .int then .int else .bool) := by
       have ka := (first.uniform rel).known (n+1) (by omega)
       have kb := (second.uniform rel).known (n+1) (by omega)
       simp only [SourceSem.domainTyWith,SourceSem.tyOf,List.map_cons,List.map_nil]
-      rw [intType pa ka,intType pb kb]
-      rfl
+      cases kind with
+      | int =>
+        obtain ⟨pa,pb⟩ := plain rfl
+        rw [intType pa ka,intType pb kb]
+        rfl
+      | record =>
+        generalize SourceSem.tyOf ctx (n+1) s.tys a = y at ka
+        cases ka
+      | flag =>
+        generalize SourceSem.tyOf ctx (n+1) s.tys a = y at ka ⊢
+        generalize SourceSem.tyOf ctx (n+1) s.tys b = z at kb ⊢
+        cases ka; cases kb; rfl
     have left := (first.uniform rel).run [] n (by omega) depth (fun _ => none)
     have right := (second.uniform rel).run [] n (by omega) depth (fun _ => none)
     change Related _ _ (ta.evalIn depth (fun _ => none) ρ) at left
@@ -410,10 +384,20 @@ theorem chooseIntegers {x : Ident} {p q r k source sp a b ta tb u w}
     | fault => exact empty true
     | ok fst =>
       cases right with
-      | fault => cases fst; exact empty true
+      | fault => cases fst <;> exact empty true
       | ok snd =>
         cases fst with
+        | flag a =>
+          cases snd with
+          | flag b =>
+            have one (v : Bool) := go (rel.enter step (.flag v) .flag (.inl rfl) []) (n+2) (by omega) depth
+            cases a <;> cases b
+            · cases source <;> exact (one false).join (empty false)
+            · cases source <;> exact (one false).join ((one true).join (empty false))
+            · cases source <;> exact (one false).join ((one true).join (empty false))
+            · cases source <;> exact (one true).join (empty false)
         | int a =>
+          have one (z : Int) := go (rel.enter step (.int z) .int (.inl rfl) []) (n+2) (by omega) depth
           cases snd with
           | int b =>
             simp only [bind,SourceSem.Res.bind,pure,(orderPair a b).1,(orderPair a b).2]

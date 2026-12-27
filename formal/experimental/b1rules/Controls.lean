@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def computedFlags : Graph := graph% "computedFlags"
+def computedFlagsCtx := ((ready computedFlags "toggle").get (by decide +kernel)).1
+
+theorem computedFlags_translates : Translates computedFlags "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedFlags "toggle").get (by decide +kernel)) (by rfl')
+theorem computedFlags_masked : SourceSem.step computedFlagsCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem computedFlags_fault : SourceSem.step computedFlagsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def computedPair : Graph := graph% "computedPair"
 def computedPairCtx := ((ready computedPair "toggle").get (by decide +kernel)).1
 

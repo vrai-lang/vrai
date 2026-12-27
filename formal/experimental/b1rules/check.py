@@ -165,6 +165,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "computedFlags",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in {self.on, self.on || 7 / 0 > 0} { Self { ..self, on: d } }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
