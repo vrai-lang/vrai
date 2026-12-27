@@ -292,32 +292,61 @@ def literal (name : Name) (action : Expr) (result : Run) : CommandElabM Result :
 
 def prog : Expr := mkApp (mkConst ``Program.prog) (mkApp (mkConst ``Context.base) (mkConst `context))
 
+def blockSize := 64
+
 /-- Quote each alternative with its environment once, at the leaf. The parent
 uses the same concatenation for the group and the proof of its outputs. -/
-partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM (Expr × Result) := do
+partial def blocks (name : Name) (p : Prog) (xs : List Action) (imports : Option Nat := none) :
+    CommandElabM (Expr × Result) := do
   let action := mkApp (mkConst ``group) prog
+  -- The kernel checks the imported equation against these exact actions
+  -- and outputs in Branch.append, just as it does for a local child.
+  if imports == some 0 then
+    let .done ws false := group p xs | throwError "transition does not run cleanly"
+    return (toExpr xs, ⟨ws, mkConst name⟩)
   -- Alternatives of one choice share the same prefix and environment.
   -- Let the kernel reuse their reductions across a wider block than a
   -- subtree of unrelated states, then release them before the next block.
-  if xs.length ≤ 64 then
+  if xs.length ≤ blockSize then
     let args := toExpr xs
     return (args, ← literal name (mkApp action args) (group p xs))
   let (ys, zs) := xs.splitAt (xs.length / 2)
-  let (left, l) ← blocks (name ++ `left) p ys
-  let (right, r) ← blocks (name ++ `right) p zs
+  let below := imports.map (· - 1)
+  let (left, l) ← blocks (name ++ `left) p ys below
+  let (right, r) ← blocks (name ++ `right) p zs below
   let args := mkApp3 (mkConst ``List.append [0]) (mkConst ``Action) left right
   let proof := mkAppN (mkConst ``Branch.append)
     #[prog, left, right, toExpr l.states, toExpr r.states, l.proof, r.proof]
   return (args, ← save name (mkApp action args) (l.states ++ r.states) proof)
 
-partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result := do
+/-- A choice whose two children would both be split again. -/
+def quarters (xs : List Action) : Bool := xs.length / 2 > blockSize
+
+/-- Prove one grandchild of every wide choice, leaving the joins to the
+slice. Smaller choices follow the ordinary proof in the slice itself. -/
+partial def prepare (name : Name) (p : Prog) (x : Action) (i : Nat) : CommandElabM Unit := do
+  let some xs := fork p x.fuel x.env x.body | return
+  if xs.length ≤ grain then
+    for y in xs.reverse, j in [0:xs.length] do prepare ((name ++ `item).num j) p y i
+  else if quarters xs then
+    let mut piece := name ++ `choices
+    let mut part := xs
+    for bit in [1, 0] do
+      let (l, r) := part.splitAt (part.length / 2)
+      piece := piece ++ (if i.testBit bit then `right else `left)
+      part := if i.testBit bit then r else l
+    discard <| blocks piece p part
+
+partial def branch (name : Name) (p : Prog) (x : Action) (prepared := false) : CommandElabM Result := do
   let action := mkApp2 (mkConst ``execute) prog (toExpr x)
   let some xs := fork p x.fuel x.env x.body | return ← literal name action (execute p x)
-  let (args, parts) ← if xs.length > grain then blocks (name ++ `choices) p xs else do
+  let (args, parts) ← if xs.length > grain then
+    blocks (name ++ `choices) p xs (if prepared && quarters xs then some 2 else none)
+  else do
     let mut tail : List Action := []
     let mut r ← literal (name ++ `empty) (mkApp2 (mkConst ``group) prog (toExpr tail)) (.done [] false)
     for y in xs.reverse, i in [0:xs.length] do
-      let l ← branch ((name ++ `item).num i) p y
+      let l ← branch ((name ++ `item).num i) p y prepared
       let proof := mkAppN (mkConst ``Branch.cons)
         #[prog, toExpr y, toExpr tail, toExpr l.states, toExpr r.states, l.proof, r.proof]
       tail := y :: tail
@@ -330,13 +359,20 @@ partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result :
   save name action parts.states <| mkApp6 (mkConst ``split_run)
     prog (toExpr x) args (toExpr parts.states) eq parts.proof
 
+inductive Pass where
+  | whole
+  | quarter (i : Nat)
+  | join
+
 end Branch
 
 def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none)
-    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none) : CommandElabM Unit := do
+    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none)
+    (pass : Branch.Pass := .whole) : CommandElabM Unit := do
   let hints ← readHints path
   let context := k.context.toArray.push (mkConst (piece "t" ""))
-  let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
+  let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit := do
+    if pass matches .quarter _ then return
     liftCoreM <| addDecl <| .thmDecl { name := piece kind at_, levelParams := [], type, value }
   let source ← match load with
     | some read => do
@@ -350,7 +386,9 @@ def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := non
       if ns.contains 0 then
         let .node _ v _ := tree.sub (at_.toList.map fun b => if b == '0' then 0 else 1)
           | throwError "no state at {at_}"
-        let r ← Branch.branch (piece "raw" at_) p.prog (Branch.next p v)
+        if let .quarter i := pass then
+          return ← Branch.prepare (piece "raw" at_) p.prog (Branch.next p v) i
+        let r ← Branch.branch (piece "raw" at_) p.prog (Branch.next p v) (pass matches .join)
         let args := here ++ #[toExpr ns, toExpr r.states]
         let good := reduces (mkAppN (mkConst ``Branch.check) args)
         return ← prove "s" at_ (mkAppN (mkConst k.claim) here)
