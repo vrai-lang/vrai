@@ -313,6 +313,7 @@ EXERCISES = {
     "predicate.explicit-return": ("via_result", "via_result", "The predicate with a written Boolean result accepts 1 on the toggle and rejects both states of the jump cycle."),
     "property.free": ("free_goal", "free_goal", "The top-level property requires a visit to 1. The toggle supplies it and the jump cycle misses it."),
     "property.inline": ("inline_goal", "inline_goal", "The inline property requires a visit to 1. The toggle supplies it and the jump cycle misses it."),
+    "fairness.weak-formula": ("weak_exit", "weak_exit", "While the system stays at 0 the exit stays enabled. Only the fair model excludes waiting forever."),
 }
 
 
