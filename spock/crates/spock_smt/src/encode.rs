@@ -4189,6 +4189,26 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 } else {
                     format!("(=> {} {b})", smt_and(&conds))
                 };
+                // Remove a nested existential over a small atom sort, e.g.
+                // forall i. exists p. hits(p, i). Each atom is an exact witness
+                // candidate. Only expand the result, after encoding all guarded
+                // evaluation checks and Skolems in their original scopes.
+                if *exists
+                    && !self.enc.standard_smt
+                    && self.scope.iter().any(|frame| matches!(frame, ScopeFrame::Bound(..)))
+                    && let ([(_, Domain::Type(ty))], [name]) =
+                        (binders.as_slice(), bnames.as_slice())
+                    && let Type::Def(id) = self.enc.p.tys[ty.index()]
+                    && matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Atoms(_))
+                    && let Some(values) = self.enc.exact_sort_elements(*ty, 8)
+                    && inner.len().saturating_mul(values.len()) <= 64 * 1024
+                {
+                    let cases = values
+                        .iter()
+                        .map(|v| format!("(let (({name} {v})) {inner})"))
+                        .collect::<Vec<_>>();
+                    return Ok(smt_or(&cases));
+                }
                 Ok(format!("({q} ({}) {inner})", decls.join(" ")))
             }
             ExprKind::Choose { local, domain, body } => {

@@ -56,6 +56,44 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn finite_atom_witness_survives_entry_but_can_leave_on_exit() {
+    use spock_smt::{ObligationOutcome, ProveEvent, prove_with_progress};
+
+    let program = load_spec("elevator.spock", Some("safety_medium"));
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_secs(3),
+        workers: 3,
+        no_cache: true,
+        ..Default::default()
+    };
+    // Each pressed button needs a passenger with that destination. Boarding
+    // establishes a witness for every new button and preserves the old ones.
+    let entry = std::sync::Mutex::new(None);
+    let report = prove_with_progress(&program, &opts, &|event| {
+        if let ProveEvent::ObligationFinished { label, outcome, .. } = event
+            && label == "State::enter_elevator preserves State::safety_invariant#1"
+        {
+            *entry.lock().unwrap() = Some(outcome);
+        }
+    });
+    let entry = entry.into_inner().unwrap();
+    assert!(matches!(entry, Some(ObligationOutcome::Proved(_))), "{entry:?}");
+
+    // A passenger can leave without clearing the corresponding button.
+    let ProveOutcome::Failed { failures } = report.outcome else {
+        panic!("expected a counterexample to induction, got {:?}", report.outcome);
+    };
+    assert!(
+        failures.iter().any(|f| {
+            f.label == "State::exit_elevator preserves State::safety_invariant#1"
+                && f.cti.pre.is_some()
+                && f.cti.post.is_some()
+        }),
+        "{failures:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
