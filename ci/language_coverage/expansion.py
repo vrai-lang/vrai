@@ -245,6 +245,7 @@ EXERCISES = {
     "Item.Struct": ("record", "ordered", "The low field of the constructed record exceeds the high field only at 2."),
     "Item.Type": ("type_decl", "valid_tag", "Both declared variants occur on the toggle. The jump carries 2 instead of 1."),
     "Item.Model": ("model_base", "inherited", "Each model inherits initialization and its invariant. Only the jump overrides the transition to reach 2."),
+    "recursive-variant": ("recursive", "single", "The head of the one-link chain exceeds 1 after the jump."),
 }
 
 
