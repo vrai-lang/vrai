@@ -676,6 +676,11 @@ the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
 or `Err` value.
 
+For a function in an imported module the experimental linker resolves
+the operand of `?` in the function's own scope. It keeps the operator for
+the same `Option` or `Result` check as in the entry file. A visible
+declaration still takes precedence over a built-in result constructor.
+
 These rules also apply inside blocks and `if` arms that return the
 function's result. In `if ready { let x = read()?; Some(x) } else { None }`,
 only the selected arm evaluates its bindings. A failed read returns from
