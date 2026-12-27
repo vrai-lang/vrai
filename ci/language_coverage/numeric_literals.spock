@@ -1,0 +1,29 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn exact_integer(self) -> Bool {
+        9_007_199_254_740_992 + self.n <= 9_007_199_254_740_993
+    }
+
+    fn rounded_float(self) -> Bool {
+        f32::from_int(16_777_216 + self.n) == 1.6777217e7f32
+    }
+}
+
+model exact_integer_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::exact_integer];
+}
+model exact_integer_bad { ..exact_integer_ok; next = State::jump; }
+
+model rounded_float_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::rounded_float];
+}
+model rounded_float_bad { ..rounded_float_ok; next = State::jump; }

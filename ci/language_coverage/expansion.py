@@ -8,6 +8,8 @@ EXERCISES = {
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),
     "BinaryOp.Div": ("values", "half", "Integer halves of 0 and 1 are zero. The half of 2 is one."),
     "BinaryOp.Rem": ("values", "residue", "0 and 1 equal their residues modulo two. 2 has residue zero."),
+    "ExprKind.Int": ("numeric_literals", "exact_integer", "The literal 2^53 + 1 admits offsets 0 and 1 from 2^53. The jump to 2 exceeds it."),
+    "ExprKind.Float": ("numeric_literals", "rounded_float", "The decimal midpoint rounds to 2^24 in f32, matching offsets 0 and 1. Offset 2 reaches the next float."),
     "ExprKind.BitVec": ("fixed", "offset", "Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126."),
     "PatternKind.BitVec": ("fixed", "endpoints", "The signed patterns match -128 and -127. At 2 the value -126 falls through."),
     "PatternKind.Int": ("values", "matched", "0 and 1 match distinct integer arms. 2 falls through."),
