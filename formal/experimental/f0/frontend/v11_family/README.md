@@ -135,9 +135,24 @@ determines the shape of a union and the old map that of an update.
 The CLI recipe `prove-cutoff` also rejects a copy that lets one guest
 accept another guest's invitation.
 
+If a field stores a worker directly, a view must keep that worker as well.
+The grouped checker counts one place for a worker ID, adds places across
+record fields, and takes the maximum across constructors. A vacant optional
+field needs no witness, but its type still reserves one place. The bound
+allows for all occupied places in addition to the witnesses of the step
+and the invariant. Lean proves the resulting view exists, including when
+several references name the same worker. The checker still requires a
+map or set to admit a view on any retained workers.
+
+In [captains](controls/captains.spock), the state stores an optional crew
+member. The bound is three for the acting worker, an invariant witness and
+the stored captain. The `prove-cutoff` recipe also rejects a copy where one
+person's training can qualify a different captain.
+
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
-If the first check fails, the command explores the one-worker program from its
+If the first check fails and every state has a view on any one worker,
+the command explores the one-worker program from its
 actual start. This search stops at a budget of 10,000 states. Exhausting it
 leaves the request open. A worker's view keeps shared fields, its map entries
 and set members that mention no other worker. The search supplies only a list

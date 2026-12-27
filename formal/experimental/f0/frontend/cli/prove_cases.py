@@ -59,7 +59,7 @@ def main(binary: Path, group: str = "") -> None:
         meeting = stages.with_name("meeting.spock")
         reservations = stages.with_name("seats.spock")
         gates = stages.with_name("gates.spock")
-        for source, model, axis, anchor, invariant, guard, weakened, bound in (
+        for source, model, axis, anchor, invariant, guard, weakened, bound, *reason in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
@@ -153,6 +153,9 @@ def main(binary: Path, group: str = "") -> None:
              "require i == j;", "require true;", 4),
             (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
              "require i == j;", "require true;", 3),
+            (stages.with_name("captains.spock"), "captains", "Crew", "2", "qualified",
+             "require self.trained[i];", "require exists j: Crew { self.trained[j] };", 3,
+             "the grouped checks with stored atoms did not close"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -173,7 +176,8 @@ def main(binary: Path, group: str = "") -> None:
                 need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
-                need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+                expected = reason[0] if reason else "one-worker views do not suffice with 2 atoms"
+                need(expected in refused["result"]["reason"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")
