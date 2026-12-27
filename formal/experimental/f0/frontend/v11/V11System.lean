@@ -134,10 +134,93 @@ def items (all : List Item) : Except String (List Item) := do
     | .impl i => if i.ty.text == owner then .impl { i with items := methods } else .impl i
     | i => i
 
+/-- Find concrete type annotations and explicit record literals with the same
+walk that checks bounds. A literal under a projection has no expected type. -/
+private def applications : Nat → Bounds.Node → List (String × List String)
+  | 0, _ => []
+  | n + 1, node =>
+    let rest := (Bounds.parts node).flatMap (applications n)
+    match node with
+    | .type (.mk (.path ⟨[x], _⟩ ts) _)
+    | .expr (.mk (.struct ⟨[x], _⟩ ts ..) _) =>
+      match dataArgs ts with
+      | some args@(_ :: _) => (x.text, args) :: rest
+      | _ => rest
+    | _ => rest
+
+private def functionRoots (f : FnItem) : List Bounds.Node :=
+  .type f.ret :: f.params.map Bounds.ofParam ++ Bounds.ofBlock f.body
+
+private def roots : Item → List Bounds.Node
+  | .struct s => s.fields.map (.type ·.ty)
+  | .const c => .type c.ty :: c.value.toList.map .expr
+  | .fn f => functionRoots f
+  | .impl i => i.items.flatMap functionRoots
+  | .model m => m.entries.filterMap fun
+    | .const _ e _ | .set _ e _ => some (.expr e)
+    | _ => none
+  | _ => []
+
+/-- Resolve each written application in its own scope. Erased headers are for
+name resolution only. Use the scoped linker for fields, payloads, signatures
+and local annotations alike. Never pick a receiver by declaration order. -/
+def instances (source : List Item) : Except String (List Item) := do
+  let all ← items source
+  let owners := all.filterMap fun
+    | .struct ⟨x, ps@(_ :: _), _, _, _⟩ | .type ⟨x, ps@(_ :: _), .variant _, _⟩ =>
+      some (x.text, ps.length)
+    | _ => none
+  if owners.isEmpty then return all
+  let uses := (((all.flatMap roots).flatMap (applications depth)).filter fun (x, args) =>
+    lookup x owners == some args.length).eraseDups
+  if uses.isEmpty then return all
+  if owners.any (fun (x, _) => builtinTypes.contains x || x == "Self") then
+    throw "reserved generic declaration"
+  let headers := all.map fun
+    | .struct r => Item.struct { r with typeParams := [] }
+    | .type t => .type { t with typeParams := [] }
+    | .impl i => .impl { i with typeParams := [], tyArgs := [] }
+    | i => i
+  let unit ← Link.describe ⟨"", none, ⟨headers⟩⟩ true
+  let scope ← Link.scope [unit] unit
+  let mut out : List Item := []
+  for item in all do
+    let some owner := (match item with
+      | .struct r => some r.name.text
+      | .type t => some t.name.text
+      | .impl i => some i.ty.text
+      | _ => none) | out := item :: out; continue
+    let args := uses.filterMap fun (x, ts) => if x == owner then some ts else none
+    if args.isEmpty then out := item :: out; continue
+    for ts in args do
+      unless ts.all (fun a => builtinTypes.contains a || scope.visible.any (fun x => x.key == a && x.kind == .ty)) do
+        throw "unknown type argument"
+      let key := instanceName owner ts
+      match item with
+      | .struct r =>
+        let localScope ← bind scope r.typeParams ts
+        let fields ← Link.fieldDecls localScope r.fields
+        out := .struct { r with name := { r.name with text := key }, typeParams := [], fields } :: out
+      | .type t =>
+        let .variant cs := t.def_ | throw "generic type"
+        let localScope ← bind scope t.typeParams ts
+        let ctors ← cs.mapM (Link.ctorDecl localScope)
+        out := .type { t with name := { t.name with text := key }, typeParams := [], def_ := .variant ctors } :: out
+      | .impl i =>
+        unless !i.typeParams.isEmpty && names i.tyArgs == some (i.typeParams.map (·.text)) &&
+            i.items.all (fun f => f.kind == .fn) do throw "generic receiver"
+        -- Check self fields and methods against the original declaration.
+        -- Only the resulting callable belongs to the specialized receiver.
+        let localScope ← bind { scope with receiver := some owner } i.typeParams ts
+        let methods ← i.items.mapM (Link.function localScope)
+        out := .impl { i with ty := { i.ty with text := key }, typeParams := [], tyArgs := [], items := methods } :: out
+      | _ => throw "generic declaration"
+  return out.reverse
+
 end StateRoot
 
 def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl)) := do
-  let .ok items := StateRoot.items items | throw (.frame "generic state")
+  let .ok items := StateRoot.instances items | throw (.frame "generic state")
   let rows ← items.mapM fun
     | .struct ⟨n, [], fs, _, _⟩ => pure [(n.text, Decl.struct fs)]
     | .type ⟨n, [], .variant cs, _⟩ => pure [(n.text, Decl.variant cs)]
@@ -165,7 +248,7 @@ def callablesOf (action : Bool) (items : List Item) : List Callable :=
     | .fn => !action
   -- declsOf rejects an invalid receiver before the table can be used.
   let table := if action then items else (methodItems items).toOption.getD []
-  ((StateRoot.items table).toOption.getD []).flatMap fun
+  ((StateRoot.instances table).toOption.getD []).flatMap fun
     | .impl i => if i.traitPath.isNone && i.typeParams.isEmpty && i.tyArgs.isEmpty then
         (i.items.filter want).map (⟨i.ty.text, ·⟩) else []
     | .struct s => if !action && s.typeParams.isEmpty then
