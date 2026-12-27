@@ -1001,7 +1001,13 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     match F0.V11.Search.judgeQ c trails states ways j with
     | .holds p =>
       let size := (p.dead.map (·.arcs.length)).sum
-      if size ≤ arcs then kept := kept ++ [(j.at_,p.toJson)]
+      -- A small table can still have many edges per state. Keep the
+      -- concrete continuation and replace only an oversized reply product.
+      let fits :=
+        if size ≤ arcs then some p.dead
+        else if word j.at_ == "holds" then F0.V11.Search.groupedResponsesQ c states j searchable arcs
+        else none
+      if let some ds := fits then kept := kept ++ [(j.at_, (F0.V11.KeptQ.mk p.ways ds).toJson)]
       else gaps := s!"{at_}: constrained temporal certificate has {size} arcs, limit {arcs}" :: gaps
     | .broken tr => return ← certifyWithin (claim (.broken j.at_ tr))
     | .refuted l => return ← certifyWithin (claim (.refuted j.at_ l))

@@ -65,6 +65,10 @@ share the same limits of 512 classes and 1,250 product arcs. The proposer expand
 assignment to every concrete member. The kernel checks the emptiness proof against each
 admitted step and stutter with its original fairness marks, including raw enablement.
 
+Even a small table can have too many edges. If the ordinary proof exceeds the arc limit,
+the driver can keep its fair continuation and try the same quotient for the replies.
+The `dense_replies` group in `just exercise-some` covers this case.
+
 The kernel checks predicate values, product starts and fair continuations on the same slices
 as safety. Sampling can help find a fair loop, but every reachable state needs a checked route
 to one. The result says nothing about whether a trigger occurs or how long a reply takes.
