@@ -2618,6 +2618,48 @@ mod tests {
     }
 
     #[test]
+    fn proves_range_binder_reads_after_a_graph_send() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/yo_yo.spock");
+        let source = std::fs::read_to_string(path).expect("read Yo-Yo");
+        let program = spock_types::load_all(path, &source, Some("five_nodes")).expect("Yo-Yo");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1600),
+            workers: 3,
+            no_cache: true,
+            ..ProveOptions::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        // The other proof obligations are independent and can be expensive.
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|t| {
+            t.kind == ObligationKind::WellDefined
+                && t.has_post
+                && t.action.is_some_and(|a| program.actions[a.index()].name == "State::down_source")
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
+    #[test]
     fn solver_errors_finish_their_obligation_and_later_obligations_still_run() {
         let source = r#"
 struct State { x: Int }

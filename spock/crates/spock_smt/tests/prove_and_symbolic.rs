@@ -1456,6 +1456,44 @@ model lemma_only { init = State::init; next = State::next; deadlock = false; ind
 }
 
 #[test]
+fn range_binder_checks_endpoints_and_short_circuit_order() {
+    let source = r#"
+const IDS: Set<Int>;
+struct State { map: Map<Int, Int> }
+impl State {
+    action init() -> State { State { map: {(-1) -> 1, 0 -> 2} } }
+    action stay(self) -> State { self }
+    fn keys(self) -> Bool { all n in IDS { self.map[n] > 0 } }
+    fn witness(self) -> Bool { exists n in IDS { self.map[n] == 1 } }
+    fn upper(self) -> Bool { all n in IDS { n < 1 } }
+    fn nonempty(self) -> Bool { exists n in IDS { true } }
+}
+model exclusive { const IDS = -1..1; init = State::init; next = State::stay; invariants = [State::keys]; deadlock = false; }
+model missing { ..exclusive; const IDS = -1..=1; }
+model early { ..missing; invariants = [State::witness]; }
+model wrong { ..missing; invariants = [State::upper]; }
+model empty { ..exclusive; const IDS = 1..1; invariants = [State::nonempty]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for model in ["exclusive", "early"] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert_eq!(report.outcome, ProveOutcome::Proved, "{model}: {report:#?}");
+    }
+    for (model, kind) in [
+        ("missing", ObligationKind::WellDefined),
+        ("wrong", ObligationKind::InitInductive),
+        ("empty", ObligationKind::InitInductive),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn audit7_p3_range_set_len_proves_and_checks_symbolically() {
     let spec = r#"
 struct State { lo: Int, hi: Int }

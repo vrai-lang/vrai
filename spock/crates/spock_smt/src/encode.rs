@@ -422,6 +422,7 @@ struct Encoder<'p> {
     standard_smt: bool,
     preamble: Source,
     byte_len_defined: bool,
+    constants_ready: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -538,6 +539,7 @@ impl<'p> Encoder<'p> {
             standard_smt,
             preamble: Source::default(),
             byte_len_defined: false,
+            constants_ready: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -598,6 +600,7 @@ impl<'p> Encoder<'p> {
         self.declare_consts();
         self.emit_typeok_fns()?;
         self.define_consts()?;
+        self.constants_ready = true;
 
         // Emit non-recursive pure functions that don't require extra Skolem axioms.
         self.emit_functions()?;
@@ -2883,6 +2886,9 @@ enum EvalCheckMode {
 #[derive(Clone)]
 enum ScopeFrame {
     Bound(String, String),
+    /// Enumeration applies to guarded checks only. Skolems and their axioms
+    /// still bind the full SMT sort.
+    FiniteBound(String, String, Vec<i64>),
     Let(String, String),
     Guard(String),
     ShortCircuitGuard(String),
@@ -3001,7 +3007,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut arg_names = Vec::new();
         let mut arg_sorts = Vec::new();
         for frame in &self.scope {
-            if let ScopeFrame::Bound(v, s) = frame {
+            if let ScopeFrame::Bound(v, s) | ScopeFrame::FiniteBound(v, s, _) = frame {
                 arg_names.push(v.as_str());
                 arg_sorts.push(s.clone());
             }
@@ -3023,7 +3029,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 ScopeFrame::Let(v, init) => {
                     ax = format!("(let (({v} {init})) {ax})");
                 }
-                ScopeFrame::Bound(v, sort) => {
+                ScopeFrame::Bound(v, sort) | ScopeFrame::FiniteBound(v, sort, _) => {
                     ax = format!("(forall (({v} {sort})) {ax})");
                 }
                 ScopeFrame::Guard(_) | ScopeFrame::ShortCircuitGuard(_) => {}
@@ -3038,11 +3044,44 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         self.close_in_scope_opts(cond, true)
     }
 
+    /// The constant has already been checked and defined by the time we expand
+    /// uses of it. Never rely on later definitions in a constant's own checks.
+    fn constant_range(&self, domain: &Domain) -> Option<Vec<i64>> {
+        if !self.enc.constants_ready || self.enc.standard_smt {
+            return None;
+        }
+        let Domain::Set(set) = domain else { return None };
+        let ExprKind::Const(id) = set.kind else { return None };
+        let value = self.enc.p.consts[id.index()].value.as_ref()?;
+        let ExprKind::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), bounds) =
+            &value.kind
+        else {
+            return None;
+        };
+        self.small_range(*op, bounds, 8)
+    }
+
+    /// Instantiate the already guarded formula. Limit duplication of nested terms.
+    fn expand_range(name: &str, values: &[i64], inner: &str, exists: bool) -> Option<String> {
+        if values.len().saturating_mul(inner.len()) > 64 * 1024 {
+            return None;
+        }
+        let cases = values
+            .iter()
+            .map(|n| format!("(let (({name} {})) {inner})", smt_int(*n)))
+            .collect::<Vec<_>>();
+        Some(if exists { smt_or(&cases) } else { smt_and(&cases) })
+    }
+
     fn close_in_scope_opts(&self, mut cond: String, include_sc: bool) -> String {
         for frame in self.scope.iter().rev() {
             match frame {
                 ScopeFrame::Let(v, init) => {
                     cond = format!("(let (({v} {init})) {cond})");
+                }
+                ScopeFrame::FiniteBound(v, sort, values) => {
+                    cond = Self::expand_range(v, values, &cond, false)
+                        .unwrap_or_else(|| format!("(forall (({v} {sort})) {cond})"));
                 }
                 ScopeFrame::Bound(v, sort) => {
                     cond = format!("(forall (({v} {sort})) {cond})");
@@ -3276,11 +3315,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut premise = y_dom_conds;
         premise.push(lex_lt);
         let not_decided = if exists { format!("(not {body_y})") } else { body_y };
-        Ok(Some(format!(
-            "(forall ({}) (=> {} {not_decided}))",
-            y_decls.join(" "),
-            smt_and(&premise),
-        )))
+        let guard = format!("(=> {} {not_decided})", smt_and(&premise));
+        if let ([(_, dom)], [name]) = (binders, y_names.as_slice())
+            && let Some(values) = self.constant_range(dom)
+            && let Some(expanded) = Self::expand_range(name, &values, &guard, false)
+        {
+            return Ok(Some(expanded));
+        }
+        Ok(Some(format!("(forall ({}) {guard})", y_decls.join(" "))))
     }
 
     /// Emits evaluation well-definedness checks for `choose local in domain { body }` under
@@ -4097,7 +4139,13 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     let bsort = self.enc.sort(bty);
                     let dom_tok = self.domain_binds_typeok(*lid, dom);
                     let dom_bounds = self.domain_int_bounds(dom);
-                    self.scope.push(ScopeFrame::Bound(bname.clone(), bsort.clone()));
+                    let frame = match self.constant_range(dom) {
+                        Some(values) => {
+                            ScopeFrame::FiniteBound(bname.clone(), bsort.clone(), values)
+                        }
+                        None => ScopeFrame::Bound(bname.clone(), bsort.clone()),
+                    };
+                    self.scope.push(frame);
                     let c = self.in_domain(&bname, bty, dom);
                     let c = match c {
                         Ok(v) => v,
@@ -4189,6 +4237,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 } else {
                     format!("(=> {} {b})", smt_and(&conds))
                 };
+                if let ([(_, dom)], [name]) = (binders.as_slice(), bnames.as_slice())
+                    && let Some(values) = self.constant_range(dom)
+                    && let Some(expanded) = Self::expand_range(name, &values, &inner, *exists)
+                {
+                    return Ok(expanded);
+                }
                 Ok(format!("({q} ({}) {inner})", decls.join(" ")))
             }
             ExprKind::Choose { local, domain, body } => {
@@ -5108,20 +5162,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(store {m} {k} OptNone_{cv})"))
             }
             Builtin::RangeSet | Builtin::RangeSetExcl => {
-                // A checked constant fold proves both endpoints and the small size.
-                if let (Some(lo), Some(hi)) =
-                    (self.eval_const_int(&args[0]), self.eval_const_int(&args[1]))
-                {
-                    let count = (i128::from(hi) - i128::from(lo)
-                        + i128::from(b == Builtin::RangeSet))
-                    .max(0);
-                    if count <= 16 {
-                        let mut acc = "((as const (Array Int Bool)) false)".to_owned();
-                        for n in (lo..=hi).take(count as usize) {
-                            acc = format!("(store {acc} {} true)", smt_int(n));
-                        }
-                        return Ok(acc);
+                if let Some(values) = self.small_range(b, args, 16) {
+                    let mut acc = "((as const (Array Int Bool)) false)".to_owned();
+                    for n in values {
+                        acc = format!("(store {acc} {} true)", smt_int(n));
                     }
+                    return Ok(acc);
                 }
                 let range = self.materialize_range(b, args)?;
                 let v = self.enc.fresh("r");
@@ -6404,6 +6450,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         } else {
             Ok(format!("(let ({}) {body})", bindings.join(" ")))
         }
+    }
+
+    /// A checked constant fold proves both endpoints and the small size.
+    fn small_range(&self, op: Builtin, args: &[Expr], limit: usize) -> Option<Vec<i64>> {
+        let [left, right] = args else { return None };
+        let lo = self.eval_const_int(left)?;
+        let hi = self.eval_const_int(right)?;
+        let count = (i128::from(hi) - i128::from(lo) + i128::from(op == Builtin::RangeSet)).max(0);
+        let count = usize::try_from(count).ok()?;
+        (count <= limit).then(|| (lo..=hi).take(count).collect())
     }
 
     fn materialize_range(&mut self, op: Builtin, args: &[Expr]) -> Result<RangeTerms, EncodeError> {
