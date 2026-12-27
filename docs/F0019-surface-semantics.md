@@ -611,7 +611,10 @@ For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
 bound. Application uses the same generated variants and dispatch as
-generic callbacks. An escaping closure still gives no verdict.
+generic callbacks. A method that applies a callback can also take a
+locally bound function. For example, a set can reuse a predicate in
+`filter` and `count`, and a map can apply a captured function to its values
+with `map_values`. An escaping closure still gives no verdict.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
