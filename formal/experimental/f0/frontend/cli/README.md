@@ -620,7 +620,9 @@ in source order. See `just exercise-some` group `fair_progress`.
 
 The proof requires every step property, property and fairness clause to be covered.
 Only that whole proof can return `verified-full`. A state or step constraint rules out
-this route. The command keeps the earlier result, including any omissions.
+this route. The driver skips the search if the earlier proof reports `inductive`
+or `hidden`, or if its scope leaves anything besides properties, fairness and step
+properties open. The command keeps the earlier result, including any omissions.
 
 On the finite route the past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older

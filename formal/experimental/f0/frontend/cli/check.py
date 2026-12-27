@@ -2279,10 +2279,15 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     if wanted["constrained"] is not False:
         return previous
-    scope = previous.get("scope")
-    if scope and (scope["pending"] or scope["constraints"]
-                  or not {"properties", "fairness"} <= {key for key, _ in scope["omitted"]}):
+    # A progress receipt cannot carry either declaration, even if the
+    # previous proof covered it. The selector must close every omission.
+    if "inductive" in previous or "hidden" in previous:
         return previous
+    if scope := previous.get("scope"):
+        omitted = {key for key, _ in scope["omitted"]}
+        temporal = {"properties", "fairness"}
+        if scope["pending"] or scope["constraints"] or not temporal <= omitted <= temporal | {"step_properties"}:
+            return previous
     if previous["status"] == "unverified" and not previous["reason"].startswith(
             ("limit: state count", "projection consent required", "no symbolic proof")):
         return previous
