@@ -47,6 +47,9 @@ structure Env where
   ownChar : Bool := false
   /-- The source has its own struct `Rational`. Then there are no built-in rationals. -/
   ownRational : Bool := false
+  /-- Use the current declarations, including any relabeled atoms. The evaluator
+  uses the earlier environment for calls so a helper cannot request itself. -/
+  boundCall : List (String × Decl) → Expr → M Int := fun _ => fun | .mk _ s => no "range bound" s
 
 abbrev Locals := List (String × Ty)
 
@@ -197,7 +200,7 @@ def coerce (want have_ : Ty) (c : Core) (s : Span) : M Core :=
     | .nat, _, .lit (.int z) => if isNeg z then pure (.store want c) else pure c
     | _, _, _ => pure (.store want c)
 
-/-- An integer over literals and evaluated constants, for a range bound. -/
+/-- An integer over literals, evaluated constants and closed calls, for a range bound. -/
 def bound (env : Env) : Nat → Expr → M Int
   | 0, _ => .error .fuel
   | n + 1, .mk k s => do
@@ -206,6 +209,7 @@ def bound (env : Env) : Nat → Expr → M Int
       | .path ⟨[x], _⟩ => match lookup x.text env.consts with
         | some (_, .int z) => pure z
         | _ => throw (.name x.text)
+      | .call .. => env.boundCall env.decls (.mk k s)
       | .unary .neg e => return -(← bound env n e)
       | .binary .add a b => return (← bound env n a) + (← bound env n b)
       | .binary .sub a b => return (← bound env n a) - (← bound env n b)

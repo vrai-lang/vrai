@@ -790,6 +790,12 @@ at the least `Int` becomes `1..=0`. An empty range contributes no values to
 a binder and rejects every integer stored under that bound. A set of such
 elements may still be empty.
 
+After loading constants, the experimental f0 reader evaluates calls in
+range bounds in the same closed environment. The surrounding function's
+locals are invisible. A helper may call another function. If computing
+the bound faults or needs a further bound call during elaboration, the
+reader refuses the model before search.
+
 ### Inlined functions, an action table
 
 `elab` inlines non-recursive `fn`s and methods by `letIn`-bound substitution (`letIn` is strict,
