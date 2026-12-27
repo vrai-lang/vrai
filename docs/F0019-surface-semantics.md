@@ -649,6 +649,11 @@ the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
 or `Err` value.
 
+For a function in an imported module the experimental linker resolves
+the operand of `?` in the function's own scope. It keeps the operator for
+the same `Option` or `Result` check as in the entry file. A visible
+declaration still takes precedence over a built-in result constructor.
+
 For tuple, sequence and set literals the same rule follows the first
 element. For maps it follows the first key, and for ranges the lower
 bound. In `Some({read(n)? -> value(n)})`, a missing key returns `None`

@@ -93,6 +93,10 @@ the engine's report is used.
 The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
 reads the graph again. It also handles the following forms.
 
+- `?` in an imported function. The linker resolves its operand in that file
+  and leaves propagation to the ordinary v1.1 reader. It recognizes the
+  built-in `Result`, `Ok` and `Err` when there is no visible declaration
+  of the same name.
 - a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
   in the engine;
 - a pattern inside a pattern, under named fields, `Some` or a positional

@@ -6,6 +6,7 @@ import Integrated
 The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, `resolve` reads the graph
 again and also accepts:
 
+- a question mark in an imported function and the built-in Result constructors;
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
@@ -186,6 +187,7 @@ def path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
 def typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
     if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text ||
+       (id.text == "Result" && (find s.visible id.text).isNone) ||
        (id.text == "Self" && s.receiver.isSome) then return p
   path s p [.ty]
 
@@ -194,7 +196,7 @@ def valuePath (s : Scope) (p : Path) : Check Path := do
     if s.locals.contains x.text then return p
     if let some q ← s.bareCtor p then return q
     if ["maps","always","leads_to","ranking","weakly_fair","strongly_fair","eventually",
-        "enabled","steps_to","Some","None","one_of"].contains x.text &&
+        "enabled","steps_to","Some","None","Ok","Err","one_of"].contains x.text &&
         (find s.visible x.text).isNone then return p
   path s p [.const,.ctor,.fn,.spec]
 
@@ -481,6 +483,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .component b i pos => return .component (← ev b) i pos
   | .index a b => return .index (← ev a) (← ev b)
   | .unary op a => return .unary op (← ev a)
+  | .try_ a => return .try_ (← ev a)
   | .binary op a b =>
     let same := match op with
       | .union | .intersect | .sub | .concat => true
@@ -517,7 +520,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .closure ps b =>
     let (params,env) ← params w s ps
     return .closure params (← w.expr env b)
-  | .genericPath .. | .hole | .guardedMatch .. | .try_ _ | .within .. | .random .. | .lambda .. =>
+  | .genericPath .. | .hole | .guardedMatch .. | .within .. | .random .. | .lambda .. =>
     throw "unsupported expression"
 
 def walker : Nat → Walker
