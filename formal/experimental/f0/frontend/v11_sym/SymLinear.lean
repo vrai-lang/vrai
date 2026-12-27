@@ -162,6 +162,31 @@ theorem overBy_sound {f v} : ∀ {vs h}, overBy f vs = some h → v ∈ vs → f
       cases List.mem_singleton.mp m
       exact Int.le_refl _
 
+/-- Compiled writers scan a finite domain with one running maximum. Seed
+from the first value, since every score may be negative. -/
+@[inline] def overByScan (f : V → Int) : List V → Option Int
+  | [] => none
+  | v :: vs => some (vs.foldl (fun m w => max m (f w)) (f v))
+
+@[csimp] theorem overBy_scan : @overBy = @overByScan := by
+  funext f vs
+  have step (a b : Int) (xs : List V) :
+      xs.foldl (fun m w => max m (f w)) (max a b) =
+        max a (xs.foldl (fun m w => max m (f w)) b) := by
+    induction xs generalizing b with
+    | nil => rfl
+    | cons w ws ih => rw [List.foldl_cons, Int.max_assoc, ih, List.foldl_cons]
+  induction vs with
+  | nil => rfl
+  | cons v vs ih =>
+    unfold overBy
+    rw [ih]
+    cases vs with
+    | nil => rfl
+    | cons w ws =>
+      simp only [overByScan, List.foldl_cons, step]
+      simp only [imax, ile_iff, Int.max_def]
+
 /-- The greatest `a · z` over a domain. -/
 def overDomain (a : Int) (vs : List V) : Option Int := overBy (fun v => a * num v) vs
 

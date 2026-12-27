@@ -4,6 +4,12 @@ open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
 def main (args : List String) : IO Unit := do
   let [dump] := args | throw (.userError "expected surface_ast_dump")
+  -- A missing bound differs from a negative one. Two marks on the same
+  -- cell must take their maximum at a single possible value.
+  let c : Cube := ⟨[.fin [.int 7, .int 2, .int 5], .fin [], .mark 0 [.int 7], .mark 0 [.int 5]], []⟩
+  unless c.overTerm (-3) 0 == some (-6) && (c.overTerm 0 1).isNone &&
+      c.overAll 2 [(3, 2), (4, 3)] == some 4 do
+    throw (.userError "wrong finite bound for a negative weight, empty domain or disjoint marks")
   -- The first step grows an empty map. The next two add and consume triples.
   checkModel dump "mc_reachability" "graph_7" (steps := 3)
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
