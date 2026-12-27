@@ -49,6 +49,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
   | n+1, e =>
     let child := read env table flat n
     match e with
+    | .mk (.binary .sub a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .add a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .mul a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
@@ -99,7 +100,6 @@ private theorem remainder (i j : Int) :
 
 -- Arithmetic operators share the typing, fuel and strict evaluation rules.
 inductive Arithmetic (a b : Machine.Term) : BinaryOp → Machine.Term → Prop where
-  | add : Arithmetic a b .add (.add a b)
   | mul : Arithmetic a b .mul (.times a b)
   | div : Arithmetic a b .div (.quot a b)
   | rem : Arithmetic a b .rem (.rem a b)
@@ -126,7 +126,6 @@ theorem arithmeticResult {op t} (rule : Arithmetic ta tb op t)
       cases Option.some.inj ht
       cases Option.some.inj hw
       first
-      | exact ⟨.int,rfl,⟨.add p q⟩⟩
       | exact ⟨.int,rfl,⟨.times p q⟩⟩
       | exact ⟨.int,rfl,⟨.quot p q⟩⟩
       | exact ⟨.int,rfl,⟨.rem p q⟩⟩
@@ -149,7 +148,6 @@ theorem arithmeticResult {op t} (rule : Arithmetic ta tb op t)
             cases sb with
             | int j =>
               first
-              | exact Flat.checked (i + j)
               | exact Flat.checked (i * j)
               | exact quotient i j
               | exact remainder i j

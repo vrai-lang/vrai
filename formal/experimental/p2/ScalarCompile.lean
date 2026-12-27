@@ -45,6 +45,24 @@ private theorem visitMember {d : Nat} {l recv names w a ta i j p q r sp}
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
     show operandHint l (pair i j p q r) = none from rfl,lhs,rhs] <;> rfl
 
+-- Subtraction is overloaded. The left operand has an integer hint or
+-- none, and a bare set literal cannot pass the scalar reader on the right.
+private theorem visitSub {d recv names w ta tb sp z}
+    (safe : w ≠ some Shape.nat)
+    (left : visit d l recv names (operandHint l b) a = some ta)
+    (right : visit d l recv names (operandHint l a) b = some tb)
+    (hint : Hint .int (Machine.hint l a)) (scalar : read env table flat n b = some z) :
+    visit (d+1) l recv names w (.mk (.binary .sub a b) sp) = some (.sub ta tb) := by
+  have notSet : ∀ ys p, b ≠ .mk (.set ys) p := by
+    intro ys p eq
+    subst b
+    cases n <;> contradiction
+  rw [visit]
+  simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,left,right,
+    bind,Option.bind_some,Option.pure_def]
+  rcases hint with eq | eq <;> rw [eq] <;> simp only [shapeOf] <;>
+    split <;> first | rfl | exact False.elim (notSet _ _ rfl)
+
 private theorem derive
     (fields : mode.accepts env.fields env.receiver) (seed : Runtime mode env.vars ctx l s ρ)
     (ok : read env table flat n e = some (v,q)) :
@@ -113,13 +131,15 @@ private theorem derive
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
         | refine ⟨.eq ta tb,?_,comparisonResult .eq pa pb⟩
         | refine ⟨.negate (.eq ta tb),?_,comparisonResult .ne pa pb⟩
-        | refine ⟨.add ta tb,?_,arithmeticResult .add pa pb⟩
+        | refine ⟨.add ta tb,?_,pa.add pb _⟩
+        | exact ⟨.sub ta tb,visitSub nw ra rb pa.hint hy,pa.sub pb _⟩
         | refine ⟨.times ta tb,?_,arithmeticResult .mul pa pb⟩
         | refine ⟨.quot ta tb,?_,arithmeticResult .div pa pb⟩
         | refine ⟨.rem ta tb,?_,arithmeticResult .rem pa pb⟩
         | refine ⟨.conj ta tb,?_,shortCircuitResult .and pa pb⟩
         | refine ⟨.disj ta tb,?_,shortCircuitResult .or pa pb⟩
         | refine ⟨.implies ta tb,?_,shortCircuitResult .implies pa pb⟩
+    all_goals
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb]
       -- Only <= also inspects the left operand for set inclusion.

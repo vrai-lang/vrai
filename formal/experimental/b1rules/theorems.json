@@ -28,7 +28,8 @@
       "B1.V1.Receiver.Extension.compile",
       "B1.V1.Receiver.Extension.derive",
       "B1.V1.Receiver.Extension.safeHint",
-      "B1.V1.Receiver.Extension.visitMember"
+      "B1.V1.Receiver.Extension.visitMember",
+      "B1.V1.Receiver.Extension.visitSub"
     ]
   },
   "b1rules": {
@@ -179,6 +180,10 @@
       "B1.V1.Actions.Rules.Controls.comparison_fault",
       "B1.V1.Actions.Rules.Controls.comparison_less",
       "B1.V1.Actions.Rules.Controls.comparison_translates",
+      "B1.V1.Actions.Rules.Controls.differenceGuard_enabled",
+      "B1.V1.Actions.Rules.Controls.differenceGuard_fault",
+      "B1.V1.Actions.Rules.Controls.differenceGuard_overflow",
+      "B1.V1.Actions.Rules.Controls.differenceGuard_translates",
       "B1.V1.Actions.Rules.Controls.disjunction_admitted",
       "B1.V1.Actions.Rules.Controls.disjunction_disabled",
       "B1.V1.Actions.Rules.Controls.disjunction_fault",
