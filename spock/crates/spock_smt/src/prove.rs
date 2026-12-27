@@ -2734,7 +2734,26 @@ fn check_restarting<'t>(
             }
         }
     }
+    let started = Instant::now();
     let result = full(session, "");
+    // Short budgets skip the restart slices. When Z3 gives up on quantifiers
+    // early, use the remaining time for the first alternate seed on the full
+    // evaluation query. Keep the original unknown unless we find a witness.
+    if !sampled
+        && task.kind == ObligationKind::WellDefined
+        && try_witness_early(task)
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+        && matches!(&result, Ok(CheckSat::Unknown(reason)) if reason.contains("incomplete quantifiers"))
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+        && let Some(left) = options.timeout.checked_sub(started.elapsed())
+        && left.as_millis() > 0
+        && let Ok(CheckSat::Sat) =
+            put(&mut trial, &slice(1, left.min(budget)), &task.body, &enc.preamble)
+    {
+        *session = trial;
+        return (Ok(CheckSat::Sat), &task.body);
+    }
     // Short budgets have no slices. Keep the late trial for them, traversal
     // exits and sequence searches that go through the native retry.
     if !sampled
