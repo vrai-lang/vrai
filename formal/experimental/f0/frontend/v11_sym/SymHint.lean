@@ -3480,10 +3480,10 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
       let v := j.h.shape.inst value
       -- An induction input need not be reachable. A recursive action can
       -- loop on it while we are explaining an already failed obligation.
-      -- Probe the transition at the writer's bounded depth before calling
-      -- look. Only the ordinary witness check can supply an example.
+      -- End the optional search when a transition exhausts the probe.
+      -- Only the ordinary witness check can supply an example.
       let p := j.c.base
-      let .done .. := F0.V11.run p.prog deep [v] (.call p.next [.var 0]) | return false
+      let .done .. := F0.V11.run p.prog deep [v] (.call p.next [.var 0]) | return true
       match witness j v with
       | some (why, p, w) => found.set (some (value, v, why, p, w)); return true
       | none => return false).run j
