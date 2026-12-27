@@ -678,6 +678,16 @@ def binding_controls(family: Family) -> None:
     family.changed("remote", source.read_text(), "if self.latched[d]", "if all other: Door { self.latched[other] }")
     family.refused("Remote", family.safe("remote", "hall", "Door"), "no fixed number of atoms decides a step")
 
+    source = HERE / "controls/invitations.spock"
+    family.graph("guests", source)
+    text = family.safe("guests", "invitations", "Guest") + stated("guests", "invitations", "Guest", "true")
+    family.proved("Guests", text, ["guests.every", "guests.source"])
+    # The old map suggests the right shape even when a new value is not local.
+    family.changed("globalReply", source.read_text(), "update(i, true)",
+                   "update(i, all j: Guest { j in self.invited })")
+    family.refused("GlobalReply", family.safe("globalReply", "invitations", "Guest"),
+                   "no fixed number of atoms decides a step")
+
 
 def published_controls(family: Family, model: str, kind: str) -> None:
     # Prove the unchanged source, including deadlock freedom. One manager alone

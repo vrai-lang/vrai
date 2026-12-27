@@ -239,6 +239,9 @@ the same candidate shape. A deadlock needs evidence for every alternative,
 including every fixed subset when the choice ranges over a fixed powerset.
 Set intersection and difference preserve membership at each retained
 element, so both can occur in guards and updates on this route.
+For a local operation with an unknown result shape, the checker can use
+an operand to propose one. It checks the full operation at that shape
+before extending the environment for steps and deadlock checks.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.

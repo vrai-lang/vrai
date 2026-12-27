@@ -103,6 +103,8 @@ def main(binary: Path, group: str = "") -> None:
              "require self.trained[i];", "require exists j: Operator { self.trained[j] };"),
             (stages.with_name("ports.spock"), "ports", "Port", "2", "permitted",
              "require self.permission[p] == grant;", "require exists q: Port { self.permission[q] == grant };"),
+            (stages.with_name("invitations.spock"), "invitations", "Guest", "2", "invited_first",
+             "require i in self.invited;", "require exists j: Guest { j in self.invited };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
