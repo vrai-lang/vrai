@@ -56,6 +56,51 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn relation_maps_keep_evaluation_errors_and_two_state_violations() {
+    let source = r#"
+const IDS: Set<Int>;
+struct State { links: Map<Int, Set<Int>>, flags: Map<Int, Bool>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { links: { i -> {i} for i in IDS }, flags: {1 -> true}, seen: false }
+    }
+    action mark(self) -> State {
+        require 3 in self.links[3];
+        Self { ..self, seen: true }
+    }
+    action missing(self) -> State {
+        require 3 in self.links[3] && self.flags[3];
+        self
+    }
+    fn domains(self) -> Bool {
+        self.links == {1 -> {1}, 2 -> {2}, 3 -> {3}} && self.flags == {1 -> true}
+    }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model wrong {
+    const IDS = 1..4;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::domains, State::unseen];
+    deadlock = false;
+}
+model missing { ..wrong; next = State::missing; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for (model, kind) in
+        [("wrong", ObligationKind::StepInductive), ("missing", ObligationKind::WellDefined)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.cti.pre.is_some()
+                    && (kind != ObligationKind::StepInductive || f.cti.post.is_some()))),
+            "{model}: {report:#?}",
+        );
+    }
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());

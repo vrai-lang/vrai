@@ -2227,7 +2227,90 @@ fn check_restarting<'t>(
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    let result = put(session, "", &task.body);
+    // Z3 may fail to construct a model for set-valued maps. Retry the
+    // full query with a restricted pre-state. Only SAT transfers. Keep the
+    // original unknown and transcript for every other result.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.has_pre
+        && task.kind == ObligationKind::WellDefined
+        && !task.uncertain_order
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+        && let Some(extra) = sparse_relations(enc)
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+    {
+        let limit = if options.timeout.is_zero() {
+            Duration::from_secs(1)
+        } else {
+            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+        };
+        let query = format!("{}{extra}", task.body);
+        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query) {
+            *session = trial;
+            return (Ok(CheckSat::Sat), &task.body);
+        }
+    }
+    (result, &task.body)
+}
+
+/// Look for a small counterexample involving relations coded as
+/// `Map<Int, Set<Int>>`. Sample a short literal interval for the keys.
+/// Give each relation two independent directed edges between the first
+/// two keys. All other rows hold empty sets. Other integer-keyed maps
+/// are empty. No proof depends on this sample covering the actual domain.
+fn sparse_relations(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Builtin, ExprKind, Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let keys = p.consts.iter().find_map(|c| {
+        let ExprKind::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) =
+            &c.value.as_ref()?.kind
+        else {
+            return None;
+        };
+        let [a, b] = args.as_slice() else { return None };
+        let (ExprKind::Int(start), ExprKind::Int(end)) = (&a.kind, &b.kind) else { return None };
+        let last = end.checked_sub(i64::from(*op == Builtin::RangeSetExcl))?;
+        (*start < last && last.abs_diff(*start) < 8).then_some(*start..=last)
+    })?;
+    let mut out = Source::default();
+    let mut found = false;
+    let mut args = Vec::with_capacity(fields.len());
+    for (i, field) in fields.iter().enumerate() {
+        let val = match p.tys[field.ty.index()] {
+            Type::Map(key, val) if matches!(p.tys[key.index()], Type::Int) => val,
+            _ => {
+                let var = format!("other_{i}");
+                writeln!(out, "(declare-const {var} {})", enc.sort(field.ty));
+                args.push(var);
+                continue;
+            }
+        };
+        let cv = enc.canonical_tys[val.index()].0;
+        let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
+        if let Type::Set(elem) = p.tys[val.index()] {
+            let relation = matches!(p.tys[elem.index()], Type::Int);
+            found |= relation;
+            for (row, k) in keys.clone().enumerate() {
+                let mut set = format!("((as const {}) false)", enc.sort(val));
+                if relation && row < 2 {
+                    let other = if row == 0 { keys.clone().nth(1)? } else { *keys.start() };
+                    let bit = format!("edge_{i}_{row}");
+                    writeln!(out, "(declare-const {bit} Bool)");
+                    set = format!("(store {set} {} {bit})", crate::encode::smt_int(other));
+                }
+                map = format!("(store {map} {} (OptSome_{cv} {set}))", crate::encode::smt_int(k));
+            }
+        }
+        args.push(map);
+    }
+    if !found {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, args.join(" "));
+    Some(out.into_string())
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2730,6 +2813,44 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         assert!(
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn relation_maps_expose_a_missing_phase_key() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/yo_yo.spock");
+        let source = std::fs::read_to_string(path).expect("read Yo-Yo");
+        let program = spock_types::load_all(path, &source, Some("five_nodes")).expect("Yo-Yo");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label == "State::down_other evaluation well-defined: the key isn't in the map"
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            results.iter().any(|r| matches!(r, VcResult::Failed(f)
+                if f.kind == ObligationKind::WellDefined && f.cti.pre.is_some())),
+            "expected a missing phase key, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
         );
     }
 
