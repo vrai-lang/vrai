@@ -261,8 +261,10 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
     | .range a b inc => do
       let lo ← bound env n a
       let hi ← bound env n b
-      let hi := if inc then hi else hi - 1
-      if ile lo hi then pure (.range lo hi) else no "empty range" s
+      -- Both written bounds must load. Only the implicit predecessor of the least
+      -- Int needs a different representation, as in Spock's empty_before_min.
+      if !inc && isame hi (lowest true 64) then pure (.range 1 0)
+      else pure (.range lo (if inc then hi else hi - 1))
     | _ => no "type" s
 
 /-- The struct or variant a type name denotes, through aliases. -/
