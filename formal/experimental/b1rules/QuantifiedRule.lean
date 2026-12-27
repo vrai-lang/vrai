@@ -644,7 +644,8 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
     Extension.singleMembership (arg a) (operand (n+2) item env b)
   | .mk (.binary .in_ a (.mk (.set [b,c]) _)) _ =>
-    Extension.membership b c (arg a) (scalarAt (n+2) env b) (scalarAt (n+2) env c)
+    Extension.membership b c (arg a)
+      (operand (n+2) item env b) (operand (n+2) item env c)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -717,8 +718,8 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       obtain ⟨⟨x,q⟩,hx,⟨y,v⟩,hy,⟨z,o⟩,hz,_,ky,_,kz,_,plain,eq⟩ := hit
       cases eq
       obtain ⟨ta,pa⟩ := operandCompile fields h ih hx none (by decide)
-      obtain ⟨tb,pb⟩ := scalarAtCompile fields h hy none (by decide)
-      obtain ⟨tc,pc⟩ := scalarAtCompile fields h hz none (by decide)
+      obtain ⟨tb,pb⟩ := operandCompile fields h item hy none (by decide)
+      obtain ⟨tc,pc⟩ := operandCompile fields h item hz none (by decide)
       rw [← eq_of_beq ky] at pb
       rw [← eq_of_beq kz] at pc
       refine ⟨.member ta (.insert tb (.singleton tc)),?_,
