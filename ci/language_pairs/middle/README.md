@@ -47,24 +47,31 @@ index in every state and changes the protected element only at 2.
   `unsupported source: gap: expression at 122`. That byte starts `read(n)?`
   in `Ok(1 + read(n)?)`.
 
-## Receipt reproductions
+## Receipt controls
 
-The raw verdicts match the intended outcomes in these examples. The existing
-[validator](../../language_coverage/validate.py) rejects 13 individual results.
+Run `just receipts` here to replay the saved binding and refinement pairs and
+an empty callback receipt from the original diagnostics. Each record includes
+the source digest, ordinary outcome, checker response and attempts. Mutations
+test the statement, target, occurrence, route and audit independently. This
+recipe needs neither a checker build nor a matrix update.
 
-- `just probe method.seq.all` isolates [one callback](seq_all.spock).
-  On both sides `ComposeStatementV11.Claim` carries empty `generics.copies`
-  and `generics.idle` lists. The corpus check reports “a part that says
-  nothing”. The isolated [any](seq_any.spock), [fold](seq_fold.spock)
-  and [map](seq_map.spock) pairs reproduce the same error.
-- `just probe ModelEntry.Refines` reports “audit mismatch” on
-  [the jump](refinement.spock). The attempt has one audit and one replay
-  on route `map`, outside the routes accepted by the matrix. The failure
-  identifies refinement 0 at position 2.
-- `just probe ModelEntry.Type` selects [One or Two](binding.spock).
-  Both receipts name the selected handler. The positive statement is
-  `ComposeStatementV11.Claim` and the negative is `ComposeStatementV11.ImportClaim`.
-  The matrix invariant check requires `SourceStatementV11.Claim`.
-- `just probe expect.deadlock` returns [a projection and a refutation](deadlock.spock).
-  Both results exclude the test expectation at position 3 and carry an
-  `omissions` field outside the corpus check's accepted shape.
+The original run had 13 rejected receipts across seven pairs. To repeat
+the live comparison, run
+`just probe ModelEntry.Type ModelEntry.Refines method.seq.all method.seq.any method.seq.fold method.seq.map expect.deadlock`.
+Use a checkout with the generated declarations from #1576 and the test
+expectation support from #1570 for that comparison.
+
+- [Binding](binding.spock) requires the local composition claim for One
+  and the import claim for Two. The latter must retain the three inherited
+  settings after the override. Both require the selected handler at position 0.
+- [Refinement](refinement.spock) requires one closed request for `unit` via
+  `State::image`. Only a finite refutation at the requested occurrence
+  (position 2, index 0) can use the `map` audit. The positive side still
+  goes through the [matrix observation check](../../language_coverage/validate.py).
+- [All](seq_all.spock), [any](seq_any.spock), [fold](seq_fold.spock) and
+  [map](seq_map.spock) require composition evidence for one callback each.
+  Only fold needs a fold helper. The eight original empty reports still fail.
+- [Deadlock](deadlock.spock) relies on the corpus check for the omitted
+  test expectation at position 3. This probe adds no omission rule.
+
+These checks apply only to the paired diagnostics. They grant no matrix credit.

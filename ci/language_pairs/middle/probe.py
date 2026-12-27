@@ -8,6 +8,7 @@ import tempfile
 
 from cases import BIN, FLAGS
 from inventory import require
+from receipt_checks import composed_invariant, refinement
 from run import collect
 from validate import check_target, observation
 
@@ -72,8 +73,28 @@ def compare(key: str, entry: str, name: str, broken: bool, case: dict) -> None:
     scope = dict(constraints=[], omitted=omitted, pending=[]) if broken or omitted else {}
     require(result.get("scope", {}) == scope, result)
 
-    # Keep disagreements with the current validator visible, even on matching verdicts.
     try:
+        if key == "ModelEntry.Refines":
+            target = dict(position=2, index=0, spec=["unit"], map=["State", "image"], standing="selected", open=False)
+            refinement(case, entry, model, target, failure if broken else None)
+            return
+        if key == "ModelEntry.Type":
+            expected = dict(handlers=[dict(position=0, effect="Limit", handler="Two" if broken else "One")])
+            if broken:
+                # The child overrides the type binding. Init, next and the invariant stay in the parent.
+                owners = [model, *([name + "_ok"] * 3)]
+                expected["imports"] = dict(items=[dict(file=entry, index=i) for i in range(9)], copies=[],
+                                           origins=[dict(entry=dict(file=entry, model=owner, position=i))
+                                                    for i, owner in enumerate(owners)])
+            composed_invariant(case, entry, model, broken, expected)
+            return
+        if key in {"method.seq.all", "method.seq.any", "method.seq.fold", "method.seq.map"}:
+            generated = ["Fn?0", "apply?0"]
+            if key == "method.seq.fold":
+                generated.append("fold?0")
+            expected = dict(generics=dict(copies=[], idle=[], generated=generated))
+            composed_invariant(case, entry, model, broken, expected)
+            return
         observation(case, entry, model)
         if violation["kind"] == "invariant":
             check_target(result, "invariant", name, 2, broken)
