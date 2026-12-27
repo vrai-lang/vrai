@@ -4,7 +4,8 @@
 
 OUT must not exist yet. A source control changes one place in a model that the same run proves
 or loads unchanged. It passes only if the search writes no certificate and the kernel proves
-that the changed source has no verdict. A certificate control changes a certificate that the
+that the changed source has no verdict. For edits that became legal, require an audited safety
+proof at the exact expected scope. A certificate control changes a certificate that the
 same run accepts, and passes only if the kernel proves that the check returns false, or if Lean
 rejects the file with the expected message.
 """
@@ -95,8 +96,11 @@ SOURCES = [
     ("unknown name", VALID, "chosen", "let k = one_of(self.fresh());", "let kk = one_of(self.fresh());", "k"),
     ("two functions of one name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn owner(t: Task) -> Bool {", "ambiguous declaration"),
-    ("question mark inside an expression", VALID, "early",
-     "let k = holder(t)?;\n    Ok({k})", "Ok({holder(t)?})", "expression"),
+    ("an Option question mark in a Result set literal", VALID, "early",
+     "let k = holder(t)?;\n    Ok({k})", "Ok({owner(t)?})", "unknown constructor"),
+    ("a set literal propagating the wrong error type", VALID, "early",
+     "Result<Set<Key>, Int> {\n    let k = holder(t)?;\n    Ok({k})",
+     "Result<Set<Key>, Bool> {\n    Ok({holder(t)?})", "pattern type"),
     ("question mark on another error type", VALID, "early",
      "fn holders(t: Task) -> Result<Set<Key>, Int>", "fn holders(t: Task) -> Result<Set<Key>, Bool>",
      "pattern type"),
@@ -264,7 +268,8 @@ SOURCES += [
     omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
     omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
     omitted("a list instead of a log decoder", "log = [];", "unknown: log"),
-    omitted("a setting that only simulation reads", "inputs = [];", "unknown: inputs"),
+    omitted("a misspelled inputs setting", "input = [];", "unknown: input"),
+    omitted("two inputs settings", "inputs = []; inputs = [];", "models: F0.Models.Error.duplicateEntry"),
     ("a step property that is no property", CONTROLS / "omitted.spock", "empties", "step_properties = [];",
      "step_properties = [3];", "invalid or unsupported: step_properties"),
     ("an unknown inductive invariant", CONTROLS / "omitted.spock", "empties", "inductive = [];",
@@ -537,6 +542,16 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
+# Former refusals. Check both the reachable states and the scope of the resulting proof.
+SAFE_EDITS = [
+    ("question mark inside an expression", VALID, "early",
+     "let k = holder(t)?;\n    Ok({k})", "Ok({holder(t)?})", 15, ".full"),
+    ("a setting that only simulation reads", CONTROLS / "omitted.spock", "empties",
+     EMPTIES, f"{EMPTIES}\n    inputs = [];", 4,
+     '(.projected [("inputs", 1), ("inductive", 5), ("step_properties", 6), '
+     '("properties", 7), ("fairness", 8), ("symmetry", 9)] [])'),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
@@ -722,6 +737,28 @@ def base(source: Path, model: str) -> tuple[str, str, str]:
     code, _ = lean(d, "Control", text)
     good = code == 0 and audit(d, "root")
     return name, "ok" if good else "FAILED", kind
+
+
+def safe_edit(name: str, source: Path, model: str, old: str, new: str, states: int, scope: str) -> tuple[str, str, str]:
+    d = OUT / safe_name(name)
+    text = source.read_text()
+    if text.count(old) != 1:
+        return name, "BROKEN", f"{text.count(old)} matches"
+    graph(d, source, text.replace(old, new))
+    found = search(d, model)
+    if found.rpartition("\n")[2].split("\t")[:2] != ["safe", str(states)]:
+        return name, "FAILED", found
+    code, out = lean(d, "Control", loaded(model) + f"""
+def t : Tree := tree% "cert.json"
+theorem root : SafeC graph model {scope} :=
+  safeC_of_safe (safe (p := context.base) (all := t) ⟨kernel_rfl%, kernel_rfl%⟩ kernel_rfl%
+    (kernel_rfl% : clean context.base t t = true))
+""")
+    if code:
+        return name, "FAILED", out[:300]
+    if not audit(d, "root"):
+        return name, "FAILED", "safety proof audit failed"
+    return name, "ok", f"safe, {states} states, {scope}"
 
 
 def runtime_control(spec: tuple) -> tuple[str, str, str]:
@@ -1037,8 +1074,9 @@ def main() -> None:
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
+        edits = [pool.submit(safe_edit, *s) for s in SAFE_EDITS]
         runs = [pool.submit(runtime_control, s) for s in RUNS]
-        rows = [f.result() for f in bases + sources + runs + witnesses]
+        rows = [f.result() for f in bases + sources + edits + runs + witnesses]
         rows += [row for f in proved for row in f.result()] + certificate.result() + meaning.result()
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
