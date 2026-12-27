@@ -518,6 +518,42 @@ class Proposed(NamedTuple):
     large: bool = False
 
 
+def lost_predicate(job: Path, reason: str, original: dict, model: str, hint: Fixture) -> str:
+    """Explain a failed writer's split predicate only when it maps back to a source expression.
+    SymHint.report indexes the writer's invariants, which can include constraints or generated clauses.
+    """
+    prefix = "no symbolic certificate: "
+    if not reason.startswith(prefix + "predicate "):
+        return reason
+    report = job / "symhint/sym.json.failure"
+    try:
+        if report.is_symlink() or not report.is_file() or report.stat().st_size > 1 << 20:
+            return reason
+        branch = json.loads(report.read_bytes())
+        obligation, _, context = reason.removeprefix(prefix).partition("\n")
+        if branch["refutes_model"] is not False or branch["obligation"] != obligation:
+            return reason
+        if branch["phase"] not in ("start", "step"):
+            return reason
+        lost = branch["lost"]
+        index, clause = lost["invariant"], lost["clause"]
+        if any(type(n) is not int or n < 0 for n in (index, clause)):
+            return reason
+        expr = declarations(hint.graph, hint.model)["invariants"][index]
+        for key, entries in declarations(original, model).items():
+            for i, source in enumerate(entries):
+                if source != expr:
+                    continue
+                path = "::".join(x["text"] for x in source["kind"]["Path"]["segments"])
+                span = source["span"]
+                where = f"{original['files'][0]['path']} bytes {span['lo']}..{span['hi']}"
+                return (f"{prefix}{obligation.partition(':')[0]} in the {branch['phase']} obligation, "
+                        f"{key}[{i}] {path} at {where}, clause {clause}" + ("\n" + context if context else ""))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
+        pass  # An incomplete diagnosis cannot replace the original refusal.
+    return reason
+
+
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
     """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
     another writer makes a second certificate from that one."""
@@ -549,7 +585,12 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     source = ["graph.json", model, "hint_graph.json", hint.model]
     if declared:
         source.insert(0, "declared")
-    written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    try:
+        written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    except Refusal as error:
+        if fixture is not None:
+            raise
+        raise Refusal(lost_predicate(job, str(error), original, model, hint)) from error
     if plan["rank"] is not None:
         copies["sym.json"] = (job / "sym.json").read_bytes()
         written(lean, lib, job, "rankhint", [*source, "sym.json", str(plan["rank"]), "rank.json", *settings], copies,
@@ -557,7 +598,7 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
 
 
 def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copies: dict[str, bytes], out: str) -> None:
-    """Run one writer. What it leaves is evidence for the kernel, and nothing else of it is read."""
+    """Run one writer. Only a certificate goes to the kernel. A failure report can inform the message."""
     program, place = writer(lean, lib, named), job / named
     place.mkdir()
     for name, data in copies.items():
