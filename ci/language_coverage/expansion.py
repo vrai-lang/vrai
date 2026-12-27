@@ -239,6 +239,7 @@ EXERCISES = {
     "derived-field": ("derived", "affordable", "The derived total adds one to the base. A base of 2 costs 3."),
     "FnKind.Fn": ("free_fn", "admitted", "The free function rejects the jumping state at 2."),
     "SelfMode.Borrow": ("borrow", "borrowed", "The borrowed receiver holds 0 or 1 on the toggle and 2 on the jump."),
+    "SelfMode.Move": ("move_receiver", "consumed", "The method consumes the reading and returns 2 only after the jump."),
 }
 
 
