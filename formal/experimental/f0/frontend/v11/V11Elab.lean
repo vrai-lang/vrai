@@ -1823,7 +1823,14 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       | .seq u => pure (mkOp .at [c, ← r.check ls .int i], u)
       | .text => pure (mkOp .at [c, ← r.check ls .int i], .char)
       | _ => no "index" s
-    | .unary .not e => return (mkOp .not [← r.check ls .bool e], .bool)
+    | .unary .not e => do
+      let (c, t) ← r.inf ls none e
+      match t with
+      | .bits sg w =>
+        -- XOR with all ones at the operand's type. Signed all ones denotes -1.
+        let mask := if sg then -1 else highest false w
+        pure (mkOp (.bitXor sg w) [c, .lit (.int mask)], t)
+      | _ => return (mkOp .not [← coerce .bool t c (SourceSem.exprSpan e)], .bool)
     | .unary .neg e => do
       -- `-128` where an `i8` is wanted is one literal: `128` is not an `i8`.
       if let .mk (.int z) _ := e then
