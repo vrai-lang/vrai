@@ -151,8 +151,13 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         partial = said("verified-projected", "induction", "properties")
         whole = said("verified-full", "induction")
         self.assertIs(self.route(partial, whole, engine=engine), whole)
+        self.assertEqual(self.asked, ["finite"])
+        self.asked.clear()
         self.assertIs(self.route(partial, said("unverified"), engine=engine), partial)
+        self.assertEqual(self.asked, ["finite", "induction"])
+        self.asked.clear()
         self.assertIs(self.route(partial, whole, engine=engine, consent=False), whole)
+        self.assertEqual(self.asked, ["finite"])
 
     def test_a_proposal_past_its_own_limit_says_that_limit(self) -> None:
         self.assertEqual((self.check["PROOF_SECONDS"], self.check["PROPOSAL_OVERSPENT"]),

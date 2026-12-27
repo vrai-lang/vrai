@@ -2396,10 +2396,13 @@ def check(request: dict, digest: str | None = None) -> dict:
         if other["status"] == "refuted":
             return other
 
-    # Here the engine exceeded the state cap with no other evidence to replay.
-    # Give the author's induction argument its existing attempt before discovery
-    # can spend the whole run on a different proof. Never retry a failed attempt.
-    if found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
+    # Above the cap only history induction can cover the past properties.
+    # Otherwise give a declared argument its attempt before discovery.
+    if found == {"large": True, "history": True}:
+        other = ordinary()
+        if other["status"] in ("verified-full", "refuted"):
+            return other
+    elif found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
         other = ordinary()
         if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
             return other

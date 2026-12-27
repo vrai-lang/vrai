@@ -736,9 +736,9 @@ certificate, a false step property and a deadlock. This path has no effect on Fo
 
 **Experimental history induction.** When Spock reports more states than a replay may hold and independently
 confirms safety and every past property, the driver can try a full proof without a state list. It requires only
-past properties, no constraints, step obligations, refinement requests, hints or omitted settings. It skips
-the ordinary proposer without projection consent, since that proposal would leave the properties out.
-With consent a projected proof can still stand if the history proof fails.
+past properties, no constraints, step obligations, refinement requests, hints or omitted settings.
+The driver tries history induction first. If it fails and the caller accepts projections, the ordinary
+proposer can still prove safety with the past properties left open.
 
 The writer takes only the requested source graph. Lean rechecks safety and each history invariant at starts,
 on stutters and on raw transitions. The receipt identifies `PastStatementV11.Claim` and proposed invariants.
