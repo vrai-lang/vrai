@@ -152,7 +152,13 @@ mutual
       | "Wild" => pure .wild
       | "Path" => PatternKind.path <$> decodePath v
       | "Int" => PatternKind.int <$> int v
-      | "BitVec" => PatternKind.bitVec <$> str v
+      -- The pinned PatternKind has one raw literal slot. F cannot begin
+      -- a fixed-width numeral. Keep the serde tags disjoint on input too.
+      | "Float" => return .bitVec ("F" ++ (← str v))
+      | "BitVec" => do
+        let raw ← str v
+        if raw.startsWith "F" then throw "invalid fixed-width pattern"
+        return .bitVec raw
       | "Bool" => PatternKind.bool <$> bool v
       | "Positional" => do
         let xs ← arr v
@@ -464,7 +470,9 @@ mutual
         | .wild => "Wild"
         | .path p => tag "Path" (encPath p)
         | .int n => tag "Int" (jint n)
-        | .bitVec l => tag "BitVec" (.str l)
+        | .bitVec l => match l.toList with
+          | 'F' :: cs => tag "Float" (.str (String.ofList cs))
+          | _ => tag "BitVec" (.str l)
         | .bool b => tag "Bool" (.bool b)
         | .positional p xs => tag "Positional" (.arr #[encPath p, jlist encPattern xs])
         | .named p fs r => tag "Named" (obj [("path", encPath p),

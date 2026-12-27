@@ -10,6 +10,7 @@ EXERCISES = {
     "BinaryOp.Rem": ("values", "residue", "0 and 1 equal their residues modulo two. 2 has residue zero."),
     "ExprKind.BitVec": ("fixed", "offset", "Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126."),
     "PatternKind.BitVec": ("fixed", "endpoints", "The signed patterns match -128 and -127. At 2 the value -126 falls through."),
+    "PatternKind.Float": ("float_arms", "rounded", "The first arm misses negative zero. The rounded tenth matches at 1 and 2 but accepts only 1."),
     "PatternKind.Int": ("values", "matched", "0 and 1 match distinct integer arms. 2 falls through."),
     "Type.Tuple": ("values", "paired", "Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2."),
     "ExprKind.Rational": ("decimal", "discounted", "Adding -0.5 to 0 and 1 gives at most one half. At 2 the sum is three halves."),

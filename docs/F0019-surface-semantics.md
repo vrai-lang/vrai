@@ -688,6 +688,12 @@ zero for the empty string. Each recursive call drops one scalar. This
 keeps the existing SMT alphabet and does not require a byte sequence.
 A solver can still return unknown on symbolic strings.
 
+In a match arm the experimental reader interprets a decimal pattern at the
+scrutinee’s type. A float suffix must agree with its width. Patterns match
+the stored bits, so `-0.0` and `0.0` select different arms. This differs
+from scalar float equality. A `Rational` pattern uses the same exact
+conversion as a decimal expression.
+
 In a `Rational` context the experimental reader evaluates signed decimal
 literals and powers of ten exactly. It follows Spock's `parse_decimal` by
 trimming trailing fractional zeros before checking the scale. Zero needs
