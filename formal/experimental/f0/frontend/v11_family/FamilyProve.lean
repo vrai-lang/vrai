@@ -150,37 +150,38 @@ partial def cellShape : Sh → Bool
 cases have to be covered. Keep small subtrees together. -/
 inductive Groups where
   | direct
-  | separate
   | split (i : Nat) (ds : List (V × Sym.Cube)) (parts : List Groups)
 
 /-- Limit search across the whole request. Spending a unit per node also
 bounds unsuccessful attempts before trying the explicit pool. -/
-def groupCases (p : Program) (s : Sym.Sv) : Nat → Sym.Cube → StateT Nat Option Groups
+def groupCases (mode : Cells.Mode) (p : Program) (s : Sym.Sv) : Nat → Sym.Cube → OptionT (StateM Nat) Groups
   | 0, _ => failure
   | n + 1, c => do
     let left ← get
     guard (left > 0)
     set (left - 1)
-    match Cells.attempt p c s with
+    match Cells.attempt mode p c s with
     | .ok true => return .direct
     | .need (.split i) =>
       let some ds := c.casesOf i | failure
-      let parts ← ds.mapM fun d => groupCases p s n d.2
+      let parts ← ds.mapM fun d => groupCases mode p s n d.2
       if left - (← get) ≤ steps then return .direct
       return .split i ds parts
     | _ => failure
 
-def Model.groups (m : Model) (init b : Nat) : Option (List Groups) := do
+def Model.groups (m : Model) (init b : Nat) : Option (List (Cells.Mode × Groups)) := do
   guard (m.S.whole && cellShape m.S)
   let plan := (List.range b).mapM fun k => do
     let p := m.at_ (k + 1)
     guard (startsWell p (m.keep (k + 1)) init)
     let l := Cells.layout (k + 1) m.S
     let c := Sym.Cube.mk l.doms []
-    if let .need _ := Cells.attempt p c (l.make 0) then
-      if Cells.separate p c (l.make 0) then return Groups.separate
-    groupCases p (l.make 0) (l.doms.length + 1) c
-  plan.run' 10000
+    let search (mode : Cells.Mode) := do
+      pure (mode, ← groupCases mode p (l.make 0) (l.doms.length + 1) c)
+    match Cells.attempt .joint p c (l.make 0) with
+    | .need _ => search .independent <|> search .joint
+    | _ => search .joint
+  plan.run.run' 10000
 
 abbrev Proof := StateT Nat MetaM
 
@@ -232,32 +233,30 @@ private def allParts {α : Type} [ToExpr α] (f : Lean.Expr) (xs : List α) (pro
     tail := w :: tail
   return all
 
-partial def Model.groupPart (m : Model) (p s : Lean.Expr) (n : Nat) (c : Sym.Cube) (g : Groups) : Proof Lean.Expr := do
-  let goal ← mkEq (mkApp4 (mkConst ``Cells.check) p s (toExpr n) (toExpr c)) (mkConst ``Bool.true)
+partial def Model.groupPart (m : Model) (mode p s : Lean.Expr) (n : Nat) (c : Sym.Cube) (g : Groups) : Proof Lean.Expr := do
+  let goal ← mkEq (mkApp5 (mkConst ``Cells.check) mode p s (toExpr n) (toExpr c)) (mkConst ``Bool.true)
   let .split i ds parts := g | return ← m.theorem_ goal (← evaluated goal)
-  let children ← (ds.zip parts).mapM fun (d, part) => m.groupPart p s (n - 1) d.2 part
+  let children ← (ds.zip parts).mapM fun (d, part) => m.groupPart mode p s (n - 1) d.2 part
   withCurrHeartbeats do
   let prev := toExpr (n - 1)
   let test ← withLocalDeclD `d (toTypeExpr (V × Sym.Cube)) fun d => do
-    mkLambdaFVars #[d] (mkApp4 (mkConst ``Cells.check) p s prev (← mkAppM ``Prod.snd #[d]))
+    mkLambdaFVars #[d] (mkApp5 (mkConst ``Cells.check) mode p s prev (← mkAppM ``Prod.snd #[d]))
   let all ← allParts test ds children
   let split := mkApp2 (mkConst ``Sym.Sx.need) (mkConst ``Bool) (mkApp (mkConst ``Sym.Want.split) (toExpr i))
-  let e ← evaluated (← mkEq (mkApp3 (mkConst ``Cells.attempt) p (toExpr c) s) split)
+  let e ← evaluated (← mkEq (mkApp4 (mkConst ``Cells.attempt) mode p (toExpr c) s) split)
   let cases ← evaluated (← mkEq (mkApp2 (mkConst ``Sym.Cube.casesOf) (toExpr c) (toExpr i)) (toExpr (some ds)))
-  m.theorem_ goal (mkAppN (mkConst ``Cells.split_of) #[p, s, prev, toExpr c, toExpr i, toExpr ds, e, cases, all])
+  m.theorem_ goal (mkAppN (mkConst ``Cells.split_of) #[mode, p, s, prev, toExpr c, toExpr i, toExpr ds, e, cases, all])
 
-def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b : Nat) (groups : List Groups) : Proof Lean.Expr := do
-  let parts ← groups.zipIdx.mapM fun (g, k) => do
+def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b : Nat) (groups : List (Cells.Mode × Groups)) : Proof Lean.Expr := do
+  let parts ← groups.zipIdx.mapM fun ((mode, g), k) => do
     let l := Cells.layout (k + 1) m.S
     let size := toExpr (k + 1)
     let p := mkApp m.P size
     let s := mkApp2 (mkConst ``Cells.state) size m.SE
     let n := l.doms.length + 1
     let c := Sym.Cube.mk l.doms []
-    if let .separate := g then
-      let goal ← mkEq (mkApp4 (mkConst ``Cells.verify) p s (toExpr n) (toExpr c)) (mkConst ``Bool.true)
-      return ← m.theorem_ goal (← evaluated goal)
-    pure (mkAppN (mkConst ``Cells.verify_joint) #[p, s, toExpr n, toExpr c, ← m.groupPart p s n c g])
+    let part ← m.groupPart (toExpr mode) p s n c g
+    pure (mkAppN (mkConst ``Cells.verify_of) #[toExpr mode, p, s, toExpr n, toExpr c, part])
   withCurrHeartbeats do
   let bE := mkRawNatLit b
   let eq ← mkEq (mkApp3 (mkConst ``Cells.grouped) m.P m.SE bE) (mkConst ``Bool.true)

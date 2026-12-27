@@ -183,8 +183,15 @@ separately for each alternative, including each element of an `any`.
 Every case of every alternative must run without faults and preserve the
 invariant on every successor. To rule out deadlock this way, at least
 one alternative must have a successor under **every** case of its
-split. If no such guarantee follows, the joint check can still try
-the combinations of inputs.
+split. Different portions of a group may use different alternatives.
+For [pilot sessions](controls/sessions.spock) the start action requires
+an inactive session and the end action an active one. Splitting that
+flag lets each case establish its own successor while the assignment
+bits stay local to the third action. Each split still covers the entire
+domain, with all alternatives checked again on every child.
+
+The independent check and the joint check share the search allowance
+across all sizes. Either must cover the whole size it proves.
 
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.

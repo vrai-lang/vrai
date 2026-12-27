@@ -58,33 +58,44 @@ theorem leaf_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok tr
       exact h
     | fault | need => rw [e] at h; cases h
 
-def attempt (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
-  match leaf p c s with
+inductive Mode where
+  | joint
+  | independent
+  deriving Lean.ToExpr
+
+def attempt (mode : Mode) (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
+  let test := match mode with
+    | .joint => leaf p c s
+    | .independent => separate p c s
+  match test with
   | .need w => .need (refineRequest c w)
   | x => x
 
-theorem attempt_ok {p c s} (h : attempt p c s = .ok true) : leaf p c s = .ok true := by
-  unfold attempt at h
-  cases e : leaf p c s <;> rw [e] at h <;> first | exact h | cases h
+theorem attempt_ok {mode p c s ρ} (sat : c.Sat ρ) (h : attempt mode p c s = .ok true)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true := by
+  cases mode <;> simp only [attempt] at h <;> split at h <;> try cases h
+  · exact leaf_ok sat h pre
+  · exact separate_ok sat h pre
 
-def check (p : Program) (s : Sv) : Nat → Cube → Bool
+def check (mode : Mode) (p : Program) (s : Sv) : Nat → Cube → Bool
   | 0, _ => false
-  | n + 1, c => match attempt p c s with
+  | n + 1, c => match attempt mode p c s with
     | .ok b => b
     | .need (.split i) => match c.casesOf i with
-      | some ds => ds.all fun d => check p s n d.2
+      | some ds => ds.all fun d => check mode p s n d.2
       | none => false
     | _ => false
 
-theorem check_ok {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.inst ρ) = true) :
-    ∀ {n c}, Cube.Sat c ρ → check p s n c = true →
+theorem check_ok {mode} {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    ∀ {n c}, Cube.Sat c ρ → check mode p s n c = true →
       stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true
   | 0, _, _, h => by cases h
   | n + 1, c, sat, h => by
     rw [check] at h
     split at h
     · rename_i b e
-      exact leaf_ok sat (attempt_ok (h ▸ e)) pre
+      exact attempt_ok sat (h ▸ e) pre
     · split at h
       · rename_i ds e
         obtain ⟨d, m⟩ := casesOf_has sat e
@@ -94,10 +105,10 @@ theorem check_ok {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.
 
 /-- Checking separate subtrees still requires the exact split requested
 by the evaluator and all the cases it produced. -/
-theorem split_of {p s n c i ds}
-    (e : attempt p c s = .need (.split i)) (cases : c.casesOf i = some ds)
-    (all : (ds.all fun d => check p s n d.2) = true) :
-    check p s (n + 1) c = true := by
+theorem split_of {mode p s n c i ds}
+    (e : attempt mode p c s = .need (.split i)) (cases : c.casesOf i = some ds)
+    (all : (ds.all fun d => check mode p s n d.2) = true) :
+    check mode p s (n + 1) c = true := by
   rw [check, e]
   simp only [cases]
   exact all
@@ -109,10 +120,10 @@ theorem cons_of {α : Type} {f : α → Bool} {w ws} (a : f w = true) (b : ws.al
 def state (k : Nat) (S : Sh) : Sv := (layout k S).make 0
 
 def verify (p : Program) (s : Sv) (n : Nat) (c : Cube) : Bool :=
-  separate p c s || check p s n c
+  check .independent p s n c || check .joint p s n c
 
-theorem verify_joint {p s n c} (h : check p s n c = true) : verify p s n c = true := by
-  simp [verify, h]
+theorem verify_of {mode p s n c} (h : check mode p s n c = true) : verify p s n c = true := by
+  cases mode <;> simp [verify, h]
 
 def sizeTest (P : Nat → Program) (S : Sh) (k : Nat) : Bool :=
   let l := layout (k + 1) S
@@ -139,7 +150,7 @@ theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b : Na
   unfold retain at pre ⊢
   rw [← eq, ← inv (k + 1)] at pre ⊢
   rcases Bool.or_eq_true_iff.mp ok with h | h
-  · exact separate_ok sat h pre
+  · exact check_ok pre sat h
   · exact check_ok pre sat h
 
 end F0.V11.Family.Cells

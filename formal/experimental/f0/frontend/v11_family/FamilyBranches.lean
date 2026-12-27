@@ -192,25 +192,32 @@ theorem branches_ok {p : Program} {c ρ} (sat : c.Sat ρ) :
       exact alternatives_ok (i := Sv.inst ρ) (f := fun x => run p.prog n (x :: insts ρ env) a)
         (fun x _ => ih (env := x :: env)) k
 
-def separate (p : Program) (c : Cube) (s : Sv) : Bool :=
+/-- If the alternatives are safe but none guarantees a successor on
+every input, try splitting an input the joint run needs. A successful
+child must still discharge both safety and progress. -/
+def separate (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
   match nth p.prog.acts p.next with
-  | some a => match branches p c (budget - 1) [s] a with
-    | .ok live => !p.deadlock || live
-    | _ => false
-  | none => false
+  | some a => (branches p c (budget - 1) [s] a).bind fun live =>
+    if !p.deadlock || live then .ok true
+    else match (sinterp p.prog c (budget - 1)).rn [s] a with
+      | .need w => .need w
+      | .done _ _ => .ok false
+  | none => .fault
 
-theorem separate_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s = true)
+theorem separate_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s = .ok true)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
     stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true := by
   unfold separate at h
   split at h <;> try cases h
   rename_i a e
-  split at h <;> try cases h
-  rename_i b k
+  obtain ⟨b, k, h⟩ := bind_ok h
+  split at h
+  case isFalse => split at h <;> cases h
+  rename_i good
   obtain ⟨ws, u, post, l⟩ := branches_ok sat k
   unfold stepsWell Program.transition
   rw [enterA e, show run p.prog (budget - 1) [s.inst ρ] a = .done ws false from u]
-  rcases Bool.or_eq_true_iff.mp h with d | d
+  rcases Bool.or_eq_true_iff.mp good with d | d
   · simp [post, pre, Bool.not_eq_true' _ |>.mp d]
   · have ne := l d
     simp at ne

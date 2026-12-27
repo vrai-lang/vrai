@@ -61,6 +61,8 @@ def main(binary: Path, group: str = "") -> None:
              "require r == w;", "require true;", 4),
             (stages.with_name("renewals.spock"), "renewals", "Client", "2", "exclusive",
              "require r == w;", "require true;", 4),
+            (stages.with_name("sessions.spock"), "sessions", "Pilot", "2", "recorded",
+             "require i == j;", "require true;", 4),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -82,19 +84,23 @@ def main(binary: Path, group: str = "") -> None:
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
-        # A renewal can be enabled for some inputs, yet the start has no pending client.
-        with tempfile.TemporaryDirectory() as temp:
-            blocked = Path(temp) / "blocked.spock"
-            text = stages.with_name("renewals.spock").read_text()
-            request = "State { pending: self.pending | {r}, readers: {}, writers: {} }"
-            need(text.count(request) == 1, text)
-            blocked.write_text(text.replace(request, "{ require r in self.pending; " + request + " }"))
-            run = subprocess.run([binary, "check", blocked, "--model", "renewals", "--json", "--no-cache"],
-                                 capture_output=True, text=True, timeout=60)
-            report = json.loads(run.stdout)
-            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
-            refused = prove(blocked, "renewals", "Client", exit_code=15)
-            need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
+        # Some assignments allow a successor, but the initial one has none.
+        request = "State { pending: self.pending | {r}, readers: {}, writers: {} }"
+        for model, axis, guard, disabled in (
+            ("renewals", "Client", request, "{ require r in self.pending; " + request + " }"),
+            ("sessions", "Pilot", "require !self.active;", "require self.active;"),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                blocked = Path(temp) / "blocked.spock"
+                text = stages.with_name(f"{model}.spock").read_text()
+                need(text.count(guard) == 1, text)
+                blocked.write_text(text.replace(guard, disabled))
+                run = subprocess.run([binary, "check", blocked, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
+                refused = prove(blocked, model, axis, exit_code=15)
+                need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 
