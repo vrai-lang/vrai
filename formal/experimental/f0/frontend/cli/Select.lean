@@ -108,13 +108,13 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
     smallest of the trees at a depth has `(states + 1) / 2 ^ depth - 1` states. It is split only
-    if that is more than a grain. The table can split the proofs further inside each file. -/
-partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
+    if that is more than the table's grain. The table can split the proofs further inside each file. -/
+partial def depthFor (states ms : Nat) (depth : Nat := 0) (grain : Nat := F0.V11.Fast.grain) : Nat :=
   let seconds := ms.toFloat * rate
   let each := max 2.5 (min 8 (seconds / 48))
   if depth < 10 && seconds / (2 ^ depth).toFloat > each &&
-      (states + 1) / 2 ^ depth - 1 > F0.V11.Fast.grain then
-    depthFor states ms (depth + 1)
+      (states + 1) / 2 ^ depth - 1 > grain then
+    depthFor states ms (depth + 1) grain
   else depth
 
 /-- What a job is about, and what its claim covers. -/
@@ -292,7 +292,12 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
-    let depth := depthFor n ms
+    -- A constrained state can have many expensive excluded successors.
+    -- With no other checks sharing its slices, tablec and slicec_each
+    -- can split all the way down to the leaves of the named table.
+    let grain := if (route matches .slotsC) && s.steps.isNone && s.maps.isNone then
+      F0.V11.Fast.perState.batch else F0.V11.Fast.grain
+    let depth := depthFor n ms (grain := grain)
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
     let more := [("depth",toJson depth)]

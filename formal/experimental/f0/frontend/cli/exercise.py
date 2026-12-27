@@ -838,6 +838,13 @@ class Exercise:
         job, inputs = self.job("held-slots", "long.spock", "counter", self.home)
         plan = json.loads((job / "plan.json").read_text())
         assert plan["route"] == "slotsC" and plan["states"] == 64 and plan["constrained"], plan
+        # The constrained table names even its leaves. A slow sample
+        # should let the last separator run apart from its neighbours.
+        (job / "Deep.lean").write_text("import Select\nrun_cmd do\n"
+                                       '  let c ← F0.V11.certificate "cert.json"\n' + CERTIFY + "(10 ^ 12)\n")
+        check.compile_module(self.lean, self.lib, job, "Deep")
+        deep = json.loads((job / "plan.json").read_text())
+        assert deep["depth"] == 6, deep
         (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
         (job / "cert.json").read_text()
         check.prove(self.lean, self.lib, job, inputs)
