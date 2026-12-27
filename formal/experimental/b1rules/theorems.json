@@ -134,6 +134,12 @@
       "B1.V1.Actions.Rules.table",
       "B1.V1.Actions.Rules.walks"
     ],
+    "QuantifiedRule": [
+      "B1.V1.Actions.Rules.everyFlag",
+      "B1.V1.Actions.Rules.allResult",
+      "B1.V1.Actions.Rules.quantifiedDirect",
+      "B1.V1.Actions.Rules.quantifiedCompile"
+    ],
     "ScalarReaders": [
       "B1.V1.Actions.Rules.Own.under",
       "B1.V1.Actions.Rules.Scalars.orElse",
@@ -353,6 +359,9 @@
       "B1.V1.Actions.Rules.Controls.flagMembership_fault",
       "B1.V1.Actions.Rules.Controls.flagMembership_masked",
       "B1.V1.Actions.Rules.Controls.flagMembership_translates",
+      "B1.V1.Actions.Rules.Controls.allFlags_fault",
+      "B1.V1.Actions.Rules.Controls.allFlags_masked",
+      "B1.V1.Actions.Rules.Controls.allFlags_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

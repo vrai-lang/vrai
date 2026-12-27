@@ -28,7 +28,8 @@ may call only methods declared before it, which is also what the producer accept
 
 | File | Contents |
 |---|---|
-| `ScalarReaders` | Three proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and local references and Boolean literals with the `+`, `-`, `*`, `/`, `%`, `<`, `>`, `>=`, `<=`, `==`, `!=`, `!`, `&&`, `\|\|`, `==>` and singleton and pair membership rules of `../p2` (`extended`). |
+| `QuantifiedRule` | Universal guards over a Boolean literal pair. The statement-free body uses the extended reader. Evaluation stops at the first false result or fault. |
+| `ScalarReaders` | Four proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and local references and Boolean literals with the `+`, `-`, `*`, `/`, `%`, `<`, `>`, `>=`, `<=`, `==`, `!=`, `!`, `&&`, `\|\|`, `==>` and singleton and pair membership rules of `../p2` (`extended`), plus `quantified`. |
 | `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `translated`: every program that `admit` admits, in every layout of functions and methods that the producer can reach. `refused`: a core model that differs in one state is not a translation. |
 | `ProducerRule` | `accepted g m` reads the requested source only: `admit` on its frame, and a file with one state, one `impl` and no type or constant. `emitted`: for every accepted source, every core model that the producer issues has the source transition. The proof follows the producer through its passes over functions, methods and helpers (`linked`), so no emitted term is computed or compared. |
 | `Models` | `die_hard`, `two_phase_handshake` and `hour_clock` from the exporter's output for the unchanged corpus files, and one changed guard for each of the first two, which is refused. |
@@ -57,8 +58,7 @@ kernel still runs the producer once to see that it does.
 
 * `emitted` is about the transition. The initial states and the predicates of a program
   outside the B1 classifier are not covered. For `die_hard`, `Production.Produced` covers them.
-* No model constants, draws, `if` between actions, call with arguments, or call whose
-  result is bound. Remainder, `&&` and membership do not yet nest under a comparison or a sum.
+* No model constants, `one_of` draws, calls with arguments or calls whose result is bound.
 * The exporter and the graph decoder are trusted, as in `../p2`.
 * No safety verdict. `Translates` relates the translated model, not a search result.
 
