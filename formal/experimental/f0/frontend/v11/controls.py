@@ -1027,6 +1027,23 @@ def oldShort : Old := old% "oldShort.json"
     return results
 
 
+def construct_locations() -> None:
+    """Two calls to the same generic function in different actions, before specialization."""
+    path = "spock/examples/generic_pipeline.spock"
+    source = (ROOT / path).read_bytes()
+    raw = subprocess.check_output([DUMP, path], cwd=ROOT)
+    for model, action in [("calibrated_batch", "calibrate_clamped"), ("unclipped_gain", "calibrate_raw")]:
+        job = OUT / model
+        job.mkdir(parents=True)
+        (job / "graph.json").write_bytes(raw)
+        start = source.index(b"map_seq(", source.index(f"action {action}(".encode()))
+        expected = f"generic function in State::{action} at {path} bytes {start}.."
+        found = search(job, model)
+        if not found.startswith("refused\t") or expected not in found or (job / "cert.json").exists():
+            raise AssertionError(f"{model}: expected refusal with {expected}, got {found}")
+        print(model, found)
+
+
 def main() -> None:
     OUT.mkdir()
     models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
