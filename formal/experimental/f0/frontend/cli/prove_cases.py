@@ -37,12 +37,14 @@ def main(binary: Path, group: str = "") -> None:
         return row
 
     if group != "sets":
-        stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
+        controls = Path(__file__).resolve().parents[1] / "v11_family/controls"
         for source, model, axis, anchor, invariant, guard, weakened in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", ""),
-            (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
+            (controls / "stages.spock", "queue", "Job", "2", "issued_first", "require j in self.issued;",
              "require exists k: Job { k in self.issued };"),
+            (controls / "permission.spock", "hall", "Door", "2", "authorized", "require d in self.permitted;",
+             "require exists other: Door { other in self.permitted };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

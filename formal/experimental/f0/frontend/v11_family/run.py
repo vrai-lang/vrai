@@ -657,6 +657,20 @@ def map_controls(family: Family) -> None:
     print("checked guarded insertions and replayed a binding replacement at source size", flush=True)
 
 
+def binding_controls(family: Family) -> None:
+    """A field in either branch can supply the shape of a local binding."""
+    source = HERE / "controls/permission.spock"
+    family.graph("doors", source)
+    conditional = "if self.latched[d] { self.position[d] } else { Open }"
+    family.changed("reverse", source.read_text(), conditional, "if !self.latched[d] { Open } else { self.position[d] }")
+    for name in ("doors", "reverse"):
+        text = family.safe(name, "hall", "Door") + stated(name, "hall", "Door", "true")
+        family.proved(name.capitalize(), text, [f"{name}.every", f"{name}.source"])
+    # A local result shape alone cannot make a population-wide guard local.
+    family.changed("remote", source.read_text(), "if self.latched[d]", "if all other: Door { self.latched[other] }")
+    family.refused("Remote", family.safe("remote", "hall", "Door"), "no fixed number of atoms decides a step")
+
+
 def published_controls(family: Family, model: str, kind: str) -> None:
     # Prove the unchanged source, including deadlock freedom. One manager alone
     # cannot exhibit mixed decisions, so dropping the guard tests the lift.
@@ -772,6 +786,7 @@ def main() -> None:
     ran = family.proved("StuckTrace", family.read("stuck", "three", kind) + 'family_breaks stuck "stuck.json" "three"\n'
                         "#check @stuck.broken\n", ["stuck.broken"])
     need("Failure.deadlock" in ran.log, f"stuck: another outcome\n{ran.log[:2000]}")
+    binding_controls(family)
     published_controls(family, model, kind)
     text = (HERE / "models/two_phase_inductive.spock").read_text()
     family.changed("unvoted", text, VOTES)

@@ -1,0 +1,50 @@
+// A request can open a door only after permission has been granted.
+type Door;
+type Position = | Shut | Open
+
+struct State {
+    permitted: Set<Door>,
+    latched: Map<Door, Bool>,
+    position: Map<Door, Position>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            permitted: {},
+            latched: { d -> true for d: Door },
+            position: { d -> Shut for d: Door },
+        }
+    }
+
+    action unlock(self, d: Door) -> State {
+        require d in self.permitted;
+        Self { ..self, latched: self.latched.update(d, false) }
+    }
+
+    action push(self, d: Door) -> State {
+        let position = if self.latched[d] { self.position[d] } else { Open };
+        Self { ..self, position: self.position.update(d, position) }
+    }
+
+    action next(self) -> State {
+        any d: Door {
+            any {
+                Self { ..self, permitted: self.permitted | {d} },
+                self.unlock(d),
+                self.push(d),
+            }
+        }
+    }
+
+    fn authorized(self) -> Bool {
+        all d: Door { self.position[d] == Open ==> d in self.permitted }
+    }
+}
+
+model hall {
+    type Door = {north, south};
+    init = State::init;
+    next = State::next;
+    invariants = [State::authorized];
+}

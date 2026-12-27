@@ -131,6 +131,18 @@ def Wa.lim (w : Wa) : Ev → Nat
   | .to _ => w.to
   | _ => w.x
 
+/-- A conditional binding may get its shape from either branch. Check the
+whole expression, including the guard and the other branch, at that shape. -/
+def bindingShape (n : Nat) (Γ : List Sh) (e : Core) : Option Sh :=
+  let hint := match e with
+    | .ite _ a b => inf n Γ a <|> inf n Γ b
+    | _ => inf n Γ e
+  hint.filter (chk n Γ e)
+
+theorem bindingShape_rel {N is p q n Γ e s} (W : Win N is) (h : bindingShape n Γ e = some s) :
+    Agree N is p q Γ n e s :=
+  chk_rel W (Option.filter_eq_some_iff.mp h).2
+
 def widArms (f : Act → Option Wa) : List Act → Option Wa
   | [] => some ⟨0, 0⟩
   | a :: ts => match f a, widArms f ts with
@@ -145,7 +157,7 @@ def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act →
     | .require c a => match wid fs n Γ c, widA fs ts S n Γ a with
       | some c, some a => some ⟨c.t.getD 0 + a.to, max c.x (c.t.getD 0 + a.x)⟩
       | _, _ => none
-    | .let_ e a => match inf n Γ e with
+    | .let_ e a => match bindingShape n Γ e with
       | some s => widA fs ts S n (s :: Γ) a
       | none => none
     | .ite c a b => match wid fs n Γ c, widA fs ts S n Γ a, widA fs ts S n Γ b with
@@ -274,7 +286,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i s i
       have rel : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        inf_rel (p := P N) (q := P is.length) W i k le env env' R
+        bindingShape_rel (p := P N) (q := P is.length) W i k le env env' R
       change Has (Run.after (eval (P N) k env (fill N c)) fun v => run (P N) k (v :: env) (fillA N a)) e at H
       change Seen _ _ _ _ fun is env' => Shown N is S
         (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => run (P is.length) k (v :: env') (fillA is.length a)) e
@@ -399,7 +411,7 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
     | .require c a => match wid fs n Γ c, widB fs ts n Γ a with
       | some c, some a => some (lmax (lplus c.t a) (lplus c.f (some 0)))
       | _, _ => none
-    | .let_ e a => match inf n Γ e with
+    | .let_ e a => match bindingShape n Γ e with
       | some s => widB fs ts n (s :: Γ) a
       | none => none
     | .ite c a b => match wid fs n Γ c, widB fs ts n Γ a, widB fs ts n Γ b with
@@ -513,7 +525,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i s i
       have rel : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        inf_rel (p := P N) (q := P is.length) W i k le env env' R
+        bindingShape_rel (p := P N) (q := P is.length) W i k le env env' R
       change Run.after (eval (P N) k env (fill N c)) (fun v => run (P N) k (v :: env) (fillA N a)) = _ at H
       change Seen _ _ _ _ fun is env' => Idle
         (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => run (P is.length) k (v :: env') (fillA is.length a))
