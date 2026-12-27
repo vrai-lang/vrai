@@ -2811,3 +2811,43 @@ fn compound_set_emptiness_still_requires_a_size_bound() {
     assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
     assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
 }
+
+#[test]
+fn recursive_quantifiers_keep_the_exclusive_limit_and_guarded_faults() {
+    let check = |body: &str, assertion: &str| {
+        let source = format!(
+            r#"
+            fn accepts(n: Int) -> Bool {{
+                n == 0 || exists j in -1..n {{ {body} }}
+            }}
+            struct State {{ n: Int, ok: Bool }}
+            impl State {{
+                action init() -> State {{
+                    any n in 0..=3 {{ State {{ n, ok: accepts(n) }} }}
+                }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ {assertion} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let body = "j == n - 2 && accepts(j)";
+    assert_eq!(
+        check(body, "self.ok == (self.n % 2 == 0)"),
+        (ProveOutcome::Proved, SymbolicOutcome::Ok)
+    );
+    let (pr, sym) = check(body, "self.ok");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("j == n - 1 && (1 / j == 0 || accepts(j))", "true");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("accepts(n)", "self.ok");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
