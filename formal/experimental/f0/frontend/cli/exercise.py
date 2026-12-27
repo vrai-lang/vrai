@@ -3803,6 +3803,35 @@ print(json.dumps(result))
 
     def temporal_slices(self) -> None:
         """A closure by slot. The proof of the property is a module of its own, and none may be left out."""
+        # An unsplit slot proof still needs the singleton states for listed steps.
+        self.place("listed.spock", """
+struct State { credit: Int }
+impl State {
+    action init() -> State { State { credit: 0 } }
+    action next(self) -> State { Self { ..self, credit: if self.credit < 34 { self.credit + 1 } else { 34 } } }
+    fn ok(self) -> Bool { self.credit <= 34 }
+    fn mono(self, next: State) -> Bool { next.credit >= self.credit }
+    fn stays_ok() -> Temporal { always(State::ok) }
+}
+model counter {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    step_properties = [State::mono];
+    properties = [State::stays_ok];
+    deadlock = false;
+}
+""")
+        engine = self.exported("listed.spock", "counter", cwd=self.home)
+        job, inputs = self.job("listed", "listed.spock", "counter", self.home, engine=engine)
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["listedSteps"] and plan["holding"] == ["4.0"], plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=0)))
+        check.prove(self.lean, self.lib, job, inputs)
+        said = check.inspect_job(self.lean, self.lib, job, inputs)
+        assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
+        self.run("listed.spock", "counter", "verified-full", cwd=self.home, room=())
+
         source, model = "spock/specs/cat.spock", "even_boxes"
         job, inputs = self.job("temporal-slices", source, model, engine=self.exported(source, model))
         plan = json.loads((job / "plan.json").read_text())

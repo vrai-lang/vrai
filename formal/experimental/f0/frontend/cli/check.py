@@ -1441,7 +1441,8 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         joins = ""
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
-    if not held and plan["holding"]:
+    # Listed steps need both children of a singleton. temporalTable stops at the singleton.
+    if not held and plan["holding"] and verb != "refineslice listed":
         table_cmd = "temporalTable"
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     root = "c_"
