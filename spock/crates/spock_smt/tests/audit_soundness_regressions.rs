@@ -2440,3 +2440,39 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn named_integer_sets_keep_deduplication_and_range_overflow() {
+    let check = |value: &str, expected: i64| {
+        let source = format!(
+            r#"
+            const N: Int = 2;
+            const MEMBERS: Set<Int>;
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: MEMBERS.len() }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.n == {expected} }}
+            }}
+            model m {{
+                const MEMBERS = {value};
+                init = State::init; next = State::next;
+                invariants = [State::ok]; deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (value, n) in [("{1, N, 2}", 2), ("-1..=N", 4), ("1..N", 1), ("N..1", 0)] {
+        assert_eq!(check(value, n), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+        let (pr, sym) = check(value, n + 1);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{value}: {pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{value}: {sym:?}");
+    }
+    let (pr, sym) = check("0..=9223372036854775807", 0);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

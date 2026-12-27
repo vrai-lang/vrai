@@ -5990,6 +5990,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     /// (which would be unsound under `enabled(...)` and cause spurious violations in BMC).
     fn encode_set_len(&mut self, target: &Expr, span: Span) -> Result<String, EncodeError> {
         let Type::Set(et) = self.enc.p.tys[target.ty.index()] else { unreachable!() };
+        // A named integer set can use the same exact count as its literal
+        // definition. Restrict re-encoding in the caller to closed integers,
+        // so no local binding or choice can be captured or re-evaluated.
+        if let ExprKind::Const(id) = target.kind
+            && let Some(value) = &self.enc.p.consts[id.index()].value
+            && let ExprKind::Set(xs)
+            | ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, xs) = &value.kind
+            && xs.iter().all(|x| self.eval_const_int(x).is_some())
+        {
+            return self.encode_set_len(value, span);
+        }
         // 1. Finite set literal `{e1, ..., ek}`: exact dedup sum for any element type.
         if let ExprKind::Set(elems) = &target.kind {
             if elems.is_empty() {
