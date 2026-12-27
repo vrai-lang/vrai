@@ -203,7 +203,8 @@ def resident(pid: int) -> float:
 
 
 def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
-            env: dict[str, str], memory: int | None = None) -> tuple[int, dict[str, float]]:
+            env: dict[str, str], memory: int | None = None, *,
+            record: Callable[[dict[str, float]], None] | None = None) -> tuple[int, dict[str, float]]:
     """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost.
     A process is stopped once it holds more than `memory`, if there is one."""
     if memory is not None and not resident(os.getpid()):
@@ -245,6 +246,9 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
         code = process.returncode = os.waitstatus_to_exitcode(status)
     cost = dict(cpu_s=used.ru_utime + used.ru_stime, wall_s=monotonic() - begin,
                 peak_mb=used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
+    # A killed worker has a wait4 cost too. Record it before any exit becomes an exception.
+    if record is not None:
+        record(cost)
     if blind:
         raise blind[0]
     if large.is_set() and code == -signal.SIGKILL:
@@ -262,8 +266,15 @@ def spend(job: Path, name: str, cost: dict[str, float]) -> None:
         log.write(json.dumps(dict(process=name, **cost)) + "\n")
 
 
-def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None) -> float:
+def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None, *,
+                   charge: Callable[[float], None] | None = None) -> float:
     """Compile one module within the limits of a process. Returns its CPU seconds."""
+    def record(cost: dict[str, float]) -> None:
+        if charge is not None:
+            charge(cost["cpu_s"])
+        if job != lib:
+            spend(job, name, cost)
+
     env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
     # The library is checked in, so its needs are known. A model's are not.
     memory = 4096 if job == lib else JOB_MEMORY
@@ -277,11 +288,10 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
         timeout = min(timeout, max(1, int(os.getenv("SPOCK_SOURCE_TIMEOUT_MS", str(1000 * timeout)))) / 1000)
     try:
         # Lean only looks at its limit between steps of its own. A compiled function that lists a set goes past it.
-        code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env, None if job == lib else memory)
+        code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env,
+                             None if job == lib else memory, record=record)
     except MemoryError as error:
         raise Refusal("resource limit") from error
-    if job != lib:
-        spend(job, name, cost)
     if code:
         with (job / (name + ".log")).open("rb") as log:
             detail = log.read(8192)
@@ -1696,36 +1706,28 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             # The first module holds the inputs. The others import what they need of the rest.
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
             emit(name, (head or subject) + wrap(opened + body))
-        spent = [costs(job)["proposal"]["cpu_s"]] if plan["route"] == "symbolic" else []
+        budgeted = plan["route"] == "symbolic"
+        proposed = budgeted and (proposing(inputs) or plan["past"])
+        spent = costs(job)["proposal"]["cpu_s"] if budgeted else 0.0
         spent_lock = threading.Lock()
         resolved_parts: dict[str, list[str]] = {}
 
+        def charge(seconds: float) -> None:
+            # Each worker adds only its own measurement, including failed batches and retries.
+            nonlocal spent
+            with spent_lock:
+                spent += seconds
+
         def check_budget() -> None:
-            if spent:
-                proposed = proposing(inputs) or plan["past"]
+            if budgeted:
                 with spent_lock:
-                    over = sum(spent) > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS)
+                    over = spent > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS)
                 if over:
                     raise Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
 
         def compile_checked(name: str) -> None:
             check_budget()
-            try:
-                seconds = compile_module(lean, lib, job, name)
-            except subprocess.TimeoutExpired:
-                if spent:
-                    with spent_lock:
-                        spent.append(JOB_SECONDS)
-                raise
-            except Refusal:
-                if spent:
-                    with spent_lock:
-                        used = costs(job)
-                        spent[:] = [used["proposal"]["cpu_s"] + used["replay"]["cpu_s"]]
-                raise
-            if spent:
-                with spent_lock:
-                    spent.append(seconds)
+            compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
         def compile_part(name: str, claims: list[str]) -> list[str]:
             try:
@@ -1741,6 +1743,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 (job / (name + ".lean")).unlink(missing_ok=True)
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
+                    check_budget()
                     with spent_lock:
                         emit(sub_name, "import Subject\n" + wrap(opened + "".join(sub_claims)))
                     made.extend(compile_part(sub_name, sub_claims))
