@@ -824,8 +824,13 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     let .data d := t | return none
     let some (owner, _) := nth env.decls d | return none
     let some (i, f) := callable env.acts owner m.text | return none
-    unless f.selfParam.isSome do no "action receiver" s
-    let vs ← r.arguments env owner ls f (← plain args s) s
+    -- In dot syntax the receiver can fill the first explicit parameter
+    -- instead of a declared self. Rust's method_args checks its exact type.
+    let trailing ← if f.selfParam.isSome then pure f else do
+      let .mk _ ty _ :: rest := f.params | no "action receiver" s
+      unless sameTy depth t (← typeOf { env with owner } depth ty) do no "action receiver" s
+      pure { f with params := rest }
+    let vs ← r.arguments env owner ls trailing (← plain args s) s
     return some (.call i (c :: vs), ← result env owner f)
   | .mk (.call (.mk (.path p) _) args) s => do
     let target := match p.segments with
@@ -837,8 +842,14 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
       | _ => none
     let some (owner, m) := target | return none
     let some (i, f) := callable env.acts owner m.text | return none
-    unless f.selfParam.isNone do no "action receiver" s
-    let vs ← r.arguments env owner ls f (← plain args s) s
+    let args ← plain args s
+    -- A qualified call supplies a declared self as argument zero.
+    let vs ← if f.selfParam.isSome then do
+      let some d := declAt env owner | no "action receiver" s
+      let recv :: rest := args | no "action receiver" s
+      let c ← r.check ls (.data d) recv
+      pure (c :: (← r.arguments env owner ls f rest s))
+    else r.arguments env owner ls f args s
     return some (.call i vs, ← result env owner f)
   | _ => return none
 
