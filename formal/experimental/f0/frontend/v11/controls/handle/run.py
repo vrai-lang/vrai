@@ -142,17 +142,6 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
-    ("derived state field follows a step", "client", "m", [
-        CLIENT_DERIVED, ("self.n <= 1", "self.twice == self.n + self.n")], "safe 2", None),
-    ("derived state field changes after a step", "client", "m", [
-        CLIENT_DERIVED, ("self.n <= 1", "self.twice == 0")], 'violation ["false",1]', None),
-    ("derived state field exposes a handler", "client", "m", [
-        ("net: any Net }", "net: any Net, count: Int = self.net.flight.len() }")],
-     "refused derived field count: expected only data reads from self", None),
-    ("derived state field exposes a handler via a helper", "client", "m", [
-        ("net: any Net }", "net: any Net, count: Int = self.peek() }"),
-        ("impl State {", "impl State { fn peek(self) -> Int { self.net.flight.len() }")],
-     "refused derived field count: expected only data reads from self", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
@@ -358,6 +347,17 @@ SOURCES = [
     ("pair projects data from the returned state", "client", "m", [
         CLIENT_TRAIT, CLIENT_OTHER, (CLIENT_RETURN, "let s2 = self.other(); (s2, s2.n)")],
      "safe 2", None),
+    ("derived state field follows a step", "client", "m", [
+        CLIENT_DERIVED, ("self.n <= 1", "self.twice == self.n + self.n")], "safe 2", None),
+    ("derived state field changes after a step", "client", "m", [
+        CLIENT_DERIVED, ("self.n <= 1", "self.twice == 0")], 'violation ["false",1]', None),
+    ("derived state field exposes a handler", "client", "m", [
+        ("net: any Net }", "net: any Net, count: Int = self.net.flight.len() }")],
+     "refused derived field count: expected only data reads from self", None),
+    ("derived state field exposes a handler via a helper", "client", "m", [
+        ("net: any Net }", "net: any Net, count: Int = self.peek() }"),
+        ("impl State {", "impl State { fn peek(self) -> Int { self.net.flight.len() }")],
+     "refused derived field count: expected only data reads from self", None),
     ("helper reaches a taken slot through another helper", "client", "m", [
         CLIENT_TRAIT,
         ("impl State {", """impl State {
