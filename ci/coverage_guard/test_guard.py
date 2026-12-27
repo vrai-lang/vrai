@@ -174,6 +174,15 @@ class Guard(unittest.TestCase):
         self.assertEqual(guard.known(code, guard.specs()), [])
         self.assertTrue(guard.known({rust: 'include_str!("table")'}, {"a.spock": b""}))
 
+    def test_recurrence_route_scans_the_renderer_and_rust_receipt_validation(self) -> None:
+        script = f"{guard.FRONTEND}/v11_recurrence/run.py"
+        code = guard.route(guard.READS | guard.library())
+        self.assertIn("def modules(", code[script])
+        self.assertIn("receipt.conditional_recurrence", code[guard.REQUESTS])
+        self.assertNotIn("mod tests", code[guard.REQUESTS])
+        trace = [f'1 open("{guard.ROOT / path}", O_RDONLY) = 3' for path in (script, guard.REQUESTS)]
+        self.assertEqual(guard.forbidden(trace, guard.READS), [guard.REQUESTS])
+
     def test_a_table_is_found_under_any_name(self) -> None:
         with tempfile.TemporaryDirectory() as place:
             root = Path(place).resolve()
@@ -212,7 +221,8 @@ class Guard(unittest.TestCase):
         auto = f"{guard.FRONTEND}/v11_sym/auto"
         code = guard.route(guard.READS | guard.library())
         for name in (f"{auto}/propose.py", f"{auto}/policy.py", f"{auto}/Request.lean",
-                     f"{guard.FRONTEND}/cli/induction.py", f"{guard.FRONTEND}/statement_v11/p1_omission.json"):
+                     f"{guard.FRONTEND}/cli/induction.py", f"{guard.FRONTEND}/statement_v11/p1_omission.json",
+                     f"{guard.FRONTEND}/v11_recurrence/run.py"):
             with self.subTest(name):
                 self.assertEqual(guard.known({name: code[name]}, guard.specs()), [])
                 planted = code[name] + '\nBUDGETS = {"six": 1, "two_procs": 2}\n'

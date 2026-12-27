@@ -77,7 +77,10 @@ def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
 def rest (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
   (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) && graphs c j j.duties p.dead
 
-theorem checked {c k p all} (h : EachState (row c k p) all) (g : rest c k p = true) :
+end SuffixQ
+
+open SuffixQ in
+theorem SuffixQ.checked {c k p all} (h : EachState (row c k p) all) (g : rest c k p = true) :
     provesQ c k all p = true := by
   have atState := fun v (m : all.Mem v) => Tree.every_mem h m
   cases e : c.at_ k with
@@ -88,5 +91,4 @@ theorem checked {c k p all} (h : EachState (row c k p) all) (g : rest c k p = tr
     exact ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
       owes (fun v m => (atState v m).2) g.2⟩
 
-end SuffixQ
 end F0.V11

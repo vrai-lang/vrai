@@ -340,8 +340,16 @@ def progressMain (args : List String) : IO UInt32 := do
     let x := source c h
     if let some m ← (dead x).run base then
       throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-    let one := fun {α : Type} (g : Goal α) => acting g x [] budget [h.shape] (.ret (.var 0))
-    let pair := fun {α : Type} (g : Goal α) (n : Nat) => acting g x [] (budget + 1) [h.shape] (paired n)
+    -- Only the hint table is shared across the fairness, model and property views.
+    -- Cache exact refutations of that source suffix for this quotient layout.
+    -- Local guards still run first. Starts and conditional invariants have other contexts.
+    let checks ← if !x.hyps.isEmpty && F0.V11.Progress.hinted c h then
+      pure (some (SourceChecks.mk x.hyps.length (x.hyps.map SourceTest.full) (← IO.mkRef {})))
+    else pure none
+    let fromSource := fun {α : Type} (g : Goal α) (fuel : Nat) (a : Act) =>
+      withReader (fun j => { j with checks }) (acting g x [] fuel [h.shape] a)
+    let one := fun {α : Type} (g : Goal α) => fromSource g budget (.ret (.var 0))
+    let pair := fun {α : Type} (g : Goal α) (n : Nat) => fromSource g (budget + 1) (paired n)
     let mut parts : List (String × Json) := []
     for (l, k) in f.clauses.zipIdx do
       let t ← guarded s!"serve{k}" (views f.table f.table)

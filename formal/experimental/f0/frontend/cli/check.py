@@ -55,11 +55,12 @@ GROUPS = (
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
+    ("../v11_recurrence", "V11Recurrence V11RecurrenceCert RecurrenceEvidence V11RecurrenceQuote"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
     ("../v11_within_rank", "WithinRank"),
     ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 SpecRankStatementV11 "
+                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
@@ -69,6 +70,7 @@ GROUPS = (
                    "SymEdge SymRefine SymRead SymAudit SymHint SymKeys KeyReplay KeyCycles"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ("../v11_sym", "SymSpan"),  # ProgressSplit
+    ("../v11_recurrence", "V11RecurrenceSearch"),
     ("../v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
                         "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
                         "ProgressAudit"),
@@ -76,7 +78,7 @@ GROUPS = (
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
     ("../v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
-    (".", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
+    (".", "Report SymReport KeyRequest KeyEvidence Select Release RecurrenceDriver FairPieces"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
 STATEMENTS = HERE.parent / "statement_v11"
@@ -89,6 +91,7 @@ MANIFESTS = {
     "ConfinedStatementV11.Claim": "p1_confined.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
     "SpecRankStatementV11.Claim": "p1_spec_rank.json",
+    "RecurrenceStatementV11.Claim": "p1_recurrence.json",
     "ProgressStatementV11.Claim": "p1_progress.json",
     "OrbitStatementV11.Claim": "p1_orbit.json",
     "PastStatementV11.Claim": "p1_past.json",
@@ -2137,6 +2140,73 @@ def hinting(result: dict, request: dict) -> dict:
     return dict(result, reason=said)
 
 
+def recurrence(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
+    """Try one conditional implication. No evidence for it can suppress a refutation.
+    The engine supplies a size bound and a comparison, never the premise status."""
+    found = request.get("engine")
+    if not isinstance(found, dict) or "certificate" not in found or request.get("hint") is not None:
+        return None
+    words = found.get("temporal", {}).get("answers", [])
+    if "holds" not in words or {"fails", "unclosed"} & set(words):
+        return None
+    # Avoid an extra process for sources without the required step operator.
+    if '"steps_to"' not in json.dumps(request["graph"]):
+        return None
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        begun, spent = monotonic(), 0.0
+        outcome = dict(status="unverified", reason="no checked conditional recurrence", statement="-")
+
+        def compile_one(name: str, body: str) -> None:
+            nonlocal spent
+            (job / f"{name}.lean").write_text(body)
+            spent += compile_module(lean, lib, job, name)
+            if spent > PROOF_SECONDS:
+                raise Refusal(PROPOSAL_OVERSPENT)
+
+        try:
+            inputs = stage(job, request, digest)
+            compile_one("SelectRule", """import V11RecurrenceSearch
+#eval show IO Unit from do
+  let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "invalid limit")
+  F0.V11.Search.proposeRecurrence "graph.json" (← Report.model) limit true
+""")
+            lines = (job / "SelectRule.log").read_text().splitlines()
+            for line in lines:
+                match = re.fullmatch(r"conditional (\d+)\.(\d+) (unknown|witnessed|impossible)", line)
+                if match and int(match[2]) < len(words) and words[int(match[2])] == "holds":
+                    break
+            else:
+                return None
+            pos, idx, premise = match.groups()
+            count = len(json.loads((job / "cert.json").read_bytes())["states"])
+            if not 0 < count <= request["limit"]:
+                return None
+            render = runpy.run_path(str(HERE.parent / "v11_recurrence/run.py"))["modules"]
+            for name, body in render(request["model"], f"{pos}.{idx}", count, False, premise).items():
+                compile_one("RecurrenceAudit" if name == "Audit" else name, body)
+            if any((job / name).read_bytes() != data for name, data in inputs.items()):
+                raise Refusal("recurrence input drift")
+            result = json.loads((job / "audited.json").read_bytes())
+            receipt = result["receipt"]
+            attested(receipt, inputs)
+            proof = dict(position=int(pos), index=int(idx), premise=premise, condition="each-guard-eventually-always")
+            if (receipt["statement"] != "RecurrenceStatementV11.Claim"
+                    or receipt["conditional_recurrence"] != proof or result["conditional_recurrence"] != proof
+                    or result["confined"]["request"] != digest):
+                raise Refusal("recurrence obligation drift")
+            if result["scope"]["omitted"] and not request["consent"]:
+                return None
+            outcome.update(status=result["status"], reason="-", statement=receipt["statement"])
+            return result
+        except STOPPED as error:
+            outcome["reason"] = stopped(error)
+            return None
+        finally:
+            logged(lambda: dict(model=request["model"], request=digest, route="recurrence", **outcome,
+                                wall_s=round(monotonic() - begun, 1), **costs(job)))
+
+
 def progress_job(lean: Path, lib: Path, job: Path, request: dict, digest: str) -> dict[str, bytes]:
     """Run the fair selector on the same inputs as the other proofs. Only an audited success writes a result."""
     inputs = stage(job, request, digest)
@@ -2266,6 +2336,9 @@ def check(request: dict, digest: str | None = None) -> dict:
             return searched(lean, lib, request, digest)
         except STOPPED as error:
             return dict(status="unverified", reason=stopped(error), scope=None)
+
+    if conditional := recurrence(lean, lib, request, digest):
+        return conditional
 
     # Here the engine exceeded the state cap with no other evidence to replay.
     # Give the author's induction argument its existing attempt before discovery
@@ -2490,7 +2563,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"SpecAudit": "audit", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:
