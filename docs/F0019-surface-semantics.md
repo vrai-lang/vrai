@@ -719,8 +719,10 @@ A wildcard discards the result and keeps the action.
 
 When several uses import the same module with givens, the experimental f0
 linker gives each use its own declarations. Two importing files may use the
-same local name with different arguments. The linker keeps the importing
-file and alias together to distinguish the instances. Those instances
+same local name with different arguments. The linker follows the importing
+instance and alias at each segment of a qualified path. If the instances
+supply arguments to another module, each gets its own child and resolves
+the arguments in its own scope. The instances
 may share an import when it has no givens and its target declares no abstract
 types or unbound constants, as in Spock's `units`. Qualified names and names
 opened by that import refer to the same declarations in each instance.

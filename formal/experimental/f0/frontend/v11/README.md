@@ -102,7 +102,7 @@ reads the graph again. It also handles the following forms.
 - repeated imports of a module, including from different files.
   Each use must supply parameters. Its alias is local to the importing file.
   Its types, methods, constructors and constants belong to that instance.
-  Its own imports must be shareable as described in F0019. The original file
+  A nested use with givens gets a separate child per parent. The original file
   and spans still identify the declarations. The effects flattener requires
   one instance per file;
 - a bare `expect = ok`, `deadlock` or `empty_init`. It keeps the word, which

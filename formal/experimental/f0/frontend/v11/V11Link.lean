@@ -9,7 +9,7 @@ again and also accepts:
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
-- separate parameters on imports whose dependencies can be shared;
+- separate parameters on repeated imports and their nested imports;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and named invariant and property expectations, where it links only the reference.
 
@@ -102,38 +102,54 @@ private def shareable (e : Edge) : Bool :=
     | .const c => c.value.isNone
     | _ => false
 
+/-- Lookups follow an instance across each segment of a qualified name.
+The file path suffices for an ordinary module. A copied module has a
+parameter, and every declaration in it has the instance's qualification.
+Use one such target as its link key, checked for uniqueness below. -/
+private def linkKey (u : UnitInfo) : String :=
+  match u.symbols with
+  | x :: _ =>
+    if x.target == x.key || x.target == u.file.path ++ "#" ++ x.key then u.file.path
+    else x.target
+  | [] => u.file.path
+
 /-- Spock gives each parameterized import its own declarations. Keep the file
-and all spans for provenance, and qualify every target, including constructor
-owners and method owners, by the importing file and local name. -/
+and spans for provenance, and qualify the targets, including constructor and
+method owners, by the importing instance and local name. -/
+private def instantiate (entry : String) (parent : UnitInfo) (e : Edge) : Check Edge := do
+  let some a := e.alias | throw "multiple parameterized instances"
+  require (!e.site.givens.isEmpty && !a.isEmpty && !hasChar a '#')
+    "multiple parameterized instances"
+  let instanceName := if e.source == entry then a else linkKey parent ++ "#" ++ a
+  -- Leave the final component intact for the CLI's declaration check.
+  let qualify := fun x => instanceName ++ "#" ++ x
+  let symbols := e.dest.symbols.map fun x =>
+    { x with target := qualify x.target, owner := x.owner.map qualify }
+  let members := e.dest.members.map fun (t, m) => (qualify t, m)
+  return { e with dest := { e.dest with symbols, members } }
+
+/-- Visit parents before children so each use has its arguments in the
+right scope. Restore dependency order for the declaration reader. -/
 private def separate (entry : String) (ordered : List Scope) (repeated : List String) :
     Check (List Scope) := do
-  for s in ordered do
-    if repeated.contains s.unit.file.path then
-      require (s.imports.all shareable) "multiple parameterized instances"
-  let edges ← (ordered.flatMap (·.imports)).mapM fun e => do
-    if !repeated.contains e.dest.file.path then return e
-    let some a := e.alias | throw "multiple parameterized instances"
-    require (!e.site.givens.isEmpty && !a.isEmpty && !hasChar a '#')
-      "multiple parameterized instances"
-    -- Aliases need only be distinct within the importing file. That file
-    -- has one instance: a repeated parent can only use shared children.
-    let instanceName := if e.source == entry then a else e.source ++ "#" ++ a
-    -- Leave the final component intact for the CLI's declaration check.
-    let qualify := fun x => instanceName ++ "#" ++ x
-    let symbols := e.dest.symbols.map fun x =>
-      { x with target := qualify x.target, owner := x.owner.map qualify }
-    let members := e.dest.members.map fun (t, m) => (qualify t, m)
-    return { e with dest := { e.dest with symbols, members } }
-  let all := ordered.flatMap fun s =>
-    if !repeated.contains s.unit.file.path then [s]
-    else edges.filterMap fun e =>
-      if e.dest.file.path == s.unit.file.path then
-        some { s with unit := e.dest, visible := e.dest.symbols ++ s.imports.flatMap (·.opened) }
-      else none
+  let mut all : List Scope := []
+  for s in ordered.reverse do
+    let incoming := (all.flatMap (·.imports)).filter (·.dest.file.path == s.unit.file.path)
+    let copies := incoming.length > 1 && incoming.any fun e => !e.site.givens.isEmpty
+    let units := if copies then incoming.map (·.dest) else [s.unit]
+    let scopes ← units.mapM fun unit => do
+      let imports ← s.imports.mapM fun e => do
+        if repeated.contains e.dest.file.path || (copies && !shareable e) then
+          instantiate entry unit e
+        else pure e
+      return { s with unit, imports, visible := unit.symbols ++ imports.flatMap (·.opened) }
+    all := scopes ++ all
   apart (all.flatMap (·.unit.symbols)) (·.target) [] "canonical name collision"
+  distinct (all.map fun s => linkKey s.unit) "ambiguous import instance"
   let members := all.flatMap (·.unit.members)
-  return all.map fun s =>
-    { s with members, links := edges, imports := edges.filter (·.source == s.unit.file.path) }
+  -- Only the lookup table uses instance keys. Givens retain source paths.
+  let links := all.flatMap fun s => s.imports.map fun e => { e with source := linkKey s.unit }
+  return all.map fun s => { s with members, links }
 
 def scopes (g : Graph) (instances : Bool := false) : Check (List Scope) := do
   let first :: _ := g.files | throw "no entry"
@@ -168,11 +184,11 @@ def symbol (s : Scope) (p : Path) : Check (Symbol × Ident × List Ident) := do
   let mut items := s.visible
   for _ in p.segments do
     let x :: y :: tail := parts | break
-    let some e := s.links.find? (fun e => e.source == unit.file.path && e.alias == some x.text)
+    let some e := s.links.find? (fun e => e.source == linkKey unit && e.alias == some x.text)
       | break
     unit := e.dest
     parts := y :: tail
-    let opened := (s.links.filter (·.source == unit.file.path)).flatMap (·.opened)
+    let opened := (s.links.filter (·.source == linkKey unit)).flatMap (·.opened)
     items := unit.symbols.filter (space ·.kind == .declaration) ++ opened
   let id :: tail := parts | throw "empty path"
   let some sym := find items id.text | throw ("unresolved name " ++ id.text)
