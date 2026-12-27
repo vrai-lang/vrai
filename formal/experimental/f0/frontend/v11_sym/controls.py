@@ -878,8 +878,9 @@ def checked(lean: Lean, cwd: Path, name: str, imports: str, rows: list[tuple[str
 
 
 def reader(lean: Lean, cwd: Path) -> list[str]:
-    """Read two fields, then replace the file with different text of the same length."""
+    """Change a file without changing its length, then read repeated subtrees at different types."""
     (cwd / "reader.json").write_text('{"a":1,"b":2}')
+    (cwd / "rows.json").write_text('{"rows":[[[7,1],[7,1]],[[7,1],[7,2]]]}')
     lean.must(cwd, "Reader", """import SymRead
 set_option Elab.async false
 def first : Nat := sym% "reader.json" "a"
@@ -887,8 +888,12 @@ def second : Nat := sym% "reader.json" "b"
 run_elab IO.FS.writeFile "reader.json" r#"{"a":3,"b":4}"#
 def changed : Nat := sym% "reader.json" "a"
 example : [first, second, changed] = [1, 2, 3] := rfl
+open F0.V11.Sym
+def certRows : List (Cert Nat) × List (Cert Int) := sym% "rows.json" "rows"
+example : certRows = ([.done 1, .done 1], [.done 1, .done 2]) := rfl
 """)
-    return ["accepted\tsymbolic fields follow a same-length change to the certificate"]
+    return ["accepted\tsymbolic fields follow a same-length change to the certificate",
+            "accepted\trepeated symbolic subtrees respect their expected types and differing leaves"]
 
 
 def source(lean: Lean, out: Path, i: int) -> str:
