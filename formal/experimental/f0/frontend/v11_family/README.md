@@ -282,6 +282,13 @@ The CLI recipe `prove-cutoff` checks both endpoints. It rejects
 crediting another holder, as well as writing a level below zero or
 above two while the authored invariant still holds.
 
+A bound on a computed value can be narrower than the bound on its
+destination. In [snapshots](controls/snapshots.spock), holders can
+choose a level in `0..=1`. Their snapshots also allow `-1`. Lean
+checks both endpoints and proves that every value in the inferred
+interval is a member of the expected interval. The test widens the
+choice past each end in turn and checks that both writes fail.
+
 ### Sets of tuples with bounds
 
 A [stamp](controls/stamps.spock) pairs a level with a holder.
