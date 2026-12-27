@@ -1810,15 +1810,19 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         join = "Covered.node c_00 s_0 c_01"
         self.recompiled("closure alone", job, "Verify", join, "Covered.node c_00 s_0 c_01.1", "mismatch")
         self.recompiled("repeated refinement slice", job, "Verify", join, "Covered.node c_00 s_0 c_00", "mismatch")
-        # Lose a raw successor from the hint, with the same source, map and table.
+        # Even two valid slots for the right targets cannot trade places.
         slots = job / "slots_01.json"
         original = slots.read_bytes()
         hints = json.loads(original)
-        next(row for row in hints["slots"] if row).pop()
-        slots.write_text(json.dumps(hints))
+        row = next(row for row in hints["slots"] if len(row) >= 2 and row[0] != row[1])
         (job / "Part01.olean").unlink()
-        self.rejected("missing raw successor", "Part01 failed", check.compile_module, self.lean, self.lib, job, "Part01")
-        assert "(kernel)" in (job / "Part01.log").read_text()
+        for name, changed in [("reordered raw successors", [row[1], row[0], *row[2:]]),
+                              ("missing raw successor", row[:-1])]:
+            row[:] = changed
+            slots.write_text(json.dumps(hints))
+            self.rejected(name, "Part01 failed", check.compile_module, self.lean, self.lib, job, "Part01")
+            assert "(kernel)" in (job / "Part01.log").read_text()
+            assert not (job / "Part01.olean").exists()
         slots.write_bytes(original)
         check.compile_module(self.lean, self.lib, job, "Part01")
         # The starts are a check of their own.

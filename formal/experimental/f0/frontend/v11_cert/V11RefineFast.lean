@@ -51,9 +51,12 @@ namespace Fast.Joint
 def step (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ns : List Nat) : Bool :=
   let s := c.steps
   match s.context.base.look v with
-  | .ok (ws, none) =>
-    (if bounded then admitted s.context none v && FastC.lands s.context all (some v) ws ns
-     else hits all ws ns) &&
+  | .ok (raw, none) =>
+    -- Evaluate properties and maps on table literals instead of transition expressions.
+    -- Constrained steps can leave the table, so they still use the raw successors.
+    let ws := if bounded then raw else ns.filterMap (fetch all)
+    (if bounded then admitted s.context none v && FastC.lands s.context all (some v) raw ns
+     else hits all raw ns) &&
     (s.properties.isEmpty || ws.all (s.keeps v)) &&
     c.refined.all fun r => match r.look v with
       | .ok (a, xs) => ws.all (r.follows all a xs)
@@ -69,6 +72,12 @@ theorem step_sound {bounded c all v ns} (h : step bounded c all v ns = true) :
   simp only [step] at h
   split at h
   next ws look =>
+    have same : (if bounded then ws else ns.filterMap (fetch all)) = ws := by
+      cases bounded
+      · simp only [Bool.and_eq_true] at h
+        exact fetch_hits h.1.1
+      · rfl
+    rw [same] at h
     simp only [Bool.and_eq_true] at h
     refine ⟨?_, ?_, ?_⟩
     · cases bounded
