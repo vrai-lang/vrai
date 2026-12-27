@@ -463,6 +463,8 @@ An early return may precede the zero test when a countdown starts at the size of
 
 A deterministic recursive walk can start each call by reading a Boolean map at the current key and either return the key or follow a link. The receiver must satisfy its type bounds, the map key range must contain at most eight values, and every argument except the key must remain fixed. Reaching another call after exhausting that range fails an evaluation obligation. The key must be missing or the call repeats without reaching an exit.
 
+Experimental SMT can expand a recursive sequence traversal in a final successor expression through four concatenations. It must prove that every continuing path has reached the empty base arm at the boundary. Failure to establish that condition leaves the result unknown, including when the truncated sequence would happen to satisfy the property. Guards, enabledness checks and intermediate action results do not use this expansion.
+
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**

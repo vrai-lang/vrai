@@ -224,6 +224,14 @@ pub struct ClosurePreds {
 }
 
 impl Encoded<'_> {
+    /// A consumer of the step relation must discharge these checks before
+    /// using any bounded successor as evidence.
+    pub(crate) fn needs_traversal_exit(&self) -> bool {
+        self.next_branches
+            .iter()
+            .any(|b| b.eval_checks.iter().any(|ev| ev.reason == TRAVERSAL_EXIT))
+    }
+
     pub(crate) fn sort(&self, ty: spock_ir::Ty) -> String {
         match &self.program.tys[ty.index()] {
             spock_ir::Type::BitVec(t) => format!("(_ BitVec {})", t.width.bits()),
@@ -365,6 +373,8 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
 }
 
 /// The reason of a bounds VC, and of `MIN / -1`.
+pub(crate) const TRAVERSAL_EXIT: &str =
+    "recursive traversal must reach its exit within the expansion limit";
 const INT_OVERFLOW: &str = "integer overflow";
 
 const F8_UNSUPPORTED: &str = "SMT does not support f8 (OCP E4M3FN) yet; use f16, f32, or f64";
@@ -2303,6 +2313,7 @@ impl<'p> Encoder<'p> {
             local_bounds: FxHashMap::default(),
             fixed_fields: FxHashMap::default(),
             for_enabled: false,
+            final_step: action == self.p.model.next,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
         Ok(out)
@@ -2342,6 +2353,7 @@ impl<'p> Encoder<'p> {
             local_bounds: FxHashMap::default(),
             fixed_fields: FxHashMap::default(),
             for_enabled: true,
+            final_step: false,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
         Ok(out)
@@ -2396,6 +2408,9 @@ impl<'p> Encoder<'p> {
             Step::Stop => Ok(()),
             Step::Yield(expr) => {
                 let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
+                // Only a final successor of Next. Guards, intermediate
+                // states, enabledness, and predicates cannot use this path.
+                ctx.traversal_left = st.final_step.then_some(4);
                 let (next, next_fields) = ctx.encode_yield_state(expr)?;
                 let mut skolems = st.skolems.clone();
                 skolems.extend(ctx.skolems);
@@ -2640,6 +2655,7 @@ impl<'p> Encoder<'p> {
                     local_bounds: callee_bounds,
                     fixed_fields: FxHashMap::default(),
                     for_enabled: false,
+                    final_step: false,
                 };
                 self.expand_step(
                     *action,
@@ -3198,6 +3214,7 @@ struct StepState {
     local_bounds: FxHashMap<LocalId, (i64, i64)>,
     fixed_fields: FxHashMap<LocalId, u32>,
     for_enabled: bool,
+    final_step: bool,
 }
 
 /// Converts a deterministic-total `Step` tree (`Yield`/`Let`/`If`/`Match`/`Any([one])`) into an
@@ -3407,6 +3424,7 @@ struct ExprCtx<'a, 'p> {
     enc: &'a mut Encoder<'p>,
     locals: &'p [spock_ir::Local],
     countdown: Option<Countdown>,
+    traversal_left: Option<u8>,
     env: FxHashMap<LocalId, String>,
     scope: Vec<ScopeFrame>,
     skolems: Vec<Skolem>,
@@ -3449,6 +3467,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc,
             locals,
             countdown: None,
+            traversal_left: None,
             env,
             scope: Vec::new(),
             skolems: Vec::new(),
@@ -3490,6 +3509,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc,
             locals,
             countdown: None,
+            traversal_left: None,
             env,
             scope: Vec::new(),
             skolems: Vec::new(),
@@ -4675,6 +4695,35 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         }
                         inner.expr(arm)
                     });
+                }
+                if callee.recursive
+                    && !self.enc.fn_defined.contains(fid)
+                    && let Some(left) = self.traversal_left
+                    && self.enc.recursive_calls_left > 0
+                    && self.eval_mode == EvalCheckMode::Checked
+                    && !self.scope.iter().any(|s| matches!(s, ScopeFrame::Bound(..)))
+                    && let ExprKind::If { cond, then, otherwise } = &callee.body.kind
+                    && matches!(&then.kind, ExprKind::Seq(xs) if xs.is_empty())
+                {
+                    let mut step = otherwise.as_ref();
+                    while let ExprKind::Let { body, .. } = &step.kind {
+                        step = body;
+                    }
+                    if matches!(step.kind, ExprKind::Binary(BinOp::Concat, ..)) {
+                        self.enc.recursive_calls_left -= 1;
+                        return self.inline_call_with(*fid, args, |inner, body| {
+                            if let Some(rest) = left.checked_sub(1) {
+                                inner.traversal_left = Some(rest);
+                                inner.expr(body)
+                            } else {
+                                // The empty result can only be consumed after
+                                // proving that the source takes its base arm.
+                                let exit = inner.expr(cond)?;
+                                inner.emit_eval_check(TRAVERSAL_EXIT, exit);
+                                inner.expr(then)
+                            }
+                        });
+                    }
                 }
                 let mut evaled = Vec::with_capacity(args.len());
                 let mut arg_tok = Vec::with_capacity(args.len());
@@ -7854,6 +7903,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc: self.enc,
             locals: &f.locals,
             countdown: None,
+            traversal_left: None,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
@@ -7946,6 +7996,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc: self.enc,
             locals: &f.locals,
             countdown: None,
+            traversal_left: None,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
