@@ -1,4 +1,4 @@
-# Language coverage pilot
+# Language coverage
 
 [Report](../../docs/research/language-coverage.md) · [F0019](../../docs/F0019-surface-semantics.md) · [F0030](../../docs/F0030-proof-direction.md)
 
@@ -35,7 +35,7 @@ the internal Defined wrapper and umbrella tags whose children have their
 own rows. Driver and aggregate feature switches are build plumbing. The
 test-only expect setting is split by form. Private drop stacks, parser tokens,
 file errors and lowering implementation enums are outside the language scan.
-Source fingerprints deliberately over-report changes requiring review.
+Formatter-only modules, dedicated tests.rs files and tests_check.rs are outside the fingerprint. Inline test edits can still change a production file fingerprint.
 
 ## Choosing examples
 
@@ -51,18 +51,67 @@ case in [bound_properties](../../formal/experimental/f0/frontend/cli/exercises/b
 The stranded route preserves the same property while removing one state's exit.
 The same delivery duty is requested in both unmodified retry models.
 
+## Refresh
+
+**Language coverage** runs the offline check on pull requests and merge groups.
+The source lock, catalog and version describe the checkout. Updating them
+alone selects no pairs. Regenerate the report when the catalog changes.
+Only the locked historical run may retain earlier inventory hashes. New
+measurements must match the checkout, and the report still requires every
+exercised ID to be present and non-excluded.
+
+Selection runs independently of the snapshot check. A changed fixture
+blocks merging stale evidence but can still produce a fresh artifact.
+Manual dispatch checks the live inventory and collects all pairs without
+requiring a replacement snapshot in advance.
+
+Fixture edits select pairs by entry and imported files.
+Shared harness edits affect every pair. A changed implementation outside this
+directory only gets the fast inventory and controls. The fixture graph has
+one qualified import and both dump profiles must agree on the entire file list.
+
+The owner runs the complete matrix on demand with **Run workflow** on
+[Language coverage](../../.github/workflows/language-coverage.yml). There is
+no scheduled run. The two recipes in [hosted.just](hosted.just) select rows
+and run them on a single hosted runner. The job uses the verified f0 Lean,
+spock and default dumper caches, builds the flagged dumper and reuses the
+CLI's sealed compiled library in the same home across all cases. Runner minutes
+round up elapsed time in the measurement job from the first step through
+validation, excluding queue, inventory, upload and log scanning. Collection
+seconds exclude the Rust builds. Peak child RSS is the largest child process
+high-water mark in KiB, not aggregate memory.
+
+The artifact contains raw.json and, after successful validation, summary.json.
+Only a complete run at the intended commit is a snapshot candidate. A subset
+cannot be promoted. Empty runs, malformed evidence and disagreements fail.
+A loss against the reviewed reference fails the job and is named in the
+summary. The initial reference is the provisional pilot, whose measurement
+revision has no recorded clearance here. Its comparison is diagnostic only.
+
+One owner updates snapshots manually by PR. Check the SHA, run, input hashes,
+witnesses, exclusions, cost and every transition. Keep the prior reviewed
+date, revision, review PR link and non-excluded ID statuses in previous.json.
+Until clearance leave the review link null and use the pilot. Copy the full
+raw observation into snapshot.json, pin its SHA-256, revision and run in
+snapshot.lock, then use `just report` and `just check`. A new fixture or
+policy requires matching evidence. The tracked files suffice offline even
+when hosted artifacts expire. Review the measured code and measurement
+scripts before citing any totals as current. Commit automation and budget
+forecasts wait for a clean full hosted run. Estimates additionally need two
+comparable weekly intervals at sustainable usage.
+
 ## Evidence
 
-On a Linux proof runner with the repository toolchains, use `just pilot REVISION`
+On a Linux proof runner with the repository toolchains, use `just measure REVISION`
 at the measured production revision plus this harness. The argument identifies
 the source checkout on runners without Git history. Verify that checkout before
 running. The recipe builds the gate CLI and matching gate dumper and a default
 release dumper. Each row uses the same flags, compiled profile and standard
-limits. Only entry and model vary. No external hints. The graph must contain
-only the entry for these examples. A new import requires binding the expanded
-graph before extending the pilot.
+limits. Only entry and model vary. No external hints. Each pair uses the same duty on both sides. The imported bound, struct let,
+byte wrap and integer operators each depend on reachable state. The fair
+visits pair is repeated under an actual constraint that drops the successor 2.
 
-Inspect the ignored raw.json before proposing it as evidence.json. The separate
+The original evidence.json remains pinned by evidence.sha256. The separate
 SHA-256 lock protects the exact run, including the command prefix, common flags,
 source hashes, binary hashes, run ID, attempts, request digests and outcomes.
 This detects accidental swaps, not coordinated forgery. Review the source

@@ -197,9 +197,11 @@ Imports	UseImports.Path	UseImports / Path	ast.UseImports.Path
 Imports	renamed-module	renamed module	-
 Imports	transitive-import	transitive import	-
 Interactions	branch.deadline	branch.deadline	-
+Interactions	constrained.fair.visits	Quantified visits with constrained successors and weak fairness	-
 Interactions	constrained.property	constrained.property	-
 Interactions	deadline.fair	deadline.fair	-
 Interactions	fair.moves	Quantified two-state recurrence under weak fairness	-
+Interactions	fair.visits	Quantified visits under weak fairness	-
 Interactions	fairness.bound	fairness.bound	-
 Interactions	option.try-callback	option.try callback	-
 Interactions	past.fair	past.fair	-
