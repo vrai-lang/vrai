@@ -233,8 +233,8 @@ refused.
 v1.0 validates the shape of a setting even when no claim covers it. v1.1 does
 not read these at all, and lists each in the scope:
 
-- `fairness` and `rankings`, which only liveness uses, and `hidden` and the
-  path in `log`, which only trace checking uses;
+- `fairness` and `rankings`, which only liveness uses, and the trace settings
+  `hidden`, `inputs`, `environment` and the path in `log`;
 - an empty list for any setting that the scope excludes, as in
   `step_properties = []`.
 

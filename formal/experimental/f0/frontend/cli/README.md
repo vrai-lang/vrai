@@ -92,8 +92,10 @@ decides the request that it names and no other. Every open request is in `pendin
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
 
-The trace checker uses `log` to decode a line into steps. The experimental source
-checker follows `next` and lists `log` in `omitted`, so a result needs projection consent.
+The experimental source checker follows all of `next`, including hidden environment
+steps. It lists the log decoder (`log`) and the trace roles (`inputs` and
+`environment`) in `omitted` at their model positions. Even an explicit empty
+role list needs projection consent.
 
 A list of `properties` may mix named functions, free functions and inline formulas.
 A function returning `Fairness` there asks whether the behavior is fair. That entry

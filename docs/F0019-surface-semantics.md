@@ -853,8 +853,10 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
-A `log` path selects a decoder for trace checking. Source safety uses `next`
-and records the decoder as an omission.
+A `log` path selects a decoder for trace checking. `inputs` lists the actions a test
+supplies and `environment` lists hidden actions taken by the environment.
+Experimental source safety follows all of `next` and records each of these
+settings as an omission, even when a role list is empty.
 
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or
