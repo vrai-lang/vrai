@@ -100,7 +100,32 @@ def receipt(value: str, extra: str = "") -> list[Edit]:
     ]
 
 
+BARE_ARMS = [(BOX, "wire::Sent::Delivered =>", "Delivered =>"), (BOX, "wire::Sent::Full =>", "Full =>")]
+
 SOURCES: list[Change] = [
+    ("bare imported arms", BOX, "slot", BARE_ARMS, "safe 17", None),
+    ("bare imported arms observe a lost send", BOX, "slot_loses", BARE_ARMS, 'state ["false",2]', None),
+    ("bare imported arm belongs to another type", BOX, "slot",
+     [("wire", "type Sent =", "type Other = | Absent;\ntype Sent ="),
+      (BOX, "wire::Sent::Delivered =>", "Absent =>")],
+     "unread gap: constructor of another type at 1409", "safe 17"),
+    ("bare imported arm has two possible owners", BOX, "slot",
+     [*BARE_ARMS, (BOX, "const SIZE: Int;", "const SIZE: Int;\ntype Other = | Delivered;")],
+     "refused imports: ambiguous constructor Delivered", "safe 17"),
+    ("imported effect wrapper", BOX, "slot", [
+        ("wire", "struct Bag {", """struct Relay { slot: Slot }
+impl Net for Relay {
+    action new() -> Self { let slot = Slot::new(); Relay { slot } }
+    action send(self, to: Id) -> (Self, Sent) {
+        let (slot, result) = self.slot.send(to);
+        (Relay { slot }, result)
+    }
+    action recv(self) -> (Self, Id) {
+        let (slot, id) = self.slot.recv();
+        (Relay { slot }, id)
+    }
+}
+struct Bag {""")], "safe 17", None),
     # inherited bindings and substituted constants
     ("the declared type supplies the constructor", BOX, "slot", receipt("Delivered"), "safe 17", None),
     ("another constructor of the same type", BOX, "slot", receipt("Full"), 'state ["false",1]', None),

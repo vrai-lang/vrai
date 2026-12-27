@@ -580,6 +580,20 @@ uses the declared type for a bare value in a model constant binding. As in Spock
 unbound name can denote a constructor of the declared type, even through an alias
 to an imported type. This gives no other expression access to that constructor.
 
+When two effects bind the same handler and declare the same operation names,
+the experimental linker can copy one implementation for both. Spock looks up
+an operation on the handler by name. The reader checks each copy against
+its own effect signature and keeps each field's state separate. The
+[switch control](../formal/experimental/f0/frontend/cli/shared_ops.spock)
+exercises both fields and then changes just one.
+
+A match arm can use a bare uppercase constructor such as `Ok` from an
+imported variant. For an otherwise unbound name with one constructor
+across the files, the linker preserves the owner in the flattened path.
+The pattern reader then checks that owner against the scrutinee. The
+built-in `None` keeps its existing resolution. This rule does not apply
+to expressions or to names bound by a `let`.
+
 The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
@@ -615,12 +629,19 @@ A call on a `Nat` must resolve to a declared method.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
-with no type arguments. A local closure captures its values when it is
+with no type arguments. A recursive call can pass its callback to
+the same copy. A local closure captures its values when it is
 bound. Application uses the same generated variants and dispatch as
 generic callbacks. A method that applies a callback can also take a
 locally bound function. For example, a set can reuse a predicate in
 `filter` and `count`, and a map can apply a captured function to its values
-with `map_values`. An escaping closure still gives no verdict.
+with `map_values`.
+
+A non-generic free function can return a closure literal directly. In
+`let add3 = make_adder(3);`, the reader checks the literal against the
+declared function type and captures the arguments of that call. The local
+can be called or passed as a callback. Storing it in a sequence or in
+the state still gives no verdict.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
