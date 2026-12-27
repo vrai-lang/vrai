@@ -36,6 +36,18 @@ nested patterns and type checking of arbitrary receiver expressions remain
 outside this slice. The loader still decides which expression shapes it can
 evaluate.
 
+## Names that Spock reads itself
+
+A file may declare a name that Spock also reads itself, such as a variant with
+constructors `Some` and `None`, or `type u8 = | Start | Stop`. The linker
+renames declarations, so a built-in name that it took for one would mean
+something else in every later step. `ModuleWalk.lean` has the rules in one place
+(`Scope.keepsType`, `optionCtor` and `Scope.textCallee`), and the two linkers of
+`../v11` use the same definitions. This reader keeps a bare `Some` or `None` only
+where the hint is an `Option`. It refuses the other uses beside such a variant,
+and leaves them to the v1.1 linkers. The controls are in
+`../cli/exercises/prelude_names.py`.
+
 ## Reproduction
 
 Run the local `just probe OUT LANE LEAN DUMP` recipe with a fresh absolute

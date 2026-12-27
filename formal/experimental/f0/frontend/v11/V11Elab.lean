@@ -426,18 +426,24 @@ def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
 def exhaustive (env : Env) (t : Ty) (ps : List Pat) (s : Span) : M Unit := do
   unless ← covers env budget [t] (ps.map ([·])) do no "match is not exhaustive" s
 
+/-- Whether a declared constructor is written `x` in its own file. The linkers leave a bare `Some`
+or `None` as written and put the file of a declaration before its name, which ends in `#` or `:`. -/
+def spelled (x name : String) : Bool :=
+  name == x || ((x == "Some" || x == "None") &&
+    (name.toList.reverse.takeWhile fun c => c != '#' && c != ':').reverse == x.toList)
+
 /-- A constructor by name: the expected type's own, else the only one of that name. -/
 def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat × Payload) :=
-  let at_ := fun (i : Nat) (d : Decl) => match d with
-    | .variant cs => (position (· == x) (cs.map (·.name.text))).bind fun j =>
+  let at_ := fun (same : String → Bool) (i : Nat) (d : Decl) => match d with
+    | .variant cs => (position same (cs.map (·.name.text))).bind fun j =>
         (nth cs j).map fun c => (i, j, c.payload)
     | _ => none
   let own := match hint with
-    | some (.data i) => (nth env.decls i).bind fun (_, d) => at_ i d
+    | some (.data i) => (nth env.decls i).bind fun (_, d) => at_ (spelled x) i d
     | _ => none
   match own with
   | some r => some r
-  | none => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
+  | none => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ (· == x) i d with
     | [r] => some r
     | _ => none
 

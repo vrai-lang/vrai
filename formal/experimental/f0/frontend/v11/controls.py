@@ -439,6 +439,8 @@ SOURCES += [
     unseen("a let that takes a constructor apart", "let Full(a, b) = self.box; true",
            "modules: unsupported destructuring"),
     unseen("None in a tuple", "match self.pair { (None, _) => true, _ => false }", "modules: expected Option"),
+    unseen("a record literal of an undeclared Some", "Some { at: 1 } == Some { at: 1 }",
+           "modules: unresolved name Some"),
     unseen("a local outside its arm", "match self.pair { (a, 1) => true, (_, b) => a > 0 }",
            "modules: unresolved name a"),
     unseen("a local in its own initializer", "let (a, b) = (a, 1); b > 0", "modules: unresolved name a"),

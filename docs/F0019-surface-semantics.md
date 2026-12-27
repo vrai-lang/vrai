@@ -914,6 +914,19 @@ A source variant can declare constructors named `Some` and `None` beside an
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
 constructs an `Option`, as in Spock.
 
+The same holds when another file declares or imports the name. The three
+linkers of the experimental reader share one list of the names that Spock
+reads itself, in `ModuleWalk.lean`. A bare `Some` or `None` stays as written,
+and the elaborator picks the constructor from the expected type. The callees
+that Spock knows by their text, such as `maps` and `one_of`, stay as written
+too. A bare `u8` is the integer even beside `type u8 = | Start | Stop`, while
+`u8::Start` is that variant's constructor. A file's own `Char`, `String`,
+`Rational`, `Result` or float type hides the built-in one in that file only.
+An item import, such as `use flag::{Flag as Int}`, comes before every built-in
+type. The reader refuses the uses that it cannot tell apart, such as a constant
+or a function `Some` in sight of a call to `Some`. The `prelude_names` group of
+`just exercise-some` compares these with Spock.
+
 A qualified constructor can name a variant declared as `type Self`.
 The experimental reader resolves `Self::Open` against that declaration.
 A return type of `Self` and a `Self { ... }` record literal still refer
