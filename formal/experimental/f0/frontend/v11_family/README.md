@@ -194,6 +194,11 @@ under Lean's default heartbeat limit.
 | `FamilyIdle` | share witnesses for repeated failed guards on the same state |
 | `FamilyPoint` | retained workers have the same views and pair test |
 | `FamilySafe` | `safe_every` |
+| `FamilyCells` | a simultaneous assignment for each value in a finite view |
+| `FamilyGuards` | checking that a guard returns a Boolean when either value suffices |
+| `FamilyCarry` | transferring an invariant test when the operands are unchanged |
+| `FamilyBranches` | independent checks of action alternatives, including progress |
+| `FamilyCellSteps` | step preservation for all assignments in a group |
 
 The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
@@ -274,6 +279,110 @@ would witness a failure of the author's `inv`, giving a cutoff of three.
 The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
+
+### Grouping finite views
+
+In [the roster](controls/roster.spock), admission requires the worker's
+own invitation. At each cutoff size, the same checks would run for all 64
+settings of the notice board. The checker can keep all six entries symbolic,
+even when an action changes one of them.
+
+For the declared-invariant check, each record field or total map entry
+can have its own finite cells. Lean checks that every value of the view
+has an assignment, then uses the V11 symbolic evaluator. A split checks
+every value of one cell. A leaf either rules out the precondition or checks
+the entire step, including faults, the deadlock setting and the invariant
+on every successor. Only a decided result can discharge a leaf.
+
+In [a lease handoff](controls/handoff_leases.spock), the new grants replace
+the old grants. When a group passes the entire successor check already,
+the proof can use its hypothesis that the input satisfies the invariant
+without splitting on the old grants. All starts and all successors still
+have to establish the invariant. If the run needs a split or fails, the
+checker can still exclude input states that violate the invariant.
+
+In [lease renewal](controls/renewals.spock), each client's renewal
+depends on its own pending bit. The checker can split several inputs
+separately for each alternative, including each element of an `any`.
+In [voyages](controls/voyages.spock), a sailor needs both a place on
+the roster and a licence. The second question is local to sailors
+on the roster. At each split the checker divides a budget of 24 local
+cases among the children. A question that exceeds the remaining budget
+goes back to the whole group.
+Every case of every alternative must run without faults and preserve the
+invariant on every successor. To rule out deadlock this way, at least
+one alternative must have a successor under **every** case of its
+split. Different portions of a group may use different alternatives.
+For [pilot sessions](controls/sessions.spock) the start action requires
+an inactive session and the end action an active one. Splitting that
+flag lets each case establish its own successor while the assignment
+bits stay local to the third action. Each split still covers the entire
+domain, with all alternatives checked again on every child.
+
+The independent check and the joint check share the search allowance
+across all sizes. Either must cover the whole size it proves.
+
+For [confirmation records](controls/confirmations.spock), filing and
+confirming an entry writes the same value to both maps. This settles
+the equality for that member directly. For other members the checker
+can use equality from the input invariant. Lean checks every element
+of the output domain. If a test is carried over, it must come from
+an actual element of the input domain with the same operator and equal
+operands. A new element cannot pass just because an old one did.
+
+For [a shipment](controls/shipments.spock), both implications about
+the parcel must hold. The checker treats conjunction and implication as
+the source evaluator does, through conditional expressions. It considers
+both paths that could give the required Boolean on the input. It must
+establish the same guard and result on the output for each such path.
+It can rule out a path only with evidence that the input guard or
+result has the opposite value. An undecided test gives no such evidence.
+
+In [the port signals](controls/signals.spock), a reverse update would
+lose agreement, but it requires an input outside the authored invariant.
+The checker can exclude an unsuccessful alternative only on assignments
+where Lean establishes that the input fails the invariant. A pending
+question about the input needs a split. Enabling that update between
+distinct ports gives a violation on two ports.
+
+In [the scanner model](controls/scanners.spock), each new reading gets
+a review mark. A marked reading satisfies the implication whether or
+not it differs from the baseline. Lean checks that both operands of
+the comparison evaluate successfully. The guard therefore returns a
+Boolean. Only then can agreement of both paths establish the result
+without deciding which path runs. An unsupported or faulty guard
+cannot be skipped this way.
+
+In [reader notices](controls/notices.spock), the invariant requires
+a notice when an edition changes and the reader has not muted notices.
+After a notice, the implication holds for either value of the mute bit.
+Lean checks that the operand of a negation yields a Boolean even when
+its value depends on a cell. An invalid operand leaves the question open.
+
+For a set of flat values, one Boolean cell selects each possible
+element in order. Every subset used by a view has such a selection.
+In [the parcel model](controls/parcels.spock), this covers two sets of
+couriers and a fixed set of possible badges per courier. Delivery depends
+on collection by the same courier. A change to the badges can leave their
+membership bits symbolic.
+
+The evaluator can request a membership test of an unknown value, or a
+comparison involving several cells. In [the readings model](controls/readings.spock),
+recording the current connection flag in a set asks the first kind of
+question. The checker tries every value of the flag. For a comparison it
+splits a finite input with more than one value. The evaluator must still
+resolve the question on each branch.
+
+For [operator shifts](controls/shifts.spock), working requires both
+training and a license. If local checks do not settle all questions,
+the checker can divide a group across several proof parts. At a split
+Lean checks the actual request and the complete list of child cases.
+Each part checks at most 24 group nodes directly. The search has 10,000
+group nodes across all sizes. If it runs out of nodes or a question
+remains unresolved, the command tries the explicit pool.
+The cutoff, initial-state check, lift to arbitrary size and specialization
+to the original claim are shared. The `prove-cutoff` recipe also checks
+the copy that admits a worker on someone else's invitation.
 
 ### Maps indexed by a fixed enumeration
 

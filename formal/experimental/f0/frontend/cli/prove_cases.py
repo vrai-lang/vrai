@@ -126,6 +126,33 @@ def main(binary: Path, group: str = "") -> None:
              "require self.registered[i];", "require exists j: Clerk { self.registered[j] };"),
             (stages.with_name("relays.spock"), "relays", "Relay", "2", "agree",
              "sent: self.sent.update(i, true),", "sent: { j -> true for j: Relay },"),
+            (stages.with_name("roster.spock"), "roster", "Worker", "2", "admission",
+             "require self.invited[w];", "require exists v: Worker { self.invited[v] };", 2),
+            (stages.with_name("parcels.spock"), "parcels", "Courier", "2", "collected_first",
+             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 2),
+            (stages.with_name("readings.spock"), "readings", "Node", "2", "ready",
+             "require self.connected[n];", "require exists m: Node { self.connected[m] };", 2),
+            (stages.with_name("shifts.spock"), "shifts", "Operator", "2", "qualified",
+             "require i in self.trained && i in self.licensed;",
+             "require i in self.trained && exists j: Operator { j in self.licensed };", 2),
+            (stages.with_name("handoff_leases.spock"), "leases", "Client", "2", "exclusive",
+             "require r == w;", "require true;", 4),
+            (stages.with_name("renewals.spock"), "renewals", "Client", "2", "exclusive",
+             "require r == w;", "require true;", 4),
+            (stages.with_name("sessions.spock"), "sessions", "Pilot", "2", "recorded",
+             "require i == j;", "require true;", 4),
+            (stages.with_name("confirmations.spock"), "confirmations", "Member", "2", "consistent",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("shipments.spock"), "shipments", "Parcel", "2", "complete",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("signals.spock"), "signals", "Port", "2", "synchronized",
+             "require !self.send;", "require !self.send || i != j;", 3),
+            (stages.with_name("scanners.spock"), "scanners", "Scanner", "2", "marked",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("voyages.spock"), "voyages", "Sailor", "2", "signed_by_captain",
+             "require i == j;", "require true;", 4),
+            (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
+             "require i == j;", "require true;", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -210,6 +237,24 @@ def main(binary: Path, group: str = "") -> None:
             need([step["state"]["passes"] for step in report["trace"]] == [[]], report)
             refused = prove(blocked, "gates", "Gate", exit_code=15)
             need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
+
+        # Some assignments allow a successor, but the initial one has none.
+        request = "State { pending: self.pending | {r}, readers: {}, writers: {} }"
+        for model, axis, guard, disabled in (
+            ("renewals", "Client", request, "{ require r in self.pending; " + request + " }"),
+            ("sessions", "Pilot", "require !self.active;", "require self.active;"),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                blocked = Path(temp) / "blocked.spock"
+                text = stages.with_name(f"{model}.spock").read_text()
+                need(text.count(guard) == 1, text)
+                blocked.write_text(text.replace(guard, disabled))
+                run = subprocess.run([binary, "check", blocked, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
+                refused = prove(blocked, model, axis, exit_code=15)
+                need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 

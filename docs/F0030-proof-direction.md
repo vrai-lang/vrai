@@ -203,6 +203,30 @@ For maps indexed by the varying workers, Lean can
 prove equality on every view and preserve inequality by keeping one
 differing key, with the same requirement on the values.
 
+For [groups of finite views](../formal/experimental/f0/frontend/v11_family/README.md#grouping-finite-views),
+the kernel can check many assignments to record fields and map entries
+together. For a set of flat values, a Boolean cell per possible element
+preserves membership and order in each view. Membership and linear
+comparisons can trigger a split over a finite input. Lean checks coverage of
+all child cases when the proof spans several parts. The step obligations
+at each size through the cutoff stay the same. A successor that
+establishes the invariant independently can leave the input fields
+symbolic. Each alternative can split several inputs independently,
+dividing a fixed allowance among the children at each split. Lean
+checks all cases for safety. When deadlock freedom is requested, at least one
+alternative must guarantee a successor in all its cases. When that choice
+depends on a common input, Lean can check a different guarantee for
+each value of that input. A universal test on an output element can
+also follow from the same test on an input element when Lean checks
+equality of all its operands. For a conditional, Lean can check the
+guard and chosen result on each possible input path separately. A
+failed alternative may only be dismissed on inputs that Lean shows
+violate the declared invariant. If both branches of a conditional
+give the same Boolean, a proof that the guard itself returns a Boolean
+can suffice without choosing its value. This also works for negation
+when the operand provably returns a Boolean. The method remains
+`cutoff-enumeration`.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

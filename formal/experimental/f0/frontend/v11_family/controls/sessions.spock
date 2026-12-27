@@ -1,0 +1,47 @@
+// Every state can start or end a session. An assigned pilot can
+// take the controls if logged under the same identity.
+type Pilot;
+
+struct State {
+    active: Bool,
+    assigned: Set<Pilot>,
+    flying: Set<Pilot>,
+    logged: Set<Pilot>,
+}
+
+impl State {
+    action init() -> State {
+        State { active: false, assigned: {}, flying: {}, logged: {} }
+    }
+
+    action next(self) -> State {
+        any {
+            any i: Pilot {
+                require !self.active;
+                State { active: true, assigned: {i}, flying: {}, logged: {} }
+            },
+            {
+                require self.active;
+                State { active: false, assigned: {}, flying: {}, logged: {} }
+            },
+            any i: Pilot, j: Pilot {
+                require i in self.assigned;
+                require i == j;
+                Self { ..self, flying: {i}, logged: {j} }
+            },
+        }
+    }
+
+    fn recorded(self) -> Bool {
+        all i: Pilot, j: Pilot {
+            i in self.flying && j in self.logged ==> i == j
+        }
+    }
+}
+
+model sessions {
+    type Pilot = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}
