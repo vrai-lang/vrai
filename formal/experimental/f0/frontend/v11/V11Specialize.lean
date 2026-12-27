@@ -884,20 +884,27 @@ def binders (go : Go) (c : Ctx) : Locals → List Binder → T (List Binder × L
 
 /-! ### Expressions -/
 
-/-- What the parameters of a declared function want. It only helps inference, so a type that has no reading says
-nothing. -/
-def Ctx.wants (c : Ctx) (p : Path) : T (List (Option Ty)) := do
+/-- Expected parameter types for a function or positional constructor.
+As in Rec.call, a declared function takes precedence over a constructor. -/
+def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := do
   let env ← c.env
+  let constructor := fun (p : Path) =>
+    match ctorPath env hint p with
+    | some (_, _, .positional ts) => ts.map fun t => (typeOf env depth t).toOption
+    | some _ => []
+    | none => match texts p, hint with
+      | ["Some"], some (.opt t) | ["Ok"], some (.res t _) | ["Err"], some (.res _ t) => [some t]
+      | _, _ => []
   let read := fun (owner : String) (f : FnItem) =>
     f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
   return match p.segments with
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
-      | none => []
+      | none => constructor p
     | [t, x] => match (named env t.text).bind (nth env.decls) with
       | some (owner, _) => match callable (env.funcs ++ env.acts) owner x.text with
         | some (_, f) => read owner f
-        | none => []
+        | none => constructor p
       | none => []
     | _ => []
 
@@ -930,12 +937,12 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
       -- Keep the declared signature. The called copy has no type arguments
       -- and receives closure variants in the callback positions.
       if let some item := c.free.higher? x.text then return ← c.generic go ls hint item (some []) args s
-      return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
+      return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩ hint) args)) s
   | .mk (.genericPath ⟨[x], _⟩ ts none) _ => do
     need (lookup x.text ls).isNone "type arguments of a local"
     let some item := c.free.generic? x.text | throw "type arguments of no generic function"
     c.generic go ls hint item (some ts) args s
-  | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p) args)) s
+  | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p hint) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
 /-- Walk the body of a callback applied in place. Map predicates take
