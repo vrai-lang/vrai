@@ -57,6 +57,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .lt a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
+    | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
     | _ => do
@@ -166,39 +167,42 @@ theorem lessResult (x : Result mode bs ctx l s ρ a .int u ta)
         | fault => exact .fault
         | ok sb => cases sb with | int j => exact .ok (.flag (decide (i < j)))
 
-theorem andResult (x : Result mode bs ctx l s ρ a .flag u ta)
+theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :
-    Result mode bs ctx l s ρ (.mk (.binary .and a b) sp) .flag (node [u,v]) (.conj ta tb) := by
+    Result mode bs ctx l s ρ (.mk (.binary .and a b) sp) .flag (node [u,v]) (.conj ta tb) ∧
+    Result mode bs ctx l s ρ (.mk (.binary .or a b) sp) .flag (node [u,v]) (.disj ta tb) := by
   constructor
-  · intro n hn
-    obtain ⟨_,rfl,_,_⟩ := room hn
-    exact .flag
-  · intros; rfl
-  · exact .inl rfl
-  · intro Γ scope Φ
-    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
-    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
-    cases Option.some.inj ht
-    cases Option.some.inj hw
-    exact ⟨.bool,rfl,⟨.conj p q⟩⟩
-  · intro xs n hn depth δ
-    obtain ⟨m,rfl,ha,hb⟩ := room hn
-    have ca := x.run xs m ha depth δ
-    rw [SourceSem.eval,Machine.Term.evalIn]
-    simp only [SourceSem.support]
-    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
-    cases ca with
-    | fault => exact .fault
-    | ok sa =>
-      cases sa with
-      | flag i =>
-        cases i with
-        | false => exact .ok (.flag false)
-        | true =>
-          have cb := y.run xs m hb depth δ
-          generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
-          cases cb with
-          | fault => exact .fault
-          | ok sb => cases sb with | flag j => exact .ok (.flag j)
+  all_goals
+    constructor
+    · intro n hn
+      obtain ⟨_,rfl,_,_⟩ := room hn
+      exact .flag
+    · intros; rfl
+    · exact .inl rfl
+    · intro Γ scope Φ
+      obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+      obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+      cases Option.some.inj ht
+      cases Option.some.inj hw
+      first | exact ⟨.bool,rfl,⟨.conj p q⟩⟩ | exact ⟨.bool,rfl,⟨.disj p q⟩⟩
+    · intro xs n hn depth δ
+      obtain ⟨m,rfl,ha,hb⟩ := room hn
+      have ca := x.run xs m ha depth δ
+      rw [SourceSem.eval,Machine.Term.evalIn]
+      simp only [SourceSem.support]
+      generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+      cases ca with
+      | fault => exact .fault
+      | ok sa =>
+        cases sa with
+        | flag i =>
+          -- Only the non-short-circuit case needs the right operand.
+          cases i <;> first | exact .ok (.flag false) | exact .ok (.flag true) | skip
+          all_goals
+            have cb := y.run xs m hb depth δ
+            generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+            cases cb with
+            | fault => exact .fault
+            | ok sb => cases sb with | flag j => exact .ok (.flag j)
 
 end B1.V1.Receiver.Extension

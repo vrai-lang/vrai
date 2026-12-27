@@ -1,13 +1,13 @@
 {
   "p2": {
     "ScalarExtension": [
-      "B1.V1.Receiver.Extension.andResult",
       "B1.V1.Receiver.Extension.coreDerives",
       "B1.V1.Receiver.Extension.divRemResult",
       "B1.V1.Receiver.Extension.lessResult",
       "B1.V1.Receiver.Extension.quotient",
       "B1.V1.Receiver.Extension.remainder",
-      "B1.V1.Receiver.Extension.room"
+      "B1.V1.Receiver.Extension.room",
+      "B1.V1.Receiver.Extension.shortCircuitResult"
     ],
     "ScalarPair": [
       "B1.V1.Receiver.Extension.canon",
@@ -167,6 +167,12 @@
       "B1.V1.Actions.Rules.Controls.comparison_fault",
       "B1.V1.Actions.Rules.Controls.comparison_less",
       "B1.V1.Actions.Rules.Controls.comparison_translates",
+      "B1.V1.Actions.Rules.Controls.disjunction_admitted",
+      "B1.V1.Actions.Rules.Controls.disjunction_disabled",
+      "B1.V1.Actions.Rules.Controls.disjunction_fault",
+      "B1.V1.Actions.Rules.Controls.disjunction_masked",
+      "B1.V1.Actions.Rules.Controls.disjunction_right",
+      "B1.V1.Actions.Rules.Controls.disjunction_translates",
       "B1.V1.Actions.Rules.Controls.division_admitted",
       "B1.V1.Actions.Rules.Controls.division_fault",
       "B1.V1.Actions.Rules.Controls.division_masked",
@@ -178,6 +184,9 @@
       "B1.V1.Actions.Rules.Controls.order_refused",
       "B1.V1.Actions.Rules.Controls.recursive_refused",
       "B1.V1.Actions.Rules.Controls.related",
+      "B1.V1.Actions.Rules.Controls.toggle_fault",
+      "B1.V1.Actions.Rules.Controls.toggle_masked",
+      "B1.V1.Actions.Rules.Controls.toggle_translates",
       "B1.V1.Actions.Rules.Controls.translated_fault",
       "B1.V1.Actions.Rules.Controls.translates"
     ]
