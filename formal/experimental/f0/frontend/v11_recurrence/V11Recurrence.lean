@@ -62,7 +62,7 @@ private def unbrace : Expr → Expr
 /-- Only direct calls on the source state with bound arguments. In particular
 the target cannot be captured, read by the action, or replaced by another term. -/
 private def actionOf (env : Env) (state : Nat) (names : List String) (ls : Locals)
-    (x y : Ident) (body : Expr) : Option Act := do
+    (x y : Ident) (body : Expr) (explicit : Bool) : Option Act := do
   guard (x.text != y.text && !names.contains x.text && !names.contains y.text)
   let test ← match unbrace body with
     | .mk (.binary .or (.mk (.binary .eq a b) _) e) _ => do
@@ -70,7 +70,7 @@ private def actionOf (env : Env) (state : Nat) (names : List String) (ls : Local
       let j ← localName b
       guard ((i == x.text && j == y.text) || (j == x.text && i == y.text))
       pure e
-    | e => pure e
+    | e => if explicit then none else pure e
   let .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk none a, .mk none t]) _ := test | none
   guard (f.text == "steps_to" && localName t == some y.text)
   let .mk (.method recv _ args) s := a | none
@@ -81,7 +81,7 @@ private def actionOf (env : Env) (state : Nat) (names : List String) (ls : Local
   guard (sameTy depth ty (.data state))
   pure act
 
-private def guardsOf (env : Env) (defs : Defs) (state d pos : Nat) (owner : String) (lhs : Expr) :
+private def guardsOf (env : Env) (defs : Defs) (state d pos : Nat) (owner : String) (lhs : Expr) (explicit : Bool) :
     Option Fairness := do
   let (_, o, .mk (.quant .all bs (.mk [] e _)) _) ← peel env elabFuel d owner lhs | none
   let (names, domains, ls) ← (domainsOf { env with owner := o } [] bs).toOption
@@ -89,7 +89,7 @@ private def guardsOf (env : Env) (defs : Defs) (state d pos : Nat) (owner : Stri
   let pred ← unaryCall "always" (← unaryCall "eventually" e)
   let check := fun (x y : Ident) t u ret body s => do
     let _ ← (inlinedStep env state o x y t u ret body s).toOption
-    actionOf { env with owner := o } state names ls x y body
+    actionOf { env with owner := o } state names ls x y body explicit
   let act ← match pred with
     | .mk (.closure [.mk x t _, .mk y u _] body) s => check x y (some t) (some u) none body s
     | .mk (.lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _, .mk (.mk (.path ⟨[y], _⟩) _) u _] ret body) s =>
@@ -103,7 +103,7 @@ private def guardsOf (env : Env) (defs : Defs) (state d pos : Nat) (owner : Stri
 
 /-- Only a property left unsupported by the confined reader. Its other
 refusals (including symmetry, fairness views and empty clauses) still apply. -/
-def readRule (g : Graph) (m : String) (c : ConfinedContext) (k : Occurrence) : Option Rule := do
+def readWith (explicit : Bool) (g : Graph) (m : String) (c : ConfinedContext) (k : Occurrence) : Option Rule := do
   let some (_, .unsupported _) := c.standings.find? (·.1 == k) | none
   let (plan, _) ← (prepare g m).toOption
   let qs ← (queries plan).toOption
@@ -111,10 +111,12 @@ def readRule (g : Graph) (m : String) (c : ConfinedContext) (k : Occurrence) : O
   let .ok (env, defs, owner) := scene plan m | none
   let state ← declAt env owner
   let (d, o, .mk (.binary .implies lhs rhs) _) ← peel env elabFuel 0 "" q.written | none
-  let guards ← guardsOf env defs state d k.position o lhs
+  let guards ← guardsOf env defs state d k.position o lhs explicit
   let (.always (.eventually (.atom i)), extra) ← (formula env state elabFuel d o [] rhs).toOption | none
   let t ← (link { env with funcs := env.funcs ++ extra } [(false, i)]).toOption
   pure ⟨guards, ⟨k, { t with defs }, .always (.eventually (.atom i))⟩, i⟩
+
+def readRule := readWith false
 
 def Claim (g : Graph) (m : String) (scope : F0.Canonical.Coverage) (k : Occurrence) : Prop :=
   ∃ c r, BoundQ g m scope c ∧ readRule g m c k = some r ∧ r.Holds c

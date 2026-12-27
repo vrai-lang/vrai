@@ -233,6 +233,7 @@ def ofRes {α} : Res α → M α
 def listAt (es : List ModelEntry) (key : String) : M (List Expr) :=
   match SourceSem.settingAt es key with
   | none => pure []
+  | some (_, v@(.mk (.path _) _), _) => pure [v]
   | some (_, v, _) => ofRes (SourceSem.readList v)
 
 def assumptions (p : Prog) : Nat → List Nat → Load Unit

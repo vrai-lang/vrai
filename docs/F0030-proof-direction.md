@@ -156,6 +156,11 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
+For `voucher_life_cycle::three_vouchers`, the acting voucher and a witness
+to a failed invariant suffice. Lean checks fault freedom and the published
+`consistent` invariant for all positive counts, with deadlock checking off.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned
@@ -381,13 +386,19 @@ shortcut labels and research notes. The material findings follow.
   uses a local check over a finite safety closure when every change on a suffix
   must satisfy a family of action predicates. It requires a fair extension from
   each reachable state. The implication can hold with an impossible antecedent.
-  This draft statement is outside the certification driver and the ledger.
+  The experimental driver reports the condition and occurrence in both
+  result and receipt. Premise evidence is separate (`unknown` by default,
+  `witnessed` by a checked fair run or `impossible` by checked exclusion
+  including goals). This gives no unconditional convergence or nonvacuity
+  result. The unsigned statement leaves the ledger unchanged.
 * [Experimental quantified response](../formal/experimental/f0/frontend/v11_response)
   keeps each reply pending even after the trigger stops holding. The kernel
   checks emptiness on all moves that keep it pending, including stutters.
   Its draft statement remains outside the driver and the ledger.
   The experimental [constrained driver](../formal/experimental/f0/frontend/v11_confined)
-  uses the pending search for selected atomic replies on large safety tables.
+  uses the pending search for atomic replies and persistence on large safety tables.
+  For `always(A ==> always(B))` it checks B from every trigger onward,
+  including admitted successors where A no longer holds.
   It checks every instance and fair continuation under `ConfinedStatementV11.Claim`.
 * [Experimental local progress](../formal/experimental/f0/frontend/v11_local_progress)
   proves the existing `SafeQ` statement for persistence and replies forced by

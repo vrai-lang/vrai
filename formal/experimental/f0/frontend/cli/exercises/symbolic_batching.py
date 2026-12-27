@@ -78,21 +78,6 @@ def raw_piece_count(cert: dict) -> int:
     )
 
 
-def tamper_step(cert: dict) -> dict:
-    """Replace one step leaf or sub-certificate with Cert.off ([6]) so a batched Part fails kernel replay."""
-    corrupted = json.loads(json.dumps(cert))
-    step = corrupted["step"]
-    subs = step[3]
-    if subs:
-        if subs[-1][1]:
-            subs[-1][1][-1] = [6]
-        else:
-            subs[-1][0] = [6]
-    else:
-        step[2] = [6]
-    return corrupted
-
-
 def symbolic_batching(exercise: Exercise) -> None:
     exercise.place("lanes.spock", LANES)
     large = {"large": True}
@@ -106,18 +91,23 @@ def symbolic_batching(exercise: Exercise) -> None:
     result = check.inspect_job(exercise.lean, exercise.lib, job, inputs)
     assert (result["status"], result["engine"]) == ("verified-full", "induction"), result
 
-    # Negative control 1: corrupting one sub-certificate inside a batched Part must fail kernel replay.
-    bad_cert, bad_inputs = exercise.job("lanes_tampered", "lanes.spock", "lanes", exercise.home, engine=large)
-    (bad_cert / "sym.json").write_text(json.dumps(tamper_step(json.loads((bad_cert / "sym.json").read_bytes()))))
-    try:
-        check.prove(exercise.lean, exercise.lib, bad_cert, bad_inputs)
-    except check.Refusal as error:
-        assert re.fullmatch(r"Part\d+ failed", str(error)), error
-        failed = str(error).removesuffix(" failed")
-        assert "(kernel)" in (bad_cert / f"{failed}.log").read_text(), (bad_cert / f"{failed}.log").read_text()
-        assert not (bad_cert / "Verify.olean").exists()
-    else:
-        raise AssertionError("accepted a tampered batched symbolic part")
+    # Replace the second member of a pair, then the unpaired tail, with Cert.off.
+    # Both must fail in the kernel even when all preceding equations hold.
+    for group in (1, -1):
+        bad, evidence = exercise.job(f"lanes_tampered_{group}", "lanes.spock", "lanes", exercise.home, engine=large)
+        corrupted = json.loads((bad / "sym.json").read_bytes())
+        corrupted["step"][3][group][0] = [6]
+        (bad / "sym.json").write_text(json.dumps(corrupted))
+        try:
+            check.prove(exercise.lean, exercise.lib, bad, evidence)
+        except check.Refusal as error:
+            assert re.fullmatch(r"Part\d+ failed", str(error)), error
+            failed = str(error).removesuffix(" failed")
+            log = (bad / f"{failed}.log").read_text()
+            assert "(kernel)" in log, log
+            assert not (bad / "Verify.olean").exists()
+        else:
+            raise AssertionError(f"accepted a tampered symbolic group {group}")
 
     # Negative control 2: a model whose action violates the invariant must not receive a symbolic certificate.
     broken = LANES.replace("require self.open[l] && t in self.allowed;", "require self.open[l];")
