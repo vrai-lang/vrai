@@ -1,7 +1,7 @@
-import ScalarCompile
+import QuantifiedRule
 import ActionReader
 
-/- Three proved scalar readers and a union, as parameters of the action
+/- Four proved scalar readers and a union, as parameters of the action
    rules. Neither action proof changes when a reader is added. -/
 namespace B1.V1.Actions.Rules
 open Surface F0029 Receiver Strict
@@ -172,9 +172,14 @@ theorem Scalars.orElse {a b good other} (x : Scalars cs ctx a good) (y : Scalars
     · exact y.compile g.2 h two
 
 /-- All that the program check uses: every declaration it needs is the state's own. -/
-def scalars : Reads := orElse simple extended
+def scalars : Reads := orElse simple (orElse extended quantified)
 
-theorem scalarsReads : Scalars cs ctx scalars (fun l env => Own cs ctx l env ∧ Own cs ctx l env) :=
-  simpleReads.orElse extendedReads
+theorem scalarsReads : Scalars cs ctx scalars (fun l env => Own cs ctx l env ∧ Own cs ctx l env) := by
+    have quant : Scalars cs ctx quantified (Own cs ctx) :=
+      ⟨fun g => g.1,fun g => g.2,Own.under,fun _ hit => quantifiedDirect hit,
+        fun g h hit => quantifiedCompile g.2.1 h hit⟩
+    have both := extendedReads.orElse quant
+    exact simpleReads.orElse ⟨fun g => g.1,fun g => g.2,Own.under,
+      fun g => both.direct ⟨g,g⟩,fun g => both.compile ⟨g,g⟩⟩
 
 end B1.V1.Actions.Rules

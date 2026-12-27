@@ -16,4 +16,5 @@ spock_ir = { workspace = true }
 
 [dev-dependencies]
 spock_engine = { workspace = true }
-spock_types = { workspace = true }
+# Enabling the language features here would admit them in other crates' tests too.
+spock_types = { workspace = true, features = ["test-ghost-fixtures"] }

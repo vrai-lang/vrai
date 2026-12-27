@@ -1,0 +1,43 @@
+// A guest must receive an invitation before accepting.
+type Guest;
+
+struct State {
+    invited: Set<Guest>,
+    accepted: Map<Guest, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            invited: {},
+            accepted: { i -> false for i: Guest },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Guest {
+            any {
+                {
+                    let issued = {i} | self.invited;
+                    Self { ..self, invited: issued }
+                },
+                {
+                    require i in self.invited;
+                    let replies = self.accepted.update(i, true);
+                    Self { ..self, accepted: replies }
+                },
+            }
+        }
+    }
+
+    fn invited_first(self) -> Bool {
+        all i: Guest { self.accepted[i] ==> i in self.invited }
+    }
+}
+
+model invitations {
+    type Guest = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::invited_first];
+}

@@ -1,0 +1,47 @@
+// Each courier can scan several badges. A courier must collect a
+// parcel in person before recording its delivery.
+type Courier;
+type Badge;
+
+struct State {
+    collected: Set<Courier>,
+    delivered: Set<Courier>,
+    scans: Map<Courier, Set<Badge>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            collected: {},
+            delivered: {},
+            scans: { c -> {} for c: Courier },
+        }
+    }
+
+    action next(self) -> State {
+        any c: Courier {
+            any {
+                Self { ..self, collected: self.collected | {c} },
+                any b: Badge {
+                    Self { ..self, scans: self.scans.update(c, self.scans[c] | {b}) }
+                },
+                {
+                    require c in self.collected;
+                    Self { ..self, delivered: self.delivered | {c} }
+                },
+            }
+        }
+    }
+
+    fn collected_first(self) -> Bool {
+        all c: Courier { c in self.delivered ==> c in self.collected }
+    }
+}
+
+model parcels {
+    type Courier = {a, b};
+    type Badge = {red, green, blue};
+    init = State::init;
+    next = State::next;
+    invariants = [State::collected_first];
+}

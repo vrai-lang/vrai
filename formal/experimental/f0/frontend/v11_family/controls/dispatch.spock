@@ -1,0 +1,40 @@
+// The dispatcher can page the same responder in two ways.
+type Responder;
+
+struct State {
+    radio: Set<Responder>,
+    phone: Set<Responder>,
+}
+
+impl State {
+    action init() -> State {
+        State { radio: {}, phone: {} }
+    }
+
+    action next(self) -> State {
+        any i: Responder {
+            any {
+                {
+                    require (self.radio | self.phone).is_empty();
+                    Self { ..self, radio: {i} }
+                },
+                {
+                    require i in self.radio;
+                    Self { ..self, phone: self.phone | {i} }
+                },
+                State { radio: {}, phone: {} },
+            }
+        }
+    }
+
+    fn one_recipient(self) -> Bool {
+        (self.radio | self.phone).len() <= 1
+    }
+}
+
+model dispatch {
+    type Responder = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_recipient];
+}

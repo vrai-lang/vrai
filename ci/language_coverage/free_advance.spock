@@ -1,0 +1,20 @@
+action advance(n: Int) -> State { State { n: n } }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { advance(1 - self.n) }
+    action jump(self) -> State { advance(2 - self.n) }
+
+    fn bounded_move(self) -> Bool {
+        self.n <= 1
+    }
+}
+
+model bounded_move_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::bounded_move];
+}
+model bounded_move_bad { ..bounded_move_ok; next = State::jump; }

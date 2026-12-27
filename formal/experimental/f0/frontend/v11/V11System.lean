@@ -166,7 +166,8 @@ def callablesOf (action : Bool) (items : List Item) : List Callable :=
 
 /-- Names must be unambiguous. The reader never picks one of two declarations. -/
 def unambiguous (env : Env) : Bool :=
-  distinct (env.decls.map (·.1) ++ env.aliases.map (·.1)) &&
+  distinct (env.decls.map (·.1) ++ env.aliases.map (·.1) ++ env.genericAliases.map (·.1)) &&
+  env.genericAliases.all (fun (_, ps, _) => distinct ps) &&
   distinct ((env.funcs ++ env.acts).map fun c => c.owner ++ "::" ++ c.item.name.text) &&
   env.decls.all fun (owner, d) => match d with
     | .atoms xs => distinct xs
@@ -185,6 +186,24 @@ structure Given where
   value : Expr
   fromModel : Bool
 
+/-- A top-level function literal has no locals to capture. Enter it under the constant's
+name so that ordinary calls use the same checks and lexical scope as a free function.
+Keep any explicit annotations for comparison with the constant's declared signature. -/
+def Given.function? (c : Given) : Option FnItem := do
+  let .mk (.fnType ts r) _ := c.type | none
+  let (params, ret, body, s) ← match c.value with
+    | .mk (.closure ps body) s => some (ps, r, body, s)
+    | .mk (.lambda .fn ps ret body) s => do
+      guard (ps.length == ts.length)
+      let params ← (ps.zip ts).mapM fun
+        | (.mk (.mk (.path ⟨[x], _⟩) _) t u, expected) => some (Param.mk x (t.getD expected) u)
+        | _ => none
+      some (params, ret.getD r, body, s)
+    | _ => none
+  guard (params.length == ts.length && distinct (params.map fun | .mk x _ _ => x.text))
+  return { isSpec := false, kind := .fn, name := ⟨c.name, s⟩, selfParam := none, params,
+           ret, body := .mk [] body s, span := s }
+
 def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   let bound := es.zipIdx.filterMap fun
     | (.const n v _, i) => some (n.text, i, v)
@@ -194,11 +213,23 @@ def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
     throw (.frame "repeated constant")
   for (x, _) in bound do
     unless consts.any (·.name.text == x) do throw (.name x)
-  consts.mapM fun c => match bound.find? (·.1 == c.name.text), c.value with
+  let gs : List Given ← consts.mapM fun c => match bound.find? (·.1 == c.name.text), c.value with
     | some (x, i, v), none => pure ⟨x, i, c.ty, v, true⟩
     | none, some v => pure ⟨c.name.text, es.length, c.ty, v, false⟩
     | some _, some _ => no "constant bound twice" c.span
     | none, none => throw (.name c.name.text)
+
+  -- Compare the literal annotations before installing a callable. The declared
+  -- type supplies omitted annotations and the lexical scope excludes callers.
+  for g in gs do
+    let .mk (.fnType ts r) span := g.type | continue
+    let some f := g.function? | no "function constant" span
+    let env : Env := { decls := ← declsOf items es, aliases := aliasesOf items, funcs := [], acts := [] }
+    let actual := f.params.map fun | .mk _ t _ => t
+    for (a, b) in (f.ret :: actual).zip (r :: ts) do
+      unless sameTy depth (← typeOf env depth a) (← typeOf env depth b) do
+        no "function constant signature" f.span
+  return gs
 
 inductive Load (α : Type) where
   | ok (a : α)
@@ -224,6 +255,7 @@ def closed (env : Env) (t : Ty) (e : Expr) : M (Res V) := do
 def constPass (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
+    if g.function?.isSome then constPass env rest later else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
@@ -367,8 +399,11 @@ def compact (vs : List V) : List V := if rising vs then vs else dedup vs
 def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
   { decls := ds
     aliases := aliasesOf items
-    waiting := gs.map (·.name)
-    funcs := callablesOf false items
+    genericAliases := items.filterMap fun
+      | .type ⟨n, ps@(_ :: _), .alias t, _⟩ => some (n.text, ps.map (·.text), t)
+      | _ => none
+    waiting := (gs.filter (·.function?.isNone)).map (·.name)
+    funcs := callablesOf false items ++ gs.filterMap fun g => g.function?.map (⟨"", ·⟩)
     derived := items.flatMap fun
       | .struct s => s.derived.map fun f => (s.name.text, f.name.text)
       | _ => []
@@ -463,7 +498,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
     | _ => throw (.frame "refinement map")
   let more ← Load.of (extra.mapM fun (kind, name) => predicateNamed env owner name kind)
   let linked ← Load.of <|
-    link env ([(true, init), (true, next)] ++
+    linkModel env ([(true, init), (true, next)] ++
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   let prog := { linked with defs }
   assumptions prog 0 asms

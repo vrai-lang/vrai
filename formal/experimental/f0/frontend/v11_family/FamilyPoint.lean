@@ -35,6 +35,7 @@ mutual
 theorem instance_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     ∀ {s : Sh} {v}, s.flat = true → v ∈ values 1 s →
       Rel N is s (instanceAt i s v) (instanceAt j s v)
+  | .range .., _, _, m => ⟨rfl, m⟩
   | .bool, _, _, m => by
     simp only [values, List.mem_cons, List.not_mem_nil, or_false] at m
     rcases m with rfl | rfl <;> exact ⟨_, rfl, rfl⟩
@@ -87,6 +88,7 @@ mutual
 theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
     ∀ {s : Sh} {v w}, s.whole = true → Rel N is s v w → point i s v = point j s w
   | .bool, _, _, _, h => by obtain ⟨_, rfl, rfl⟩ := h; rfl
+  | .range .., _, _, _, h => h.1
   | .atom, _, _, h, _ => by cases h
   | .data rs, _, _, o, h => by
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h

@@ -649,6 +649,13 @@ only when matching a variant. On other types the name binds a value,
 unless it names a declared uppercase constructor. Qualified paths
 cannot introduce bindings.
 
+The experimental f0 reader resolves a generic type alias by reading the
+arguments in the caller's scope, then the alias body with its own parameter
+bindings. For example, `type Reversed<A, B> = (B, A);` gives `(Bool, Int)`
+at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
+arity and recursive expansion. Generic structs and variants still need
+their own constructor and field resolution.
+
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
 `-128i8` fits and the outer negation in `-(-128i8)` remains a checked
@@ -679,8 +686,11 @@ instead supply the function.
 The experimental f0 reader uses the receiver type when specializing
 generic calls passed to sequence `push` and `update`, or to map `update`.
 For example, appending `missing<T>() -> Option<T>` to a sequence of
-optional integers determines `T` as `Int`. The ordinary argument and
-storage checks still apply.
+optional integers determines `T` as `Int`. An index expression gets
+the map key type, or `Int` for a sequence or string. Map `contains_key`
+and `remove` use the same probe type as ordinary Spock, so probing a
+map keyed by `Nat` with a negative integer finds no entry. The ordinary
+argument and storage checks still apply.
 
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
@@ -739,6 +749,13 @@ reader matches each argument to its declared parameter. In `s.write(k, v)`,
 first argument. Either spelling gives `v` the declared value type when
 specializing a generic call in that position.
 
+For a map comprehension with a tuple binder, experimental f0 follows
+[Spock's map lowering](../spock/crates/spock_types/src/lower.rs).
+The key tuple lists the bound names in order. The reader forms the set
+of distinct keys before binding their components for the value expression.
+For example, two different inputs to `(x, _)` can contribute the same
+`x` to a key. The resulting map has one entry for that key.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
@@ -753,7 +770,10 @@ The qualified constructor `Option::Some(x)` can infer its type from `x`.
 When a collection literal or match takes its type from one item or
 arm, the reader keeps that expression and uses the inferred type for
 its siblings. In `[None, Option::Some(n)]`, the second item supplies
-the type of the first. Evaluation stays in source order.
+the type of the first. In a sequence or set, the inferred element type
+can also specialize a generic call. In `[Ok(missing()), reply]` with
+`reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+Evaluation stays in source order.
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method
@@ -801,6 +821,12 @@ An earlier `Ok` or `Err` keeps the type supplied by its position.
 In `f(Err(8 / n), read(n)?)`, the division still runs first. Only
 the constructor stays in the argument list for type checking.
 
+For records, Spock evaluates the spread base first. In
+`Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
+`None` before computing the fee. Without a spread, the reader follows
+the first explicit initializer in source order, skipping shorthand
+names. It leaves a later `?` unsupported to preserve evaluation order.
+
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
 produces a successful false result without evaluating `b`. A true `b`
@@ -833,7 +859,10 @@ payload type; explicit `Err(...)` still coerces its argument.
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
-use the declared width. A checked shift faults for negative counts and
+use the declared width. On a fixed-width operand, `!` flips every bit
+and keeps the signedness and width. The reader uses XOR with the
+all-ones value of that type. On a Boolean, `!` negates the truth value.
+A checked shift faults for negative counts and
 counts at least the width. A wrapping shift reduces the raw count modulo
 the width. Left shift discards high bits and signed right shift extends
 the sign, following Spock's `BitVec::bitwise`.
@@ -852,14 +881,33 @@ surrogates.
 In the experimental reader, an alias such as `type Char = 0..SIZE;` names
 the range in type annotations. Character literals remain Unicode scalars
 and indexing a string still produces a character. `String::from_chars`
-takes a sequence of those characters. The alias owns the qualified name
-`Char`, so the reader refuses `Char::from_code` in that scope.
+takes a sequence of those characters. Character and string patterns match
+such built-in values. A value annotated with the alias is an integer in its
+range, so the reader refuses a character or string pattern against it. The
+alias owns the qualified name `Char`, so the reader also refuses
+`Char::from_code` in that scope.
+
+The experimental f0 reader compares character and string patterns by
+the same scalar values as their literals. An arm must match the scrutinee
+type exactly. The pinned surface syntax has one raw pattern literal field
+(`bitVec`). The [JSON codec](../formal/Surface/Surface/Json.lean) uses a
+leading single quote for a character, double quote for a string and
+`F` for a decimal. It rejects those prefixes on a `BitVec` input and
+restores the original tag on output. The static checker matches the
+literal type against the scrutinee, using its width or rational context
+for decimals. The Pipeline model checker refuses these tagged patterns.
 
 In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
 the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
 zero for the empty string. Each recursive call drops one scalar. This
 keeps the existing SMT alphabet and does not require a byte sequence.
 A solver can still return unknown on symbolic strings.
+
+In a match arm the experimental reader interprets a decimal pattern at the
+scrutinee’s type. A float suffix must agree with its width. Patterns match
+the stored bits, so `-0.0` and `0.0` select different arms. This differs
+from scalar float equality. A `Rational` pattern uses the same exact
+conversion as a decimal expression.
 
 If a source declares a struct named `Rational`, type annotations and record
 literals use that declaration. So do `Rational::new` and `Rational::from_int`
@@ -882,6 +930,10 @@ beside the reduced pair. The offset covers the smallest signed 64-bit numerator.
 Two unequal fractions differ by at least the reciprocal of their denominator
 product, which is greater than `2^-126`. Thus comparing tags gives the same
 order as cross multiplication (`ratTag_lt`). The fields retain the exact pair.
+
+When matching a `Rational`, an integer pattern denotes that integer over
+one. For example, `-1` matches `Rational::new(-2, 2)` and `0` does not
+match `Rational::new(1, 2)`. The reader compares normalized values directly.
 
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie
@@ -969,6 +1021,21 @@ range bounds in the same closed environment. The surrounding function's
 locals are invisible. A helper may call another function. If computing
 the bound faults or needs a further bound call during elaboration, the
 reader refuses the model before search.
+
+A bound is evaluated in 64-bit signed integers, as the engine evaluates
+the constant it lowers each bound to. Every operand and every result on
+the way must fit, so `(MAX + 1) - MAX` is refused and not read as 1. The
+engine evaluates the bounds of all aliases, declared types and functions
+without type parameters at load, whether or not the model reaches them.
+The reader compiles only what the model reaches, so it checks the other
+bounds apart (`linkModel`) and refuses the model if one has no value.
+Types of constants, fields and constructor payloads, aliases and
+signatures admit no calls in their bounds. The engine lowers the types
+before it knows a function, and a signature before the functions after
+it, so there the reader refuses some signatures that the engine takes.
+The engine reads the body of a generic alias only where a type uses it. The
+reader checks the bounds in every such body, so it also refuses an unused one
+that the engine takes.
 
 ### Inlined functions, an action table
 
@@ -1106,9 +1173,10 @@ inherited from a base model. A model may have implicit range invariants.
 It must list a step property before it can expect a step property failure.
 
 An invariant or terminal predicate on the state type may take `self`
-or one named parameter of that same type. The experimental reader checks
-the declared type even if another record has identical fields. A free
-assumption still takes no arguments.
+or one named parameter of that same type. A predicate in `invariants`
+can use either form when named by `expect = invariant(State::small)`.
+The experimental reader checks the declared type even if another record
+has identical fields. A free assumption still takes no arguments.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and

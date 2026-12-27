@@ -1,0 +1,36 @@
+// A scanner records a ticket level only for a holder it admitted.
+type Holder;
+type Level = 0..=2;
+
+struct State {
+    level: Map<Holder, Level>,
+    admitted: Set<Holder>,
+}
+
+impl State {
+    action init() -> State {
+        State { level: {h -> 0 for h: Holder}, admitted: {} }
+    }
+
+    action next(self) -> State {
+        any i: Holder, j: Holder {
+            require i == j;
+            Self {
+                ..self,
+                level: self.level.update(i, 2),
+                admitted: self.admitted | {j},
+            }
+        }
+    }
+
+    fn scanned(self) -> Bool {
+        all h: Holder { self.level[h] == 2 ==> h in self.admitted }
+    }
+}
+
+model admissions {
+    type Holder = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::scanned];
+}

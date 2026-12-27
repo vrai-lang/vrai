@@ -1,0 +1,22 @@
+// Suffixes describe the raw outcome, independent of the expectation grade.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action empty() -> State { require false; State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn small(self) -> Bool { self.n < 2 }
+    fn unit(self, after: State) -> Bool { after.n == 1 - self.n }
+    fn bounded() -> Temporal { !eventually(fn(s: State) { s.n == 2 }) }
+}
+model base { init = State::init; next = State::toggle; }
+model empty_ok { ..base; expect = empty_init; }
+model empty_bad { ..empty_ok; init = State::empty; }
+model invariant_ok { ..base; invariants = [State::small]; expect = invariant(State::small); }
+model invariant_bad { ..invariant_ok; next = State::jump; }
+model success_ok { ..base; invariants = [State::small]; expect = ok; }
+model success_bad { ..success_ok; next = State::jump; }
+model property_ok { ..base; properties = [State::bounded]; expect = property(State::bounded); }
+model property_bad { ..property_ok; next = State::jump; }
+model step_ok { ..base; step_properties = [State::unit]; expect = step_property(State::unit); }
+model step_bad { ..step_ok; next = State::jump; }

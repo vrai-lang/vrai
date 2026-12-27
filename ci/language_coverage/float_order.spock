@@ -1,0 +1,145 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn float_zero(self) -> Bool {
+        let x = if self.n == 0 { -0.0f32 } else { f32::from_int(self.n - 1) };
+        x == 0.0f32
+    }
+    fn float_unequal(self) -> Bool {
+        let x = f32::from_int(self.n - 1).sqrt();
+        x != 1.0f32
+    }
+    fn same_bits(self) -> Bool {
+        let x = f32::from_int(3 - 2 * self.n);
+        (x * 0.0f32).total_eq(0.0f32)
+    }
+    fn float_nonnegative(self) -> Bool {
+        f32::from_int(1 - self.n) >= -0.0f32
+    }
+    fn float_positive(self) -> Bool {
+        f32::from_int(2 - self.n) > 0.0f32
+    }
+    fn float_nonpositive(self) -> Bool {
+        f32::from_int(self.n - 1) <= 0.0f32
+    }
+    fn float_strict(self) -> Bool {
+        f32::from_int(self.n) < 2.0f32
+    }
+    fn canonical_nan(self) -> Bool {
+        let x = f32::from_int(2 * self.n - 3).sqrt();
+        x.total_eq(f32::nan())
+    }
+    fn positive_infinity(self) -> Bool {
+        let x = f32::from_int(2 - self.n);
+        1.0f32 / x < f32::inf()
+    }
+    fn negative_infinity(self) -> Bool {
+        let x = f32::from_int(2 - self.n);
+        -1.0f32 / x > f32::neg_inf()
+    }
+    fn finite_inverse(self) -> Bool {
+        let x = f16::from_int(2 - self.n);
+        (1.0f16 / x).is_finite()
+    }
+    fn infinite_product(self) -> Bool {
+        let x = f16::from_int(4 - self.n);
+        (30000.0f16 * x).is_infinite()
+    }
+    fn invalid_root(self) -> Bool {
+        f32::from_int(self.n - 2).sqrt().is_nan()
+    }
+}
+
+model float_zero_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_zero];
+}
+model float_zero_bad { ..float_zero_ok; next = State::jump; }
+
+model float_unequal_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_unequal];
+}
+model float_unequal_bad { ..float_unequal_ok; next = State::jump; }
+
+model same_bits_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::same_bits];
+}
+model same_bits_bad { ..same_bits_ok; next = State::jump; }
+
+model float_nonnegative_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_nonnegative];
+}
+model float_nonnegative_bad { ..float_nonnegative_ok; next = State::jump; }
+
+model float_positive_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_positive];
+}
+model float_positive_bad { ..float_positive_ok; next = State::jump; }
+
+model float_nonpositive_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_nonpositive];
+}
+model float_nonpositive_bad { ..float_nonpositive_ok; next = State::jump; }
+
+model float_strict_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_strict];
+}
+model float_strict_bad { ..float_strict_ok; next = State::jump; }
+
+model canonical_nan_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::canonical_nan];
+}
+model canonical_nan_bad { ..canonical_nan_ok; next = State::jump; }
+
+model positive_infinity_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::positive_infinity];
+}
+model positive_infinity_bad { ..positive_infinity_ok; next = State::jump; }
+
+model negative_infinity_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::negative_infinity];
+}
+model negative_infinity_bad { ..negative_infinity_ok; next = State::jump; }
+
+model finite_inverse_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::finite_inverse];
+}
+model finite_inverse_bad { ..finite_inverse_ok; next = State::jump; }
+
+model infinite_product_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::infinite_product];
+}
+model infinite_product_bad { ..infinite_product_ok; next = State::jump; }
+
+model invalid_root_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::invalid_root];
+}
+model invalid_root_bad { ..invalid_root_ok; next = State::jump; }

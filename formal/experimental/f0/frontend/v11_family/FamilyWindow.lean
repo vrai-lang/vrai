@@ -27,6 +27,7 @@ def fieldShapes : Sh → List Sh
   | .table s | .covered s => fieldShapes s
   | .keyed m s => .data (List.replicate m []) :: fieldShapes s
   | .set s => .set s :: fieldShapes s
+  | .range lo hi => [.range lo hi]
   | .bool | .atom => []
 def rowShapes : List (List Sh) → List Sh
   | [] => []
@@ -36,19 +37,25 @@ def localShapes : List Sh → List Sh
   | s :: ss => fieldShapes s ++ localShapes ss
 end
 
-/-- Infer one shape from the local environment. Every literal must be its
-own view at that shape, and the body is checked at the very same shape. -/
-def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
-  (.bool :: localShapes Γ).find? fun s => vs.all s.still
+/-- A literal can fit several shapes. Try another when a candidate
+accepts the literals but does not support the body. -/
+def withFixed {α} (Γ : List Sh) (vs : List V) (check : Sh → Option α) : Option α :=
+  let shapes := .bool :: localShapes Γ
+  -- A fixed set can draw its element type from e.g. the keys of a map.
+  (shapes ++ shapes.map Sh.set).findSome? fun s => if vs.all s.still then check s else none
 
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
+theorem withFixed_spec {α Γ vs} {check : Sh → Option α} {x}
+    (h : withFixed Γ vs check = some x) : ∃ s, vs.all s.still = true ∧ check s = some x := by
+  obtain ⟨s, _, hs⟩ := List.exists_of_findSome?_eq_some h
+  split at hs <;> try cases hs
+  exact ⟨s, by assumption, hs⟩
+
+theorem Seen.literal {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = true)
     (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
     Seen N Γ env l fun is env' => Q is (v :: env') := by
   obtain ⟨k, js, e, len, show_⟩ := seen
   refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
-  unfold fixedChoice at choice
-  have all := List.find?_some choice
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
+  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp choice v mem), r⟩
 
 /-! ## Quantifiers -/
 
@@ -121,24 +128,24 @@ private theorem quant_until {b : Bool} {f : V → Res V} {x : V} : ∀ {xs}, Asc
     · rw [quant_go (before v List.mem_cons_self (asc.1 x m))]
       exact quant_until asc.2 m (List.forall_mem_cons.mp before).2 stop
 
-private def quantDomain (n : Nat) (Γ : List Sh) : Core → Bool
+private def quantDomain (fs : List Core) (n : Nat) (Γ : List Sh) : Core → Bool
   | everyAtom => true
-  | d => chk n Γ d (.set .atom)
+  | d => chk fs n Γ d (.set .atom)
 
-private theorem quantDomain_rel {N is n Γ d env env' k} {p q : Prog}
-    (h : quantDomain n Γ d = true) (le : n ≤ k + 1)
+private theorem quantDomain_rel {N} {is : List Nat} {n Γ d env env' k} {p q : Prog}
+    {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (h : quantDomain fs n Γ d = true) (le : n ≤ k + 1)
     (W : Win N is) (R : RelAll N is Γ env env') :
     SameR (fun xs ys => Rel N is (.set .atom) (.list xs) (.list ys))
       (elements (eval p (k+1) env (fill N d))) (elements (eval q (k+1) env' (fill is.length d))) := by
   unfold quantDomain at h
   split at h
   · change Rel N is (.set .atom) (.list (atoms N)) (.list (atoms is.length))
-    have valid : ∀ M, ValidSet M .atom (atoms M) := fun _ => ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, by intro o; cases o⟩
+    have valid : ∀ M, ValidSet M .atom (atoms M) := fun _ => ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, (by intro o; cases o), fun _ => ascending_atoms _⟩
     refine ⟨_, _, rfl, rfl, valid _, valid _, ?_⟩
     rintro _ _ ⟨j, i, at_, rfl, rfl⟩
     exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)
       (List.mem_map.mpr ⟨j, List.mem_range.mpr (List.getElem?_eq_some_iff.mp at_).1, rfl⟩)
-  · have r := chk_rel (p := p) (q := q) W h (k+1) le env env' R
+  · have r := chk_rel (p := p) (q := q) W hp hq h (k+1) le env env' R
     generalize eval p (k+1) env (fill N d) = x at r ⊢
     generalize eval q (k+1) env' (fill is.length d) = y at r ⊢
     cases x <;> cases y <;> first | exact r.elim | trivial | skip
@@ -170,7 +177,52 @@ def fixedWidth (b : Bool) (w : Wd) : Nat → Wd
     ⟨lmax w.t (lplus pass u.t), lmax w.f (lplus pass u.f), max w.x (pass.getD 0 + u.x)⟩
 
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
-  (fixedChoice Γ vs).bind fun s => (body s).map fun w => fixedWidth b w vs.length
+  withFixed Γ vs fun s => (body s).map fun w => fixedWidth b w vs.length
+
+/-- A changing set whose members stay the same on a view. -/
+def fixedDomain (n : Nat) (Γ : List Sh) (d : Core) : Option Sh :=
+  match inf n Γ d with
+  | some (.set s) => if s.whole then some s else none
+  | _ => none
+
+def FixedChoices (N : Nat) (is : List Nat) (s : Sh) (xs ys : List V) : Prop :=
+  xs = ys ∧ ∀ v ∈ xs, Rel N is s v v
+
+theorem fixedDomain_rel {N is n Γ d env env' k s} {p q : Prog}
+    (h : fixedDomain n Γ d = some s) (le : n ≤ k)
+    (W : Win N is) (R : RelAll N is Γ env env') :
+    SameR (FixedChoices N is s) (elements (eval p k env (fill N d)))
+      (elements (eval q k env' (fill is.length d))) := by
+  unfold fixedDomain at h
+  split at h <;> try cases h
+  rename_i info
+  split at h <;> cases h
+  rename_i whole
+  have r := inf_rel (p := p) (q := q) W info k le env env' R
+  generalize eval p k env (fill N d) = x at r ⊢
+  generalize eval q k env' (fill is.length d) = y at r ⊢
+  cases x <;> cases y <;> first | exact r.elim | trivial | skip
+  obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
+  exact ⟨ascending_ext (vx.ordered whole) (vy.ordered whole) (fixed_mem W whole vx.fixed vy.fixed m),
+    fun v mem => still_rel W (vx.fixed whole v mem)⟩
+
+/-- The set is the same on both sides, including its order. The body
+must need no witnesses to continue to the next member. -/
+private def orderedWidth (b : Bool) (w : Wd) : Option Wd :=
+  match if b then w.t else w.f with
+  | some (_ + 1) => none
+  | _ => some (if b then { w with t := some 0 } else { w with f := some 0 })
+
+/-- One retained key can witness inequality. Equality survives every view. -/
+private def mapWidth (equal : Bool) : Wd :=
+  if equal then ⟨some 0, some 1, 0⟩ else ⟨some 1, some 0, 0⟩
+
+private def mapTest (fs : List Core) (n : Nat) (Γ : List Sh) (equal : Bool) (a b : Core) : Option Wd :=
+  match inf n Γ a <|> inf n Γ b with
+  | some (.table s) =>
+    if s.comparable && chk fs n Γ a (.table s) && chk fs n Γ b (.table s) then some (mapWidth equal)
+    else none
+  | _ => none
 
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
@@ -179,21 +231,17 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
     | .lit (.bool false) => some ⟨none, some 0, 0⟩
     | .op .isEmpty [rowUnion e] => match n with
       | m + 4 => match setHint (inf m (.atom :: Γ)) e with
-        | some (.set s) => if s.whole && chk m (.atom :: Γ) e (.set s) then some ⟨some 0, some 1, 1⟩ else none
+        | some (.set s) => if s.whole && chk fs m (.atom :: Γ) e (.set s) then some ⟨some 0, some 1, 1⟩ else none
         | _ => none
       | _ => none
-    | .op .isEmpty [a] => match inf n Γ a with
-      | some (.set .atom) => some (cardWidth 0)
-      | _ => if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
+    | .op .isEmpty [a] =>
+      if chk fs n Γ a (.set .atom) then some (cardWidth 0)
+      else if chk fs (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
     | .op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))] => match n with
-      | m + 1 => match inf m Γ a with
-        | some (.set .atom) => some (cardWidth cap)
-        | _ => none
+      | m + 1 => if chk fs m Γ a (.set .atom) then some (cardWidth cap) else none
       | _ => none
     | .op (.rel .lt) [.op .len [a], .lit (.int (.ofNat (cap + 1)))] => match n with
-      | m + 1 => match inf m Γ a with
-        | some (.set .atom) => some (cardWidth cap)
-        | _ => none
+      | m + 1 => if chk fs m Γ a (.set .atom) then some (cardWidth cap) else none
       | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
     | .ite c a b => match wid fs n Γ c, wid fs n Γ a, wid fs n Γ b with
@@ -201,20 +249,23 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       | _, _, _ => none
     | .all (.lit (.list vs)) b => widFixed true Γ vs fun s => wid fs n (s :: Γ) b
     | .exists_ (.lit (.list vs)) b => widFixed false Γ vs fun s => wid fs n (s :: Γ) b
-    | .all d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else none
-    | .exists_ d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else none
+    | .all d b => if quantDomain fs n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else (fixedDomain n Γ d).bind fun s => (wid fs n (s :: Γ) b).bind (orderedWidth true)
+    | .exists_ d b => if quantDomain fs n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else (fixedDomain n Γ d).bind fun s => (wid fs n (s :: Γ) b).bind (orderedWidth false)
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
     | .op .subset [a, b] =>
-      if chk (n + 1) Γ (.op .subset [a, b]) .bool then some ⟨some 0, some 0, 0⟩
+      if chk fs (n + 1) Γ (.op .subset [a, b]) .bool then some ⟨some 0, some 0, 0⟩
       else match setHint (inf n Γ) a with
         | some (.set s) =>
-          if s.whole && (chk n Γ a (.set s) && moves fs s n Γ true b) then
+          if s.whole && (chk fs n Γ a (.set s) && moves fs s n Γ true b) then
             some ⟨some 0, some (if moves fs s n Γ false b then 0 else 1), 1⟩
           else none
         | _ => none
-    | e => if chk (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else none
+    | e => if chk fs (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else match e with
+      | .op .eq [a,b] => mapTest fs n Γ true a b
+      | .op .ne [a,b] => mapTest fs n Γ false a b
+      | _ => none
 
 /-- The result with `N` atoms is seen on the views that keep enough of them. -/
 def Shows (P : Nat → Prog) (N : Nat) (Γ : List Sh) (n : Nat) (e : Core) (w : Wd) : Prop :=
@@ -297,7 +348,7 @@ private theorem fixed_stop (b : Bool) (w : Wd) (n : Nat) (r : Res V) :
     rw [e]
     exact .nat (Nat.le_max_left _ _)
 
-private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice Γ vs = some s)
+private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : List.all vs (Sh.still s) = true)
     (h : Shows P N (s :: Γ) n body w) {k} (le : n ≤ k) (env) :
     let f := fun (M : Nat) (e : List V) (v : V) => eval (P M) k (v :: e) (fill M body)
     Seen N Γ env ((fixedWidth b w vs.length).lim (quant b (f N env) vs)) fun is env' =>
@@ -316,7 +367,7 @@ private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice �
     intro mem
     have first : Seen N Γ env (w.lim (f N env v)) fun is env' =>
         SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
-      Seen.fixed choice (mem (List.mem_cons_self ..)) (h k le (v :: env))
+      Seen.literal choice (mem (List.mem_cons_self ..)) (h k le (v :: env))
     rw [List.length_cons]
     by_cases go : f N env v = .ok (.bool b)
     · rw [quant_go go]
@@ -342,8 +393,95 @@ private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice �
       · trivial
       · trivial
 
-private theorem quant_seen (b : Bool) {n Γ d body w w' k}
-    (domain : quantDomain n Γ d = true) (h : Shows P N (.atom :: Γ) n body w)
+private theorem ordered_loop (b : Bool) {n Γ body s w w'} (h : Shows P N (s :: Γ) n body w)
+    (q : orderedWidth b w = some w') {k} (le : n ≤ k) (env : List V) (xs : List V) :
+    let f := fun M e v => eval (P M) k (v :: e) (fill M body)
+    Seen N Γ env (w'.lim (quant b (f N env) xs)) fun is env' =>
+      (∀ v ∈ xs, Rel N is s v v) →
+      SameR (Rel N is .bool) (quant b (f N env) xs) (quant b (f is.length env') xs) := by
+  intro f
+  induction xs with
+  | nil =>
+    unfold orderedWidth at q
+    split at q <;> cases q
+    cases b <;> exact Seen.always (k := 0) fun _ _ _ _ _ => ⟨_, rfl, rfl⟩
+  | cons v xs ih =>
+    obtain ⟨m, ids, lim, len, bodySeen⟩ := h k le (v :: env)
+    change w.lim (f N env v) = some m at lim
+    have one := fun is (W : Win N is) sub env' (R : RelAll N is Γ env env') (r : Rel N is s v v) =>
+      bodySeen is W sub (v :: env') ⟨_, _, _, _, rfl, rfl, r, R⟩
+    by_cases go : f N env v = .ok (.bool b)
+    · rw [quant_go go]
+      have zero : m = 0 := by
+        rw [go] at lim
+        unfold orderedWidth at q
+        cases b <;> simp only [Wd.lim] at lim <;> simp only [lim] at q <;> cases m <;> first | rfl | cases q
+      have : ids = [] := List.length_eq_zero_iff.mp (by have := len.1; omega)
+      subst ids
+      refine ih.mono (.refl _) fun is env' W R tail rel => ?_
+      have same : SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
+        one is W (fun _ m => by cases m) env' R (rel v List.mem_cons_self)
+      rw [go] at same
+      rw [quant_go (same_bool same)]
+      exact tail fun _ m => rel _ (List.mem_cons_of_mem _ m)
+    · rw [quant_stop go]
+      have bound : w'.lim (stopped (f N env v)) = some m := by
+        rw [← lim]
+        generalize f N env v = r at go ⊢
+        unfold orderedWidth at q
+        split at q <;> cases q
+        cases r with
+        | ok v => cases v <;> first | (cases b <;> rfl) | (rename_i c; cases b <;> cases c <;> first | rfl | exact absurd rfl go)
+        | _ => cases b <;> rfl
+      refine ⟨m, ids, bound, len, fun is W sub env' R rel => ?_⟩
+      have same : SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
+        one is W sub env' R (rel v List.mem_cons_self)
+      have no : f is.length env' v ≠ .ok (.bool b) := by
+        intro e
+        rw [e] at same
+        generalize f N env v = r at go same
+        cases r <;> first | exact same.elim | (obtain ⟨c, rfl, he⟩ := same; cases he; exact go rfl)
+      rw [quant_stop no]
+      generalize f N env v = r at same ⊢
+      generalize f is.length env' v = r' at same ⊢
+      cases r <;> cases r' <;> try exact same.elim
+      · obtain ⟨c, rfl, rfl⟩ := same
+        exact ⟨c, rfl, rfl⟩
+      · trivial
+      · trivial
+
+private theorem ordered_seen (b : Bool) {n Γ d body s w w'} (dom : fixedDomain n Γ d = some s)
+    (h : Shows P N (s :: Γ) n body w) (q : orderedWidth b w = some w') :
+    Shows P N Γ (n + 1) (if b then .all d body else .exists_ d body) w' := by
+  intro k le env
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+  let domain := fun M e => elements (eval (P M) k e (fill M d))
+  let f := fun M e v => eval (P M) k (v :: e) (fill M body)
+  have step : ∀ M e, eval (P M) (k + 1) e (fill M (if b then .all d body else .exists_ d body)) =
+      (domain M e).bind (quant b (f M e)) := by
+    intro M e
+    cases b <;> rfl
+  have see : ∀ is env', Win N is → RelAll N is Γ env env' →
+      SameR (FixedChoices N is s) (domain N env) (domain is.length env') :=
+    fun _ _ W R => fixedDomain_rel dom (by omega) W R
+  simp only [step]
+  generalize domain N env = r at see ⊢
+  cases r with
+  | fault | gap =>
+    refine Seen.always (k := w'.x) fun is env' W R => ?_
+    have t := see is env' W R
+    generalize domain is.length env' = y at t ⊢
+    cases y <;> first | exact t.elim | trivial
+  | ok xs =>
+    refine (ordered_loop b h q (k := k) (by omega) env xs).mono (.refl _) fun is env' W R same => ?_
+    have t := see is env' W R
+    generalize domain is.length env' = y at t ⊢
+    cases y <;> try exact t.elim
+    obtain ⟨rfl, rel⟩ := t
+    exact same rel
+
+private theorem quant_seen (T : Text P fs) (b : Bool) {n Γ d body w w' k}
+    (domain : quantDomain fs n Γ d = true) (h : Shows P N (.atom :: Γ) n body w)
     (q : widQ b w = some w') (le : n ≤ k+1) (env) :
     let run := fun (M : Nat) (e : List V) => (elements (eval (P M) (k+1) e (fill M d))).bind
       (quant b (fun v => eval (P M) (k+1) (v :: e) (fill M body)))
@@ -352,7 +490,7 @@ private theorem quant_seen (b : Bool) {n Γ d body w w' k}
   let items := fun M e => elements (eval (P M) (k+1) e (fill M d))
   have agree : ∀ is env', Win N is → RelAll N is Γ env env' →
       SameR (fun xs ys => Rel N is (.set .atom) (.list xs) (.list ys)) (items N env) (items is.length env') :=
-    fun _ _ W R => quantDomain_rel domain le W R
+    fun _ _ W R => quantDomain_rel (T.funcs _) (T.funcs _) domain le W R
   change Seen N Γ env (w'.lim ((items N env).bind (quant b (f N env)))) fun is env' =>
     SameR _ ((items N env).bind (quant b (f N env))) ((items is.length env').bind (quant b (f is.length env')))
   generalize items N env = r at agree ⊢
@@ -668,13 +806,13 @@ private theorem size_lt (cap n : Nat) :
 
 /-- Any retained owner refutes emptiness. Failures need at most the first
 worker where a row could not be evaluated. -/
-private theorem empty_rows {n Γ e s} (o : Sh.whole s = true) (h : chk n (.atom :: Γ) e (.set s) = true) :
+private theorem empty_rows (T : Text P fs) {n Γ e s} (o : Sh.whole s = true) (h : chk fs n (.atom :: Γ) e (.set s) = true) :
     Shows P N Γ (n + 5) (.op .isEmpty [rowUnion e]) ⟨some 0, some 1, 1⟩ := by
   intro k le env
   obtain ⟨k, rfl⟩ : ∃ m, k = m + 5 := ⟨k - 5, by omega⟩
   let f := fun M (vs : List V) (v : V) => eval (P M) k (v :: vs) (fill M e)
   have agree : ∀ is vs, Win N is → RelAll N is Γ env vs → RowsRel N is s (f N env) (f is.length vs) :=
-    fun _ _ W R j i at_ => chk_rel W h k (by omega) _ _
+    fun _ _ W R j i at_ => chk_rel W (T.funcs _) (T.funcs _) h k (by omega) _ _
       ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩
   simp only [empty_eval, eval_rows]
   rcases rows_cases (N := N) (f := f N env) with ⟨xs, all⟩ | ⟨fail, i, hi, _, stop⟩
@@ -706,7 +844,7 @@ private theorem empty_rows {n Γ e s} (o : Sh.whole s = true) (h : chk n (.atom 
     refine ⟨1, [i], rfl, by simp [hi], fun is W sub vs R => ?_⟩
     exact (stop W (sub i List.mem_cons_self) (agree _ _ W R)).bind fun _ _ h => h.elim
 
-private theorem chk_shows {n Γ e} (c : chk n Γ e .bool = true) :
+private theorem chk_shows (T : Text P fs) {n Γ e} (c : chk fs n Γ e .bool = true) :
     Shows P N Γ n e ⟨some 0, some 0, 0⟩ := by
   intro k le env
   have : Wd.lim ⟨some 0, some 0, 0⟩ (eval (P N) k env (fill N e)) = some 0 := by
@@ -715,7 +853,66 @@ private theorem chk_shows {n Γ e} (c : chk n Γ e .bool = true) :
     · rw [e]; rfl
     · exact e _
   rw [this]
-  exact .always fun is env' W R => chk_rel W c k le env env' R
+  exact .always fun is env' W R => chk_rel W (T.funcs _) (T.funcs _) c k le env env' R
+private def compared (equal : Bool) (x y : Res V) : Res V :=
+  x.bind fun a => y.bind fun b => .ok (.bool (if equal then a.same b else !a.same b))
+
+private theorem compared_seen {s : Sh} {Γ env x y} {u v : List Nat → List V → Res V}
+    (equal : Bool) (c : s.comparable = true)
+    (left : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.table s)) x (u is env'))
+    (right : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.table s)) y (v is env')) :
+    Seen N Γ env ((mapWidth equal).lim (compared equal x y)) fun is env' =>
+      SameR (Rel N is .bool) (compared equal x y) (compared equal (u is env') (v is env')) := by
+  cases x with
+  | fault | gap =>
+    refine Seen.always (k := (mapWidth equal).x) fun is env' W R => ?_
+    have t := left is env' W R
+    generalize u is env' = z at t ⊢
+    cases z <;> first | exact t.elim | trivial
+  | ok a =>
+    cases y with
+    | fault | gap =>
+      refine Seen.always (k := (mapWidth equal).x) fun is env' W R => ?_
+      have l := left is env' W R
+      generalize u is env' = val at l ⊢
+      cases val <;> try exact l.elim
+      have t := right is env' W R
+      generalize v is env' = z at t ⊢
+      cases z <;> first | exact t.elim | trivial
+    | ok b =>
+      obtain ⟨ids, len, see⟩ := compare_tables (N := N) c a b
+      refine ⟨if a.same b then 0 else 1, ids, ?_, len, fun is W sub env' R => ?_⟩
+      · cases equal <;> simp only [mapWidth, compared, Res.bind] <;> cases a.same b <;> rfl
+      · dsimp only
+        have l := left is env' W R
+        have r := right is env' W R
+        generalize u is env' = z at l ⊢
+        generalize v is env' = t at r ⊢
+        cases z <;> try exact l.elim
+        cases t <;> try exact r.elim
+        simp only [compared, Res.bind, see is W sub _ _ l r]
+        exact ⟨_, rfl, rfl⟩
+
+private theorem mapTest_seen (T : Text P fs) {n Γ a b w} (equal : Bool) (h : mapTest fs n Γ equal a b = some w) :
+    Shows P N Γ (n + 1) (.op (if equal then .eq else .ne) [a, b]) w := by
+  unfold mapTest at h
+  split at h <;> try cases h
+  rename_i s _
+  split at h <;> cases h
+  rename_i good
+  simp only [Bool.and_eq_true] at good
+  intro k le env
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+  have step : ∀ M e, eval (P M) (k + 1) e (fill M (.op (if equal then .eq else .ne) [a, b])) =
+      compared equal (eval (P M) k e (fill M a)) (eval (P M) k e (fill M b)) := by
+    intro M e
+    change (evals (eval (P M) k e) [fill M a, fill M b]).bind (apply (if equal then .eq else .ne)) = _
+    rw [evals_cons, evals_cons]
+    cases eval (P M) k e (fill M a) <;> cases eval (P M) k e (fill M b) <;> cases equal <;> rfl
+  simp only [step]
+  exact compared_seen equal good.1.1
+    (fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) good.1.2 k (by omega) _ _ R)
+    (fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) good.2 k (by omega) _ _ R)
 
 theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Shows P N Γ n e w
   | 0, _, _, _, h => by cases h
@@ -735,7 +932,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       split at h <;> cases h
       rename_i ok
       have ok := Bool.and_eq_true_iff.mp ok
-      exact empty_rows ok.1 ok.2
+      exact empty_rows T ok.1 ok.2
     · rename_i a _
       split at h
       · cases h
@@ -744,9 +941,9 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         simp only [empty_eval]
         exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-          fun _ _ W R => inf_rel W info k (by omega) _ _ R
+          fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) info k (by omega) _ _ R
       · split at h <;> cases h
-        exact chk_shows (by assumption)
+        exact chk_shows T (by assumption)
     · rename_i a cap
       split at h <;> try cases h
       split at h <;> cases h
@@ -755,7 +952,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
       simp only [size_eval (size_le cap)]
       exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+        fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) info k (by omega) _ _ R
     · rename_i a cap
       split at h <;> try cases h
       split at h <;> cases h
@@ -764,7 +961,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
       simp only [size_eval (size_lt cap)]
       exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+        fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) info k (by omega) _ _ R
     · rename_i a
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
@@ -788,48 +985,49 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       exact ⟨!b, rfl, rfl⟩
     · split at h <;> cases h
       exact ite_seen (wid_seen T (by assumption)) (wid_seen T (by assumption)) (wid_seen T (by assumption))
-    · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
+    · obtain ⟨s, choice, h⟩ := withFixed_spec h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
       exact fixed_seen true choice (wid_seen T hu) (k := k + 1) (by omega) env
-    · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
+    · obtain ⟨s, choice, h⟩ := withFixed_spec h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
       exact fixed_seen false choice (wid_seen T hu) (k := k + 1) (by omega) env
-    · split at h <;> try cases h
-      rename_i dom
-      obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-        have : n ≠ 0 := by rintro rfl; cases h
-        omega⟩
-      exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
-    · split at h <;> try cases h
-      rename_i dom
-      obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-        have : n ≠ 0 := by rintro rfl; cases h
-        omega⟩
-      exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
+    · split at h
+      · rename_i dom
+        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+          have : n ≠ 0 := by rintro rfl; cases h
+          omega⟩
+        exact quant_seen T true dom (wid_seen T h) q (k := k) (by omega) env
+      · obtain ⟨s, dom, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨u, checked, q⟩ := Option.bind_eq_some_iff.mp h
+        exact ordered_seen true dom (wid_seen T checked) q
+    · split at h
+      · rename_i dom
+        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+          have : n ≠ 0 := by rintro rfl; cases h
+          omega⟩
+        exact quant_seen T false dom (wid_seen T h) q (k := k) (by omega) env
+      · obtain ⟨s, dom, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨u, checked, q⟩ := Option.bind_eq_some_iff.mp h
+        exact ordered_seen false dom (wid_seen T checked) q
     · rename_i f es
       split at h <;> try cases h
       rename_i ss b e1 e2
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
       have step : ∀ M e, eval (P M) (k + 1) e (fill M (.call f es)) =
-          (evals (eval (P M) k e) (fills M es)).bind fun vs => eval (P M) k vs.reverse (fill M b) := fun M e => by
-        simp only [fill, evalAt, evalStep, evCall, T.funcs, nth_fills (by first | exact e1 | exact e2)]
-        congr 1
-        funext vs
-        rw [frame_eq, List.append_nil]
-        rfl
+          (evals (eval (P M) k e) (fills M es)).bind fun vs => eval (P M) k vs.reverse (fill M b) := fun M _ => eval_call (T.funcs M) (by first | exact e1 | exact e2)
       simp only [step]
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
         infs_rel (p := P N) (q := P is.length) W (show n ≤ k by omega) R (by first | exact e1 | exact e2)
@@ -856,7 +1054,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         cases r' <;> first | exact args.elim | trivial
     · split at h
       · cases h
-        exact chk_shows (by assumption)
+        exact chk_shows T (by assumption)
       · split at h <;> try cases h
         split at h <;> cases h
         rename_i ok
@@ -864,8 +1062,13 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         intro k le env
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         exact Availability.subset_seen T ok.1 ok.2.1 ok.2.2 (by omega) env
-    · split at h <;> cases h
-      exact chk_shows (by assumption)
+    · split at h
+      · cases h
+        exact chk_shows T (by assumption)
+      · split at h
+        · exact mapTest_seen T true h
+        · exact mapTest_seen T false h
+        · cases h
 end
 
 end F0.V11.Family

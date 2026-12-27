@@ -1,0 +1,104 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn boolean(self) -> Bool {
+        let odd: Bool = self.n % 2 == 1;
+        odd == (self.n > 0)
+    }
+
+    fn signed_delta(self) -> Bool {
+        let delta: Int = self.n - 1;
+        delta <= 0
+    }
+
+    fn natural(self) -> Bool {
+        let stock: Nat = self.n;
+        stock + stock <= 2
+    }
+
+    fn byte_order(self) -> Bool {
+        let b: u8 = if self.n == 0 { 0u8 } else if self.n == 1 { 127u8 } else { 128u8 };
+        b < 128u8
+    }
+
+    fn rounded(self) -> Bool {
+        let base: f32 = 16777216.0;
+        let step: f32 = if self.n == 0 { 0.0 } else if self.n == 1 { 1.0 } else { 2.0 };
+        base + step == base
+    }
+
+    fn thirds(self) -> Bool {
+        let part: Rational = Rational::new(self.n, 3);
+        part < Rational::new(1, 2)
+    }
+
+    fn letter(self) -> Bool {
+        let c: Char = if self.n == 0 { 'O' } else if self.n == 1 { 'K' } else { 'X' };
+        c == 'O' || c == 'K'
+    }
+
+    fn header(self) -> Bool {
+        let tag: String = if self.n == 0 { "OK" } else if self.n == 1 { "ON" } else { "NO" };
+        tag.chars()[0] == 'O'
+    }
+}
+
+model boolean_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::boolean];
+}
+model boolean_bad { ..boolean_ok; next = State::jump; }
+
+model signed_delta_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::signed_delta];
+}
+model signed_delta_bad { ..signed_delta_ok; next = State::jump; }
+
+model natural_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::natural];
+}
+model natural_bad { ..natural_ok; next = State::jump; }
+
+model byte_order_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::byte_order];
+}
+model byte_order_bad { ..byte_order_ok; next = State::jump; }
+
+model rounded_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::rounded];
+}
+model rounded_bad { ..rounded_ok; next = State::jump; }
+
+model thirds_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::thirds];
+}
+model thirds_bad { ..thirds_ok; next = State::jump; }
+
+model letter_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::letter];
+}
+model letter_bad { ..letter_ok; next = State::jump; }
+
+model header_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::header];
+}
+model header_bad { ..header_ok; next = State::jump; }

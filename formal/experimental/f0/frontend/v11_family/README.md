@@ -127,9 +127,32 @@ The same test applies when checking for a blocked action. The door model in
 `controls/permission.spock` exercises both the map lookup and the constant
 constructor, with deadlock checking on.
 
+For an operation in a local binding, the checker first tries the result
+shape. If that is unknown, the first operand with an inferable shape
+supplies a candidate. The same expression check covers every operand
+and the operation itself. In `controls/invitations.spock`, the old set
+determines the shape of a union and the old map that of an update.
+The CLI recipe `prove-cutoff` also rejects a copy that lets one guest
+accept another guest's invitation.
+
+If a field stores a worker directly, a view must keep that worker as well.
+The grouped checker counts one place for a worker ID, adds places across
+record fields, and takes the maximum across constructors. A vacant optional
+field needs no witness, but its type still reserves one place. The bound
+allows for all occupied places in addition to the witnesses of the step
+and the invariant. Lean proves the resulting view exists, including when
+several references name the same worker. The checker still requires a
+map or set to admit a view on any retained workers.
+
+In [captains](controls/captains.spock), the state stores an optional crew
+member. The bound is three for the acting worker, an invariant witness and
+the stored captain. The `prove-cutoff` recipe also rejects a copy where one
+person's training can qualify a different captain.
+
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
-If the first check fails, the command explores the one-worker program from its
+If the first check fails and every state has a view on any one worker,
+the command explores the one-worker program from its
 actual start. This search stops at a budget of 10,000 states. Exhausting it
 leaves the request open. A worker's view keeps shared fields, its map entries
 and set members that mention no other worker. The search supplies only a list
@@ -175,6 +198,7 @@ under Lean's default heartbeat limit.
 | File | What it proves |
 | --- | --- |
 | `FamilyShape` | what a view is, and that a view on one atom more is among finitely many (`ext`) |
+| `FamilyBounds` | that all states of a cutoff shape satisfy the evaluator's range checks |
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
 | `FamilySeen` | the common witness and call rules for Boolean and set expressions |
@@ -186,6 +210,11 @@ under Lean's default heartbeat limit.
 | `FamilyIdle` | share witnesses for repeated failed guards on the same state |
 | `FamilyPoint` | retained workers have the same views and pair test |
 | `FamilySafe` | `safe_every` |
+| `FamilyCells` | a simultaneous assignment for each value in a finite view |
+| `FamilyGuards` | checking that a guard returns a Boolean when either value suffices |
+| `FamilyCarry` | transferring an invariant test when the operands are unchanged |
+| `FamilyBranches` | independent checks of action alternatives, including progress |
+| `FamilyCellSteps` | step preservation for all assignments in a group |
 
 The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
@@ -254,14 +283,153 @@ once, including when a literal chooses the same member twice. A true
 on any view keeping the first `k + 1` members. For a positive literal
 `m`, Lean checks that `s.len() < m` gives the same result as a limit
 of `m - 1`, including when evaluation fails. The check uses a limit of
-zero for `s.is_empty()`. It needs a literal nonnegative bound and a
-set whose shape follows from a variable, field or map lookup.
+zero for `s.is_empty()`. It needs a literal nonnegative bound.
+The argument applies to a computed set if Lean proves the expression
+respects the same restriction, including any evaluation failure.
+
+In [dispatch](controls/dispatch.spock), both the guard and the invariant
+look at the union of the responders reached by radio or phone. The same
+person reached twice counts once. A call to a different person breaks
+the limit of one. The `prove-cutoff` recipe checks both versions.
 
 In `consensus::three_values`, a transition chooses one value. Two values
 would witness a failure of the author's `inv`, giving a cutoff of three.
 The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
+
+### Grouping finite views
+
+In [the roster](controls/roster.spock), admission requires the worker's
+own invitation. At each cutoff size, the same checks would run for all 64
+settings of the notice board. The checker can keep all six entries symbolic,
+even when an action changes one of them.
+
+For the declared-invariant check, each record field or total map entry
+can have its own finite cells. Lean checks that every value of the view
+has an assignment, then uses the V11 symbolic evaluator. A split checks
+every value of one cell. A leaf either rules out the precondition or checks
+the entire step, including faults, the deadlock setting and the invariant
+on every successor. Only a decided result can discharge a leaf.
+
+In [a lease handoff](controls/handoff_leases.spock), the new grants replace
+the old grants. When a group passes the entire successor check already,
+the proof can use its hypothesis that the input satisfies the invariant
+without splitting on the old grants. All starts and all successors still
+have to establish the invariant. If the run needs a split or fails, the
+checker can still exclude input states that violate the invariant.
+
+In [lease renewal](controls/renewals.spock), each client's renewal
+depends on its own pending bit. The checker can split several inputs
+separately for each alternative, including each element of an `any`.
+In [voyages](controls/voyages.spock), a sailor needs both a place on
+the roster and a licence. The second question is local to sailors
+on the roster. At each split the checker divides a budget of 24 local
+cases among the children. A question that exceeds the remaining budget
+goes back to the whole group.
+Every case of every alternative must run without faults and preserve the
+invariant on every successor. To rule out deadlock this way, at least
+one alternative must have a successor under **every** case of its
+split. Different portions of a group may use different alternatives.
+For [pilot sessions](controls/sessions.spock) the start action requires
+an inactive session and the end action an active one. Splitting that
+flag lets each case establish its own successor while the assignment
+bits stay local to the third action. Each split still covers the entire
+domain, with all alternatives checked again on every child.
+
+The independent check and the joint check share the search allowance
+across all sizes. Either must cover the whole size it proves.
+
+For [confirmation records](controls/confirmations.spock), filing and
+confirming an entry writes the same value to both maps. This settles
+the equality for that member directly. For other members the checker
+can use equality from the input invariant. Lean checks every element
+of the output domain. If a test is carried over, it must come from
+an actual element of the input domain with the same operator and equal
+operands. A new element cannot pass just because an old one did.
+
+For [a shipment](controls/shipments.spock), both implications about
+the parcel must hold. The checker treats conjunction and implication as
+the source evaluator does, through conditional expressions. It considers
+both paths that could give the required Boolean on the input. It must
+establish the same guard and result on the output for each such path.
+It can rule out a path only with evidence that the input guard or
+result has the opposite value. An undecided test gives no such evidence.
+
+In [the port signals](controls/signals.spock), a reverse update would
+lose agreement, but it requires an input outside the authored invariant.
+The checker can exclude an unsuccessful alternative only on assignments
+where Lean establishes that the input fails the invariant. A pending
+question about the input needs a split. Enabling that update between
+distinct ports gives a violation on two ports.
+
+In [the scanner model](controls/scanners.spock), each new reading gets
+a review mark. A marked reading satisfies the implication whether or
+not it differs from the baseline. Lean checks that both operands of
+the comparison evaluate successfully. The guard therefore returns a
+Boolean. Only then can agreement of both paths establish the result
+without deciding which path runs. An unsupported or faulty guard
+cannot be skipped this way.
+
+In [reader notices](controls/notices.spock), the invariant requires
+a notice when an edition changes and the reader has not muted notices.
+After a notice, the implication holds for either value of the mute bit.
+Lean checks that the operand of a negation yields a Boolean even when
+its value depends on a cell. An invalid operand leaves the question open.
+
+For a set of flat values, one Boolean cell selects each possible
+element in order. Every subset used by a view has such a selection.
+In [the parcel model](controls/parcels.spock), this covers two sets of
+couriers and a fixed set of possible badges per courier. Delivery depends
+on collection by the same courier. A change to the badges can leave their
+membership bits symbolic.
+
+The evaluator can request a membership test of an unknown value, or a
+comparison involving several cells. In [the readings model](controls/readings.spock),
+recording the current connection flag in a set asks the first kind of
+question. The checker tries every value of the flag. For a comparison it
+splits a finite input with more than one value. The evaluator must still
+resolve the question on each branch.
+
+For [operator shifts](controls/shifts.spock), working requires both
+training and a license. If local checks do not settle all questions,
+the checker can divide a group across several proof parts. At a split
+Lean checks the actual request and the complete list of child cases.
+A joint check can put up to 24 group nodes in one proof part. When
+alternatives split their own inputs, a single node can already check
+up to 24 local assignments per alternative. Each outer split then gets
+a separate proof part so the kernel can release temporary results.
+For example, [manifests](controls/manifests.spock) checks a label
+against one of six possible cargo declarations before shipping.
+The `prove-cutoff` recipe also rejects permission to ship based
+on the label of another crate.
+
+The search has 10,000 group nodes across all sizes. If it runs out
+of nodes or a question remains unresolved, the command tries the
+explicit pool.
+The cutoff, initial-state check, lift to arbitrary size and specialization
+to the original claim are shared. The `prove-cutoff` recipe also checks
+the copy that admits a worker on someone else's invitation.
+
+### Fixed integer ranges
+
+In [admissions](controls/admissions.spock), each holder has a level in
+`0..=2`. The number of holders varies. Their levels keep the same values
+in every view. The cutoff checker includes every integer between the
+declared endpoints in the finite cases.
+
+For a bounded state, Lean checks a second obligation. It compares the
+proposed shape with the program's erased state type and constructor
+table at arbitrary population size. Each range must fit inside the
+declared bounds. A record must have the right fields, and a table
+whose key type was erased must pass the check at each entry. A part with
+no declared bound is erased to `never` by the reader. This proves
+the evaluator's `within` check on each state preserved by the cutoff
+proof, even when the authored invariant ignores a field.
+
+The CLI recipe `prove-cutoff` checks both endpoints. It rejects
+crediting another holder, as well as writing a level below zero or
+above two while the authored invariant still holds.
 
 ### Maps indexed by a fixed enumeration
 
@@ -282,14 +450,81 @@ in the source.
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
 
+### Rebuilding a map over fixed keys
+
+A comprehension may compute a different entry for each fixed key.
+The input list must contain the constructors in order and the pair
+must reuse the bound key unchanged. Lean checks the value expression
+with that key added to the local frame. It follows the evaluator's
+ordered collection of pairs up to a fault or gap, or proves that the
+result is a total table with related entries at every key. This
+requires keeping all keys.
+
+In `controls/catalog.spock` each verified editor can publish a selected
+entry and sign the catalog. The invariant says a signed catalog has
+at least one published entry. The `prove-cutoff` recipe rejects a copy
+in which an unverified editor can sign an empty catalog.
+
+### Rebuilding the worker map
+
+In a returned state, a comprehension can emit a pair for each worker.
+Its key must be the bound worker, and its value must pass the local
+expression check in that worker's environment. On success, every view
+computes the corresponding entries for the workers it retains. If a row
+faults or hits a gap, the view needs to keep the first failing worker.
+Restriction preserves order, so all earlier retained rows still succeed
+and evaluation stops with the same kind of failure. A constructor also
+stops at the first failing field. This costs at most one extra worker
+for a failure across all fields and none for a successful return.
+
+The CLI recipe `prove-cutoff` checks both a call that initializes every
+member's report (`controls/reports.spock`) and an update that depends
+on which clerk is issuing a form (`controls/filings.spock`). It rejects
+one copy that lets a member sign a blank report based on another
+member's work, and another that lets a clerk issue a receipt using
+another clerk's registration.
+
+### Function calls inside values
+
+The local expression checker follows a call when it can infer the shape
+of every argument. Lean checks the function lookup in the same program
+text for each population size. It evaluates the arguments in the caller
+and the body with just the arguments in reverse order. The check spends
+one level of fuel for the call. A gap or fault in an argument is still a
+gap or fault, even when the function ignores it.
+
+In `controls/worker_inspections.spock` a nullary function clears a fixed map
+at initialization and after each inspection. A two-argument function
+updates a worker's result. The `prove-cutoff` recipe also checks that
+a worker cannot sign off using another worker's result.
+
+A lookup in a literal map can use a separate rule. Lean checks that
+the key has the same value on both sides of a restriction and that
+every row contains a value that can stay unchanged at the requested
+shape. Both lookups follow the same rows in order. A missing key
+faults on both sides and still blocks a proof of fault freedom.
+
+In [riders](controls/riders.spock), a fixed map gives the zone for
+each plan. A change of plan must update the same rider's pass. The
+`prove-cutoff` recipe also tries a copy that updates another pass.
+
 ### Comparing entire maps
 
 A difference at a fixed key survives a view if equality at that key
 survives in both directions. `comparable_eq` proves this for maps with
 fixed keys, recursively down to flat values. The proof uses the map's
-total constructor order. A worker map can lose its only differing
-entry, so it cannot use this rule. Neither can a set, whose relation
-describes membership.
+total constructor order. A set's relation describes membership and
+does not justify this equality check.
+
+A map indexed by workers can lose its only differing entry. In a guard
+or invariant, `compare_tables` keeps one worker where the two maps
+differ. Equal maps need no extra worker. Lean checks both expressions
+at the same map shape, including faults and gaps, and requires that
+equality at each retained row survives restriction in both directions.
+In [relays](controls/relays.spock), the two maps record delivery and
+receipt. Marking every message as delivered while recording only one
+receipt first breaks agreement at a different relay. The `prove-cutoff`
+recipe checks both versions.
 
 In `controls/panel.spock` an inspector can seal a panel if it equals the
 all-off map. Resetting checks inequality. The `prove-cutoff` recipe also
@@ -301,7 +536,8 @@ panel already sealed by another inspector.
 An `any` over a literal list can choose the same value in every view. The
 checker tries Boolean and local field shapes and requires every value to be
 its own view at the selected shape (`Sh.still`). It then checks the body at
-that shape. A particular result, fault or gap needs only the witnesses of
+that shape. If the body fails to check, the checker tries the remaining
+shapes. A particular result, fault or gap needs only the witnesses of
 that alternative. To see that no choice has a step, Lean combines the
 witnesses for *all* the alternatives, including none for an empty list.
 
@@ -311,6 +547,25 @@ color set stays fixed. Letting another station’s readiness bypass the guard
 allows a finished batch to lack its base color. This rule does not apply
 to a powerset that grows with the population.
 
+In [ports](controls/ports.spock) either permission also fits the first two
+tags of the status type. Updating the permission map requires the narrower
+shape. The same recipe checks that only ports with permission can activate
+and rejects a copy that lets a different port supply permission.
+
+### Passing values to actions
+
+Action arguments can include constructors such as `Some(t)` and `None`.
+When an expression does not specify its own shape, the checker tries
+shapes from the local context and Boolean. The same constructor tag may
+fit several shapes. A candidate works only if the argument checks at that
+shape and the callee checks with it in its frame. Lean checks the argument
+evaluations, including a fault or gap before the callee runs. Both the
+step and deadlock analyses use this rule.
+
+In `controls/tokens.spock`, the two token colors and the optional token
+share a constructor tag. An action records both grants and revocations.
+The `prove-cutoff` recipe rejects a copy where one operator can obtain a
+token on another operator's training.
 ### Set intersection and difference
 
 For each retained element, membership agrees in both inputs. The
@@ -424,6 +679,18 @@ The `prove-cutoff` recipe checks both quantifiers in a screening policy.
 Allowing a rejected visitor to pass because another visitor was never
 rejected breaks the invariant with two visitors.
 
+### Choosing a fixed set
+
+A list of groups can be literal even when no state field holds a
+group. The checker also tries sets of the same local shapes after
+its original candidates. It still checks that each literal is its
+own view before using the shape for the body.
+
+In [teams](controls/teams.spock) a desk indexes a table of workers.
+A team is a fixed set of desks. An action chooses a team and the
+invariant quantifies over the teams. The CLI recipe `prove-cutoff`
+also tries counting another worker's signature.
+
 ### Quantifying over a fixed list
 
 For `all` and `exists` over a literal list Lean checks the same condition
@@ -433,10 +700,50 @@ stopping at the head and paying for a continuing head plus the rest of
 the list. Lean follows the original order up to the first deciding element,
 fault or gap. An empty list needs no witness.
 
+If the same constructor tags fit several types, the checker tries each
+candidate until both the domain and the body check at the same shape.
+In [inspections](controls/inspections.spock), the two checkpoint tags
+also fit the first two train phases. Membership of a checkpoint in a
+train's inspection record needs the checkpoint shape. The `prove-cutoff`
+recipe checks the guard and the invariant and rejects a copy that lets
+one train depart on another's record.
+
 In `controls/clearances.spock` the guard asks whether any required code is
 missing. The invariant checks every code for everyone who entered. Letting
 a colleague's clearances count violates the invariant with two employees.
 The CLI recipe `prove-cutoff` checks both versions.
+
+An action can also choose a member of a set whose element type stays
+fixed. The set may change from step to step. For a given state, Lean
+checks that each choice remains available on the view. For deadlock,
+every choice on the view must come from the full state, and the body
+must stay idle without extra workers. An empty set gives no step even
+when the body always succeeds.
+
+In [gates](controls/gates.spock), an empty pass set enables loading passes.
+The next step chooses a pass and a gate. The `prove-cutoff` recipe checks
+that only prepared gates open. It also tries a copy that lets one gate use
+another's preparation and a copy stuck with no passes.
+
+### Quantifying over sets of fixed values
+
+The evaluator stops `all` at the first false result and `exists` at the
+first true one. An earlier fault or gap stops either loop. Membership
+alone cannot justify visiting the same prefix. Lean checks that fixed
+sets have distinct members in increasing value order. Small views also
+enumerate these sets in that order. Equal membership then gives the
+same list on both sides, even when the set changes from step to step.
+
+Continuing to the next member must require no extra workers. The first
+decisive member needs only the witnesses of its body. An empty domain
+returns true for `all` and false for `exists`. A raw list of several
+fixed values must pass through set construction before this check can
+use it as a set.
+
+In [switches](controls/switches.spock) a guard looks for a blue light.
+The invariant relates each light to every switch. The `prove-cutoff`
+recipe checks a set built in reverse order and rejects a copy that lets
+one switch use another's latch.
 
 ### Matching a local enum
 

@@ -201,6 +201,15 @@ private def sharedGuard (j : Job) : IO Unit := do
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
+  let ev := fun n => sev c.base.prog cube n [.cell 0]
+  for e in [Core.lit (.int 7), .var 0] do
+    let .need .stuck := ev 0 e | throw (.userError "evaluated an expression without fuel")
+  let .ok (.val (.int 7)) := ev 1 (.lit (.int 7)) | throw (.userError "lost a literal at fuel one")
+  let .ok (.cell 0) := ev 1 (.var 0) | throw (.userError "lost a symbolic local at fuel one")
+  let .need .stuck := ev 1 (.var 1) | throw (.userError "read past the local environment")
+  let same := Core.op .eq [.lit (.int 7), .lit (.int 7)]
+  let .need .stuck := ev 1 same | throw (.userError "an operator skipped its argument fuel")
+  let .ok (.val (.bool true)) := ev 2 same | throw (.userError "lost a decided equality")
   let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
   -- The first unresolved operand wins, even if a later one would fault.
   let operand := fun (e : Core) => match e with

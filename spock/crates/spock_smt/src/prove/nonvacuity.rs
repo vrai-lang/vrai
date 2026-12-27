@@ -10,7 +10,7 @@ use crate::{
     encode::{Branch, Encoded, Skolem, smt_and, smt_or},
     prove::{
         Cti, Failure, ObligationKind, ProveOptions, ProveOutcome, ProveReport, UnknownObligation,
-        attach_transcript_on_err, replace_ident,
+        attach_transcript_on_err, checked_sat, replace_ident,
     },
     solver::{CheckSat, Session},
     source::Source,
@@ -64,7 +64,7 @@ fn run(
             .send(&enc.preamble)
             .and_then(|()| session.send(assumptions))
             .and_then(|()| session.send(body))
-            .and_then(|()| session.check_sat());
+            .and_then(|()| checked_sat(&mut session, &enc.preamble, assumptions, body));
         let answer = attach_transcript_on_err(result, &session)?;
         Ok::<_, String>((answer, session))
     };

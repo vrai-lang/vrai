@@ -1,0 +1,27 @@
+type Shard;
+const A: Shard;
+struct State { data: Map<Shard, Map<Int, Int>>, links: Map<(Shard, Shard), Bool>, seen: Bool }
+impl State {
+    action init() -> State {
+        State {
+            data: { s -> { i -> 9 for i in {3} } for s: Shard },
+            links: { (s, t) -> false for s: Shard, t: Shard },
+            seen: false,
+        }
+    }
+    action mark(self) -> State {
+        require self.data[A].contains_key(3) && !self.links[(A, A)];
+        Self { ..self, seen: true }
+    }
+    fn present(self) -> Bool { all s: Shard { self.data[s].keys() == {3} } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good {
+    type Shard = {a, b};
+    const A = a;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::present];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::present, State::unseen]; }

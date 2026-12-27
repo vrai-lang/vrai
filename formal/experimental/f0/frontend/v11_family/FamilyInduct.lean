@@ -269,15 +269,15 @@ structure Steady (P : Nat → Program) (t : Script) (next : Nat) (invs : List Na
   terminal : ∀ N, (P N).terminal = none
   ranged : ∀ N, 0 < N → ∀ v, Is N t.S v → Ranged (P N) v
 
-theorem Uniform.steady {P : Nat → Program} {t : Script} {next : Nat} {invs : List Nat} (U : Uniform P t.fs t.ts next invs t.stuck) :
-    Steady P t next invs where
+theorem Uniform.steady {P : Nat → Program} {t : Script} {next : Nat} {invs : List Nat} (U : Uniform P t.fs t.ts next invs t.stuck)
+    (plain : ∀ N, (P N).bounded = false) : Steady P t next invs where
   funcs := U.funcs
   acts := U.acts
   next := U.next
   invariants := U.invariants
   deadlock := U.deadlock
   terminal := U.terminal
-  ranged N _ _ _ on := by rw [U.bounded N] at on; cases on
+  ranged N _ _ _ on := by rw [plain N] at on; cases on
 
 /-- A state of the kind of `t` on which all clauses hold. -/
 def Kept (P : Nat → Program) (t : Script) (N : Nat) (v : V) : Prop := Is N t.S v ∧ ∀ e ∈ t.clauses, Holds (P N).prog N v e
@@ -371,10 +371,11 @@ theorem walk {P : Nat → Program} {t : Script} {next init : Nat} {invs : List N
       Cb g (List.mem_append_right _ (sub g m))⟩, qs, e1, q, mq, ν, B', G⟩
 
 theorem safe_symbolic {P : Nat → Program} {K : Nat → List Constraint} {t : Script} {next init : Nat} {invs : List Nat}
-    (U : Uniform P t.fs t.ts next invs t.stuck) (free : ∀ N, K N = []) (c : Settled t invs next init) :
+    (U : Uniform P t.fs t.ts next invs t.stuck) (plain : ∀ N, (P N).bounded = false)
+    (free : ∀ N, K N = []) (c : Settled t invs next init) :
     ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
-  obtain ⟨vs, starts, some_, first, go⟩ := walk U.steady c N pos
+  obtain ⟨vs, starts, some_, first, go⟩ := walk (U.steady plain) c N pos
   refine ⟨vs, starts, some_, ?_⟩
   unfold Context.Safe
   simp only [free]

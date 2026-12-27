@@ -1,0 +1,41 @@
+// Clients can ask for a lease or renew it. Each grant assigns
+// both permissions together. A new request releases the prior grant.
+type Client;
+
+struct State {
+    pending: Set<Client>,
+    readers: Set<Client>,
+    writers: Set<Client>,
+}
+
+impl State {
+    action init() -> State {
+        State { pending: {}, readers: {}, writers: {} }
+    }
+
+    action next(self) -> State {
+        any r: Client {
+            any {
+                State { pending: self.pending | {r}, readers: {}, writers: {} },
+                any w: Client {
+                    require r == w;
+                    require r in self.pending;
+                    Self { ..self, readers: {r}, writers: {w} }
+                },
+            }
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all r: Client, w: Client {
+            r in self.readers && w in self.writers ==> r == w
+        }
+    }
+}
+
+model renewals {
+    type Client = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+}

@@ -69,6 +69,7 @@ example : arith .add true 64 9223372036854775807 1 = .fault := by rfl
 def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
+    if g.function?.isSome then constPassK x n env rest later else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       if g.name == x then match t with
@@ -139,6 +140,8 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
           · rfl
         · rfl
     unfold constPassK constPass
+    split
+    · exact constPass_known low high next k
     rw [step]
     generalize (do
         let t ← typeOf env depth g.type
@@ -248,7 +251,7 @@ def front (plan : Loading.Plan) (extra : List (FilterKind × String)) (es : List
     | _ => throw (.frame "refinement map")
   let more ← Load.of (extra.mapM fun (kind, name) => predicateNamed env owner name kind)
   let linked ← Load.of <|
-    link env ([(true, init), (true, next)] ++
+    linkModel env ([(true, init), (true, next)] ++
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   pure ({
       scope := coverageOf plan, prog := { linked with defs }, next, invariants := invs

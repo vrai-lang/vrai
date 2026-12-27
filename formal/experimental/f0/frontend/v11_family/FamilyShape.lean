@@ -23,6 +23,7 @@ variable [Elems]
 `table` is a map from all workers, and `keyed` is a map from a fixed enumeration. -/
 inductive Sh where
   | bool
+  | range (lo hi : Int)
   | atom
   | data (rows : List (List Sh))
   | set (s : Sh)
@@ -34,6 +35,7 @@ inductive Sh where
 mutual
 def Sh.same : Sh → Sh → Bool
   | .bool, .bool | .atom, .atom => true
+  | .range a b, .range c d => a == c && b == d
   | .data a, .data b => Sh.sameRows a b
   | .set a, .set b | .table a, .table b | .covered a, .covered b => Sh.same a b
   | .keyed m a, .keyed n b => (m == n) && Sh.same a b
@@ -51,6 +53,12 @@ end
 mutual
 theorem same_sh : ∀ {s t : Sh}, s.same t = true → s = t
   | .bool, t, h => by cases t <;> first | rfl | cases h
+  | .range a b, t, h => by
+    cases t with
+    | range c d =>
+      obtain ⟨lo, hi⟩ := Bool.and_eq_true_iff.mp h
+      rw [eq_of_beq lo, eq_of_beq hi]
+    | _ => cases h
   | .atom, t, h => by cases t <;> first | rfl | cases h
   | .data a, t, h => by
     cases t with
@@ -98,7 +106,7 @@ def tab (n : Nat) (f : Nat → V) : List V := (List.range n).map fun i => pairOf
 mutual
 /-- No map and no set inside: a kept value and its view determine each other. -/
 def Sh.flat : Sh → Bool
-  | .bool | .atom => true
+  | .bool | .range .. | .atom => true
   | .data rows => Sh.flatRows rows
   | _ => false
 def Sh.flatRows : List (List Sh) → Bool
@@ -109,26 +117,16 @@ def Sh.flatAll : List Sh → Bool
   | s :: ss => s.flat && Sh.flatAll ss
 end
 
-mutual
-/-- A value of this shape that mentions no atom, so that it is its own view. A set must be of a flat shape. -/
-def Sh.still : Sh → V → Bool
-  | .bool, v => match v with | .bool _ => true | _ => false
-  | .data rows, v => match v with | .con t vs => Sh.stillAt rows t vs | _ => false
-  | .set s, v => match v with | .list xs => s.flat && xs.all (Sh.still s) | _ => false
-  | _, _ => false
-def Sh.stillAt : List (List Sh) → Nat → List V → Bool
-  | [], _, _ => false
-  | r :: _, 0, vs => Sh.stillAll r vs
-  | _ :: rs, t + 1, vs => Sh.stillAt rs t vs
-def Sh.stillAll : List Sh → List V → Bool
-  | [], vs => vs.isEmpty
-  | s :: ss, vs => match vs with | v :: vs => Sh.still s v && Sh.stillAll ss vs | [] => false
-end
+/-- The same inclusive range as the source evaluator. It does not depend on the worker count. -/
+def rangeEntries (lo hi : Int) : List V :=
+  match rangeSet lo hi true with
+  | .ok (.list xs) => xs
+  | _ => []
 
 mutual
 /-- A value of this shape has a view whatever atoms are kept: single atoms occur in it only inside a set. -/
 def Sh.whole : Sh → Bool
-  | .bool => true
+  | .bool | .range .. => true
   | .atom => false
   | .data rows => Sh.wholeRows rows
   | .set s => s.flat
@@ -142,6 +140,25 @@ def Sh.wholeAll : List Sh → Bool
   | s :: ss => s.whole && Sh.wholeAll ss
 end
 
+mutual
+/-- A value of this shape that mentions no atom, so that it is its own view. A set must be of a flat shape. -/
+def Sh.still : Sh → V → Bool
+  | .bool, v => match v with | .bool _ => true | _ => false
+  | .range a b, v => mem v (rangeEntries a b)
+  | .data rows, v => match v with | .con t vs => Sh.stillAt rows t vs | _ => false
+  | .set s, v => match v with
+    | .list xs => s.flat && xs.all (Sh.still s) && (!s.whole || (V.list xs).same (.list (toSet xs)))
+    | _ => false
+  | _, _ => false
+def Sh.stillAt : List (List Sh) → Nat → List V → Bool
+  | [], _, _ => false
+  | r :: _, 0, vs => Sh.stillAll r vs
+  | _ :: rs, t + 1, vs => Sh.stillAt rs t vs
+def Sh.stillAll : List Sh → List V → Bool
+  | [], vs => vs.isEmpty
+  | s :: ss, vs => match vs with | v :: vs => Sh.still s v && Sh.stillAll ss vs | [] => false
+end
+
 /-! ## The view -/
 
 def FixedMembers (s : Sh) (xs : List V) : Prop :=
@@ -150,8 +167,30 @@ def FixedMembers (s : Sh) (xs : List V) : Prop :=
 /-- Membership alone cannot justify a bound on the length of a set. An atom set
 contains only atoms of this instance, each at most once, in order for short-circuiting quantifiers. Fixed sets
 must not contain junk that membership at a related pair would miss. -/
-def ValidSet (N : Nat) (s : Sh) (xs : List V) : Prop :=
-  (s = .atom → Ascending xs ∧ ∀ v ∈ xs, v ∈ atoms N) ∧ FixedMembers s xs
+structure ValidSet (N : Nat) (s : Sh) (xs : List V) : Prop where
+  atomsOnly : s = .atom → Ascending xs ∧ ∀ v ∈ xs, v ∈ atoms N
+  fixed : FixedMembers s xs
+  ordered : s.whole = true → Ascending xs
+
+/-- A fixed set is enumerated in value order. A view must preserve this
+order because a quantifier may stop at an earlier member. -/
+def orderedSet (s : Sh) (xs : List V) : List V :=
+  if s.whole then toSet xs else xs
+
+private theorem mem_ordered {s xs v} : v ∈ orderedSet s xs ↔ v ∈ xs := by
+  unfold orderedSet
+  split
+  · exact mem_toSet
+  · rfl
+
+private theorem valid_ordered {N s xs}
+    (a : s = Sh.atom → Ascending xs ∧ ∀ v ∈ xs, v ∈ atoms N) (f : FixedMembers s xs) :
+    ValidSet N s (orderedSet s xs) := by
+  refine ⟨?_, fun o v m => f o v (mem_ordered.mp m), ?_⟩
+  · rintro rfl; exact a rfl
+  · intro o
+    rw [orderedSet, ite_eq_left o]
+    exact toSet_ascending xs
 
 /-- Every member of any row has an owner among the retained workers. -/
 def Covers (N : Nat) (is : List Nat) (v : V) : Prop :=
@@ -161,6 +200,7 @@ def Covers (N : Nat) (is : List Nat) (v : V) : Prop :=
 mutual
 def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
   | .bool, v, w => ∃ b, v = .bool b ∧ w = .bool b
+  | .range a b, v, w => v = w ∧ v ∈ rangeEntries a b
   | .atom, v, w => ∃ j i, is[j]? = some i ∧ v = atomV i ∧ w = atomV j
   | .data rows, v, w => ∃ t vs ws, v = .con t vs ∧ w = .con t ws ∧ RelAt N is rows t vs ws
   | .set s, v, w => ∃ xs ys, v = .list xs ∧ w = .list ys ∧ ValidSet N s xs ∧ ValidSet is.length s ys ∧
@@ -204,6 +244,10 @@ theorem atomV_inj {i j} : atomV i = atomV j ↔ i = j := by
 mutual
 theorem rel_eq {N is} (W : Win N is) : ∀ {s : Sh} {x y x' y'}, s.flat = true → Rel N is s x y → Rel N is s x' y' →
     (x = x' ↔ y = y')
+  | .range .., _, _, _, _, _, h, k => by
+    obtain ⟨rfl, _⟩ := h
+    obtain ⟨rfl, _⟩ := k
+    rfl
   | .bool, x, y, x', y', _, h, k => by
     obtain ⟨a, rfl, rfl⟩ := h
     obtain ⟨b, rfl, rfl⟩ := k
@@ -251,6 +295,9 @@ mutual
 theorem rel_still {N is} : ∀ {s : Sh} {x y}, s.flat = true → s.whole = true → Rel N is s x y →
     s.still x = true ∧ s.still y = true
   | .bool, _, _, _, _, h => by obtain ⟨b, rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
+  | .range .., _, _, _, _, h => by
+    obtain ⟨rfl, m⟩ := h
+    exact ⟨mem_iff.mpr m, mem_iff.mpr m⟩
   | .atom, _, _, _, h, _ => by cases h
   | .covered _, _, _, h, _, _ => by cases h
   | .keyed _ _, _, _, h, _, _ => by cases h
@@ -288,6 +335,7 @@ theorem fixed_members {N is s} {xs : List V} (f : Sh.flat s = true) {ys : List V
 
 mutual
 theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true → Rel N is s v v
+  | .range .., _, h => ⟨rfl, mem_iff.mp h⟩
   | .bool, v, h => by
     cases v <;> first | exact ⟨_, rfl, rfl⟩ | cases h
   | .atom, _, h => by cases h
@@ -296,10 +344,15 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
   | .set s, v, h => by
     cases v <;> try cases h
     rename_i xs
+    obtain ⟨h, order⟩ := Bool.and_eq_true_iff.mp h
     have h := Bool.and_eq_true_iff.mp h
     have valid : ∀ k, ValidSet k s xs := by
       intro k
-      refine ⟨?_, fun _ => List.all_eq_true.mp h.2⟩
+      refine ⟨?_, fun _ => List.all_eq_true.mp h.2, fun o => ?_⟩
+      case refine_2 =>
+        simp only [o, Bool.not_true, Bool.false_or, same_iff, V.list.injEq] at order
+        rw [order]
+        exact toSet_ascending xs
       rintro rfl
       cases xs with
       | nil => simp [Ascending]
@@ -354,9 +407,10 @@ mutual
 /-- The values of a shape with `k` atoms. -/
 def values (k : Nat) : Sh → List V
   | .bool => [.bool false, .bool true]
+  | .range a b => rangeEntries a b
   | .atom => atoms k
   | .data rows => valuesAt k 0 rows
-  | .set s => (subs (values k s)).map .list
+  | .set s => (subs (orderedSet s (values k s))).map .list
   | .covered _ => []
   | .table s => (tabs (values k s) 0 k).map .list
   | .keyed m s => (@tabs atomElems (values k s) 0 m).map .list
@@ -378,6 +432,9 @@ theorem mem_tabs {vs : List V} {g : Nat → V} : ∀ {n a}, (∀ i, a ≤ i → 
 mutual
 /-- The view of a flat value is among the values. -/
 theorem rel_values {N is} : ∀ {s : Sh} {v w}, s.flat = true → Rel N is s v w → w ∈ values is.length s
+  | .range .., _, _, _, h => by
+    obtain ⟨rfl, m⟩ := h
+    exact m
   | .bool, _, _, _, h => by
     obtain ⟨b, _, rfl⟩ := h
     cases b <;> simp [values]
@@ -439,6 +496,7 @@ private theorem atom_filter (k : Nat) (p : V → Bool) :
 mutual
 theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
     ∃ w, w ∈ values is.length s ∧ Rel N is s v w
+  | .range .., v, _, h => ⟨v, h.2, h⟩
   | .bool, _, _, h => by
     obtain ⟨b, rfl, _⟩ := h
     exact ⟨.bool b, by cases b <;> simp [values], b, rfl, rfl⟩
@@ -451,15 +509,18 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
   | .set s, _, o, h => by
     obtain ⟨xs, _, rfl, _, vx, _⟩ := h
     classical
-    refine ⟨.list ((values is.length s).filter fun y => decide (∃ x ∈ xs, Rel N is s x y)), ?_,
-      xs, _, rfl, rfl, vx, ⟨?_, ?_⟩, ?_⟩
+    refine ⟨.list ((orderedSet s (values is.length s)).filter fun y => decide (∃ x ∈ xs, Rel N is s x y)), ?_,
+      xs, _, rfl, rfl, vx, ⟨?_, ?_, ?_⟩, ?_⟩
     · simp only [values, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
     · rintro rfl; exact atom_filter _ _
     · exact fixed_members (N := N) (is := is) (xs := xs) o fun _ m =>
         of_decide_eq_true (List.mem_filter.mp m).2
+    · intro whole
+      rw [orderedSet, ite_eq_left whole]
+      exact ascending_filter _ (toSet_ascending _)
     · intro x y r
-      simp only [List.mem_filter, decide_eq_true_eq]
+      simp only [mem_ordered, List.mem_filter, decide_eq_true_eq]
       constructor
       · exact fun m => ⟨rel_values o r, x, m, r⟩
       · rintro ⟨_, x', m, r'⟩
@@ -538,7 +599,7 @@ end
 mutual
 /-- A flat value that mentions only the first `k` atoms. -/
 def Sh.holds (k : Nat) : Sh → V → Bool
-  | .bool, _ => true
+  | .bool, _ | .range .., _ => true
   | .atom, v => match v with | .con j _ => Nat.blt j k | _ => false
   | .data rows, v => match v with | .con t vs => Sh.holdsAt k rows t vs | _ => false
   | _, _ => false
@@ -560,10 +621,10 @@ def entries (f : V → List V) : List V → List (List V)
 mutual
 /-- What a view on `k` atoms can be if one more atom is kept, the last in order. -/
 def ext (k : Nat) : Sh → V → List V
-  | .bool, w | .atom, w => [w]
+  | .bool, w | .range .., w | .atom, w => [w]
   | .data rows, w => match w with | .con t ws => (extAt k rows t ws).map (.con t) | _ => []
   | .set s, w => match w with
-    | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (old ++ new)
+    | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (orderedSet s (old ++ new))
     | _ => []
   | .covered _, _ => []
   | .keyed _ s, w => match w with
@@ -584,7 +645,7 @@ end
 
 mutual
 theorem holds_rel {N js i} : ∀ {s : Sh} {x y}, Rel N (js ++ [i]) s x y → s.holds js.length y = true → Rel N js s x y
-  | .bool, _, _, h, _ => h
+  | .bool, _, _, h, _ | .range .., _, _, h, _ => h
   | .atom, _, _, h, b => by
     obtain ⟨j, i', e, rfl, rfl⟩ := h
     have b : j < js.length := Nat.blt_eq.mp b
@@ -619,8 +680,8 @@ theorem mem_entries {f : V → List V} {g h : Nat → V} : ∀ {js : List Nat}, 
 
 private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool)
     (fixed : ∀ y, p y = true → s.whole = true → s.still y = true) :
-    ValidSet (k + 1) s (ys.filter (s.holds k) ++ ((values (k + 1) s).filter (!s.holds k ·)).filter p) := by
-  refine ⟨?_, ?_⟩
+    ValidSet (k + 1) s (orderedSet s (ys.filter (s.holds k) ++ ((values (k + 1) s).filter (!s.holds k ·)).filter p)) := by
+  refine valid_ordered ?_ ?_
   case refine_2 =>
     intro o v m
     rcases List.mem_append.mp m with old | new
@@ -652,7 +713,7 @@ private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool)
 mutual
 theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole = true → Fits N s v → Rel N js s v u →
     ∃ w, w ∈ ext js.length s u ∧ Rel N (js ++ [i]) s v w
-  | .bool, _, u, _, _, h => ⟨u, by simp [ext], h⟩
+  | .bool, _, u, _, _, h | .range .., _, u, _, _, h => ⟨u, by simp [ext], h⟩
   | .atom, _, _, o, _, _ => by cases o
   | .data rows, _, _, o, fits, h => by
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
@@ -664,8 +725,8 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
   | .set s, _, _, o, _, h => by
     obtain ⟨xs, ys, rfl, rfl, vx, vy, h⟩ := h
     classical
-    refine ⟨.list (ys.filter (s.holds js.length) ++ ((values (js.length + 1) s).filter (!s.holds js.length ·)).filter
-      fun y => decide (∃ x ∈ xs, Rel N (js ++ [i]) s x y)), ?_, xs, _, rfl, rfl, vx, ?_, fun x y r => ?_⟩
+    refine ⟨.list (orderedSet s (ys.filter (s.holds js.length) ++ ((values (js.length + 1) s).filter (!s.holds js.length ·)).filter
+      fun y => decide (∃ x ∈ xs, Rel N (js ++ [i]) s x y))), ?_, xs, _, rfl, rfl, vx, ?_, fun x y r => ?_⟩
     · simp only [ext, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
     · rw [List.length_append, List.length_singleton]
@@ -675,7 +736,7 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
     · have old := fun b => h x y (holds_rel r b)
       have val := rel_values o r
       rw [List.length_append] at val
-      simp only [List.mem_append, List.mem_filter, decide_eq_true_eq, Bool.not_eq_true']
+      simp only [mem_ordered, List.mem_append, List.mem_filter, decide_eq_true_eq, Bool.not_eq_true']
       constructor
       · intro m
         cases b : s.holds js.length y

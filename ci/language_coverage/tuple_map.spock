@@ -1,0 +1,19 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn mapped(self) -> Bool {
+        let table = {(x, y) -> x + self.n for (x, y) in {(1, 3), (2, 4)}};
+        table[(1, 3)] <= 2
+    }
+}
+
+model mapped_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::mapped];
+}
+model mapped_bad { ..mapped_ok; next = State::jump; }

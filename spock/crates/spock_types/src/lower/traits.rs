@@ -163,7 +163,8 @@ pub(crate) fn expand_models_graph(
     let Ok(graph) = crate::files::read_graph(file, path, root, files) else {
         return expand_models(file);
     };
-    let Ok(units) = super::units(file, path, &graph) else {
+    let options = crate::lower::LowerOptions::standard(true);
+    let Ok(units) = super::units(file, path, &graph, &options) else {
         return expand_models(file);
     };
     expand_models_units(&units)

@@ -16,7 +16,7 @@ from unittest import mock
 import prove
 from receipts import CacheError, Receipts, Trust, cache_build
 
-CHECKER = """import Lean
+CHECKER = """import Lean.Elab.Tactic.Decide
 open Lean Elab Term
 
 macro "kernel_rfl%" : term => `(by decide)
@@ -192,24 +192,36 @@ class ReceiptControls(unittest.TestCase):
                 prove.asked_trust()
 
     def test_a_group_at_the_memory_limit_goes_piece_by_piece(self) -> None:
-        claims = [f"known (big% 16 {n})" for n in range(6)]
-        # Importing Lean takes about 1,030 MB, one piece 1,140 in all, and the six together about 1,480.
+        # Importing all of Lean can leave too little room for even one tree on Linux.
+        # Use the smaller checker import and enough distinct trees to fill the group on macOS too.
+        claims = [f"known (big% 17 {n})" for n in range(18)]
         old, prove.MEMORY = prove.MEMORY, 1250
         try:
-            model, how = self.prove(claims=[*claims], each=6)
-            alone = {f"Step0Alone{i}" for i in range(6)}
+            model, how = self.prove(claims=claims, each=len(claims))
+            alone = {f"Step0Alone{i}" for i in range(len(claims))}
             self.assertEqual({k for k in how if k.startswith("Step")}, alone)
             # The group made no part of the proof, so its peak is not the proof's.
             self.assertEqual(model.peak, max(peak for name, (_, peak) in model.costs.items() if name != "Step0"))
             self.assertGreater(model.costs["Step0"][1], model.peak)
             # The next run does not try the group again.
-            model, how = self.prove(claims=[*claims], each=6)
+            model, how = self.prove(claims=claims, each=len(claims))
             self.assertEqual({how[k] for k in alone}, {"reused"})
             self.assertNotIn("Step0\t", (model.dir / "stages.tsv").read_text())
             with self.assertRaises(prove.OverMemory):
                 self.prove(claims=["known (big% 20 0)"])
         finally:
             prove.MEMORY = old
+
+
+class WriterDiagnostics(unittest.TestCase):
+    def test_long_state_does_not_hide_the_failed_obligation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            row = dict(entry="toy.spock", model="toy", exclusions="-", constraints="-", states="-")
+            model = prove.Model(row, dict(build=Path(tmp), out=Path(tmp), writer=Path(sys.executable)))
+            refusal = "a fact is lost in the step obligation, next = State::next\n  at " + "x=1 " * 200
+            with self.assertRaises(RuntimeError) as caught:
+                model.run("weakhint", ["-c", "import sys; sys.exit(sys.argv[1])", refusal], None)
+            self.assertIn(refusal.strip(), str(caught.exception))
 
 
 class Grouping(unittest.TestCase):

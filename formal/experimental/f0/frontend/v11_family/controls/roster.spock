@@ -1,0 +1,43 @@
+// Each worker needs an individual invitation. The shared notice board
+// can change independently and has no bearing on admissions.
+type Worker;
+type Notice;
+
+struct State {
+    invited: Map<Worker, Bool>,
+    admitted: Map<Worker, Bool>,
+    posted: Map<Notice, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            invited: { w -> false for w: Worker },
+            admitted: { w -> false for w: Worker },
+            posted: { n -> false for n: Notice },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any w: Worker { Self { ..self, invited: self.invited.update(w, true) } },
+            any w: Worker {
+                require self.invited[w];
+                Self { ..self, admitted: self.admitted.update(w, true) }
+            },
+            any n: Notice { Self { ..self, posted: self.posted.update(n, true) } },
+        }
+    }
+
+    fn admission(self) -> Bool {
+        all w: Worker { self.admitted[w] ==> self.invited[w] }
+    }
+}
+
+model roster {
+    type Worker = {alice, bob};
+    type Notice = {a, b, c, d, e, f};
+    init = State::init;
+    next = State::next;
+    invariants = [State::admission];
+}

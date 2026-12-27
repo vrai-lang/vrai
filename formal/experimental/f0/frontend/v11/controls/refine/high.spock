@@ -9,6 +9,13 @@ struct Small {
     x: 0..4,
 }
 
+fn seen(x: Int) -> Option<Int> { Some(x) }
+
+// The v1.1 elaborator does not take a question mark in the condition of an `if`.
+fn tried(x: Int) -> Option<Bool> {
+    if seen(x)? == x { Some(true) } else { None }
+}
+
 impl State {
     action zero() -> State {
         State { x: 0 }
@@ -57,9 +64,9 @@ impl State {
         self.up()
     }
 
-    // The v1.1 elaborator does not admit strings as set elements.
+    // It calls a function that the v1.1 elaborator does not read.
     action worded(self) -> State {
-        require {"a", "b"}.len() == 2;
+        require tried(self.x) == Some(true);
         self.up()
     }
 }

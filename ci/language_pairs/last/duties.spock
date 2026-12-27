@@ -1,0 +1,19 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn small(self) -> Bool { self.n < 2 }
+    fn unit(self, after: State) -> Bool { after.n == 1 - self.n }
+    fn safe() -> Temporal { !eventually(fn(s: State) { s.n == 2 }) }
+    fn key(self) -> Int { self.n + 1 }
+}
+model base { init = State::init; next = State::toggle; }
+model induction_ok { ..base; inductive = [State::small]; }
+model induction_bad { ..induction_ok; next = State::jump; }
+model monitored_ok { ..base; properties = [State::safe]; }
+model monitored_bad { ..monitored_ok; next = State::jump; }
+model unit_ok { ..base; step_properties = [State::unit]; }
+model unit_bad { ..unit_ok; next = State::jump; }
+model viewed_ok { ..base; view = State::key; invariants = [State::small]; }
+model viewed_bad { ..viewed_ok; next = State::jump; }

@@ -33,6 +33,13 @@ CONTROLS = HERE / "controls"
 SPECS = ROOT / "spock/specs"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
 
+HOLDERS = "fn holders(t: Task) -> Result<Set<Key>, Int> {\n    let k = holder(t)?;\n    Ok({k})"
+FLAGGED = """fn flagged(t: Task) -> Result<Key, Bool> {
+    match holder(t) { Ok(k) => Ok(k), Err(_) => Err(false) }
+}
+
+"""
+
 # Name, source, model, text to replace, replacement, reason the reader must give.
 SOURCES = [
     ("grouped match, one alternative missing", VALID, "grouped",
@@ -100,12 +107,11 @@ SOURCES = [
      "fn owner(t: Task) -> Bool {", "ambiguous declaration"),
     ("an Option question mark in a Result set literal", VALID, "early",
      "let k = holder(t)?;\n    Ok({k})", "Ok({owner(t)?})", "unknown constructor"),
-    ("a set literal propagating the wrong error type", VALID, "early",
-     "Result<Set<Key>, Int> {\n    let k = holder(t)?;\n    Ok({k})",
-     "Result<Set<Key>, Bool> {\n    Ok({holder(t)?})", "pattern type"),
-    ("question mark on another error type", VALID, "early",
-     "fn holders(t: Task) -> Result<Set<Key>, Int>", "fn holders(t: Task) -> Result<Set<Key>, Bool>",
-     "pattern type"),
+    # Only the error type of the helper is wrong. `early` still matches on the one that `holders` returns.
+    ("a set literal propagating the wrong error type", VALID, "early", HOLDERS,
+     FLAGGED + HOLDERS.replace("let k = holder(t)?;\n    Ok({k})", "Ok({flagged(t)?})"), "error type"),
+    ("question mark on another error type", VALID, "early", HOLDERS,
+     FLAGGED + HOLDERS.replace("holder(t)?", "flagged(t)?"), "error type"),
     ("match on a Result without Err", VALID, "early",
      "let k = holder(t)?;\n    Ok({k})", "match holder(t) { Ok(k) => Ok({k}) }", "match is not exhaustive"),
     ("a function with a built-in name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
@@ -134,6 +140,45 @@ SOURCES = [
      "let x: Nat = State::again();", "action type"),
     ("a fault in a range helper argument", CONTROLS / "bound_call.spock", "interval",
      "first()..past(1)", "first()..past(1 / 0)", "range bound fault"),
+    *((f"a range bound overflows: {name}", CONTROLS / "bound_overflow.spock", "within", old, new, "range bound overflow")
+      for name, old, new in (
+          ("the type of a constant", "(0 - 1)..=(MAX - 1)", "(0 - 1)..=(MAX + 1)"),
+          ("below, in the type of a constant", "(0 - 1)..=(MAX - 1)", "(-MAX - 2)..=(MAX - 1)"),
+          ("addition in a field", "x: (-2 * 3)..=(2 * 3)", "x: (-2 * 3)..=(MAX + 1)"),
+          ("only on the way", "x: (-2 * 3)..=(2 * 3)", "x: (-2 * 3)..=((MAX + 1) - MAX)"),
+          ("multiplication", "x: (-2 * 3)..=(2 * 3)", "x: (-2 * 3)..=(10000000000 * 10000000000)"),
+          ("a negative product", "x: (-2 * 3)..=(2 * 3)", "x: (MIN * 2)..=(2 * 3)"),
+          ("negation of the least integer", "x: (-2 * 3)..=(2 * 3)", "x: (-2 * 3)..=(-(-MAX - 1))"),
+          ("the end of a half-open range", "x: (-2 * 3)..=(2 * 3)", "x: (-2 * 3)..(MAX + 1)"),
+          ("the lower end", "x: (-2 * 3)..=(2 * 3)", "x: (MIN - 1)..=(2 * 3)"),
+          ("a set in a field", "Set<0..=(4 - 1)>", "Set<0..=(MAX + 1)>"),
+          ("an option in a map", "Option<(-1)..=(0 - -1)>", "Option<(-1)..=(0 - MIN)>"),
+          ("a payload", "One(0..=(1 + 2))", "One(0..=(MAX + 2))"),
+          ("a set in a named payload", "Set<0..=(2 + 2)>", "Set<0..=(MAX + 2)>"),
+          ("an alias", "(-MAX - 1)..=(-MAX)", "(-MAX - 2)..=(-MAX)"),
+          ("an alias that nothing names", "0..=(6 - 1)", "0..=(MAX + 1)"),
+          ("a generic alias that only an unnamed alias uses", "type NotNamed = 0..=(6 - 1);",
+           "type Held<T> = (T, 0..=(MAX + 1));\ntype NotNamed = Held<Int>;"),
+          ("a parameter of a function that nothing calls", "0..=(1 + 1)", "0..=(MAX + 1)"),
+          ("the result of a function that nothing calls", "0..=(1 * 4)", "0..=(MAX * 4)"),
+          ("the body of a function that nothing calls", "0..(5 - 2)", "0..(MAX - -2)"),
+          ("an action that nothing takes", "0..=(3 + 3)", "0..=(MAX + 3)"),
+          ("a branch that is never taken", "0..=(7 - 1)", "(MAX + 1)..=(MAX + 1)"),
+          ("a choice", "(three() * 2)..=(-(-6))", "(MAX + 1)..=(MAX + 1)"),
+          ("a call and one more", "(top() - 1)..=(top())", "(top() + 1)..=(top() + 1)"),
+          ("a negated call", "(top() - 1)..=(top())", "(top() - 1)..=(-(-top() - 1))"))),
+    # Spock reads these types before it knows a function.
+    *((f"a range bound calls a function: {name}", CONTROLS / "bound_overflow.spock", "within", old, new, "range bound")
+      for name, old, new in (
+          ("a field", "x: (-2 * 3)..=(2 * 3)", "x: (-2 * 3)..=three()"),
+          ("a set in a field", "Set<0..=(4 - 1)>", "Set<0..=three()>"),
+          ("a payload", "One(0..=(1 + 2))", "One(0..=three())"),
+          ("an alias", "(-MAX - 1)..=(-MAX)", "(-top())..=(-top())"),
+          ("an alias that nothing names", "0..=(6 - 1)", "0..=three()"),
+          ("a generic alias", "type NotNamed = 0..=(6 - 1);",
+           "type Held<T> = (T, 0..=three());\ntype NotNamed = Held<Int>;"))),
+    ("a range bound of another width", CONTROLS / "bound_overflow.spock", "within",
+     "0..=(6 - 1)", "0..=BYTE", "range bound type"),
     ("two imported constructors without a type", CONTROLS / "left_ctor.spock", "at_cs",
      "Cs == self.pc", "Cs == Cs", "modules: unresolved name Cs"),
     ("a constant with the name of an imported constructor", CONSTANT, "shared",
@@ -303,11 +348,20 @@ SOURCES += [
     own_ok("a match without the own Ok", "answered", "        Ok => true,\n", "", "match is not exhaustive"),
     own_char("an alias value compared with a character", SMALL, "self.word[i] != 'a'", "operand types"),
     own_char("a builtin constructor through an alias", SMALL, "Char::from_code(97) == None", "reserved name"),
+    own_char("a character pattern on an alias value", SMALL, "match self.word[i] { 'a' => true, _ => false }",
+             "pattern type"),
+    own_char("a string pattern on an alias value", SMALL, 'match self.word[i] { "a" => true, _ => false }',
+             "pattern type"),
+    own_char("a qualified pattern through an alias", SMALL, "match self.word[i] { Char::A => true, _ => false }",
+             "unknown constructor"),
+    own_char("a builtin constructor beside a character pattern", SMALL,
+             "match 'a' { 'a' => Char::from_code(97) == None, _ => false }", "reserved name"),
+    own_char("a matched character with the alias as its type", SMALL,
+             "let c: Char = 'a'; match c { 'a' => true, _ => false }", "type mismatch"),
     ("a bare Some for a source variant", CONTROLS / "option_names.spock", "paired",
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
      "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
-    own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "missing field"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
     own_char("an own alias Rational", "type Char = 0..SIZE;",
@@ -322,9 +376,6 @@ SOURCES += [
     own_rational("an Int made rational beside an own Rational",
                  "Rational::from_int(1) == Rational::from_int(1)", "call"),
     own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "call"),
-    own_rational("an own Rational that holds a string",
-                 'den: Int,\n    name: String,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2, name: "a" };',
-                 "missing field", "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
     own_rational("rounding an own Rational", "self.sum.floor() == 0", "method"),
     own_rational("ordering an own Rational", "HALF <= self.sum", "operator"),
     ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
@@ -569,6 +620,10 @@ SAFE_EDITS = [
      "fn same(c: parts::Color) -> parts::Color { c }\nfn more() -> Bool { same(Black) == parts::Color::White }\n"
      "fn dark() ->", 17, ".full"),
     ("a string beside an own Char", CONTROLS / "own_char.spock", "words", SMALL, '"ab".len() == 2', 13, ".full"),
+    ("character and string patterns beside an own Char", CONTROLS / "own_char.spock", "words", SMALL,
+     """match "aλ" { "a" => false, "aλ" => match "aλ"[1] { 'λ' => true, _ => false }, _ => false }""", 13, ".full"),
+    ("a range bound in a generic alias", CONTROLS / "bound_overflow.spock", "within", "type NotNamed = 0..=(6 - 1);",
+     "type Held<T> = (T, 0..=(6 - 1));\ntype NotNamed = Held<Int>;", 2, ".full"),
     ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
      "struct Box { r: Rational }", 1, ".full"),
     ("a set of structs that hold a string", TYPES, "elements", "struct Box { r: Int }",
@@ -588,6 +643,13 @@ SAFE_EDITS = [
      EMPTIES, f"{EMPTIES}\n    inputs = [];", 4,
      '(.projected [("inputs", 1), ("inductive", 5), ("step_properties", 6), '
      '("properties", 7), ("fairness", 8), ("symmetry", 9)] [])'),
+    ("the type String beside an own Char", CONTROLS / "own_char.spock", "words",
+     ["last: Char,", "last: 0 }", "last: c }"],
+     ["last: Char, name: String,", 'last: 0, name: "ab" }', "last: c, name: self.name }"], 13, ".full"),
+    ("an own Rational that holds a string", CONTROLS / "own_rational.spock", "halves",
+     ["den: Int,", "num: 1, den: 2 }", "den: self.den }", "num: 2, den: 4 }", "num: 2, den: 2 }"],
+     ["den: Int,\n    name: String,", 'num: 1, den: 2, name: "a" }', "den: self.den, name: self.name }",
+      'num: 2, den: 4, name: "a" }', 'num: 2, den: 2, name: "a" }'], 3, ".full"),
 ]
 
 # More models that the run must prove unchanged.
@@ -813,12 +875,17 @@ def base(source: Path, model: str) -> tuple[str, str, str]:
     return name, "ok" if good else "FAILED", kind
 
 
-def safe_edit(name: str, source: Path, model: str, old: str, new: str, states: int, scope: str) -> tuple[str, str, str]:
+def safe_edit(name: str, source: Path, model: str, old: str | list[str], new: str | list[str], states: int,
+              scope: str) -> tuple[str, str, str]:
+    """Several edits are two lists."""
     d = OUT / safe_name(name)
     text = source.read_text()
-    if text.count(old) != 1:
-        return name, "BROKEN", f"{text.count(old)} matches"
-    graph(d, source, text.replace(old, new))
+    edits = [(old, new)] if isinstance(old, str) else zip(old, new, strict=True)
+    for before, after in edits:
+        if text.count(before) != 1:
+            return name, "BROKEN", f"{text.count(before)} matches of {before}"
+        text = text.replace(before, after)
+    graph(d, source, text)
     found = search(d, model)
     if found.rpartition("\n")[2].split("\t")[:2] != ["safe", str(states)]:
         return name, "FAILED", found

@@ -1,0 +1,13 @@
+// pure-trait-law
+const FLIP: Bool;
+trait Join {
+    fn join(self, x: Self) -> Self;
+    law idem(a: Self) { a.join(a) == a }
+}
+impl Join for Bool {
+    fn join(self, x: Bool) -> Bool { (self || x) != FLIP }
+}
+
+fn defined() -> Bool { true }
+model law_ok { const FLIP = false; assumptions = [defined]; }
+model law_bad { const FLIP = true; assumptions = [defined]; }

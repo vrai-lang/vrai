@@ -1,0 +1,47 @@
+effect Counter {
+    action new() -> Self;
+    action advance(self, by: Int) -> (Self, Int);
+}
+struct Cell { n: Int }
+struct Double { n: Int }
+impl Counter for Cell {
+    action new() -> Cell { Cell { n: 0 } }
+    action advance(self, by: Int) -> (Cell, Int) {
+        let n = by - self.n;
+        (Cell { n }, n)
+    }
+}
+impl Counter for Double {
+    action new() -> Double { Double { n: 0 } }
+    action advance(self, by: Int) -> (Double, Int) {
+        let n = 2 * by - self.n;
+        (Double { n }, n)
+    }
+}
+struct State { counter: any Counter, last: Int }
+impl State {
+    action init() -> State {
+        let counter = Counter::new();
+        State { counter, last: 0 }
+    }
+    action tick(self, by: Int) -> State {
+        let (counter, last) = self.counter.advance(by);
+        State { ..self, counter, last }
+    }
+    action single(self) -> State { self.tick(1) }
+    action pair(self) -> State { self.tick(2) }
+    fn small(self) -> Bool { self.last < 2 }
+}
+
+// Change only the implementation bound to Counter.
+model binding_ok {
+    type Counter = Cell;
+    init = State::init;
+    next = State::single;
+    invariants = [State::small];
+}
+model binding_bad { ..binding_ok; type Counter = Double; }
+
+// Keep the implementation fixed and vary the argument to the stored receiver.
+model receiver_ok { ..binding_ok; }
+model receiver_bad { ..receiver_ok; next = State::pair; }

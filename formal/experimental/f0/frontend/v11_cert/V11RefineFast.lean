@@ -68,6 +68,11 @@ theorem follows_of_seen {r : Refined} {a xs w all} (h : mapsTo r a xs w = true)
   simp only [mapsTo, image] at h
   simp only [Refined.follows, image, after, h, Bool.or_true, Bool.and_self]
 
+def images (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ws : List V) : Bool :=
+  c.refined.all fun r => match r.look v with
+    | .ok (a, xs) => if bounded then ws.all (r.follows all a xs) else ws.all (mapsTo r a xs)
+    | _ => false
+
 def step (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ns : List Nat) : Bool :=
   let s := c.steps
   match s.context.base.look v with
@@ -77,10 +82,7 @@ def step (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ns : List Na
     let ws := if bounded then raw else ns.filterMap (fetch all)
     (if bounded then admitted s.context none v && FastC.lands s.context all (some v) raw ns
      else hits all raw ns) &&
-    (s.properties.isEmpty || ws.all (s.keeps v)) &&
-    c.refined.all fun r => match r.look v with
-      | .ok (a, xs) => if bounded then ws.all (r.follows all a xs) else ws.all (mapsTo r a xs)
-      | _ => false
+    (s.properties.isEmpty || ws.all (s.keeps v)) && images bounded c all v ws
   | _ => false
 
 def Stepped (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) : Prop :=
@@ -89,7 +91,7 @@ def Stepped (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) : Prop :=
 
 theorem step_sound {bounded c all v ns} (h : step bounded c all v ns = true) :
     Stepped bounded c all v := by
-  simp only [step] at h
+  simp only [step, images] at h
   split at h
   next ws look =>
     have same : (if bounded then ws else ns.filterMap (fetch all)) = ws := by
@@ -166,20 +168,68 @@ theorem covered {bounded c all} : ∀ {t s}, cover bounded c all t s = true → 
     simp only [cover, Bool.and_eq_true] at h
     exact Covered.node (covered h.1) (step_sound h.2.1) (covered h.2.2)
 
+/-! A wide row can retain every reduction of every step property until the
+kernel finishes the declaration. Split only that universal check. The raw
+transition must still hit the original slots in order, duplicates included. -/
+
+def targets (c : RefineContext) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  (ns.filterMap (fetch all)).all (c.steps.keeps v)
+
+theorem targets_append {c all v a b} (ha : targets c all v a = true) (hb : targets c all v b = true) :
+    targets c all v (a ++ b) = true := by
+  simp only [targets, List.filterMap_append, List.all_append, Bool.and_eq_true]
+  exact ⟨ha, hb⟩
+
+def mappedRow (c : RefineContext) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  match c.steps.context.base.look v with
+  | .ok (raw, none) => hits all raw ns && images false c all v (ns.filterMap (fetch all))
+  | _ => false
+
+theorem from_targets {c all v ns} (row : mappedRow c all v ns = true)
+    (checked : targets c all v ns.eraseDups = true) : Stepped false c all v := by
+  have kept : targets c all v ns = true := by
+    simp only [targets, List.all_eq_true, List.mem_filterMap, List.mem_eraseDups] at checked ⊢
+    exact checked
+  apply step_sound (ns := ns)
+  unfold mappedRow at row
+  split at row
+  next raw look =>
+    unfold targets at kept
+    simp only [step, look, Bool.false_eq_true, ↓reduceIte, kept, Bool.or_true, Bool.and_true]
+    exact row
+  next => cases row
+
+open Lean Elab Command in
+private partial def chunks (name : Name) (args : Array Expr) (ns : List Nat) : CommandElabM Expr := do
+  if ns.length ≤ 4 then
+    return ← proveReduction name (mkAppN (mkConst ``targets) (args.push (toExpr ns)))
+  let (a, b) := ns.splitAt (ns.length / 2)
+  let left ← chunks (name ++ `left) args a
+  let right ← chunks (name ++ `right) args b
+  return mkAppN (mkConst ``targets_append) (args ++ #[toExpr a, toExpr b, left, right])
+
+open Lean Elab Command in
+private def listedStep (name : Name) (here : Array Expr) (ns : List Nat) : CommandElabM Expr := do
+  let #[_, c, all, v] := here | throwError "expected a mapped state"
+  let checked ← chunks name #[c, all, v] ns.eraseDups
+  let args := #[c, all, v, toExpr ns]
+  return mkAppN (mkConst ``from_targets) (args ++ #[reduces (mkAppN (mkConst ``mappedRow) args), checked])
+
 open Lean Elab Command in
 /-- Use the existing slots and slice boundaries for all three obligations. -/
 elab "refineslice " bounded:ident path:str at_:str : command => do
   let (kind, mode) ← match bounded.getId with
     | `plain => pure (states, mkConst ``false)
+    | `listed => pure (perState, mkConst ``false)
     | `constrained => pure (perState, mkConst ``true)
-    | _ => throwError "expected plain or constrained"
+    | _ => throwError "expected plain, listed or constrained"
   let k := { kind with
     space := `F0.V11.Fast.Joint
     claim := ``Stepped
     check := ``step
     sound := ``step_sound
     context := [mode, mkConst `mapped] }
-  k.slice path.getString at_.getString
+  k.slice path.getString at_.getString (wide := if bounded.getId == `listed then some listedStep else none)
 
 end Fast.Joint
 

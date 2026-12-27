@@ -379,6 +379,8 @@ theorem constPass_acts {env} : ∀ {gs later env' rest}, constPass env gs later 
   | cons g gs ih =>
     intro later env' rest h
     unfold constPass at h
+    split at h
+    · exact ih h
     dsimp only at h
     split at h <;> try contradiction
     · exact (ih h :)
@@ -539,7 +541,7 @@ theorem loadWith_table {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   split at h <;> try contradiction
   cases h
-  exact ⟨_, linked, Load.of_ok table, rfl⟩
+  exact ⟨_, linked, linkModel_link (Load.of_ok table), rfl⟩
 
 /-- **The table runs the source.** An action of the program at the place of a callable is what that callable
 compiles to, or no step reaches it. With `operations_named` that says which bodies are the operations. -/

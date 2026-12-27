@@ -75,6 +75,7 @@ FEW = "    fn few(self) -> Bool { "
 LAST = "let last = next.sent;"
 FIRST = "fn(x) { x == 0 }) + count"
 LOCAL = "let g = self.sent;"
+ADDED = "fn(x) { x + g }).len() <= g"
 TAKE = "let (n, to) = self.net.recv();"
 PUSH = "got: self.got.push(to), net: n }"
 SOME = "[fair_tally via State::outside, silent via State::outside, tally via State::counted]"
@@ -118,7 +119,9 @@ SOURCES: list[Change] = [
      [(LAST, "let last = self.sent;")], "safe 18", None),
     ("the bound on what a callback captures is strict", "mail", "hg",
      [("fn(x) { x + g }).len() <= g", "fn(x) { x + g }).len() < g")], 'state ["false",2]', None),
-    ("a closure escapes", "mail", "hg", [(LOCAL, LOCAL + "\n        let f = fn(x: Int) { x };")],
+    ("a closure stays in a local", "mail", "hg", [(LOCAL, LOCAL + "\n        let f = fn(x: Int) { x };")],
+     "safe 17", None),
+    ("a closure escapes into a sequence", "mail", "hg", [(ADDED, ADDED + " && [fn(x: Int) { x }].len() == 1")],
      "refused generics: sorted_out: a closure escapes", "safe 17"),
     ("a sequence of handlers", "mail", "hg",
      [("count(self.got, " + FIRST, "count([self.net], fn(x) { true }) - 1 + count(self.got, " + FIRST)],
@@ -127,7 +130,7 @@ SOURCES: list[Change] = [
     ("the receiver is stale", "mail", "hgr", [(TAKE, TAKE.replace("(n, to)", "(m, too)") + "\n        " + TAKE)],
      "refused handlers: take: the instance of net is used twice", None),
     ("the old instance goes back", "mail", "hgr", [(PUSH, PUSH.replace("net: n", "net: self.net"))],
-     "refused handlers: take: net takes an instance", None),
+     "refused handlers: take: net keeps a stale instance", None),
     ("no instance goes back", "mail", "hgr", [(PUSH, PUSH.replace(", net: n", ""))],
      "refused handlers: take: net keeps a stale instance", None),
     ("the names of a pair are swapped", "mail", "hgr",

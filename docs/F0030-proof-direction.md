@@ -156,6 +156,17 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+For a
+[conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence),
+the experimental `prove --backend kernel` headline identifies the constrained
+implication on admitted fair runs. For each binding, all steps after its own
+cutoff must take that action or stutter. Under that premise the goal recurs.
+In JSON, `conditional_recurrence` carries the same occurrence, condition
+and premise as `result.receipt.conditional_recurrence`.
+A proved implication with an impossible premise is vacuous. An open sibling
+keeps the overall request incomplete even when the implication is proved.
+The CLI recipe `prove-recurrence` exercises these cases.
+
 The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
 For `voucher_life_cycle::three_vouchers`, [updates by one worker](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries)
 leave every other voucher’s view unchanged. One voucher suffices to
@@ -179,11 +190,61 @@ a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
 constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
 when each fixed key leads to a value whose equality survives restriction
-in both directions.
+in both directions. A [map comprehension](../formal/experimental/f0/frontend/v11_family/README.md#rebuilding-a-map-over-fixed-keys)
+can compute a new value for every fixed key. Lean checks the resulting
+table or the first failure in constructor order.
+For a [returned map over workers](../formal/experimental/f0/frontend/v11_family/README.md#rebuilding-the-worker-map),
+Lean checks each retained row and allows one extra worker to preserve
+the first fault or gap in the original order.
+
+For [function calls inside values](../formal/experimental/f0/frontend/v11_family/README.md#function-calls-inside-values),
+the cutoff checker verifies the arguments in the caller and the body
+in a fresh frame. Lean checks that both views use the same function
+text and the evaluator's remaining fuel.
+
+For a literal map, the cutoff proof can instead check that the lookup
+key and every possible result survive restriction unchanged. A missing
+key still faults. This rule does not assume that the map is total.
 
 For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
 the cutoff can include witnesses from every visited element. Lean checks
 the short-circuit order and that the same literals occur in every view.
+Choices can include [fixed sets](../formal/experimental/f0/frontend/v11_family/README.md#choosing-a-fixed-set)
+of local element types even when the state stores no such set.
+
+For [arguments passed to actions](../formal/experimental/f0/frontend/v11_family/README.md#passing-values-to-actions),
+the cutoff checker can try a local shape when a constructor alone leaves
+it ambiguous. Lean checks both the argument and the called action at
+that shape.
+For maps indexed by the varying workers, Lean can
+prove equality on every view and preserve inequality by keeping one
+differing key, with the same requirement on the values.
+
+For [groups of finite views](../formal/experimental/f0/frontend/v11_family/README.md#grouping-finite-views),
+the kernel can check many assignments to record fields and map entries
+together. For a set of flat values, a Boolean cell per possible element
+preserves membership and order in each view. Membership and linear
+comparisons can trigger a split over a finite input. Lean checks coverage of
+all child cases when the proof spans several parts. The step obligations
+at each size through the cutoff stay the same. A successor that
+establishes the invariant independently can leave the input fields
+symbolic. Each alternative can split several inputs independently,
+dividing a fixed allowance among the children at each split. Lean
+checks all cases for safety. For these independent alternatives the
+kernel checks each split on a shared input in a separate proof part.
+When deadlock freedom is requested, at least one
+alternative must guarantee a successor in all its cases. When that choice
+depends on a common input, Lean can check a different guarantee for
+each value of that input. A universal test on an output element can
+also follow from the same test on an input element when Lean checks
+equality of all its operands. For a conditional, Lean can check the
+guard and chosen result on each possible input path separately. A
+failed alternative may only be dismissed on inputs that Lean shows
+violate the declared invariant. If both branches of a conditional
+give the same Boolean, a proof that the guard itself returns a Boolean
+can suffice without choosing its value. This also works for negation
+when the operand provably returns a Boolean. The method remains
+`cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
@@ -228,18 +289,43 @@ The invariant check needs only enough workers to witness a failed clause.
 The kernel still checks transitions through the full bound, including any
 additional workers needed to witness a violation of successor closure.
 A choice from a fixed literal domain can use the same value in every view
-when Lean checks that each value is preserved by restriction. A deadlock
-then needs evidence for every alternative, including every fixed subset
-when the choice ranges over a fixed powerset.
+when Lean checks that each value is preserved by restriction. For values
+that fit several shapes, Lean checks the choice and the action body at
+the same candidate shape. A deadlock needs evidence for every alternative,
+including every fixed subset when the choice ranges over a fixed powerset.
 Set intersection and difference preserve membership at each retained
 element, so both can occur in guards and updates on this route.
+For a local operation with an unknown result shape, the checker can use
+an operand to propose one. It checks the full operation at that shape
+before extending the environment for steps and deadlock checks.
+For `all` and `exists` over fixed lists, overlapping constructor tags
+can give several candidate shapes. The checker accepts a candidate only
+when it fits every literal and supports the quantified body.
+An action that chooses from a set of fixed values can keep the same choice
+on every view. Lean checks membership in both directions, including when
+the set is empty, before using that fact to transfer steps and deadlocks.
+For [quantifiers over those sets](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-sets-of-fixed-values),
+Lean also checks the order of the members. It preserves the first
+decisive result, including an earlier fault or evaluation gap.
+A state can also store a worker directly in a record or enum field.
+Grouped checks reserve room for each stored reference in addition to
+the witnesses required for a bad step. A one-worker replay is available
+only when every state can be projected onto any one worker.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.
 
+The experimental cutoff checker can keep [fixed integer ranges](../formal/experimental/f0/frontend/v11_family/README.md#fixed-integer-ranges)
+in each worker's state. Lean checks that the integer cases cover all
+writes and that each case passes the declared bounds at every worker
+count. The `prove-cutoff` recipe rejects writes past either endpoint,
+even when the authored invariant would allow them.
+
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. A failed strict
 comparison `s.len() < m` with a positive literal needs `m` members.
+For a computed set such as a union, Lean first checks that evaluating
+the expression on a view preserves exactly the retained members.
 In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive
 sizes. The `live` model still has temporal and fairness settings outside

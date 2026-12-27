@@ -400,6 +400,43 @@ fn calc(n: Int) -> Option<Set<Int>> { let xs = {half(n)?, n}; Some(xs) }
     ("literal try preserves the inclusive range endpoint", HELP + """
 fn calc(n: Int) -> Option<Set<Int>> { Some(half(n)?..=n) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some((self.n / 2)..=self.n) })", SAFE, None),
+    ("record try returns Err before a later field", HELP + """
+struct Quote { fee: Int, amount: Int }
+fn quote(n: Int) -> Result<Quote, Int> {
+    Ok(Quote { amount: low(n)?, fee: 8 / (n - 3) })
+}
+""", "quote(self.n) == (if self.n == 2 { Ok(Quote { fee: -8, amount: 2 }) } else { Err(self.n) })",
+     SAFE, None),
+    ("record try evaluates later fields on success", HELP + """
+struct Quote { amount: Int, fee: Int }
+fn quote(n: Int) -> Option<Quote> { Some(Quote { amount: half(n)?, fee: 8 / (n - 2) }) }
+""", "quote(self.n).is_some()", FAULT, None),
+    ("record try propagates a missing spread base", """
+struct Quote { amount: Int, fee: Int }
+fn base(n: Int) -> Option<Quote> {
+    if n == 3 { None } else { Some(Quote { amount: n, fee: 0 }) }
+}
+fn quote(n: Int) -> Option<Quote> {
+    let q = Quote { ..base(n)?, fee: 8 / (n - 3) };
+    Some(q)
+}
+""", "quote(self.n) == (if self.n == 3 { None } else { Some(Quote { amount: self.n, fee: 8 / (self.n - 3) }) })",
+     SAFE, None),
+    ("record try retains the spread payload", """
+struct Quote { amount: Int, fee: Int }
+fn base(n: Int) -> Result<Quote, Int> { Ok(Quote { amount: n, fee: 1 }) }
+fn quote(n: Int) -> Result<Quote, Int> { Ok(Quote { ..base(n)?, fee: 0 }) }
+""", "quote(self.n) == Ok(Quote { amount: 2, fee: 0 })", FALSE, None),
+    ("record try skips shorthand names", HELP + """
+struct Reading { n: Int, value: Int }
+fn read(n: Int) -> Option<Reading> { Some(Reading { n, value: half(n)? }) }
+""", "read(self.n).is_none() == (self.n == 3)", SAFE, None),
+    ("record try never jumps ahead of the base", """
+struct Quote { amount: Int, fee: Int }
+fn base(n: Int) -> Quote { Quote { amount: n, fee: 8 / (n - 2) } }
+fn missing() -> Option<Int> { None }
+fn quote(n: Int) -> Option<Quote> { Some(Quote { ..base(n), amount: missing()? }) }
+""", "quote(self.n).is_none()", "unread gap: expression at AT", "error"),
     ("option propagates inside a generic call", """
 fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
 fn id<T>(x: T) -> T { x }
@@ -530,6 +567,19 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("collection find without a match", "", """
         let xs: Seq<Int> = [];
         xs.find(fn(x) { 1 / x > 0 }).is_none() && [1, 2].find(fn(x) { x > self.n }).is_none()""", SAFE, None),
+    ("relation frontier includes each seed and its cycle", "", """
+        let r = {(1, 2), (2, 1), (3, 4)};
+        r.reachable({1, 3, 5}) == {1, 2, 3, 4, 5} && r.reachable({}).is_empty()""", SAFE, None),
+    ("relation frontier distinguishes a set node from a set of nodes", "", """
+        let r = {({1}, {2}), ({2}, {3}), ({4}, {5})};
+        r.reachable({1}) == {{1}, {2}, {3}} &&
+        r.reachable({{1}, {4}}) == {{1}, {2}, {3}, {4}, {5}}""", SAFE, None),
+    ("relation frontier preserves a disconnected start", "", """
+        let r = {(1, 2), (2, 3)};
+        r.reachable({1, self.n}) == {1, 2, 3}""", FALSE, None),
+    ("relation frontier evaluates the seed even without edges", "", """
+        let r: Set<(Int, Int)> = {};
+        r.reachable({1 / (self.n - 2)}).is_empty()""", FAULT, None),
     ("relation projections remove duplicates", "", """
         let r = {(self.n, false), (self.n, true)};
         r.domain() == {self.n} && r.range() == {true, false} &&
@@ -586,6 +636,21 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
         let m = {"aé" -> 0, "z" -> 1}.update("a" ++ "é", self.n);
         let k = String::from_chars(['a', 'é']);
         m.len() == 2 && m[k] == self.n && m.remove(k).keys() == {"z"}""", SAFE, None),
+    ("text cluster boundaries use two scalars", "", """
+        let accent = Char::from_code(769).unwrap_or('x');
+        let s = String::from_chars(['e', accent]);
+        let i = self.n - 2;
+        s.len() == 2 && s.byte_len() == 3 && s[1] == accent &&
+        s.slice(0, i).concat(s.slice(i, 2)) == s &&
+        s.ends_with(accent.to_string()) && !s.contains("é")""", SAFE, None),
+    ("text cluster equality does not normalize", "", """
+        let accent = Char::from_code(769).unwrap_or('x');
+        let s = if self.n == 2 { "é" } else { "e".concat(accent.to_string()) };
+        s == "é" """, FALSE, None),
+    ("text cluster byte length is not a slice endpoint", "", """
+        let accent = Char::from_code(769).unwrap_or('x');
+        let s = String::from_chars(['e', accent]);
+        s.slice(0, self.n) == s""", FAULT, None),
     ("text indexes count scalars", "", """let s = "é水🦀a";
         s[self.n - 1] == s.chars()[self.n - 1] && s.slice(1, 3) == "水🦀" """, SAFE, None),
     ("text index past the end", "", '"é"[1] == \'a\'', FAULT, None),
