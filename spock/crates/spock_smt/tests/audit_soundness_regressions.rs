@@ -2437,3 +2437,40 @@ fn sequence_folds_filter_without_losing_repeated_elements() {
         }
     }
 }
+
+#[test]
+fn remainder_folds_keep_signs_and_check_later_arithmetic() {
+    let check = |step: &str, a: i64, b: i64, expected: i64| {
+        let source = format!(
+            r#"
+            fn reduce(x: Int, y: Int) -> Int {{
+                if y == 0 {{ x }} else {{ {step} }}
+            }}
+            struct State {{ result: Int }}
+            impl State {{
+                action init() -> State {{ State {{ result: reduce({a}, {b}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.result == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "reduce(y, x % y)";
+    for (x, y, n) in [(36, 15, 3), (36, -15, -3), (-7, 0, -7)] {
+        assert_eq!(check(step, x, y, n), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(step, 36, -15, 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("reduce(y, x % y) + 1 / (y - 6)", 36, 15, 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let (pr, sym) = check("reduce(y, x % 8)", 3, 3, 3);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
