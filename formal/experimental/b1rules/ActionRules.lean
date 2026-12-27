@@ -134,6 +134,48 @@ theorem block {p sp : Span}
   | zero => omega
   | succ j => exact run r j (by omega) depth
 
+/-- The producer emits two complementary guards for an action conditional.
+A fault in the test leaves both branches empty and the combined fault set. -/
+theorem branch {test : Expr} {p sp : Span} {t}
+    (guarded : Emitted (.method cs) ctx l env.vars test .flag q 256 (some .bool) t)
+    (bound : 2*q.expanded ≤ fuel)
+    (yes : Sequence cs ctx l env fuel (fun c ys => Machine.walk hs true d c ys a) ss a)
+    (no : Walks cs ctx hs l env.vars d fuel b) :
+    Walks cs ctx hs l env.vars (d+1) (fuel+1) (.mk (.if_ test (.mk ss a p) (some b)) sp) := by
+  obtain ⟨x,rx,tx,runX⟩ := yes
+  obtain ⟨y,ry,ty,runY⟩ := no
+  have read : Machine.expression l true (Flat.names env.vars) (some .bool) test = some t :=
+    guarded.read
+  refine ⟨Machine.chooseBranch t x y,?_,?_,?_⟩
+  · rw [Machine.walk]
+    simp only [read,rx,ry,bind,Option.bind_some] <;> rfl
+  · intro Γ scope
+    obtain ⟨_,shape,ev,_⟩ := guarded.infer scope Machine.Signatures.empty
+    cases Option.some.inj shape
+    obtain ⟨left⟩ := tx scope
+    obtain ⟨right⟩ := ty scope
+    exact ⟨.either (.require ev left) (.require (.negate ev) right)⟩
+  · intro s ρ rel j enough depth
+    obtain _ | j := j
+    · omega
+    have seen := (guarded.uniform rel).run [] j (by omega) depth (fun _ => none)
+    change Related .flag _ (t.evalIn depth (fun _ => none) ρ) at seen
+    dsimp only
+    rw [SourceSem.run]
+    simp only [Machine.chooseBranch,Machine.Step.run,Machine.Term.eval,Machine.Term.evalIn]
+    generalize SourceSem.eval j ctx s test = src,
+      t.evalIn depth (fun _ => none) ρ = dst at seen ⊢
+    cases seen with
+    | fault => exact empty true
+    | ok same =>
+      cases same with
+      | flag f =>
+        cases f
+        · exact runY rel j (by omega) depth
+        · change Agrees cs ctx (execute ctx ss a j s) (Machine.together (x.run depth ρ) ([],false))
+          simp only [Machine.together,List.append_nil,Bool.or_false]
+          exact runX rel j (by omega) depth
+
 /-- Alternatives keep source order and repetitions. Every arm runs, also
 beside an arm that faults. -/
 theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])

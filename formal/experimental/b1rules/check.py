@@ -68,6 +68,15 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
     ("toggle", HERE / "toggle.spock", None),
     ("calls", HERE / "calls.spock", None),
     (
+        "actionIf",
+        HERE / "calls.spock",
+        (
+            CALLS,
+            "if 7 / self.b > 1 { let n = self.b; require n == 3; "
+            "any { self.bump(), self.bump() } } else { self.flip() }",
+        ),
+    ),
+    (
         "division",
         HERE / "calls.spock",
         ("7 % self.a in {0, 1}", "self.b in {0, 1} && 7 / self.a in {0, 1}"),
