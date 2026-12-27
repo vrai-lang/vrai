@@ -1158,6 +1158,16 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .component e i a => do pure (.component (← sub e) i a)
       | .index a b => do pure (.index (← sub a) (← sub b))
       | .unary o e => do pure (.unary o (← sub e))
+      | .binary .in_ a b => do
+        -- A context-dependent set takes its type from the probe instead.
+        if needsContext depth b || every c.free.unnamed deep (.expr a) then
+          pure (.binary .in_ (← sub a) (← sub b))
+        else
+          let b ← sub b
+          let want := match (elaborator elabFuel (← c.env)).inf ls none b with
+            | .ok (_, .set t) => some (probe t)
+            | _ => none
+          pure (.binary .in_ (← go c ls want a) b)
       | .binary o a b => do
         let h := match o with | .and | .or | .implies => some Ty.bool | _ => none
         pure (.binary o (← go c ls h a) (← go c ls h b))

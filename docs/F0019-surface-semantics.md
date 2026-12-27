@@ -682,6 +682,11 @@ For example, appending `missing<T>() -> Option<T>` to a sequence of
 optional integers determines `T` as `Int`. The ordinary argument and
 storage checks still apply.
 
+In `missing() in seen`, a set of optional commands gives the generic
+call its result type. The reader uses Spock's membership rule, so a
+probe of a set of natural numbers may be negative. An empty set still
+gets its type from the expression on the left.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
