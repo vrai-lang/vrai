@@ -243,6 +243,24 @@ accepts. Other subtrees keep their ordinary bound. Sharing affects only
 the proof that there is no step. Faults and successors keep their original
 bounds, and a gap in a restricted view still fails the check.
 
+Two guards may also use opposite answers to the same test. Suppose one
+guard can fail only if `e` is false, and the other is `c && !e`. If both
+returned false, `c` must have returned false. Keep the first guard's
+witnesses and those for the failure of `c`. If only one returned false,
+keep its own witnesses. The checker tries adjacent pairs of distinct
+calls in either order. Lean checks structural identity of the repeated
+expression and uses evaluation at a common larger fuel to rule out
+conflicting Boolean results. A fault or gap cannot stand in for a
+false guard.
+
+In [poll](controls/poll.spock), the members can vote until someone
+vetoes or everyone agrees. Two members suffice for the deadlock check.
+Changing the veto test in just the polling action blocks the second
+vote after a single Yes. The CLI recipe `prove-cutoff` checks this
+deadlock and rejects publication after just one Yes. A second change
+uses distinct tests for a veto and a withdrawal. The deadlock now
+requires one Yes, one No and one outstanding vote.
+
 ### When a worker updates only its own entries
 
 A top-level choice of worker normally costs one witness, in addition to
@@ -269,8 +287,9 @@ In [two-phase commit with a backup](../../../../../spock/specs/two_phase_btm.spo
 each resource manager writes only its own entries. The two transaction
 managers can update shared state. A successor needs at most one
 witness besides the two for a failed pair check. With the shared
-guard and short-circuit rules, three managers suffice for the
-deadlock check too. The CLI recipe `prove-cutoff` checks fault freedom,
+guard and short-circuit rules, only two managers are needed for
+the deadlock check. If both decision guards fail, the common test
+for a committed manager must be false. The CLI recipe `prove-cutoff` checks fault freedom,
 deadlock freedom and `State::consistency` at every positive size and
 keeps `fairness@6` open. It also rejects a copy in which a resource
 manager can commit before the transaction manager decides.
