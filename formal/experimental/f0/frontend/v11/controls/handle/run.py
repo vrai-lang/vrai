@@ -121,6 +121,9 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+CHOOSE_NET = ("self.net.send(1)", "(if self.n == 0 { self.net } else { self.net }).send(1)")
+MATCH_NET = ("let n = h.count();", """let (g, _) = (match self.n == 0 { true => h, false => h }).send(1);
+        let n = g.count();""")
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -141,6 +144,20 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("trait receiver through if", "client", "m", [CLIENT_TRAIT, CHOOSE_NET], "safe 2", None),
+    ("trait receiver through match", "client", "m", [
+        CLIENT_TRAIT, MATCH_NET, ("net: h", "net: g"), ("self.n <= 1", "self.n == 0")],
+     'violation ["false",1]', None),
+    ("trait receiver cannot reuse a field after if", "client", "m", [
+        CLIENT_TRAIT, CHOOSE_NET, ("let n = h.count();", "let (g, _) = self.net.send(1); let n = h.count();")],
+     "refused pair: the instance of net is used twice", None),
+    ("trait receiver cannot reuse a local after match", "client", "m", [
+        CLIENT_TRAIT, MATCH_NET, ("net: h", "net: g"),
+        ("let n = g.count();", "let (k, _) = h.send(1); let n = g.count();")],
+     "refused pair: h is stale", None),
+    ("trait receiver checks the second arm", "client", "m", [
+        CLIENT_TRAIT, MATCH_NET, ("net: h", "net: g"), ("false => h", "false => self.net")],
+     "refused pair: the instance of net is used twice", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
