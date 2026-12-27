@@ -1168,7 +1168,6 @@ fn build_tasks(
             format!("(set-option :timeout {ms})\n{pre_block}")
         });
     // `pre_block` without the constraints, for the `relaxed` queries.
-    let typed_pre = pre_block.clone();
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
     for (i, ind) in enc.constraints.iter().chain(&enc.inductive).enumerate() {
@@ -1896,7 +1895,7 @@ fn build_tasks(
             }
             let relaxed = relaxed
                 .map(|r| format!("{r}(assert (not {}))\n", sp.smt))
-                .or_else(|| record_step_instance(enc, b, sp, &typed_pre, &branch_str));
+                .or_else(|| record_step_instance(enc, b, sp, &pre_core, &branch_str));
             body.push_str(step_in);
             writeln!(body, "(assert (not {}))", sp.smt);
             tasks.push(VcTask {
