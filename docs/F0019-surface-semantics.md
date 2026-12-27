@@ -718,9 +718,11 @@ The experimental f0 reader compares character and string patterns by
 the same scalar values as their literals. An arm must match the scrutinee
 type exactly. The pinned surface syntax has one raw pattern literal field
 (`bitVec`). The [JSON codec](../formal/Surface/Surface/Json.lean) uses a
-leading single or double quote there to distinguish a decoded character
-or string from a numeral. It rejects either prefix on a `BitVec` input and
-restores the original tag on output. Pipeline still refuses these patterns.
+leading single quote for a character, double quote for a string and
+`F` for a decimal. It rejects those prefixes on a `BitVec` input and
+restores the original tag on output. The static checker matches the
+literal type against the scrutinee, using its width or rational context
+for decimals. The Pipeline model checker refuses these tagged patterns.
 
 In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
 the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
