@@ -34,6 +34,18 @@ def main (args : List String) : IO Unit := do
   let counts ← ["fast_paxos", "simplified_paxos"].mapM fun file => check dump file "four_replicas"
   unless counts.all (· > 0) do throw (.userError "quantified conjuncts still split on occupancy")
   let c : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
+  -- Neither a known prefix nor a known suffix can decide the whole list.
+  let rows := Sv.pick [.lit true, .cell 0, .lit false, .lit true] [bool true, bool false, bool false, bool true]
+  unless (rows.elems c).isNone do throw (.userError "lost an undecided row")
+  let some [.val (.bool true), .val (.bool false), .val (.bool true)] := rows.elems (c.fix 0 (.bool true))
+    | throw (.userError "present row missing or reordered")
+  let some [.val (.bool true), .val (.bool true)] := rows.elems (c.fix 0 (.bool false))
+    | throw (.userError "absent row retained")
+  let marked : Cube := ⟨[.fin [.bool false], .fin [.bool true], .mark 0 [.bool false]], []⟩
+  let mixed := Sv.pick [.cell 1, .cell 2, .cell 0, .cell 0, .any [0, 1]]
+    ([1, 2, 3, 4, 5].map fun i => .val (.int i))
+  let some [.val (.int 1), .val (.int 2), .val (.int 5)] := mixed.elems marked
+    | throw (.userError "wrong rows after a mark, repeated cell or backward lookup")
   let domain := Sv.pick [.cell 0] [.val (.int 42)]
   let over := fun all (r : Sr) =>
     sOver c all (fun _ e => match e with | .var 0 => .ok domain | _ => r) [] (.var 0) (.var 1)
