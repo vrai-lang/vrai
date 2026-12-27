@@ -203,6 +203,8 @@ model m {
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
             (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
              "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+            (stages.with_name("admissions.spock"), "admissions", "Holder", "2", "scanned",
+             "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
@@ -235,6 +237,19 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        # Outside the declared range, even a write that satisfies scanned must fail.
+        with tempfile.TemporaryDirectory() as temp:
+            invalid = Path(temp) / "invalid.spock"
+            control = stages.with_name("admissions.spock").read_text()
+            for value in (-1, 3):
+                invalid.write_text(control.replace("update(i, 2)", f"update(i, {value})"))
+                run = subprocess.run([binary, "check", invalid, "--model", "admissions", "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+                need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
+                refused = prove(invalid, "admissions", "Holder", exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")

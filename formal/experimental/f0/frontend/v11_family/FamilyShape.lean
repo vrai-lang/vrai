@@ -23,6 +23,7 @@ variable [Elems]
 `table` is a map from all workers, and `keyed` is a map from a fixed enumeration. -/
 inductive Sh where
   | bool
+  | range (lo hi : Int)
   | atom
   | data (rows : List (List Sh))
   | set (s : Sh)
@@ -34,6 +35,7 @@ inductive Sh where
 mutual
 def Sh.same : Sh → Sh → Bool
   | .bool, .bool | .atom, .atom => true
+  | .range a b, .range c d => a == c && b == d
   | .data a, .data b => Sh.sameRows a b
   | .set a, .set b | .table a, .table b | .covered a, .covered b => Sh.same a b
   | .keyed m a, .keyed n b => (m == n) && Sh.same a b
@@ -51,6 +53,12 @@ end
 mutual
 theorem same_sh : ∀ {s t : Sh}, s.same t = true → s = t
   | .bool, t, h => by cases t <;> first | rfl | cases h
+  | .range a b, t, h => by
+    cases t with
+    | range c d =>
+      obtain ⟨lo, hi⟩ := Bool.and_eq_true_iff.mp h
+      rw [eq_of_beq lo, eq_of_beq hi]
+    | _ => cases h
   | .atom, t, h => by cases t <;> first | rfl | cases h
   | .data a, t, h => by
     cases t with
@@ -98,7 +106,7 @@ def tab (n : Nat) (f : Nat → V) : List V := (List.range n).map fun i => pairOf
 mutual
 /-- No map and no set inside: a kept value and its view determine each other. -/
 def Sh.flat : Sh → Bool
-  | .bool | .atom => true
+  | .bool | .range .. | .atom => true
   | .data rows => Sh.flatRows rows
   | _ => false
 def Sh.flatRows : List (List Sh) → Bool
@@ -109,10 +117,17 @@ def Sh.flatAll : List Sh → Bool
   | s :: ss => s.flat && Sh.flatAll ss
 end
 
+/-- The same inclusive range as the source evaluator. It does not depend on the worker count. -/
+def rangeEntries (lo hi : Int) : List V :=
+  match rangeSet lo hi true with
+  | .ok (.list xs) => xs
+  | _ => []
+
 mutual
 /-- A value of this shape that mentions no atom, so that it is its own view. A set must be of a flat shape. -/
 def Sh.still : Sh → V → Bool
   | .bool, v => match v with | .bool _ => true | _ => false
+  | .range a b, v => mem v (rangeEntries a b)
   | .data rows, v => match v with | .con t vs => Sh.stillAt rows t vs | _ => false
   | .set s, v => match v with | .list xs => s.flat && xs.all (Sh.still s) | _ => false
   | _, _ => false
@@ -128,7 +143,7 @@ end
 mutual
 /-- A value of this shape has a view whatever atoms are kept: single atoms occur in it only inside a set. -/
 def Sh.whole : Sh → Bool
-  | .bool => true
+  | .bool | .range .. => true
   | .atom => false
   | .data rows => Sh.wholeRows rows
   | .set s => s.flat
@@ -161,6 +176,7 @@ def Covers (N : Nat) (is : List Nat) (v : V) : Prop :=
 mutual
 def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
   | .bool, v, w => ∃ b, v = .bool b ∧ w = .bool b
+  | .range a b, v, w => v = w ∧ v ∈ rangeEntries a b
   | .atom, v, w => ∃ j i, is[j]? = some i ∧ v = atomV i ∧ w = atomV j
   | .data rows, v, w => ∃ t vs ws, v = .con t vs ∧ w = .con t ws ∧ RelAt N is rows t vs ws
   | .set s, v, w => ∃ xs ys, v = .list xs ∧ w = .list ys ∧ ValidSet N s xs ∧ ValidSet is.length s ys ∧
@@ -204,6 +220,10 @@ theorem atomV_inj {i j} : atomV i = atomV j ↔ i = j := by
 mutual
 theorem rel_eq {N is} (W : Win N is) : ∀ {s : Sh} {x y x' y'}, s.flat = true → Rel N is s x y → Rel N is s x' y' →
     (x = x' ↔ y = y')
+  | .range .., _, _, _, _, _, h, k => by
+    obtain ⟨rfl, _⟩ := h
+    obtain ⟨rfl, _⟩ := k
+    rfl
   | .bool, x, y, x', y', _, h, k => by
     obtain ⟨a, rfl, rfl⟩ := h
     obtain ⟨b, rfl, rfl⟩ := k
@@ -251,6 +271,9 @@ mutual
 theorem rel_still {N is} : ∀ {s : Sh} {x y}, s.flat = true → s.whole = true → Rel N is s x y →
     s.still x = true ∧ s.still y = true
   | .bool, _, _, _, _, h => by obtain ⟨b, rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
+  | .range .., _, _, _, _, h => by
+    obtain ⟨rfl, m⟩ := h
+    exact ⟨mem_iff.mpr m, mem_iff.mpr m⟩
   | .atom, _, _, _, h, _ => by cases h
   | .covered _, _, _, h, _, _ => by cases h
   | .keyed _ _, _, _, h, _, _ => by cases h
@@ -288,6 +311,7 @@ theorem fixed_members {N is s} {xs : List V} (f : Sh.flat s = true) {ys : List V
 
 mutual
 theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true → Rel N is s v v
+  | .range .., _, h => ⟨rfl, mem_iff.mp h⟩
   | .bool, v, h => by
     cases v <;> first | exact ⟨_, rfl, rfl⟩ | cases h
   | .atom, _, h => by cases h
@@ -354,6 +378,7 @@ mutual
 /-- The values of a shape with `k` atoms. -/
 def values (k : Nat) : Sh → List V
   | .bool => [.bool false, .bool true]
+  | .range a b => rangeEntries a b
   | .atom => atoms k
   | .data rows => valuesAt k 0 rows
   | .set s => (subs (values k s)).map .list
@@ -378,6 +403,9 @@ theorem mem_tabs {vs : List V} {g : Nat → V} : ∀ {n a}, (∀ i, a ≤ i → 
 mutual
 /-- The view of a flat value is among the values. -/
 theorem rel_values {N is} : ∀ {s : Sh} {v w}, s.flat = true → Rel N is s v w → w ∈ values is.length s
+  | .range .., _, _, _, h => by
+    obtain ⟨rfl, m⟩ := h
+    exact m
   | .bool, _, _, _, h => by
     obtain ⟨b, _, rfl⟩ := h
     cases b <;> simp [values]
@@ -439,6 +467,7 @@ private theorem atom_filter (k : Nat) (p : V → Bool) :
 mutual
 theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
     ∃ w, w ∈ values is.length s ∧ Rel N is s v w
+  | .range .., v, _, h => ⟨v, h.2, h⟩
   | .bool, _, _, h => by
     obtain ⟨b, rfl, _⟩ := h
     exact ⟨.bool b, by cases b <;> simp [values], b, rfl, rfl⟩
@@ -538,7 +567,7 @@ end
 mutual
 /-- A flat value that mentions only the first `k` atoms. -/
 def Sh.holds (k : Nat) : Sh → V → Bool
-  | .bool, _ => true
+  | .bool, _ | .range .., _ => true
   | .atom, v => match v with | .con j _ => Nat.blt j k | _ => false
   | .data rows, v => match v with | .con t vs => Sh.holdsAt k rows t vs | _ => false
   | _, _ => false
@@ -560,7 +589,7 @@ def entries (f : V → List V) : List V → List (List V)
 mutual
 /-- What a view on `k` atoms can be if one more atom is kept, the last in order. -/
 def ext (k : Nat) : Sh → V → List V
-  | .bool, w | .atom, w => [w]
+  | .bool, w | .range .., w | .atom, w => [w]
   | .data rows, w => match w with | .con t ws => (extAt k rows t ws).map (.con t) | _ => []
   | .set s, w => match w with
     | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (old ++ new)
@@ -584,7 +613,7 @@ end
 
 mutual
 theorem holds_rel {N js i} : ∀ {s : Sh} {x y}, Rel N (js ++ [i]) s x y → s.holds js.length y = true → Rel N js s x y
-  | .bool, _, _, h, _ => h
+  | .bool, _, _, h, _ | .range .., _, _, h, _ => h
   | .atom, _, _, h, b => by
     obtain ⟨j, i', e, rfl, rfl⟩ := h
     have b : j < js.length := Nat.blt_eq.mp b
@@ -652,7 +681,7 @@ private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool)
 mutual
 theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole = true → Fits N s v → Rel N js s v u →
     ∃ w, w ∈ ext js.length s u ∧ Rel N (js ++ [i]) s v w
-  | .bool, _, u, _, _, h => ⟨u, by simp [ext], h⟩
+  | .bool, _, u, _, _, h | .range .., _, u, _, _, h => ⟨u, by simp [ext], h⟩
   | .atom, _, _, o, _, _ => by cases o
   | .data rows, _, _, o, fits, h => by
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h

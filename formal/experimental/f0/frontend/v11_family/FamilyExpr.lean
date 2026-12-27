@@ -263,7 +263,7 @@ private theorem comparable_eq {N is} (W : Win N is) :
     exact forall_congr' fun i => forall_congr' fun hi =>
       comparable_eq W (s := s) c (h i hi) (h' i hi)
   | .bool, _, _, _, _, c, r, r' | .atom, _, _, _, _, c, r, r'
-  | .data _, _, _, _, _, c, r, r' => rel_eq W c r r'
+  | .range .., _, _, _, _, c, r, r' | .data _, _, _, _, _, c, r, r' => rel_eq W c r r'
   | .table _, _, _, _, _, c, _, _ | .set _, _, _, _, _, c, _, _ => by cases c
 
 /-- Two values of one shape with equality preserved in both directions. -/
