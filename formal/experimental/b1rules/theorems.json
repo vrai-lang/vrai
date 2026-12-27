@@ -81,6 +81,13 @@
       "B1.V1.Actions.Rules.sole",
       "B1.V1.Actions.Rules.unique"
     ],
+    "RangeRule": [
+      "B1.V1.Actions.Rules.bindAll",
+      "B1.V1.Actions.Rules.inclusiveChoice",
+      "B1.V1.Actions.Rules.intervalOrder",
+      "B1.V1.Actions.Rules.runAll",
+      "B1.V1.Actions.Rules.sortedInts"
+    ],
     "RecordRule": [
       "B1.V1.Actions.Rules.Written.children",
       "B1.V1.Actions.Rules.Written.covers",
@@ -302,6 +309,9 @@
       "B1.V1.Actions.Rules.Controls.flagDraw_fault",
       "B1.V1.Actions.Rules.Controls.flagDraw_masked",
       "B1.V1.Actions.Rules.Controls.flagDraw_translates",
+      "B1.V1.Actions.Rules.Controls.inclusiveDraw_fault",
+      "B1.V1.Actions.Rules.Controls.inclusiveDraw_masked",
+      "B1.V1.Actions.Rules.Controls.inclusiveDraw_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

@@ -1,4 +1,5 @@
 import RecordRule
+import RangeRule
 
 /- One total reader for blocks, guards, bindings, choices, record results
    and terminal self calls. It returns the source fuel that suffices. The
@@ -61,6 +62,13 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       guard (Lex.fits z)
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
       return max 3 (← statements read (fun env => action read calls d env b)
+        {env with vars := bs} ss) + 1
+    | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
+        (.in_ (.mk (.range (.mk (.int a) _) (.mk (.int z) _) true) _)) _] (.block (.mk ss b _))) _ => do
+      guard (Lex.fits a)
+      guard (Lex.fits z)
+      let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
+      return max 2 (← statements read (fun env => action read calls d env b)
         {env with vars := bs} ss) + 1
     | .mk .selfValue _ => some 2
     | .mk (.method (.mk .selfValue _) m []) _ => do return max ((← calls m.text)+1) 2
@@ -157,6 +165,13 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       have seed := h.enter step (.int a) .int (.inl rfl) []
       exact chooseIntegers ha hz h step (sequence S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.int⟩ none) seed body)
+    · next x p q a i z j r k ss tail u sp =>
+      simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨_,ha,_,hz,bs,step,n,body,rfl⟩ := hit
+      cases (step_eq step).1
+      have seed := h.enter step (.int a) .int (.inr rfl) []
+      exact inclusiveChoice ha hz h step (sequence S (fun g h hit => ih g h hit)
+        (S.under g ⟨x.text,x.span,.int⟩ (some .int)) seed body)
     · cases hit
       exact stutter (S.schema g).nonempty
     · simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit

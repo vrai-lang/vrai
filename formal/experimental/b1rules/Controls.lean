@@ -473,6 +473,17 @@ theorem flagDraw_masked : SourceSem.step flagDrawCtx (bit true) =
 theorem flagDraw_fault : SourceSem.step flagDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def inclusiveDraw : Graph := graph% "inclusiveDraw"
+def inclusiveDrawCtx := ((ready inclusiveDraw "toggle").get (by decide +kernel)).1
+
+theorem inclusiveDraw_translates : Translates inclusiveDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce inclusiveDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem inclusiveDraw_masked : SourceSem.step inclusiveDrawCtx (bit true) =
+    .done [bit false,bit false,bit true,bit true,bit false] false := by rfl'
+theorem inclusiveDraw_fault : SourceSem.step inclusiveDrawCtx (bit false) =
+    .done [bit true,bit true,bit true,bit true] true := by rfl'
+
 def intChoice : Graph := graph% "intChoice"
 def intChoiceCtx := ((ready intChoice "toggle").get (by decide +kernel)).1
 
