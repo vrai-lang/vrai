@@ -1516,11 +1516,29 @@ def cert_nodes(term: object) -> int:
     return count
 
 
+def frame_cut(frame: object) -> int | None:
+    """Balance the children of a top-level move (Enc Frame and encCase in SymHint)."""
+    match frame:
+        case [0, _, _, _, _, [1, _, [_, _, *_] as children], _, _]:
+            sizes = [cert_nodes(child) for child in children]
+            total = sum(sizes)
+            left, best, cut = 0, total, None
+            for i, size in enumerate(sizes[:-1], 1):
+                left += size
+                difference = abs(total - 2 * left)
+                if difference < best:
+                    best, cut = difference, i
+            return cut
+        case _:
+            return None
+
+
 class SymbolicClaim(NamedTuple):
     family: str | None
     name: str
     test: str
     weight: int
+    proof: str = "kernel_rfl%"
 
 
 SymbolicParts = tuple[dict[str, tuple[set[str], str]], dict[str, list[SymbolicClaim]]]
@@ -1551,7 +1569,7 @@ def render_claims(claims: list[SymbolicClaim]) -> str:
         left = claims[i]
         i += 1
         if left.family is None or i == len(claims) or claims[i].family != left.family:
-            lines.append(f"theorem {left.name} : {left.test} = true := kernel_rfl%\n")
+            lines.append(f"theorem {left.name} : {left.test} = true := {left.proof}\n")
             continue
         right = claims[i]
         i += 1
@@ -1645,9 +1663,19 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
         return name
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
-        # Disjoint frame checks have no common run to share. Release each reduction separately.
-        names = [theorem(f"{name}{i}", f"decided (tables context.base.prog hint) {of} {a:d} {b:d}",
-                         cert_nodes(terms[a:b])) for i, (a, b) in enumerate(ranges)]
+        names = []
+        for i, (a, b) in enumerate(ranges):
+            test = f"decided (tables context.base.prog hint) {of} {a:d} {b:d}"
+            weight = cert_nodes(terms[a:b])
+            proof = "kernel_rfl%"
+            # A singleton larger than an even share of a batch cannot be cut between frames.
+            if b == a + 1 and weight > SYM_PART_NODES // SYM_PART_CLAIMS:
+                cut = frame_cut(terms[a])
+                if cut is not None:
+                    proof = (f"by\n  refine decided_halves {cut} (i := {a:d}) ?_ ?_\n"
+                             "  all_goals as_aux_lemma => exact kernel_rfl%")
+            names.append(f"{name}{i}")
+            pending.append(SymbolicClaim(None, names[-1], test, weight, proof))
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
