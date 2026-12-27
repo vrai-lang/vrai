@@ -34,19 +34,19 @@ def boundCost (read : Reads) (visit : Lex.Env → Expr → Option Nat) (env : Le
     guard (!es.isEmpty)
     return most (← es.mapM (visit env))
 
-private def endpoint (env : Lex.Env) (e : Expr) : Option Size := do
+private def integerItem (env : Lex.Env) (e : Expr) : Option Size := do
   let (v,q) ← Extension.read env [] true 127 e
   guard (v.kind == .int)
   guard (decide (q.height ≤ 255))
   return q
 
-private theorem endpointReads {u} (S : Scalars cs ctx read good) (g : good l env)
-    (h : Runtime (.method cs) env.vars ctx l s ρ) (hit : endpoint env e = some u) :
-    ∃ t, Emitted (.method cs) ctx l env.vars e .int u 255 (some .int) t := by
-  simp only [endpoint,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+private theorem integerItemReads {u} (want : Option Machine.Shape) (safe : want ≠ some .nat) (S : Scalars cs ctx read good) (g : good l env)
+    (h : Runtime (.method cs) env.vars ctx l s ρ) (hit : integerItem env e = some u) :
+    ∃ t, Emitted (.method cs) ctx l env.vars e .int u 255 want t := by
+  simp only [integerItem,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
   obtain ⟨⟨v,q⟩,lex,_,kind,_,room,rfl⟩ := hit
   rw [← show v.kind = .int from eq_of_beq kind]
-  exact Extension.compile (mode := .method cs) (S.fields g).1 h lex (of_decide_eq_true room) (by decide)
+  exact Extension.compile (mode := .method cs) (S.fields g).1 h lex (of_decide_eq_true room) safe
 
 def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → Expr → Option Nat
   | 0,_,_ => none
@@ -73,11 +73,14 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       let bs ← Lex.extend env.vars ⟨x.text,x.span,v.kind⟩
       return max (2*q.expanded+2) (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
-        (.in_ (.mk (.set [.mk (.int a) _,.mk (.int z) _]) _)) _] body) _ => do
-      guard (Lex.fits a)
-      guard (Lex.fits z)
+        (.in_ (.mk (.set [a,z]) _)) _] body) _ => do
+      guard (plainInt a)
+      guard (plainInt z)
+      let left ← integerItem env a
+      let right ← integerItem env z
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
-      return max 3 (← boundCost read (action read calls d) {env with vars := bs} body) + 1
+      return max (max (2*left.expanded) (2*right.expanded) + 2)
+        (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.range (.mk (.int a) _) (.mk (.int z) _) _) _)) _] body) _ => do
       guard (Lex.fits a)
@@ -86,8 +89,8 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       return max 2 (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.range a z true) _)) _] body) _ => do
-      let lo ← endpoint env a
-      let hi ← endpoint env z
+      let lo ← integerItem env a
+      let hi ← integerItem env z
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
       return max (max (2*lo.expanded) (2*hi.expanded) + 1)
         (← boundCost read (action read calls d) {env with vars := bs} body) + 1
@@ -203,12 +206,14 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
         (.inl rfl)
       exact drawScalar h step em (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,v.kind⟩ none) seed body)
-    · next x p q a i z j r k source sp =>
+    · next x p q a z r k source sp _ =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-      obtain ⟨_,ha,_,hz,bs,step,n,body,rfl⟩ := hit
+      obtain ⟨_,pa,_,pz,u,ha,v,hz,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
-      have seed := h.enter step (.int a) .int (.inl rfl) []
-      exact chooseIntegers ha hz h step (boundWalk S (fun g h hit => ih g h hit)
+      obtain ⟨_,left⟩ := integerItemReads none (by decide) S g h ha
+      obtain ⟨_,right⟩ := integerItemReads none (by decide) S g h hz
+      have seed := h.enter step (.int 0) .int (.inl rfl) []
+      exact chooseIntegers h step pa pz left right (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.int⟩ none) seed body)
     · next x p q a i z j inc r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
@@ -221,8 +226,8 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨u,lo,v,hi,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
-      obtain ⟨_,left⟩ := endpointReads S g h lo
-      obtain ⟨_,right⟩ := endpointReads S g h hi
+      obtain ⟨_,left⟩ := integerItemReads (some .int) (by decide) S g h lo
+      obtain ⟨_,right⟩ := integerItemReads (some .int) (by decide) S g h hi
       have seed := h.enter step (.int 0) .int (.inr rfl) []
       exact inclusiveChoice h step left right (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.int⟩ (some .int)) seed body)
