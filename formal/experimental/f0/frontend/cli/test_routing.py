@@ -587,16 +587,19 @@ class AttemptReasons(unittest.TestCase):
 
 
 class SymbolicRefusals(unittest.TestCase):
-    def refusal(self, detail: str, report: dict) -> str:
-        def setting(key: str, path: str, lo: int) -> dict:
+    def refusal(self, detail: str, report: dict, *, bare_override: bool = False) -> str:
+        def setting(key: str, path: str, lo: int, *, bare: bool = False) -> dict:
             span = dict(lo=lo, hi=lo + len(path))
             segments = [dict(text=name) for name in path.split("::")]
             expr = dict(kind=dict(Path=dict(segments=segments)), span=span)
-            return dict(Set=dict(key=dict(text=key), value=dict(kind=dict(Seq=[expr]))))
+            return dict(Set=dict(key=dict(text=key), value=expr if bare else dict(kind=dict(Seq=[expr]))))
 
         parent = dict(name=dict(text="base"), base=None, entries=[setting("constraints", "S::bound", 20)])
         model = dict(name=dict(text="bag"), base=dict(text="base"), span=dict(lo=50, hi=120),
                      entries=[setting("invariants", "S::safe", 90)])
+        if bare_override:
+            parent["entries"] = [setting("invariants", "S::always_ok", 20)]
+            model["entries"] = [setting("invariants", "S::breaks_step", 90, bare=True)]
         graph = dict(models=["base", "bag"], files=[dict(path="sample.spock", ast=dict(
             items=[dict(Model=parent), dict(Model=model)]))])
         check = runpy.run_path(str(HERE / "check.py"))
@@ -630,6 +633,13 @@ class SymbolicRefusals(unittest.TestCase):
         reason = self.refusal(detail, report)
         self.assertIn("start obligation", reason)
         self.assertIn("constraints[0] S::bound at sample.spock bytes 20..28", reason)
+
+    def test_bare_invariant_overrides_the_parent_list_in_a_step_refusal(self) -> None:
+        detail = "predicate 0 is lost: 0"
+        report = dict(phase="step", obligation=detail, refutes_model=False, lost=dict(invariant=0, clause=0))
+        reason = self.refusal(detail, report, bare_override=True)
+        self.assertIn("step obligation, invariants[0] S::breaks_step at sample.spock bytes 90..104, clause 0", reason)
+        self.assertNotIn("S::always_ok", reason)
 
     def test_a_different_or_unusable_writer_report_cannot_relabel_the_failure(self) -> None:
         detail = "predicate 7 is lost: 3: [6,[1,0]]"

@@ -483,8 +483,13 @@ def declarations(graph: dict, model: str) -> dict[str, list]:
     at = models.pop(model, None)
     while at is not None:
         for key, value in ((x["Set"]["key"]["text"], x["Set"]["value"]) for x in at["entries"] if "Set" in x):
-            if key in ("constraints", "invariants", "inductive") and "Seq" in value["kind"]:
-                stated.setdefault(key, value["kind"]["Seq"])
+            if key in ("constraints", "invariants", "inductive") and key not in stated:
+                kind = value["kind"]
+                # Even an unreadable override hides the inherited setting.
+                if "Seq" in kind:
+                    stated[key] = kind["Seq"]
+                else:
+                    stated[key] = [value] if "Path" in kind else []
         if at["base"] is None:
             break
         at = models.pop(at["base"]["text"], None)
