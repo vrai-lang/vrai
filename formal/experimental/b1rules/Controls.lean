@@ -379,4 +379,18 @@ theorem negativeGuard_equal : SourceSem.step negativeGuardCtx (row 3 3 true) =
 theorem negativeGuard_overflow : SourceSem.step negativeGuardCtx (row (-9223372036854775808) 3 true) =
     .done [row (-9223372036854775807) 3 true,row (-9223372036854775807) 3 true,row (-9223372036854775808) 3 false,row (-9223372036854775807) 3 true] true := by rfl'
 
+-- Singleton membership preserves a fault in the left operand.
+def singletonGuard : Graph := graph% "singletonGuard"
+def singletonGuardCtx := ((ready singletonGuard "calls").get (by decide +kernel)).1
+
+theorem singletonGuard_translates : Translates singletonGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce singletonGuard "calls").get (by decide +kernel)) (by rfl')
+theorem singletonGuard_hit : SourceSem.step singletonGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem singletonGuard_miss : SourceSem.step singletonGuardCtx (row 4 3 true) =
+    .done [row 5 3 true,row 5 3 true,row 4 3 false,row 5 3 true] false := by rfl'
+theorem singletonGuard_fault : SourceSem.step singletonGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

@@ -65,18 +65,20 @@ private theorem restored (xs : List SourceSem.Val) :
     (SourceSem.Vals.ofList xs).toList = xs := by
   induction xs <;> simp_all [SourceSem.Vals.ofList,SourceSem.Vals.toList]
 
-theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
+private theorem literalSetResult {mode bs ctx l s ρ a u ta sp rhs term costs vs ws}
     (x : Result mode bs ctx l s ρ a .int u ta)
-    (hi : Lex.fits i = true) (hj : Lex.fits j = true) :
-    Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
-      .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
-  have fuel {n} (h : 2 * (node [u,pairSize]).expanded ≤ n+1) :
+    (supported : ∀ n, SourceSem.support ctx s (n+2) (.mk (.binary .in_ a rhs) sp) = none)
+    (evidence : ∀ {Φ Γ}, Nonempty (Machine.ValueIn Φ Γ term (.set .int)))
+    (source : ∀ n, SourceSem.eval (n+2) ctx s rhs = .ok (.set (.ofList vs)))
+    (machine : ∀ depth δ env, Machine.Term.evalIn depth δ env term = .ok (.set ws))
+    (mem : ∀ z : Int, SourceSem.Val.int z ∈ vs ↔ TypedTLA.Val.int z ∈ ws) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a rhs) sp)
+      .flag (node [u,node costs]) (.member ta term) := by
+  have fuel {n} (h : 2 * (node [u,node costs]).expanded ≤ n+1) :
       2 * u.expanded ≤ n ∧ 2 ≤ n := by
-    simp only [pairSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+    simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
       List.foldr_nil] at h
     omega
-  have supported (n) : SourceSem.support ctx s (n+2)
-      (.mk (.binary .in_ a (pair i j p q r)) sp) = none := by rfl
   constructor
   · intro n hn
     cases n with
@@ -89,7 +91,7 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
   · intro Γ scope Φ
     obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
     cases Option.some.inj ht
-    obtain ⟨ys⟩ := pairEvidence i j p q (Γ := Γ) (Φ := Φ)
+    obtain ⟨ys⟩ := evidence (Γ := Γ) (Φ := Φ)
     exact ⟨.bool,rfl,⟨.member ev ys⟩⟩
   · intro xs n hn depth δ
     obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
@@ -97,9 +99,8 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
     obtain ⟨room,depthOK⟩ := fuel hn
     obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
     have run := x.run xs _ room depth δ
-    obtain ⟨vs,hc,mem⟩ := canon i j
-    rw [SourceSem.eval,supported,Machine.Term.evalIn,machinePair hi hj]
-    simp only [sourcePair hi hj hc]
+    rw [SourceSem.eval,supported,Machine.Term.evalIn,machine]
+    simp only [source]
     generalize SourceSem.eval (k+2) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at run ⊢
     cases run with
     | fault => exact .fault
@@ -107,12 +108,40 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
       cases same with
       | int z =>
         have agree : decide (SourceSem.Val.int z ∈ (SourceSem.Vals.ofList vs).toList) =
-            decide (TypedTLA.Val.int z ∈ TypedTLA.canonSet [.int i,.int j]) := by
-          simp [restored,mem,TypedTLA.mem_canonSet]
+            decide (TypedTLA.Val.int z ∈ ws) := by
+          simp [restored,mem]
         change Related .flag (.ok (.bool (decide (SourceSem.Val.int z ∈
           (SourceSem.Vals.ofList vs).toList)))) (.ok (.bool
-          (decide (TypedTLA.Val.int z ∈ TypedTLA.canonSet [.int i,.int j]))))
+          (decide (TypedTLA.Val.int z ∈ ws))))
         rw [agree]
         exact .ok (.flag _)
+
+theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
+    (x : Result mode bs ctx l s ρ a .int u ta)
+    (hi : Lex.fits i = true) (hj : Lex.fits j = true) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
+      .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
+  obtain ⟨vs,hc,mem⟩ := canon i j
+  exact literalSetResult x (fun _ => rfl) (pairEvidence i j p q)
+    (fun n => sourcePair hi hj hc ctx s n p q r) (machinePair hi hj p q)
+    (by intro z; simp [mem,TypedTLA.mem_canonSet])
+
+def single (i : Int) (p r : Span) : Expr := .mk (.set [.mk (.int i) p]) r
+
+def singleTerm (i : Int) (p : Span) : Machine.Term := .singleton (Flat.raw (.mk (.int i) p))
+
+theorem singleResult {mode bs ctx l s ρ a u ta i p r sp}
+    (x : Result mode bs ctx l s ρ a .int u ta) (hi : Lex.fits i = true) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (single i p r)) sp)
+      .flag (node [u,singletonSize]) (.member ta (singleTerm i p)) := by
+  refine literalSetResult (vs := [.int i]) (ws := [.int i]) x (fun _ => rfl) ?_ ?_ ?_ ?_
+  · intro Φ Γ
+    exact ⟨.singleton (.piece (.raw (t := .scalar .int) rfl rfl (.int i (.inl rfl))))⟩
+  · intro n
+    rw [single,SourceSem.eval]
+    simp only [SourceSem.support,SourceSem.mapM',literal hi] <;> rfl
+  · intro depth δ env
+    rw [singleTerm,Machine.Term.evalIn,machineLiteral hi]
+  · intro z; simp
 
 end B1.V1.Receiver.Extension
