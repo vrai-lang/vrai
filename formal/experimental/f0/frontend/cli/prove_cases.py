@@ -50,6 +50,8 @@ def main(binary: Path, group: str = "") -> None:
              "require i in self.radio;", "require exists j: Responder { j in self.radio };", 3),
             (gates, "gates", "Gate", "2", "prepared",
              "require self.ready[g];", "require exists h: Gate { self.ready[h] };", 2),
+            (stages.with_name("switches.spock"), "switches", "Switch", "2", "interlocked",
+             "require self.latched[i];", "require exists j: Switch { self.latched[j] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

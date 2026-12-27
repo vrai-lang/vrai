@@ -137,38 +137,6 @@ def widArms (f : Act → Option Wa) : List Act → Option Wa
     | some u, some w => some ⟨max u.to w.to, max u.x w.x⟩
     | _, _ => none
 
-/-- A changing set whose members stay the same on a view. -/
-def fixedDomain (n : Nat) (Γ : List Sh) (d : Core) : Option Sh :=
-  match inf n Γ d with
-  | some (.set s) => if s.whole then some s else none
-  | _ => none
-
-private def FixedChoices (N : Nat) (is : List Nat) (s : Sh) (xs ys : List V) : Prop :=
-  (∀ v ∈ xs, v ∈ ys ∧ Rel N is s v v) ∧ (∀ v ∈ ys, v ∈ xs ∧ Rel N is s v v)
-
-private theorem fixedDomain_rel {N is n Γ d env env' k s} {p q : Prog}
-    (h : fixedDomain n Γ d = some s) (le : n ≤ k)
-    (W : Win N is) (R : RelAll N is Γ env env') :
-    SameR (FixedChoices N is s) (elements (eval p k env (fill N d)))
-      (elements (eval q k env' (fill is.length d))) := by
-  unfold fixedDomain at h
-  split at h <;> try cases h
-  rename_i info
-  split at h <;> cases h
-  rename_i whole
-  have r := inf_rel (p := p) (q := q) W info k le env env' R
-  generalize eval p k env (fill N d) = x at r ⊢
-  generalize eval q k env' (fill is.length d) = y at r ⊢
-  cases x <;> cases y <;> first | exact r.elim | trivial | skip
-  obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
-  constructor
-  · intro v mem
-    have rel := still_rel W (vx.2 whole v mem)
-    exact ⟨(m v v rel).mp mem, rel⟩
-  · intro v mem
-    have rel := still_rel W (vy.2 whole v mem)
-    exact ⟨(m v v rel).mpr mem, rel⟩
-
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
@@ -389,8 +357,9 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         cases z <;> try exact t.elim
         rename_i ys
         change FixedChoices N is s xs ys at t
-        obtain ⟨mem, rel⟩ := t.1 v m
-        exact shown_runs (f := fun v => run (P is.length) k (v :: env') (fillA is.length a)) mem
+        obtain ⟨rfl, keep⟩ := t
+        have rel := keep v m
+        exact shown_runs (f := fun v => run (P is.length) k (v :: env') (fillA is.length a)) m
           (body is W sub _ ⟨_, _, _, _, rfl, rfl, rel, R⟩)
       | fault =>
         refine .always fun is env' W R => ?_
@@ -672,8 +641,9 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       change runs (fun v => run (P N) k (v :: env) (fillA N a)) xs = _ at H
       change Idle (runs (fun v => run (P is.length) k (v :: env') (fillA is.length a)) ys)
       refine idle_runs fun v m => ?_
-      obtain ⟨mem, rel⟩ := t.2 v m
-      have rest := widB_seen T TA e k le (v :: env) (runs_idle H v mem)
+      obtain ⟨rfl, keep⟩ := t
+      have rel := keep v m
+      have rest := widB_seen T TA e k le (v :: env) (runs_idle H v m)
       exact idle_body more rest W ⟨_, _, _, _, rfl, rfl, rel, R⟩
     · rename_i bs
       change runs (run (P N) k env) (fillAs N bs) = _ at H

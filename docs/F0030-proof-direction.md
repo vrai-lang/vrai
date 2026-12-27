@@ -203,6 +203,9 @@ the bound is two and the original three-manager claim follows by specialization.
 An action that chooses from a set of fixed values can keep the same choice
 on every view. Lean checks membership in both directions, including when
 the set is empty, before using that fact to transfer steps and deadlocks.
+For [quantifiers over those sets](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-sets-of-fixed-values),
+Lean also checks the order of the members. It preserves the first
+decisive result, including an earlier fault or evaluation gap.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)

@@ -200,6 +200,26 @@ The next step chooses a pass and a gate. The `prove-cutoff` recipe checks
 that only prepared gates open. It also tries a copy that lets one gate use
 another's preparation and a copy stuck with no passes.
 
+### Quantifying over sets of fixed values
+
+The evaluator stops `all` at the first false result and `exists` at the
+first true one. An earlier fault or gap stops either loop. Membership
+alone cannot justify visiting the same prefix. Lean checks that fixed
+sets have distinct members in increasing value order. Small views also
+enumerate these sets in that order. Equal membership then gives the
+same list on both sides, even when the set changes from step to step.
+
+Continuing to the next member must require no extra workers. The first
+decisive member needs only the witnesses of its body. An empty domain
+returns true for `all` and false for `exists`. A raw list of several
+fixed values must pass through set construction before this check can
+use it as a set.
+
+In [switches](controls/switches.spock) a guard looks for a blue light.
+The invariant relates each light to every switch. The `prove-cutoff`
+recipe checks a set built in reverse order and rejects a copy that lets
+one switch use another's latch.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression
