@@ -21,10 +21,13 @@ def main() -> None:
                               cwd=ROOT, capture_output=True, text=True, timeout=120)
         report = json.loads(proc.stdout)
         want = {"kind": failure[0], "name": f"State::{failure[1]}"} if failure else {"kind": "ok"}
-        assert proc.returncode == int(bool(failure)) and report["outcome"] == want and not report["unchecked"], report
+        if proc.returncode != int(bool(failure)) or report["outcome"] != want or report["unchecked"]:
+            raise AssertionError((model, proc.returncode, report, want))
         found = request(lane, lane.out / model, entry, model)
-        assert found == [decision, 'omitted [["properties",2]]' if sibling else "omitted []",
-                         f'open ["{sibling}"]' if sibling else "open []"], (model, found)
+        expected = [decision, 'omitted [["properties",2]]' if sibling else "omitted []",
+                    f'open ["{sibling}"]' if sibling else "open []"]
+        if found != expected:
+            raise AssertionError((model, found, expected))
         print(model, *found, flush=True)
 
     check(PAIR, "unit_steps_ok", None, "holds 2.0")
