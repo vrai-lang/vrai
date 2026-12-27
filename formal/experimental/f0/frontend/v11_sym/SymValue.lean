@@ -424,7 +424,7 @@ theorem insts_val {ρ} : ∀ {vs : List V}, insts ρ (vs.map .val) = vs
   | v :: vs => by simp only [List.map_cons, insts, Sv.inst, insts_val (vs := vs)]
 
 /-- The constructor and its arguments, if they are known. -/
-def Sv.fields (c : Cube) (s : Sv) : Option (Nat × List Sv) :=
+@[inline] def Sv.fields (c : Cube) (s : Sv) : Option (Nat × List Sv) :=
   match s.head c with
   | .con t as => some (t, as)
   | .val (.con t vs) => some (t, vs.map .val)
