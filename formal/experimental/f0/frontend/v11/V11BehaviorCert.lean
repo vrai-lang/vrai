@@ -216,6 +216,16 @@ def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : Behavio
   | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
 
+/-- Project one check from a shared reduction on the same concrete tree. -/
+theorem EachState.atIndex {all : Tree} {f : V → Bool} (fs : List (V → Bool)) (i : Nat)
+    (entry : fs[i]? = some f) (each : EachState (fun v => fs.all (· v)) all) : EachState f all := by
+  induction all with
+  | leaf => rfl
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at each
+    exact EachState.node (left each.1)
+      (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? entry)) (right each.2.2)
+
 /-- Check the properties together so the kernel can reuse reductions of
 the steps and fairness clauses. Extract one property's check by its index. -/
 theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
@@ -227,12 +237,7 @@ theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
   | products => contradiction
   | suffixes ways parts =>
     refine Bool.and_eq_true_iff.mpr ⟨found, ?_⟩
-    induction all with
-    | leaf => rfl
-    | node l v r left right =>
-      simp only [EachState, Tree.every, Bool.and_eq_true] at each
-      exact EachState.node (left each.1)
-        (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? atIndex)) (right each.2.2)
+    exact EachState.atIndex fs i atIndex each
 
 /-- A property can be checked by products, suffixes or at every state of the concrete
     closure. The latter reconstructs the arcs, including stutters, instead of
