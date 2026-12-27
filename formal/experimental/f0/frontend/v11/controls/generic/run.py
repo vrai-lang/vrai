@@ -205,9 +205,16 @@ UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(s
 # The same with a constructor of two types, which only the expected type tells apart.
 TWO = UN.replace("| Un;", "| un;") + "type V = | un;\n"
 FIELDS = "type E = | A | B;\nstruct W { A: E }\ntype T = | C { A: E };\n"
+ADDER = "fn adder(n: Int) -> fn(Int) -> Int { fn(x) { n + x } }\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
+    ("returned callback captures its argument", ADDER,
+     "let f = adder(self.n); let g = adder(1); f(2) == self.n + 2 && g(2) == 3", MANY, None),
+    ("returned callbacks have different captures", ADDER,
+     "let f = adder(self.n); let g = adder(1); f(2) == g(2)", FALSE, None),
+    ("returned callback cannot escape into a sequence", ADDER,
+     "let f = adder(1); [f].len() == 1", "refused ok: the closure f escapes", "safe 3"),
     ("callback argument captures a local", "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n", """
         let n = self.n; apply(fn(x) { x + n }, 2) == n + 2""", MANY, None),
     ("callback argument called twice", "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n", """

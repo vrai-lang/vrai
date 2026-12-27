@@ -204,11 +204,14 @@ def ofItem : Item → List Node
   | .interface i => i.ops.flatMap fun m => .type m.ret :: m.params.map ofParam
   | .test _ | .use _ => []
 
+def returnsCallback (f : FnItem) : Bool :=
+  match f.ret with | .mk (.fnType ..) _ => true | _ => false
+
 def freeOf (items : List Item) : Free :=
   let fs := items.filterMap fun | .fn f => some f | _ => none
   let plain := fs.filter (·.typeParams.isEmpty)
   let higher := plain.filter fun f => f.kind == .fn && !f.isSpec && f.selfParam.isNone &&
-    f.params.any fun | .mk _ (.mk (.fnType ..) _) _ => true | _ => false
+    (returnsCallback f || f.params.any fun | .mk _ (.mk (.fnType ..) _) _ => true | _ => false)
   ⟨fs.filter (!·.typeParams.isEmpty), plain.map (·.name.text), higher⟩
 
 def Free.plainItem (w : Free) : Item → Bool
@@ -480,7 +483,7 @@ def register (s : Span) (k : Nat) (site : Site) : T Unit := do
 
 /-! ## Copies of a generic function -/
 
-/-- The type of a parameter of a copy. Only a parameter has a type of function. -/
+/-- A callback in the signature of a copy becomes a closure variant. -/
 def Ctx.paramType (c : Ctx) (t : TypeExpr) : T TypeExpr := match t with
   | .mk (.fnType ps r) s => do
     let k ← intern s (← ps.mapM c.known) (← c.known r)
@@ -508,9 +511,9 @@ def instantiate (free : Free) (f : FnItem) (args : List Ty) (s : Span) : T FnIte
     let subst := (f.typeParams.map (·.text)).zip quoted
     let c : Ctx := { free, subst }
     let params ← f.params.mapM fun | .mk y t u => do pure (Param.mk y (← c.paramType t) u)
-    let _ ← c.known f.ret
+    let ret ← c.paramType f.ret
     let name := x ++ "<" ++ String.intercalate ", " (args.map (spell g.env deep)) ++ ">"
-    let item := { f with name := { f.name with text := name }, params, ret := c.type f.ret, typeParams := [] }
+    let item := { f with name := { f.name with text := name }, params, ret, typeParams := [] }
     modify fun g => { g with
       env := { g.env with funcs := g.env.funcs ++ [⟨"", item⟩] }
       instances := g.instances ++ [⟨x, args, name⟩]
@@ -832,6 +835,14 @@ def Ctx.given (c : Ctx) (ls : Locals) (e : Expr) : T Ty := do
     | some (_, t) => return t
     | none => c.infer ls none e
 
+/-- Select a direct call returning a callback only at a local binding. -/
+def Ctx.returned? (c : Ctx) (ls : Locals) (e : Expr) : Option (FnItem × List Arg × Span) := do
+  let .mk (.call (.mk (.path ⟨[x], _⟩) _) args) s := e | none
+  guard (lookup x.text ls).isNone
+  let f ← c.free.higher? x.text
+  guard (returnsCallback f)
+  return (f, args, s)
+
 def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
   | .require e s => do return (.require (← go c ls (some .bool) e) s, ls)
   | .requireLet p e s => do
@@ -839,6 +850,9 @@ def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
     let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth (← c.infer ls none e) p)
     return (.requireLet p e s, bindAll bs ls)
   | .let_ p t e s => do
+    if let (none, some (f, args, loc)) := (t, c.returned? ls e) then
+      let value ← c.generic go ls none f (some []) args loc
+      return (.let_ p none value s, ← c.pattern ls p (← c.infer ls none value))
     if t.isNone && literal e then
       let (value, k) ← callback go c ls none none e
       let some f := nth (← get).fnTypes k | throw "an unknown type of function"
@@ -929,7 +943,9 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
       if let some item := c.free.generic? x.text then return ← c.generic go ls hint item none args s
       -- Keep the declared signature. The called copy has no type arguments
       -- and receives closure variants in the callback positions.
-      if let some item := c.free.higher? x.text then return ← c.generic go ls hint item (some []) args s
+      if let some item := c.free.higher? x.text then
+        need (!returnsCallback item) "a closure escapes"
+        return ← c.generic go ls hint item (some []) args s
       return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
   | .mk (.genericPath ⟨[x], _⟩ ts none) _ => do
     need (lookup x.text ls).isNone "type arguments of a local"
@@ -1082,12 +1098,24 @@ def walk : Nat → Go
 
 /-! ## Declarations -/
 
+/-- Read the returned literal against the copy's signature. Its captures are
+the parameters of this call, independent of other calls of the same copy. -/
+def Ctx.functionBody (c : Ctx) (ls : Locals) (ret : Ty) (b : Block) : T Block := do
+  let g ← get
+  let some k := fnAt g ret | body (walk deep) c ls (some ret) b
+  let some sig := nth g.fnTypes k | throw "an unknown type of function"
+  let .mk [] e s := b | throw "expected a returned closure literal"
+  need (literal e) "expected a returned closure literal"
+  let (value, actual) ← callback (walk deep) c ls (some sig.params) (some sig.ret) e
+  need (Nat.beq k actual) "a callback of another type"
+  return .mk [] value s
+
 /-- The body of a function. Its signature is first-order already. -/
 def Ctx.fn (c : Ctx) (f : FnItem) : T FnItem := do
   let env ← c.env
   let ls ← lift s!"parameters of {f.name.text}" (parameters env ⟨c.owner, f⟩)
   let ret ← lift s!"result of {f.name.text}" (typeOf env depth f.ret)
-  return { f with body := ← body (walk deep) c ls (some ret) f.body }
+  return { f with body := ← c.functionBody ls ret f.body }
 
 /-- The reason of a refusal, with the function that it is about. -/
 def inside (x : String) (t : T FnItem) : T FnItem := fun g => match t g with
