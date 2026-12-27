@@ -1,0 +1,26 @@
+type Pending<T> = Option<T>;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+
+    action tick(self) -> State {
+        let pending: Pending<Int> = if self.n == 0 { Some(1) } else { None };
+        State { n: pending.unwrap_or(0) }
+    }
+
+    action skip(self) -> State {
+        let pending: Pending<Int> = if self.n == 0 { Some(2) } else { None };
+        State { n: pending.unwrap_or(0) }
+    }
+
+    fn single(self) -> Bool { self.n <= 1 }
+}
+
+model single_ok {
+    init = State::init;
+    next = State::tick;
+    invariants = [State::single];
+}
+model single_bad { ..single_ok; next = State::skip; }

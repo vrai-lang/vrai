@@ -31,6 +31,7 @@ structure Callable where
 structure Env where
   decls : List (String × Decl)
   aliases : List (String × TypeExpr)
+  genericAliases : List (String × List String × TypeExpr) := []
   consts : List (String × Ty × V) := []
   /-- Declared constants without a value yet. Naming one is an error, never another lookup. -/
   waiting : List String := []
@@ -162,7 +163,7 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
           | .named fs => fs.any (go seen ·.ty)
         | some (.atoms _), _ => false
         | none, some t => go seen t
-        | none, none => false)
+        | none, none => (lookup x.text env.genericAliases).any fun (_, body) => go seen body)
     | .tuple ts => ts.any (go seen)
     | .range .. => false
     | _ => true
@@ -222,14 +223,17 @@ def fixedWidth : String → Option (Bool × Nat)
 
 def declAt (env : Env) (x : String) : Option Nat := position (· == x) (env.decls.map (·.1))
 
-def typeOf (env : Env) : Nat → TypeExpr → M Ty
+/-- Resolve arguments in the caller, then read each alias body with only its own parameters.
+Removing that alias while reading its body rejects cycles but permits nested uses in arguments. -/
+def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr → M Ty
   | 0, _ => .error .fuel
   | n + 1, .mk k s => match k with
-    | .path ⟨[x], _⟩ [] =>
+    | .path ⟨[x], _⟩ [] => do
+      if let some t := lookup x.text params then return t
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
-      | none, some t => typeOf { env with owner := "" } n t
+      | none, some t => resolveType { env with owner := "" } [] n t
       | none, none => match name with
         | "Bool" => pure .bool
         | "Int" => pure .int
@@ -244,26 +248,29 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | w => match fixedWidth w with
           | some (s, w) => pure (.bits s w)
           | none => no "type" s
-    | .path ⟨[x], _⟩ [t] => do
-      let t ← typeOf env n t
-      match x.text with
-      | "Set" => setOf env t s
-      | "Seq" => pure (.seq t)
-      | "Option" => pure (.opt t)
-      | _ => no "type" s
-    | .path ⟨[x], _⟩ [k, v] => do
-      let k ← typeOf env n k
-      if x.text == "Result" then
-        if env.ownOk then no "reserved name" s
-        return .res k (← typeOf env n v)
-      if x.text == "Map" then mapOf env k (← typeOf env n v) s else no "type" s
-    | .tuple ts => .tuple <$> ts.mapM (typeOf env n)
+    | .path ⟨[x], _⟩ args => do
+      let ts ← args.mapM (resolveType env params n)
+      if let some (names, body) := lookup x.text env.genericAliases then
+        unless names.length == ts.length do no "type alias arity" s
+        let remaining := env.genericAliases.filter (·.1 != x.text)
+        return ← resolveType { env with owner := "", genericAliases := remaining } (names.zip ts) n body
+      match x.text, ts with
+      | "Set", [t] => setOf env t s
+      | "Seq", [t] => pure (.seq t)
+      | "Option", [t] => pure (.opt t)
+      | "Result", [k, v] =>
+        if env.ownOk then no "reserved name" s else pure (.res k v)
+      | "Map", [k, v] => mapOf env k v s
+      | _, _ => no "type" s
+    | .tuple ts => .tuple <$> ts.mapM (resolveType env params n)
     | .range a b inc => do
       let lo ← bound env n a
       let hi ← bound env n b
       let hi := if inc then hi else hi - 1
       if ile lo hi then pure (.range lo hi) else no "empty range" s
     | _ => no "type" s
+
+def typeOf (env : Env) : Nat → TypeExpr → M Ty := resolveType env []
 
 /-- The struct or variant a type name denotes, through aliases. -/
 def named (env : Env) (x : String) : Option Nat :=
@@ -1934,7 +1941,8 @@ def unreserved (env : Env) (consts : List String) : M Env := do
     | some (.struct _) => true
     | _ => false
   let types := env.decls.map (·.1) ++ (env.aliases.map (·.1)).filter (· != "Char")
-  if types.any (fun t => builtinTypes.contains t && !(ownRational && t == "Rational"))
+  if env.genericAliases.any (fun (name, _) => builtinTypes.contains name) ||
+      types.any (fun t => builtinTypes.contains t && !(ownRational && t == "Rational"))
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
   pure { env with
