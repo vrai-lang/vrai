@@ -666,6 +666,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
     Extension.membership b c (arg a)
       (operand (n+2) item env b) (operand (n+2) item env c)
   | .mk (.binary .sub a b) _ => Extension.binary .int .int (arg a) (arg b)
+  | .mk (.binary .ne a b) _ => Extension.equality (arg a) (arg b)
   | .mk (.binary .eq a b) _ => Extension.equality (arg a) (arg b)
   | .mk (.binary .lt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .gt a b) _ => Extension.binary .int .flag (arg a) (arg b)
@@ -677,7 +678,6 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .mul a b) _ => Extension.binary .int .int (arg a) (arg b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
-  | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .implies a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | _ => quantifiedAt (n+1) env e
 
@@ -725,6 +725,33 @@ private theorem subtractCompile {a b v n w}
   intro ys p eq
   subst b
   cases n <;> contradiction
+
+private theorem equalCompile (neg : Bool) {a b v n w}
+    (fields : env.fields = cs.map Column.binder) (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (ih : Compiles cs ctx l env (n+3) (nested n).1)
+    (hit : Extension.equality (operand (n+3) (nested n).1 env a)
+      (operand (n+3) (nested n).1 env b) = some (v,u)) (safe : w ≠ some Machine.Shape.nat) :
+    ∃ t, Emitted (.method cs) ctx l env.vars
+      (.mk (.binary (if neg then .ne else .eq) a b) sp) v.kind u (n+4) w t := by
+  simp only [Extension.equality,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+    Option.some.injEq] at hit
+  obtain ⟨⟨x,q⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := hit
+  cases eq
+  obtain ⟨ta,pa⟩ := operandCompile fields h ih hx _ (siblingSafe l b)
+  obtain ⟨tb,pb⟩ := operandCompile fields h ih hy _ (siblingSafe l a)
+  rw [← eq_of_beq kind] at pb
+  cases neg <;> first
+  | refine ⟨.negate (.eq ta tb),?_,
+    fun scope Φ => ((Extension.equalityResult (sp := sp) (pa.uniform h) (pb.uniform h)).2).infer scope Φ,
+    fun rel => (Extension.equalityResult (pa.uniform rel) (pb.uniform rel)).2⟩
+  | refine ⟨.eq ta tb,?_,
+    fun scope Φ => ((Extension.equalityResult (sp := sp) (pa.uniform h) (pb.uniform h)).1).infer scope Φ,
+    fun rel => (Extension.equalityResult (pa.uniform rel) (pb.uniform rel)).1⟩
+  all_goals
+    have ra := pa.read
+    have rb := pb.read
+    rw [Machine.visit]
+    simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ite_true,ra,rb] <;> rfl
 
 private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ) (n : Nat) :
@@ -802,21 +829,8 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
           (of_decide_eq_true plain)⟩
       exact Extension.visitMember safe (pa.uniform h).hint pa.read pb.read pc.read
     · exact subtractCompile fields h ih hit safe
-    next a b sp =>
-      simp only [Extension.equality,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
-        Option.some.injEq] at hit
-      obtain ⟨⟨x,q⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := hit
-      cases eq
-      obtain ⟨ta,pa⟩ := operandCompile fields h ih hx _ (siblingSafe l b)
-      obtain ⟨tb,pb⟩ := operandCompile fields h ih hy _ (siblingSafe l a)
-      rw [← eq_of_beq kind] at pb
-      refine ⟨.eq ta tb,?_,
-        fun scope Φ => ((Extension.equalityResult (sp := sp) (pa.uniform h) (pb.uniform h)).1).infer scope Φ,
-        fun rel => (Extension.equalityResult (pa.uniform rel) (pb.uniform rel)).1⟩
-      have ra := pa.read
-      have rb := pb.read
-      rw [Machine.visit]
-      simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+    · exact equalCompile true fields h ih hit safe
+    · exact equalCompile false fields h ih hit safe
     -- Strict less-than requests integers for both operands.
     next a b sp =>
       simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
@@ -882,9 +896,6 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
         fun scope Φ => (Extension.shortCircuitResult (sp := sp) .and
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
         fun rel => Extension.shortCircuitResult .and (pa.uniform rel) (pb.uniform rel)⟩
-      | refine ⟨.negate (.eq ta tb),?_,
-        fun scope Φ => ((Extension.equalityResult (sp := sp) (pa.uniform h) (pb.uniform h)).2).infer scope Φ,
-        fun rel => (Extension.equalityResult (pa.uniform rel) (pb.uniform rel)).2⟩
       | refine ⟨.implies ta tb,?_,
         fun scope Φ => (Extension.shortCircuitResult (sp := sp) .implies
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
