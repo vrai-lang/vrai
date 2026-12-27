@@ -56,11 +56,11 @@ semantics, an empty one too, and that is where this reads it. `none` is a model 
 def listing (p : Plan) (m : String) : Except String (Option Listing) :=
   match p.view.metadata.excluded.filter (isStepSetting ·.1) with
   | [] => .ok none
-  | [(.set _ (.mk (.seq xs) _) _, i)] => do
+  | [(.set _ value _, i)] => do
     let .ok (_, items) := entryItems p.canonical | throw "unit"
     let .ok model := selectModel m items | throw "selection"
     let owner ← endpoints items model.entries
-    let fs ← xs.mapM (resolve items owner .step i)
+    let fs ← (listOf value).mapM (resolve items owner .step i)
     return some ⟨i, fs.map (·.name)⟩
   | _ => throw "step_properties setting"
 
