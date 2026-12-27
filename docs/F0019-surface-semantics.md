@@ -726,6 +726,11 @@ the reader infers its type arguments from the payload. For `map_err` this
 is the error type. For `filter` the predicate must also return `Bool`.
 The method applies the specialized function only on the matching arm.
 
+A typed callback passed to `and_then` keeps its own return scope even
+inside a sequence callback. In `let y = validate(x)? + 6 / x;`, an
+error skips the division and ends the inner call. The enclosing
+sequence operation can still process the next element.
+
 In a callback inside an `impl`, a `Self` record update and a local type
 annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
