@@ -34,6 +34,8 @@ structure Env where
   consts : List (String × Ty × V) := []
   /-- Declared constants without a value yet. Naming one is an error, never another lookup. -/
   waiting : List String := []
+  /-- Only model-supplied constants can resolve shared atom labels by type. -/
+  modelValue : Bool := false
   funcs : List Callable
   acts : List Callable
   /-- Only methods declared by a derived field admit field syntax (F0012). -/
@@ -1110,8 +1112,13 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
     if x.text == "None" then return absent
     if let some r := ctorNamed env hint x.text then return ← value r
+    -- Without the expected domain of a model binding, a label must
+    -- be unique across all atom domains.
+    let eligible := fun (i : Nat) => match env.modelValue, hint with
+      | true, some (.data d) => i == d
+      | _, _ => true
     let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
-      | .atoms ls => (position (· == x.text) ls).map (i, ·)
+      | .atoms ls => if eligible i then (position (· == x.text) ls).map (i, ·) else none
       | _ => none
     let [(d, j)] := atoms | throw (.name x.text)
     return (.lit (.con j []), .data d)

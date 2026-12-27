@@ -13,9 +13,11 @@ def type_bindings(exercise: Exercise) -> None:
     from exercise import SLOT
 
     atoms = "formal/experimental/f0/frontend/cli/type_atoms.spock"
+    labels = "formal/experimental/f0/frontend/cli/type_labels.spock"
     instance = "formal/experimental/f0/frontend/cli/type_instance.spock"
     callback = "formal/experimental/f0/frontend/cli/type_callback.spock"
     for source, good, bad, predicate in (
+        (labels, "separate_ok", "same_role", "separate"),
         (atoms, "pair", "single", "enough"),
         (callback, "applied_ok", "applied_bad", "applied"),
         (instance, "unit_tick", "double_tick", "small"),
@@ -31,6 +33,22 @@ def type_bindings(exercise: Exercise) -> None:
             if source == callback:
                 assert [c["function"] for c in answer["generics"]["copies"]] == ["apply"], answer
         assert result["failure"] == SLOT and result["states"] == len(report["trace"]) == 2, result
+
+    # The same labels occur in opposite orders in the two domains.
+    assert exercise.report(labels, "same_node")["outcome"] == {"kind": "invariant", "name": "State::separate"}
+    same_node = exercise.run(labels, "same_node", "refuted", room=())
+    assert same_node["failure"] == SLOT and same_node["states"] == 2, same_node
+
+    ambiguous = exercise.mutate("ambiguous.spock", labels,
+                                ("const Source: Node;", "const Source: Node; const Equal: Bool;"),
+                                ("const Source = left;", "const Source = left; const Equal = left == right;"))
+    refused = exercise.run(ambiguous, "separate_ok", "unverified", room=(), cwd=exercise.home)
+    assert "left" in refused["reason"], refused
+    outside = exercise.mutate("outside.spock", labels,
+                              ("const Source: Node;", "const Source: Node = left;"),
+                              ("const Source = left;", ""))
+    denied = exercise.run(outside, "separate_ok", "unverified", room=(), cwd=exercise.home)
+    assert "left" in denied["reason"], denied
 
     # Leaving the type abstract is a lowering refusal, never a counterexample.
     unbound = exercise.mutate("unbound_node.spock", atoms, ("type Node = {left, right};", ""))

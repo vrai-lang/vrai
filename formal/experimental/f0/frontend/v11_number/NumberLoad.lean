@@ -74,8 +74,8 @@ def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given �
       if g.name == x then match t with
         | .int => pure (.int, .ok (.int n))
         | .nat => pure (.nat, .ok (.int n))
-        | t => pure (t, ← closed env t g.value)
-      else pure (t, ← closed env t g.value)
+        | t => pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
+      else pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
     match step with
     | .ok (t, .ok v) =>
       constPassK x n { env with
@@ -120,10 +120,10 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
         if g.name == x then match t with
           | .int => pure (.int, .ok (.int n))
           | .nat => pure (.nat, .ok (.int n))
-          | t => pure (t, ← closed env t g.value)
-        else pure (t, ← closed env t g.value) : M (Ty × Res V)) = (do
+          | t => pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
+        else pure (t, ← closed { env with modelValue := g.fromModel } t g.value) : M (Ty × Res V)) = (do
         let t ← typeOf env depth g.type
-        pure (t, ← closed env t g.value)) := by
+        pure (t, ← closed { env with modelValue := g.fromModel } t g.value)) := by
       cases typeOf env depth g.type with
       | error => rfl
       | ok t =>
@@ -142,7 +142,7 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
     rw [step]
     generalize (do
         let t ← typeOf env depth g.type
-        pure (t, ← closed env t g.value) : M (Ty × Res V)) = r
+        pure (t, ← closed { env with modelValue := g.fromModel } t g.value) : M (Ty × Res V)) = r
     dsimp only
     cases r with
     | error w => cases w with
