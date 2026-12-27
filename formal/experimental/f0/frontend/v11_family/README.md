@@ -210,6 +210,13 @@ establish the same guard and result on the output for each such path.
 It can rule out a path only with evidence that the input guard or
 result has the opposite value. An undecided test gives no such evidence.
 
+In [the port signals](controls/signals.spock), a reverse update would
+lose agreement, but it requires an input outside the authored invariant.
+The checker can exclude an unsuccessful alternative only on assignments
+where Lean establishes that the input fails the invariant. A pending
+question about the input needs a split. Enabling that update between
+distinct ports gives a violation on two ports.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of

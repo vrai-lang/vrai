@@ -1,0 +1,51 @@
+// A request can be sent in either direction. Only one direction
+// is admitted by this configuration, which starts and stays in send mode.
+type Port;
+type Light = | Dark | Amber | Green
+
+struct State {
+    send: Bool,
+    signals: Map<Port, Light>,
+    records: Map<Port, Light>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            send: true,
+            signals: { i -> Dark for i: Port },
+            records: { i -> Dark for i: Port },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Port, j: Port, light: Light {
+            any {
+                {
+                    require self.send;
+                    require i == j;
+                    Self {
+                        ..self,
+                        signals: self.signals.update(i, light),
+                        records: self.records.update(j, light),
+                    }
+                },
+                {
+                    require !self.send;
+                    Self { ..self, signals: self.signals.update(i, light) }
+                },
+            }
+        }
+    }
+
+    fn synchronized(self) -> Bool {
+        self.send && all i: Port { self.signals[i] == self.records[i] }
+    }
+}
+
+model signals {
+    type Port = {north, south};
+    init = State::init;
+    next = State::next;
+    invariants = [State::synchronized];
+}

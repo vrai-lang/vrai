@@ -172,11 +172,31 @@ theorem runPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
     (fun _ _ => preserved_ok sat pre) checked
   exact ⟨insts ρ xs, r, by simp [insts_map, List.all_map, Function.comp_def, post], by simp [insts_map]⟩
 
+/-- An unsuccessful alternative can only be dismissed if the input is
+outside the author's invariant. An unresolved precondition still needs
+a split. Even the nonempty-run guarantee is then conditional on admission. -/
+def admittedPart (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Sx Bool :=
+  match runPart p s c n env a with
+  | .fault => (holdsAll p.prog c s p.invariants).bind fun b =>
+    if b then .fault else .ok true
+  | r => r
+
+theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true)
+    (h : admittedPart p s c n env a = .ok live) :
+    Passed p (run p.prog n (insts ρ env) a) live := by
+  unfold admittedPart at h
+  split at h
+  · obtain ⟨b, e, h⟩ := bind_ok h
+    rw [(holdsAll_ok sat e).symm.trans pre] at h
+    cases h
+  · exact runPart_ok sat pre h
+
 def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
   | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
   | n + 1, env, .any d a => (sElements c (sev p.prog c n env d)).bind fun xs =>
     combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
-  | n, env, a => localSplit c fun d => runPart p s d n env a
+  | n, env, a => localSplit c fun d => admittedPart p s d n env a
 
 theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
@@ -186,11 +206,11 @@ theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
   induction n with
   | zero =>
     intro env a live h
-    exact localSplit_ok sat (fun _ _ d => runPart_ok d pre) h
+    exact localSplit_ok sat (fun _ _ d => admittedPart_ok d pre) h
   | succ n ih =>
     intro env a live h
     cases a <;>
-      try exact localSplit_ok sat (fun _ _ d => runPart_ok d pre) h
+      try exact localSplit_ok sat (fun _ _ d => admittedPart_ok d pre) h
     case arms alts =>
       rw [branches] at h
       change Passed p (runs (run p.prog n (insts ρ env)) alts) live
