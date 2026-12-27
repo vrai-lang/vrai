@@ -156,10 +156,16 @@ private def recursive (x : Lean.Expr) : MetaM Bool := do
   let t ← whnfR (← inferType x)
   return t.isAppOf ``List || t.isConstOf ``Nat
 
+-- Admission can ask for the same module resolution several times. Share its
+-- value and equality proof only within a single reduction, where the local
+-- names and facts are fixed. `stuck` only guides unfolding.
+private abbrev EvalM := MonadCacheT Lean.Expr (Lean.Expr × Step) MetaM
+
 mutual
 
 /-- The value of `e`, with a proof of `e = value` if evaluation alone does not show it. If there is no value, the error says why. -/
-private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) : MetaM (Lean.Expr × Step) := do
+private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) :
+    EvalM (Lean.Expr × Step) := checkCache e fun _ => do
   -- A fact is looked for before the term that the fact is about is opened.
   let e ← plain e
   if let some (v, p) ← known facts e then return (v, some p)
@@ -167,7 +173,7 @@ private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) : Me
   -- to run again after substituting a proved value or entering a new term.
   let t ← if stuck then pure e else head e
   if ← isValue t then return (t, none)
-  let from_ (next : Lean.Expr) (p : Step) : MetaM (Lean.Expr × Step) := do
+  let from_ (next : Lean.Expr) (p : Step) : EvalM (Lean.Expr × Step) := do
     let (v, q) ← go facts next p.isNone
     return (v, ← join e v p q)
   if e.isAppOfArity ``ite 5 then
@@ -199,7 +205,7 @@ private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) : Me
   go facts next true
 
 /-- As `go`, and the same for what the value holds, as far as that has values. -/
-private partial def whole (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr × Step) := do
+private partial def whole (facts : List Fact) (e : Lean.Expr) : EvalM (Lean.Expr × Step) := do
   let (v, p) ← go facts e
   let some (.ctorInfo c) := v.getAppFn.constName?.bind (← getEnv).find? | return (v, p)
   let mut (now, proof) := (v, p)
@@ -216,7 +222,7 @@ end
 
 /-- The value of `e` and a proof of `e = value`. -/
 def reduce (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
-  let (v, p) ← go facts e
+  let (v, p) ← (go facts e).run
   return (v, ← mkExpectedTypeHint (← p.getDM (mkEqRefl v)) (← mkEq e v))
 
 end F0.V11.Family

@@ -10,7 +10,7 @@ SPECS = ROOT / "spock/specs"
 EXAMPLES = ROOT / "spock/examples"
 
 
-def main(binary: Path) -> None:
+def main(binary: Path, sets_only: bool = False) -> None:
     def prove(source: Path, model: str, *vary: str, exit_code: int = 0) -> dict:
         before = source.read_bytes()
         args = [binary, "prove", source, "--local", "--json", "--model", model, "--backend", "kernel"]
@@ -40,6 +40,30 @@ def main(binary: Path) -> None:
         failed = prove(source, model, "Item", exit_code=15)
         assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
         return report
+
+    museum_source = EXAMPLES / "museum_capacity.spock"
+    visitors = prove(museum_source, "ticketed_entry", "Visitor", exit_code=15)
+    assert visitors["status"] == "incomplete" and visitors["checked"] == visitors["requested"], visitors
+    assert visitors["scope"] == "every" and visitors["method"] == "symbolic-preservation", visitors
+    assert visitors["varying"][0]["domain"] == "1.." and visitors["omissions"] == ["symmetry@6"], visitors
+    assert set(visitors["checked"]) == {"fault freedom", "deadlock freedom", "State::fits"}, visitors
+    cache = prove(Path(__file__).with_name("set_bound.spock"), "pair", "Key")
+    assert cache["scope"] == "every" and not cache["omissions"], cache
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "changed.spock"
+        for old, new, failure in (
+            ("len() < CAPACITY", "len() < 3", "invariant"),
+            ("self.enter(v), self.leave(v)", "self.enter(v)", "deadlock"),
+        ):
+            source.write_text(museum_source.read_text().replace(old, new))
+            check = subprocess.run([binary, "check", source, "--model", "ticketed_entry", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            actual = json.loads(check.stdout)
+            assert check.returncode == 1 and actual["outcome"]["kind"] == failure, actual
+            refused = prove(source, "ticketed_entry", "Visitor", exit_code=15)
+            assert refused["scope"] == "every" and not refused["checked"], refused
+    if sets_only:
+        return
 
     # A fixed map still uses its original keys after the type is varied.
     jugs = prove(SPECS / "die_harder.spock", "three_and_five", "Jug", exit_code=15)
@@ -176,7 +200,7 @@ def main(binary: Path) -> None:
     clock = SPECS / "real_time_hour_clock.spock"
     mixed = prove(clock, "mc", "RHO", exit_code=15)
     assert not mixed["checked"] and "witness" not in mixed["result"], mixed
-    assert "a guard faults in the step obligation" in mixed["result"]["reason"], mixed
+    assert "no proof of safety: a deadlock" in mixed["result"]["reason"], mixed
     assert "candidate step fault at RHO = 9223372036854775807" in mixed["result"]["reason"], mixed
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / clock.name
@@ -268,4 +292,4 @@ def main(binary: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(), sys.argv[2:] == ["sets"])
