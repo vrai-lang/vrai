@@ -1949,14 +1949,18 @@ partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (prior : Sv) (l
   let (.move m kids, .ret e, k + 1) := (l, a, n) | return .done l
   let ys := m.cases j.T x
   if ys.length != kids.length then return .done l
-  .move m <$> (ys.zip kids).mapM fun (y, kid) => do
-    if let some d ← dead y then return .move d []
-    let .ok s := sev (j.T .model) y.cube k env e | stop "result" y
-    -- The child already covers this context for the original term. Only
-    -- recheck its subtree if evaluating the return produced a different term.
-    if s == prior then return ← lifted y n env a s kid
-    let kid ← if ← g.holds y s kid then pure kid else g.land y s
-    lifted y n env a s kid
+  let mut out : Array (Cert (Case δ)) := #[]
+  for y in ys, kid in kids do
+    if let some d ← dead y then
+      out := out.push (.move d [])
+      continue
+    -- Moving a split before the return can make a symbolic comparison
+    -- undecidable. Keep the original proof with the split after the return.
+    let .ok s := sev (j.T .model) y.cube k env e | return .done l
+    let kid ← if s == prior then pure kid
+      else if ← g.holds y s kid then pure kid else g.land y s
+    out := out.push (← lifted y n env a s kid)
+  return .move m out.toList
 
 partial def _root_.F0.V11.Sym.Case.splits {α} (i : Nat) : Case α → Bool
   | .leaf _ => false

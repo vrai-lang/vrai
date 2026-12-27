@@ -36,6 +36,25 @@ private def wider (j : Job) : IO Unit := do
   unless Case.check j.T (fun _ _ => false) deep x t do
     throw (.userError "the wider split did not replay")
 
+-- The return uses x ≤ y before the landing splits x to fit the
+-- constructor into its finite domain. Re-evaluating with x = 2 can
+-- require another question about y, even though the landing is valid.
+private def splitAfterReturn (j : Job) : IO Unit := do
+  let sparse := Dom.fin [.int 0, .int 2]
+  let x : Ctx := ⟨⟨[sparse, sparse], [⟨0, [(1, 0), (-1, 1)]⟩]⟩, []⟩
+  let env := [Sv.cell 0, Sv.cell 1]
+  let diff := Core.op (.arith .sub true 64) [.var 0, .var 1]
+  let test := Core.op (.rel .le) [diff, .lit (.int 0)]
+  let a := Act.ret (.ite test (.con 0 [.var 0]) (.con 1 []))
+  let cube : Cube := ⟨[.fin [.con 0 [.int 0], .con 0 [.int 2]]], []⟩
+  let j := { j with h := { j.h with cube }, piece := 1 }
+  let t ← (acting entering x [] budget env a).run j
+  unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
+    throw (.userError "split after a conditional return did not replay")
+  let free := { x with cube := { x.cube with facts := [] } }
+  if check j.T (lands j.c j.h []) noHoles deep free [] budget env a t then
+    throw (.userError "conditional return replayed without its ordering fact")
+
 -- Four independent clauses of the form b || !b need four questions.
 -- Flattening the conjunction asks all fifteen questions of a binary tree.
 private def clauses (c : Context) : IO Unit := do
@@ -79,6 +98,7 @@ def main : IO Unit := do
   clauses c
   alternatives j
   wider j
+  splitAfterReturn j
   let both : Ctx := ⟨cube, []⟩
   let one := both.assume ⟨.model, budget, [.cell 0], .var 0, true⟩
   for (x, cost) in [(both, 3), (one, 2)] do
