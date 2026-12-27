@@ -3205,6 +3205,35 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
     pure rs
   | some _, .error e => throw (.userError e)
 
+/-- Locate the action selected by the original model, before names are rewritten. A spec
+reference locates the selection in the entry file, even when its actions live elsewhere. -/
+private def actionSite (g : Graph) (model key : String) : Option String := do
+  let file ← g.files.find? (·.path == g.entry)
+  let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+  let selected ← models.find? (·.name.text == model)
+  let entries ← (F0.Modules.inherited models selected models.length).toOption
+  if let some (.mk (.path p) _, span) := SourceSem.setting entries key then
+    let name := String.intercalate "::" (p.segments.map (·.text))
+    return s!"{key} = {name} at {file.path} byte {span.lo}"
+  let .spec p span ← entries.find? (· matches .spec ..) | none
+  let name := String.intercalate "::" (p.segments.map (·.text))
+  return s!"{key} from spec {name} at {file.path} byte {span.lo}"
+
+/-- Only annotate the exception that corresponds to this branch. A lost predicate has
+its own location in the hint and the report remains the input to the proposer. -/
+private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.Error) : Option String := do
+  let .userError msg := e | none
+  let phase ← (branch.getObjValAs? String "phase").toOption
+  let what ← (branch.getObjValAs? String "obligation").toOption
+  guard (msg.startsWith (what ++ "\n") && (branch.getObjVal? "predicate").toOption == some .null)
+  let (label, key) ← match phase with
+    | "start" => some ("start", "init")
+    | "step" => some ("step", "next")
+    | "own" => if what == "a deadlock" then some ("successor", "next") else none
+    | _ => none
+  let site ← actionSite g model key
+  return s!"{what} in the {label} obligation, {site}{msg.drop what.length}"
+
 private def writeAttempt (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json)))
     (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
@@ -3244,6 +3273,7 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
     if let some (branch, x) ← failed.get then
       if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
+      if let some msg := actionFailure g model branch e then throw (.userError msg)
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
   let placed ← requestsOf g model opts

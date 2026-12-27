@@ -134,6 +134,12 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     found = model.diagnosis("none.json", [])
     need(done.returncode != 0 and found is not None, f"{name}: no diagnosis: {done.stdout[-200:]}{done.stderr[-200:]}")
     need((found["phase"], found["obligation"]) == (phase, "a cell leaves its domain"), f"{name}: {found['phase']}: {found['obligation']}")
+    key = "init" if phase == "start" else "next"
+    source = (prove["ROOT"] / row["entry"]).read_bytes()
+    offset = source.index(f"{key} = ".encode(), source.index(f"model {name} ".encode()))
+    setting = source[offset:source.index(b";", offset)].decode()
+    expected = f"{phase} obligation, {setting} at {row['entry']} byte {offset}"
+    need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
 
 
