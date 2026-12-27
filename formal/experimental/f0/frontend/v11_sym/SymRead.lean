@@ -17,8 +17,13 @@ private def natOf : Json → MetaM Nat
   | .num ⟨z, 0⟩ => pure z.toNat
   | j => throwError "not a place: {j.compress}"
 
-/-- A term of this type from its JSON. -/
-partial def readTerm (type : Lean.Expr) (j : Json) : MetaM Lean.Expr := do
+/-- A field can repeat a whole proof in several places. Key it by its expected type
+    as well as its JSON. Cache only outermost `Cert` values to keep hashing linear
+    in the length of a chain of nested moves. -/
+private partial def readShared (reuse : Bool) (type : Lean.Expr) (j : Json) :
+    MonadCacheT (ExprStructEq × Json) Lean.Expr MetaM Lean.Expr := do
+  if reuse && type.isAppOf ``Cert then
+    return ← checkCache ((type : ExprStructEq), j) fun _ => readShared false type j
   let type ← whnf type
   let head := type.getAppFn
   let params := type.getAppArgs
@@ -34,10 +39,10 @@ partial def readTerm (type : Lean.Expr) (j : Json) : MetaM Lean.Expr := do
   | ``List, .arr js => do
     let nil := mkApp (mkConst ``List.nil us) params[0]!
     let cons := mkApp (mkConst ``List.cons us) params[0]!
-    js.foldrM (fun j rest => do pure (mkApp2 cons (← readTerm params[0]! j) rest)) nil
+    js.foldrM (fun j rest => do pure (mkApp2 cons (← readShared reuse params[0]! j) rest)) nil
   | ``Prod, .arr #[a, b] => do
-    pure (mkApp4 (mkConst ``Prod.mk us) params[0]! params[1]! (← readTerm params[0]! a)
-      (← readTerm params[1]! b))
+    pure (mkApp4 (mkConst ``Prod.mk us) params[0]! params[1]! (← readShared reuse params[0]! a)
+      (← readShared reuse params[1]! b))
   | _, .arr js => do
     let info ← getConstInfoInduct name
     let some place := js[0]? | throwError "no constructor"
@@ -47,11 +52,15 @@ partial def readTerm (type : Lean.Expr) (j : Json) : MetaM Lean.Expr := do
     let mut rest ← instantiateForall made (params.take info.numParams)
     for j in js.toList.drop 1 do
       let .forallE _ d b _ := rest | throwError "{ctor} takes fewer arguments"
-      term := mkApp term (← readTerm d j)
+      term := mkApp term (← readShared reuse d j)
       rest := b
     if rest.isForall then throwError "{ctor} takes more arguments"
     pure term
   | _, j => throwError "{name}: {(j.compress.take 80).toString}"
+
+/-- A term of this type from its JSON. The cache lives only for this field. -/
+def readTerm (type : Lean.Expr) (j : Json) : MetaM Lean.Expr :=
+  (readShared true type j).run
 
 -- A subject reads several fields from the same large certificate. Keep one parse in
 -- this environment only. Re-read the file and compare the whole text on every use.

@@ -34,7 +34,7 @@ partial def value (env : Env) (t : Ty) (j : Json) : Except String V := do
   | .int, "Int", .num ⟨z, 0⟩ | .nat, "Int", .num ⟨z, 0⟩ | .range .., "Int", .num ⟨z, 0⟩ => pure (.int z)
   | .float w, "Float", j => readFloat w j
   | .rat, "Rational", j => do
-    pure (.con 0 [.int (← j.getObjValAs? Int "num"), .int (← j.getObjValAs? Int "den")])
+    readRatPair (← j.getObjValAs? Int "num") (← j.getObjValAs? Int "den")
   | .opt _, "Ctor", .arr #[_, .num 0, vs] => do pure (.con 0 (← row [] vs))
   | .opt t, "Ctor", .arr #[_, .num 1, vs] => do pure (.con 1 (← row [t] vs))
   | .res t _, "Ctor", .arr #[_, .num 0, vs] => do pure (.con 0 (← row [t] vs))

@@ -1668,12 +1668,41 @@ theorem intOrder_agrees {s t} (sat : c.Sat ρ) :
       rfl
   · exact undecided_agrees
 
+theorem orderFields_agrees {cmp : Sv → Sv → Sx Ordering}
+    (ok : ∀ s t, Agrees id (.ok (V.cmp (s.inst ρ) (t.inst ρ))) (cmp s t)) :
+    ∀ {xs ys}, Agrees id (.ok (cmpAll (insts ρ xs) (insts ρ ys))) (orderFields cmp xs ys)
+  | [], [] | [], _ :: _ | _ :: _, [] => rfl
+  | s :: ss, t :: ts => by
+    unfold orderFields
+    rcases (ok s t).decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
+    simp only [insts, cmpAll, Sx.bind]
+    cases V.cmp (s.inst ρ) (t.inst ρ) with
+    | lt | gt => rfl
+    | eq => exact orderFields_agrees (xs := ss) (ys := ts) ok
+
+theorem memberOrder_agrees (sat : c.Sat ρ) : ∀ {n s t},
+    Agrees id (.ok (V.cmp (s.inst ρ) (t.inst ρ))) (memberOrder c n s t)
+  | 0, _, _ => trivial
+  | n + 1, s, t => by
+    unfold memberOrder
+    split
+    · rename_i hs ht
+      rw [known_sound sat hs, known_sound sat ht]
+      rfl
+    · split
+      · rename_i i xs j ys hs ht
+        rw [fields_sound sat hs, fields_sound sat ht, V.cmp]
+        cases ncmp i j with
+        | lt | gt => rfl
+        | eq => exact orderFields_agrees (xs := xs) (ys := ys) fun _ _ => memberOrder_agrees (n := n) sat
+      · exact intOrder_agrees sat
+
 theorem sInsert_agrees {s} (sat : c.Sat ρ) : ∀ {ts},
     Agrees (insts ρ) (.ok (insert (s.inst ρ) (insts ρ ts))) (sInsert c s ts)
   | [] => rfl
   | t :: ts => by
     unfold sInsert
-    have ok := intOrder_agrees (s := s) (t := t) sat
+    have ok := memberOrder_agrees (n := sameDepth) (s := s) (t := t) sat
     rcases ok.decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
     simp only [insts, insert, Sx.bind]
     cases V.cmp (s.inst ρ) (t.inst ρ) with

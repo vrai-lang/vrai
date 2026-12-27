@@ -5,6 +5,7 @@ use crate::commit::CommitObligation;
 use crate::source::Source;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use spock_ir::bitvec::{ArithMode, ArithOp, BitVec, BitVecType, BvOp, Signedness};
 use spock_ir::{
     ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, FnId, LocalId, PathStep, Pattern,
     Program, Span, Step, SubActionRule, Temporal, Ty, Type, TypeDefKind, TypeId, UnOp, Vc,
@@ -30,11 +31,13 @@ pub struct Skolem {
     pub name: String,
     pub args: Vec<String>,
     pub ret: String,
+    /// Domain of a type-bounded action choice used in enabled().
+    pub(crate) enabled_domain: Option<Ty>,
 }
 
 impl Skolem {
     pub fn constant(name: String, sort: String) -> Self {
-        Skolem { name, args: Vec::new(), ret: sort }
+        Skolem { name, args: Vec::new(), ret: sort, enabled_domain: None }
     }
 
     pub fn declare(&self, out: &mut Source) {
@@ -52,9 +55,19 @@ impl Skolem {
 
 const MAP_KEY_MISSING: &str = "the key isn't in the map";
 
+/// VC 4 also needs the arithmetic part of a check on branches that an
+/// ordinary enabledness test can skip. A recursive call has both kinds.
+#[derive(Clone, Debug)]
+enum Bounds {
+    None,
+    Direct,
+    Fold(String),
+}
+
 /// A well-definedness obligation emitted for a partial operation (`div`, `rem`, `slice`, etc.).
 #[derive(Debug, Clone)]
 pub struct EvalCheck {
+    bounds: Bounds,
     pub reason: String,
     pub smt: String,
     /// Optional stronger form without short-circuit guards. If `Unsat`
@@ -71,6 +84,24 @@ pub struct EvalCheck {
     /// the corresponding totality predicate (`dom_f<fi>` / `dom2_f<fi>`) so `prove` can discharge
     /// it statically whenever that predicate is proved inductively total.
     pub map_dom_fn: Option<String>,
+}
+
+impl EvalCheck {
+    fn arithmetic(&self) -> Option<&str> {
+        match &self.bounds {
+            Bounds::None => None,
+            Bounds::Direct => Some(&self.smt),
+            Bounds::Fold(formula) => Some(formula),
+        }
+    }
+
+    pub(crate) fn map_formulas(&mut self, f: impl Fn(&str) -> String) {
+        self.smt = f(&self.smt);
+        self.simple_smt = self.simple_smt.as_deref().map(&f);
+        if let Bounds::Fold(formula) = &mut self.bounds {
+            *formula = f(formula);
+        }
+    }
 }
 
 /// One symbolic transition branch of an action (a leaf of `Step::Any` / `Step::If` / `Step::Match`).
@@ -95,6 +126,8 @@ pub struct Branch {
     pub eval_checks: Vec<EvalCheck>,
     /// Conjunction of all path guards (`require`, domain membership, pattern matches).
     pub guard: String,
+    /// One whole conjunct of guard that checks a sequence used by next.
+    pub sequence_guard: Option<String>,
     /// SMT expression for the resulting state.
     pub next: String,
     /// Direct per-field SMT expressions for the resulting `State` struct when `next` is a
@@ -147,6 +180,8 @@ pub struct Encoded<'p> {
     pub program: &'p Program,
     /// Preamble declaring sorts, datatypes, helper functions, constants, and `TypeOK`.
     pub preamble: String,
+    /// Same declarations with native singleton membership, for undecided Z3 queries.
+    pub search_preamble: Option<String>,
     /// The `State` struct's type, which every action reads and writes.
     pub state_ty: Ty,
     /// SMT sort of the `State` struct.
@@ -219,9 +254,17 @@ pub struct ClosurePreds {
 }
 
 impl Encoded<'_> {
+    /// A consumer of the step relation must discharge these checks before
+    /// using any bounded successor as evidence.
+    pub(crate) fn needs_traversal_exit(&self) -> bool {
+        self.next_branches
+            .iter()
+            .any(|b| b.eval_checks.iter().any(|ev| ev.reason == TRAVERSAL_EXIT))
+    }
+
     pub(crate) fn sort(&self, ty: spock_ir::Ty) -> String {
         match &self.program.tys[ty.index()] {
-            spock_ir::Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+            spock_ir::Type::BitVec(t) => format!("(_ BitVec {})", t.width.bits()),
             spock_ir::Type::Bool => "Bool".to_owned(),
             spock_ir::Type::Int
             | spock_ir::Type::Nat
@@ -343,7 +386,11 @@ impl Encoded<'_> {
 /// When targeting `cvc5`, avoids Z3-only extensions (`(_ map ...)` and `(lambda ...)`) by
 /// emitting standard SMT-LIB2 Skolem arrays with pointwise `forall` axioms.
 pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_>, EncodeError> {
-    bitvec_eligibility(program)?;
+    if let Err(unsupported) = bitvec_eligibility(program)
+        && !unsigned_scalar_program(program)
+    {
+        return Err(unsupported);
+    }
     // Datatype and constant declarations need sorts before TypeOK or literal encoding.
     if program.tys.contains(&Type::Float(spock_ir::float::FloatType::F8)) {
         return Err(EncodeError::new(F8_UNSUPPORTED, Some(program.model.span)));
@@ -355,7 +402,8 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
     enc.run(commits)
 }
 
-/// The reason of a bounds VC, and of `MIN / -1`.
+pub(crate) const TRAVERSAL_EXIT: &str =
+    "recursive traversal must reach its exit within the expansion limit";
 const INT_OVERFLOW: &str = "integer overflow";
 
 const F8_UNSUPPORTED: &str = "SMT does not support f8 (OCP E4M3FN) yet; use f16, f32, or f64";
@@ -366,8 +414,8 @@ fn bitvec_error(span: Option<Span>) -> EncodeError {
     EncodeError::new(BITVEC_UNSUPPORTED, span)
 }
 
-const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types or one bounded set, and no \
-     sequence comprehensions; use `spock check`";
+const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types or one bounded set, and bounded \
+     sequence comprehensions over ranges or sequence literals; use `spock check`";
 
 /// Most combinations of binder values a `sum` may expand to.
 const SUM_EXPANSION_LIMIT: usize = 4096;
@@ -379,7 +427,16 @@ fn fold_error(span: Option<Span>) -> EncodeError {
 pub(crate) fn fold_eligibility(program: &Program) -> Result<(), EncodeError> {
     // Ctx::sum_of checks enumeration bounds after constants have been resolved.
     let unsupported = |e: &Expr| match &e.kind {
-        ExprKind::SeqOf { .. } => true,
+        ExprKind::SeqOf { binders, .. } => binders.iter().any(|(_, dom)| {
+            !matches!(
+                dom,
+                Domain::Seq(Expr { kind: ExprKind::Seq(_), .. })
+                    | Domain::Set(Expr {
+                        kind: ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _),
+                        ..
+                    })
+            )
+        }),
         ExprKind::SumOf { binders, .. } => {
             !matches!(binders.as_slice(), [(_, Domain::Set(_))])
                 && binders.iter().any(|(_, d)| !matches!(d, Domain::Type(_)))
@@ -390,6 +447,34 @@ pub(crate) fn fold_eligibility(program: &Program) -> Result<(), EncodeError> {
         return Err(fold_error(Some(program.model.span)));
     }
     Ok(())
+}
+
+// Ordinary SMT only. Keep the Rust EPR path and dangling or malformed
+// fixed-width IR behind the existing refusal. Admit scalar state fields
+// with exact unsigned operations, never a collection of bit-vector keys.
+fn unsigned_scalar_program(p: &Program) -> bool {
+    if p.validate().is_err() {
+        return false;
+    }
+    let fields = p.state_fields();
+    fields.iter().any(|f| matches!(p.tys[f.ty.index()], Type::BitVec(_)))
+        && p.tys.iter().enumerate().all(|(i, ty)| match ty {
+            Type::BitVec(t) => t.signedness == Signedness::Unsigned
+                && fields.iter().any(|f| f.ty.index() == i),
+            Type::Set(_) | Type::Map(..) | Type::Seq(_) | Type::Tuple(_) => false,
+            _ => true,
+        })
+        && !p.any_expr(&|e| match &e.kind {
+            ExprKind::Builtin(Builtin::BitVec(BvOp::Arith(ArithOp::Add, ArithMode::Checked | ArithMode::Wrapping)), _) => false,
+            ExprKind::Builtin(Builtin::BitVec(BvOp::Cast(_)), args) =>
+                !matches!(args.as_slice(), [x] if matches!(p.tys[x.ty.index()], Type::Int | Type::Nat | Type::Range { .. })),
+            ExprKind::Builtin(Builtin::BitVec(_), _) => true,
+            _ => false,
+        })
+}
+
+fn smt_bitvec(value: BitVec) -> String {
+    format!("(_ bv{} {})", value.bits(), value.ty().width.bits())
 }
 
 pub(crate) fn bitvec_eligibility(program: &Program) -> Result<(), EncodeError> {
@@ -417,17 +502,28 @@ pub(crate) fn probability_eligibility(program: &Program) -> Result<(), EncodeErr
     Err(EncodeError::new(message, Some(program.model.span)))
 }
 
+const INDEX_SEARCH: &str = "(define-fun spock_has_int ((xs (Seq Int)) (x Int)) Bool \
+    (exists ((i Int)) (and (<= 0 i) (< i (seq.len xs)) (= (seq.nth xs i) x))))\n";
+const NATIVE_SEARCH: &str = "(define-fun spock_has_int ((xs (Seq Int)) (x Int)) Bool \
+    (seq.contains xs (seq.unit x)))\n";
+
 struct Encoder<'p> {
     p: &'p Program,
     standard_smt: bool,
     preamble: Source,
     byte_len_defined: bool,
+    range_count_defined: bool,
+    search_definition: Option<usize>,
+    constants_ready: bool,
+    multiplicities_defined: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
     tuple_tys: FxHashSet<Ty>,
     needs_typeok: Vec<bool>,
     fn_defined: FxHashSet<FnId>,
+    /// Checked folds, with the evaluation-order uncertainty of their bodies.
+    checked_folds: FxHashMap<FnId, bool>,
     const_checks: Vec<ConstCheck>,
     init_instances: Option<FxHashMap<String, InitInstance>>,
     fresh_id: u32,
@@ -456,6 +552,7 @@ enum ErasedTy {
     Bool,
     Int,
     String,
+    BitVec(BitVecType),
     Float(spock_ir::float::FloatType),
     Rational,
     Def(TypeId),
@@ -467,7 +564,7 @@ enum ErasedTy {
 
 fn erase_ty(p: &Program, ty: Ty) -> ErasedTy {
     match &p.tys[ty.index()] {
-        Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+        Type::BitVec(t) => ErasedTy::BitVec(*t),
         Type::Bool => ErasedTy::Bool,
         Type::Int | Type::Nat | Type::Range { .. } | Type::Char => ErasedTy::Int,
         Type::String => ErasedTy::String,
@@ -531,6 +628,243 @@ pub(crate) fn typeok_flags(program: &Program) -> Vec<bool> {
     flags
 }
 
+// For every finite sequence and integer limit, max(0, limit - length)
+// decreases by one on the only recursive path. Restrict the appended
+// value to a leaf so it cannot hide another call or an evaluation fault.
+fn is_sequence_padding(fid: FnId, f: &spock_ir::Function) -> bool {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Ge, lhs, rhs) = &cond.kind else { return false };
+    let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind else { return false };
+    let ExprKind::Call(callee, args) = &otherwise.kind else { return false };
+    let [seq, n] = args.as_slice() else { return false };
+    let ExprKind::Builtin(Builtin::Push, push) = &seq.kind else { return false };
+    let [original, value] = push.as_slice() else { return false };
+    let same_seq = |e: &Expr| matches!(e.kind, ExprKind::Local(LocalId(0)));
+    let same_limit = |e: &Expr| matches!(e.kind, ExprKind::Local(LocalId(1)));
+    *callee == fid
+        && matches!(xs.as_slice(), [s] if same_seq(s))
+        && same_seq(then)
+        && same_seq(original)
+        && same_limit(rhs)
+        && same_limit(n)
+        && match &value.kind {
+            ExprKind::Ctor(_, _, fields) => fields.is_empty(),
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Atom(..) | ExprKind::Const(_) => true,
+            _ => false,
+        }
+}
+
+/// A scan either takes a nonrecursive exit or immediately reads xs[i].
+/// Require every self-call to preserve xs and increment i. The mandatory
+/// read lets the SMT definition stop on an invalid index with a failed VC.
+fn sequence_scan<'a>(
+    p: &Program,
+    fid: FnId,
+    f: &'a spock_ir::Function,
+) -> Option<(&'a Expr, LocalId, LocalId)> {
+    if !matches!(p.tys[f.ret.index()], Type::Bool) {
+        return None;
+    }
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::If { cond: test, .. } = &otherwise.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt, lhs, _) = &test.kind else {
+        return None;
+    };
+    let ExprKind::Index(xs, i) = &lhs.kind else { return None };
+    let (ExprKind::Local(seq), ExprKind::Local(idx)) = (&xs.kind, &i.kind) else { return None };
+    if !matches!(p.tys[xs.ty.index()], Type::Seq(_)) {
+        return None;
+    }
+    let mut valid = true;
+    for exit in [cond, then] {
+        exit.visit(&mut |e| {
+            valid &= matches!(
+                e.kind,
+                ExprKind::Local(_)
+                    | ExprKind::Bool(_)
+                    | ExprKind::Int(_)
+                    | ExprKind::Builtin(Builtin::Len, _)
+                    | ExprKind::Binary(BinOp::Eq | BinOp::Le | BinOp::Or, ..)
+            )
+        });
+    }
+    otherwise.visit(&mut |e| {
+        valid &= match &e.kind {
+            ExprKind::Call(id, args) => *id == fid
+                && matches!(args.get(seq.index()).map(|a| &a.kind), Some(ExprKind::Local(l)) if l == seq)
+                && matches!(args.get(idx.index()).map(|a| &a.kind), Some(ExprKind::Binary(BinOp::Add, x, y))
+                    if matches!(x.kind, ExprKind::Local(l) if l == *idx) && matches!(y.kind, ExprKind::Int(1))),
+            ExprKind::If { .. } | ExprKind::Index(..) | ExprKind::Binary(..)
+            | ExprKind::Local(_) | ExprKind::Int(_) | ExprKind::Bool(_) => true,
+            _ => false,
+        };
+    });
+    valid.then_some((cond, *seq, *idx))
+}
+
+/// Exact checked expansion of f(0) = seed, f(n) = factor * f(n - 1).
+/// Magnitude at least doubles, so at most 64 products fit. For negative
+/// arguments the descent itself must underflow before reaching zero.
+fn multiplicative_countdown(
+    fid: FnId,
+    f: &spock_ir::Function,
+    n: &str,
+) -> Option<(String, String)> {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq, x, zero) = &cond.kind else { return None };
+    let ExprKind::Int(mut value) = then.kind else { return None };
+    let ExprKind::Binary(BinOp::Mul, lhs, rhs) = &otherwise.kind else { return None };
+    let ExprKind::Int(factor) = lhs.kind else { return None };
+    let ExprKind::Call(id, args) = &rhs.kind else { return None };
+    let [arg] = args.as_slice() else { return None };
+    let ExprKind::Binary(BinOp::Sub, y, one) = &arg.kind else { return None };
+    if *id != fid
+        || !matches!(x.kind, ExprKind::Local(LocalId(0)))
+        || !matches!(y.kind, ExprKind::Local(LocalId(0)))
+        || !matches!(zero.kind, ExprKind::Int(0))
+        || !matches!(one.kind, ExprKind::Int(1))
+        || factor.unsigned_abs() < 2
+        || value == 0
+    {
+        return None;
+    }
+    let mut result = smt_int(value);
+    let mut limit = 0;
+    while let Some(next) = value.checked_mul(factor) {
+        limit += 1;
+        result = format!("(ite (= count_n {limit}) {} {result})", smt_int(next));
+        value = next;
+    }
+    Some((format!("(let ((count_n {n})) {result})"), format!("(and (<= 0 {n}) (<= {n} {limit}))")))
+}
+
+/// When the divisor is nonzero the absolute value of a truncating
+/// remainder is strictly smaller, including for negative operands.
+fn is_remainder_fold(fid: FnId, f: &spock_ir::Function) -> bool {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, x, zero) = &cond.kind else { return false };
+    let ExprKind::Local(param) = x.kind else { return false };
+    if !matches!(zero.kind, ExprKind::Int(0)) {
+        return false;
+    }
+    let mut valid = true;
+    for (arm, recursive) in [(then, false), (otherwise, true)] {
+        arm.visit(&mut |e| {
+            valid &= match &e.kind {
+                ExprKind::Local(_)
+                | ExprKind::Int(_)
+                | ExprKind::Bool(_)
+                | ExprKind::If { .. }
+                | ExprKind::Binary(..)
+                | ExprKind::Unary(..) => true,
+                ExprKind::Call(id, args) => {
+                    recursive
+                        && *id == fid
+                        && matches!(args.get(param.index()).map(|a| &a.kind),
+                        Some(ExprKind::Binary(BinOp::Rem, _, divisor))
+                        if matches!(divisor.kind, ExprKind::Local(l) if l == param))
+                }
+                _ => false,
+            }
+        });
+    }
+    valid
+}
+
+// A lookup can stop on a matching component instead of testing for
+// exhaustion. Both projections read the same head, so an empty input
+// necessarily faults before entering either branch.
+fn head_search(fid: FnId, f: &spock_ir::Function) -> Option<LocalId> {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq, test, key) = &cond.kind else { return None };
+    let component = |e: &Expr| {
+        let ExprKind::Component(base, _) = &e.kind else { return None };
+        let ExprKind::Builtin(Builtin::Head, xs) = &base.kind else { return None };
+        let [s] = xs.as_slice() else { return None };
+        if let ExprKind::Local(l) = s.kind { Some(l) } else { None }
+    };
+    let seq = component(test)?;
+    let ExprKind::Local(k) = key.kind else { return None };
+    if f.params != 2 || component(then)? != seq || seq == k {
+        return None;
+    }
+    let ExprKind::Call(id, args) = &otherwise.kind else { return None };
+    let ExprKind::Builtin(Builtin::Tail, xs) = &args.get(seq.index())?.kind else { return None };
+    (*id == fid
+        && matches!(xs.as_slice(), [x] if matches!(x.kind, ExprKind::Local(l) if l == seq))
+        && matches!(args.get(k.index())?.kind, ExprKind::Local(l) if l == k))
+    .then_some(seq)
+}
+
+/// Match combine(xs[i], fold(xs, i + 1)) with an exit at xs.len().
+/// The read is mandatory. Outside [0, len] use the base value as a
+/// placeholder and fail the companion evaluation predicate.
+fn indexed_fold_base<'a>(p: &Program, fid: FnId, f: &'a spock_ir::Function) -> Option<&'a Expr> {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq, index, len) = &cond.kind else { return None };
+    let ExprKind::Builtin(Builtin::Len, seqs) = &len.kind else { return None };
+    let [seq] = seqs.as_slice() else { return None };
+    let ExprKind::Call(combine, args) = &otherwise.kind else { return None };
+    let [item, rest] = args.as_slice() else { return None };
+    let ExprKind::Index(xs, i) = &item.kind else { return None };
+    let ExprKind::Call(callee, actuals) = &rest.kind else { return None };
+    let [same, next] = actuals.as_slice() else { return None };
+    let ExprKind::Binary(BinOp::Add, pos, one) = &next.kind else { return None };
+    let local = |e: &Expr, id| matches!(e.kind, ExprKind::Local(l) if l == id);
+    (f.params == 2
+        && *callee == fid
+        && !p.fns[combine.index()].recursive
+        && matches!(p.tys[seq.ty.index()], Type::Seq(_))
+        && matches!(then.kind, ExprKind::Const(_) | ExprKind::Int(_))
+        && matches!(one.kind, ExprKind::Int(1))
+        && [seq, xs, same].iter().all(|e| local(e, LocalId(0)))
+        && [index, i, pos].iter().all(|e| local(e, LocalId(1))))
+    .then_some(then)
+}
+
+// Every self-call consumes the tail of the same nonempty parameter.
+// No other calls, binders with unordered iteration, or action expressions.
+fn is_sequence_fold(fid: FnId, f: &spock_ir::Function) -> bool {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return false };
+    let ExprKind::Builtin(Builtin::Len, args) = &lhs.kind else { return false };
+    let [seq] = args.as_slice() else { return false };
+    let ExprKind::Local(param) = seq.kind else { return false };
+    if f.params != 2
+        || !matches!(rhs.kind, ExprKind::Int(0))
+        || !(matches!(then.kind, ExprKind::Local(_))
+            || matches!(&then.kind, ExprKind::Seq(es) if es.is_empty()))
+    {
+        return false;
+    }
+    let consumes_tail = |e: &Expr| {
+        matches!(&e.kind, ExprKind::Builtin(Builtin::Tail, xs)
+        if matches!(xs.as_slice(), [x] if matches!(x.kind, ExprKind::Local(l) if l == param)))
+    };
+    let mut valid = true;
+    otherwise.visit(&mut |e| {
+        valid &= match &e.kind {
+            ExprKind::Call(id, args) => {
+                *id == fid && args.get(param.index()).is_some_and(consumes_tail)
+            }
+            ExprKind::Seq(_)
+            | ExprKind::Ctor(..)
+            | ExprKind::If { .. }
+            | ExprKind::Local(_)
+            | ExprKind::Const(_)
+            | ExprKind::Int(_)
+            | ExprKind::Component(..)
+            | ExprKind::Field(..)
+            | ExprKind::Match { .. }
+            | ExprKind::Binary(..)
+            | ExprKind::Update { .. }
+            | ExprKind::Builtin(Builtin::Head | Builtin::Tail, _) => true,
+            _ => false,
+        };
+    });
+    valid
+}
+
 impl<'p> Encoder<'p> {
     fn new(p: &'p Program, standard_smt: bool) -> Self {
         let canonical_tys = compute_canonical_tys(p);
@@ -539,12 +873,17 @@ impl<'p> Encoder<'p> {
             standard_smt,
             preamble: Source::default(),
             byte_len_defined: false,
+            range_count_defined: false,
+            search_definition: None,
+            constants_ready: false,
+            multiplicities_defined: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
             tuple_tys: FxHashSet::default(),
             needs_typeok: typeok_flags(p),
             fn_defined: FxHashSet::default(),
+            checked_folds: FxHashMap::default(),
             const_checks: Vec::new(),
             init_instances: None,
             fresh_id: 0,
@@ -600,8 +939,9 @@ impl<'p> Encoder<'p> {
         self.declare_consts();
         self.emit_typeok_fns()?;
         self.define_consts()?;
+        self.constants_ready = true;
 
-        // Emit non-recursive pure functions that don't require extra Skolem axioms.
+        // Emit eligible pure functions that need no auxiliary axioms.
         self.emit_functions()?;
 
         let state_ty = self.state_ty()?;
@@ -779,8 +1119,15 @@ impl<'p> Encoder<'p> {
             });
         }
 
+        // Replace only the definition we emitted, never text in a source literal.
+        let search_preamble = self.search_definition.and_then(|start| {
+            let before = self.preamble.get(..start)?;
+            let after = self.preamble.get(start..)?.strip_prefix(INDEX_SEARCH)?;
+            Some(format!("{before}{NATIVE_SEARCH}{after}"))
+        });
         Ok(Encoded {
             program: self.p,
+            search_preamble,
             preamble: self.preamble.into_string(),
             state_ty,
             state_sort,
@@ -820,7 +1167,7 @@ impl<'p> Encoder<'p> {
 
     pub(crate) fn sort(&self, ty: Ty) -> String {
         match &self.p.tys[ty.index()] {
-            Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+            Type::BitVec(t) => format!("(_ BitVec {})", t.width.bits()),
             Type::Bool => "Bool".to_owned(),
             Type::Int | Type::Nat | Type::Range { .. } | Type::Char => "Int".to_owned(),
             Type::String => "String".to_owned(),
@@ -1089,10 +1436,25 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    fn concrete_atom_count(&self, e: &Expr) -> Option<i64> {
+        let ExprKind::Builtin(Builtin::Len, xs) = &e.kind else { return None };
+        let ExprKind::SetOf { binders, filter: None, value } = &xs.first()?.kind else {
+            return None;
+        };
+        let [(id, Domain::Type(t))] = binders.as_slice() else { return None };
+        if !matches!(value.kind, ExprKind::Local(l) if l == *id) {
+            return None;
+        }
+        let Type::Def(tid) = self.p.tys[t.index()] else { return None };
+        let TypeDefKind::Atoms(names) = &self.p.types[tid.index()].kind else { return None };
+        i64::try_from(names.len()).ok()
+    }
+
     fn eval_int_expr(&self, e: &Expr) -> Option<i64> {
         match &e.kind {
             ExprKind::Int(n) => Some(*n),
             ExprKind::Const(id) => self.const_ints.get(id).copied(),
+            ExprKind::Builtin(Builtin::Len, _) => self.concrete_atom_count(e),
             ExprKind::Unary(UnOp::Neg, inner) => self.eval_int_expr(inner)?.checked_neg(),
             ExprKind::Binary(op, a, b) => {
                 let (a, b) = (self.eval_int_expr(a)?, self.eval_int_expr(b)?);
@@ -1242,8 +1604,7 @@ impl<'p> Encoder<'p> {
                 }
                 TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
             },
-            Type::BitVec(_) => return Err(bitvec_error(None)),
-            Type::Float(_) | Type::Rational => {}
+            Type::BitVec(_) | Type::Float(_) | Type::Rational => {}
             Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::Char | Type::String => {
             }
         }
@@ -1257,8 +1618,9 @@ impl<'p> Encoder<'p> {
 
     fn typeok_expr(&self, ty: Ty, var: &str) -> String {
         match &self.p.tys[ty.index()] {
-            Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
-            Type::Bool | Type::Int | Type::Float(_) | Type::Rational => "true".to_owned(),
+            Type::BitVec(_) | Type::Bool | Type::Int | Type::Float(_) | Type::Rational => {
+                "true".to_owned()
+            }
             Type::Nat => format!("(<= 0 {var})"),
             Type::Char => format!(
                 "(and (<= 0 {var}) (<= {var} 1114111) (not (and (<= 55296 {var}) (<= {var} 57343))))"
@@ -1268,9 +1630,17 @@ impl<'p> Encoder<'p> {
             ),
             Type::Range { lo, hi } => format!("(and (<= c_{} {var}) (<= {var} c_{}))", lo.0, hi.0),
             Type::Set(e) => {
+                // Keep finite support for single-field records, where a
+                // quantified array can hide counterexamples. For products
+                // avoid enumerating the combinations of field values. The
+                // pointwise check then needs only the new member on a store.
+                let product = matches!(self.p.tys[e.index()], Type::Def(id)
+                    if matches!(&self.p.types[id.index()].kind, TypeDefKind::Struct(fields)
+                        if fields.len() > 1));
                 if !self.ty_needs_typeok(*e) {
                     "true".to_owned()
                 } else if !self.standard_smt
+                    && !product
                     && let Some(elems) = self.domain_type_elements(*e, 16)
                 {
                     // Exact quantifier-free finite-support encoding for Z3: `x` equals the
@@ -1292,11 +1662,18 @@ impl<'p> Encoder<'p> {
                 if !self.ty_needs_typeok(*e) {
                     "true".to_owned()
                 } else {
-                    format!(
+                    let bounded = format!(
                         "(forall ((__i Int)) (=> (and (<= 0 __i) (< __i (seq.len {var}))) \
                          (typeok_{} (seq.nth {var} __i))))",
                         e.0
-                    )
+                    );
+                    if self.standard_smt {
+                        bounded
+                    } else {
+                        // No valid index exists in the empty sequence. Make this case
+                        // explicit so Z3 can exhibit it without instantiating the bound.
+                        format!("(or (= {var} (as seq.empty {})) {bounded})", self.sort(ty))
+                    }
                 }
             }
             Type::Map(k, v) => {
@@ -1488,7 +1865,7 @@ impl<'p> Encoder<'p> {
     }
 
     fn emit_functions(&mut self) -> Result<(), EncodeError> {
-        // Emit non-recursive functions that don't require extra Skolem axioms as `define-fun`,
+        // Emit pure functions that do not require extra Skolem axioms,
         // in topological call order.
         let n = self.p.fns.len();
         let mut visited = vec![false; n];
@@ -1520,9 +1897,23 @@ impl<'p> Encoder<'p> {
             self.fn_defined.insert(fid);
             return Ok(());
         }
-        if f.recursive || expr_needs_skolem(&f.body) {
+        let indexed = if f.recursive { indexed_fold_base(self.p, fid, f) } else { None };
+        let search = head_search(fid, f);
+        let scan = if f.recursive { sequence_scan(self.p, fid, f) } else { None };
+        let fold = indexed.is_some()
+            || scan.is_some()
+            || (f.recursive
+                && (search.is_some() || is_sequence_fold(fid, f) || is_remainder_fold(fid, f)));
+        let definition = if f.recursive {
+            if !fold && !is_sequence_padding(fid, f) {
+                return Ok(());
+            }
+            "define-fun-rec"
+        } else if expr_needs_skolem(&f.body) {
             return Ok(());
-        }
+        } else {
+            "define-fun"
+        };
         // Emit callees first.
         let mut callees = Vec::new();
         collect_callees(&f.body, &mut callees);
@@ -1538,20 +1929,94 @@ impl<'p> Encoder<'p> {
             env.insert(LocalId(i), pname);
         }
         let ret_sort = self.sort(f.ret);
+        // Folds have a separate recursive definedness predicate. Never
+        // expose one through the unchecked function shortcut.
+        if fold {
+            self.checked_folds.insert(fid, false);
+        } else if f.recursive {
+            self.fn_defined.insert(fid);
+        }
         let mut ctx = ExprCtx::new(self, &f.locals, env);
         let body = match ctx.expr(&f.body) {
             Ok(b)
                 if ctx.skolems.is_empty()
                     && ctx.axioms.is_empty()
                     && ctx.choose_defined.is_empty()
-                    && ctx.eval_checks.is_empty() =>
+                    && (fold || ctx.eval_checks.is_empty()) =>
             {
                 b
             }
-            _ => return Ok(()),
+            _ => {
+                self.checked_folds.remove(&fid);
+                self.fn_defined.remove(&fid);
+                return Ok(());
+            }
         };
-        writeln!(self.preamble, "(define-fun fn_{} ({params}) {ret_sort} {body})", fid.0);
-        self.fn_defined.insert(fid);
+        let scan_guard = if let Some((exit, seq, idx)) = scan {
+            // Outside the read domain the source faults unless it exits.
+            // Guard both recursive definitions to make them total on SMT
+            // integers, including positions past the end of the sequence.
+            Some(format!(
+                "(or {} (and (<= 0 p_{}) (< p_{} (seq.len p_{}))))",
+                ctx.expr(exit)?,
+                idx.0,
+                idx.0,
+                seq.0
+            ))
+        } else {
+            None
+        };
+        let guarded = |term: String| match &scan_guard {
+            Some(guard) => format!("(ite {guard} {term} false)"),
+            None => term,
+        };
+        let body = guarded(body);
+        let fallback = indexed.map(|base| ctx.expr(base)).transpose()?;
+        let uncertain_order = ctx.eval_checks.iter().any(|ev| ev.uncertain_order);
+        let arithmetic: Vec<_> =
+            ctx.eval_checks.iter().filter_map(EvalCheck::arithmetic).map(str::to_owned).collect();
+        let mut bounds = smt_and(&arithmetic);
+        let checks: Vec<_> = ctx.eval_checks.into_iter().map(|check| check.smt).collect();
+        let checks = smt_and(&checks);
+        let (body, checks) = if let Some(seq) = search {
+            // Make the definitions total. The out-of-bounds value is
+            // unspecified and cannot be used without failing fold_ok.
+            let empty = format!("(= (seq.len p_{}) 0)", seq.0);
+            bounds = format!("(ite {empty} true {bounds})");
+            (
+                format!("(ite {empty} (seq.nth (as seq.empty (Seq {ret_sort})) 0) {body})"),
+                format!("(ite {empty} false {checks})"),
+            )
+        } else if let Some(base) = fallback {
+            let guard = "(and (<= 0 p_1) (<= p_1 (seq.len p_0)))";
+            bounds = format!("(ite {guard} {bounds} true)");
+            (format!("(ite {guard} {body} {base})"), format!("(ite {guard} {} false)", checks))
+        } else {
+            (body, checks)
+        };
+        writeln!(self.preamble, "({definition} fn_{} ({params}) {ret_sort} {body})", fid.0);
+        if fold {
+            self.checked_folds.insert(fid, uncertain_order);
+            // Use the same recursion domain for both predicates. An invalid
+            // read stops the fold before any further arithmetic. It still
+            // fails fold_ok wherever the call is actually evaluated.
+            if let Some(guard) = &scan_guard {
+                bounds = format!("(ite {guard} {bounds} true)");
+            }
+            writeln!(
+                self.preamble,
+                "(define-fun-rec fold_bounds_{} ({params}) Bool {bounds})",
+                fid.0
+            );
+            writeln!(
+                self.preamble,
+                "(define-fun-rec fold_ok_{} ({params}) Bool {})",
+                fid.0,
+                guarded(checks)
+            );
+        } else {
+            self.fn_defined.insert(fid);
+        }
         Ok(())
     }
 
@@ -1896,7 +2361,9 @@ impl<'p> Encoder<'p> {
             guards: Vec::new(),
             typeok_locals,
             local_bounds: FxHashMap::default(),
+            fixed_fields: FxHashMap::default(),
             for_enabled: false,
+            final_step: action == self.p.model.next,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
         Ok(out)
@@ -1934,7 +2401,9 @@ impl<'p> Encoder<'p> {
             guards: Vec::new(),
             typeok_locals,
             local_bounds: FxHashMap::default(),
+            fixed_fields: FxHashMap::default(),
             for_enabled: true,
+            final_step: false,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
         Ok(out)
@@ -1966,6 +2435,7 @@ impl<'p> Encoder<'p> {
                 choose_defined: st.choose_defined.clone(),
                 eval_checks: st.eval_checks.clone(),
                 guard: smt_and(&st.guards),
+                sequence_guard: None,
                 next: "true".to_owned(),
                 next_fields: None,
             });
@@ -1988,13 +2458,10 @@ impl<'p> Encoder<'p> {
             }
             Step::Stop => Ok(()),
             Step::Yield(expr) => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
+                // Only a final successor of Next. Guards, intermediate
+                // states, enabledness, and predicates cannot use this path.
+                ctx.traversal_left = st.final_step.then_some(4);
                 let (next, next_fields) = ctx.encode_yield_state(expr)?;
                 let mut skolems = st.skolems.clone();
                 skolems.extend(ctx.skolems);
@@ -2013,21 +2480,32 @@ impl<'p> Encoder<'p> {
                     choose_defined,
                     eval_checks,
                     guard: smt_and(&st.guards),
+                    // An inlined helper binds its arguments with a let. The
+                    // text match only selects a premise to try in isolation.
+                    // Always retain the original, complete positive conjunct.
+                    sequence_guard: st
+                        .guards
+                        .iter()
+                        .rev()
+                        .find(|g| {
+                            g.starts_with("(let ")
+                                && st.skolems.iter().any(|s| {
+                                    s.ret.starts_with("(Seq ")
+                                        && next.contains(&s.name)
+                                        && g.contains(&s.name)
+                                })
+                        })
+                        .cloned(),
                     next,
                     next_fields,
                 });
                 Ok(())
             }
             Step::Let { local, value, then } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let val_typeok = ctx.expr_within_ty(value, locals[local.index()].ty);
                 let val_bounds = ctx.expr_int_bounds(value);
+                let origin = ctx.val_origin(value);
                 let val = ctx.expr(value)?;
                 let skolems = ctx.skolems;
                 let axioms = ctx.axioms;
@@ -2047,6 +2525,11 @@ impl<'p> Encoder<'p> {
                 if let Some(instances) = &mut self.init_instances {
                     instances.insert(vname.clone(), InitInstance { term: val, parameter: None });
                 }
+                if let Some(ValOrigin::FixedField(i)) = origin {
+                    next_st.fixed_fields.insert(*local, i);
+                } else {
+                    next_st.fixed_fields.remove(local);
+                }
                 if val_typeok {
                     next_st.typeok_locals.insert(*local);
                 }
@@ -2063,13 +2546,7 @@ impl<'p> Encoder<'p> {
                 let lty = locals[local.index()].ty;
                 let vname = self.fresh(&format!("{prefix}_ch"));
                 let vsort = self.sort(lty);
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let dom_typeok = ctx.domain_binds_typeok(*local, domain);
                 let dom_bounds = ctx.domain_int_bounds(domain);
                 ctx.scope.push(ScopeFrame::Bound(vname.clone(), vsort.clone()));
@@ -2087,13 +2564,20 @@ impl<'p> Encoder<'p> {
                 next_st.has_unbounded_choose |= ctx.has_unbounded_choose;
                 guard_choose_defined(&st.guards, ctx.choose_defined, &mut next_st.choose_defined);
                 guard_eval_checks(&st.guards, ctx.eval_checks, &mut next_st.eval_checks);
-                next_st.skolems.push(Skolem::constant(vname.clone(), vsort));
+                let mut choice = Skolem::constant(vname.clone(), vsort);
+                if st.for_enabled
+                    && let Domain::Type(ty) = domain
+                {
+                    choice.enabled_domain = Some(*ty);
+                }
+                next_st.skolems.push(choice);
                 if cond != "true" {
                     next_st.guards.push(cond);
                 }
                 if dom_typeok {
                     next_st.typeok_locals.insert(*local);
                 }
+                next_st.fixed_fields.remove(local);
                 if let Some(b) = dom_bounds {
                     next_st.local_bounds.insert(*local, b);
                 } else {
@@ -2111,13 +2595,7 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::If { cond, then, otherwise } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let c = ctx.expr(cond)?;
                 let mut base = st.clone();
                 base.skolems.extend(ctx.skolems);
@@ -2138,13 +2616,7 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::Match { scrutinee, arms } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let scr = ctx.expr(scrutinee)?;
                 let skolems = ctx.skolems;
                 let axioms = ctx.axioms;
@@ -2168,6 +2640,7 @@ impl<'p> Encoder<'p> {
                     let cond = self.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env)?;
                     if !matches!(body, Step::Stop) {
                         let mut arm_st = base.clone();
+                        arm_st.fixed_fields.retain(|l, _| env.get(l) == arm_env.get(l));
                         for prev in &prior_missed {
                             arm_st.guards.push(format!("(not {prev})"));
                         }
@@ -2184,13 +2657,7 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::Bind { local, action, args, then } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let mut evaluated = Vec::with_capacity(args.len());
                 let mut callee_typeok = FxHashSet::default();
                 let mut callee_bounds = FxHashMap::default();
@@ -2230,6 +2697,7 @@ impl<'p> Encoder<'p> {
                     base.args = callee_args;
                     base.typeok_locals = callee_typeok;
                     base.local_bounds = callee_bounds;
+                    base.fixed_fields.clear();
                     return self.expand_step(
                         *action,
                         &callee.body,
@@ -2252,7 +2720,9 @@ impl<'p> Encoder<'p> {
                     guards: Vec::new(),
                     typeok_locals: callee_typeok,
                     local_bounds: callee_bounds,
+                    fixed_fields: FxHashMap::default(),
                     for_enabled: false,
+                    final_step: false,
                 };
                 self.expand_step(
                     *action,
@@ -2278,6 +2748,7 @@ impl<'p> Encoder<'p> {
                     }
                     let mut cont_env = env.clone();
                     cont_env.insert(*local, mb.next);
+                    cont_st.fixed_fields.remove(local);
                     self.expand_step(cur_action, then, &cont_env, &mut cont_st, prefix, out)?;
                 }
                 Ok(())
@@ -2299,7 +2770,7 @@ impl<'p> Encoder<'p> {
                 "true".to_owned()
             }
             Pattern::Bool(b) => format!("(= {scr} {b})"),
-            Pattern::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+            Pattern::BitVec(v) => format!("(= {scr} {})", smt_bitvec(*v)),
             Pattern::Int(n) => format!("(= {scr} {})", smt_int(*n)),
             Pattern::Char(c) => format!("(= {scr} {})", *c as u32),
             Pattern::Str(s) => format!("(= {scr} {})", smt_string_checked(s, None)?),
@@ -2403,7 +2874,10 @@ impl<'p> Encoder<'p> {
                         if matches!(self.p.types[id.index()].kind, TypeDefKind::Atoms(_)) => {}
                     _ => return None,
                 }
-                self.exact_sort_elements(ty, LIMIT)
+                // On a singleton sort, the guard still decides whether the
+                // set is empty. Keep the quantified guard so Z3 can match it
+                // against the other quantified premises of an induction step.
+                self.exact_sort_elements(ty, LIMIT).filter(|values| values.len() != 1)
             }
             _ => None,
         }
@@ -2575,6 +3049,71 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    // Restrict symbolic record comparison to finite-depth, totally ordered
+    // fields. A recursive datatype must never recurse in the encoder.
+    fn supports_symbolic_order(&self, ty: Ty, depth: usize) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let ordered = |t| self.supports_symbolic_order(t, depth - 1);
+        match &self.p.tys[ty.index()] {
+            Type::Int | Type::Nat | Type::Range { .. } | Type::Bool => true,
+            Type::Tuple(fields) => fields.iter().all(|&t| ordered(t)),
+            Type::Def(id) => match &self.p.types[id.index()].kind {
+                TypeDefKind::Atoms(_) => true,
+                TypeDefKind::Abstract => false,
+                TypeDefKind::Struct(fields) => fields.iter().all(|f| ordered(f.ty)),
+                TypeDefKind::Variant(ctors) => {
+                    ctors.iter().all(|c| c.fields.iter().all(|f| ordered(f.ty)))
+                }
+            },
+            _ => false,
+        }
+    }
+
+    /// For finite sets, cancel common members, then inject the left
+    /// difference into the right. An unused target means shorter. For
+    /// equal sizes the least differing element must be on the left.
+    fn set_before(&mut self, elem: Ty, a: &str, b: &str) -> Option<String> {
+        let sort = self.sort(elem);
+        let x = self.fresh("x");
+        let y = self.fresh("y");
+        let f = self.fresh("pair");
+        let left = |z: &str| format!("(and (select {a} {z}) (not (select {b} {z})))");
+        let right = |z: &str| format!("(and (select {b} {z}) (not (select {a} {z})))");
+        let fx = format!("(select {f} {x})");
+        let lt = self.smt_value_lt(elem, &x, &y)?;
+        let first = format!(
+            "(exists (({x} {sort})) (and {} (forall (({y} {sort})) (=> {} {lt}))))",
+            left(&x),
+            right(&y)
+        );
+        let spare = format!(
+            "(exists (({y} {sort})) (and {} (forall (({x} {sort})) (=> {} (distinct {fx} {y})))))",
+            right(&y),
+            left(&x)
+        );
+        // A difference with at most one member needs no pairing array.
+        let many = |u: String, v: String| {
+            format!("(exists (({x} {sort}) ({y} {sort})) (and {u} {v} (distinct {x} {y})))")
+        };
+        let two_left = many(left(&x), left(&y));
+        let two_right = many(right(&x), right(&y));
+        let has_left = format!("(exists (({x} {sort})) {})", left(&x));
+        let has_right = format!("(exists (({x} {sort})) {})", right(&x));
+        let paired = format!(
+            "(exists (({f} (Array {sort} {sort}))) (and (or {first} {spare}) \
+             (forall (({x} {sort})) (=> {} (and {} \
+             (forall (({y} {sort})) (=> (and {} (= {fx} (select {f} {y}))) (= {x} {y}))))))))",
+            left(&x),
+            right(&fx),
+            left(&y)
+        );
+        Some(format!(
+            "(ite {two_left} (and {two_right} {paired}) (and {has_right} (or (not {has_left}) {two_right} {first})))"
+        ))
+    }
+
     /// Strict RFD0001 `<` relation between two SMT terms of type `ty`, used to pick the least
     /// element of a finite set literal `choose x in {e1, ..., ek} { P(x) }`.
     fn smt_value_lt(&self, ty: Ty, a: &str, b: &str) -> Option<String> {
@@ -2743,7 +3282,9 @@ struct StepState {
     guards: Vec<String>,
     typeok_locals: FxHashSet<LocalId>,
     local_bounds: FxHashMap<LocalId, (i64, i64)>,
+    fixed_fields: FxHashMap<LocalId, u32>,
     for_enabled: bool,
+    final_step: bool,
 }
 
 /// Converts a deterministic-total `Step` tree (`Yield`/`Let`/`If`/`Match`/`Any([one])`) into an
@@ -2879,18 +3420,11 @@ fn guard_choose_defined(prior_guards: &[String], checks: Vec<String>, out: &mut 
 
 fn guard_eval_checks(prior_guards: &[String], checks: Vec<EvalCheck>, out: &mut Vec<EvalCheck>) {
     let g = smt_and(prior_guards);
-    for ev in checks {
-        let smt = if g == "true" { ev.smt } else { format!("(=> {g} {})", ev.smt) };
-        let simple_smt =
-            ev.simple_smt.map(|s| if g == "true" { s } else { format!("(=> {g} {s})") });
-        out.push(EvalCheck {
-            reason: ev.reason,
-            smt,
-            simple_smt,
-            span: ev.span,
-            uncertain_order: ev.uncertain_order,
-            map_dom_fn: ev.map_dom_fn,
-        });
+    for mut ev in checks {
+        if g != "true" {
+            ev.map_formulas(|s| format!("(=> {g} {s})"));
+        }
+        out.push(ev);
     }
 }
 
@@ -2908,6 +3442,9 @@ enum EvalCheckMode {
 #[derive(Clone)]
 enum ScopeFrame {
     Bound(String, String),
+    /// Enumeration applies to guarded checks only. Skolems and their axioms
+    /// still bind the full SMT sort.
+    FiniteBound(String, String, Vec<i64>),
     Let(String, String),
     Guard(String),
     ShortCircuitGuard(String),
@@ -2924,6 +3461,10 @@ enum ValOrigin {
     StateElement(u32),
     /// A collection obtained without increasing a checked cardinality.
     BoundedCollection,
+    /// All records in the set agree on this integer field.
+    FixedField(u32),
+    /// A subset of a small Cartesian product of two integer intervals.
+    IntegerPairs((i64, i64), (i64, i64)),
     /// Inner map obtained by indexing top-level 2D `State` map field `fi` with an in-range key.
     StateField2D(u32),
     /// A struct value whose fields carry known origins (e.g. `as_lock(self)`).
@@ -2934,14 +3475,19 @@ enum ValOrigin {
 
 #[derive(Clone, Copy)]
 enum Countdown {
-    Integer { function: FnId, value: i64 },
+    EarlyExit { function: FnId, param: LocalId, remaining: usize },
+    Growing { function: FnId, remaining: usize },
+    Quantified { function: FnId, param: LocalId, upper: i64 },
+    Integer { function: FnId, lo: i64, hi: i64 },
     Set { function: FnId, max_size: usize },
+    Walk { function: FnId, remaining: usize },
 }
 
 struct ExprCtx<'a, 'p> {
     enc: &'a mut Encoder<'p>,
     locals: &'p [spock_ir::Local],
     countdown: Option<Countdown>,
+    traversal_left: Option<u8>,
     env: FxHashMap<LocalId, String>,
     scope: Vec<ScopeFrame>,
     skolems: Vec<Skolem>,
@@ -2984,6 +3530,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc,
             locals,
             countdown: None,
+            traversal_left: None,
             env,
             scope: Vec::new(),
             skolems: Vec::new(),
@@ -3000,6 +3547,19 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn for_step(
+        enc: &'a mut Encoder<'p>,
+        locals: &'p [spock_ir::Local],
+        env: FxHashMap<LocalId, String>,
+        st: &StepState,
+    ) -> Self {
+        let mut ctx = Self::with_typeok(enc, locals, env, &st.typeok_locals, &st.local_bounds);
+        for (&id, &field) in &st.fixed_fields {
+            ctx.origins.insert(id, ValOrigin::FixedField(field));
+        }
+        ctx
+    }
+
     fn with_typeok(
         enc: &'a mut Encoder<'p>,
         locals: &'p [spock_ir::Local],
@@ -3012,6 +3572,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc,
             locals,
             countdown: None,
+            traversal_left: None,
             env,
             scope: Vec::new(),
             skolems: Vec::new(),
@@ -3035,7 +3596,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut arg_names = Vec::new();
         let mut arg_sorts = Vec::new();
         for frame in &self.scope {
-            if let ScopeFrame::Bound(v, s) = frame {
+            if let ScopeFrame::Bound(v, s) | ScopeFrame::FiniteBound(v, s, _) = frame {
                 arg_names.push(v.as_str());
                 arg_sorts.push(s.clone());
             }
@@ -3044,7 +3605,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             self.skolems.push(Skolem::constant(name.clone(), ret_sort));
             name
         } else {
-            self.skolems.push(Skolem { name: name.clone(), args: arg_sorts, ret: ret_sort });
+            self.skolems.push(Skolem {
+                name: name.clone(),
+                args: arg_sorts,
+                ret: ret_sort,
+                enabled_domain: None,
+            });
             format!("({name} {})", arg_names.join(" "))
         }
     }
@@ -3057,7 +3623,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 ScopeFrame::Let(v, init) => {
                     ax = format!("(let (({v} {init})) {ax})");
                 }
-                ScopeFrame::Bound(v, sort) => {
+                ScopeFrame::Bound(v, sort) | ScopeFrame::FiniteBound(v, sort, _) => {
                     ax = format!("(forall (({v} {sort})) {ax})");
                 }
                 ScopeFrame::Guard(_) | ScopeFrame::ShortCircuitGuard(_) => {}
@@ -3072,11 +3638,44 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         self.close_in_scope_opts(cond, true)
     }
 
+    /// The constant has already been checked and defined by the time we expand
+    /// uses of it. Never rely on later definitions in a constant's own checks.
+    fn constant_range(&self, domain: &Domain) -> Option<Vec<i64>> {
+        if !self.enc.constants_ready || self.enc.standard_smt {
+            return None;
+        }
+        let Domain::Set(set) = domain else { return None };
+        let ExprKind::Const(id) = set.kind else { return None };
+        let value = self.enc.p.consts[id.index()].value.as_ref()?;
+        let ExprKind::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), bounds) =
+            &value.kind
+        else {
+            return None;
+        };
+        self.small_range(*op, bounds, 8)
+    }
+
+    /// Instantiate the already guarded formula. Limit duplication of nested terms.
+    fn expand_range(name: &str, values: &[i64], inner: &str, exists: bool) -> Option<String> {
+        if values.len().saturating_mul(inner.len()) > 64 * 1024 {
+            return None;
+        }
+        let cases = values
+            .iter()
+            .map(|n| format!("(let (({name} {})) {inner})", smt_int(*n)))
+            .collect::<Vec<_>>();
+        Some(if exists { smt_or(&cases) } else { smt_and(&cases) })
+    }
+
     fn close_in_scope_opts(&self, mut cond: String, include_sc: bool) -> String {
         for frame in self.scope.iter().rev() {
             match frame {
                 ScopeFrame::Let(v, init) => {
                     cond = format!("(let (({v} {init})) {cond})");
+                }
+                ScopeFrame::FiniteBound(v, sort, values) => {
+                    cond = Self::expand_range(v, values, &cond, false)
+                        .unwrap_or_else(|| format!("(forall (({v} {sort})) {cond})"));
                 }
                 ScopeFrame::Bound(v, sort) => {
                     cond = format!("(forall (({v} {sort})) {cond})");
@@ -3165,10 +3764,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     /// `MIN / -1`, duplicate map keys, slice/index/update bounds, empty
     /// `head`/`tail`/`min`/`max`, map key presence).
     fn emit_eval_check(&mut self, reason: &str, cond: String) {
-        self.emit_eval_check_with_dom(reason, cond, None);
+        self.record_check(reason, cond, Bounds::None, false, None);
+    }
+
+    fn emit_bounds_check(&mut self, reason: &str, cond: String) {
+        self.record_check(reason, cond, Bounds::Direct, false, None);
     }
 
     fn emit_eval_check_with_dom(&mut self, reason: &str, cond: String, map_dom_fn: Option<String>) {
+        self.record_check(reason, cond, Bounds::None, false, map_dom_fn);
+    }
+
+    fn record_check(
+        &mut self,
+        reason: &str,
+        cond: String,
+        bounds: Bounds,
+        uncertain_order: bool,
+        map_dom_fn: Option<String>,
+    ) {
         if self.eval_mode != EvalCheckMode::None {
             let has_sc = self.scope.iter().any(|f| matches!(f, ScopeFrame::ShortCircuitGuard(_)));
             let simple_smt = (has_sc || self.in_unordered_short_circuit)
@@ -3179,7 +3793,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 smt: closed,
                 simple_smt,
                 span: self.cur_span,
-                uncertain_order: self.in_unordered_short_circuit,
+                bounds,
+                uncertain_order: self.in_unordered_short_circuit || uncertain_order,
                 map_dom_fn,
             });
         }
@@ -3204,7 +3819,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             hypothesis if hypothesis == "true" => in_i64(result),
             hypothesis => format!("(=> {hypothesis} {})", in_i64(result)),
         };
-        self.emit_eval_check(INT_OVERFLOW, cond);
+        self.emit_bounds_check(INT_OVERFLOW, cond);
     }
 
     /// Builds the short-circuit guard for `any`/`all`/`choose` binders: "no earlier binder tuple
@@ -3310,11 +3925,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut premise = y_dom_conds;
         premise.push(lex_lt);
         let not_decided = if exists { format!("(not {body_y})") } else { body_y };
-        Ok(Some(format!(
-            "(forall ({}) (=> {} {not_decided}))",
-            y_decls.join(" "),
-            smt_and(&premise),
-        )))
+        let guard = format!("(=> {} {not_decided})", smt_and(&premise));
+        if let ([(_, dom)], [name]) = (binders, y_names.as_slice())
+            && let Some(values) = self.constant_range(dom)
+            && let Some(expanded) = Self::expand_range(name, &values, &guard, false)
+        {
+            return Ok(Some(expanded));
+        }
+        Ok(Some(format!("(forall ({}) {guard})", y_decls.join(" "))))
     }
 
     /// Emits evaluation well-definedness checks for `choose local in domain { body }` under
@@ -3510,6 +4128,90 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         Ok(acc)
     }
 
+    /// Expand one domain per prefix in source order. A sequence literal is
+    /// evaluated in full before its members are visited, duplicates included.
+    fn seq_of(
+        &mut self,
+        e: &Expr,
+        binders: &[(LocalId, Domain)],
+        filter: Option<&Expr>,
+        value: &Expr,
+    ) -> Result<String, EncodeError> {
+        let mut rows: Vec<Vec<String>> = vec![Vec::new()];
+        let mut remaining = SUM_EXPANSION_LIMIT;
+        for (i, (_, dom)) in binders.iter().enumerate() {
+            let mut next = Vec::new();
+            for row in rows {
+                let items = self.with_bound(
+                    &binders[..i],
+                    &row,
+                    |cx| -> Result<Vec<String>, EncodeError> {
+                        match dom {
+                            Domain::Seq(Expr { kind: ExprKind::Seq(xs), .. })
+                                if xs.len() <= remaining =>
+                            {
+                                xs.iter().map(|x| cx.expr(x)).collect()
+                            }
+                            Domain::Set(Expr {
+                                kind:
+                                    ExprKind::Builtin(
+                                        op @ (Builtin::RangeSet | Builtin::RangeSetExcl),
+                                        args,
+                                    ),
+                                ..
+                            }) => {
+                                let [lo, hi] = args.as_slice() else {
+                                    return Err(fold_error(Some(e.span)));
+                                };
+                                let Some(start) = cx.eval_const_int(lo) else {
+                                    return Err(fold_error(Some(e.span)));
+                                };
+                                let Some(end) = cx.eval_const_int(hi) else {
+                                    return Err(fold_error(Some(e.span)));
+                                };
+                                cx.materialize_range(*op, args)?;
+                                let mut range = start..=end;
+                                if *op == Builtin::RangeSetExcl {
+                                    range.next_back();
+                                }
+                                if !matches!(range.size_hint().1, Some(n) if n <= remaining) {
+                                    return Err(fold_error(Some(e.span)));
+                                }
+                                Ok(range.map(smt_int).collect())
+                            }
+                            _ => Err(fold_error(Some(e.span))),
+                        }
+                    },
+                )?;
+                remaining =
+                    remaining.checked_sub(items.len()).ok_or_else(|| fold_error(Some(e.span)))?;
+                for item in items {
+                    let mut prefix = row.clone();
+                    prefix.push(item);
+                    next.push(prefix);
+                }
+            }
+            rows = next;
+        }
+        let empty = format!("(as seq.empty {})", self.enc.sort(e.ty));
+        let mut parts = vec![empty.clone()];
+        for row in rows {
+            let part = self.with_bound(binders, &row, |cx| -> Result<String, EncodeError> {
+                if let Some(filter) = filter {
+                    let guard = cx.expr(filter)?;
+                    cx.scope.push(ScopeFrame::Guard(guard.clone()));
+                    let item = cx.expr(value);
+                    cx.scope.pop();
+                    Ok(format!("(ite {guard} (seq.unit {}) {empty})", item?))
+                } else {
+                    Ok(format!("(seq.unit {})", cx.expr(value)?))
+                }
+            })?;
+            parts.push(part);
+        }
+        Ok(if parts.len() == 1 { empty } else { format!("(seq.++ {})", parts.join(" ")) })
+    }
+
     /// Runs `f` with each binder's local bound to the SMT term at the same position of `terms`,
     /// then restores the previous bindings, origins and typeok marks.
     fn with_bound<T>(
@@ -3604,6 +4306,44 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    /// A pair lookup with a fixed second component orders matches by
+    /// their first component alone. Define a total, single-valued minimum
+    /// (zero on failure) and check definedness separately. Quantifying this
+    /// result inside enabled() cannot select a different matching row.
+    fn first_pair_key(&mut self, choice: &Expr) -> Result<Option<String>, EncodeError> {
+        let ExprKind::Choose { local, domain, body } = &choice.kind else { return Ok(None) };
+        let Domain::Set(rows) = domain.as_ref() else { return Ok(None) };
+        let Type::Tuple(fields) = &self.enc.p.tys[choice.ty.index()] else { return Ok(None) };
+        let ExprKind::Binary(BinOp::Eq, lhs, key) = &body.kind else { return Ok(None) };
+        let ExprKind::Component(row, 1) = &lhs.kind else { return Ok(None) };
+        if fields.len() != 2
+            || !fields.iter().all(|t| {
+                matches!(self.enc.p.tys[t.index()], Type::Range { .. } | Type::Int | Type::Nat)
+            })
+            || !matches!(rows.kind, ExprKind::Local(_))
+            || !matches!(row.kind, ExprKind::Local(l) if l == *local)
+            || !matches!(key.kind, ExprKind::Local(l) if l != *local)
+        {
+            return Ok(None);
+        }
+        let rows = self.expr(rows)?;
+        let key = self.expr(key)?;
+        let ty = self.enc.canon(choice.ty).0;
+        let member = |i: &str| format!("(select {rows} (mk_Tup_{ty} {i} {key}))");
+        let x = self.enc.fresh("index");
+        let least = |v: &str| {
+            format!("(and {} (forall (({x} Int)) (=> {} (<= {v} {x}))))", member(v), member(&x))
+        };
+        let candidate = self.enc.fresh("candidate");
+        let exists = format!("(exists (({candidate} Int)) {})", least(&candidate));
+        let result = self.emit_skolem("minimum", "Int".to_owned());
+        // Keep this definition satisfiable even for an infinite SMT array
+        // with no least match. The witness obligation still fails there.
+        self.emit_axiom(format!("(ite {exists} {} (= {result} 0))", least(&result)));
+        self.emit_choose_defined(exists);
+        Ok(Some(result))
+    }
+
     fn expr(&mut self, e: &Expr) -> Result<String, EncodeError> {
         let prev_span = self.cur_span;
         self.cur_span = Some(e.span);
@@ -3612,10 +4352,35 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         res
     }
 
+    /// Evaluate every value of a small unfiltered type comprehension, keeping
+    /// the evaluation checks even when its consumer can avoid building the set.
+    fn finite_image(
+        &mut self,
+        local: LocalId,
+        ty: Ty,
+        value: &Expr,
+    ) -> Result<Option<Vec<String>>, EncodeError> {
+        let Some(elements) = self.enc.domain_type_elements(ty, 32) else {
+            return Ok(None);
+        };
+        let mut terms = Vec::with_capacity(elements.len());
+        for element in elements {
+            let prev = self.env.insert(local, element);
+            let term = self.expr(value);
+            if let Some(old) = prev {
+                self.env.insert(local, old);
+            } else {
+                self.env.remove(&local);
+            }
+            terms.push(term?);
+        }
+        Ok(Some(terms))
+    }
+
     fn expr_inner(&mut self, e: &Expr) -> Result<String, EncodeError> {
         match &e.kind {
             ExprKind::Bool(b) => Ok(b.to_string()),
-            ExprKind::BitVec(_) => Err(bitvec_error(Some(e.span))),
+            ExprKind::BitVec(v) => Ok(smt_bitvec(*v)),
             ExprKind::Int(n) => Ok(smt_int(*n)),
             ExprKind::Char(c) => Ok((*c as u32).to_string()),
             ExprKind::Str(s) => smt_string_checked(s, Some(e.span)),
@@ -3640,6 +4405,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(T_{}_f{fi} {b})", tid.0))
             }
             ExprKind::Component(base, ci) => {
+                if *ci == 0
+                    && let Some(term) = self.first_pair_key(base)?
+                {
+                    return Ok(term);
+                }
                 let b = self.expr(base)?;
                 Ok(format!("(tup_{}_{ci} {b})", self.enc.canon(base.ty).0))
             }
@@ -3705,6 +4475,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 }
             }
             ExprKind::Binary(BinOp::Union, a, b) => {
+                // A union of quantified arrays can be undecidable even for
+                // three candidates. Update just those slots and keep the
+                // ordinary comprehension membership and evaluation checks.
+                if matches!(self.countdown, Some(Countdown::Growing { .. }))
+                    && matches!(a.kind, ExprKind::Local(_))
+                    && let Some(range) = self.addition_range(b)
+                    && let Type::Set(elem) = self.enc.p.tys[b.ty.index()]
+                {
+                    let base = self.expr(a)?;
+                    let mut union = base.clone();
+                    for n in range {
+                        let key = smt_int(n);
+                        let added = self.encode_set_member(&key, elem, b)?;
+                        union = format!("(store {union} {key} (or (select {base} {key}) {added}))");
+                    }
+                    return Ok(union);
+                }
                 // Lower `s | {e1, ..}` and `{e1, ..} | s` directly to `(store ... true)` chains:
                 // standard SMT-LIB2 (works in both Z3 and cvc5), faster than `(_ map or)`, and
                 // avoids Z3 5.4.1's incomplete model completion on `(_ map or)`.
@@ -3780,6 +4567,13 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(=> {sa} {})", sb?))
             }
             ExprKind::Binary(op, a, b) => {
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    for (lhs, rhs) in [(a, b), (b, a)] {
+                        if let Some(eq) = self.projected_choice_eq(lhs, rhs)? {
+                            return Ok(if *op == BinOp::Eq { eq } else { format!("(not {eq})") });
+                        }
+                    }
+                }
                 // `is_empty()` lowers to a checked comparison with `len()`.
                 if let Some(empty_smt) = self.try_encode_len_zero_cmp(*op, a, b)? {
                     return Ok(empty_smt);
@@ -3831,7 +4625,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                     BinOp::Div => {
                         self.emit_eval_check("division by zero", format!("(not (= {sb} 0))"));
-                        self.emit_eval_check(
+                        self.emit_bounds_check(
                             INT_OVERFLOW,
                             format!("(not (and (= {sa} (- 9223372036854775808)) (= {sb} (- 1))))"),
                         );
@@ -3881,16 +4675,136 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Builtin(b, args) => self.builtin(*b, args, e.ty, e.span),
             ExprKind::Call(fid, args) => {
                 let callee = &self.enc.p.fns[fid.index()];
+
+                if callee.recursive
+                    && let [seq] = args.as_slice()
+                    && let Type::Seq(elem) = self.enc.p.tys[seq.ty.index()]
+                    && matches!(self.enc.p.tys[elem.index()], Type::Int)
+                    && is_sequence_permutation(*fid, callee)
+                {
+                    let input = self.expr(seq)?;
+                    // The first 0..len is the largest range materialized.
+                    // Each i+1 is at most len and each slice is in bounds.
+                    self.emit_bounds_check(INT_OVERFLOW, in_i64(&format!("(seq.len {input})")));
+                    if !self.enc.multiplicities_defined {
+                        writeln!(
+                            self.enc.preamble,
+                            "(define-fun-rec spock_counts ((s (Seq Int)) (n Int)) (Array Int Int) \
+                             (ite (<= n 0) ((as const (Array Int Int)) 0) \
+                             (let ((a (spock_counts s (- n 1))) (x (seq.nth s (- n 1)))) \
+                             (store a x (+ 1 (select a x))))))"
+                        );
+                        self.enc.multiplicities_defined = true;
+                    }
+                    let q = self.enc.fresh("perm");
+                    let counts = |s: &str| format!("(spock_counts {s} (seq.len {s}))");
+                    return Ok(self.emit_array_lambda(
+                        &self.enc.sort(seq.ty),
+                        "Bool",
+                        &q,
+                        format!(
+                            "(and (= (seq.len {input}) (seq.len {q})) (= {} {}))",
+                            counts(&input),
+                            counts(&q)
+                        ),
+                    ));
+                }
+                if callee.recursive
+                    && let [set] = args.as_slice()
+                    && let Type::Set(elem) = self.enc.p.tys[set.ty.index()]
+                    && let Type::Set(seq) = self.enc.p.tys[e.ty.index()]
+                    && is_permutation_generator(*fid, callee)
+                    && (!self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
+                        || self.length_fits(set, elem))
+                {
+                    // Every nonempty input contributes exactly one head
+                    // followed by a permutation of the remaining members.
+                    // Equivalently, each input occurs exactly once and no
+                    // other value occurs. The base case gives just [].
+                    let source = self.expr(set)?;
+                    if !self.length_fits(set, elem) {
+                        // The initial emptiness check evaluates the largest
+                        // length. Each recursive call removes one member.
+                        self.check_set_capacity(elem, &source);
+                    }
+                    let q = self.enc.fresh("perm");
+                    let x = self.enc.fresh("member");
+                    let i = self.enc.fresh("i");
+                    let j = self.enc.fresh("j");
+                    let sort = self.enc.sort(elem);
+                    let same = format!(
+                        "(forall (({x} {sort})) (= (select {source} {x}) (seq.contains {q} (seq.unit {x}))))"
+                    );
+                    let distinct = format!(
+                        "(forall (({i} Int) ({j} Int)) (=> (and (<= 0 {i}) (< {i} {j}) (< {j} (seq.len {q}))) (distinct (seq.nth {q} {i}) (seq.nth {q} {j}))))"
+                    );
+                    return Ok(self.emit_array_lambda(
+                        &self.enc.sort(seq),
+                        "Bool",
+                        &q,
+                        format!("(and {same} {distinct})"),
+                    ));
+                }
                 if callee.recursive
                     && !self.enc.fn_defined.contains(fid)
-                    && let Some((countdown, arm)) = self.countdown_arm(*fid, args)
+                    && let Some((countdown, arm)) =
+                        self.countdown_arm(*fid, args).or_else(|| self.early_exit_arm(*fid, args))
                 {
                     self.enc.recursive_calls_left -= 1;
                     // Evaluate every actual, even on the base case, and carry its checks.
                     return self.inline_call_with(*fid, args, |inner, _| {
+                        if matches!(countdown, Countdown::Walk { remaining: 0, .. }) {
+                            // Every previous key must have been present for
+                            // evaluation to reach here. A new key is missing
+                            // or repeats an identical call. Neither can return.
+                            inner.emit_eval_check(
+                                "recursive map walk has no defined exit",
+                                "false".to_owned(),
+                            );
+                        }
                         inner.countdown = Some(countdown);
+                        if let Countdown::Growing { remaining: 0, .. } = countdown
+                            && let ExprKind::Let { value, body, .. } = &arm.kind
+                            && let ExprKind::If { then, .. } = &body.kind
+                        {
+                            // Even when stability is certain, computing the
+                            // final union may fail. Its checks still apply.
+                            inner.expr(value)?;
+                            return inner.expr(then);
+                        }
                         inner.expr(arm)
                     });
+                }
+                if callee.recursive
+                    && !self.enc.fn_defined.contains(fid)
+                    && let Some(left) = self.traversal_left
+                    && self.enc.recursive_calls_left > 0
+                    && self.eval_mode == EvalCheckMode::Checked
+                    && !self.scope.iter().any(|s| matches!(s, ScopeFrame::Bound(..)))
+                    && let ExprKind::If { cond, then, otherwise } = &callee.body.kind
+                {
+                    let mut step = otherwise.as_ref();
+                    while let ExprKind::Let { body, .. } = &step.kind {
+                        step = body;
+                    }
+                    if matches!((&then.kind, &step.kind),
+                        (ExprKind::Seq(xs), ExprKind::Binary(BinOp::Concat, ..) | ExprKind::Builtin(Builtin::Push, _))
+                        | (ExprKind::Set(xs), ExprKind::Binary(BinOp::Union, ..)) if xs.is_empty())
+                    {
+                        self.enc.recursive_calls_left -= 1;
+                        return self.inline_call_with(*fid, args, |inner, body| {
+                            if let Some(rest) = left.checked_sub(1) {
+                                inner.traversal_left = Some(rest);
+                                inner.expr(body)
+                            } else {
+                                // The empty result can only be consumed after
+                                // proving that the source takes its base arm.
+                                let exit = inner.expr(cond)?;
+                                inner.emit_eval_check(TRAVERSAL_EXIT, exit);
+                                inner.expr(then)
+                            }
+                        });
+                    }
                 }
                 let mut evaled = Vec::with_capacity(args.len());
                 let mut arg_tok = Vec::with_capacity(args.len());
@@ -3906,6 +4820,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 self.call_fn(*fid, evaled, &arg_tok, &arg_origins, &arg_bounds)
             }
             ExprKind::If { cond, then, otherwise } => {
+                // Only the zero test is forced at the bound. An earlier
+                // exit condition still runs, including on the last call.
+                if let Some(Countdown::EarlyExit { param, remaining: 0, .. }) = self.countdown
+                    && let ExprKind::Binary(BinOp::Eq, n, zero) = &cond.kind
+                    && matches!(n.kind, ExprKind::Local(l) if l == param)
+                    && matches!(zero.kind, ExprKind::Int(0))
+                {
+                    return self.expr(then);
+                }
                 let c = self.expr(cond)?;
                 self.scope.push(ScopeFrame::Guard(c.clone()));
                 let t = self.expr(then);
@@ -4128,6 +5051,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     };
                     return self.expr(&nested);
                 }
+                // The exclusive domain lo..n puts each binder strictly below
+                // the current argument. Stop only when no element can exist,
+                // still checking materialization of the range itself.
+                let smaller = if let Some(Countdown::Quantified { param, upper, .. }) =
+                    self.countdown
+                    && let [(_, Domain::Set(set))] = binders.as_slice()
+                    && let ExprKind::Builtin(Builtin::RangeSetExcl, args) = &set.kind
+                    && let [lo, hi] = args.as_slice()
+                    && matches!(hi.kind, ExprKind::Local(id) if id == param)
+                    && let Some(lower) = self.eval_const_int(lo)
+                {
+                    if lower >= upper {
+                        self.materialize_range(Builtin::RangeSetExcl, args)?;
+                        return Ok((!*exists).to_string());
+                    }
+                    Some((lower, upper - 1))
+                } else {
+                    None
+                };
                 let mut decls = Vec::with_capacity(binders.len());
                 let mut bnames = Vec::with_capacity(binders.len());
                 let mut btys = Vec::with_capacity(binders.len());
@@ -4141,8 +5083,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     let bty = self.locals[lid.index()].ty;
                     let bsort = self.enc.sort(bty);
                     let dom_tok = self.domain_binds_typeok(*lid, dom);
-                    let dom_bounds = self.domain_int_bounds(dom);
-                    self.scope.push(ScopeFrame::Bound(bname.clone(), bsort.clone()));
+                    let dom_bounds = smaller.or_else(|| self.domain_int_bounds(dom));
+                    let frame = match self.constant_range(dom) {
+                        Some(values) => {
+                            ScopeFrame::FiniteBound(bname.clone(), bsort.clone(), values)
+                        }
+                        None => ScopeFrame::Bound(bname.clone(), bsort.clone()),
+                    };
+                    self.scope.push(frame);
                     let c = self.in_domain(&bname, bty, dom);
                     let c = match c {
                         Ok(v) => v,
@@ -4226,6 +5174,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                 }
                 let b = b?;
+                if *exists
+                    && !self.enc.standard_smt
+                    && let Some(search) = self.sequence_search(binders, body)
+                {
+                    if self.enc.search_definition.is_none() {
+                        self.enc.search_definition = Some(self.enc.preamble.len());
+                        self.enc.preamble.push_str(INDEX_SEARCH);
+                    }
+                    return Ok(search);
+                }
                 let q = if *exists { "exists" } else { "forall" };
                 let inner = if conds.is_empty() {
                     b
@@ -4249,6 +5207,59 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         .map(|v| format!("(let (({name} {v})) {inner})"))
                         .collect::<Vec<_>>();
                     return Ok(if *exists { smt_or(&cases) } else { smt_and(&cases) });
+                }
+                if let ([(_, dom)], [name]) = (binders.as_slice(), bnames.as_slice())
+                    && let Some(values) = self.constant_range(dom)
+                    && let Some(expanded) = Self::expand_range(name, &values, &inner, *exists)
+                {
+                    return Ok(expanded);
+                }
+                // Remove a nested existential over a small atom sort, e.g.
+                // forall i. exists p. hits(p, i). Each atom is an exact witness
+                // candidate. Only expand the result, after encoding all guarded
+                // evaluation checks and Skolems in their original scopes.
+                if *exists
+                    && !self.enc.standard_smt
+                    && self.scope.iter().any(|frame| matches!(frame, ScopeFrame::Bound(..)))
+                    && let ([(_, Domain::Type(ty))], [name]) =
+                        (binders.as_slice(), bnames.as_slice())
+                    && let Type::Def(id) = self.enc.p.tys[ty.index()]
+                    && matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Atoms(_))
+                    && let Some(values) = self.enc.exact_sort_elements(*ty, 8)
+                    && inner.len().saturating_mul(values.len()) <= 64 * 1024
+                {
+                    let cases = values
+                        .iter()
+                        .map(|v| format!("(let (({name} {v})) {inner})"))
+                        .collect::<Vec<_>>();
+                    return Ok(smt_or(&cases));
+                }
+                // A chain of set differences only removes members from its
+                // leftmost range. Keep the entire membership guard on each
+                // candidate, including exclusions that depend on the state.
+                // The domain and body have already emitted their usual checks.
+                if !self.enc.standard_smt
+                    && self.enc.constants_ready
+                    && let [(_, dom @ Domain::Set(set))] = binders.as_slice()
+                    && let [name] = bnames.as_slice()
+                    && let ExprKind::Binary(BinOp::Diff, left, _) = &set.kind
+                {
+                    let mut base = left.as_ref();
+                    while let ExprKind::Binary(BinOp::Diff, next, _) = &base.kind {
+                        base = next;
+                    }
+                    if matches!(
+                        &base.kind,
+                        ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _)
+                    ) && let Some((lo, hi)) = self.domain_int_bounds(dom)
+                        && hi.saturating_sub(lo) < 8
+                        && inner.len() <= 8192
+                    {
+                        let cases = (lo..=hi)
+                            .map(|n| format!("(let (({name} {})) {inner})", smt_int(n)))
+                            .collect::<Vec<_>>();
+                        return Ok(if *exists { smt_or(&cases) } else { smt_and(&cases) });
+                    }
                 }
                 Ok(format!("({q} ({}) {inner})", decls.join(" ")))
             }
@@ -4424,14 +5435,24 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                 }
 
-                // Case C: unbounded/out-of-range integer `choose` — pin the exact least witness
-                // via `(forall o. cond(o) => ch <= o)`. Any other non-enumerable type cannot pin
-                // the least witness deterministically and is refused cleanly instead of picking an
-                // arbitrary witness (which would cause spurious violations in `--symbolic`).
-                if !matches!(
+                // Case C: a symbolic least witness in the engine's order.
+                let integer = matches!(
                     self.enc.p.tys[lty.index()],
                     Type::Int | Type::Nat | Type::Range { .. }
-                ) {
+                );
+                // A local membership predicate cannot fault, so it has
+                // no order-dependent predicate checks to discharge.
+                let set_element = match (&self.enc.p.tys[lty.index()], &body.kind) {
+                    (Type::Set(elem), ExprKind::Binary(BinOp::In, key, row))
+                        if matches!(key.kind, ExprKind::Local(k) if k != *local)
+                            && matches!(row.kind, ExprKind::Local(l) if l == *local)
+                            && self.enc.supports_symbolic_order(*elem, 8) =>
+                    {
+                        Some(*elem)
+                    }
+                    _ => None,
+                };
+                if !integer && set_element.is_none() && !self.enc.supports_symbolic_order(lty, 8) {
                     return Err(EncodeError::new(
                         "choose over this type or domain is not supported in SMT yet",
                         Some(e.span),
@@ -4474,6 +5495,43 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         return Err(e);
                     }
                 };
+                if !integer {
+                    self.eval_mode = saved_mode;
+                    self.emit_choose_body_eval_checks(*local, lty, domain, body)?;
+                    let candidate = self.enc.fresh("candidate");
+                    let unsupported = || EncodeError::new("unsupported choice order", Some(e.span));
+                    let no_later = if let Some(elem) = set_element {
+                        let before = self
+                            .enc
+                            .set_before(elem, &candidate, &witness)
+                            .ok_or_else(unsupported)?;
+                        let after = self
+                            .enc
+                            .set_before(elem, &witness, &candidate)
+                            .ok_or_else(unsupported)?;
+                        // Require a unique minimum even on SMT arrays with
+                        // infinite support, where injections can go both ways.
+                        format!("(or (= {candidate} {witness}) (and {before} (not {after})))")
+                    } else {
+                        let earlier = self
+                            .enc
+                            .smt_value_lt(lty, &witness, &candidate)
+                            .ok_or_else(unsupported)?;
+                        format!("(not {earlier})")
+                    };
+                    // Reuse the same qualified predicate (including any nested
+                    // Skolems). Arbitrary SMT arrays can have matches but no
+                    // minimum. Require a least witness before constraining it.
+                    let matches = format!("(and {in_w} {pred_w})");
+                    let least = format!(
+                        "(and (let (({witness} {candidate})) {matches}) \
+                         (forall (({witness} {csort})) (=> {matches} {no_later})))"
+                    );
+                    let exists = format!("(exists (({candidate} {csort})) {least})");
+                    self.emit_choose_defined(exists.clone());
+                    self.emit_axiom(format!("(=> {exists} (let (({candidate} {cterm})) {least}))"));
+                    return Ok(cterm);
+                }
                 let in_dom = match self.in_domain(&cterm, lty, domain) {
                     Ok(v) => v,
                     Err(e) => {
@@ -4536,7 +5594,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(cterm)
             }
             ExprKind::SumOf { binders, value } => self.sum_of(e, binders, value),
-            ExprKind::SeqOf { .. } => Err(fold_error(Some(e.span))),
+            ExprKind::SeqOf { binders, filter, value } => {
+                self.seq_of(e, binders, filter.as_deref(), value)
+            }
             ExprKind::SetOf { binders, filter, value } => {
                 let Type::Set(et) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 // Identity comprehension `{ x for x in s }` is just `s` (η-reduction).
@@ -4561,21 +5621,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 // and no filter (e.g. `{ d for d: Disk }`).
                 if let [(lid, Domain::Type(dty))] = binders.as_slice()
                     && filter.is_none()
-                    && let Some(elems) = self.enc.domain_type_elements(*dty, 32)
+                    && let Some(terms) = self.finite_image(*lid, *dty, value)?
                 {
                     let sort = self.enc.sort(e.ty);
                     let mut acc = format!("((as const {sort}) false)");
-                    for el_smt in elems {
-                        let prev = self.env.insert(*lid, el_smt);
-                        let val = self.expr(value)?;
-                        match prev {
-                            Some(old) => {
-                                self.env.insert(*lid, old);
-                            }
-                            None => {
-                                self.env.remove(lid);
-                            }
-                        }
+                    for val in terms {
                         acc = format!("(store {acc} {val} true)");
                     }
                     return Ok(acc);
@@ -4592,6 +5642,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let Type::Map(kt, vt) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 let cv = self.enc.canon(vt).0;
                 let dom_tok = self.domain_binds_typeok(*local, domain);
+                if !self.enc.standard_smt
+                    && matches!(domain.as_ref(), Domain::Type(t) if *t == kt)
+                    && let Some(index) = self.record_index(*local, kt, value)?
+                {
+                    return Ok(index);
+                }
                 // Small finite types and literal ranges admit a store chain.
                 // In particular, Z3 can check TypeOK of these maps at init
                 // where equalities on nested array lambdas return unknown.
@@ -4711,16 +5767,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         if b.skolems.iter().any(|sk| !sk.args.is_empty()) {
                             continue;
                         }
-                        for ev in b.eval_checks.iter().filter(|ev| ev.reason == INT_OVERFLOW) {
+                        for ev in &b.eval_checks {
+                            let Some(bounds) = ev.arithmetic() else { continue };
                             let holds = match b.axioms.is_empty() {
-                                true => ev.smt.clone(),
-                                false => format!("(=> {} {})", smt_and(&b.axioms), ev.smt),
+                                true => bounds.to_owned(),
+                                false => format!("(=> {} {bounds})", smt_and(&b.axioms)),
                             };
                             let cond = match decls.is_empty() {
                                 true => holds,
                                 false => format!("(forall ({}) {holds})", decls.join(" ")),
                             };
-                            self.emit_eval_check(INT_OVERFLOW, cond);
+                            self.record_check(
+                                &ev.reason,
+                                cond,
+                                Bounds::Direct,
+                                ev.uncertain_order,
+                                None,
+                            );
                         }
                     }
                 }
@@ -4750,7 +5813,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     // every branch runs unconditionally.
                     let reached_guard = (!exhaustive && !disj.is_empty())
                         .then(|| format!("(not {})", smt_or(&disj)));
-                    let mut emit_branch_check = |reason: &str, formula: &str| {
+                    let mut emit = |reason: &str, formula: &str, uncertain: bool| {
                         let inner = if b.axioms.is_empty() {
                             formula.to_owned()
                         } else {
@@ -4776,20 +5839,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                             } else {
                                 ScopeFrame::Guard(guard.clone())
                             });
-                            self.emit_eval_check(reason, closed);
+                        }
+                        self.record_check(reason, closed, Bounds::None, uncertain, None);
+                        if reached_guard.is_some() {
                             self.scope.pop();
-                        } else {
-                            self.emit_eval_check(reason, closed);
                         }
                     };
                     for ev in &b.eval_checks {
-                        emit_branch_check(&ev.reason, &ev.smt);
+                        emit(&ev.reason, &ev.smt, ev.uncertain_order);
                     }
                     for cd in &b.choose_defined {
-                        emit_branch_check(
-                            "choose found no element for which its condition holds",
-                            cd,
-                        );
+                        emit("choose found no element for which its condition holds", cd, false);
                     }
                     let mut parts = Vec::new();
                     if b.guard != "true" {
@@ -4799,6 +5859,20 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     let body = smt_and(&parts);
                     if b.skolems.is_empty() {
                         disj.push(body);
+                    } else if !self.enc.standard_smt
+                        && let [choice] = b.skolems.as_slice()
+                        && let Some(ty) = choice.enabled_domain
+                        && matches!(self.enc.p.tys[ty.index()], Type::Range { .. })
+                        && let Some(elements) = self.enc.domain_type_elements(ty, 8)
+                        && body.len().saturating_mul(elements.len()) <= 64 * 1024
+                    {
+                        // Only the existential result is a finite disjunction. Its
+                        // domain guard, branch checks and evaluation order stay intact.
+                        let cases = elements
+                            .iter()
+                            .map(|v| format!("(let (({} {v})) {body})", choice.name))
+                            .collect::<Vec<_>>();
+                        disj.push(smt_or(&cases));
                     } else {
                         let decls = b
                             .skolems
@@ -4812,6 +5886,60 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(smt_or(&disj))
             }
         }
+    }
+
+    /// Index a set of records by one field, projecting all remaining fields
+    /// into tuples. Each (key, tuple) has exactly one inverse record, even
+    /// outside the source subranges. Membership therefore needs no search.
+    fn record_index(
+        &mut self,
+        key: LocalId,
+        key_ty: Ty,
+        value: &Expr,
+    ) -> Result<Option<String>, EncodeError> {
+        let p = self.enc.p;
+        let Type::Def(key_id) = p.tys[key_ty.index()] else { return Ok(None) };
+        let TypeDefKind::Atoms(atoms) = &p.types[key_id.index()].kind else { return Ok(None) };
+        let ExprKind::SetOf { binders, filter: Some(test), value: tuple } = &value.kind else {
+            return Ok(None);
+        };
+        let [(row, Domain::Set(rows))] = binders.as_slice() else { return Ok(None) };
+        let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &test.kind else { return Ok(None) };
+        let ExprKind::Tuple(parts) = &tuple.kind else { return Ok(None) };
+        let Type::Def(id) = p.tys[self.locals[row.index()].ty.index()] else { return Ok(None) };
+        let TypeDefKind::Struct(fields) = &p.types[id.index()].kind else { return Ok(None) };
+        // Only direct reads of a local's set are total and independent of
+        // the key here. Leave computed domains and filters to the normal
+        // eager evaluation checks.
+        if atoms.is_empty()
+            || atoms.len() > 32
+            || fields.len() != parts.len() + 1
+            || !matches!(&rows.kind, ExprKind::Field(s, _) if matches!(s.kind, ExprKind::Local(_)))
+            || !matches!(rhs.kind, ExprKind::Local(k) if k == key)
+        {
+            return Ok(None);
+        }
+        let k = self.enc.fresh("key");
+        let e = self.enc.fresh("item");
+        let ct = self.enc.canon(tuple.ty).0;
+        let mut args = vec![String::new(); fields.len()];
+        for (i, expr) in std::iter::once(lhs.as_ref()).chain(parts).enumerate() {
+            let ExprKind::Field(base, fi) = &expr.kind else { return Ok(None) };
+            let Some(slot) = args.get_mut(*fi as usize) else { return Ok(None) };
+            if !slot.is_empty() || !matches!(base.kind, ExprKind::Local(l) if l == *row) {
+                return Ok(None);
+            }
+            *slot = if i == 0 { k.clone() } else { format!("(tup_{ct}_{} {e})", i - 1) };
+        }
+        self.checked_domain_size(key_ty)?;
+        let source = self.expr(rows)?;
+        let cv = self.enc.canon(value.ty).0;
+        let tuple_sort = self.enc.sort(tuple.ty);
+        let member = format!("(select {source} (mk_T_{} {}))", id.0, args.join(" "));
+        Ok(Some(format!(
+            "(lambda (({k} T_{})) (OptSome_{cv} (lambda (({e} {tuple_sort})) {member})))",
+            key_id.0
+        )))
     }
 
     /// Emits evaluation well-definedness and `choose`-witness checks over ALL elements of a
@@ -5108,6 +6236,26 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    /// The members of an identity filter over a literal range stay in
+    /// that range even when a helper returns an unrestricted Set<Int>.
+    fn filtered_range_elements(&self, target: &Expr) -> Option<Vec<String>> {
+        let source = match &target.kind {
+            ExprKind::Call(id, _) if !self.enc.p.fns[id.index()].recursive => {
+                &self.enc.p.fns[id.index()].body
+            }
+            _ => target,
+        };
+        let ExprKind::SetOf { binders, value, .. } = &source.kind else { return None };
+        let [(id, dom @ Domain::Set(set))] = binders.as_slice() else { return None };
+        if !matches!(value.kind, ExprKind::Local(v) if v == *id)
+            || !matches!(set.kind, ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _))
+        {
+            return None;
+        }
+        let (lo, hi) = self.domain_int_bounds(dom)?;
+        (lo.abs_diff(hi) < 16).then(|| (lo..=hi).map(smt_int).collect())
+    }
+
     fn builtin(
         &mut self,
         b: Builtin,
@@ -5116,6 +6264,33 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         span: Span,
     ) -> Result<String, EncodeError> {
         match b {
+            Builtin::BitVec(BvOp::Cast(to)) if matches!(args, [x] if matches!(self.enc.p.tys[x.ty.index()], Type::Int | Type::Nat | Type::Range { .. })) =>
+            {
+                let n = self.expr(&args[0])?;
+                let width = to.width.bits();
+                let max = to.width.mask();
+                self.emit_bounds_check(
+                    "fixed-width conversion out of range",
+                    format!("(and (<= 0 {n}) (<= {n} {max}))"),
+                );
+                Ok(format!("((_ int2bv {width}) {n})"))
+            }
+            Builtin::BitVec(BvOp::Arith(
+                ArithOp::Add,
+                mode @ (ArithMode::Checked | ArithMode::Wrapping),
+            )) => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let sum = format!("(bvadd {a} {b})");
+                if mode == ArithMode::Checked {
+                    // An unsigned sum wraps exactly when it is smaller than a.
+                    self.emit_bounds_check(
+                        "fixed-width integer overflow",
+                        format!("(bvuge {sum} {a})"),
+                    );
+                }
+                Ok(sum)
+            }
             Builtin::BitVec(_) => Err(bitvec_error(args.first().map(|arg| arg.span))),
             // Only `--cover`'s goals use it, which the engine searches for.
             Builtin::Defined => {
@@ -5169,28 +6344,37 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(store {m} {k} OptNone_{cv})"))
             }
             Builtin::RangeSet | Builtin::RangeSetExcl => {
-                // A checked constant fold proves both endpoints and the small size.
-                if let (Some(lo), Some(hi)) =
-                    (self.eval_const_int(&args[0]), self.eval_const_int(&args[1]))
-                {
-                    let count = (i128::from(hi) - i128::from(lo)
-                        + i128::from(b == Builtin::RangeSet))
-                    .max(0);
-                    if count <= 16 {
-                        let mut acc = "((as const (Array Int Bool)) false)".to_owned();
-                        for n in (lo..=hi).take(count as usize) {
-                            acc = format!("(store {acc} {} true)", smt_int(n));
-                        }
-                        return Ok(acc);
+                if let Some(values) = self.small_range(b, args, 16) {
+                    let mut acc = "((as const (Array Int Bool)) false)".to_owned();
+                    for n in values {
+                        acc = format!("(store {acc} {} true)", smt_int(n));
                     }
+                    return Ok(acc);
                 }
                 let range = self.materialize_range(b, args)?;
                 let v = self.enc.fresh("r");
                 Ok(self.emit_array_lambda("Int", "Bool", &v, range.contains(&v)))
             }
             Builtin::UnionAll => {
-                let ss = self.expr(&args[0])?;
                 let Type::Set(et) = self.enc.p.tys[ret_ty.index()] else { unreachable!() };
+                // The union of a finite image is the union of its values. This
+                // avoids quantifying over arrays to select an intermediate set.
+                if !self.enc.standard_smt
+                    && let ExprKind::SetOf { binders, filter: None, value } = &args[0].kind
+                    && let [(local, Domain::Type(ty))] = binders.as_slice()
+                    && !matches!(value.kind, ExprKind::Local(id) if id == *local)
+                    && let Some(terms) = self.finite_image(*local, *ty, value)?
+                {
+                    let mut iter = terms.into_iter();
+                    let Some(mut union) = iter.next() else {
+                        return Ok(format!("((as const {}) false)", self.enc.sort(ret_ty)));
+                    };
+                    for term in iter {
+                        union = self.emit_set_binop(SetBinOp::Union, et, &union, &term);
+                    }
+                    return Ok(union);
+                }
+                let ss = self.expr(&args[0])?;
                 let es = self.enc.sort(et);
                 let set_sort = self.enc.sort(ret_ty);
                 let x = self.enc.fresh("x");
@@ -5293,9 +6477,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let Type::Set(et) = self.enc.p.tys[target.ty.index()] else { unreachable!() };
                 // Fast quantifier-free chain ONLY when `target` is syntactically guaranteed to
                 // contain only in-range elements (e.g. a `State` field like `self.towers[to]`).
-                if self.expr_is_typeok(target)
-                    && let Some(elems) = self.enc.domain_type_elements(et, 64)
-                {
+                let elems = self.filtered_range_elements(target).or_else(|| {
+                    self.expr_is_typeok(target)
+                        .then(|| self.enc.domain_type_elements(et, 64))
+                        .flatten()
+                });
+                if let Some(elems) = elems {
                     let ordered: Vec<String> =
                         if b == Builtin::Min { elems } else { elems.into_iter().rev().collect() };
                     if let Some((last, earlier)) = ordered.split_last() {
@@ -5822,6 +7009,88 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn check_set_capacity(&mut self, key: Ty, sc: &str) {
+        // Require an injective numbering into [0, i64::MAX). This is
+        // an obligation under this use's guards, never an assumption.
+        let sort = self.enc.sort(key);
+        let x = self.enc.fresh("x");
+        let y = self.enc.fresh("y");
+        let rank = self.enc.fresh("rank");
+        let i = format!("(select {rank} {x})");
+        let fits = format!(
+            "(exists (({rank} (Array {sort} Int))) \
+                     (forall (({x} {sort})) (=> (select {sc} {x}) \
+                     (and (<= 0 {i}) (< {i} 9223372036854775807) \
+                     (forall (({y} {sort})) (=> (and (select {sc} {y}) \
+                     (= {i} (select {rank} {y}))) (= {x} {y})))))))"
+        );
+        // A constant rank suffices on an empty set or singleton.
+        // Expose this witness without quantifying over arrays.
+        let singleton = format!(
+            "(forall (({x} {sort}) ({y} {sort})) (=> (and (select {sc} {x}) (select {sc} {y})) (= {x} {y})))"
+        );
+        self.emit_bounds_check(INT_OVERFLOW, format!("(or {singleton} {fits})"));
+    }
+
+    /// Compare a field of the least matching record, directly or via
+    /// a map lookup. Keep the unique witness inside the comparison, so
+    /// enabled() never quantifies a choice function over outer binders.
+    fn projected_choice_eq(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+    ) -> Result<Option<String>, EncodeError> {
+        let (field, map) = if let ExprKind::Index(base, key) = &lhs.kind
+            && matches!(base.kind, ExprKind::Local(_))
+            && let Type::Map(_, value) = self.enc.p.tys[base.ty.index()]
+        {
+            (key.as_ref(), Some((base, value)))
+        } else {
+            (lhs, None)
+        };
+        let ExprKind::Field(choice, result) = &field.kind else { return Ok(None) };
+        let ExprKind::Choose { local, domain, body } = &choice.kind else { return Ok(None) };
+        let Domain::Set(set) = domain.as_ref() else { return Ok(None) };
+        let Type::Def(id) = self.enc.p.tys[choice.ty.index()] else { return Ok(None) };
+        // These operands are just reads of already evaluated locals.
+        // Keep the full choice path for any predicate that can fault.
+        let ExprKind::Binary(BinOp::Eq, left, key) = &body.kind else { return Ok(None) };
+        let ExprKind::Field(record, index) = &left.kind else { return Ok(None) };
+        if !matches!(set.kind, ExprKind::Local(_))
+            || !matches!(record.kind, ExprKind::Local(l) if l == *local)
+            || !matches!(key.kind, ExprKind::Local(l) if l != *local)
+            || !self.enc.supports_symbolic_order(choice.ty, 8)
+        {
+            return Ok(None);
+        }
+        let x = self.enc.fresh("candidate");
+        let y = self.enc.fresh("earlier");
+        let Some(lt) = self.enc.smt_value_lt(choice.ty, &y, &x) else { return Ok(None) };
+        let sort = self.enc.sort(choice.ty);
+        let rows = self.expr(set)?;
+        let key = self.expr(key)?;
+        let matches =
+            |v: &str| format!("(and (select {rows} {v}) (= (T_{}_f{index} {v}) {key}))", id.0);
+        let least = format!(
+            "(and {} (forall (({y} {sort})) (=> {} (not {lt}))))",
+            matches(&x),
+            matches(&y)
+        );
+        self.emit_choose_defined(format!("(exists (({x} {sort})) {least})"));
+        let mut value = format!("(T_{}_f{result} {x})", id.0);
+        if let Some((base, ty)) = map {
+            let cv = self.enc.canon(ty).0;
+            let cell = format!("(select {} {value})", self.expr(base)?);
+            self.emit_eval_check(
+                MAP_KEY_MISSING,
+                format!("(forall (({x} {sort})) (=> {least} ((_ is OptSome_{cv}) {cell})))"),
+            );
+            value = format!("(opt_val_{cv} {cell})");
+        }
+        let other = self.expr(rhs)?;
+        Ok(Some(format!("(exists (({x} {sort})) (and {least} (= {value} {other})))")))
+    }
+
     /// Recognizes small exact cardinality comparisons (`== 0`, `!= 0`, `> 0`, `<= 0`, `>= 1`,
     /// `< 1`, and — for unbounded sets/maps where finite summation is unavailable — `<= 1`,
     /// `< 2`, `>= 2`, `> 1`, `== 1`, `!= 1` and swapped operands), lowering them directly to
@@ -5841,16 +7110,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExactlyOne,
             NotOne,
         }
-        fn extract<'e>(lhs: &'e Expr, rhs: &Expr) -> Option<(&'e Expr, i64)> {
-            if let (ExprKind::Builtin(Builtin::Len, args), ExprKind::Int(n)) =
-                (&lhs.kind, &rhs.kind)
-            {
-                Some((&args[0], *n))
-            } else {
-                None
-            }
+        fn extract<'e>(
+            lhs: &'e Expr,
+            rhs: &Expr,
+            ints: &FxHashMap<ConstId, i64>,
+        ) -> Option<(&'e Expr, i64)> {
+            let ExprKind::Builtin(Builtin::Len, args) = &lhs.kind else { return None };
+            // Constant definitions still owe their own evaluation checks.
+            // Never discard an unevaluated expression on the other side.
+            Some((args.first()?, const_int_of(ints, rhs)?))
         }
-        let (coll, cmp) = if let Some((c, n)) = extract(a, b) {
+        let (coll, cmp) = if let Some((c, n)) = extract(a, b, &self.enc.const_ints) {
             match (op, n) {
                 (BinOp::Eq | BinOp::Le, 0) | (BinOp::Lt, 1) => (c, LenCmp::Empty),
                 (BinOp::Ne | BinOp::Gt, 0) | (BinOp::Ge, 1) => (c, LenCmp::NonEmpty),
@@ -5860,7 +7130,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 (BinOp::Ne, 1) => (c, LenCmp::NotOne),
                 _ => return Ok(None),
             }
-        } else if let Some((c, n)) = extract(b, a) {
+        } else if let Some((c, n)) = extract(b, a, &self.enc.const_ints) {
             match (op, n) {
                 (BinOp::Eq | BinOp::Ge, 0) | (BinOp::Gt, 1) => (c, LenCmp::Empty),
                 (BinOp::Ne | BinOp::Lt, 0) | (BinOp::Le, 1) => (c, LenCmp::NonEmpty),
@@ -5876,19 +7146,41 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         // This rewrite discards the integer result. Require a positive proof that
         // it fits. Otherwise the ordinary Len encoder must compute and check it
         // exactly, or report unsupported. Never infer safety from missing builders.
-        let need_typeok = match self.enc.p.tys[coll.ty.index()] {
+        enum Bound {
+            Known,
+            TypeOk,
+            Injection(Ty),
+        }
+        let bound = match self.enc.p.tys[coll.ty.index()] {
             Type::Set(k) | Type::Map(k, _) if !self.length_fits(coll, k) => {
                 // A narrowed type on an intermediate value is only a candidate
                 // bound. Require a VC for the actual value before using it.
-                if !self.enc.ty_needs_typeok(coll.ty)
-                    || type_size(self.enc.p, &self.enc.const_ints, k, true, &mut Vec::new()).max
-                        >= I64_CARD_CAP
+                if self.enc.ty_needs_typeok(coll.ty)
+                    && type_size(self.enc.p, &self.enc.const_ints, k, true, &mut Vec::new()).max
+                        < I64_CARD_CAP
                 {
+                    Bound::TypeOk
+                } else if matches!(self.enc.p.tys[coll.ty.index()], Type::Set(_))
+                    // Preserve the refusal for abstract sorts. They do not
+                    // have a fixed domain across model instantiations.
+                    && !self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
+                    && match (&coll.kind, &self.enc.p.tys[k.index()]) {
+                        (ExprKind::Binary(BinOp::Intersect, ..), _)
+                        | (ExprKind::Field(..), Type::Seq(_) | Type::Tuple(_) | Type::Set(_)) =>
+                            matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty),
+                        (ExprKind::Local(_), Type::Int) =>
+                            !matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty)
+                            || matches!(self.val_origin(coll), Some(ValOrigin::StateElement(_))),
+                        (ExprKind::Index(..), Type::Def(id)) => matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty) && matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Struct(_)),
+                        _ => false,
+                    }
+                {
+                    Bound::Injection(k)
+                } else {
                     return Ok(None);
                 }
-                true
             }
-            Type::Set(_) | Type::Map(..) | Type::Seq(_) => false,
+            Type::Set(_) | Type::Map(..) | Type::Seq(_) => Bound::Known,
             _ => return Ok(None),
         };
         // Keep quantifier-free exact summation when a small finite domain is already available
@@ -5916,11 +7208,13 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
         }
         let sc = self.expr(coll)?;
-        if need_typeok {
-            self.emit_eval_check(
+        match bound {
+            Bound::Known => {}
+            Bound::TypeOk => self.emit_eval_check(
                 "collection length requires a finite key domain",
                 format!("(typeok_{} {sc})", coll.ty.0),
-            );
+            ),
+            Bound::Injection(key) => self.check_set_capacity(key, &sc),
         }
         let ty = self.enc.p.tys[coll.ty.index()].clone();
         match ty {
@@ -6029,6 +7323,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     /// (which would be unsound under `enabled(...)` and cause spurious violations in BMC).
     fn encode_set_len(&mut self, target: &Expr, span: Span) -> Result<String, EncodeError> {
         let Type::Set(et) = self.enc.p.tys[target.ty.index()] else { unreachable!() };
+        // A named integer set can use the same exact count as its literal
+        // definition. Restrict re-encoding in the caller to closed integers,
+        // so no local binding or choice can be captured or re-evaluated.
+        if let ExprKind::Const(id) = target.kind
+            && let Some(value) = &self.enc.p.consts[id.index()].value
+            && let ExprKind::Set(xs)
+            | ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, xs) = &value.kind
+            && xs.iter().all(|x| self.eval_const_int(x).is_some())
+        {
+            return self.encode_set_len(value, span);
+        }
         // 1. Finite set literal `{e1, ..., ek}`: exact dedup sum for any element type.
         if let ExprKind::Set(elems) = &target.kind {
             if elems.is_empty() {
@@ -6055,6 +7360,29 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             &target.kind
         {
             return Ok(self.materialize_range(*b, args)?.size());
+        }
+        // An identity projection over a filtered range has no duplicates.
+        // Count its members only within the checked, materialized range.
+        if let ExprKind::SetOf { binders, filter: Some(_), value } = &target.kind
+            && let [(lid, Domain::Set(domain))] = binders.as_slice()
+            && matches!(value.kind, ExprKind::Local(v) if v == *lid)
+            && let ExprKind::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) =
+                &domain.kind
+        {
+            let range = self.materialize_range(*op, args)?;
+            // Encode the full comprehension so every filter application still
+            // owes its evaluation checks, even if no member survives.
+            let set = self.expr(target)?;
+            if !self.enc.range_count_defined {
+                writeln!(
+                    self.enc.preamble,
+                    "(define-fun-rec spock_range_count ((s (Array Int Bool)) (lo Int) (n Int)) Int \
+                     (ite (<= n 0) 0 (+ (ite (select s lo) 1 0) \
+                     (spock_range_count s (+ lo 1) (- n 1)))))"
+                );
+                self.enc.range_count_defined = true;
+            }
+            return Ok(format!("(spock_range_count {set} {} {})", range.lo, range.size()));
         }
         // An identity comprehension has the exact cardinality of its domain.
         if let ExprKind::SetOf { binders, filter: None, value } = &target.kind
@@ -6088,9 +7416,55 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 });
             }
         }
+        // A filter may fix an otherwise unbounded integer field. There
+        // is then at most one record per combination of the other fields.
+        // Ask about membership of each combination without guessing the
+        // fixed value or carrying a caller's SMT term across a call.
+        if let Type::Def(id) = self.enc.p.tys[et.index()]
+            && let Some(ValOrigin::FixedField(fixed)) = self.val_origin(target)
+            && let Some(keys) = record_keys(self.enc, et, fixed)
+        {
+            let x = self.enc.fresh("record");
+            let mut rows = vec!["true".to_owned()];
+            for (i, values) in keys {
+                let mut next = Vec::new();
+                for row in rows {
+                    for v in &values {
+                        next.push(format!("(and {row} (= (T_{}_f{i} {x}) {v}))", id.0));
+                    }
+                }
+                rows = next;
+            }
+            let sort = self.enc.sort(et);
+            let set = self.expr(target)?;
+            let terms = rows
+                .iter()
+                .map(|row| {
+                    format!("(ite (exists (({x} {sort})) (and (select {set} {x}) {row})) 1 0)")
+                })
+                .collect::<Vec<_>>();
+            return Ok(if terms.is_empty() {
+                "0".to_owned()
+            } else {
+                format!("(+ 0 {})", terms.join(" "))
+            });
+        }
         // 5. Finite exact sort, or finite Range domain when `target` is syntactically `TypeOK`.
         let elems = self.enc.exact_sort_elements(et, 64).or_else(|| {
             self.expr_is_typeok(target).then(|| self.enc.domain_type_elements(et, 64)).flatten()
+        });
+        let elems = elems.or_else(|| {
+            let ValOrigin::IntegerPairs((x0, x1), (y0, y1)) = self.val_origin(target)? else {
+                return None;
+            };
+            let tuple = self.enc.canon(et).0;
+            let mut pairs = Vec::new();
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    pairs.push(format!("(mk_Tup_{tuple} {} {})", smt_int(x), smt_int(y)));
+                }
+            }
+            Some(pairs)
         });
         let Some(elems) = elems else {
             return Err(EncodeError::new(
@@ -6318,7 +7692,65 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         Ok(format!("(+ 0 {})", terms.join(" ")))
     }
 
-    /// Specialize a countdown at function entry. The exact
+    /// The first operation on every path reads a fixed map at the
+    /// current key. Only that key may change in a tail call. A terminating
+    /// walk therefore visits at most as many keys as the map can contain.
+    fn map_walk(&self, fid: FnId, args: &[Expr]) -> Option<(Countdown, &'p Expr)> {
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+        let ExprKind::Index(map, node) = &cond.kind else { return None };
+        let ExprKind::Field(owner, field) = &map.kind else { return None };
+        let ExprKind::Local(key) = node.kind else { return None };
+        let ExprKind::Match { scrutinee, arms } = &otherwise.kind else { return None };
+        let receiver = f.locals.first()?.ty;
+        let Type::Def(id) = self.enc.p.tys[receiver.index()] else { return None };
+        let TypeDefKind::Struct(fields) = &self.enc.p.types[id.index()].kind else { return None };
+        let Type::Map(domain, _) = self.enc.p.tys[fields.get(*field as usize)?.ty.index()] else {
+            return None;
+        };
+        let current = |x: &Expr| matches!(x.kind, ExprKind::Local(l) if l == key);
+        if !matches!(owner.kind, ExprKind::Local(LocalId(0)))
+            || key.0 == 0
+            || key.0 >= f.params
+            || !current(then)
+            || !matches!(self.enc.p.tys[domain.index()], Type::Range { .. })
+        {
+            return None;
+        }
+        let mut pure = true;
+        scrutinee.visit(&mut |e| {
+            pure &= match &e.kind {
+                ExprKind::Local(_) | ExprKind::Field(..) | ExprKind::Index(..) => true,
+                ExprKind::Call(id, _) => !self.enc.p.fns[id.index()].recursive,
+                _ => false,
+            }
+        });
+        if !pure
+            || !arms.iter().all(|(_, arm)| {
+                current(arm)
+                    || matches!(&arm.kind, ExprKind::Call(id, xs) if *id == fid
+                && xs.iter().enumerate().all(|(i,x)| matches!(x.kind, ExprKind::Local(l)
+                    if i == key.index() || i == l.index())))
+            })
+        {
+            return None;
+        }
+        let remaining = match self.countdown {
+            None if self.expr_within_ty(args.first()?, receiver) => {
+                self.enc.domain_type_elements(domain, 8)?.len()
+            }
+            Some(Countdown::Walk { function, remaining }) if function == fid => {
+                remaining.checked_sub(1)?
+            }
+            _ => return None,
+        };
+        Some((
+            Countdown::Walk { function: fid, remaining },
+            if remaining == 0 { then } else { &f.body },
+        ))
+    }
+
+    /// Specialize a countdown at function entry. The bounded
     /// parameter belongs to this call frame, never to an arbitrary local with
     /// the same ID in a helper. No approximation at the expansion limit:
     /// unresolved calls still go through the recursive-function refusal.
@@ -6326,7 +7758,39 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if self.enc.recursive_calls_left == 0 {
             return None;
         }
+        if let Some(walk) = self.map_walk(fid, args) {
+            return Some(walk);
+        }
         let f = &self.enc.p.fns[fid.index()];
+        // A recursive predicate can descend through a quantified variable.
+        // Keep the whole predicate (including its actual base test). Every
+        // expansion must strictly lower the upper bound of the argument.
+        if let ExprKind::Binary(BinOp::Or, test, _) = &f.body.kind
+            && let ExprKind::Binary(BinOp::Eq, lhs, _) = &test.kind
+            && let ExprKind::Local(param) = lhs.kind
+        {
+            let arg = args.get(param.index())?;
+            let upper = match arg.kind {
+                ExprKind::Local(id) => self.local_bounds.get(&id)?.1,
+                _ => self.eval_const_int(arg)?,
+            };
+            if !(-8..=8).contains(&upper) {
+                return None;
+            }
+            if let Some(active) = self.countdown {
+                let Countdown::Quantified { function, upper: previous, .. } = active else {
+                    return None;
+                };
+                if function != fid || upper >= previous {
+                    return None;
+                }
+            }
+            return Some((Countdown::Quantified { function: fid, param, upper }, &f.body));
+        }
+        if matches!(f.body.kind, ExprKind::Let { .. }) {
+            let remaining = self.growth_bound(fid, args)?;
+            return Some((Countdown::Growing { function: fid, remaining }, &f.body));
+        }
         let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
         let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return None };
         if let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind
@@ -6344,8 +7808,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let ExprKind::Local(param) = lhs.kind else { return None };
         let base = self.eval_const_int(rhs)?;
         let arg = args.get(param.index())?;
-        let n = if let Some(countdown) = self.countdown {
-            let Countdown::Integer { function, value } = countdown else { return None };
+        let (lo, hi) = if let Some(countdown) = self.countdown {
+            let Countdown::Integer { function, lo, hi } = countdown else { return None };
             let ExprKind::Binary(BinOp::Sub, a, b) = &arg.kind else { return None };
             if function != fid
                 || !matches!(a.kind, ExprKind::Local(l) if l == param)
@@ -6353,37 +7817,161 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             {
                 return None;
             }
-            value.checked_sub(1)?
-        } else if let ExprKind::Builtin(Builtin::Len, xs) = &arg.kind
-            && let ExprKind::SetOf { binders, filter: None, value } = &xs.first()?.kind
-            && let [(id, Domain::Type(t))] = binders.as_slice()
-            && matches!(value.kind, ExprKind::Local(l) if l == *id)
-            && let Type::Def(tid) = self.enc.p.tys[t.index()]
-            && let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind
-        {
-            i64::try_from(names.len()).ok()?
+            // This arm runs only for n != base. With lo >= base the
+            // smallest possible argument after decrement is still base.
+            (lo.saturating_sub(1).max(base), hi.checked_sub(1)?)
+        } else if let Some(n) = self.enc.concrete_atom_count(arg) {
+            (n, n)
+        } else if let ExprKind::Local(l) = arg.kind {
+            // Only the bounds carried by this binding. A parameter type
+            // alone is not a guarantee about an intermediate integer.
+            *self.local_bounds.get(&l)?
         } else {
-            self.eval_const_int(arg)?
+            let n = self.eval_const_int(arg)?;
+            (n, n)
         };
-        if !(0..=16).contains(&n.checked_sub(base)?) {
+        if lo < base || lo > hi || hi.checked_sub(base)? > 16 {
             return None;
         }
-        Some((
-            Countdown::Integer { function: fid, value: n },
-            if n == base { then } else { otherwise },
-        ))
+        let arm = if hi == base {
+            then
+        } else if lo > base {
+            otherwise
+        } else {
+            &f.body
+        };
+        Some((Countdown::Integer { function: fid, lo, hi }, arm))
     }
 
-    /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
-    /// A successful choice removes exactly one member. An unsuccessful
-    /// choice still owes the ordinary witness check at that call.
-    fn set_countdown(&self, fid: FnId, param: LocalId, arg: &Expr, step: &Expr) -> Option<usize> {
-        let ExprKind::Let { local, value, .. } = &step.kind else { return None };
-        let ExprKind::Choose { domain, body, .. } = &value.kind else { return None };
-        let Domain::Set(source) = domain.as_ref() else { return None };
-        if !matches!(source.kind, ExprKind::Local(l) if l == param)
-            || !matches!(body.kind, ExprKind::Bool(true))
+    fn early_exit_arm(&self, fid: FnId, args: &[Expr]) -> Option<(Countdown, &'p Expr)> {
+        if self.enc.recursive_calls_left == 0 {
+            return None;
+        }
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+        // A helper may return early before checking a nonnegative fuel
+        // parameter. Only the positive branch can call this helper again.
+        if let ExprKind::If { cond: test, then: done, .. } = &otherwise.kind
+            && let ExprKind::Binary(BinOp::Eq, n, zero) = &test.kind
+            && let ExprKind::Local(param) = n.kind
+            && matches!(zero.kind, ExprKind::Int(0))
         {
+            let mut safe = true;
+            for exit in [cond, then, done] {
+                exit.visit(&mut |e| {
+                    safe &= !matches!(e.kind, ExprKind::Call(id, _) if id == fid);
+                });
+            }
+            if safe {
+                let arg = args.get(param.index())?;
+                let remaining = match (self.countdown, &arg.kind) {
+                    (None, ExprKind::Builtin(Builtin::Len, xs)) => {
+                        let Type::Set(elem) = self.enc.p.tys[xs.first()?.ty.index()] else {
+                            return None;
+                        };
+                        let Type::Def(id) = self.enc.p.tys[elem.index()] else { return None };
+                        let TypeDefKind::Atoms(names) = &self.enc.p.types[id.index()].kind else {
+                            return None;
+                        };
+                        if names.len() > 16 {
+                            return None;
+                        }
+                        names.len()
+                    }
+                    (
+                        Some(Countdown::EarlyExit { function, remaining, .. }),
+                        ExprKind::Binary(BinOp::Sub, a, b),
+                    ) if function == fid
+                        && matches!(a.kind, ExprKind::Local(l) if l == param)
+                        && matches!(b.kind, ExprKind::Int(1)) =>
+                    {
+                        remaining.checked_sub(1)?
+                    }
+                    _ => return None,
+                };
+                return Some((Countdown::EarlyExit { function: fid, param, remaining }, &f.body));
+            }
+        }
+        None
+    }
+
+    /// In `let t = s | extra; if t == s { s } else { f(t) }`, every
+    /// recursive edge adds at least one previously absent member. Count
+    /// possible additions, irrespective of the size of the starting set.
+    fn growth_bound(&self, fid: FnId, args: &[Expr]) -> Option<usize> {
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::Let { local, value, body } = &f.body.kind else { return None };
+        let ExprKind::Binary(BinOp::Union, seed, extra) = &value.kind else { return None };
+        let ExprKind::Local(param) = seed.kind else { return None };
+        let ExprKind::If { cond, then, otherwise } = &body.kind else { return None };
+        let ExprKind::Binary(BinOp::Eq, a, b) = &cond.kind else { return None };
+        let ExprKind::Call(id, actuals) = &otherwise.kind else { return None };
+        if *id != fid
+            || !matches!(a.kind, ExprKind::Local(l) if l == *local)
+            || !matches!(b.kind, ExprKind::Local(l) if l == param)
+            || !matches!(then.kind, ExprKind::Local(l) if l == param)
+            || !matches!(actuals.get(param.index())?.kind, ExprKind::Local(l) if l == *local)
+            || !actuals.iter().all(|a| matches!(a.kind, ExprKind::Local(_)))
+        {
+            return None;
+        }
+        if let Some(active) = self.countdown {
+            let Countdown::Growing { function, remaining } = active else { return None };
+            if function != fid
+                || !matches!(args.get(param.index())?.kind, ExprKind::Local(l) if l == *local)
+            {
+                return None;
+            }
+            return remaining.checked_sub(1);
+        }
+        let Type::Set(elem) = self.enc.p.tys[extra.ty.index()] else { return None };
+        if let Type::Def(tid) = self.enc.p.tys[elem.index()]
+            && let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind
+        {
+            return (names.len() <= 8).then_some(names.len());
+        }
+        self.addition_range(extra)?.size_hint().1
+    }
+
+    // The first binder is projected unchanged. Subsequent domains and
+    // filters can only remove candidates. Its endpoints must not depend
+    // on the current recursive frame.
+    fn addition_range(&self, extra: &Expr) -> Option<std::ops::RangeInclusive<i64>> {
+        let ExprKind::SetOf { binders, value, .. } = &extra.kind else { return None };
+        let (x, Domain::Set(set)) = binders.first()? else { return None };
+        if !matches!(value.kind, ExprKind::Local(l) if l == *x) {
+            return None;
+        }
+        let range = match set.kind {
+            ExprKind::Const(id) => self.enc.p.consts[id.index()].value.as_ref()?,
+            _ => set,
+        };
+        let ExprKind::Builtin(Builtin::RangeSet, endpoints) = &range.kind else { return None };
+        let [lo, hi] = endpoints.as_slice() else { return None };
+        let (lo, hi) = (self.eval_const_int(lo)?, self.eval_const_int(hi)?);
+        (lo <= hi && lo.abs_diff(hi) < 8).then_some(lo..=hi)
+    }
+
+    /// The removed member must be bound by the nonempty arm itself.
+    /// A later comprehension domain only runs for members of the first.
+    /// An unsuccessful choice still owes the ordinary witness check.
+    fn set_countdown(&self, fid: FnId, param: LocalId, arg: &Expr, step: &Expr) -> Option<usize> {
+        let (local, source) = match &step.kind {
+            ExprKind::Let { local, value, .. } => {
+                let ExprKind::Choose { domain, body, .. } = &value.kind else { return None };
+                if !matches!(body.kind, ExprKind::Bool(true)) {
+                    return None;
+                }
+                (local, domain.as_ref())
+            }
+            ExprKind::SetOf { binders, .. } => {
+                let (local, domain) = binders.first()?;
+                (local, domain)
+            }
+            _ => return None,
+        };
+        let Domain::Set(source) = source else { return None };
+        if !matches!(source.kind, ExprKind::Local(l) if l == param) {
             return None;
         }
         if let Some(countdown) = self.countdown {
@@ -6408,9 +7996,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     .max(0);
             return usize::try_from(size).ok().filter(|n| *n <= 8);
         }
-        let Type::Def(tid) = self.enc.p.tys[elem.index()] else { return None };
-        let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind else { return None };
-        (names.len() <= 8).then_some(names.len())
+        // Bound the full sort, including every payload of every variant.
+        // In particular, never narrow integer fields to their declared range.
+        let size = type_size(self.enc.p, &self.enc.const_ints, elem, false, &mut Vec::new());
+        usize::try_from(size.max).ok().filter(|n| *n <= 8)
     }
 
     fn inline_call_with<F>(
@@ -6459,6 +8048,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc: self.enc,
             locals: &f.locals,
             countdown: None,
+            traversal_left: None,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
@@ -6494,6 +8084,18 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         arg_origins: &[Option<ValOrigin>],
         arg_bounds: &[Option<(i64, i64)>],
     ) -> Result<String, EncodeError> {
+        if let Some(&uncertain_order) = self.enc.checked_folds.get(&fid) {
+            let actuals = args.join(" ");
+            let bounds = self.close_in_scope(format!("(fold_bounds_{} {actuals})", fid.0));
+            self.record_check(
+                "recursive fold evaluation",
+                format!("(fold_ok_{} {actuals})", fid.0),
+                Bounds::Fold(bounds),
+                uncertain_order,
+                None,
+            );
+            return Ok(format!("(fn_{} {actuals})", fid.0));
+        }
         if self.enc.fn_defined.contains(&fid) {
             return if args.is_empty() {
                 Ok(format!("fn_{}", fid.0))
@@ -6503,6 +8105,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
         let f = &self.enc.p.fns[fid.index()];
         if f.recursive {
+            if let [n] = args.as_slice()
+                && let Some((term, valid)) = multiplicative_countdown(fid, f, n)
+            {
+                self.emit_bounds_check(INT_OVERFLOW, valid);
+                return Ok(term);
+            }
             return Err(EncodeError::new(
                 format!(
                     "recursive function `{}` is not supported by automatic SMT yet; \
@@ -6537,6 +8145,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc: self.enc,
             locals: &f.locals,
             countdown: None,
+            // This helper is nonrecursive. A traversal below it shares
+            // the caller's remaining budget and guarded exit checks.
+            traversal_left: self.traversal_left,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
@@ -6564,6 +8175,53 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    /// A singleton occurs in a sequence iff some valid index holds its value.
+    /// Require the same sequence local in the bound and the read, and a search
+    /// key independent of the bound index. Keep all normal evaluation checks.
+    fn sequence_search(&self, binders: &[(LocalId, Domain)], body: &Expr) -> Option<String> {
+        let [(index, Domain::Set(range))] = binders else { return None };
+        let ExprKind::Builtin(Builtin::RangeSetExcl, bounds) = &range.kind else { return None };
+        let [lo, hi] = bounds.as_slice() else { return None };
+        if !matches!(lo.kind, ExprKind::Int(0)) {
+            return None;
+        }
+        let ExprKind::Builtin(Builtin::Len, args) = &hi.kind else { return None };
+        let [seq] = args.as_slice() else { return None };
+        let ExprKind::Local(xs) = seq.kind else { return None };
+        if !matches!(self.enc.p.tys[seq.ty.index()], Type::Seq(_)) {
+            return None;
+        }
+        let ExprKind::Binary(BinOp::Eq, left, right) = &body.kind else { return None };
+        for (read, key) in [(left, right), (right, left)] {
+            if let ExprKind::Index(base, at) = &read.kind
+                && matches!(base.kind, ExprKind::Local(s) if s == xs)
+                && matches!(at.kind, ExprKind::Local(i) if i == *index)
+                && matches!(
+                    self.enc.p.tys[read.ty.index()],
+                    Type::Int | Type::Nat | Type::Range { .. }
+                )
+            {
+                let value = match key.kind {
+                    ExprKind::Local(x) if x != *index => self.env.get(&x)?.clone(),
+                    ExprKind::Int(n) => smt_int(n),
+                    _ => return None,
+                };
+                return Some(format!("(spock_has_int {} {value})", self.env.get(&xs)?));
+            }
+        }
+        None
+    }
+
+    /// A checked constant fold proves both endpoints and the small size.
+    fn small_range(&self, op: Builtin, args: &[Expr], limit: usize) -> Option<Vec<i64>> {
+        let [left, right] = args else { return None };
+        let lo = self.eval_const_int(left)?;
+        let hi = self.eval_const_int(right)?;
+        let count = (i128::from(hi) - i128::from(lo) + i128::from(op == Builtin::RangeSet)).max(0);
+        let count = usize::try_from(count).ok()?;
+        (count <= limit).then(|| (lo..=hi).take(count).collect())
+    }
+
     fn materialize_range(&mut self, op: Builtin, args: &[Expr]) -> Result<RangeTerms, EncodeError> {
         let range = RangeTerms::new(self.expr(&args[0])?, self.expr(&args[1])?, op);
         self.emit_int_overflow_check(&[&range.lo, &range.hi], &range.size());
@@ -6583,7 +8241,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     self.cur_span,
                 ));
             };
-            self.emit_eval_check(INT_OVERFLOW, in_i64(&term));
+            self.emit_bounds_check(INT_OVERFLOW, in_i64(&term));
         }
         Ok(size.term)
     }
@@ -6600,7 +8258,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             return true;
         }
         match self.val_origin(coll) {
-            Some(ValOrigin::BoundedCollection | ValOrigin::TotalMapOnType(_)) => return true,
+            Some(
+                ValOrigin::BoundedCollection
+                | ValOrigin::FixedField(_)
+                | ValOrigin::IntegerPairs(..)
+                | ValOrigin::TotalMapOnType(_),
+            ) => return true,
             Some(origin @ (ValOrigin::StateField(_) | ValOrigin::StateElement(_)))
                 if bounded_state_collection(self.enc.p, &self.enc.const_ints, &origin) =>
             {
@@ -6614,7 +8277,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             && size.dynamic
             && let Some(term) = size.term
         {
-            self.emit_eval_check(INT_OVERFLOW, in_i64(&term));
+            self.emit_bounds_check(INT_OVERFLOW, in_i64(&term));
             return true;
         }
         false
@@ -6656,6 +8319,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         init_choice: bool,
     ) -> Result<String, EncodeError> {
         match &set_expr.kind {
+            // A constant family of literal atom sets has exactly the
+            // members of its defining literal. Reuse the equality encoding
+            // below so Z3 need not synthesize an array-valued index for
+            // another array. Avoid re-evaluating any computed elements.
+            ExprKind::Const(id)
+                if !self.enc.standard_smt
+                    && self.enc.constants_ready
+                    && let Some(value) = &self.enc.p.consts[id.index()].value
+                    && let ExprKind::Set(items) = &value.kind
+                    && items.len() <= 8
+                    && items.iter().all(|item| {
+                        matches!(&item.kind, ExprKind::Set(xs)
+                        if xs.len() <= 8 && xs.iter().all(|x| matches!(x.kind, ExprKind::Atom(..))))
+                    }) =>
+            {
+                self.set_member(var, ty, value, init_choice)
+            }
             ExprKind::Set(elems) => {
                 let mut disj = Vec::with_capacity(elems.len());
                 for el in elems {
@@ -6684,6 +8364,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
             ExprKind::Builtin(range @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) => {
                 Ok(self.materialize_range(*range, args)?.contains(var))
+            }
+            // Membership in the set of elements is exactly occurrence of a
+            // singleton subsequence. Avoid a nested existential under each
+            // quantified read, while retaining evaluation checks on the input.
+            ExprKind::Builtin(Builtin::Elements, args)
+                if !self.enc.standard_smt && args.len() == 1 =>
+            {
+                let seq = self.expr(&args[0])?;
+                Ok(format!("(seq.contains {seq} (seq.unit {var}))"))
             }
             ExprKind::Builtin(Builtin::Maps, args) => {
                 let dom_s = self.expr(&args[0])?;
@@ -6811,6 +8500,83 @@ fn smt_string_checked(s: &str, span: Option<Span>) -> Result<String, EncodeError
         ));
     }
     Ok(smt_string(s))
+}
+
+/// Match just the pure recursion that prepends each member to every
+/// ordering of the set without that member, then flattens the result.
+fn is_permutation_generator(fid: FnId, f: &spock_ir::Function) -> bool {
+    let local = |e: &Expr, id| matches!(e.kind, ExprKind::Local(l) if l == id);
+    let input = LocalId(0);
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, lhs, zero) = &cond.kind else { return false };
+    let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind else { return false };
+    let ExprKind::Set(base) = &then.kind else { return false };
+    if !matches!(xs.as_slice(), [s] if local(s, input))
+        || !matches!(zero.kind, ExprKind::Int(0))
+        || !matches!(base.as_slice(), [empty] if matches!(&empty.kind, ExprKind::Seq(items) if items.is_empty()))
+    {
+        return false;
+    }
+    let ExprKind::Builtin(Builtin::UnionAll, sets) = &otherwise.kind else { return false };
+    let [outer] = sets.as_slice() else { return false };
+    let ExprKind::SetOf { binders, filter: None, value } = &outer.kind else { return false };
+    let [(x, Domain::Set(s))] = binders.as_slice() else { return false };
+    let ExprKind::SetOf { binders, filter: None, value } = &value.kind else { return false };
+    let [(tail, Domain::Set(call))] = binders.as_slice() else { return false };
+    let ExprKind::Call(id, args) = &call.kind else { return false };
+    let [rest] = args.as_slice() else { return false };
+    let ExprKind::Binary(BinOp::Diff, source, removed) = &rest.kind else { return false };
+    let ExprKind::Binary(BinOp::Concat, prefix, suffix) = &value.kind else { return false };
+    let singleton = |items: &[Expr]| matches!(items, [v] if local(v, *x));
+    *id == fid
+        && local(s, input)
+        && local(source, input)
+        && matches!(&removed.kind, ExprKind::Set(items) if singleton(items))
+        && matches!(&prefix.kind, ExprKind::Seq(items) if singleton(items))
+        && local(suffix, *tail)
+}
+
+/// Each alternative prepends the element at i and recurses on the
+/// prefix and suffix excluding exactly that occurrence. Inductively
+/// this generates all and only sequences with the same multiplicities.
+fn is_sequence_permutation(fid: FnId, f: &spock_ir::Function) -> bool {
+    let local = |e: &Expr, id| matches!(e.kind, ExprKind::Local(l) if l == id);
+    let input = LocalId(0);
+    let len = |e: &Expr| {
+        matches!(&e.kind, ExprKind::Builtin(Builtin::Len, xs)
+        if matches!(xs.as_slice(), [s] if local(s, input)))
+    };
+    let zero = |e: &Expr| matches!(e.kind, ExprKind::Int(0));
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return false };
+    let ExprKind::Set(base) = &then.kind else { return false };
+    let ExprKind::SetOf { binders, filter: None, value } = &otherwise.kind else { return false };
+    let [(i, Domain::Set(range)), (tail, Domain::Set(call))] = binders.as_slice() else {
+        return false;
+    };
+    let ExprKind::Builtin(Builtin::RangeSetExcl, bounds) = &range.kind else { return false };
+    let ExprKind::Call(id, args) = &call.kind else { return false };
+    let [rest] = args.as_slice() else { return false };
+    let ExprKind::Binary(BinOp::Concat, prefix, suffix) = &rest.kind else { return false };
+    let ExprKind::Builtin(Builtin::Slice, left) = &prefix.kind else { return false };
+    let ExprKind::Builtin(Builtin::Slice, right) = &suffix.kind else { return false };
+    let [s, start, end] = right.as_slice() else { return false };
+    let ExprKind::Binary(BinOp::Add, index, one) = &start.kind else { return false };
+    let ExprKind::Binary(BinOp::Concat, head, after) = &value.kind else { return false };
+    let ExprKind::Seq(items) = &head.kind else { return false };
+    len(lhs)
+        && zero(rhs)
+        && matches!(base.as_slice(), [empty] if matches!(&empty.kind, ExprKind::Seq(es) if es.is_empty()))
+        && matches!(bounds.as_slice(), [lo, hi] if zero(lo) && len(hi))
+        && *id == fid
+        && matches!(left.as_slice(), [x,lo,hi] if local(x,input) && zero(lo) && local(hi,*i))
+        && local(s, input)
+        && local(index, *i)
+        && matches!(one.kind, ExprKind::Int(1))
+        && len(end)
+        && matches!(items.as_slice(), [x] if matches!(&x.kind, ExprKind::Index(xs,j)
+            if local(xs,input) && local(j,*i)))
+        && local(after, *tail)
 }
 
 fn is_uninhabited_apply_fn(p: &Program, f: &spock_ir::Function) -> bool {
@@ -7091,6 +8857,47 @@ fn expr_within_ty_in(
     }
 }
 
+/// A fixed field makes each remaining field combination unique. Only
+/// enumerate full sorts, since intermediate ranges can contain other values.
+fn record_keys(enc: &Encoder<'_>, ty: Ty, fixed: u32) -> Option<Vec<(usize, Vec<String>)>> {
+    let Type::Def(id) = enc.p.tys[ty.index()] else { return None };
+    let TypeDefKind::Struct(fields) = &enc.p.types[id.index()].kind else { return None };
+    let mut size = 1usize;
+    let mut keys = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        if i != fixed as usize {
+            let values = enc.exact_sort_elements(field.ty, 64)?;
+            size = size.checked_mul(values.len())?;
+            if size > 64 {
+                return None;
+            }
+            keys.push((i, values));
+        }
+    }
+    Some(keys)
+}
+
+fn returns_pair(value: &Expr, x: LocalId, y: LocalId) -> bool {
+    matches!(&value.kind, ExprKind::Tuple(items) if matches!(items.as_slice(), [a,b]
+        if matches!(a.kind, ExprKind::Local(l) if l == x)
+            && matches!(b.kind, ExprKind::Local(l) if l == y)))
+}
+
+// A destructuring binder lowers to a let for each component. A filter
+// preserves the existing bounds only if the value rebuilds the same pair.
+fn retains_pair(value: &Expr, pair: LocalId) -> bool {
+    if matches!(value.kind, ExprKind::Local(l) if l == pair) {
+        return true;
+    }
+    let ExprKind::Let { local: x, value: a, body } = &value.kind else { return false };
+    let ExprKind::Let { local: y, value: b, body } = &body.kind else { return false };
+    let part = |e: &Expr, i| {
+        matches!(&e.kind, ExprKind::Component(base, j) if *j == i
+        && matches!(base.kind, ExprKind::Local(l) if l == pair))
+    };
+    part(a, 0) && part(b, 1) && returns_pair(body, *x, *y)
+}
+
 fn val_origin_in(
     enc: &Encoder<'_>,
     locals: &[spock_ir::Local],
@@ -7122,7 +8929,12 @@ fn val_origin_in(
         .max < I64_CARD_CAP
             || matches!(
                 val_origin_in(enc, locals, tok, bounds, x, origins, depth + 1),
-                Some(ValOrigin::BoundedCollection | ValOrigin::TotalMapOnType(_))
+                Some(
+                    ValOrigin::BoundedCollection
+                        | ValOrigin::FixedField(_)
+                        | ValOrigin::IntegerPairs(..)
+                        | ValOrigin::TotalMapOnType(_)
+                )
             )
     };
     let bounded_domain = |dom: &Domain| match dom {
@@ -7143,9 +8955,58 @@ fn val_origin_in(
         ExprKind::Binary(BinOp::Intersect, a, b) if bounded(a) || bounded(b) => {
             Some(ValOrigin::BoundedCollection)
         }
-        ExprKind::SetOf { binders, .. } if matches!(binders.as_slice(),[(_,dom)] if bounded_domain(dom)) => {
-            Some(ValOrigin::BoundedCollection)
+        ExprKind::SetOf { binders, filter: Some(filter), value } if matches!(binders.as_slice(), [(x, Domain::Set(_))] if matches!(value.kind, ExprKind::Local(v) if v == *x)) =>
+        {
+            let [(x, Domain::Set(source))] = binders.as_slice() else { return None };
+            let mut clauses = Vec::new();
+            collect_conjuncts(filter, &mut clauses);
+            for clause in clauses {
+                if let ExprKind::Binary(BinOp::Eq, a, b) = &clause.kind
+                    && let ExprKind::Field(base, i) = &a.kind
+                    && matches!(base.kind, ExprKind::Local(l) if l == *x)
+                    && matches!(p.tys[a.ty.index()], Type::Int | Type::Nat | Type::Range { .. })
+                    && matches!(b.kind, ExprKind::Local(l) if l != *x)
+                    && record_keys(enc, base.ty, *i).is_some()
+                {
+                    return Some(ValOrigin::FixedField(*i));
+                }
+            }
+            if let Some(fixed @ (ValOrigin::FixedField(_) | ValOrigin::IntegerPairs(..))) =
+                val_origin_in(enc, locals, tok, bounds, source, origins, depth + 1)
+            {
+                return Some(fixed);
+            }
+            bounded(source).then_some(ValOrigin::BoundedCollection)
         }
+        ExprKind::SetOf { binders, value, .. } => match binders.as_slice() {
+            [(x, dx), (y, dy)] if returns_pair(value, *x, *y) => {
+                let range = |domain: &Domain| {
+                    let Domain::Set(Expr {
+                        kind: ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _),
+                        ..
+                    }) = domain
+                    else {
+                        return None;
+                    };
+                    domain_int_bounds_in(p, &enc.const_ints, locals, tok, bounds, domain)
+                };
+                let a = range(dx)?;
+                let b = range(dy)?;
+                let width = |(lo, hi): (i64, i64)| lo.abs_diff(hi).saturating_add(1);
+                (width(a).saturating_mul(width(b)) <= 64).then_some(ValOrigin::IntegerPairs(a, b))
+            }
+            [(id, dom)] => {
+                if let Domain::Set(source) = dom
+                    && retains_pair(value, *id)
+                    && let Some(grid @ ValOrigin::IntegerPairs(..)) =
+                        val_origin_in(enc, locals, tok, bounds, source, origins, depth + 1)
+                {
+                    return Some(grid);
+                }
+                bounded_domain(dom).then_some(ValOrigin::BoundedCollection)
+            }
+            _ => None,
+        },
         ExprKind::Local(lid) => origins.get(lid).cloned(),
         ExprKind::Field(base, fi) => {
             match val_origin_in(enc, locals, tok, bounds, base, origins, depth + 1)? {
@@ -7318,6 +9179,21 @@ fn expr_is_typeok_in(
                             if fields.get(*fi as usize).is_some_and(|f| ty_within(p, const_ints, f.ty, e.ty))
                     )
                 )
+        }
+        // Tuple binders lower to lets of component projections. Only
+        // transfer the binding's evidence when the value fits its declared
+        // type. Check the result against the surrounding expression too.
+        ExprKind::Let { local, value, body } => {
+            let mut inner = tok.clone();
+            if expr_is_typeok_in(p, const_ints, locals, value, tok)
+                && ty_within(p, const_ints, value.ty, locals[local.index()].ty)
+            {
+                inner.insert(*local);
+            } else {
+                inner.remove(local);
+            }
+            expr_is_typeok_in(p, const_ints, locals, body, &inner)
+                && ty_within(p, const_ints, body.ty, e.ty)
         }
         ExprKind::Component(base, ci) => {
             expr_is_typeok_in(p, const_ints, locals, base, tok)
@@ -8006,7 +9882,8 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             | ExprKind::Enabled(..)
             | ExprKind::Binary(BinOp::Div | BinOp::Rem, ..)
             | ExprKind::Builtin(
-                Builtin::Head
+                Builtin::BitVec(_)
+                | Builtin::Head
                 | Builtin::Tail
                 | Builtin::Slice
                 | Builtin::Min

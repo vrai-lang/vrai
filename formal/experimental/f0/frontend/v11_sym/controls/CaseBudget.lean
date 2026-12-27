@@ -24,6 +24,26 @@ private def alternatives (j : Job) : IO Unit := do
   if Case.check j.T (fun _ _ => false) deep x t then
     throw (.userError "the refutation survived removing its assumption")
 
+-- Of several upper bounds on x, only x ≤ 0 contradicts x ≥ 1.
+-- Both copies work. The first one's position determines the certificate.
+private def repeatedBounds (j : Job) : IO Unit := do
+  let bounds := fun (k : Int) => (⟨k, [(1, 0)]⟩ : Atom)
+  let x : Ctx := ⟨⟨[.int], [bounds (-1), bounds 0, bounds 0, bounds (-1), ⟨1, [(-1, 0)]⟩]⟩, []⟩
+  let some t@(.move (.absurd ws) []) ← (refute (← IO.mkRef 0) x).run j
+    | throw (.userError "missed the contradiction between repeated bounds")
+  unless ws == [0, 1, 0, 0, 1] && Case.check j.T (fun _ _ => false) deep x t do
+    throw (.userError "the first strongest bound did not supply the refutation")
+  -- Both variables contradict their bounds. Strengthening x last puts
+  -- it first on a cost tie. Equal copies of y must not displace it.
+  let upperY : Atom := ⟨0, [(1, 1)]⟩
+  let facts := [bounds (-1), ⟨1, [(-1, 0)]⟩, upperY, ⟨1, [(-1, 1)]⟩, bounds 0] ++
+    List.replicate 128 upperY
+  let y : Ctx := ⟨⟨[.int, .int], facts⟩, []⟩
+  let some u@(.move (.absurd us) []) ← (refute (← IO.mkRef 0) y).run j
+    | throw (.userError "missed a contradiction in a large system")
+  unless us == [0, 1, 0, 0, 1] && Case.check j.T (fun _ _ => false) deep y u do
+    throw (.userError "large-system tie changed the chosen refutation")
+
 -- After its first child the wider split ties on live children, but it wins
 -- if both remaining children close. Its certificate must include all three.
 private def wider (j : Job) : IO Unit := do
@@ -36,9 +56,28 @@ private def wider (j : Job) : IO Unit := do
   unless Case.check j.T (fun _ _ => false) deep x t do
     throw (.userError "the wider split did not replay")
 
+-- The return uses x ≤ y before the landing splits x to fit the
+-- constructor into its finite domain. Re-evaluating with x = 2 can
+-- require another question about y, even though the landing is valid.
+private def splitAfterReturn (j : Job) : IO Unit := do
+  let sparse := Dom.fin [.int 0, .int 2]
+  let x : Ctx := ⟨⟨[sparse, sparse], [⟨0, [(1, 0), (-1, 1)]⟩]⟩, []⟩
+  let env := [Sv.cell 0, Sv.cell 1]
+  let diff := Core.op (.arith .sub true 64) [.var 0, .var 1]
+  let test := Core.op (.rel .le) [diff, .lit (.int 0)]
+  let a := Act.ret (.ite test (.con 0 [.var 0]) (.con 1 []))
+  let cube : Cube := ⟨[.fin [.con 0 [.int 0], .con 0 [.int 2]]], []⟩
+  let j := { j with h := { j.h with cube }, piece := 1 }
+  let t ← (acting entering x [] budget env a).run j
+  unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
+    throw (.userError "split after a conditional return did not replay")
+  let free := { x with cube := { x.cube with facts := [] } }
+  if check j.T (lands j.c j.h []) noHoles deep free [] budget env a t then
+    throw (.userError "conditional return replayed without its ordering fact")
+
 -- Four independent clauses of the form b || !b need four questions.
 -- Flattening the conjunction asks all fifteen questions of a binary tree.
-private def clauses (c : Context) : IO Unit := do
+private def clauses (c : Context) (opts : Options) : IO Unit := do
   let fields := List.range 4
   let field := fun i => Core.op (.proj i) [.var 0]
   let both := fun b => Core.ite b yes (.op .not [b])
@@ -48,13 +87,74 @@ private def clauses (c : Context) : IO Unit := do
   let shape := Sv.con 0 (fields.map Sv.cell)
   let h : Hint := { shape, cube, q := prog, preds := [] }
   let x : Ctx := ⟨cube, []⟩
-  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} { own := 4096 } "own"
+  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} opts "own"
   let some w ← (whyTrue x .model 0 shape none none).run j | throw (.userError "lost a tautology")
   unless w.check j.T [] x .model 0 true shape do throw (.userError "invalid conjunction proof")
   let questions := (Why.asks w).length
   if questions > fields.length then throw (.userError s!"asked {questions} questions for four clauses")
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved that an unconstrained flag must be set")
+
+-- The same cost bound applies to a source quantifier over independent rows.
+private def rows (c : Context) : IO Unit := do
+  let ids : List V := [.int 3, .int 5, .int 7, .int 9]
+  let read := Core.op .get [.var 1, .var 0]
+  let every := Core.all (.lit (.list ids))
+  let prog : Prog := ⟨[every (.ite read yes (.op .not [read])), every read], [], []⟩
+  let cube : Cube := ⟨ids.map fun _ => .fin [.bool false, .bool true], []⟩
+  let shape := Sv.list (ids.zipIdx.map fun (key, i) => .con 0 [.val key, .cell i])
+  let h : Hint := { shape, cube, q := prog, preds := [] }
+  let x : Ctx := ⟨cube, []⟩
+  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} {} "own"
+  let some w ← (whyTrue x .model 0 shape none none).run j | throw (.userError "lost a quantified tautology")
+  unless w.check j.T [] x .model 0 true shape do throw (.userError "invalid quantified proof")
+  let questions := (Why.asks w).length
+  if questions > ids.length then throw (.userError s!"asked {questions} questions for four rows")
+  let .parts t := w | throw (.userError "expected separate row proofs")
+  let children := (Move.split 2).cases j.T x
+  unless children.length == 2 do throw (.userError "missing a Boolean case")
+  for (y, k) in children.zipIdx do
+    let some child := reuseCase j 0 y 2 k t | throw (.userError "lost a row proof under a split")
+    unless child.check j.T [] y .model 0 true shape && (Why.asks child).length < questions do
+      throw (.userError "the child must prove every row without repeating the parent split")
+    if child.check j.T [] x .model 0 true shape then
+      throw (.userError "a selected row case escaped its branch")
+    if (reuseCase j 1 y 2 k t).isSome then
+      throw (.userError "reused a tautology to prove an unconstrained row")
+  if (← (whyTrue x .model 1 shape none none).run j).isSome then
+    throw (.userError "proved every unconstrained row true")
+
+-- The empty branch needs no element proof. The present branch needs a
+-- Boolean split, so swapping the two children breaks replay.
+private def optionalRow (c : Context) : IO Unit := do
+  let every := Core.all (.var 0)
+  let prog : Prog := ⟨[every (.ite (.var 0) yes (.op .not [.var 0])), every (.var 0)], [], []⟩
+  let cube : Cube := ⟨List.replicate 2 (.fin [.bool false, .bool true]), []⟩
+  let shape := Sv.pick [.cell 0] [.cell 1]
+  let x : Ctx := ⟨cube, []⟩
+  let h : Hint := { shape, cube, q := prog, preds := [] }
+  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} {} "own"
+  let some w ← (whyTrue x .model 0 shape none none).run j | throw (.userError "lost an optional row")
+  unless w.check j.T [] x .model 0 true shape do throw (.userError "misordered presence cases")
+  if (← (whyTrue x .model 1 shape none none).run j).isSome then
+    throw (.userError "ignored a present false row")
+
+-- A fresh subset is one finite cell. After taking that choice, reading
+-- membership in the union can need just one bit of the old set.
+private def unionChoice (j : Job) : IO Unit := do
+  let keys := [V.int 1, .int 2, .int 3, .int 4]
+  let cube : Cube := ⟨keys.map fun _ => .fin [.bool false, .bool true], []⟩
+  let x : Ctx := ⟨cube, []⟩
+  let old := Sv.pick ((List.range keys.length).map Bit.cell) (keys.map Sv.val)
+  let domain := Core.lit (.list (F0.V11.subsets keys))
+  let action := fun fallback => Act.any domain (.let_ (.op .union [.var 1, .var 0])
+    (.ite (.op .mem [.lit (.int 1), .var 0]) (.ret yes) (.ret fallback)))
+  let t ← (acting entering x [] budget [old] (action no)).run j
+  let replay := fun e => check j.T (lands j.c j.h []) noHoles deep x [] budget [old] (action e) t
+  unless replay no do throw (.userError "the union choice did not replay")
+  if replay (.op .head [.list []]) then throw (.userError "lost a choice with an absent member")
+  let questions := (Cert.asks Land.asks t).length
+  if questions > 9 then throw (.userError s!"asked {questions} questions for a single member of a union")
 
 -- A later case on x moves ahead of the binding in replay. The fact x ≤ y
 -- decides the guard on x - y, but need not decide it on 1 - y.
@@ -64,21 +164,56 @@ private def splitBeforeBinding (j : Job) : IO Unit := do
   let env := [Sv.cell 0, Sv.cell 1]
   let zero := Core.lit (.int 0)
   let diff := Core.op (.arith .sub true 64) [.var 0, .var 1]
-  let a := Act.let_ diff (.require (.op (.rel .le) [.var 0, zero])
-    (.ite (.op .eq [.var 1, zero]) (.ret yes) (.ret no)))
+  let split := fun i => Act.ite (.op .eq [.var i, zero]) (.ret yes) (.ret no)
+  let body := Act.require (.op (.rel .le) [.var 0, zero]) (split 1)
+  let prog := { j.c.base.prog with acts := [body] }
+  let j := { j with c := { j.c with base := { j.c.base with prog } } }
+  let actions := [("let", Act.let_ diff body), ("call", .call 0 [.var 0, diff]),
+    ("continuation", .bind (.ret diff) body), ("match", .match_ false diff [(.bind, none, body)]),
+    ("condition", .ite (.op (.rel .le) [.var 0, .var 1]) (split 0) (.ret no))]
+  let mut failed := []
+  for (name, a) in actions do
+    let t ← (acting entering x [] budget env a).run j
+    unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
+      failed := name :: failed
+  unless failed.isEmpty do
+    throw (.userError s!"action after a split did not replay for {failed.reverse}")
+
+-- Three enabled values all lead to the same return. The guard still has
+-- to be defined on the fourth, even though it has no successor there.
+private def sharedGuard (j : Job) : IO Unit := do
+  let domain := Dom.fin [.int 0, .int 1, .int 2, .int 3]
+  let x : Ctx := ⟨⟨[domain], []⟩, []⟩
+  let env := [Sv.cell 0]
+  let enabled := Core.op .mem [.var 0, .lit (.list [.int 0, .int 1, .int 2])]
+  let a := Act.require enabled (.ret yes)
   let t ← (acting entering x [] budget env a).run j
-  unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
-    throw (.userError "guard after a split binding did not replay")
+  let accepts := check j.T (lands j.c j.h []) noHoles deep x [] budget env
+  unless accepts a t do throw (.userError "shared guard did not replay")
+  if t.splits 0 then throw (.userError "each enabled value repeated the same continuation")
+  let broken := Core.ite enabled yes (.op .head [.list []])
+  if accepts (.require broken (.ret yes)) t then throw (.userError "ignored a fault in the guard")
+  let value := Core.op .eq [.var 0, .lit (.int 0)]
+  let different := Act.require enabled (.ret value)
+  let u ← (acting entering x [] budget env different).run j
+  unless accepts different u do throw (.userError "lost a value-dependent continuation")
 
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
   let j ← Probe.jobOf c h {} {} "step"
+  sharedGuard j
   splitBeforeBinding j
-  clauses c
+  clauses c { own := 4096 }
+  rows c
+  optionalRow c
+  clauses c {}
   alternatives j
+  repeatedBounds j
   wider j
+  splitAfterReturn j
+  unionChoice j
   let both : Ctx := ⟨cube, []⟩
   let one := both.assume ⟨.model, budget, [.cell 0], .var 0, true⟩
   for (x, cost) in [(both, 3), (one, 2)] do
@@ -97,6 +232,10 @@ def main : IO Unit := do
   let trivial : Hyp := ⟨.model, budget, [], .lit (.bool true), true⟩
   let src := one.assume trivial
   let checks := SourceChecks.mk src.hyps.length (src.hyps.map (sourceTest j.T cube)) (← IO.mkRef {})
+  -- Force a collision with the live child. The false child's refutation
+  -- must not prune true, even if both keys have the same hash.
+  let collision : SourceKey := ⟨hash (cube.fix 0 (.bool true)), cube.fix 0 (.bool false)⟩
+  checks.saved.modify (·.insert collision (some (.vacuous 1)))
   for x in [src, src.assume trivial] do
     let some tree ← (casesUpTo 2 decided x (prune := true)).run { j with checks := some checks }
       | throw (.userError "source clause failed to prune at the exact budget")

@@ -4,11 +4,22 @@ open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
 def main (args : List String) : IO Unit := do
   let [dump] := args | throw (.userError "expected surface_ast_dump")
+  -- A missing bound differs from a negative one. Two marks on the same
+  -- cell must take their maximum at a single possible value.
+  let c : Cube := ⟨[.fin [.int 7, .int 2, .int 5], .fin [], .mark 0 [.int 7], .mark 0 [.int 5]], []⟩
+  unless c.overTerm (-3) 0 == some (-6) && (c.overTerm 0 1).isNone &&
+      c.overAll 2 [(3, 2), (4, 3)] == some 4 do
+    throw (.userError "wrong finite bound for a negative weight, empty domain or disjoint marks")
   -- The first step grows an empty map. The next two add and consume triples.
   checkModel dump "mc_reachability" "graph_7" (steps := 3)
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
   checkModel dump "tlcmc" "graph_7" (steps := 5)
   checkModel dump "btree" "mc" (proposedOnly := true)
+  -- The first pivot has ratio zero. The next fixes y = 1, so
+  -- 3x - 2y = 0 needs a fractional x, and 3x + 2y = 0 is impossible.
+  let solve := fun (a : Rat) => nonneg 2 #[#[3, a], #[0, 1]] #[0, 1]
+  unless solve (-2) == some #[2 / 3, 1] && (solve 2).isNone do
+    throw (.userError "wrong nonnegative solution after a zero ratio pivot")
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let t := Ty.map (.range 1 2) .int
   let (p, sk) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run {})
@@ -18,6 +29,13 @@ def main (args : List String) : IO Unit := do
     throw (.userError "a growing integer map did not fit")
   if fits p sk (.list [pairOf (.int 3) (.int 0)]) || fits p sk (.list [pairOf (.int 1) (.bool false)]) then
     throw (.userError "an invalid map key or value fit")
+  -- Both marks must be absent. Together they cover every value,
+  -- including one in both sets. Adding an uncovered value makes this possible.
+  let absent := fun (extra : List V) => (⟨[.fin ([.int 0, .int 1, .int 2] ++ extra),
+    .mark 0 [.int 0, .int 1], .mark 0 [.int 1, .int 2]], [⟨0, [(1, 1)]⟩, ⟨0, [(1, 2)]⟩]⟩ : Cube)
+  let some witness := contradiction (absent []) | throw (.userError "missed covering marks")
+  unless (absent []).refutes witness && (contradiction (absent [.int 3])).isNone do
+    throw (.userError "wrong contradiction for overlapping marks")
   let axis := Ty.range (-8) (-2)
   let partialEnv := { env with consts := [("one", .set axis, .list [.int (-8)])] }
   let make := fun t => (skeleton partialEnv 2 1 2 0 t (.list []) "s").run {}
@@ -33,6 +51,13 @@ def main (args : List String) : IO Unit := do
     if accepts [.int (-9)] || accepts [.int (-1)] || accepts [.int 0] || accepts [.bool true] ||
         accepts [.int (-8), .int (-6), .int (-2)] then
       throw (.userError "an invalid range element or extra row fit")
+  -- The marked system 3x + 2m ≤ 0, x ≥ lo has a solution at
+  -- lo = 0. At lo = 1 the witness has to cancel the free variable x.
+  let marked := fun (lo : Int) => (⟨[.fin [.int 0, .int 1], .mark 0 [.int 0], .int],
+    [⟨0, [(3, 2), (2, 1)]⟩, ⟨lo, [(-1, 2)]⟩]⟩ : Cube)
+  let some weights := contradiction (marked 1) | throw (.userError "missed an inconsistent marked system")
+  unless (marked 1).refutes weights && (contradiction (marked 0)).isNone do
+    throw (.userError "wrong marked solution with a free integer")
   let (tree, rows) ← IO.ofExcept (make (.set (.tuple [axis, axis])))
   unless fits tree rows (.list [pairOf (.int (-6)) (.int (-3))]) &&
       !fits tree rows (.list [pairOf (.int (-8)) (.int 0)]) do
@@ -41,3 +66,12 @@ def main (args : List String) : IO Unit := do
   unless fits level slots (.list [pairOf (.int (-3)) (.int 30)]) &&
       !fits level slots (.list [pairOf (.int (-1)) (.int 30)]) do
     throw (.userError "an initially empty map did not use its key range")
+  -- 2x ≤ y, x ≥ 1 and y ≤ 1 require two eliminations. The unused
+  -- bound on z keeps its slot in the middle of the witness.
+  let system := fun (lo : Int) => (⟨[.int, .int, .int],
+    [⟨0, [(2, 0), (-1, 1)]⟩, ⟨0, [(1, 2)]⟩, ⟨lo, [(-1, 0)]⟩, ⟨-1, [(1, 1)]⟩]⟩ : Cube)
+  let some ws := contradiction (system 1) | throw (.userError "missed incompatible bounds")
+  unless ws == [1, 0, 2, 1] && (system 1).refutes ws do
+    throw (.userError "the weights lost a coefficient or shifted a fact")
+  if (contradiction (system 0)).isSome || (system 0).refutes ws then
+    throw (.userError "refuted compatible bounds")

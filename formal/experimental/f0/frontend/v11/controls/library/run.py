@@ -245,6 +245,18 @@ fn calc(n: Int) -> Option<Int> { let x = read(n)?.1; Some(x) }
 fn read(n: Int) -> Option<S> { if n == 3 { None } else { Some(S { n: n + 1 }) } }
 fn calc(n: Int) -> Option<Int> { Some(read(n)?.n) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1) })", SAFE, None),
+    ("guarded operand skips both a fault and a missing value", HELP + """
+fn calc(n: Int) -> Option<Bool> { Some(n != 3 && 8 / (n - 3) < half(n)?) }
+""", "calc(self.n) == Some(self.n == 2)", SAFE, None),
+    ("guarded operand propagates None from an evaluated comparison", HELP + """
+fn calc(n: Int) -> Option<Bool> { Some(n == 2 || half(n)? > 0) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("guarded operand preserves the first fallible argument", HELP + """
+fn calc(n: Int) -> Result<Bool, Int> { Ok(n > 2 ==> low(n - 1)? < low(n)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok(true) } else { Err(3) })", SAFE, None),
+    ("guarded operand evaluates a fault before a reached None", HELP + """
+fn calc(n: Int) -> Option<Bool> { Some(n == 3 && 8 / (n - 3) < half(n)?) }
+""", "calc(self.n).is_some()", FAULT, None),
     ("conditional try skips None on true or", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }
@@ -273,6 +285,29 @@ fn calc(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 0 || read()?) }
 fn read() -> Option<Bool> { None }
 fn calc(n: Int) -> Option<Bool> { Some(n > 2 && (n == 3 || read()?)) }
 """, "calc(self.n) == (if self.n == 4 { None } else { Some(self.n == 3) })", SAFE, None),
+    ("right try preserves the error and both earlier operands", HELP + """
+fn calc(n: Int) -> Result<Int, Int> { Ok((n + 1) - ((n * 2) - low(n)?)) }
+""", "calc(self.n) == (if self.n == 2 { Ok(1) } else { Err(self.n) })", SAFE, None),
+    ("right try evaluates a faulty left operand before None", """
+fn read() -> Option<Int> { None }
+fn calc(n: Int) -> Option<Int> { Some(8 / (n - 2) + read()?) }
+""", "calc(self.n).is_none()", FAULT, None),
+    ("right try takes the width of the payload in a binding", """
+fn read(n: Int) -> Option<u8> { if n == 3 { None } else { Some(n.to_u8()) } }
+fn calc(n: Int) -> Option<u8> { let value = 1 + read(n)?; Some(value) }
+""", "calc(self.n) == Some((self.n + 1).to_u8())", FALSE, None),
+    ("paired try preserves the first error and both success values", HELP + """
+fn calc(n: Int) -> Result<Int, Int> { Ok(low(n)? + low(n - 1)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok(3) } else { Err(self.n) })", SAFE, None),
+    ("paired try propagates only the second absence", HELP + """
+fn calc(n: Int) -> Option<Int> { let x = half(n * 2)? - half(n)?; Some(x) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("paired try skips the second fault after a missing value", HELP + """
+fn calc(n: Int) -> Option<Int> { Some(half(n)? + half(8 / (n - 3))?) }
+""", "calc(self.n).is_some() == (self.n != 3)", SAFE, None),
+    ("paired try evaluates a fault between payloads", HELP + """
+fn calc(n: Int) -> Option<Int> { Some(half(n)? / (n - 2) + half(n + 1)?) }
+""", "calc(self.n).is_none()", FAULT, None),
     ("nested try propagates an error payload", """
 fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
 fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }
@@ -284,6 +319,70 @@ fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
     ("nested try still evaluates the other operand on success", """
 fn read(n: Int) -> Option<Int> { Some(n) }
 fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("index try propagates None from the subscript", HELP + """
+fn calc(n: Int) -> Option<Int> { Some([0, 1, 2][half(n)?]) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("index try evaluates the sequence before None", HELP + """
+fn calc(n: Int) -> Option<Int> { Some([8 / (n - 3), 1, 2][half(n)?]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("range try returns the error from the upper bound", HELP + """
+fn calc(n: Int) -> Result<Set<Int>, Int> { Ok((n - 1)..=low(n)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok({1, 2}) } else { Err(self.n) })", SAFE, None),
+    ("outer try preserves the failure of either call", HELP + """
+fn classify(n: Int) -> Result<Int, Int> { if n == 1 { Err(10) } else { Ok(n) } }
+fn calc(n: Int) -> Result<Int, Int> { Ok(classify(low(n)? - 1)?) }
+""", "calc(self.n) == (if self.n == 2 { Err(10) } else { Err(self.n) })", SAFE, None),
+    ("outer try propagates the second None", HELP + """
+fn read(n: Int) -> Option<Option<Int>> { Some(half(n)) }
+fn calc(n: Int) -> Option<Int> { Some(read(n)??) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("outer try skips the call after a missing argument", HELP + """
+fn divide(n: Int) -> Option<Int> { Some(8 / n) }
+fn calc(n: Int) -> Option<Int> { Some(divide(half(n)? * (n - 3))?) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some(8 / ((self.n / 2) * (self.n - 3))) })",
+     SAFE, None),
+    ("constructor try keeps the result type of an earlier argument", HELP + """
+fn take(a: Result<Int, Int>, b: Int) -> Int { a.unwrap_or(0) + b }
+fn calc(n: Int) -> Option<Int> { Some(take(Ok(n + 1), half(n)?)) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1 + self.n / 2) })", SAFE, None),
+    ("constructor try retains a payload fault before None", HELP + """
+fn take(a: Result<Int, Int>, b: Int) -> Int { a.unwrap_or(0) + b }
+fn calc(n: Int) -> Option<Int> { Some(take(Err(8 / (n - 3)), half(n)?)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("constructor try keeps nested contextual payloads", HELP + """
+fn take(a: Result<Result<Int, Int>, Int>, b: Int) -> Int { a.unwrap_or(Ok(0)).unwrap_or(1) + b }
+fn calc(n: Int) -> Option<Int> { Some(take(Ok(Ok(n)), half(n)?)) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("argument try preserves earlier values", HELP + """
+fn combine(a: Int, b: Int, c: Int) -> Int { 10 * a + 2 * b + c }
+fn calc(n: Int) -> Result<Int, Int> { Ok(combine(n + 1, n - 1, low(n)?)) }
+""", "calc(self.n) == (if self.n == 2 { Ok(34) } else { Err(self.n) })", SAFE, None),
+    ("argument try evaluates a faulty argument before None", HELP + """
+fn first(a: Int, b: Int) -> Int { a }
+fn calc(n: Int) -> Option<Int> { Some(first(8 / (n - 3), half(n)?)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("argument try propagates from a method argument", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([n].push(half(n)?)) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("argument try evaluates the receiver before None", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([8 / (n - 3)].push(half(n)?)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("later try keeps distinct tuple components", HELP + """
+fn calc(n: Int) -> Result<(Int, Int, Int), Int> { Ok((n + 1, n - 1, low(n)?)) }
+""", "calc(self.n) == (if self.n == 2 { Ok((3, 1, 2)) } else { Err(self.n) })", SAFE, None),
+    ("later try propagates from a set element", HELP + """
+fn calc(n: Int) -> Option<Set<Int>> { Some({n, half(n)?}) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("later try evaluates a sequence element before None", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([8 / (n - 3), half(n)?]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("later try skips a subsequent map entry on None", HELP + """
+fn calc(n: Int) -> Option<Map<Int, Int>> { Some({n -> half(n)?, 0 -> 8 / (n - 3)}) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some({self.n -> self.n / 2, 0 -> 8 / (self.n - 3)}) })",
+     SAFE, None),
+    ("later try checks the previous map value before a missing key", HELP + """
+fn calc(n: Int) -> Option<Map<Int, Int>> { Some({0 -> 8 / (n - 3), half(n)? -> n}) }
 """, "calc(self.n).is_some()", FAULT, None),
     ("literal try skips a map value on None", HELP + """
 fn calc(n: Int) -> Option<Map<Int, Int>> { Some({half(n)? -> 8 / (n - 3)}) }
@@ -351,6 +450,29 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("bits full unsigned width", "", """
         let top = 1u64 << 63u64;
         top > 0u64 && (top >> 63) == 1u64 && (top ^ top) == 0u64""", SAFE, None),
+    ("map annotations convert only visited entries", "", """
+        {1 -> self.n, 2 -> -1}.any(fn(k, v: Nat) { k == 1 && v == self.n })""", SAFE, None),
+    ("map annotations check the value before the body", "", """
+        {1 -> self.n, 2 -> -1}.all(fn(k, v: Nat) { k == 2 || v == self.n })""", FAULT, None),
+    ("map annotations check the key before filtering", "", """
+        {2 - self.n -> 1}.filter(fn(k: Nat, v) { k == v }).is_empty()""", FAULT, None),
+    ("map annotations keep the key and captured value distinct", "", """
+        {1 -> 2, 2 -> self.n}.filter(fn(k: Nat, v: Nat) { k < v && v == self.n }) == {1 -> 2}""", FALSE, None),
+    ("map domain uses the declared key width", "", """
+        let m: Map<u8, Int> = {k -> k.to_int() + self.n for k in {1, 2}};
+        m[2u8] == self.n + 2""", SAFE, None),
+    ("map domain preserves signed keys", "", """
+        let m: Map<i8, Int> = {k -> k.to_int() + self.n for k in {-1, 1}};
+        m[-1i8] == self.n + 1""", FALSE, None),
+    ("map domain types the empty set without computing values", "", """
+        let m: Map<u8, Int> = {k -> k.to_int() / 0 for k in {}};
+        m.is_empty()""", SAFE, None),
+    ("map domain gives the predicate its element type", "", """
+        let m: Map<u8, Bool> = {k -> {k}.all(fn(x) { x == 2u8 }) for k in {1, 2}};
+        !m[1u8] && m[2u8]""", SAFE, None),
+    ("map domain still faults on a missing key", "", """
+        let m: Map<u8, Int> = {k -> self.n for k in {1}};
+        m[2u8] == self.n""", FAULT, None),
     ("local set filter captures before shadowing", "", """
         let bound = self.n;
         let keep = fn(x: Int) { x <= bound };
@@ -436,6 +558,34 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("rational minimum rounds exactly", "", """let n = 0 - 9223372036854775807 - 1;
         Rational::from_int(n).round() == n""", SAFE, None),
     ("rational zero denominator still faults", "", "Rational::new(1, self.n - 2).den() > 0", FAULT, None),
+    ("text set picks the first scalar before length", "", """
+        let first = choose s in {"z", "ab", "é"} { true };
+        first == "ab" """, SAFE, None),
+    ("text set rejects a length first choice", "", """
+        let first = choose s in {"z", "ab"} { true };
+        first == "z" """, FALSE, None),
+    ("text conversion keeps character sequences in length order", "", """
+        let first = choose cs in {"z".chars(), "ab".chars()} { true };
+        first == ['z']""", SAFE, None),
+    ("text set keeps prefixes and deduplicates computed elements", "", """
+        let s = if self.n == 2 { "a" } else { "" };
+        let xs = {s, "a", "", "a🦀".slice(0, 1)};
+        xs.len() == 2 && s in xs && (choose x in xs { true }) == "" """, SAFE, None),
+    ("text set compares nested record fields", "struct Box { r: String }", """
+        let b = choose x in {Box { r: "水" }, Box { r: "éa" }} { true };
+        b.r == "éa" """, SAFE, None),
+    ("text set allows a user record named Rational", "struct Rational { name: String }", """
+        Rational { name: "a" } in {Rational { name: "a" }}""", SAFE, None),
+    ("text map visits the lexically first key before a fault", "", """
+        let m = {"z" -> 0, "ab" -> self.n};
+        m.any(fn(k, v) { k == "ab" || self.n / v > 0 })""", SAFE, None),
+    ("text map cannot skip a fault on the first key", "", """
+        let m = {"z" -> self.n, "ab" -> 0};
+        m.any(fn(k, v) { k == "z" || self.n / v > 0 })""", FAULT, None),
+    ("text map updates and removes computed keys", "", """
+        let m = {"aé" -> 0, "z" -> 1}.update("a" ++ "é", self.n);
+        let k = String::from_chars(['a', 'é']);
+        m.len() == 2 && m[k] == self.n && m.remove(k).keys() == {"z"}""", SAFE, None),
     ("text indexes count scalars", "", """let s = "é水🦀a";
         s[self.n - 1] == s.chars()[self.n - 1] && s.slice(1, 3) == "水🦀" """, SAFE, None),
     ("text index past the end", "", '"é"[1] == \'a\'', FAULT, None),
@@ -543,7 +693,29 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("a parameter that holds a function", "fn use(f: fn(Int) -> Int) -> Bool { Some(1).map(f) == Some(2) }\n".replace("use", "ap"),
      "ap(fn(x) { x + 1 })", SAFE, None),
     ("a generic function as a callback", "fn id<T>(x: T) -> T { x }\n", "Some(1).map(id) == Some(1)",
-     "refused ok: a generic function as a value", "safe 3"),
+     SAFE, None),
+    ("generic callback on a set", "fn keep<T>(x: T) -> Bool { true }\n",
+     "{self.n}.filter(keep) == {self.n}", SAFE, None),
+    ("generic callback shadowed by a local", "fn keep<T>(x: T) -> Bool { true }\n",
+     "let keep = fn(x: Int) { x < 4 }; {self.n}.filter(keep) == {self.n}", FALSE, None),
+    ("generic callback changes the option", "fn absent<T>(x: T) -> Option<T> { None }\n",
+     "Some(self.n).map(absent) == Some(Some(self.n))", FALSE, None),
+    ("generic callback learns each payload", "fn wrap<T>(x: T) -> Option<T> { Some(x) }\n",
+     "Some(self.n).and_then(wrap) == Some(self.n) && Some(true).and_then(wrap) == Some(true)", SAFE, None),
+    ("generic callback filters a pair", "fn equal<T>(p: (T, T)) -> Bool { p.0 == p.1 }\n",
+     "Some((self.n, 2)).filter(equal).is_some()", FALSE, None),
+    ("generic callback maps the error", "fn pair<T>(x: T) -> (T, T) { (x, x) }\n",
+     "let r: Result<Bool, Int> = Err(self.n); r.map_err(pair) == Err((self.n, self.n))", SAFE, None),
+    ("generic callback keeps the error type", "fn pass<T>(x: T) -> Result<T, Bool> { Ok(x) }\n",
+     "let r: Result<Int, Bool> = Ok(self.n); r.and_then(pass) == Ok(2)", FALSE, None),
+    ("generic callback skips a fault", "fn crash<T>(x: T) -> Int { 1 / 0 }\n",
+     "let r: Result<Int, Bool> = Err(true); r.map(crash) == Err(true)", SAFE, None),
+    ("generic callback faults on success", "fn crash<T>(x: T) -> Int { 1 / 0 }\n",
+     "let r: Result<Int, Bool> = Ok(self.n); r.map(crash).is_ok()", FAULT, None),
+    ("generic callback hidden by a local", "fn id<T>(x: T) -> T { x }\n",
+     "let id = fn(x: Int) { x + 1 }; Some(1).map(id) == Some(2)", SAFE, None),
+    ("generic callback with an unknown type", "fn other<T, U>(x: T) -> Bool { true }\n",
+     "Some(1).map(other).is_some()", "refused ok: cannot infer type parameter U for other", None),
     ("a closure between bars", "", "Some(1).filter(|x| x > 0).is_some()", "unread gap: callback at AT", None),
     ("callback try keeps the receiver error", HELP,
      "low(self.n).and_then(fn(x) -> Result<Int, Int> { let y = low(x)?; Ok(y) }).is_ok() == (self.n < 3)",

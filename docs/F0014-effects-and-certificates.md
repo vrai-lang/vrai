@@ -130,6 +130,10 @@ the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
 borrow a returned instance.
 
+A step can return a full state literal without `..self`. It must supply
+every field exactly once. After an operation, the returned instance must
+go back to its own field and, for a keyed field, to its original key.
+
 In experimental f0, a tuple binding can move plain trait locals alongside
 data. In `let (k, h) = (h, k)`, both inputs move before either output name
 is bound. Each instance keeps its original slot. Using one input twice

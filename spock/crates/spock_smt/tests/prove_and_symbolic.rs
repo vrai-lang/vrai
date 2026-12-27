@@ -38,6 +38,62 @@ fn z3_gave_up(what: &str, unknown: bool) -> bool {
 }
 
 #[test]
+fn range_difference_exposes_out_of_range_ticket() {
+    let program = load_spec("boulanger.spock", Some("three_procs"));
+    let options = ProveOptions {
+        timeout: std::time::Duration::from_secs(2),
+        workers: 3,
+        no_cache: true,
+        ..Default::default()
+    };
+    let report = prove(&program, &options);
+    // At E3 the invariant admits max[p] == MAX_NAT. The next ticket
+    // exceeds its type even though the successor would be excluded.
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepType
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "expected a type counterexample, got {:?}, unknowns: {:?}",
+        report.outcome,
+        report.unknowns
+    );
+}
+
+#[test]
+fn range_difference_keeps_membership_guards_and_evaluation_checks() {
+    let source = r#"
+struct State { skip: Set<Int>, data: Map<Int, Int> }
+impl State {
+    action init() -> State { State { skip: {2}, data: {3 -> 1} } }
+    action stay(self) -> State { self }
+    fn valid(self) -> Bool { all i in (1..=3) - self.skip - {1} { self.data[i] == 1 } }
+    fn wrong(self) -> Bool { all i in (1..=3) - self.skip { i < 3 } }
+    fn removed(self) -> Bool { exists i in (1..3) - self.skip { i == 2 } }
+    fn missing(self) -> Bool { all i in (1..=3) - self.skip { self.data[i] == 1 } }
+}
+model good { init = State::init; next = State::stay; invariants = [State::valid]; deadlock = false; }
+model upper { ..good; invariants = [State::wrong]; }
+model absent { ..good; invariants = [State::removed]; }
+model error { ..good; invariants = [State::missing]; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let valid = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(valid.outcome, ProveOutcome::Proved, "{valid:#?}");
+    for (model, kind) in [
+        ("upper", ObligationKind::InitInductive),
+        ("absent", ObligationKind::InitInductive),
+        ("error", ObligationKind::WellDefined),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &options);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn proves_tcommit_directly() {
     let program = load_spec("tcommit.spock", Some("three_rms"));
     let report = prove(&program, &ProveOptions::default());
@@ -48,11 +104,687 @@ fn proves_tcommit_directly() {
 }
 
 #[test]
+fn finite_image_union_proves_parallel_reachability_refinement() {
+    let program = load_spec("par_reach.spock", Some("mc"));
+    let report = prove(
+        &program,
+        &ProveOptions {
+            timeout: std::time::Duration::from_secs(2),
+            no_cache: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+}
+
+#[test]
+fn finite_image_union_checks_every_value_even_after_duplicates() {
+    let source = r#"
+type Slot = 1..=3;
+struct State { bins: Map<Slot, Set<Int>> }
+impl State {
+    action full() -> State { State { bins: {1 -> {4}, 2 -> {4}, 3 -> {7}} } }
+    action partial() -> State { State { bins: {1 -> {4}, 2 -> {4}} } }
+    action next(self) -> State { self }
+    fn no_seven(self) -> Bool { !(7 in {self.bins[i] for i: Slot}.flatten()) }
+}
+model full { init = State::full; next = State::next; invariants = [State::no_seven]; }
+model partial { init = State::partial; next = State::next; invariants = [State::no_seven]; }
+"#;
+    for (model, expected) in
+        [("full", ObligationKind::InitInductive), ("partial", ObligationKind::WellDefined)]
+    {
+        let program = load_inline(source, Some(model));
+        let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:#?}");
+        };
+        assert!(
+            failures.iter().any(|f| f.kind == expected && f.cti.post.is_some()),
+            "{model}: {failures:?}"
+        );
+    }
+}
+
+#[test]
+fn record_set_witness_preserves_nonuniform_counterexamples() {
+    let source = r#"
+type Key;
+const GROUPS: Set<Set<Key>>;
+const FIRST: Key;
+struct Entry { key: Key, flag: Bool }
+struct State { items: Set<Entry>, bad: Bool }
+impl State {
+    action init() -> State { State { items: { Entry { key: k, flag: k == FIRST } for k: Key }, bad: false } }
+    action step(self) -> State {
+        require exists group in GROUPS {
+            exists x in self.items, y in self.items {
+                x.key in group && y.key in group && x.flag != y.flag
+            }
+        };
+        Self { ..self, bad: true }
+    }
+    fn ok(self) -> Bool { !self.bad }
+}
+model mixed {
+    type Key = {a, b};
+    const FIRST = a;
+    const GROUPS = {{a,b}};
+    init = State::init;
+    next = State::step;
+    invariants = [State::ok];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, Some("mixed"));
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn proves_simple_allocator_without_proof_script() {
     let program = load_spec("simple_allocator.spock", None);
     let report = prove(&program, &ProveOptions::default());
     assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
     assert_eq!(report.proved, report.obligations);
+}
+
+#[test]
+fn finite_atom_witness_survives_entry_but_can_leave_on_exit() {
+    use spock_smt::{ObligationOutcome, ProveEvent, prove_with_progress};
+
+    let program = load_spec("elevator.spock", Some("safety_medium"));
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_secs(3),
+        workers: 3,
+        no_cache: true,
+        ..Default::default()
+    };
+    // Each pressed button needs a passenger with that destination. Boarding
+    // establishes a witness for every new button and preserves the old ones.
+    let entry = std::sync::Mutex::new(None);
+    let report = prove_with_progress(&program, &opts, &|event| {
+        if let ProveEvent::ObligationFinished { label, outcome, .. } = event
+            && label == "State::enter_elevator preserves State::safety_invariant#1"
+        {
+            *entry.lock().unwrap() = Some(outcome);
+        }
+    });
+    let entry = entry.into_inner().unwrap();
+    assert!(matches!(entry, Some(ObligationOutcome::Proved(_))), "{entry:?}");
+
+    // A passenger can leave without clearing the corresponding button.
+    let ProveOutcome::Failed { failures } = report.outcome else {
+        panic!("expected a counterexample to induction, got {:?}", report.outcome);
+    };
+    assert!(
+        failures.iter().any(|f| {
+            f.label == "State::exit_elevator preserves State::safety_invariant#1"
+                && f.cti.pre.is_some()
+                && f.cti.post.is_some()
+        }),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn queue_map_updates_still_fail_for_distinct_channels() {
+    let source = r#"
+type Node = 1..=2;
+struct State { channels: Map<Node, Map<Node, Seq<Int>>>, bad: Bool }
+impl State {
+    action init() -> State {
+        State {
+            channels: { a -> { b -> if a == b { [] } else { [1] } for b: Node } for a: Node },
+            bad: false,
+        }
+    }
+    action step(self) -> State {
+        require self.channels[1][1].len() != self.channels[1][2].len();
+        Self { ..self, bad: true }
+    }
+    fn ok(self) -> Bool { !self.bad }
+}
+model mixed { init = State::init; next = State::step; invariants = [State::ok]; deadlock = false; }
+"#;
+    let program = load_inline(source, Some("mixed"));
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn set_map_updates_reject_bad_keys_bad_members_and_false_invariants() {
+    let source = r#"
+type Key = 1..=3;
+type Item = 0..=1;
+struct State { table: Map<Key, Set<Item>>, outside: Int }
+impl State {
+    action init() -> State { State { table: {}, outside: 4 } }
+    action add(self) -> State { Self { ..self, table: self.table.update(3, {1}) } }
+    action bad_key(self) -> State { Self { ..self, table: self.table.update(self.outside, {0}) } }
+    action bad_item(self) -> State { Self { ..self, table: self.table.update(2, {self.outside}) } }
+    fn empty(self) -> Bool { self.table.is_empty() }
+}
+model good { init = State::init; next = State::add; deadlock = false; }
+model bad_key { ..good; next = State::bad_key; }
+model bad_item { ..good; next = State::bad_item; }
+model stuck { ..good; invariants = [State::empty]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in [
+        ("bad_key", ObligationKind::StepType),
+        ("bad_item", ObligationKind::StepType),
+        ("stuck", ObligationKind::StepInductive),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.cti.pre.is_some() && f.cti.post.is_some())),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_violation_requiring_two_pairs_still_fails_induction() {
+    let source = r#"
+type Node;
+const A: Node;
+const B: Node;
+const C: Node;
+struct State { pairs: Set<Set<Node>>, seen: Bool }
+impl State {
+    action init() -> State { State { pairs: {{A,B}, {B,C}}, seen: false } }
+    action check(self) -> State {
+        require self.pairs == {{A,B}, {B,C}};
+        Self { ..self, seen: true }
+    }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model m {
+    type Node = {a,b,c};
+    const A = a;
+    const B = b;
+    const C = c;
+    init = State::init;
+    next = State::check;
+    invariants = [State::unseen];
+    deadlock = false;
+}
+"#;
+    let report = prove(
+        &load_inline(source, Some("m")),
+        &ProveOptions { no_cache: true, ..ProveOptions::default() },
+    );
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:#?}"
+    );
+}
+
+#[test]
+fn relation_maps_keep_evaluation_errors_and_two_state_violations() {
+    let source = r#"
+const IDS: Set<Int>;
+struct State { links: Map<Int, Set<Int>>, flags: Map<Int, Bool>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { links: { i -> {i} for i in IDS }, flags: {1 -> true}, seen: false }
+    }
+    action mark(self) -> State {
+        require 3 in self.links[3];
+        Self { ..self, seen: true }
+    }
+    action missing(self) -> State {
+        require 3 in self.links[3] && self.flags[3];
+        self
+    }
+    fn domains(self) -> Bool {
+        self.links == {1 -> {1}, 2 -> {2}, 3 -> {3}} && self.flags == {1 -> true}
+    }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model wrong {
+    const IDS = 1..4;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::domains, State::unseen];
+    deadlock = false;
+}
+model missing { ..wrong; next = State::missing; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for (model, kind) in
+        [("wrong", ObligationKind::StepInductive), ("missing", ObligationKind::WellDefined)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.cti.pre.is_some()
+                    && (kind != ObligationKind::StepInductive || f.cti.post.is_some()))),
+            "{model}: {report:#?}",
+        );
+    }
+}
+
+#[test]
+fn queue_limit_still_allows_a_counterexample_below_capacity() {
+    let source = r#"
+type Node = 1..=2;
+struct State { q: Map<Node, Map<Node, Seq<Int>>>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { q: { a -> { b -> [1] for b: Node } for a: Node }, seen: false }
+    }
+    action step(self) -> State {
+        require self.q[1][2].len() == 1;
+        Self { ..self, seen: true }
+    }
+    fn limit(self) -> Bool { all i: Node, j: Node { self.q[i][j].len() <= 4 } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good { init = State::init; next = State::step; invariants = [State::limit]; deadlock = false; }
+model wrong { init = State::init; next = State::step; invariants = [State::limit, State::unseen]; deadlock = false; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &options);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unseen")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn relation_steps_still_fail_outside_the_sample() {
+    let source = r#"
+const IDS: Set<Int>;
+struct Note { sender: Int, sent: Bool }
+struct State { links: Map<Int, Set<Int>>, notes: Map<Int, Set<Note>>, marked: Bool }
+impl State {
+    action init() -> State {
+        State {
+            links: { i -> {i} for i in IDS },
+            notes: { i -> {Note { sender: i, sent: true }} for i in IDS },
+            marked: false,
+        }
+    }
+    action mark(self, i: Int) -> State {
+        require i == 3 && i in self.links[i] && (Note { sender: 3, sent: true } in self.notes[i]);
+        Self { ..self, marked: true }
+    }
+    action next(self) -> State { any i in IDS { self.mark(i) } }
+    fn domains(self) -> Bool {
+        self.links == {1 -> {1}, 2 -> {2}, 3 -> {3}, 4 -> {4}}
+        && self.notes == {
+            1 -> {Note { sender: 1, sent: true }},
+            2 -> {Note { sender: 2, sent: true }},
+            3 -> {Note { sender: 3, sent: true }},
+            4 -> {Note { sender: 4, sent: true }},
+        }
+    }
+    fn stable(self, next: State) -> Bool { self.marked == next.marked }
+    fn unchanged(self, next: State) -> Bool { self.notes == next.notes }
+}
+model good {
+    const IDS = 1..=4;
+    init = State::init;
+    next = State::next;
+    invariants = [State::domains];
+    step_properties = [State::unchanged];
+    deadlock = false;
+}
+model wrong { ..good; step_properties = [State::stable]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepProperty
+                && f.label.contains("State::stable")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn record_map_updates_can_fail_only_with_different_values_and_a_nonempty_set() {
+    let source = r#"
+type Key;
+const FIRST: Key;
+struct Item { flag: Bool }
+struct State { items: Map<Key, Item>, pending: Set<Item>, marked: Bool }
+impl State {
+    action init() -> State {
+        State {
+            items: { k -> Item { flag: k == FIRST } for k: Key },
+            pending: {Item { flag: true }},
+            marked: false,
+        }
+    }
+    action mark(self) -> State {
+        require !self.pending.is_empty();
+        require exists x: Key, y: Key { self.items[x].flag != self.items[y].flag };
+        Self { ..self, marked: true }
+    }
+    fn has_work(self) -> Bool { !self.pending.is_empty() }
+    fn unmarked(self) -> Bool { !self.marked }
+}
+model good {
+    type Key = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::has_work];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::has_work, State::unmarked]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unmarked")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn a_guard_on_one_sequence_element_does_not_establish_another() {
+    let source = r#"
+fn contains(xs: Seq<Int>, v: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == v }
+}
+struct State { items: Seq<Int> }
+impl State {
+    action init() -> State { State { items: [0] } }
+    action keep(self) -> State {
+        let candidate = self.items.push(1);
+        require contains(candidate, 0);
+        Self { items: candidate }
+    }
+    action replace(self) -> State {
+        let candidate = [0, 1];
+        require contains(candidate, 1);
+        Self { items: candidate }
+    }
+    action drop(self) -> State {
+        let candidate = [1];
+        require contains(candidate, 1);
+        Self { items: candidate }
+    }
+    action invalid(self) -> State {
+        let candidate = self.items.push(1);
+        require contains(candidate, 0);
+        require candidate[candidate.len()] == 0;
+        Self { items: candidate }
+    }
+    fn keeps_zero(self) -> Bool { contains(self.items, 0) }
+}
+model good { init = State::init; next = State::keep; invariants = [State::keeps_zero]; deadlock = false; }
+model fallback { ..good; next = State::replace; }
+model wrong { ..good; next = State::drop; }
+model index { ..good; next = State::invalid; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    // For replacement the guard alone is insufficient. The full query
+    // knows the actual sequence and must still prove the invariant.
+    for model in ["good", "fallback"] {
+        let good = prove(&load_inline(source, Some(model)), &opts);
+        assert_eq!(good.outcome, ProveOutcome::Proved, "{model}: {good:?}");
+    }
+    for (model, kind) in
+        [("wrong", ObligationKind::StepInductive), ("index", ObligationKind::WellDefined)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.cti.pre.is_some()
+                    && (kind != ObligationKind::StepInductive || f.cti.post.is_some()))),
+            "{model}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_nonempty_history_can_be_required_to_refute_an_invariant() {
+    let source = r#"
+struct State { q: Seq<Int>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { q: [1, 2, 3], seen: false }
+    }
+    action step(self) -> State {
+        require self.q.len() == 3;
+        Self { ..self, seen: true }
+    }
+    fn limit(self) -> Bool { self.q.len() <= 4 }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good { init = State::init; next = State::step; invariants = [State::limit]; deadlock = false; }
+model wrong { init = State::init; next = State::step; invariants = [State::limit, State::unseen]; deadlock = false; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &options);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unseen")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn unequal_nested_slots_can_refute_an_invariant() {
+    let source = r#"
+type Node = 1..=2;
+struct Batch { ids: Map<Node, Int> }
+struct State { batch: Batch, q: Map<Node, Seq<Int>>, seen: Bool }
+impl State {
+    action init() -> State {
+        State {
+            batch: Batch { ids: { a -> if a == 1 { 7 } else { 8 } for a: Node } },
+            q: { b -> [1] for b: Node },
+            seen: false,
+        }
+    }
+    action step(self) -> State {
+        require 1 in self.batch.ids.keys() && 2 in self.batch.ids.keys();
+        require self.batch.ids[1] != self.batch.ids[2];
+        Self { ..self, seen: true }
+    }
+    fn limit(self) -> Bool { all i: Node { self.q[i].len() <= 4 } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good { init = State::init; next = State::step; invariants = [State::limit]; deadlock = false; }
+model wrong { init = State::init; next = State::step; invariants = [State::limit, State::unseen]; deadlock = false; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &options);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unseen")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
+fn projected_records_keep_the_key_and_every_tuple_component() {
+    let source = r#"
+type Key;
+const K: Key;
+struct Row { id: Int, owner: Key, bit: Bool }
+struct State { rows: Set<Row> }
+impl State {
+    action init() -> State {
+        State { rows: {Row { id: 9, owner: K, bit: true }} }
+    }
+    action stay(self) -> State { self }
+    fn index(self) -> Map<Key, Set<(Bool, Int)>> {
+        { k -> { (r.bit, r.id) for r in self.rows if r.owner == k } for k: Key }
+    }
+    fn exact(self) -> Bool {
+        all k: Key { ((true, 9) in self.index()[k]) == (k == K) }
+            && !((true, 8) in self.index()[K]) && !((false, 9) in self.index()[K])
+    }
+    fn absent(self) -> Bool { !((true, 9) in self.index()[K]) }
+}
+model good {
+    type Key = {a, b};
+    const K = b;
+    init = State::init;
+    next = State::stay;
+    invariants = [State::exact];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::absent]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::InitInductive && f.label.contains("State::absent") && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn step_arguments_cannot_specialize_a_negated_existential() {
+    let source = r#"
+struct Item { tag: 0..=2 }
+struct State { items: Set<Item>, marked: Bool }
+impl State {
+    action init() -> State {
+        State { items: {Item { tag: 0 }, Item { tag: 1 }}, marked: false }
+    }
+    action step(self) -> State {
+        any x in self.items {
+            require x.tag == 0;
+            Self { ..self, marked: true }
+        }
+    }
+    fn valid(self) -> Bool { all x in self.items { x.tag < 2 } }
+    fn present(self, next: State) -> Bool {
+        next.marked && exists x in self.items { x.tag == 0 }
+    }
+    fn wrong(self, next: State) -> Bool {
+        // The chosen item has tag 0. A different item invalidates the negation.
+        (exists x in self.items { x.tag == 2 }) || !exists x in self.items { x.tag == 1 }
+    }
+}
+model good {
+    init = State::init;
+    next = State::step;
+    invariants = [State::valid];
+    step_properties = [State::present];
+    deadlock = false;
+}
+model bad { ..good; step_properties = [State::wrong]; }
+"#;
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(4),
+        ..Default::default()
+    };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("bad")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepProperty
+            && f.label.contains("State::wrong")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn a_partial_table_can_be_required_for_a_failed_read_and_a_false_property() {
+    let source = r#"
+type Key;
+const A: Key;
+const B: Key;
+struct State { flags: Map<Key, Bool>, queues: Map<Key, Seq<Int>>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { flags: { k -> true for k in {A} }, queues: { k -> [] for k: Key }, seen: false }
+    }
+    action mark(self) -> State {
+        require A in self.flags.keys() && !(B in self.flags.keys());
+        Self { ..self, seen: true }
+    }
+    action read(self) -> State {
+        require A in self.flags.keys();
+        Self { ..self, seen: self.flags[B] }
+    }
+    fn empty(self) -> Bool { all k: Key { self.queues[k].len() == 0 } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good {
+    type Key = {a, b};
+    const A = a;
+    const B = b;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::empty];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::empty, State::unseen]; }
+model missing { ..good; next = State::read; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::unseen")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+    let missing = prove(&load_inline(source, Some("missing")), &opts);
+    assert!(
+        matches!(&missing.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::WellDefined
+            && f.label.contains("State::read") && f.cti.pre.is_some())),
+        "{missing:?}"
+    );
 }
 
 #[test]
@@ -239,6 +971,39 @@ model weak {
 }
 
 #[test]
+fn quantified_preservation_can_need_another_conjunct() {
+    let spec = r#"
+type Slot = 1..=2;
+struct State { value: Int, backup: Int }
+impl State {
+    action init() -> State { State { value: 1, backup: 2 } }
+    action restore(self) -> State { Self { ..self, value: self.backup } }
+    action corrupt(self) -> State { Self { ..self, value: self.backup + 1 } }
+    fn in_range(self) -> Bool { all i: Slot { exists j: Slot { self.value == j && i >= 1 } } }
+    fn valid_backup(self) -> Bool { self.backup == 2 }
+}
+model valid { init = State::init; next = State::restore; invariants = [State::in_range, State::valid_backup]; }
+model invalid { init = State::init; next = State::corrupt; invariants = [State::in_range, State::valid_backup]; }
+"#;
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_secs(4),
+        no_cache: true,
+        ..Default::default()
+    };
+    assert_eq!(prove(&load_inline(spec, Some("valid")), &opts).outcome, ProveOutcome::Proved);
+    let report = prove(&load_inline(spec, Some("invalid")), &opts);
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected an out-of-range restore: {report:?}");
+    };
+    assert!(
+        failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.cti.pre.is_some()
+            && f.cti.post.is_some()),
+        "{failures:?}"
+    );
+}
+
+#[test]
 fn catches_contradictory_assumptions_as_vacuous() {
     let spec = r#"
 const N: Int;
@@ -264,6 +1029,68 @@ model m {
         panic!("expected vacuity failure, got {:?}", report.outcome);
     };
     assert_eq!(failures[0].kind, ObligationKind::Vacuity);
+}
+
+#[test]
+fn queue_map_induction_recovers_a_concrete_counterexample() {
+    let program = load_spec("tcp.spock", Some("two_peers"));
+    let report = prove(
+        &program,
+        &ProveOptions {
+            no_cache: true,
+            timeout: std::time::Duration::from_secs(2),
+            workers: 3,
+            ..Default::default()
+        },
+    );
+    // An induction pre-state need not be reachable. Consuming the last
+    // message can expose two idle peers that disagree about establishment.
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected a counterexample to induction, got {:?}", report.outcome);
+    };
+    assert!(
+        failures.iter().any(|f| {
+            f.kind == ObligationKind::StepInductive
+                && f.target == "State::inv"
+                && f.cti.pre.is_some()
+                && f.cti.post.is_some()
+        }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn queue_map_induction_still_fails_when_a_long_queue_is_required() {
+    let source = r#"
+type Peer;
+struct State { mail: Map<Peer, Seq<Int>>, bad: Bool }
+impl State {
+    action init() -> State { State { mail: { p -> [1, 2] for p: Peer }, bad: false } }
+    action consume(self, p: Peer) -> State {
+        require self.mail[p].len() >= 2;
+        Self { ..self, bad: true }
+    }
+    action next(self) -> State { any p: Peer { self.consume(p) } }
+    fn safe(self) -> Bool { !self.bad }
+}
+model m {
+    type Peer = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::safe];
+}
+"#;
+    let program = load_inline(source, None);
+    let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("a two-message queue violates safety: {report:?}");
+    };
+    assert!(
+        failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.cti.pre.is_some()
+            && f.cti.post.is_some()),
+        "{report:?}"
+    );
 }
 
 #[test]
@@ -426,6 +1253,86 @@ model outside { ..universal; invariants = [State::outside]; }
 }
 
 #[test]
+fn a_singleton_sort_does_not_make_a_local_set_nonempty() {
+    let source = r#"
+type Item;
+struct State { items: Set<Item> }
+impl State {
+    action init() -> State { State { items: {} } }
+    action next(self) -> State { self }
+    fn present(self) -> Bool { let xs = self.items; exists x in xs { true } }
+}
+model m { type Item = {only}; init = State::init; next = State::next; invariants = [State::present]; deadlock = false; }
+"#;
+    let p = load_inline(source, Some("m"));
+    let report = prove(&p, &ProveOptions { no_cache: true, ..Default::default() });
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::InitInductive)),
+        "{report:#?}"
+    );
+    let check = check_symbolic(&p, &SymbolicOptions { depth: 0, ..Default::default() });
+    assert!(matches!(check.outcome, SymbolicOutcome::InvariantViolated { .. }), "{check:#?}");
+}
+
+#[test]
+fn empty_sequence_prestate_exposes_partial_operations() {
+    let program = load_spec("history_read_index.spock", Some("flat"));
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_millis(1600),
+        no_cache: true,
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected unsafe evaluation, got {report:#?}");
+    };
+    for operation in ["head of an empty sequence", "tail of an empty sequence"] {
+        assert!(
+            failures.iter().any(|f| {
+                f.kind == ObligationKind::WellDefined
+                    && f.target == operation
+                    && f.cti.pre.as_ref().is_some_and(|s| {
+                        s.fields
+                            .iter()
+                            .any(|v| matches!(v, spock_ir::Value::Seq(xs) if xs.is_empty()))
+                    })
+            }),
+            "{operation}: {report:#?}"
+        );
+    }
+}
+
+#[test]
+fn empty_sequence_case_keeps_nonempty_element_and_invariant_checks() {
+    let source = r#"
+struct State { xs: Seq<0..=2> }
+impl State {
+    action init() -> State { State { xs: [] } }
+    action invalid(self) -> State { Self { xs: [1, 9] } }
+    action fill(self) -> State { Self { xs: [1, 2] } }
+    fn empty(self) -> Bool { self.xs.is_empty() }
+}
+model invalid { init = State::init; next = State::invalid; deadlock = false; }
+model good { ..invalid; next = State::fill; }
+model wrong { ..good; invariants = [State::empty]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in
+        [("invalid", ObligationKind::StepType), ("wrong", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn rejects_out_of_range_intermediate_expressions_in_prove() {
     let spec = r#"
 struct State { s: Set<0..=3>, m: Map<0..=3, Int> }
@@ -450,6 +1357,68 @@ model sub_union { ..len_union; invariants = [State::sub_union]; }
         assert!(
             matches!(r.outcome, ProveOutcome::Failed { .. }),
             "model {model} must fail, got {r:#?}"
+        );
+    }
+}
+
+#[test]
+fn preserves_types_across_queue_updates() {
+    let program = load_spec("readers_writers.spock", Some("three"));
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(4),
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    assert_eq!(report.proved, report.obligations);
+}
+
+#[test]
+fn sequence_typing_respects_discarded_elements_and_checks_new_ones() {
+    let source = r#"
+struct State { pending: Seq<0..=2> }
+impl State {
+    action init() -> State { State { pending: [0] } }
+    action trim(self) -> State { Self { pending: ([9] ++ self.pending).tail() } }
+    action append(self) -> State { Self { pending: self.pending.push(9) } }
+    action prepend(self) -> State {
+        require self.pending == [0];
+        Self { pending: [9] ++ self.pending.tail() }
+    }
+    action choose_bad(self) -> State {
+        require self.pending == [0];
+        let longer = self.pending.push(9);
+        Self { pending: if self.pending.is_empty() { self.pending } else { longer } }
+    }
+    action valid(self) -> State { Self { pending: self.pending.push(2) } }
+    fn unchanged(self) -> Bool { self.pending.len() == 1 }
+}
+model trim { init = State::init; next = State::trim; deadlock = false; }
+model append { ..trim; next = State::append; }
+model prepend { ..trim; next = State::prepend; }
+model choice { ..trim; next = State::choose_bad; }
+model valid { ..trim; next = State::valid; invariants = [State::unchanged]; }
+"#;
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(3),
+        ..ProveOptions::default()
+    };
+    let good = prove(&load_inline(source, Some("trim")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in [
+        ("append", ObligationKind::StepType),
+        ("prepend", ObligationKind::StepType),
+        ("choice", ObligationKind::StepType),
+        ("valid", ObligationKind::StepInductive),
+    ] {
+        let program = load_inline(source, Some(model));
+        let report = prove(&program, &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|failure| failure.kind == kind)),
+            "{model}: {report:#?}"
         );
     }
 }
@@ -483,6 +1452,73 @@ model sym { init = State::init_any; next = State::next; invariants = [State::ok]
     let bcast = load_spec("bcast_byz.spock", Some("four"));
     let r = check_symbolic(&bcast, &SymbolicOptions { depth: 2, ..SymbolicOptions::default() });
     assert_eq!(r.outcome, SymbolicOutcome::Ok, "bcast_byz::four must not fail spuriously");
+}
+
+#[test]
+fn enabled_range_finds_counterexamples_to_deadlock_induction() {
+    let program = load_spec("dining_philosophers.spock", Some("five"));
+    let report = prove(
+        &program,
+        &ProveOptions {
+            timeout: std::time::Duration::from_secs(2),
+            no_cache: true,
+            ..Default::default()
+        },
+    );
+    // The induction hypothesis says only that a step is possible. It does
+    // not say that each fork is on the table or held by a philosopher.
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected counterexamples to induction, got {:?}", report.outcome);
+    };
+    for action in ["take_left", "take_right"] {
+        let label = format!("State::{action} preserves State::no_deadlock");
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.label == label && f.cti.pre.is_some() && f.cti.post.is_some()),
+            "{label}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn enabled_range_includes_the_last_choice_and_checks_its_guard() {
+    let spec = r#"
+type Slot = 1..=3;
+struct State { flags: Map<Slot, Bool> }
+impl State {
+    action init() -> State { State { flags: {3 -> true} } }
+    action empty() -> State { State { flags: {} } }
+    action use_slot(self, i: Slot) -> State {
+        require i == 3;
+        require self.flags[i];
+        self
+    }
+    action pick(self) -> State { any i: Slot { self.use_slot(i) } }
+    action next(self) -> State { self }
+    fn ready(self) -> Bool { enabled(self.pick()) }
+    fn blocked(self) -> Bool { !enabled(self.pick()) }
+}
+model ready { init = State::init; next = State::next; invariants = [State::ready]; }
+model blocked { init = State::init; next = State::next; invariants = [State::blocked]; }
+model missing { init = State::empty; next = State::next; invariants = [State::ready]; }
+"#;
+    let check = |model| {
+        prove(
+            &load_inline(spec, Some(model)),
+            &ProveOptions { no_cache: true, ..Default::default() },
+        )
+    };
+    assert_eq!(check("ready").outcome, ProveOutcome::Proved);
+    for (model, expected) in
+        [("blocked", ObligationKind::InitInductive), ("missing", ObligationKind::WellDefined)]
+    {
+        let report = check(model);
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:#?}");
+        };
+        assert!(failures.iter().any(|f| f.kind == expected), "{model}: {failures:?}");
+    }
 }
 
 #[test]
@@ -563,6 +1599,42 @@ model m {
 }
 
 #[test]
+fn type_preservation_uses_induction_when_needed_and_rejects_bad_updates() {
+    let source = r#"
+struct State { slot: 0..=2, value: Int }
+impl State {
+    action init() -> State { State { slot: 0, value: 2 } }
+    action copy(self) -> State { Self { ..self, slot: self.value } }
+    action bad(self) -> State { Self { ..self, slot: self.value + 1 } }
+    fn bounded(self) -> Bool { self.value >= 0 && self.value <= 2 }
+    fn unchanged(self) -> Bool { self.slot == 0 }
+}
+model good {
+    init = State::init;
+    next = State::copy;
+    invariants = [State::bounded];
+    deadlock = false;
+}
+model bad { ..good; next = State::bad; }
+model stuck { ..good; invariants = [State::bounded, State::unchanged]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    // The pre-state types alone allow value = 3, so copying it needs bounded.
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in
+        [("bad", ObligationKind::StepType), ("stuck", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|failure| failure.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn symbolic_enforces_state_and_step_constraints() {
     let spec = r#"
 struct State { x: Int }
@@ -593,6 +1665,69 @@ model sc5 { init = State::init; next = State::next; step_constraints = [State::s
         };
         assert_eq!(name, "State::lt5");
         assert_eq!(trace.len(), 6);
+    }
+}
+
+#[test]
+fn filtered_range_extrema_keep_the_lease_index_in_bounds() {
+    use spock_smt::{ObligationOutcome, ProveEvent, prove_with_progress};
+
+    let program = load_spec("checkpoint_coordination.spock", Some("three"));
+    let result = std::sync::Mutex::new(None);
+    let options = ProveOptions {
+        timeout: std::time::Duration::from_secs(2),
+        no_cache: true,
+        workers: 3,
+        ..Default::default()
+    };
+    // Other steps have genuine counterexamples to induction. Observe the
+    // obligation that uses the minimum of the unwritten log indices.
+    prove_with_progress(&program, &options, &|event| {
+        if let ProveEvent::ObligationFinished { label, outcome, .. } = event
+            && label == "State::send_replicated_request preserves State::type_invariant"
+        {
+            *result.lock().unwrap() = Some(outcome);
+        }
+    });
+    let result = result.into_inner().unwrap();
+    assert!(matches!(result, Some(ObligationOutcome::Proved(_))), "{result:?}");
+}
+
+#[test]
+fn filtered_range_extrema_respect_filters_and_empty_sets() {
+    let source = r#"
+struct State { skip: Int }
+impl State {
+    action init() -> State { State { skip: 1 } }
+    action next(self) -> State { self }
+    fn slots(self) -> Set<Int> { {i for i in 1..4 if i != self.skip} }
+    fn bounds(self) -> Bool { self.slots().min() == 2 && self.slots().max() == 3 }
+    fn wrong_min(self) -> Bool { self.slots().min() == 1 }
+    fn wrong_max(self) -> Bool { self.slots().max() == 4 }
+    fn undefined(self) -> Bool { {i for i in 1..=3 if i < self.skip}.min() == 3 }
+}
+model valid { init = State::init; next = State::next; invariants = [State::bounds]; }
+model low { init = State::init; next = State::next; invariants = [State::wrong_min]; }
+model high { init = State::init; next = State::next; invariants = [State::wrong_max]; }
+model empty { init = State::init; next = State::next; invariants = [State::undefined]; }
+"#;
+    let check = |model| {
+        prove(
+            &load_inline(source, Some(model)),
+            &ProveOptions { no_cache: true, ..Default::default() },
+        )
+    };
+    assert_eq!(check("valid").outcome, ProveOutcome::Proved);
+    for (model, kind) in [
+        ("low", ObligationKind::InitInductive),
+        ("high", ObligationKind::InitInductive),
+        ("empty", ObligationKind::WellDefined),
+    ] {
+        let report = check(model);
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:?}");
+        };
+        assert!(failures.iter().any(|f| f.kind == kind), "{model}: {failures:?}");
     }
 }
 
@@ -632,6 +1767,63 @@ model c { init = State::init; next = State::next; invariants = [State::in_set]; 
     for model in ["q", "l", "c"] {
         let r = prove(&load_inline(binders, Some(model)), &ProveOptions::default());
         assert_eq!(r.outcome, ProveOutcome::Proved, "binder model {model}: {r:#?}");
+    }
+}
+
+#[test]
+fn proves_paxos_with_sets_of_bounded_records() {
+    let program = load_spec("paxos.spock", Some("one_acceptor"));
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(3),
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    assert_eq!(report.proved, report.obligations);
+}
+
+#[test]
+fn bounded_record_insertion_checks_the_actual_member() {
+    let source = r#"
+struct Packet { slot: 0..=2, urgent: Bool, ack: Bool }
+struct State { log: Set<Packet> }
+impl State {
+    action init() -> State { State { log: {} } }
+    action record(self) -> State {
+        any slot: 0..=2, urgent: Bool, ack: Bool {
+            Self { log: self.log | {Packet { slot: slot, urgent: urgent, ack: ack }} }
+        }
+    }
+    action bad(self) -> State {
+        Self { log: self.log | {Packet { slot: 3, urgent: true, ack: false }} }
+    }
+    fn missing(self) -> Bool {
+        !(Packet { slot: 2, urgent: true, ack: false } in self.log)
+    }
+}
+model good { init = State::init; next = State::record; deadlock = false; }
+model bad { ..good; next = State::bad; }
+model absent { ..good; invariants = [State::missing]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let report = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    for (model, kind) in
+        [("bad", ObligationKind::StepType), ("absent", ObligationKind::StepInductive)]
+    {
+        let program = load_inline(source, Some(model));
+        let report = prove(&program, &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|failure| failure.kind == kind)),
+            "{model}: {report:#?}"
+        );
+        let sym = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+        assert!(
+            matches!(&sym.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+            "{model}: {sym:#?}"
+        );
     }
 }
 
@@ -1506,6 +2698,44 @@ model lemma_only { init = State::init; next = State::next; deadlock = false; ind
 }
 
 #[test]
+fn range_binder_checks_endpoints_and_short_circuit_order() {
+    let source = r#"
+const IDS: Set<Int>;
+struct State { map: Map<Int, Int> }
+impl State {
+    action init() -> State { State { map: {(-1) -> 1, 0 -> 2} } }
+    action stay(self) -> State { self }
+    fn keys(self) -> Bool { all n in IDS { self.map[n] > 0 } }
+    fn witness(self) -> Bool { exists n in IDS { self.map[n] == 1 } }
+    fn upper(self) -> Bool { all n in IDS { n < 1 } }
+    fn nonempty(self) -> Bool { exists n in IDS { true } }
+}
+model exclusive { const IDS = -1..1; init = State::init; next = State::stay; invariants = [State::keys]; deadlock = false; }
+model missing { ..exclusive; const IDS = -1..=1; }
+model early { ..missing; invariants = [State::witness]; }
+model wrong { ..missing; invariants = [State::upper]; }
+model empty { ..exclusive; const IDS = 1..1; invariants = [State::nonempty]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for model in ["exclusive", "early"] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert_eq!(report.outcome, ProveOutcome::Proved, "{model}: {report:#?}");
+    }
+    for (model, kind) in [
+        ("missing", ObligationKind::WellDefined),
+        ("wrong", ObligationKind::InitInductive),
+        ("empty", ObligationKind::InitInductive),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn audit7_p3_range_set_len_proves_and_checks_symbolically() {
     let spec = r#"
 struct State { lo: Int, hi: Int }
@@ -1922,6 +3152,112 @@ model fine { const DZ = 1; const CH = 0; const OV = 0; const KM = 1; init = Stat
 }
 
 #[test]
+fn sequence_search_survives_concatenation_and_refutes_absence() {
+    let source = r#"
+fn contains(xs: Seq<Int>, x: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == x }
+}
+struct State { a: Seq<Int>, b: Seq<Int> }
+impl State {
+    action init() -> State { State { a: [5], b: [8] } }
+    action append(self) -> State { Self { ..self, a: self.a.push(7) } }
+    action concat(self) -> State { Self { ..self, a: self.a ++ self.b } }
+    action swap(self) -> State { Self { ..self, a: self.b ++ self.a } }
+    action drop(self) -> State {
+        require !self.a.is_empty() && self.a.head() != 5;
+        Self { ..self, a: self.a.tail() }
+    }
+    fn kept(self) -> Bool { contains(self.a, 5) }
+    fn absent(self) -> Bool { !contains(self.a, 7) }
+}
+model join { init = State::init; next = State::concat; invariants = [State::kept]; deadlock = false; }
+model swap { ..join; next = State::swap; }
+model drop { ..join; next = State::drop; }
+model bad { ..join; next = State::append; invariants = [State::absent]; }
+"#;
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_millis(1600),
+        ..ProveOptions::default()
+    };
+    for model in ["join", "swap", "drop"] {
+        let good = prove(&load_inline(source, Some(model)), &opts);
+        assert_eq!(good.outcome, ProveOutcome::Proved, "{model}: {good:#?}");
+    }
+    let bad = prove(&load_inline(source, Some("bad")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive)),
+        "{bad:#?}"
+    );
+}
+
+#[test]
+fn sequence_search_keeps_the_index_and_its_domain() {
+    let source = r#"
+fn suffix(xs: Seq<Int>) -> Bool { exists i in 1..xs.len() { xs[i] == 5 } }
+fn other(xs: Seq<Int>, ys: Seq<Int>) -> Bool { exists i in 0..ys.len() { xs[i] == 5 } }
+fn positional(xs: Seq<Int>) -> Bool { exists i in 0..xs.len() { xs[i] == i } }
+fn inclusive(xs: Seq<Int>) -> Bool { exists i in 0..=xs.len() { xs[i] == 8 } }
+struct State { a: Seq<Int> }
+impl State {
+    action init() -> State { State { a: [5] } }
+    action stay(self) -> State { self }
+    fn later(self) -> Bool { suffix(self.a) }
+    fn wrong_length(self) -> Bool { other(self.a, []) }
+    fn matches_index(self) -> Bool { positional(self.a) }
+    fn past_end(self) -> Bool { !inclusive(self.a) }
+}
+model later { init = State::init; next = State::stay; invariants = [State::later]; deadlock = false; }
+model other { ..later; invariants = [State::wrong_length]; }
+model index { ..later; invariants = [State::matches_index]; }
+model inclusive { ..later; invariants = [State::past_end]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for (model, kind) in [
+        ("later", ObligationKind::InitInductive),
+        ("other", ObligationKind::InitInductive),
+        ("index", ObligationKind::InitInductive),
+        ("inclusive", ObligationKind::WellDefined),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
+fn quantified_post_evaluation_keeps_overflow_and_false_properties() {
+    let source = r#"
+struct State { values: Set<Int> }
+impl State {
+    action init() -> State { State { values: {1} } }
+    action step(self) -> State {
+        Self { values: self.values | {9223372036854775807} }
+    }
+    fn fits(self) -> Bool { all v in self.values { v + 1 > v } }
+    fn bounded(self) -> Bool { all v in self.values { v + 0 < 100 } }
+}
+model overflow { init = State::init; next = State::step; invariants = [State::fits]; deadlock = false; }
+model wrong { ..overflow; invariants = [State::bounded]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for (model, kind) in
+        [("overflow", ObligationKind::WellDefined), ("wrong", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.label.contains("State::step"))),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn audit12_const_errors_short_circuit_runtime_errors_and_seq_update() {
     // 1. P2-J rest: duplicate map key, checked remainder, slice out of range.
     let p2j = r#"
@@ -2192,6 +3528,82 @@ model any_n { ..plain; assumptions = []; }
             ProveOutcome::Error { ref message, .. } if message.contains("integer overflow")),
         "an unbound N must owe the bounds VC of N - 1"
     );
+}
+
+#[test]
+fn sequence_elements_expose_failures_under_quantified_history() {
+    let source = r#"
+type Reader;
+struct State { history: Map<Reader, Seq<Option<Int>>>, count: Int }
+impl State {
+    action init() -> State { State { history: {r -> [] for r: Reader}, count: 0 } }
+    action bump(self) -> State { Self { ..self, count: self.count + 1 } }
+    action lose(self, r: Reader) -> State {
+        Self { ..self, history: self.history.update(r, self.history[r].push(None)) }
+    }
+    action drop(self) -> State { any r: Reader { self.lose(r) } }
+    fn recorded(self) -> Bool {
+        all r: Reader {
+            all v in self.history[r].elements() {
+                match v { Some(n) => n >= 0, None => false }
+            }
+        }
+    }
+}
+model overflow {
+    type Reader = {r1, r2, r3};
+    init = State::init;
+    next = State::bump;
+    invariants = [State::recorded];
+    deadlock = false;
+}
+model dropped { ..overflow; next = State::drop; }
+"#;
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_millis(1600),
+        no_cache: true,
+        ..ProveOptions::default()
+    };
+    for (model, kind) in
+        [("overflow", ObligationKind::WellDefined), ("dropped", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
+fn sequence_elements_check_empty_duplicates_and_partial_inputs() {
+    let source = r#"
+struct State { xs: Seq<Int> }
+impl State {
+    action init() -> State { State { xs: [] } }
+    action fill(self) -> State { Self { xs: [1, 1, 3] } }
+    fn known(self) -> Bool { all n in self.xs.elements() { n == 1 || n == 3 } }
+    fn absent(self) -> Bool { !(3 in self.xs.elements()) }
+    fn unsafe(self) -> Bool { !(3 in self.xs.tail().elements()) }
+}
+model good { init = State::init; next = State::fill; invariants = [State::known]; deadlock = false; }
+model bad { ..good; invariants = [State::absent]; }
+model empty { ..good; invariants = [State::unsafe]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in
+        [("bad", ObligationKind::StepInductive), ("empty", ObligationKind::WellDefined)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
 }
 
 #[test]

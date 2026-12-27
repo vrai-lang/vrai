@@ -52,12 +52,10 @@ MODELS: dict[tuple[str, str], str] = {
 
 # Cases that Rust accepts and this lane refuses, with the reason.
 STRICTER = {
-    "ok_full_literal_noop": "step: a step changes self, and init does not",
-    "ok_full_literal": "step: a step changes self, and init does not",
     "ok_two_ifaces": "a handler bound twice",
 }
 # These fixtures increment an unbounded counter. Expect the search cutoff.
-ENDLESS = {"ok_block", "ok_bind_then_op"}
+ENDLESS = {"ok_block", "ok_bind_then_op", "ok_full_literal_noop", "ok_full_literal"}
 # This case is no source: the parser stops at it.
 NO_SOURCE = "s_swap"
 
@@ -446,6 +444,22 @@ SOURCES = [
            ("effect", "then borrow", "net: self.net, n: self.net.count()", "safe 1"),
            ("effect", "after borrow", "n: self.net.count(), net: self.net", "safe 1"),
        ]),
+    ("literal borrows before carry in declaration order", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_STEP, "State { net: self.net, n: self.net.count() }")],
+     "safe 1", None),
+    ("literal carries before borrow in declaration order", "client", "m", [
+        CLIENT_TRAIT, ("n: Int, net: any Net", "net: any Net, n: Int"),
+        (CLIENT_STEP, "State { n: self.net.count(), net: self.net }")],
+     f"refused step: a field {READS}", None),
+    ("literal misses a data field", "client", "m", [
+        (CLIENT_STEP, "State { net: self.net }")],
+     "refused step: a state literal needs every field", None),
+    ("literal substitutes another field", "client", "m", [
+        (CLIENT_STEP, "State { wrong: 0, net: self.net }")],
+     "refused step: unknown state field wrong", None),
+    ("literal returns a stale slot", "client", "m", [
+        ("State { ..self, net: h }", "State { n: 0, net: self.net }")],
+     "refused pair: net keeps a stale instance", None),
     ("explicit carry then borrow on a bound state", "client", "m", [
         CLIENT_TRAIT, ("State { ..s2, n: k }", "State { ..s2, net: s2.net, n: s2.net.count() }")],
      f"refused step: a field {READS}", None),
@@ -609,6 +623,23 @@ SOURCES = [
          "        let d = c.tick();\n"
          "        State { ..self")],
      "refused stamp: c hides an instance", None),
+    # Full literals must return each moved instance to its original slot.
+    ("full state puts a log back at its key", "keyed_log", "tail", [
+        ("..self, round: self.round + 1, logs: self.logs.update(k, h)",
+         "seen: self.seen, round: self.round + 1, logs: self.logs.update(k, h)")],
+     "safe 83", None),
+    ("full state puts a log at another key", "keyed_log", "tail", [
+        ("let h = self.logs[k].append(self.round + 1);", "let j = 1 - k; let h = self.logs[k].append(self.round + 1);"),
+        ("..self, round: self.round + 1, logs: self.logs.update(k, h)",
+         "seen: self.seen, round: self.round + 1, logs: self.logs.update(j, h)")],
+     "refused write: h does not belong into logs", None),
+    ("full state borrows before moving a trait", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_STEP, "let (h, r) = self.net.send(1); State { net: h, n: h.count() }")],
+     "safe 2", None),
+    ("full state moves a trait before borrowing", "client", "m", [
+        CLIENT_TRAIT, ("n: Int, net: any Net", "net: any Net, n: Int"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); State { n: h.count(), net: h }")],
+     f"refused step: a field {READS}", None),
     # keys
     ("unchanged handlers keep their original keys", "keyed_log", "mem", [
         ("let h = self.logs[k].append(self.round + 1);\n"

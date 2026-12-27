@@ -6,12 +6,13 @@ import Integrated
 The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, `resolve` reads the graph
 again and also accepts:
 
+- a question mark in an imported function and the built-in Result constructors;
 - guarded ranking cases and levels without a helper;
 - a tuple pattern;
 - a struct binding across modules;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
-- separate parameters on direct imports of the same leaf module;
+- separate parameters on repeated imports and their nested imports;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and named invariant and property expectations, where it links only the reference.
 
@@ -115,35 +116,62 @@ def scope (units : List UnitInfo) (unit : UnitInfo) : Check Scope := do
   apart visible (·.key) (imports.filterMap (·.alias)) "ambiguous import"
   return { unit, imports, visible, members := units.flatMap (·.members) }
 
+/-- Spock's `units` shares a dependency when the use has no givens and the
+file has no abstract types or unbound constants (`file_has_unbound_params`). -/
+private def shareable (e : Edge) : Bool :=
+  e.site.givens.isEmpty && !e.dest.file.ast.items.any fun
+    | .type t => match t.def_ with | .atoms => true | _ => false
+    | .const c => c.value.isNone
+    | _ => false
+
+/-- Lookups follow an instance across each segment of a qualified name.
+The file path suffices for an ordinary module. A copied module has a
+parameter, and every declaration in it has the instance's qualification.
+Use one such target as its link key, checked for uniqueness below. -/
+private def linkKey (u : UnitInfo) : String :=
+  match u.symbols with
+  | x :: _ =>
+    if x.target == x.key || x.target == u.file.path ++ "#" ++ x.key then u.file.path
+    else x.target
+  | [] => u.file.path
+
 /-- Spock gives each parameterized import its own declarations. Keep the file
-and all spans for provenance, and qualify every target, including constructor
-owners and method owners, by the local import name. -/
+and spans for provenance, and qualify the targets, including constructor and
+method owners, by the importing instance and local name. -/
+private def instantiate (entry : String) (parent : UnitInfo) (e : Edge) : Check Edge := do
+  let some a := e.alias | throw "multiple parameterized instances"
+  require (!e.site.givens.isEmpty && !a.isEmpty && !hasChar a '#')
+    "multiple parameterized instances"
+  let instanceName := if e.source == entry then a else linkKey parent ++ "#" ++ a
+  -- Leave the final component intact for the CLI's declaration check.
+  let qualify := fun x => instanceName ++ "#" ++ x
+  let symbols := e.dest.symbols.map fun x =>
+    { x with target := qualify x.target, owner := x.owner.map qualify }
+  let members := e.dest.members.map fun (t, m) => (qualify t, m)
+  return { e with dest := { e.dest with symbols, members } }
+
+/-- Visit parents before children so each use has its arguments in the
+right scope. Restore dependency order for the declaration reader. -/
 private def separate (entry : String) (ordered : List Scope) (repeated : List String) :
     Check (List Scope) := do
-  let edges ← (ordered.flatMap (·.imports)).mapM fun e => do
-    if !repeated.contains e.dest.file.path then return e
-    let some a := e.alias | throw "multiple parameterized instances"
-    -- A leaf has no outgoing paths to distinguish by instance. A direct
-    -- import has a unique name in the entry, checked by scope above.
-    require (e.source == entry && e.dest.uses.isEmpty && !e.site.givens.isEmpty &&
-      !a.isEmpty && !hasChar a '#') "multiple parameterized instances"
-    -- The CLI checks the last component against Spock's declaration name.
-    -- Qualify the module, leaving that component intact.
-    let qualify := fun x => a ++ "#" ++ x
-    let symbols := e.dest.symbols.map fun x =>
-      { x with target := qualify x.target, owner := x.owner.map qualify }
-    let members := e.dest.members.map fun (t, m) => (qualify t, m)
-    return { e with dest := { e.dest with symbols, members } }
-  let all := ordered.flatMap fun s =>
-    if !repeated.contains s.unit.file.path then [s]
-    else edges.filterMap fun e =>
-      if e.dest.file.path == s.unit.file.path then
-        some { s with unit := e.dest, visible := e.dest.symbols }
-      else none
+  let mut all : List Scope := []
+  for s in ordered.reverse do
+    let incoming := (all.flatMap (·.imports)).filter (·.dest.file.path == s.unit.file.path)
+    let copies := incoming.length > 1 && incoming.any fun e => !e.site.givens.isEmpty
+    let units := if copies then incoming.map (·.dest) else [s.unit]
+    let scopes ← units.mapM fun unit => do
+      let imports ← s.imports.mapM fun e => do
+        if repeated.contains e.dest.file.path || (copies && !shareable e) then
+          instantiate entry unit e
+        else pure e
+      return { s with unit, imports, visible := unit.symbols ++ imports.flatMap (·.opened) }
+    all := scopes ++ all
   apart (all.flatMap (·.unit.symbols)) (·.target) [] "canonical name collision"
+  distinct (all.map fun s => linkKey s.unit) "ambiguous import instance"
   let members := all.flatMap (·.unit.members)
-  return all.map fun s =>
-    { s with members, links := edges, imports := edges.filter (·.source == s.unit.file.path) }
+  -- Only the lookup table uses instance keys. Givens retain source paths.
+  let links := all.flatMap fun s => s.imports.map fun e => { e with source := linkKey s.unit }
+  return all.map fun s => { s with members, links }
 
 def scopes (g : Graph) (instances : Bool := false) (shared : Bool := false) : Check (List Scope) := do
   let first :: _ := g.files | throw "no entry"
@@ -155,7 +183,10 @@ def scopes (g : Graph) (instances : Bool := false) (shared : Bool := false) : Ch
       let some m := f.module | throw "missing module"
       let parts := moduleParts m
       require (parts.all fun x => !x.isEmpty && !hasChar x '/' && !hasChar x '.') "invalid module"
-      require (f.path == g.root ++ "/" ++ String.intercalate "/" parts ++ ".spock") "module path"
+      -- SourceRoot.dir_path reports "." for the current directory, but
+      -- module_file joins the module onto an empty path in that case.
+      let prefixPath := if g.root == "." then "" else g.root ++ "/"
+      require (f.path == prefixPath ++ String.intercalate "/" parts ++ ".spock") "module path"
   let units ← g.files.mapM fun f => describe f (f.path == g.entry) shared
   apart (units.flatMap (·.symbols)) (·.target) [] "canonical name collision"
   let all ← units.mapM (scope units)
@@ -178,11 +209,11 @@ def symbol (s : Scope) (p : Path) : Check (Symbol × Ident × List Ident) := do
   let mut items := s.visible
   for _ in p.segments do
     let x :: y :: tail := parts | break
-    let some e := s.links.find? (fun e => e.source == unit.file.path && e.alias == some x.text)
+    let some e := s.links.find? (fun e => e.source == linkKey unit && e.alias == some x.text)
       | break
     unit := e.dest
     parts := y :: tail
-    let opened := (s.links.filter (·.source == unit.file.path)).flatMap (·.opened)
+    let opened := (s.links.filter (·.source == linkKey unit)).flatMap (·.opened)
     items := unit.symbols.filter (space ·.kind == .declaration) ++ opened
   let id :: tail := parts | throw "empty path"
   let some sym := find items id.text | throw ("unresolved name " ++ id.text)
@@ -207,6 +238,7 @@ def path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
 def typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
     if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text ||
+       (id.text == "Result" && (find s.visible id.text).isNone) ||
        (id.text == "Self" && s.receiver.isSome) then return p
   path s p [.ty]
 
@@ -215,7 +247,7 @@ def valuePath (s : Scope) (p : Path) : Check Path := do
     if s.locals.contains x.text then return p
     if let some q ← s.bareCtor p then return q
     if ["maps","always","leads_to","ranking","weakly_fair","strongly_fair","eventually",
-        "enabled","steps_to","Some","None","one_of"].contains x.text &&
+        "enabled","steps_to","Some","None","Ok","Err","one_of"].contains x.text &&
         (find s.visible x.text).isNone then return p
   path s p [.const,.ctor,.fn,.spec]
 
@@ -269,6 +301,8 @@ def typed (s : Scope) (t : TypeExpr) : Scope :=
 /-- The pinned `infer`, with the component of a tuple and the head of a sequence. -/
 def infer (s : Scope) : Expr → Hint
   | .mk (.block (.mk [] tail _)) _ => infer s tail
+  | .mk (.call (.mk (.path ⟨[x],_⟩) _) _) _ =>
+    if s.locals.contains x.text then .unknown else s.types.field (.named x.text) "()"
   | .mk (.field b x) _ => s.types.field (infer s b) x.text
   | .mk (.index b _) _ => (infer s b).arg? "Map"
   | .mk (.component b i _) _ => s.types.field (infer s b) (part i)
@@ -483,10 +517,10 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
         let [.mk id arg] := xs | throw "Some arity"
         return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
     let f ← w.expr s f
-    -- The payload of a constructor says what its arguments are. A local of that name is none.
+    -- Positional slots belong to a constructor or a free function, never a shadowing local.
     let owner := match f with
       | .mk (.path ⟨[x], _⟩) _ =>
-        if !s.locals.contains x.text && s.types.constructors.any (·.target == x.text) then Hint.named x.text
+        if !s.locals.contains x.text then Hint.named x.text
         else .unknown
       | _ => .unknown
     return .call f (← xs.zipIdx.mapM fun (.mk i e, n) =>
@@ -513,6 +547,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .component b i pos => return .component (← ev b) i pos
   | .index a b => return .index (← ev a) (← ev b)
   | .unary op a => return .unary op (← ev a)
+  | .try_ a => return .try_ (← ev a)
   | .binary op a b =>
     if (op matches .eq | .ne) && needsOwner s a && !needsOwner s b then
       let rhs ← ev b
@@ -552,7 +587,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .closure ps b =>
     let (params,env) ← params w s ps
     return .closure params (← w.expr env b)
-  | .genericPath .. | .hole | .guardedMatch .. | .try_ _ | .within .. | .random .. | .lambda .. =>
+  | .genericPath .. | .hole | .guardedMatch .. | .within .. | .random .. | .lambda .. =>
     throw "unsupported expression"
 
 def walker : Nat → Walker
@@ -570,6 +605,13 @@ def walk := walker depth
 def collectTypes (all : List Scope) : Check Types := do
   let mut ts : Types := {}
   for s in all do
+    for e in s.imports do
+      for arg in e.site.givens do
+        if let .type x ty _ := arg then
+          let dst := { s with unit := e.dest }
+          let id ← dst.rename x .ty
+          let ty ← walk.ty s ty
+          ts := { ts with aliases := (id.text, hint ty) :: ts.aliases }
     -- What a declared type says about `owner`'s field `name`, and about the tuples in it.
     let field := fun (owner name : String) (t : TypeExpr) => do
       let t ← walk.ty s t
@@ -600,6 +642,12 @@ def collectTypes (all : List Scope) : Check Types := do
       | .struct st =>
         let x ← s.rename st.name .ty
         ts := { ts with fields := (← fields x.text st.fields) ++ ts.fields }
+      | .fn f =>
+        let id ← s.rename f.name .fn
+        let args ← f.params.zipIdx.mapM fun (.mk _ t _, i) => field id.text (slot i) t
+        -- No field or positional slot can be spelled like a call.
+        let result ← field id.text "()" f.ret
+        ts := { ts with fields := result ++ args.flatten ++ ts.fields }
       | .const c =>
         let x ← s.rename c.name .const
         let ty ← walk.ty s c.ty

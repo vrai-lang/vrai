@@ -190,18 +190,18 @@ SHAPE = [Shape(place, t, v, p) for t, (values, patterns) in SHAPES.items() for p
 # What Lean refuses and Rust takes, by the reason that Lean gives.
 STRICTER = {
     "refused value: a closure binds a name twice": 17,
-    "refused value: pattern: constructor of another type": 5,
-    "refused value: pattern: constructor pattern": 4,
+    "refused value: pattern: constructor of another type": 0,
+    "refused value: pattern: constructor pattern": 0,
     "refused value: pattern: payload shape": 9,
     "refused value: pattern: repeated name": 34,
     "refused value: pattern: reserved name": 6,
-    "refused value: pattern: unknown constructor": 75,
-    "unread gap: constructor of another type": 12,
-    "unread gap: constructor pattern": 8,
+    "refused value: pattern: unknown constructor": 54,
+    "unread gap: constructor of another type": 0,
+    "unread gap: constructor pattern": 0,
     "unread gap: payload shape": 21,
     "unread gap: repeated name": 76,
     "unread gap: reserved name": 2,
-    "unread gap: unknown constructor": 139,
+    "unread gap: unknown constructor": 94,
 }
 
 RUN = """import V11SpecializeSearch

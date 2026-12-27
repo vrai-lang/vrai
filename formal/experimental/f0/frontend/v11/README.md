@@ -93,16 +93,22 @@ the engine's report is used.
 The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
 reads the graph again. It also handles the following forms.
 
+- `?` in an imported function. The linker resolves its operand in that file
+  and leaves propagation to the ordinary v1.1 reader. It recognizes the
+  built-in `Result`, `Ok` and `Err` when there is no visible declaration
+  of the same name.
 - a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
   in the engine;
 - a pattern inside a pattern, under named fields, `Some` or a positional
   constructor;
 - one name for a spec and a model of the same file. A refinement and a `spec`
   setting mean the spec, as in the engine;
-- repeated direct imports of a module with no imports of its own. Each use must
-  supply parameters. Its types, methods, constructors and constants belong to
-  that instance. The original file and spans still identify the declarations.
-  The effects flattener requires one instance per file;
+- repeated imports of a module, including from different files.
+  Each use must supply parameters. Its alias is local to the importing file.
+  Its types, methods, constructors and constants belong to that instance.
+  A nested use with givens gets a separate child per parent. The original file
+  and spans still identify the declarations. The effects flattener requires
+  one instance per file;
 - a bare `expect = ok`, `deadlock` or `empty_init`. It keeps the word, which
   names no declaration.
 
@@ -116,13 +122,16 @@ linker, this one follows that type into:
   and both sides of `|`, `&`, `-` and `++`;
 - the `elements()` of a sequence.
 
-Both `write_through_cache` models need the last three. A hint only picks among
+Both `write_through_cache` models need the last three. A free function's
+signature also determines the type of each positional argument and the
+result type used on the left of an equality. Imported signatures follow
+the type arguments of their own instance. A hint only picks among
 constructors of one name: the loader checks all types again, and refuses a
 constructor of another type.
 
 If the linker does not know the type, the constructor must be the only one of its
 name and visible. A name that several types share is refused, as in v1.0. So
-these still need a full path: an argument of a function, or of a constructor that
+these still need a full path: an argument of a constructor that
 is itself written with its type (`Note::One(Black)`), an element of a list
 literal, the left side of `==` or `in`, and anything under a local that hides the
 constructor. `controls/nested.spock` and its edits in `controls.py` hold these
@@ -261,8 +270,18 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - `Option` and `Result`, with `?` on the first operand evaluated in a top-level
   `let` or return expression. This includes `Ok(read(n)? + 1)`, `read(n)?.field`,
   `read(n)?.1`, `read(n)?[i]` and `read(n)?.push(x)`. A right operand
-  ending in `?` also works under `&&`, `||` and `==>`, as in
-  `Some(ready && read()?)`. Other binary operators still require it on the left.
+  under `&&`, `||` or `==>` can contain `?`, as in
+  `Some(ready && read()? > 0)`. For eager binary operators such as
+  `+`, the reader evaluates computed left operands before the right-hand `?`.
+  This order also applies to `xs[i()?]`, `lo..=hi()?` and positional arguments
+  such as `f(a(), b()?)` and `xs().push(read(n)?)`.
+  Earlier `Ok` and `Err` arguments keep the parameter type while their
+  payloads are evaluated in order.
+  Tuple, sequence and set elements follow source order. Each map key
+  precedes its value, and a failure skips every remaining entry.
+  In `Ok(first(n)? + second(n)?)`, only a successful first call reaches the second.
+  In `f(g(n)?)?`, only success in `g` reaches `f`. A nested `read(n)??`
+  propagates failure from either layer.
   In a callback with a declared `Option` or `Result` return type, the same
   forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
@@ -272,10 +291,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   the default of `unwrap_or` in the caller's scope. Only `None` and `Err`
   evaluate it. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
-- `Char` as a Unicode scalar and `String` as a list of scalars. Indexing,
+- `Char` as a Unicode scalar and `String` as constructor zero with one field per scalar. Indexing,
   slicing and `len` count scalars. `bytes`, `byte_len` and `len_utf8` use
   UTF-8. String comparisons use the first differing scalar, then length
-  when one is a prefix. A string still cannot be a set element or a map key.
+  when one is a prefix. Sets and map keys use the same string order.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
   comparisons, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()` and
   `neg_inf()`. See [TASKS_FLOAT.md](TASKS_FLOAT.md). `==` is the standard's
@@ -283,13 +302,15 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A source's own constructor `Ok` or `Err`, its own type alias `Char` or its own struct
-  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside a
-  declared `Ok` or `Err`, a character or string beside an own `Char`, or a decimal,
-  `Rational::new`, `Rational::from_int` or `to_rational` beside an own
-  `Rational`, is refused where the model reaches it. Rust would decide by the
-  expected type. An own `Rational` is a plain struct: `2/4` is not `1/2`, it has
-  no order, and a set may hold it.
+- A local `Char` alias can coexist with character and string literals. The
+  alias owns the name in annotations and qualified calls. Specialization
+  refuses to write an annotation that would rebind a character to the alias.
+- A source may declare its own `Ok` or `Err`. The reader refuses a built-in
+  `Result` beside those constructors.
+- A source's own struct `Rational` alongside built-in rational values. The
+  struct has structural equality. Built-in conversions still reduce fractions.
+  Specialization refuses to write a built-in type annotation that would
+  resolve to the struct.
 - `test` items beside the models of a single file. They tell a driver how to run
   a model, so no model reads them. The plan and the claim keep the graph with
   its tests. In a source of several files both linkers still refuse them.
@@ -328,8 +349,6 @@ over it. They stay, and are not proved again.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
 - A float quotient or remainder, any other float method, a conversion and `f8` are refused.
-- Nothing that holds a rational or a string can be a set element or a
-  table key. Their internal order differs from the engine's.
 - There is no symmetry reduction. The state count is that of the full graph.
 - Agreement with v1.0 is proved model by model. There is no theorem that
   covers every graph.

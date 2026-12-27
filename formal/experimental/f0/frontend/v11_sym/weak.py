@@ -25,8 +25,9 @@ def weak(paths: dict[str, Path], row: dict[str, str], files: list[str], hint: st
     options = [] if row["options"] == "-" else row["options"].split()
     try:
         model.run("weakhint", ["graph.json", row["model"], "weak.json", hint, "weakcert.json", *options], None)
-    except RuntimeError as e:
-        if " is lost" not in str(e):
+    except RuntimeError:
+        # Source locations and the failing state can push the obligation out of the exception's log tail.
+        if " is lost" not in (model.dir / "weakhint.log").read_text(errors="replace"):
             raise
     else:
         raise SystemExit(f"{row['model']}: the weaker hint gave a certificate")
