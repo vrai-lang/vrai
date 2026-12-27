@@ -173,6 +173,8 @@ model m {
             (stages.with_name("clearances.spock"), "clearances", "Employee", "2", "cleared",
              "require !(exists c: Code { !(c in self.certs[i]) });",
              "require exists j: Employee { all c: Code { c in self.certs[j] } };", 1),
+            (stages.with_name("riders.spock"), "riders", "Rider", "2", "valid",
+             "require i == j;", "require true;", 3),
             (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
              "require all i: Inspector { !self.sealed[i] };",
              "require exists i: Inspector { !self.sealed[i] };", 2),
