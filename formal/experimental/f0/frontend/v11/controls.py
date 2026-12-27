@@ -377,6 +377,12 @@ def unseen(name: str, body: str, why: str) -> tuple:
 
 
 SOURCES += [
+    ("a shared constructor without a type", CONTROLS / "shared_variants.spock", "lights",
+     "State { lamp: On,", "let choice = On; State { lamp: choice,", "modules: ambiguous constructor On"),
+    ("a shared constructor with a payload", CONTROLS / "shared_variants.spock", "lights",
+     "| Idle | On", "| Idle | On(Int)", "modules: duplicate declaration"),
+    ("a repeated constructor in one type", CONTROLS / "shared_variants.spock", "lights",
+     "| Idle | On", "| On | On", "modules: duplicate declaration"),
     linked("two specs of one name", "spec before {", "spec live {", "modules: duplicate declaration"),
     linked("two models of one name", "model filled {", "model live {", "graph identity"),
     linked("a function with the name of a model", "model filled {",
@@ -571,6 +577,7 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         *(("nat", m, "violation", ["step"]) for m in ("action_result", "action_no_result")),
         ("nat", "constraint_nat", "gap", "constraint faults"),
         ("nat_constant", "constant", "violation", ["fault", 0]),
+        ("shared_variants", "stopped", "violation", ["false", 0]),
         ("ambiguous", "ambiguous", "violation", ["false", 0]),
         *(("terminal", m, "violation", ["false", 0])
           for m in ("bad_end", "bad_start", "bad_beyond", "bad_on_the_way", "invariant_first")),

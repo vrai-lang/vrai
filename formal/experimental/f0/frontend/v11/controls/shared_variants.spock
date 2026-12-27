@@ -1,0 +1,20 @@
+type Lamp = | On | Off
+type Motor = | Idle | On
+struct State { lamp: Lamp, motor: Motor }
+
+impl State {
+    action start() -> State { State { lamp: On, motor: Idle } }
+    action turn(self) -> State { State { lamp: self.lamp, motor: On } }
+    fn valid(self) -> Bool { self.lamp == Lamp::On && (self.motor == Idle || self.motor == Motor::On) }
+    fn idle(self) -> Bool { self.motor == Idle }
+}
+
+spec cycle { init = State::start; next = State::turn; }
+model lights {
+    spec = cycle;
+    invariants = [State::valid];
+}
+model stopped {
+    ..lights;
+    invariants = [State::idle];
+}
