@@ -842,6 +842,17 @@ class SymbolicBatching(unittest.TestCase):
         ):
             self.assertIn(expected, part_text)
 
+        # Four large fills can keep two heavy reductions live at once.
+        # Only pair them when there is a substantial common run to reuse.
+        cert["step"][3] = [([0], [[1] * 1200, [2] * 1200])] * 2
+        for top, expected_reductions in [([7], 4), ([7] * 1000, 2)]:
+            cert["step"][2] = top
+            modules, _ = symbolic(plan, cert)
+            text = modules["Part0"][1]
+            steps = [d for d in text.split("theorem ") if "kernel_rfl%" in d and "stepRun" in d]
+            self.assertEqual(len(steps), expected_reductions)
+            self.assertEqual(sum(d.count("kernel_rfl%") for d in steps), 4)
+
     def three_claims(self, job: Path) -> None:
         plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
                     ranking=False, constrained=False, behavior=False, fair=False, temporal=False,

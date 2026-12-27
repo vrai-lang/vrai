@@ -1481,8 +1481,13 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
 """ + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
     pending: list[SymbolicClaim] = []
 
-    def theorems(name: str, claims: list[str], weights: list[int], *, share: bool) -> list[str]:
+    def theorems(name: str, claims: list[str], weights: list[int], *, shared: int = 0) -> list[str]:
+        # A conjunction retains both reductions until the kernel checks the
+        # declaration. Give a large fill its own declaration unless the two
+        # copies of the common run would themselves cost a full claim's share.
+        per_claim = SYM_PART_NODES // SYM_PART_CLAIMS
         for i, (claim, weight) in enumerate(zip(claims, weights, strict=True)):
+            share = shared > 0 and (weight <= per_claim or 2 * shared >= per_claim)
             pending.append(SymbolicClaim(name if share else None, f"{name}{i}", claim, weight))
         return [f"{name}{i}" for i in range(len(claims))]
 
@@ -1490,7 +1495,7 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
         weights = [cert_nodes(terms[a:b]) for a, b in ranges]
         # Disjoint frame checks have no common run to share. Release each reduction separately.
         tests = [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges]
-        names = theorems(name, tests, weights, share=False)
+        names = theorems(name, tests, weights)
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
@@ -1502,7 +1507,7 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
             for a, (b, parts) in ranges for p, q in parts
         ]
         names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
-                                     for a, (b, parts) in ranges for p, q in parts], weights, share=True))
+                                     for a, (b, parts) in ranges for p, q in parts], weights, shared=top_weight))
         return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
                                             for _, (_, parts) in ranges])
 
