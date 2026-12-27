@@ -38,6 +38,175 @@ fn z3_gave_up(what: &str, unknown: bool) -> bool {
 }
 
 #[test]
+fn a_witness_must_satisfy_the_lower_bound_of_the_search() {
+    let source = r#"
+fn has(xs: Seq<Int>, value: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == value }
+}
+struct State { data: Seq<Int>, active: Bool }
+impl State {
+    action init() -> State { State { data: [0, 1], active: false } }
+    action start(self) -> State {
+        require self.data.len() >= 2 && has(self.data, 0) && has(self.data, 1);
+        Self { ..self, active: true }
+    }
+    fn positive(self) -> Bool { !self.active || all i in 1..self.data.len() { i > 0 } }
+    fn absent(self) -> Bool { !self.active || all i in 1..self.data.len() { !has(self.data, i) } }
+}
+model good {
+    init = State::init;
+    next = State::start;
+    invariants = [State::positive];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::absent]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::absent")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn a_later_position_can_refute_a_quantified_sequence_invariant() {
+    let source = r#"
+fn has(xs: Seq<Int>, value: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == value }
+}
+struct State { values: Seq<Int>, check_all: Bool }
+impl State {
+    action init() -> State { State { values: [7, 7, 2], check_all: false } }
+    action check(self) -> State {
+        require !self.check_all && self.values.len() >= 3;
+        require has(self.values, 2);
+        Self { ..self, check_all: true }
+    }
+    fn valid(self) -> Bool {
+        !self.check_all || all i in 0..self.values.len() { i < 2 || !has(self.values, i) }
+    }
+    fn outside(self) -> Bool {
+        !self.check_all || all i in 0..self.values.len() { i < self.values.len() }
+    }
+}
+model bad {
+    init = State::init;
+    next = State::check;
+    invariants = [State::valid];
+    deadlock = false;
+}
+model good { ..bad; invariants = [State::outside]; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let program = load_inline(source, Some("bad"));
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::valid")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+    let valid = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(valid.outcome, ProveOutcome::Proved, "{valid:?}");
+}
+
+#[test]
+fn sequence_product_counterexamples_can_require_reverse_order() {
+    // The only enabled input is [8, 7]. Trying the smaller literal
+    // at the first position must never restrict the original proof.
+    let source = r#"
+const FACTOR: Int;
+fn has(xs: Seq<Int>, x: Int) -> Bool { exists i in 0..xs.len() { xs[i] == x } }
+struct State { values: Seq<Int>, total: Int }
+impl State {
+    action init() -> State { State { values: [8, 7], total: 0 } }
+    action scale(self) -> State {
+        require self.values.len() == 2 && has(self.values, 7) && has(self.values, 8);
+        require self.values[0] == 8;
+        Self { ..self, total: FACTOR * self.values.len() }
+    }
+    fn small(self) -> Bool { self.total <= 6 }
+}
+model good {
+    const FACTOR = 3;
+    init = State::init;
+    next = State::scale;
+    invariants = [State::small];
+    deadlock = false;
+}
+model wrong { ..good; const FACTOR = 4; }
+model overflow { ..good; const FACTOR = 9223372036854775807; }
+"#;
+    check_short_sequence_products(source);
+}
+
+#[test]
+fn short_sequence_products_still_refute_properties_and_report_overflow() {
+    let source = r#"
+const FACTOR: Int;
+fn has(xs: Seq<Int>) -> Bool { exists i in 0..xs.len() { xs[i] == 7 } }
+struct State { values: Seq<Int>, total: Int }
+impl State {
+    action init() -> State { State { values: [7, 8], total: 0 } }
+    action scale(self) -> State {
+        require self.values.len() == 2 && has(self.values);
+        Self { ..self, total: FACTOR * self.values.len() }
+    }
+    fn kept(self) -> Bool { has(self.values) }
+    fn small(self) -> Bool { self.total <= 6 }
+}
+model good {
+    const FACTOR = 3;
+    init = State::init;
+    next = State::scale;
+    invariants = [State::kept, State::small];
+    deadlock = false;
+}
+model wrong { ..good; const FACTOR = 4; }
+model overflow { ..good; const FACTOR = 9223372036854775807; }
+"#;
+    check_short_sequence_products(source);
+    check_short_sequence_products(
+        &source.replace("FACTOR * self.values.len()", "FACTOR * (self.values ++ []).len()"),
+    );
+}
+
+fn check_short_sequence_products(source: &str) {
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::small")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+    let overflow = prove(&load_inline(source, Some("overflow")), &opts);
+    assert!(
+        matches!(&overflow.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::WellDefined
+            && f.label.contains("State::scale")
+            && f.label.ends_with("integer overflow")
+            && f.cti.pre.is_some())),
+        "{overflow:?}"
+    );
+}
+
+#[test]
 fn post_state_checks_keep_disabled_action_failures_and_overflow() {
     let source = r#"
 type Key;

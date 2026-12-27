@@ -404,7 +404,7 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
 
 pub(crate) const TRAVERSAL_EXIT: &str =
     "recursive traversal must reach its exit within the expansion limit";
-const INT_OVERFLOW: &str = "integer overflow";
+pub(crate) const INT_OVERFLOW: &str = "integer overflow";
 
 const F8_UNSUPPORTED: &str = "SMT does not support f8 (OCP E4M3FN) yet; use f16, f32, or f64";
 
