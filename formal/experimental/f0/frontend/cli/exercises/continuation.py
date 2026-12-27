@@ -62,3 +62,41 @@ def continuation(exercise: Exercise) -> None:
         else:
             check.prove(exercise.lean, exercise.lib, job, inputs)
             assert check.inspect_job(exercise.lean, exercise.lib, job, inputs)["status"] == "verified-full"
+
+    # Every fair continuation must finish with the entire cycle. Removing
+    # its last state leaves all the earlier steps legal but breaks the return.
+    ring = "continuation_ring.spock"
+    (exercise.home / ring).write_text("""
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action advance(self) -> State { State { x: (self.x + 1) % 65 } }
+    fn safe(self) -> Bool { self.x < 65 }
+}
+model cycle {
+    init = State::init;
+    next = State::advance;
+    fairness = [weakly_fair(State::advance)];
+    invariants = [State::safe];
+}
+""")
+    job, inputs = exercise.job("cycle", ring, "cycle", exercise.home)
+    plan = job / "plan.json"
+    selected = json.loads(plan.read_text())
+    assert selected["route"] == "slots" and selected["continuation"], selected
+    plan.write_text(json.dumps(dict(selected, depth=1)))
+    check.prove(exercise.lean, exercise.lib, job, inputs)
+    assert check.inspect_job(exercise.lean, exercise.lib, job, inputs)["status"] == "verified-full"
+    file = job / "continuation.json"
+    ways = json.loads(file.read_bytes())
+    loop = next(y for _, y in ways if isinstance(y, dict))
+    assert len(loop["states"]) == 65
+    loop["states"].pop()
+    file.write_text(json.dumps(ways))
+    try:
+        check.prove(exercise.lean, exercise.lib, job, inputs)
+    except check.Refusal as error:
+        part = str(error).removesuffix(" failed")
+        assert part.startswith("Part") and "(kernel)" in (job / f"{part}.log").read_text(), error
+    else:
+        raise AssertionError("a loop with an illegal return was accepted")

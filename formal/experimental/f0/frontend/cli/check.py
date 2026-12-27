@@ -1254,6 +1254,49 @@ def after_initial(plan: dict, bound: str) -> str:
     return bound.replace("kernel_rfl%", proof, 1)
 
 
+LOOP_PIECE = 32
+
+
+def loop_proofs(plan: dict) -> tuple[dict[str, str], set[str]]:
+    """Split long continuation reductions in their slot file. A size only
+    determines cuts. Lean gets the actual edges from the tree and way map."""
+    depth = plan["depth"]
+    sizes: dict[str, int] = {}
+    for position, length in plan.get("loopSizes", []):
+        lo, hi, path = 0, plan["states"], ""
+        while len(path) < depth and (mid := (lo + hi) // 2) != position:
+            if position < mid:
+                hi, path = mid, path + "0"
+            else:
+                lo, path = mid + 1, path + "1"
+        sizes[path] = sizes.get(path, 0) + length
+
+    def split(n: int) -> str:
+        if n <= LOOP_PIECE:
+            return "?_"
+        k = n // 2
+        return f"(Fast.Continuation.both {k} {split(k)} {split(n - k)})"
+
+    proofs: dict[str, str] = {}
+    restored = set()
+    for at in turns(depth):
+        # The separator following this slice lives in the same file.
+        paths = [at]
+        if left := at.rstrip("1"):
+            paths.append(left[:-1])
+        if any(sizes.get(path, 0) > LOOP_PIECE for path in paths):
+            for path in paths:
+                tag, claim, value, rule = (("c", "Covered", "t", "complete") if path == at else
+                                           ("s", "Stepped", "v", "single"))
+                name = f"{tag}_{path}"
+                restored.add(name)
+                proofs[at] = proofs.get(at, "") + f"""theorem full_{name} : Fast.WithSteps.{claim} program proceed t_ {value}_{path} := by
+  refine Fast.Continuation.{rule} (c := continuing) (paths := paths) {name} {split(sizes.get(path, 0))}
+  all_goals as_aux_lemma => exact kernel_rfl%
+"""
+    return proofs, restored
+
+
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -1267,8 +1310,13 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
     elif continuing:
         verb, space, of = "sliceWith proceed", "Fast.WithSteps", "program proceed"
+    loops, restored = loop_proofs(plan) if continuing else ({}, set())
+
+    def ready(name: str) -> str:
+        return f"full_{name}" if name in restored else name
+
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
-                    f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
+                    f"{space}.Covered.node {ready('c_' + at + '0')} {ready('s_' + at)} {ready('c_' + at + '1')}\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
@@ -1288,6 +1336,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
   continuing.fairness.answered v && continuing.goesOnWith paths v ws
 """
         joins += "theorem w_ : EachState goes t_ := c_.2\n"
+        if loops:
+            table += "noncomputable def aside := Fast.Continuation.rest continuing paths\n"
         whole = "safeC_of_safe (Fast.safe bound starts c_.1)"
     body = "c_.1" if plan["maps"] or continuing else "c_"
     reached = f"(Fast.reached starts {body})"
@@ -1316,7 +1366,9 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
         for at in paths[a:b]:
-            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
+            command = "sliceWith aside" if at in loops else verb
+            text = f'{command} "slots_{at}.json" "{at}"\n' + steady(at) + loops.get(at, "")
+            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, text)
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
     for name, body in judges.items():

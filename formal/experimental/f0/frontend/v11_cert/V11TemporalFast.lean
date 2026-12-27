@@ -1,6 +1,7 @@
 import V11RefineFast
 import V11TemporalQuote
 import V11TemporalSplit
+import V11FairRefineCert
 
 /-!
 # Temporal properties beside the closures of this lane
@@ -126,6 +127,61 @@ elab "sliceWith " test:ident path:str at_:str : command => do
   k.slice path.getString at_.getString
 
 end WithSteps
+
+namespace Continuation
+
+/-- A path may finish with a long loop. Keep its fairness and endpoint
+    checks at the source, and prove its transitions in separate reductions. -/
+def rest (c : TemporalContext) (paths : Map Way) (v : V) (ws : List V) : Bool :=
+  c.fairness.answered v && match paths.find v with
+  | some (.loop l) => l.stem.isEmpty && l.head.same v && c.fairness.clauses.all (c.fairness.kept l)
+  | _ => c.goesOnWith paths v ws
+
+def edges (paths : Map Way) (v : V) : List (V × V) :=
+  match paths.find v with
+  | some (.loop l) => l.steps.states
+  | _ => []
+
+def collect (paths : Map Way) : Tree → List (V × V)
+  | .leaf => []
+  | .node l v r => collect paths l ++ edges paths v ++ collect paths r
+
+theorem both {xs : List (V × V)} {test : V × V → Bool} (n : Nat)
+    (l : (xs.take n).all test = true) (r : (xs.drop n).all test = true) : xs.all test = true := by
+  rw [← List.take_append_drop n xs, List.all_append, l, r]
+  rfl
+
+theorem single {c : TemporalContext} {paths all v}
+    (base : WithSteps.Stepped c.base (rest c paths) all v)
+    (ok : (edges paths v).all (fun e => c.base.goes e.1 e.2) = true) :
+    WithSteps.Stepped c.base (fun u ws => c.fairness.answered u && c.goesOnWith paths u ws) all v := by
+  refine ⟨base.1, ?_⟩
+  cases h : paths.find v with
+  | none => simpa only [rest, h] using base.2
+  | some y =>
+    cases y with
+    | step => simpa only [rest, h] using base.2
+    | loop l =>
+      simp only [edges, h] at ok
+      simpa only [rest, TemporalContext.goesOnWith, h, leads, TemporalContext.fairly,
+        ok, Bool.true_and] using base.2
+
+theorem complete {c : TemporalContext} {paths all t}
+    (base : WithSteps.Covered c.base (rest c paths) all t)
+    (ok : (collect paths t).all (fun e => c.base.goes e.1 e.2) = true) :
+    WithSteps.Covered c.base (fun u ws => c.fairness.answered u && c.goesOnWith paths u ws) all t := by
+  induction t with
+  | leaf => exact ⟨base.1, rfl⟩
+  | node l v r left right =>
+    obtain ⟨closed, each⟩ := base
+    simp only [EachState, Tree.every, Bool.and_eq_true] at each
+    simp only [collect, List.all_append, Bool.and_eq_true] at ok
+    exact WithSteps.Covered.node
+      (left ⟨fun _ m => closed _ (.inl m), each.1⟩ ok.1.1)
+      (single (c := c) (paths := paths) ⟨closed v (.inr (.inl rfl)), each.2.1⟩ ok.1.2)
+      (right ⟨fun _ m => closed _ (.inr (.inr m)), each.2.2⟩ ok.2)
+
+end Continuation
 
 theorem judged {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : c.at_ k = some j)
     (reached : ∀ v, Reached c.base v → all.Mem v) (body : Covered c.base all all)
