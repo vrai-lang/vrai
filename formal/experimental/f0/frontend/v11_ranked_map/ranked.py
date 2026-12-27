@@ -15,15 +15,24 @@ ROOT = HERE.parents[4]
 sys.path.insert(0, str(HERE.parent / "cli"))
 import check  # noqa: E402
 
-READING = """def fair : FairContext := fairReading%
+READING = """def fairAt : Context → FairContext := fairReadingAt%
+def fair : FairContext := fairAt (Sym.RankedMap.loaded context place)
 def links : List (Case Unit) := sym% "sym.json" "links"
 """
 REQUEST = """def refined{i} : Refined := fairMap% {i}
 def map{i} : MapCert := sym% "sym.json" "map{i}"
 """
-BOUND = """theorem reading : WithinRank.read subject model = some fair := kernel_rfl%
-theorem underlying : readC subject model = .ok fair.base.steps.context := kernel_rfl%
+BOUND = """theorem after_load (p : Context) (base : readC subject model = .ok p) :
+    WithinRank.read subject model = some (fairAt p) := by
+  rewrite [WithinRank.read, F0.V11.readR, readS, base]
+  exact kernel_rfl%
 theorem free : fair.base.steps.properties = [] := kernel_rfl%
+"""
+# Match loaded_read exactly. Comparing with fair.base.steps.context here
+# makes elaboration evaluate readC before the kernel checks the proof.
+LOADED = """theorem underlying : readC subject model = .ok (Sym.RankedMap.loaded context place) :=
+  Sym.RankedMap.loaded_read around starts
+theorem reading : WithinRank.read subject model = some fair := after_load _ underlying
 """
 RESULT = """
 theorem connected : Sym.RankedMap.links context hint ranked fair.judged links = true := kernel_rfl%
@@ -156,7 +165,8 @@ def proof(job: Path, spec: bool = False) -> dict[str, tuple[set[str], str]]:
     maps = ".nil"
     for i in reversed(range(count)):
         maps = f"(.cons map{i} mapped{i} {maps})"
-    result = f"theorem mapped : Mapped context hint place fair.all := requests.symm ▸ {maps}\n" + (SPEC_RESULT if spec else RESULT)
+    result = LOADED + f"theorem mapped : Mapped context hint place fair.all := requests.symm ▸ {maps}\n"
+    result += SPEC_RESULT if spec else RESULT
 
     sources = {}
     for name, (needs, body) in modules.items():
