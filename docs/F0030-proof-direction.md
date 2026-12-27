@@ -178,6 +178,13 @@ combination it admits satisfies the same checks. Lean also checks that
 a tree lookup can accept a worker's view only if that view occurs in
 the tree. This holds regardless of how the proposer ordered the tree.
 
+The [cutoff](../formal/experimental/f0/frontend/v11_family/README.md#the-proof-by-cutoff)
+is the maximum of the invariant limit and the limit for starts,
+transitions and deadlock. Lean only needs to run the transition
+through the latter. The `prove-cutoff` recipe includes a capacity
+violation that needs three workers to refute the invariant, beyond
+the limit for checking a step against individual worker views.
+
 Lean checks the effect of each alternative separately. When a worker
 [updates only its own entries](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries),
 a branch that returns the input state cannot break successor closure.
