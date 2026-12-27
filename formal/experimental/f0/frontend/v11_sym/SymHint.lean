@@ -871,11 +871,17 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
     -- A short list costs less to scan than to index. Both paths keep every winning row.
     let rows := if rows.length > 64 then indexedRows rows else
       rows.foldl (init := ([] : List Row)) fun kept r =>
-        if r.ts.isEmpty then kept else
-        let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
-        match kept.find? matchesRow with
-        | none => r :: kept
-        | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
+        match r.ts with
+        | [] => kept
+        | (a, i) :: ts =>
+          -- Most rows differ at the first cell. Unpack the incoming term once
+          -- for the whole scan and compare the suffix only on a matching head.
+          let matchesRow := fun (s : Row) => match s.ts with
+            | [] => false
+            | (b, j) :: us => Nat.beq j i && (isZero (b - a) && sameTerms us ts)
+          match kept.find? matchesRow with
+          | none => r :: kept
+          | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
     -- and keep first occurrence order, which breaks ties between equal costs.
     let (cells, counts) := Id.run do
