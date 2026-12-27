@@ -3852,6 +3852,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     && let Type::Set(elem) = self.enc.p.tys[set.ty.index()]
                     && let Type::Set(seq) = self.enc.p.tys[e.ty.index()]
                     && is_permutation_generator(*fid, callee)
+                    && (!self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
+                        || self.length_fits(set, elem))
                 {
                     // Every nonempty input contributes exactly one head
                     // followed by a permutation of the remaining members.
@@ -5887,6 +5889,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 {
                     Bound::TypeOk
                 } else if matches!(coll.kind, ExprKind::Field(..))
+                    // Preserve the refusal for abstract sorts. They do not
+                    // have a fixed domain across model instantiations.
+                    && !self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
                     && matches!(self.enc.p.tys[coll.ty.index()], Type::Set(_))
                     && matches!(
                         self.enc.p.tys[k.index()],
