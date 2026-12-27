@@ -83,12 +83,18 @@ def tab (n : Nat) (f : Nat → V) : List V := (List.range n).map fun i => pairOf
 
 /-! ## The view -/
 
+/-- Membership alone cannot justify a bound on the length of a set. An atom set
+contains only atoms of this instance, each at most once. -/
+def ValidSet (N : Nat) (s : Sh) (xs : List V) : Prop :=
+  s = .atom → xs.Nodup ∧ ∀ v ∈ xs, v ∈ atoms N
+
 mutual
 def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
   | .bool, v, w => ∃ b, v = .bool b ∧ w = .bool b
   | .atom, v, w => ∃ j i, is[j]? = some i ∧ v = atomV i ∧ w = atomV j
   | .data rows, v, w => ∃ t vs ws, v = .con t vs ∧ w = .con t ws ∧ RelAt N is rows t vs ws
-  | .set s, v, w => ∃ xs ys, v = .list xs ∧ w = .list ys ∧ ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)
+  | .set s, v, w => ∃ xs ys, v = .list xs ∧ w = .list ys ∧ ValidSet N s xs ∧ ValidSet is.length s ys ∧
+      ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)
   | .table s, v, w => ∃ f g, v = .list (tab N f) ∧ w = .list (tab is.length g) ∧
       ∀ j i, is[j]? = some i → Rel N is s (f i) (g j)
 def RelAt (N : Nat) (is : List Nat) : List (List Sh) → Nat → List V → List V → Prop
@@ -204,7 +210,12 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
     cases v <;> try cases h
     rename_i xs
     have h := Bool.and_eq_true_iff.mp h
-    refine ⟨xs, xs, rfl, rfl, fun x y r => ?_⟩
+    have valid : ∀ k, ValidSet k s xs := by
+      rintro k rfl
+      cases xs with
+      | nil => simp
+      | cons => have := h.2; cases this
+    refine ⟨xs, xs, rfl, rfl, valid _, valid _, fun x y r => ?_⟩
     constructor
     · intro m
       exact (rel_eq W h.1 (still_rel W (s := s) (List.all_eq_true.mp h.2 x m)) r).mp rfl ▸ m
@@ -334,6 +345,12 @@ theorem tab_inj {n f g} (h : tab n f = tab n g) : ∀ i, i < n → f i = g i := 
   have := congrArg (·[i]?) h
   simpa [tab, List.getElem?_map, List.getElem?_range hi, pairOf] using this
 
+theorem valid_filter (k : Nat) (s : Sh) (p : V → Bool) : ValidSet k s ((values k s).filter p) := by
+  rintro rfl
+  have nd : (atoms k).Nodup :=
+    List.nodup_range.map atomV fun _ _ ne e => ne (atomV_inj.mp e)
+  exact ⟨nd.filter _, fun _ m => (List.mem_filter.mp m).1⟩
+
 mutual
 theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
     ∃ w, w ∈ values is.length s ∧ Rel N is s v w
@@ -347,9 +364,10 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
     obtain ⟨us, m, r⟩ := viewAt W (a := 0) o h
     exact ⟨.con t us, by simpa only [values, Nat.zero_add] using m, t, vs, us, rfl, rfl, r⟩
   | .set s, _, o, h => by
-    obtain ⟨xs, _, rfl, _, _⟩ := h
+    obtain ⟨xs, _, rfl, _, vx, _⟩ := h
     classical
-    refine ⟨.list ((values is.length s).filter fun y => decide (∃ x ∈ xs, Rel N is s x y)), ?_, xs, _, rfl, rfl, ?_⟩
+    refine ⟨.list ((values is.length s).filter fun y => decide (∃ x ∈ xs, Rel N is s x y)), ?_,
+      xs, _, rfl, rfl, vx, valid_filter _ _ _, ?_⟩
     · simp only [values, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
     · intro x y r
@@ -487,6 +505,24 @@ theorem mem_entries {f : V → List V} {g h : Nat → V} : ∀ {js : List Nat}, 
     simp only [List.map_cons, pairOf, entries, List.mem_flatMap, List.mem_map]
     exact ⟨g j, k j (by simp), _, mem_entries fun j m => k j (List.mem_cons_of_mem _ m), rfl⟩
 
+private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool) :
+    ValidSet (k + 1) s (ys.filter (s.holds k) ++ ((values (k + 1) s).filter (!s.holds k ·)).filter p) := by
+  rintro rfl
+  obtain ⟨old, ho⟩ := h rfl
+  obtain ⟨new, hn⟩ := valid_filter (k + 1) .atom (!Sh.holds k .atom ·) rfl
+  constructor
+  · refine List.nodup_append.mpr ⟨old.filter _, new.filter _, ?_⟩
+    rintro a ha _ hb rfl
+    have yes := (List.mem_filter.mp ha).2
+    have no := (List.mem_filter.mp (List.mem_filter.mp hb).1).2
+    simp [yes] at no
+  · intro v m
+    rcases List.mem_append.mp m with h | h
+    · have := ho v (List.mem_filter.mp h).1
+      rw [atoms, List.range_succ, List.map_append]
+      exact List.mem_append_left _ this
+    · exact hn v (List.mem_filter.mp h).1
+
 mutual
 theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole = true → Fits N s v → Rel N js s v u →
     ∃ w, w ∈ ext js.length s u ∧ Rel N (js ++ [i]) s v w
@@ -500,12 +536,14 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
     obtain ⟨us, m, r⟩ := extAt_view W o fits h
     exact ⟨.con t us, by simp only [ext, List.mem_map]; exact ⟨us, m, rfl⟩, t, vs, us, rfl, rfl, r⟩
   | .set s, _, _, o, _, h => by
-    obtain ⟨xs, ys, rfl, rfl, h⟩ := h
+    obtain ⟨xs, ys, rfl, rfl, vx, vy, h⟩ := h
     classical
     refine ⟨.list (ys.filter (s.holds js.length) ++ ((values (js.length + 1) s).filter (!s.holds js.length ·)).filter
-      fun y => decide (∃ x ∈ xs, Rel N (js ++ [i]) s x y)), ?_, xs, _, rfl, rfl, fun x y r => ?_⟩
+      fun y => decide (∃ x ∈ xs, Rel N (js ++ [i]) s x y)), ?_, xs, _, rfl, rfl, vx, ?_, fun x y r => ?_⟩
     · simp only [ext, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
+    · rw [List.length_append, List.length_singleton]
+      exact valid_ext vy _
     · have old := fun b => h x y (holds_rel r b)
       have val := rel_values o r
       rw [List.length_append] at val

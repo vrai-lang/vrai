@@ -156,11 +156,21 @@ def widIte (c a b : Wd) : Wd where
   f := lmax (lplus c.t a.f) (lplus c.f b.f)
   x := max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))
 
+private def cardWidth (cap : Nat) : Wd := ⟨some 0, some (cap + 1), 0⟩
+
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
   | n + 1, Γ, e => match e with
     | .lit (.bool true) => some ⟨some 0, none, 0⟩
     | .lit (.bool false) => some ⟨none, some 0, 0⟩
+    | .op .isEmpty [a] => match inf n Γ a with
+      | some (.set .atom) => some (cardWidth 0)
+      | _ => none
+    | .op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))] => match n with
+      | m + 1 => match inf m Γ a with
+        | some (.set .atom) => some (cardWidth cap)
+        | _ => none
+      | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
     | .ite c a b => match wid fs n Γ c, wid fs n Γ a, wid fs n Γ b with
       | some c, some a, some b => some (widIte c a b)
@@ -384,6 +394,151 @@ theorem ite_seen {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc) (ha : Shows P 
     refine hc.mono this fun is env' W R s => ?_
     rcases y s with ⟨a, b⟩ | ⟨g, g', a, b⟩ <;> rw [a, b] <;> trivial
 
+/-- Distinct members with distinct images cannot outnumber the target list. -/
+private theorem count_images (r : V → V → Prop)
+    (inj : ∀ {x x' y}, r x y → r x' y → x = x') :
+    ∀ {xs ys : List V}, xs.Nodup → (∀ x ∈ xs, ∃ y ∈ ys, r x y) → xs.length ≤ ys.length
+  | [], _, _, _ => Nat.zero_le _
+  | x :: xs, ys, nd, h => by
+    classical
+    obtain ⟨y, m, xy⟩ := h x (by simp)
+    obtain ⟨fresh, rest⟩ := List.nodup_cons.mp nd
+    have shorter := count_images r inj (ys := ys.erase y) rest fun z hz => by
+      obtain ⟨w, mw, zw⟩ := h z (List.mem_cons_of_mem _ hz)
+      have ne : w ≠ y := by
+        rintro rfl
+        exact fresh ((inj zw xy) ▸ hz)
+      exact ⟨w, (List.mem_erase_of_ne ne).mpr mw, zw⟩
+    rw [List.length_erase_of_mem m] at shorter
+    have := List.length_pos_of_mem m
+    simp only [List.length_cons]
+    omega
+
+private theorem pick_atoms {N} : ∀ xs : List V, (∀ v ∈ xs, v ∈ atoms N) →
+    ∃ ids : List Nat, ids.length = xs.length ∧ (∀ i ∈ ids, i < N) ∧ ∀ v ∈ xs, ∃ i ∈ ids, v = atomV i
+  | [], _ => ⟨[], by simp⟩
+  | x :: xs, h => by
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp (h x (by simp))
+    obtain ⟨ids, len, small, all⟩ := pick_atoms xs fun v hv => h v (List.mem_cons_of_mem _ hv)
+    refine ⟨i :: ids, by simp [len], List.forall_mem_cons.mpr ⟨List.mem_range.mp hi, small⟩, ?_⟩
+    intro v hv
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact ⟨i, by simp, rfl⟩
+    · obtain ⟨j, hj, eq⟩ := all v hv
+      exact ⟨j, List.mem_cons_of_mem _ hj, eq⟩
+
+private def atMost (cap : Nat) : V → Res V
+  | .list xs => .ok (.bool (decide (xs.length ≤ cap)))
+  | _ => bad "operand shape"
+
+/-- Restricting the set cannot increase its size. In the other direction, a
+failed bound survives every view keeping the first `cap + 1` members. -/
+private theorem card_seen {N Γ env cap} {v : Res V} {g : List Nat → List V → Res V}
+    (agree : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.set .atom)) v (g is env')) :
+    Seen N Γ env ((cardWidth cap).lim (v.bind (atMost cap))) fun is env' =>
+      SameR (Rel N is .bool) (v.bind (atMost cap)) ((g is env').bind (atMost cap)) := by
+  cases v with
+  | fault | gap =>
+    all_goals
+      refine Seen.always (k := 0) fun is env' W R => ?_
+      have h := agree is env' W R
+      generalize g is env' = r at h ⊢
+      cases r <;> first | exact h.elim | trivial
+  | ok v =>
+    by_cases good : ∃ xs, v = .list xs ∧ ValidSet N .atom xs
+    · obtain ⟨xs, rfl, valid⟩ := good
+      obtain ⟨nd, domain⟩ := valid rfl
+      by_cases fit : xs.length ≤ cap
+      · simp only [Res.bind, atMost, decide_eq_true fit]
+        refine Seen.always (k := 0) fun is env' W R => ?_
+        have h := agree is env' W R
+        generalize g is env' = z at h ⊢
+        cases z with
+        | ok u =>
+          obtain ⟨_, ys, e, rfl, _, vy, mem⟩ := h
+          cases e
+          have sub : ys.length ≤ xs.length := by
+            refine count_images (fun y x => Rel N is .atom x y)
+              (fun a b => (rel_eq W rfl a b).mp rfl) (vy rfl).1 ?_
+            intro y hy
+            obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ((vy rfl).2 y hy)
+            have hj := List.mem_range.mp hj
+            have r : Rel N is .atom (atomV is[j]) (atomV j) := ⟨j, _, List.getElem?_eq_getElem hj, rfl, rfl⟩
+            exact ⟨_, (mem _ _ r).mpr hy, r⟩
+          exact ⟨true, rfl, by simp [Nat.le_trans sub fit]⟩
+        | _ => exact h.elim
+      · let first := xs.take (cap + 1)
+        have sub : first.Sublist xs := List.take_sublist _ _
+        obtain ⟨ids, len, small, all⟩ := pick_atoms first fun v hv => domain v (sub.subset hv)
+        have size : first.length = cap + 1 := by simp [first]; omega
+        simp only [Res.bind, atMost, decide_eq_false fit]
+        refine ⟨cap + 1, ids, rfl, ⟨by omega, small⟩, ?_⟩
+        intro is W keep env' R
+        have h := agree is env' W R
+        generalize g is env' = z at h ⊢
+        cases z with
+        | ok u =>
+          obtain ⟨_, ys, e, rfl, _, _, mem⟩ := h
+          cases e
+          have many : first.length ≤ ys.length := by
+            refine count_images (Rel N is .atom)
+              (fun a b => (rel_eq W rfl a b).mpr rfl) (nd.sublist sub) ?_
+            intro x hx
+            obtain ⟨i, hi, rfl⟩ := all x hx
+            obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (keep i hi)
+            have r : Rel N is .atom (atomV i) (atomV j) := ⟨j, i, hj, rfl, rfl⟩
+            exact ⟨_, (mem _ _ r).mp (sub.subset hx), r⟩
+          exact ⟨false, rfl, by simp [show ¬ys.length ≤ cap by omega]⟩
+        | _ => exact h.elim
+    · have lim : ∃ k, (cardWidth cap).lim (atMost cap v) = some k := by
+        cases v <;> first | exact ⟨0, rfl⟩ | skip
+        rename_i xs
+        by_cases fit : xs.length ≤ cap <;> simp [atMost, cardWidth, Wd.lim, fit]
+      obtain ⟨k, hk⟩ := lim
+      simp only [Res.bind, hk]
+      refine Seen.always fun is env' W R => ?_
+      have h := agree is env' W R
+      generalize g is env' = z at h ⊢
+      cases z with
+      | ok => obtain ⟨xs, _, eq, _, vx, _⟩ := h; exact (good ⟨xs, eq, vx⟩).elim
+      | _ => exact h.elim
+
+private theorem empty_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Core) :
+    eval p (k + 1) env (fill M (.op .isEmpty [a])) = (eval p k env (fill M a)).bind (atMost 0) := by
+  simp only [fill, fills, evalAt, evalStep, evals_cons]
+  change ((eval p k env (fill M a)).bind _).bind _ = _
+  cases eval p k env (fill M a) with
+  | ok v =>
+    cases v <;> try rfl
+    rename_i xs
+    cases xs <;> rfl
+  | _ => rfl
+
+private theorem size_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Core) (cap : Nat) :
+    eval p (k + 2) env (fill M (.op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))])) =
+      (eval p k env (fill M a)).bind (atMost cap) := by
+  have len : (interp p (k + 1)).ev env (.op .len [fill M a]) =
+      (eval p k env (fill M a)).bind fun v => apply .len [v] := by
+    change eval p (k + 1) env _ = _
+    simp only [evalAt, evalStep, evals_cons]
+    change ((eval p k env (fill M a)).bind _).bind _ = _
+    cases eval p k env (fill M a) <;> rfl
+  simp only [fill, fills, evalAt, evalStep, evals_cons, len]
+  cases eval p k env (fill M a) with
+  | ok v =>
+    cases v <;> try rfl
+    rename_i xs
+    change Res.ok (V.bool (ile (.ofNat xs.length) (.ofNat cap))) = .ok (.bool (decide (xs.length ≤ cap)))
+    simp only [ile, icmp]
+    cases h : ncmp xs.length cap
+    · have := ncmp_lt.mp h; simp; omega
+    · have := ncmp_eq.mp h; simp; omega
+    · have swap := ncmp_swap xs.length cap
+      rw [h] at swap
+      have := ncmp_lt.mp swap.symm
+      simp; omega
+  | _ => rfl
+
 theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Shows P N Γ n e w
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, w, h => by
@@ -397,6 +552,23 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
       exact Seen.always (k := 0) fun _ _ _ _ => ⟨false, rfl, rfl⟩
+    · rename_i a
+      split at h <;> cases h
+      rename_i info
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+      simp only [empty_eval]
+      exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
+        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+    · rename_i a cap
+      split at h <;> try cases h
+      split at h <;> cases h
+      rename_i info
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
+      simp only [size_eval]
+      exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
+        fun _ _ W R => inf_rel W info k (by omega) _ _ R
     · rename_i a
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env

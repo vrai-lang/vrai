@@ -88,6 +88,36 @@ def main(binary: Path, group: str = "") -> None:
     check_open_collection("open_set_map.spock", "pool", "active")
     check_open_collection("mixed_maps.spock", "jobs", "assigned")
 
+    consensus = SPECS / "consensus.spock"
+    votes = prove(consensus, "three_values", "Value")
+    need(votes["scope"] == "every" and votes["method"] == "cutoff-enumeration", votes)
+    need(votes["varying"][0]["anchor"] == "3" and votes["varying"][0]["domain"] == "1..", votes)
+    need(set(votes["checked"]) == {"fault freedom", "State::inv"} and not votes["omissions"], votes)
+    result = votes["result"]
+    print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
+    need(result["detail"] == "cutoff-enumeration (bound=3)", votes)
+    need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, votes)
+    live = prove(consensus, "live", "Value", exit_code=15)
+    need(live["status"] == "incomplete" and live["checked"] == votes["checked"], live)
+    need(live["omissions"] == ["properties@5", "fairness@6"], live)
+
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "choices.spock"
+        # A repeated member and two independent choices. At one atom all three alias.
+        pair = consensus.read_text().replace("State { chosen: {v} }",
+                                             "any w: Value { State { chosen: {v, w, v} } }")
+        source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() <= 2"))
+        allowed = prove(source, "three_values", "Value")
+        need(allowed["result"]["detail"] == "cutoff-enumeration (bound=5)", allowed)
+        source.write_text(pair)
+        run = subprocess.run([binary, "check", source, "--model", "three_values", "--json", "--no-cache"],
+                             capture_output=True, text=True, timeout=60)
+        report = json.loads(run.stdout)
+        need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+        need(report["outcome"]["name"] == "State::inv" and len(report["trace"][-1]["state"]["chosen"]) == 2, report)
+        refused = prove(source, "three_values", "Value", exit_code=15)
+        need(refused["scope"] == "every" and not refused["checked"], refused)
+
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
                              capture_output=True, text=True)

@@ -201,8 +201,8 @@ theorem rel_left {N} : ∀ {s : Sh} {v w}, s.whole = true → Rel N (List.range 
     obtain ⟨t, vs, ws, rfl, _, h⟩ := h
     exact ⟨t, vs, vs, rfl, rfl, relAt_left o h⟩
   | .set s, _, _, o, h => by
-    obtain ⟨xs, ys, rfl, _, h⟩ := h
-    refine ⟨xs, xs, rfl, rfl, fun x y r => ?_⟩
+    obtain ⟨xs, _, rfl, _, vx, _⟩ := h
+    refine ⟨xs, xs, rfl, rfl, vx, by rwa [List.length_range], fun x y r => ?_⟩
     rw [rel_own o r]
   | .table s, _, _, o, h => by
     obtain ⟨f, g, rfl, _, h⟩ := h

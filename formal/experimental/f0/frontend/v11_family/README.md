@@ -153,6 +153,22 @@ The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
 
+### Counting the members of an atom set
+
+For a set of the varying type, restriction keeps a subset of the old
+members. Lean checks that every member belongs to the domain and occurs
+once, including when a literal chooses the same member twice. A true
+`s.len() <= k` then stays true on every view. A false one stays false
+on any view keeping the first `k + 1` members. The check uses the same
+argument with zero for `s.is_empty()`. It needs a literal nonnegative
+bound and a set whose shape follows from a variable, field or map lookup.
+
+In `consensus::three_values`, a transition chooses one value. Two values
+would witness a failure of the author's `inv`, giving a cutoff of three.
+The source disables deadlock checking. The CLI recipe `prove-sets` also
+tries a transition choosing two values with repetition. Lean proves a
+limit of two for that copy and rejects a limit of one.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression
