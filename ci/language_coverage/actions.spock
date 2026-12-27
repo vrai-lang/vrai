@@ -1,0 +1,79 @@
+const TOP: Int;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action stage(self) -> State { State { n: 3 } }
+    action write(self, value: Int) -> State { State { n: value } }
+
+    action chain(self) -> State {
+        let intermediate = self.stage();
+        State { n: intermediate.n - (3 - TOP) }
+    }
+    fn composed(self) -> Bool { self.n <= 1 }
+
+    action conditional(self) -> State {
+        if self.n == 0 { State { n: TOP } } else { State { n: 0 } }
+    }
+    fn selected_arm(self) -> Bool { self.n <= 1 }
+
+    action dispatch(self) -> State {
+        match self.n {
+            0 => self.write(TOP),
+            _ => self.write(0),
+        }
+    }
+    fn matched_step(self) -> Bool { self.n <= 1 }
+
+    action emit(self) -> State {
+        State { n: TOP - self.n }
+    }
+    fn returned(self) -> Bool { self.n <= 1 }
+
+    action local(self) -> State {
+        let size = TOP + 1;
+        let value = (self.n + TOP) % size;
+        State { n: value }
+    }
+    fn stored(self) -> Bool { self.n <= 1 }
+}
+
+model composed_ok {
+    init = State::init;
+    next = State::chain;
+    invariants = [State::composed];
+    const TOP = 1;
+}
+model composed_bad { ..composed_ok; const TOP = 2; }
+
+model selected_arm_ok {
+    init = State::init;
+    next = State::conditional;
+    invariants = [State::selected_arm];
+    const TOP = 1;
+}
+model selected_arm_bad { ..selected_arm_ok; const TOP = 2; }
+
+model matched_step_ok {
+    init = State::init;
+    next = State::dispatch;
+    invariants = [State::matched_step];
+    const TOP = 1;
+}
+model matched_step_bad { ..matched_step_ok; const TOP = 2; }
+
+model returned_ok {
+    init = State::init;
+    next = State::emit;
+    invariants = [State::returned];
+    const TOP = 1;
+}
+model returned_bad { ..returned_ok; const TOP = 2; }
+
+model stored_ok {
+    init = State::init;
+    next = State::local;
+    invariants = [State::stored];
+    const TOP = 1;
+}
+model stored_bad { ..stored_ok; const TOP = 2; }
