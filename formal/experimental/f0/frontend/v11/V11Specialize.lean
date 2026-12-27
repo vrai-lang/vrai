@@ -553,6 +553,27 @@ def learn (ps : List String) : Nat → TypeExpr → Ty → Found → Check Found
       else .ok found
     | _, _ => .ok found
 
+/-- Calls and named callbacks use the same copies and inference checks. -/
+def Free.inferred (w : Free) (f : FnItem) (found : Found) (s : Span) : T FnItem := do
+  let x := f.name.text
+  let ts ← f.typeParams.mapM fun p => match lookup p.text found with
+    | some t => do
+      need (!anyIn (fun | .never => true | _ => false) depth t) s!"cannot infer type parameter {p.text} for {x}"
+      pure t
+    | none => throw s!"cannot infer type parameter {p.text} for {x}"
+  instantiate w f ts s
+
+/-- Infer a named callback from the argument types and any expected return
+type, as in Spock's `instantiate_generic_fn_as_value`. -/
+def Free.callbackCopy (w : Free) (f : FnItem) (ts : List Ty) (want : Option Ty) (s : Span) : T FnItem := do
+  need (f.params.length == ts.length) "callback arity"
+  let ps := f.typeParams.map (·.text)
+  let found ← (f.params.zip ts).foldlM (fun found (.mk _ t _, u) => learn ps depth t u found) []
+  let found ← match want with
+    | some t => learn ps depth f.ret t found
+    | none => pure found
+  w.inferred f found s
+
 /-- Every type parameter inside is known. -/
 def settled (ps : List String) (found : Found) (t : TypeExpr) : Bool :=
   (allNames deep (.type t)).all fun x => !ps.contains x || (lookup x found).isSome
@@ -656,19 +677,24 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
       arity (((nth g.fnTypes k).map (·.params.length)).getD 0)
       return (.mk (.path ⟨[x], a⟩) s, k)
     | none => do
-      need (c.free.generic? x.text).isNone "a generic function as a value"
-      let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
+      let f ← match c.free.generic? x.text with
+        | some f => do
+          let some ts := hints | throw "a generic callback needs parameter types"
+          c.free.callbackCopy f ts want s
+        | none => do
+          let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
+          pure f
       need (!f.isSpec) "a spec function as a value"
       arity f.params.length
       let top := { c with owner := "", subst := [] }
       let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
       let some t := nth (← get).fnTypes k | throw "an unknown type of function"
-      match t.sites.find? (·.function == some x.text) with
+      match t.sites.find? (·.function == some f.name.text) with
       | some site => return (var s site.ctor, k)
       | none => do
         let ctor := closureName k t.sites.length
-        register s k { ctor, held := [], function := some x.text
-                       arm := call s x.text ((List.range f.params.length).map fun i => var s (paramName i)) }
+        register s k { ctor, held := [], function := some f.name.text
+                       arm := call s f.name.text ((List.range f.params.length).map fun i => var s (paramName i)) }
         return (var s ctor, k)
   | _ => throw "a callback that is no closure and no function"
 
@@ -744,12 +770,7 @@ def Ctx.generic (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : FnItem
     -- A closure learns the types of its parameters from the other arguments.
     let (rows, found) ← c.pass go ls ps (!literal ·) rows found
     let (rows, found) ← c.pass go ls ps literal rows found
-    let ts ← ps.mapM fun p => match lookup p found with
-      | some t => do
-        need (!anyIn (fun | .never => true | _ => false) depth t) s!"cannot infer type parameter {p} for {x}"
-        pure t
-      | none => throw s!"cannot infer type parameter {p} for {x}"
-    let item ← instantiate c.free f ts s
+    let item ← c.free.inferred f found s
     let es ← (rows.zip item.params).mapM fun ((_, _, done), p) => do
       let some (e, k) := done | throw "an argument that no pass read"
       if let some k := k then
@@ -948,6 +969,10 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
       let body := F0.V11.Specialize.call s (applyName k) (e :: ns.map (var s))
       let ps := ns.map fun y => Surface.ClosureParam.mk (bind s y) none s
       return .mk label (.mk (.lambda .fn ps none body) s)
+    if (lookup x.text ls).isNone then
+      if let some f := c.free.generic? x.text then
+        let item ← c.free.callbackCopy f ts none s
+        return .mk label (var s item.name.text)
     return .mk label (← go c ls none e)
   | .mk x (.mk (.closure ps body) s) => do
     need (ps.length == ts.length) "callback arity"
@@ -967,7 +992,9 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
   -- whether it is applied here before treating the argument as an escape.
   let g ← get
   let hasCallback := args.any fun
-    | .mk _ (.mk (.path ⟨[x], _⟩) _) => ((lookup x.text ls).bind (fnAt g)).isSome
+    | .mk _ (.mk (.path ⟨[x], _⟩) _) => match lookup x.text ls with
+      | some t => (fnAt g t).isSome
+      | none => (c.free.generic? x.text).isSome
     | .mk _ e => literal e
   if hofs.contains m.text || hasCallback then
     match ← c.infer ls none r with

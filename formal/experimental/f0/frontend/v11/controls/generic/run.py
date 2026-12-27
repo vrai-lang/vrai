@@ -280,8 +280,18 @@ PROGRAMS = [
      MANY, None),
     ("a plain function with a function for a parameter", "fn use(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n"
      .replace("use", "ap"), "ap(fn(x) { x + 1 }, 1) == 2", MANY, None),
-    ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", "refused ok: a generic function as a value",
-     "safe 3"),
+    ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", MANY, None),
+    ("generic callback sees a later state", ID + MAP, "map_seq([self.n], id) != [4]", FALSE, None),
+    ("generic callback at two signatures", ID + MAP,
+     "map_seq([true], id) == [true] && map_seq([self.n], id) == [self.n]", MANY, None),
+    ("generic callback takes a result type from its caller",
+     "fn empty<T>(x: Int) -> Option<T> { None }\n"
+     "fn test(f: fn(Int) -> Option<Bool>) -> Bool { f(1).is_none() }\n", "test(empty)", MANY, None),
+    ("generic callback cannot infer a missing type", MAP + "fn first<A, B>(x: A) -> A { x }\n",
+     "map_seq([1], first) == [1]", "refused ok: cannot infer type parameter B for first", None),
+    ("generic callback has incompatible argument and result types",
+     ID + "fn test(f: fn(Int) -> Bool) -> Bool { f(1) }\n", "test(id)",
+     "refused ok: type parameter T matched two types", None),
     # what the parameters of a closure bind: the type or the constructor in front of a pattern is no name of theirs
     ("all: a local has the name of the type of a pattern", P,
      "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { P < 3 })", FALSE, None),

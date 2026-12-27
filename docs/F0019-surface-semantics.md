@@ -622,6 +622,11 @@ locally bound function. For example, a set can reuse a predicate in
 `filter` and `count`, and a map can apply a captured function to its values
 with `map_values`. An escaping closure still gives no verdict.
 
+For a named generic callback such as `id` in `map_seq(xs, id)`, the
+reader infers type arguments from the callback's parameter types and
+any expected result type. It uses the same specialized copy as a direct
+call with those types. Missing or conflicting types prevent a verdict.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
