@@ -929,6 +929,34 @@ enum Scope {
     Full,
 }
 
+/// A map of bounded sets can force a separate finite-support equality for
+/// every key in the post-state. Instead ask for a violating entry. Absent
+/// keys impose no condition. Every present entry must satisfy both original
+/// predicates, including keys outside the declared range.
+fn set_map_type_goal(enc: &Encoded<'_>, field: usize) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let Type::Map(key, value) = p.tys[fields.get(field)?.ty.index()] else { return None };
+    let Type::Range { lo, hi } = p.tys[key.index()] else { return None };
+    let Type::Set(element) = p.tys[value.index()] else { return None };
+    // Both TypeOK predicates exist. For larger key ranges the ordinary
+    // encoding already quantifies over the keys.
+    if !matches!(p.tys[element.index()], Type::Range { .. })
+        || enc.const_ints.get(&hi)?.abs_diff(*enc.const_ints.get(&lo)?) >= 16
+    {
+        return None;
+    }
+    let cv = enc.canonical_tys[value.index()].0;
+    let entry = format!("(select (T_{}_f{field} s_next) __k)", p.state.0);
+    Some(format!(
+        "(forall ((__k Int)) (=> ((_ is OptSome_{cv}) {entry}) \
+         (and (typeok_{} __k) (typeok_{} (opt_val_{cv} {entry})))))",
+        key.0, value.0
+    ))
+}
+
 fn build_tasks(
     enc: &Encoded<'_>,
     proved_dom_fns: &[String],
@@ -1490,7 +1518,7 @@ fn build_tasks(
                         label: format!("{act_name} preserves State types"),
                         action: Some(b.action),
                         target: "State types".to_owned(),
-                        fast_bodies: sequence_type_goal(enc, b, fi)
+                        fast_bodies: sequence_type_goal(enc, b, fi).or_else(|| set_map_type_goal(enc, fi))
                             .map(|goal| format!("{step_prefix}(assert (not {goal}))\n"))
                             .into_iter()
                             .collect(),
@@ -3234,6 +3262,45 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             };
             assert_eq!(failure.kind, ObligationKind::StepType);
             assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn broadcast_steps_preserve_receiver_set_types() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/bcast_byz.spock");
+        let source = std::fs::read_to_string(path).expect("read Byzantine broadcast");
+        let program =
+            spock_types::load_all(path, &source, Some("no_bcast")).expect("Byzantine broadcast");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(4),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| task.kind == ObligationKind::StepType);
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
         }
     }
 
