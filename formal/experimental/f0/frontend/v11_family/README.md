@@ -245,6 +245,14 @@ can refresh when its message differs from the pending one. Copying its
 own pending message is safe either way. The `prove-cutoff` recipe rejects
 copies that can read another screen's message or deadlock at startup.
 
+For membership and emptiness guards the checker can prove that the
+collection evaluates to a list without deciding which members it
+contains. This includes unions, differences and intersections when
+both operands are lists. In [lines](controls/lines.spock) either
+network can make a line available. Checking in must still activate
+the same line. The `prove-cutoff` recipe rejects a copy that activates
+a different line.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of

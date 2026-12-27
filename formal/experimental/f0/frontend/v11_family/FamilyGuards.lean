@@ -122,11 +122,77 @@ theorem negate_ok {p n env a x}
     rw [evals, hb]
     exact ⟨!b, rfl⟩
 
+/-- The choice of members can remain open. In particular, every assignment
+of a list selected by symbolic bits still yields a list. -/
+private def listValue : Sr → Bool
+  | .ok (.val (.list _)) | .ok (.list _) | .ok (.pick _ _) => true
+  | _ => false
+
+private theorem listValue_ok {p c n env e ρ} (sat : c.Sat ρ)
+    (h : listValue (sev p c n env e) = true) :
+    ∃ xs, eval p n (insts ρ env) e = .ok (.list xs) := by
+  cases k : sev p c n env e with
+  | ok s =>
+    rw [insts_map, sev_ok sat k]
+    rw [k] at h
+    cases s <;> try cases h
+    case val v => cases v <;> cases h; exact ⟨_, rfl⟩
+    all_goals exact ⟨_, rfl⟩
+  | _ => rw [k] at h; cases h
+
+private def setResult (p : Prog) (c : Cube) (env : List Sv) : Nat → Core → Bool
+  | n+1, .op .inter [a,b] | n+1, .op .diff [a,b] | n+1, .op .union [a,b] =>
+    listValue (sev p c n env a) && listValue (sev p c n env b)
+  | n, e => listValue (sev p c n env e)
+
+private theorem setResult_ok {p c n env e ρ} (sat : c.Sat ρ)
+    (h : setResult p c env n e = true) :
+    ∃ xs, eval p n (insts ρ env) e = .ok (.list xs) := by
+  unfold setResult at h
+  split at h
+  all_goals first
+    | exact listValue_ok sat h
+    | rename_i n a b
+      obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨xs, x⟩ := listValue_ok sat ha
+      obtain ⟨ys, y⟩ := listValue_ok sat hb
+      change ∃ zs, (evals (eval p n (insts ρ env)) [a,b]).bind (apply _) = .ok (.list zs)
+      simp only [evals, x, y]
+      exact ⟨_, rfl⟩
+
+private theorem emptyAnswer_ok {p c n env e ρ} (sat : c.Sat ρ) :
+    Answer.Holds (eval p (n+1) (insts ρ env) (.op .isEmpty [e]))
+      (if setResult p c env n e then .both else .unknown) := by
+  split <;> try trivial
+  rename_i hs
+  obtain ⟨xs, h⟩ := setResult_ok sat hs
+  change ∃ b, (evals (eval p n (insts ρ env)) [e]).bind (apply .isEmpty) = .ok (.bool b)
+  rw [evals, h]
+  exact ⟨_, rfl⟩
+
+private theorem memberAnswer_ok {p c n env a b ρ} (sat : c.Sat ρ) :
+    Answer.Holds (eval p (n+1) (insts ρ env) (.op .mem [a,b]))
+      (match sev p c n env a with
+       | .ok _ => if setResult p c env n b then .both else .unknown
+       | _ => .unknown) := by
+  split <;> try trivial
+  rename_i x e
+  split <;> try trivial
+  rename_i hs
+  obtain ⟨xs, h⟩ := setResult_ok sat hs
+  change ∃ z, (evals (eval p n (insts ρ env)) [a,b]).bind (apply .mem) = .ok (.bool z)
+  rw [evals, evals, h, insts_map, sev_ok sat e]
+  exact ⟨_, rfl⟩
+
 def answer (p : Prog) (c : Cube) (env : List Sv) : Nat → Core → Answer
   | 0, _ => .unknown
   | n+1, e => match asAnswer c (sev p c (n+1) env e) with
     | .unknown => match e with
       | .op .eq [a,b] | .op .ne [a,b] => comparison p c n env a b
+      | .op .isEmpty [a] => if setResult p c env n a then .both else .unknown
+      | .op .mem [a,b] => match sev p c n env a with
+        | .ok _ => if setResult p c env n b then .both else .unknown
+        | _ => .unknown
       | .op .not [a] => (answer p c env n a).negate
       | .ite g a b => chooseAnswer (answer p c env n g)
         (fun _ => answer p c env n a) (fun _ => answer p c env n b)
@@ -142,6 +208,8 @@ theorem answer_ok {p c env ρ} (sat : c.Sat ρ) :
     · split
       · exact comparison_ok sat (.inl rfl)
       · exact comparison_ok sat (.inr rfl)
+      · exact emptyAnswer_ok sat
+      · exact memberAnswer_ok sat
       · exact negate_ok (answer_ok sat n _)
       · exact chooseAnswer_ok (answer_ok sat n _) (answer_ok sat n _) (answer_ok sat n _)
       · trivial
