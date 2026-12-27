@@ -179,12 +179,16 @@ structure Duty where
 
 /-- The duty of a part of a formula. Other shapes have none, and a property with such a part is not proved here. -/
 def dutyOf : Form Nat → Option Duty
+  | .leadsTo p (.always q) => if p.still && q.still then some ⟨true, some p, q, true, true⟩ else none
   | .leadsTo p q => if p.still && q.still then some ⟨true, some p, q, true, false⟩ else none
   | .eventually (.always q) => if q.still then some ⟨false, none, q, true, true⟩ else none
   | .eventually q => if q.still then some ⟨false, none, q, true, false⟩ else none
   | .implies p (.eventually q) => if p.still && q.still then some ⟨false, some p, q, true, false⟩ else none
   | .implies p (.always q) => if p.still && q.still then some ⟨false, some p, q, false, true⟩ else none
   | .always (.eventually q) => if q.still then some ⟨true, none, q, true, false⟩ else none
+  | .always (.implies p (.always q)) => if p.still && q.still then some ⟨true, some p, q, false, true⟩ else none
+  | .always (.implies p (.eventually (.always q))) =>
+    if p.still && q.still then some ⟨true, some p, q, true, true⟩ else none
   | .always (.implies p (.eventually q)) => if p.still && q.still then some ⟨true, some p, q, true, false⟩ else none
   | .always p => if p.still then some ⟨true, none, p, false, false⟩ else none
   | p => if p.still then some ⟨false, none, p, false, false⟩ else none
@@ -199,12 +203,21 @@ def Duty.Met (j : JudgedT) (d : Duty) (σ : Nat → V) : Prop :=
     (d.later = false ∧ d.ReachedGoal j σ n) ∨
     (d.later = true ∧ ∃ m, n ≤ m ∧ d.ReachedGoal j σ m)
 
+private theorem leads_to_always {j : JudgedT} {p q : Form Nat} {σ}
+    (still : p.still = true ∧ q.still = true) (met : Duty.Met j ⟨true, some p, q, true, true⟩ σ) :
+    (Form.leadsTo p (.always q)).Sat (fun i v => j.truth i v = .ok true) σ 0 := by
+  intro m _ given
+  rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, _, kept⟩
+  · cases no
+  · exact ⟨k, le, fun n after => (at_run still.2).mp (kept rfl n after)⟩
+
 /-- **The translation is right.** Who meets the duty of a part satisfies the part. -/
 theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (met : d.Met j σ) :
     p.Sat (fun i v => j.truth i v = .ok true) σ 0 := by
   unfold dutyOf at h
   split at h <;> split at h <;> cases h <;> rename_i still
   all_goals try simp only [Bool.and_eq_true] at still
+  · exact leads_to_always still met
   · intro m _ given
     rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
@@ -227,6 +240,11 @@ theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (me
     rcases met m (.inl rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still).mp goal⟩
+  · intro m _ given n after
+    rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨_, _, kept⟩ | ⟨no, _⟩
+    · exact (at_run still.2).mp (kept rfl n after)
+    · cases no
+  · exact leads_to_always still met
   · intro m _ given
     rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no

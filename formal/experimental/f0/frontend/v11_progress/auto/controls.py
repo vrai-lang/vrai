@@ -219,6 +219,20 @@ def stability(paths: dict[str, Path]) -> str:
     return "\n".join(lines)
 
 
+def triggers(paths: dict[str, Path]) -> str:
+    """A trigger can first hold after the start. Only an eventual response may be delayed."""
+    entry = f"{PLACE}/stable.spock"
+    _, row = attempt(paths, entry, "triggered", "stable")
+    need(row["outcome"] == "won", f"stable::triggered: {row}")
+    lines = ["won\tstable::triggered"]
+    for model in ("too_soon", "reheated"):
+        run, row = attempt(paths, entry, model, "stable")
+        label = f"stable::{model}"
+        need(row["outcome"] == "open" and row["blame"] == "safety", f"{label}: {row}")
+        lines.append(f"no proof\t{label}, {fixed['disproved'](run, label)}")
+    return "\n".join(lines)
+
+
 def conditional(paths: dict[str, Path]) -> str:
     """Recheck the start, the step and the end of a guarded invariant independently."""
     entry = f"{PLACE}/parcel.spock"
@@ -264,7 +278,7 @@ def main() -> None:
     ):
         for model in models:
             print(guarded(paths, file, entry, model), flush=True)
-    jobs = [lambda: stability(paths), lambda: combined(paths), lambda: conditional(paths),
+    jobs = [lambda: stability(paths), lambda: triggers(paths), lambda: combined(paths), lambda: conditional(paths),
             lambda: windows(paths), lambda: mixed(paths)] + \
         [lambda f=f: won(paths, f) for f in FAMILIES] + \
         [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
