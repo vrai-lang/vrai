@@ -3042,6 +3042,12 @@ def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
   | .ok c => pure { c with base := { c.base with starts := [] } }
   | .error (.admission w) => throw (.userError s!"admission: {w}")
+  | .error (.gap (.construct what span)) =>
+    -- A construct span carries no file identity when there are imports.
+    let site := match g.files with
+      | [file] => s!"{file.path} bytes {span.lo}..{span.hi}"
+      | _ => s!"bytes {span.lo}..{span.hi}"
+    throw (.userError s!"the model {m} does not load: {what} at {site}")
   | .error _ => throw (.userError "the model does not load")
 
 def Options.read (o : Options) (text : String) : Except String Options := do
