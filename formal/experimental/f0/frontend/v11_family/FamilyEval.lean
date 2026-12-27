@@ -10,7 +10,7 @@ variable list of names both are facts and no computation.
 
 `reduce` goes on from there. Where the kernel stops, it looks at the term that the evaluation waits for. If that is one of the given facts, it puts
 the value in, and otherwise it goes on inside. It returns the value with a proof, which the kernel checks as any other.
-It knows nothing about admission or about a model.
+Unfolding shortcuts for the module walker change the cost, not the equation to be proved.
 -/
 
 namespace F0.V11.Family
@@ -142,14 +142,9 @@ private abbrev Step := Option Lean.Expr
 private def inside (put : Lean.Expr → Lean.Expr) (x y : Lean.Expr) (p : Step) : MetaM Step := p.mapM fun p => do
   let (α, β) := (← inferType x, ← inferType (put x))
   let hole := Lean.Expr.lam `x α (put (.bvar 0)) .default
-  mkExpectedTypeHint (mkAppN (mkConst ``congrArg [← getLevel α, ← getLevel β]) #[α, β, x, y, hole, p]) (← mkEq (put x) (put y))
-
-/-- `a = c`, from `a = b` and `b = c`. -/
-private def join (a c : Lean.Expr) (p q : Step) : MetaM Step := do
-  match p, q with
-  | none, none => return none
-  | some p, none | none, some p => return some (← mkExpectedTypeHint p (← mkEq a c))
-  | some p, some q => return some (← mkEqTrans p q)
+  -- Keep the inferred endpoints until the outer equation in `reduce`. A type
+  -- hint at each step makes the kernel compare the same large terms repeatedly.
+  return mkAppN (mkConst ``congrArg [← getLevel α, ← getLevel β]) #[α, β, x, y, hole, p]
 
 /-- Is this a list or a number? A function by recursion on one of these needs all of it. -/
 private def recursive (x : Lean.Expr) : MetaM Bool := do
@@ -161,21 +156,43 @@ private def recursive (x : Lean.Expr) : MetaM Bool := do
 -- names and facts are fixed. `stuck` only guides unfolding.
 private abbrev EvalM := MonadCacheT Lean.Expr (Lean.Expr × Step) MetaM
 
+/-- Expose the fixed prefix of a symbol list once. Stop at a symbolic tail.
+Only definitional reduction is used here, including for the lookup keys. -/
+private partial def scopeHead (e : Lean.Expr) : MetaM Lean.Expr := do
+  let v ← head e
+  if v.isAppOf ``F0.Modules.Scope.mk || v.isAppOf ``F0.Modules.Types.mk then
+    return mkAppN v.getAppFn (← v.getAppArgs.mapM scopeHead)
+  if v.isAppOfArity ``List.cons 3 && v.getAppArgs[0]!.isConstOf ``F0.Modules.Symbol then
+    return mkApp2 v.appFn!.appFn! (← scopeHead v.appFn!.appArg!) (← scopeHead v.appArg!)
+  if v.isAppOfArity ``F0.Modules.Symbol.mk 4 then
+    return mkAppN v.getAppFn (v.getAppArgs.set! 0 (← head v.getAppArgs[0]!))
+  return v
+
+/-- Function bodies and model settings repeatedly project the same scope. -/
+private def shareScope (e : Lean.Expr) : EvalM Lean.Expr := do
+  unless e.isAppOfArity ``F0.Modules.Scope.function 2 || e.isAppOfArity ``F0.Modules.Scope.setting 2 do return e
+  let arg := e.appFn!.appArg!
+  let (scope, proof) ← checkCache arg fun _ => do
+    return (← scopeHead arg, (none : Step))
+  if proof.isSome then return e
+  return mkApp2 e.getAppFn scope (← head e.appArg!)
+
 mutual
 
 /-- The value of `e`, with a proof of `e = value` if evaluation alone does not show it. If there is no value, the error says why. -/
 private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) :
     EvalM (Lean.Expr × Step) := checkCache e fun _ => do
   -- A fact is looked for before the term that the fact is about is opened.
-  let e ← plain e
+  let e ← shareScope (← plain e)
   if let some (v, p) ← known facts e then return (v, some p)
   -- Unfolding a definition does not remove a blockage. Only ask the kernel
   -- to run again after substituting a proved value or entering a new term.
   let t ← if stuck then pure e else head e
   if ← isValue t then return (t, none)
   let from_ (next : Lean.Expr) (p : Step) : EvalM (Lean.Expr × Step) := do
-    let (v, q) ← go facts next p.isNone
-    return (v, ← join e v p q)
+    -- After replacing a bind's scrutinee, open the continuation directly.
+    let (v, q) ← go facts next (p.isNone || t.isAppOf ``Except.rec)
+    return (v, ← mkEqTrans? p q)
   if e.isAppOfArity ``ite 5 then
     let #[α, c, d, a, b] := e.getAppArgs | unreachable!
     let test := mkApp2 (mkConst ``Decidable.decide) c d
@@ -184,7 +201,8 @@ private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) :
       | .const ``Bool.true _ => pure (a, ``ite_yes)
       | .const ``Bool.false _ => pure (b, ``ite_no)
       | _ => throwError "a condition with the value {v}"
-    let p ← mkExpectedTypeHint (← p.getDM (mkEqRefl v)) (← mkEq test v)
+    let some p := p | return ← from_ next none
+    let p ← mkExpectedTypeHint p (← mkEq test v)
     return ← from_ next (some (mkAppN (mkConst lemma_ e.getAppFn.constLevels!) #[α, c, d, a, b, p]))
   -- For a chain of binds the kernel has already reached the blocked match.
   -- Resume there instead of replaying the whole computation at each wrapper.
@@ -192,8 +210,15 @@ private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) :
   -- unfold past a fact, and can use the lemmas for dependent conditions above.
   let blocked := if t.isAppOf ``Except.rec then t else e
   if let some (x, put) ← stuckOn blocked then
-    let (y, p) ← go facts x
+    -- Follow a blocked bind directly. Reducing its scrutinee from scratch
+    -- walks the rest of the same expression at every level. Building scopes
+    -- and collecting types precede the symbolic atom lookup and compute directly.
+    let skip := blocked.isAppOf ``Except.rec && !x.isAppOf ``F0.Modules.scopes && !x.isAppOf ``F0.Modules.collectTypes
+    let (y, p) ← go facts x skip
     return ← from_ (put y) (← inside put x y p)
+  -- Open a blocked action before trying to normalize every list it takes.
+  if stuck && (← inferType e).isAppOf ``Except then
+    if let some next ← delta? e then return ← go facts next true
   -- The arguments of a recursive function come first.
   for (x, i) in e.getAppArgs.zipIdx do
     if ← recursive x then
@@ -215,14 +240,15 @@ private partial def whole (facts : List Fact) (e : Lean.Expr) : EvalM (Lean.Expr
     let before := now
     let put := fun y => mkAppN before.getAppFn (before.getAppArgs.set! i y)
     now := put y
-    proof ← join e now proof (← inside put x y q)
+    proof ← mkEqTrans? proof (← inside put x y q)
   return (now, proof)
 
 end
 
-/-- The value of `e` and a proof of `e = value`. -/
-def reduce (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
-  let (v, p) ← (go facts e).run
+/-- The value of `e` and a proof of `e = value`. Use `stuck` to start by
+unfolding when a known equation is needed at the first match. -/
+def reduce (facts : List Fact) (e : Lean.Expr) (stuck := false) : MetaM (Lean.Expr × Lean.Expr) := do
+  let (v, p) ← (go facts e stuck).run
   return (v, ← mkExpectedTypeHint (← p.getDM (mkEqRefl v)) (← mkEq e v))
 
 end F0.V11.Family
