@@ -218,15 +218,15 @@ private theorem fixedBody_ok {Γ vs body w} (h : fixedBody Γ vs body = some w) 
 /-- When every body evaluation in the view is Boolean, retaining a
 deciding member alone is enough for a stop. Passing still visits all
 members. For faults and gaps keep the original budget. -/
-def fixedBudget (b : Bool) (w : Wd) (len : Nat) (total : Unit → Bool) : Wd :=
-  let old := fixedWidth b w len
-  if decide (len > 1) && decide ((w.lim (.ok (.bool b))).getD 0 > 0) && total () then
+def stopBudget (b : Bool) (w old : Wd) (total : Unit → Bool) : Wd :=
+  if decide ((w.lim (.ok (.bool b))).getD 0 > 0) &&
+      (w.lim (.ok (.bool (!b)))).isSome && total () then
     if b then {old with f := w.f} else {old with t := w.t}
   else old
 
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V)
     (total : Sh → Bool) (body : Sh → Option Wd) : Option Wd :=
-  fixedBody Γ vs fun s => (body s).map fun w => fixedBudget b w vs.length (fun _ => total s)
+  fixedBody Γ vs fun s => (body s).map fun w => stopBudget b w (fixedWidth b w vs.length) (fun _ => total s)
 
 /-- Keep the ordinary check when possible. Only retry the true arm if
 the condition supplies a tighter interval for a local. -/
@@ -271,17 +271,21 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
         (fun s => Total.check fs n (s :: Γ) b) fun s => wid fs n (s :: Γ) b
     | .all (.op (.range inc) [a, z]) body => match n with
       | m + 1 => (Interval.plan m Γ inc a z).bind fun (s, cap) =>
-        (wid fs n (s :: Γ) body).map fun w => boundedWidth true w cap
+        (wid fs n (s :: Γ) body).map fun w =>
+          stopBudget true w (boundedWidth true w cap) (fun _ => Total.check fs n (s :: Γ) body)
       | 0 => none
     | .exists_ (.op (.range inc) [a, z]) body => match n with
       | m + 1 => (Interval.plan m Γ inc a z).bind fun (s, cap) =>
-        (wid fs n (s :: Γ) body).map fun w => boundedWidth false w cap
+        (wid fs n (s :: Γ) body).map fun w =>
+          stopBudget false w (boundedWidth false w cap) (fun _ => Total.check fs n (s :: Γ) body)
       | 0 => none
     | .all d b => match inf n Γ d with
-      | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w => boundedWidth true w cap
+      | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w =>
+          stopBudget true w (boundedWidth true w cap) (fun _ => Total.check fs n (s :: Γ) b)
       | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else Flat.plan true n Γ d b
     | .exists_ d b => match inf n Γ d with
-      | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w => boundedWidth false w cap
+      | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w =>
+          stopBudget false w (boundedWidth false w cap) (fun _ => Total.check fs n (s :: Γ) b)
       | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else Flat.plan false n Γ d b
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
@@ -583,16 +587,18 @@ private theorem fixed_early {b : Bool} {f : V → Res V} {vs}
     | ok v => cases v <;> first | exact h | cases h
     | _ => cases h
 
-private theorem fixed_seen (T : Text P fs) (b : Bool) {n Γ vs body w s}
+private theorem stop_seen (T : Text P fs) (b : Bool) {n Γ body w s} {vs : List V} (base : Wd)
+    (cost : ∀ r, Most ((fixedWidth b w vs.length).lim r) (base.lim r))
     (choice : ∀ v ∈ vs, Sh.still s v = true) (h : Shows P N (s :: Γ) n body w)
     {k} (le : n ≤ k) (env) :
     let f := fun (M : Nat) (e : List V) (v : V) => eval (P M) k (v :: e) (fill M body)
-    Seen N Γ env ((fixedBudget b w vs.length (fun _ => Total.check fs n (s :: Γ) body)).lim (quant b (f N env) vs)) fun is env' =>
+    Seen N Γ env ((stopBudget b w base (fun _ => Total.check fs n (s :: Γ) body)).lim (quant b (f N env) vs)) fun is env' =>
       SameR (Rel N is .bool) (quant b (f N env) vs) (quant b (f is.length env') vs) := by
   intro f
-  have old := list_seen b choice h le env
-  change Seen N Γ env ((fixedWidth b w vs.length).lim (quant b (f N env) vs)) _ at old
-  simp only [fixedBudget]
+  have fallback : Seen N Γ env (base.lim (quant b (f N env) vs)) fun is env' =>
+      SameR (Rel N is .bool) (quant b (f N env) vs) (quant b (f is.length env') vs) :=
+    (list_seen b choice h le env).mono (cost _) fun _ _ _ _ r => r
+  simp only [stopBudget]
   split
   · rename_i good
     simp only [Bool.and_eq_true] at good
@@ -611,7 +617,7 @@ private theorem fixed_seen (T : Text P fs) (b : Bool) {n Γ vs body w s}
         exact Total.returns T good.2 le W ⟨y, y, env, env', rfl, rfl, still_rel W (choice y my), R⟩
       rw [Flat.decide_list m (same_bool pair) total]
       exact ⟨!b, rfl, rfl⟩
-    · refine old.mono ?_ fun _ _ _ _ r => r
+    · refine fallback.mono ?_ fun _ _ _ _ r => r
       generalize quant b (f N env) vs = r at stop ⊢
       cases r with
       | ok v =>
@@ -619,7 +625,7 @@ private theorem fixed_seen (T : Text P fs) (b : Bool) {n Γ vs body w s}
         rename_i c
         cases c <;> cases b <;> first | exact .refl _ | exact (stop rfl).elim
       | _ => cases b <;> exact .refl _
-  · exact old
+  · exact fallback
 
 private theorem ordered_agree {n Γ d s cap k is env env'} {p q : Prog}
     (hint : inf n Γ d = some (.ordered cap s)) (le : n ≤ k)
@@ -627,19 +633,37 @@ private theorem ordered_agree {n Γ d s cap k is env env'} {p q : Prog}
     SameR (SameList s cap) (eval p k env (fill N d)) (eval q k env' (fill is.length d)) :=
   inf_rel W hint k le env env' R
 
-private theorem bounded_seen (b : Bool) {n Γ d body w s cap k}
+/-- A bounded domain might be empty. Keep a numeric budget for each
+result even on inputs that have no related view. -/
+private theorem bounded_some (b : Bool) (w : Wd) (cap : Nat) (total : Unit → Bool)
+    (r : Res V) : ∃ k, (stopBudget b w (boundedWidth b w cap) total).lim r = some k := by
+  unfold stopBudget
+  split
+  · rename_i good
+    obtain ⟨n, ok⟩ := Option.isSome_iff_exists.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp good).1).2
+    rcases three r with rfl | rfl | ⟨ne, _⟩
+    · cases b <;> first | exact ⟨n, ok⟩ | exact ⟨_, rfl⟩
+    · cases b <;> first | exact ⟨n, ok⟩ | exact ⟨_, rfl⟩
+    · rw [ne]; exact ⟨_, rfl⟩
+  · rcases three r with rfl | rfl | ⟨ne, _⟩
+    · exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+    · rw [ne]; exact ⟨_, rfl⟩
+
+private theorem bounded_seen (T : Text P fs) (b : Bool) {n Γ d body w s cap k}
     (agree : ∀ {is env env'}, Win N is → RelAll N is Γ env env' →
       SameR (SameList s cap) (eval (P N) k env (fill N d)) (eval (P is.length) k env' (fill is.length d)))
     (h : Shows P N (s :: Γ) n body w) (le : n ≤ k) (env) :
     let run := fun (M : Nat) (e : List V) => (elements (eval (P M) k e (fill M d))).bind
       (quant b (fun v => eval (P M) k (v :: e) (fill M body)))
-    Seen N Γ env ((boundedWidth b w cap).lim (run N env)) fun is env' =>
+    Seen N Γ env ((stopBudget b w (boundedWidth b w cap) (fun _ => Total.check fs n (s :: Γ) body)).lim (run N env)) fun is env' =>
       SameR (Rel N is .bool) (run N env) (run is.length env') := by
   let f := fun M e v => eval (P M) k (v :: e) (fill M body)
   let items := fun M e => eval (P M) k e (fill M d)
   have same : ∀ is env', Win N is → RelAll N is Γ env env' →
       SameR (SameList s cap) (items N env) (items is.length env') := fun _ _ => agree
-  change Seen N Γ env ((boundedWidth b w cap).lim ((elements (items N env)).bind (quant b (f N env)))) fun is env' =>
+  let budget := stopBudget b w (boundedWidth b w cap) (fun _ => Total.check fs n (s :: Γ) body)
+  change Seen N Γ env (budget.lim ((elements (items N env)).bind (quant b (f N env)))) fun is env' =>
     SameR _ ((elements (items N env)).bind (quant b (f N env))) ((elements (items is.length env')).bind (quant b (f is.length env')))
   generalize items N env = r at same ⊢
   cases r with
@@ -652,7 +676,7 @@ private theorem bounded_seen (b : Bool) {n Γ d body w s cap k}
   | ok v =>
     by_cases ok : ∃ xs : List V, v = .list xs ∧ xs.length ≤ cap ∧ ∀ x ∈ xs, s.still x = true
     · obtain ⟨xs, rfl, len, valid⟩ := ok
-      refine (list_seen b valid h le env).mono (bounded_cost b w len _) fun is env' W R q => ?_
+      refine (stop_seen T b _ (bounded_cost b w len) valid h le env).mono (.refl _) fun is env' W R q => ?_
       have t := same is env' W R
       generalize items is.length env' = z at t ⊢
       cases z <;> try exact t.elim
@@ -667,8 +691,9 @@ private theorem bounded_seen (b : Bool) {n Γ d body w s cap k}
         obtain ⟨xs, e, _, valid⟩ := t
         exact ok ⟨xs, e, valid⟩
       generalize (elements (.ok v)).bind (quant b (f N env)) = r
-      rcases three r with e | e | ⟨e, _⟩ <;> rw [e] <;>
-        exact .always fun is env' W R => (no is env' W R).elim
+      obtain ⟨_, eq⟩ := bounded_some b w cap (fun _ => Total.check fs n (s :: Γ) body) r
+      rw [eq]
+      exact .always fun is env' W R => (no is env' W R).elim
 
 private theorem quant_seen (b : Bool) {n Γ d body w w' k}
     (domain : quantDomain n Γ d = true) (h : Shows P N (.atom :: Γ) n body w)
@@ -1115,32 +1140,32 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact fixed_seen T true choice (wid_seen T hu) (k := k + 1) (by omega) env
+      exact stop_seen T true _ (fun _ => .refl _) choice (wid_seen T hu) (k := k + 1) (by omega) env
     · obtain ⟨s, choice, good⟩ := fixedBody_ok h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp good
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact fixed_seen T false choice (wid_seen T hu) (k := k + 1) (by omega) env
+      exact stop_seen T false _ (fun _ => .refl _) choice (wid_seen T hu) (k := k + 1) (by omega) env
     · split at h <;> try cases h
       obtain ⟨⟨s, cap⟩, plan, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
-      exact bounded_seen true (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
+      exact bounded_seen T true (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
     · split at h <;> try cases h
       obtain ⟨⟨s, cap⟩, plan, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
-      exact bounded_seen false (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
+      exact bounded_seen T false (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
     · split at h
       · rename_i cap s hint
         obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
         intro k le env
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
-        exact bounded_seen true (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
+        exact bounded_seen T true (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
       · split at h
         · rename_i dom
           obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
@@ -1157,7 +1182,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
         intro k le env
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
-        exact bounded_seen false (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
+        exact bounded_seen T false (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
       · split at h
         · rename_i dom
           obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h

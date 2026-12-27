@@ -403,8 +403,21 @@ It allows the two views to disagree on earlier tests. The deciding
 test itself must still agree by the ordinary witness rule.
 
 This saves workers only for a successful existential or a failed
-universal over a literal list. A full traversal, fault or gap keeps
-the old bound, as does any test whose totality is unknown.
+universal. A full traversal, fault or gap keeps the old bound, as
+does any test whose totality is unknown.
+
+### Stopping early on a computed list
+
+The same rule works when an integer range or an ordered group
+supplies the list. In [ranks](controls/ranks.spock), one clearance
+level must exceed every worker's level. Earlier levels may fall
+short for different workers. Keeping the witnesses for one winning
+level suffices, even when the upper endpoint depends on the state.
+
+The loop still evaluates the domain first. Lean checks that both
+views see the same ordered list within the proposed length bound,
+or both encounter a fault or gap. The proof uses the actual list
+when locating a deciding member. An empty range cannot supply one.
 
 ### Maps indexed by a fixed enumeration
 
