@@ -395,6 +395,18 @@ Both SMT routes check that materialized integer ranges, enumerated type domains 
 
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
 
+**Action evaluation during bounded symbolic checking**
+
+For a concrete model at one depth, the checker can ask whether any action branch has a missing choice or an evaluation fault. Each alternative conjoins that branch's auxiliary axioms with the negation of its definedness checks. The final action guard cannot excuse an earlier fault. Only an unsatisfiable query discharges the group. On a satisfiable or unknown answer the checker runs the individual queries in order to locate the first fault or report uncertainty. Abstract sorts retain the individual finite cross-checks.
+
+**Recursive calls in the experimental SMT encoding**
+
+Both routes can inline a helper whose outer conditional compares an exact integer parameter with a constant for equality. The initial count can come from constant arithmetic or the length of an identity comprehension over a concrete atom type. Direct recursive calls decrement the parameter by one, starting at most 16 above the base.
+
+For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness, choose a member unconditionally in the nonempty arm and remove that member before recurring. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
+
+Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
+
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
 - Ranking declaration in the front end; lowering through `action_moves`/`action_to` with the constraint; VCs 0 to 6; the leads-to VCs; rules A and B.

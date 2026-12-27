@@ -3571,3 +3571,46 @@ model set_tup { init = State::init; next = State::set_tup; deadlock = false; }
         );
     }
 }
+
+#[test]
+fn symbolic_action_checks_share_queries_without_hiding_faults_or_violations() {
+    let check = |width: usize, last: &str, limit: i64| {
+        let mut arms: Vec<_> = (1..width).map(|i| format!("State {{ x: self.x + {i} }}")).collect();
+        arms.push(format!("State {{ x: {last} }}"));
+        let source = format!(
+            r#"
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0 }} }}
+                action next(self) -> State {{ any {{ {} }} }}
+                fn bound(self) -> Bool {{ self.x <= {limit} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::bound]; deadlock = false; }}
+            "#,
+            arms.join(", ")
+        );
+        check_symbolic(
+            &load_inline(&source, Some("m")),
+            &SymbolicOptions { depth: 1, dump_smt: true, ..Default::default() },
+        )
+    };
+    let bad = check(8, "self.x + 8", 7);
+    assert!(
+        matches!(&bad.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{:?}",
+        bad.outcome
+    );
+    let fault = check(8, "1 / self.x", 8);
+    assert!(
+        matches!(&fault.outcome, SymbolicOutcome::Error { message, trace, .. }
+            if message.contains("division by zero") && trace.len() == 1),
+        "{:?}",
+        fault.outcome
+    );
+    let queries = |width| {
+        let report = check(width, "self.x + 8", 8);
+        assert_eq!(report.outcome, SymbolicOutcome::Ok);
+        report.smt.unwrap().matches("(check-sat)").count()
+    };
+    assert_eq!(queries(8), queries(2), "safe alternatives should share a solver query");
+}
