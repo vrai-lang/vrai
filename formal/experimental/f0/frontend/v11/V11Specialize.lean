@@ -901,12 +901,14 @@ def Ctx.wants (c : Ctx) (p : Path) : T (List (Option Ty)) := do
       | none => []
     | _ => []
 
-def Ctx.fieldWants (c : Ctx) (p : Path) : T (List (String × Ty)) := do
+/-- As in `Rec.structure_`, try a struct first, then the named payload of a variant. -/
+def Ctx.fieldWants (c : Ctx) (hint : Option Ty) (p : Path) : T (List (String × Ty)) := do
   let env ← c.env
-  let [x] := p.segments | return []
-  let some i := named env x.text | return []
-  let some (_, .struct fs) := nth env.decls i | return []
-  return ((fieldTypes env fs).toOption).getD []
+  if let [x] := p.segments then
+    if let some (_, .struct fs) := (named env x.text).bind (nth env.decls) then
+      return (fieldTypes env fs).toOption.getD []
+  let some (_, _, .named fs) := ctorPath env hint p | return []
+  return (fieldTypes env fs).toOption.getD []
 
 def Ctx.args (go : Go) (c : Ctx) (ls : Locals) (wants : List (Option Ty)) (xs : List Arg) : T (List Arg) :=
   xs.zipIdx.mapM fun | (.mk x e, i) => do return .mk x (← go c ls (nth wants i).join e)
@@ -1035,7 +1037,7 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
         let (bs, ls) ← binders go c ls bs
         pure (.mapOf (← go c ls none a) (← go c ls t b) bs)
       | .struct p ts fs base => do
-        let want ← c.fieldWants p
+        let want ← c.fieldWants hint p
         let fs ← fs.mapM fun (x, e) => match e with
           | some e => do pure (x, some (← go c ls (lookup x.text want) e))
           | none => do

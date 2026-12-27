@@ -613,6 +613,12 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
+In the experimental f0 reader, a named variant payload supplies the
+expected type of each field to nested generic calls. In
+`Ack { val: missing(), cmd: missing() }`, the two calls can return
+different option types. Field names determine the types even when
+the literal reverses the declaration order.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
