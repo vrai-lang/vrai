@@ -1369,18 +1369,19 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     if s.wanted c want then .ok true else if want.isNone then undecided c [s] else
       (s.truth c).bind fun _ => .ok false
   let quick := fun (k : Nat) => do pure ((← casesUpTo k leaf x).map Case.total)
-  -- The flat trial repeats bindings and tries to refute branches before
-  -- learning from the hypotheses. In either case start with the parts.
-  -- A failed decomposition still gets the ordinary case search below.
+  -- A flat trial across independent conjuncts or rows builds their
+  -- Cartesian product. Open the call and try the parts first when
+  -- reassembling a source assertion. Keep the flat fallback below.
   let learn := j.learns && want.isSome
-  if learn || (e matches .let_ ..) then
+  let whole := match e with
+    | .ite _ _ b => isLit false b && want == some true
+    | .call .. | .let_ .. => true
+    | _ => false
+  let separate := j.phase == "own" && want == some true && (whole || (e matches .all ..))
+  if learn || separate || (e matches .let_ ..) then
     if let .ok true := leaf x.cube then return some .leaf
   else if let some t ← quick 24 then return some t
   if learn then
-    let whole := match e with
-      | .ite _ _ b => isLit false b && want == some true
-      | .call .. | .let_ .. => true
-      | _ => false
     unless whole do
       if let some t ← casesUpTo j.own leaf x (learn := true) then return some t.total
   let k + 1 := n | return none
@@ -1524,10 +1525,9 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
   -- the proof. Enter the unary call with the same argument and fuel as Total.check.
   if let some body@(.let_ ..) := nth (T tb).funcs f then
     if let some t ← total tb (some true) x (budget - 1) [s] body then return some (.parts (.call t))
-  -- For source assertions, let total use those hypotheses before trying
-  -- the whole call without them. Keep the flat trial as a fallback.
+  -- Give source assertions the same decomposition before the larger flat trial.
   let parts := fun _ : Unit => total tb (some true) x budget [s] (.call f [.var 0])
-  if j.learns then
+  if j.phase == "own" then
     if let some t ← parts () then return some (.parts t)
     return (← casesUpTo 200 ev x).map .case
   if let some t ← casesUpTo 200 ev x then return some (.case t)
