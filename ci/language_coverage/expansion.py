@@ -43,6 +43,8 @@ EXERCISES = {
     "UseImports.List": ("listed", "listed_bound", "The explicit list binds the ceiling to top. Only 2 exceeds it."),
     "renamed-module": ("renamed", "qualified", "The bound is reached through the module alias. It excludes 2."),
     "transitive-import": ("indirect", "indirect_bound", "The predicate in the first import reads the ceiling from the second import. Only 2 exceeds it."),
+    "ExprKind.BitVec": ("fixed", "offset", "Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126."),
+    "PatternKind.BitVec": ("fixed", "endpoints", "The signed patterns match -128 and -127. At 2 the value -126 falls through."),
     "PatternKind.Int": ("values", "matched", "0 and 1 match distinct integer arms. 2 falls through."),
     "Type.Tuple": ("values", "paired", "Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2."),
     "ExprKind.Rational": ("decimal", "discounted", "Adding -0.5 to 0 and 1 gives at most one half. At 2 the sum is three halves."),

@@ -1,10 +1,8 @@
 # Experimental conditional recurrence under constraints
 
-This is a draft F0030 statement and replay for one property occurrence.
-It contributes no automatic coverage. The proposed consumer is the
-experimental source driver's constrained path in `cli/Select.lean`.
-Integration would require review of the new statement and its source
-binding, an audited receipt and Josh's approval.
+The experimental source driver can replay this unsigned F0030 statement
+for one occurrence. It makes no change to the ledger. The standalone
+recipes below exercise the underlying rule independently.
 
 ## What a proof says
 
@@ -61,13 +59,23 @@ the graph. The kernel checks the reading of that graph and all evidence.
 Only `kernel checked` reports a successful replay. An open result never
 certifies a violation.
 
-## What the example premises mean
+## Evidence about the premise
 
-On the unmodified `replicated_log.spock` graph, a separate evaluation of
-the guard intersections found them empty at all 1,363 reachable states
-in each of the four instances. Consequently the premise forces an
-eventually constant behavior. With execution fairness (`exec_fair` and
-`effectively_false_a`), 31 states allowed a fair stutter, including a
-start. With write fairness (`mc` and `effectively_false_b`), none did.
-The latter two implications hold vacuously despite machine closure.
-These observations about the triggers are separate from the theorem.
+The driver returns the implication together with its condition and the
+property position and index in both the result and its receipt. Each
+assignment has its own cutoff. Choosing a different assignment on each
+step does not suffice.
+
+* `unknown` is the default. A failed witness search says nothing about
+  whether the premise can hold. In particular, the stationary witness
+  requires an explicit stutter disjunct.
+* `witnessed` checks an admitted start, optionally one admitted step,
+  and a constant fair suffix with every raw fairness clause disabled.
+* `impossible` checks disjoint changes and some enabled raw clause at
+  **every** reachable admitted state, including goals. Any common tail
+  would have to stutter forever, violating fairness.
+
+Even the last case proves the source implication. None asserts
+unconditional convergence, unconstrained liveness or a nonvacuity pass.
+The driver leaves sibling properties open and keeps the corresponding
+omissions. See the CLI exercise group `conditional_recurrence`.
