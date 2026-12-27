@@ -1,0 +1,101 @@
+const TOP: Int;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+
+    action stop(self) -> State {
+        any {
+            State { n: 1 - self.n },
+            { require TOP == 2; State { n: 2 } },
+        }
+    }
+    fn stopped(self) -> Bool { self.n <= 1 }
+
+    action filter(self) -> State {
+        let value = one_of({0, 1, 2});
+        require value <= TOP;
+        State { n: value }
+    }
+    fn required(self) -> Bool { self.n <= 1 }
+
+    action unpack(self) -> State {
+        any i in 0..3 {
+            require let (true, value) = (i <= TOP, i);
+            State { n: value }
+        }
+    }
+    fn unpacked(self) -> Bool { self.n <= 1 }
+
+    action imply(self) -> State {
+        any i in 0..3 {
+            require i == 2 ==> TOP == 2;
+            State { n: i }
+        }
+    }
+    fn implied(self) -> Bool { self.n <= 1 }
+
+    action either(self) -> State {
+        any i in 0..3 {
+            require i == 0 || TOP / i > 0;
+            State { n: i }
+        }
+    }
+    fn disjoined(self) -> Bool { self.n <= 1 }
+
+    action scoped(self) -> State {
+        any i in 0..3 {
+            require { let remaining = TOP - i; remaining >= 0 };
+            State { n: i }
+        }
+    }
+    fn scoped_guard(self) -> Bool { self.n <= 1 }
+}
+
+model stopped_ok {
+    init = State::init;
+    next = State::stop;
+    invariants = [State::stopped];
+    const TOP = 1;
+}
+model stopped_bad { ..stopped_ok; const TOP = 2; }
+
+model required_ok {
+    init = State::init;
+    next = State::filter;
+    invariants = [State::required];
+    const TOP = 1;
+}
+model required_bad { ..required_ok; const TOP = 2; }
+
+model unpacked_ok {
+    init = State::init;
+    next = State::unpack;
+    invariants = [State::unpacked];
+    const TOP = 1;
+}
+model unpacked_bad { ..unpacked_ok; const TOP = 2; }
+
+model implied_ok {
+    init = State::init;
+    next = State::imply;
+    invariants = [State::implied];
+    const TOP = 1;
+}
+model implied_bad { ..implied_ok; const TOP = 2; }
+
+model disjoined_ok {
+    init = State::init;
+    next = State::either;
+    invariants = [State::disjoined];
+    const TOP = 1;
+}
+model disjoined_bad { ..disjoined_ok; const TOP = 2; }
+
+model scoped_guard_ok {
+    init = State::init;
+    next = State::scoped;
+    invariants = [State::scoped_guard];
+    const TOP = 1;
+}
+model scoped_guard_bad { ..scoped_guard_ok; const TOP = 2; }

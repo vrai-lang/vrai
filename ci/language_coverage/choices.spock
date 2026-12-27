@@ -1,0 +1,89 @@
+const TOP: Int;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+
+    action arms(self) -> State {
+        any { State { n: 0 }, State { n: TOP } }
+    }
+    fn literal_arms(self) -> Bool { self.n <= 1 }
+
+    action block(self) -> State {
+        any i in 0..3 {
+            let candidate = 2 - i;
+            require candidate <= TOP;
+            State { n: candidate }
+        }
+    }
+    fn block_choice(self) -> Bool { self.n <= 1 }
+
+    action alternatives(self) -> State {
+        any { State { n: 0 }, any { self, State { n: TOP } } }
+    }
+    fn nested_choice(self) -> Bool { self.n <= 1 }
+
+    action pick(self) -> State {
+        let value = one_of({0, TOP});
+        State { n: value }
+    }
+    fn picked(self) -> Bool { self.n <= 1 }
+
+    action binders(self) -> State {
+        any i in 0..2, j in 0..TOP { State { n: i + j } }
+    }
+    fn sum_limit(self) -> Bool { self.n <= 1 }
+
+    action computed(self) -> State {
+        any { State { n: 0 }, State { n: TOP - self.n } }
+    }
+    fn computed_arm(self) -> Bool { self.n <= 1 }
+}
+
+model literal_arms_ok {
+    init = State::init;
+    next = State::arms;
+    invariants = [State::literal_arms];
+    const TOP = 1;
+}
+model literal_arms_bad { ..literal_arms_ok; const TOP = 2; }
+
+model block_choice_ok {
+    init = State::init;
+    next = State::block;
+    invariants = [State::block_choice];
+    const TOP = 1;
+}
+model block_choice_bad { ..block_choice_ok; const TOP = 2; }
+
+model nested_choice_ok {
+    init = State::init;
+    next = State::alternatives;
+    invariants = [State::nested_choice];
+    const TOP = 1;
+}
+model nested_choice_bad { ..nested_choice_ok; const TOP = 2; }
+
+model picked_ok {
+    init = State::init;
+    next = State::pick;
+    invariants = [State::picked];
+    const TOP = 1;
+}
+model picked_bad { ..picked_ok; const TOP = 2; }
+
+model sum_limit_ok {
+    init = State::init;
+    next = State::binders;
+    invariants = [State::sum_limit];
+    const TOP = 1;
+}
+model sum_limit_bad { ..sum_limit_ok; const TOP = 2; }
+
+model computed_arm_ok {
+    init = State::init;
+    next = State::computed;
+    invariants = [State::computed_arm];
+    const TOP = 1;
+}
+model computed_arm_bad { ..computed_arm_ok; const TOP = 2; }
