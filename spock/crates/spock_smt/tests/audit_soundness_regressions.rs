@@ -2326,3 +2326,51 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn fixed_field_counts_keep_distinct_rows_and_reject_unfixed_slices() {
+    let check = |predicate: &str, n: i64, k: i64| {
+        let source = format!(
+            r#"
+            struct Row {{ tag: Int, bit: Bool, yes: Bool }}
+            fn slice(rows: Set<Row>, t: Int) -> Set<Row> {{
+                {{ r for r in rows if {predicate} }}
+            }}
+            fn counts(xs: Set<Row>) -> Bool {{
+                xs.len() == {n} && {{ r for r in xs if r.yes }}.len() == {k}
+            }}
+            struct State {{ valid: Bool }}
+            impl State {{
+                action init() -> State {{
+                    let rows = {{
+                        Row {{ tag: 4, bit: false, yes: false }},
+                        Row {{ tag: 4, bit: true, yes: true }},
+                        Row {{ tag: 5, bit: true, yes: true }}
+                    }};
+                    let xs = slice(rows, 4);
+                    State {{ valid: counts(xs) }}
+                }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.valid }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let fixed = "r.tag == t && (r.bit || !r.yes)";
+    assert_eq!(check(fixed, 2, 1), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    for (n, k) in [(3, 1), (2, 2)] {
+        let (pr, sym) = check(fixed, n, k);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    for moving in ["r.tag == t || r.bit", "r.tag == r.tag"] {
+        let (pr, sym) = check(moving, 2, 1);
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}

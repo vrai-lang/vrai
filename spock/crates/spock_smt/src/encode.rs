@@ -1894,6 +1894,7 @@ impl<'p> Encoder<'p> {
             guards: Vec::new(),
             typeok_locals,
             local_bounds: FxHashMap::default(),
+            fixed_fields: FxHashMap::default(),
             for_enabled: false,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
@@ -1932,6 +1933,7 @@ impl<'p> Encoder<'p> {
             guards: Vec::new(),
             typeok_locals,
             local_bounds: FxHashMap::default(),
+            fixed_fields: FxHashMap::default(),
             for_enabled: true,
         };
         self.expand_step(action, &act.body, &env, &mut state, prefix, &mut out)?;
@@ -1986,13 +1988,7 @@ impl<'p> Encoder<'p> {
             }
             Step::Stop => Ok(()),
             Step::Yield(expr) => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let (next, next_fields) = ctx.encode_yield_state(expr)?;
                 let mut skolems = st.skolems.clone();
                 skolems.extend(ctx.skolems);
@@ -2017,15 +2013,10 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::Let { local, value, then } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let val_typeok = ctx.expr_within_ty(value, locals[local.index()].ty);
                 let val_bounds = ctx.expr_int_bounds(value);
+                let origin = ctx.val_origin(value);
                 let val = ctx.expr(value)?;
                 let skolems = ctx.skolems;
                 let axioms = ctx.axioms;
@@ -2045,6 +2036,11 @@ impl<'p> Encoder<'p> {
                 if let Some(instances) = &mut self.init_instances {
                     instances.insert(vname.clone(), InitInstance { term: val, parameter: None });
                 }
+                if let Some(ValOrigin::FixedField(i)) = origin {
+                    next_st.fixed_fields.insert(*local, i);
+                } else {
+                    next_st.fixed_fields.remove(local);
+                }
                 if val_typeok {
                     next_st.typeok_locals.insert(*local);
                 }
@@ -2061,13 +2057,7 @@ impl<'p> Encoder<'p> {
                 let lty = locals[local.index()].ty;
                 let vname = self.fresh(&format!("{prefix}_ch"));
                 let vsort = self.sort(lty);
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let dom_typeok = ctx.domain_binds_typeok(*local, domain);
                 let dom_bounds = ctx.domain_int_bounds(domain);
                 ctx.scope.push(ScopeFrame::Bound(vname.clone(), vsort.clone()));
@@ -2092,6 +2082,7 @@ impl<'p> Encoder<'p> {
                 if dom_typeok {
                     next_st.typeok_locals.insert(*local);
                 }
+                next_st.fixed_fields.remove(local);
                 if let Some(b) = dom_bounds {
                     next_st.local_bounds.insert(*local, b);
                 } else {
@@ -2109,13 +2100,7 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::If { cond, then, otherwise } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let c = ctx.expr(cond)?;
                 let mut base = st.clone();
                 base.skolems.extend(ctx.skolems);
@@ -2136,13 +2121,7 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::Match { scrutinee, arms } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let scr = ctx.expr(scrutinee)?;
                 let skolems = ctx.skolems;
                 let axioms = ctx.axioms;
@@ -2166,6 +2145,7 @@ impl<'p> Encoder<'p> {
                     let cond = self.pattern_match(pat, &sname, scrutinee.ty, &mut arm_env)?;
                     if !matches!(body, Step::Stop) {
                         let mut arm_st = base.clone();
+                        arm_st.fixed_fields.retain(|l, _| env.get(l) == arm_env.get(l));
                         for prev in &prior_missed {
                             arm_st.guards.push(format!("(not {prev})"));
                         }
@@ -2182,13 +2162,7 @@ impl<'p> Encoder<'p> {
                 Ok(())
             }
             Step::Bind { local, action, args, then } => {
-                let mut ctx = ExprCtx::with_typeok(
-                    self,
-                    locals,
-                    env.clone(),
-                    &st.typeok_locals,
-                    &st.local_bounds,
-                );
+                let mut ctx = ExprCtx::for_step(self, locals, env.clone(), st);
                 let mut evaluated = Vec::with_capacity(args.len());
                 let mut callee_typeok = FxHashSet::default();
                 let mut callee_bounds = FxHashMap::default();
@@ -2228,6 +2202,7 @@ impl<'p> Encoder<'p> {
                     base.args = callee_args;
                     base.typeok_locals = callee_typeok;
                     base.local_bounds = callee_bounds;
+                    base.fixed_fields.clear();
                     return self.expand_step(
                         *action,
                         &callee.body,
@@ -2250,6 +2225,7 @@ impl<'p> Encoder<'p> {
                     guards: Vec::new(),
                     typeok_locals: callee_typeok,
                     local_bounds: callee_bounds,
+                    fixed_fields: FxHashMap::default(),
                     for_enabled: false,
                 };
                 self.expand_step(
@@ -2276,6 +2252,7 @@ impl<'p> Encoder<'p> {
                     }
                     let mut cont_env = env.clone();
                     cont_env.insert(*local, mb.next);
+                    cont_st.fixed_fields.remove(local);
                     self.expand_step(cur_action, then, &cont_env, &mut cont_st, prefix, out)?;
                 }
                 Ok(())
@@ -2718,6 +2695,7 @@ struct StepState {
     guards: Vec<String>,
     typeok_locals: FxHashSet<LocalId>,
     local_bounds: FxHashMap<LocalId, (i64, i64)>,
+    fixed_fields: FxHashMap<LocalId, u32>,
     for_enabled: bool,
 }
 
@@ -2899,6 +2877,8 @@ enum ValOrigin {
     StateElement(u32),
     /// A collection obtained without increasing a checked cardinality.
     BoundedCollection,
+    /// All records in the set agree on this integer field.
+    FixedField(u32),
     /// Inner map obtained by indexing top-level 2D `State` map field `fi` with an in-range key.
     StateField2D(u32),
     /// A struct value whose fields carry known origins (e.g. `as_lock(self)`).
@@ -2965,6 +2945,19 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             local_bounds: FxHashMap::default(),
             origins,
         }
+    }
+
+    fn for_step(
+        enc: &'a mut Encoder<'p>,
+        locals: &'p [spock_ir::Local],
+        env: FxHashMap<LocalId, String>,
+        st: &StepState,
+    ) -> Self {
+        let mut ctx = Self::with_typeok(enc, locals, env, &st.typeok_locals, &st.local_bounds);
+        for (&id, &field) in &st.fixed_fields {
+            ctx.origins.insert(id, ValOrigin::FixedField(field));
+        }
+        ctx
     }
 
     fn with_typeok(
@@ -6027,6 +6020,39 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 });
             }
         }
+        // A filter may fix an otherwise unbounded integer field. There
+        // is then at most one record per combination of the other fields.
+        // Ask about membership of each combination without guessing the
+        // fixed value or carrying a caller's SMT term across a call.
+        if let Type::Def(id) = self.enc.p.tys[et.index()]
+            && let Some(ValOrigin::FixedField(fixed)) = self.val_origin(target)
+            && let Some(keys) = record_keys(self.enc, et, fixed)
+        {
+            let x = self.enc.fresh("record");
+            let mut rows = vec!["true".to_owned()];
+            for (i, values) in keys {
+                let mut next = Vec::new();
+                for row in rows {
+                    for v in &values {
+                        next.push(format!("(and {row} (= (T_{}_f{i} {x}) {v}))", id.0));
+                    }
+                }
+                rows = next;
+            }
+            let sort = self.enc.sort(et);
+            let set = self.expr(target)?;
+            let terms = rows
+                .iter()
+                .map(|row| {
+                    format!("(ite (exists (({x} {sort})) (and (select {set} {x}) {row})) 1 0)")
+                })
+                .collect::<Vec<_>>();
+            return Ok(if terms.is_empty() {
+                "0".to_owned()
+            } else {
+                format!("(+ 0 {})", terms.join(" "))
+            });
+        }
         // 5. Finite exact sort, or finite Range domain when `target` is syntactically `TypeOK`.
         let elems = self.enc.exact_sort_elements(et, 64).or_else(|| {
             self.expr_is_typeok(target).then(|| self.enc.domain_type_elements(et, 64)).flatten()
@@ -6442,7 +6468,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             return true;
         }
         match self.val_origin(coll) {
-            Some(ValOrigin::BoundedCollection | ValOrigin::TotalMapOnType(_)) => return true,
+            Some(
+                ValOrigin::BoundedCollection
+                | ValOrigin::FixedField(_)
+                | ValOrigin::TotalMapOnType(_),
+            ) => return true,
             Some(origin @ (ValOrigin::StateField(_) | ValOrigin::StateElement(_)))
                 if bounded_state_collection(self.enc.p, &self.enc.const_ints, &origin) =>
             {
@@ -6933,6 +6963,26 @@ fn expr_within_ty_in(
     }
 }
 
+/// A fixed field makes each remaining field combination unique. Only
+/// enumerate full sorts, since intermediate ranges can contain other values.
+fn record_keys(enc: &Encoder<'_>, ty: Ty, fixed: u32) -> Option<Vec<(usize, Vec<String>)>> {
+    let Type::Def(id) = enc.p.tys[ty.index()] else { return None };
+    let TypeDefKind::Struct(fields) = &enc.p.types[id.index()].kind else { return None };
+    let mut size = 1usize;
+    let mut keys = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        if i != fixed as usize {
+            let values = enc.exact_sort_elements(field.ty, 64)?;
+            size = size.checked_mul(values.len())?;
+            if size > 64 {
+                return None;
+            }
+            keys.push((i, values));
+        }
+    }
+    Some(keys)
+}
+
 fn val_origin_in(
     enc: &Encoder<'_>,
     locals: &[spock_ir::Local],
@@ -6964,7 +7014,11 @@ fn val_origin_in(
         .max < I64_CARD_CAP
             || matches!(
                 val_origin_in(enc, locals, tok, bounds, x, origins, depth + 1),
-                Some(ValOrigin::BoundedCollection | ValOrigin::TotalMapOnType(_))
+                Some(
+                    ValOrigin::BoundedCollection
+                        | ValOrigin::FixedField(_)
+                        | ValOrigin::TotalMapOnType(_)
+                )
             )
     };
     let bounded_domain = |dom: &Domain| match dom {
@@ -6984,6 +7038,29 @@ fn val_origin_in(
         ExprKind::Binary(BinOp::Diff, a, _) if bounded(a) => Some(ValOrigin::BoundedCollection),
         ExprKind::Binary(BinOp::Intersect, a, b) if bounded(a) || bounded(b) => {
             Some(ValOrigin::BoundedCollection)
+        }
+        ExprKind::SetOf { binders, filter: Some(filter), value } if matches!(binders.as_slice(), [(x, Domain::Set(_))] if matches!(value.kind, ExprKind::Local(v) if v == *x)) =>
+        {
+            let [(x, Domain::Set(source))] = binders.as_slice() else { return None };
+            let mut clauses = Vec::new();
+            collect_conjuncts(filter, &mut clauses);
+            for clause in clauses {
+                if let ExprKind::Binary(BinOp::Eq, a, b) = &clause.kind
+                    && let ExprKind::Field(base, i) = &a.kind
+                    && matches!(base.kind, ExprKind::Local(l) if l == *x)
+                    && matches!(p.tys[a.ty.index()], Type::Int | Type::Nat | Type::Range { .. })
+                    && matches!(b.kind, ExprKind::Local(l) if l != *x)
+                    && record_keys(enc, base.ty, *i).is_some()
+                {
+                    return Some(ValOrigin::FixedField(*i));
+                }
+            }
+            if let Some(fixed @ ValOrigin::FixedField(_)) =
+                val_origin_in(enc, locals, tok, bounds, source, origins, depth + 1)
+            {
+                return Some(fixed);
+            }
+            bounded(source).then_some(ValOrigin::BoundedCollection)
         }
         ExprKind::SetOf { binders, .. } if matches!(binders.as_slice(),[(_,dom)] if bounded_domain(dom)) => {
             Some(ValOrigin::BoundedCollection)
