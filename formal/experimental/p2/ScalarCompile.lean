@@ -98,12 +98,15 @@ private theorem derive
         first
         | refine ⟨.lt tb ta,?_,comparisonResult .gt pa pb⟩
         | refine ⟨.negate (.lt ta tb),?_,comparisonResult .ge pa pb⟩
+        | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
         | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
         | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
         | refine ⟨.conj ta tb,?_,(shortCircuitResult pa pb).1⟩
         | refine ⟨.disj ta tb,?_,(shortCircuitResult pa pb).2⟩
       rw [visit]
-      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb]
+      -- Only <= also inspects the left operand for set inclusion.
+      first | rfl | rcases pa.hint with h | h <;> rw [h] <;> rfl
 
 theorem compile
     (fields : mode.accepts env.fields env.receiver) (seed : Runtime mode env.vars ctx l s ρ)

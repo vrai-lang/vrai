@@ -162,4 +162,18 @@ theorem atLeastGuard_below : SourceSem.step atLeastGuardCtx (row 8 3 true) =
 theorem atLeastGuard_fault : SourceSem.step atLeastGuardCtx (row 2 0 true) =
     .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
 
+-- The integer comparison must not take the set-inclusion branch.
+def atMostGuard : Graph := graph% "atMostGuard"
+def atMostGuardCtx := ((ready atMostGuard "calls").get (by decide +kernel)).1
+
+theorem atMostGuard_translates : Translates atMostGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce atMostGuard "calls").get (by decide +kernel)) (by rfl')
+theorem atMostGuard_equal : SourceSem.step atMostGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem atMostGuard_above : SourceSem.step atMostGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] false := by rfl'
+theorem atMostGuard_fault : SourceSem.step atMostGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

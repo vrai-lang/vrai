@@ -56,7 +56,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .lt a b) _ | .mk (.binary .gt a b) _ => binary .int .flag (child a) (child b)
-    | .mk (.binary .ge a b) _ => binary .int .flag (child a) (child b)
+    | .mk (.binary .ge a b) _ | .mk (.binary .le a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
@@ -142,6 +142,7 @@ inductive Comparison (a b : Machine.Term) : BinaryOp → Machine.Term → Prop w
   | lt : Comparison a b .lt (.lt a b)
   | gt : Comparison a b .gt (.lt b a)
   | ge : Comparison a b .ge (.negate (.lt a b))
+  | le : Comparison a b .le (.negate (.lt b a))
 
 private theorem notLess (i j : Int) :
     Related .flag (.ok (.bool (decide (j ≤ i)))) (.ok (.bool (!decide (i < j)))) := by
@@ -172,6 +173,7 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
       | exact ⟨.bool,rfl,⟨.lt p q⟩⟩
       | exact ⟨.bool,rfl,⟨.lt q p⟩⟩
       | exact ⟨.bool,rfl,⟨.negate (.lt p q)⟩⟩
+      | exact ⟨.bool,rfl,⟨.negate (.lt q p)⟩⟩
     · intro xs n hn depth δ
       obtain ⟨m,rfl,ha,hb⟩ := room hn
       have ca := x.run xs m ha depth δ
@@ -198,6 +200,7 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
               | exact .ok (.flag (decide (i < j)))
               | exact .ok (.flag (decide (j < i)))
               | exact notLess i j
+              | exact notLess j i
 
 theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :
