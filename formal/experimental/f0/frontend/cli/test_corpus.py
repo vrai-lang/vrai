@@ -47,6 +47,48 @@ FAILED = FULL | dict(status="refuted", failure=dict(refinementStart=dict(positio
                      scope=dict(omitted=[["fairness", 10]], constraints=[], pending=[]))
 
 
+class DeclaredSpec(unittest.TestCase):
+    key = ("spock/specs/ewd998.spock", "small_live")
+
+    def setUp(self) -> None:
+        digest = "4d" * 32
+        self.proof = dict(digest=digest, request=dict(position=12, index=0),
+                          spec=["async_termination_detection", "main"], map=["State", "as_td"],
+                          fairness=5, goal=dict(position=2, index=0), rankings=13, index=0,
+                          rank="rank", helper="system", property=[11, [1, "liveness"]])
+        self.result = dict(status="verified-full-constrained", semantics="v1.1", engine="induction",
+                           scope=dict(omitted=[], pending=[], constraints=[["constraints", 9]]),
+                           receipt=dict(statement="SpecRankStatementV11.Claim", invariants="declared", request=digest),
+                           inductive=dict(position=8, names=["type_ok", "inv", "qb"]), spec_rank=self.proof)
+
+    def test_only_matching_declarations_close_the_pending_map(self) -> None:
+        corpus["shaped"](self.result)
+        corpus["parity"](self.key, self.result)
+        row = corpus["CURRENT"][self.key]
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, dict(row, exclusions=row["exclusions"] + ",expect@14"))
+        for change in (dict(fairness=6), dict(request=dict(position=13, index=0)), dict(map=["State", "other"]),
+                       dict(spec=["other", "main"]), dict(property=None), dict(rankings=11)):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                corpus["parity"](self.key, dict(self.result, spec_rank=self.proof | change))
+
+    def test_spec_without_response_uses_the_source_root_and_keeps_constraints(self) -> None:
+        key = ("example/spec/sub/child.spock", "child")
+        row = dict(outcome="safe", scope="projected", states="4", constraints="constraints@9",
+                   exclusions="fairness@5,inductive@8,rankings@13,refines@12:example/spec/lib/time.spock#clock:State::as_td")
+        proof = dict(self.proof, property=None, spec=["lib", "time", "clock"])
+        result = dict(self.result, spec_rank=proof)
+        corpus["parity"](key, result, row)
+        with self.assertRaises(AssertionError):
+            corpus["parity"](key, result, dict(row, constraints="constraints@10"))
+
+    def test_rank_fields_are_typed_and_distinct(self) -> None:
+        for change in (dict(index=False), dict(property=[11, [0, "liveness"]]), dict(helper=""),
+                       dict(goal=dict(position=2, index=1)), dict(rank=42), dict(spec=[]), dict(digest="bad")):
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                corpus["shaped"](dict(self.result, spec_rank=self.proof | change))
+
+
 class Continuation(unittest.TestCase):
     key = ("formal/experimental/f0/frontend/cli/continuation.spock", "both")
     row = dict(outcome="safe", scope="projected", exclusions="fairness@2", constraints="-", states="3")
