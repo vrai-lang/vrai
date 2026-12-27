@@ -3,6 +3,12 @@ from cases import HERE
 
 # Stable ID, file stem, source predicate, source dependence.
 EXERCISES = {
+    "setting.init": ("settings", "initial_bound", "Reflection fixes the initial 1. Starting at 0 instead reaches 2 on the first step."),
+    "setting.next": ("settings", "unit_interval", "From 0 the toggle stays in the unit interval. The jump reaches 2."),
+    "setting.invariants": ("settings", "avoids_two", "Stuttering at 0 satisfies the invariant. Jumping to 2 breaks it."),
+    "model.extension": ("settings", "near_start", "The child replaces the failing step with a toggle. The grandchild restores it and breaks the inherited bound."),
+    "ModelEntry.Spec": ("settings", "stays_small", "Both specs start at 0. Only the second spec supplies a step to 2."),
+    "ModelEntry.Const": ("bindings", "narrow", "The first step subtracts 0 from WIDTH. A binding of 1 satisfies the bound and 2 breaks it."),
     "Item.Const": ("values", "permitted", "The declared ceiling accepts both 0 and 1 but rejects 2."),
     "ExprKind.If": ("values", "branch", "The toggle uses both arms. At 2 the nonzero arm fails."),
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),
