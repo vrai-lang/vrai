@@ -774,8 +774,12 @@ declaration still takes precedence over a built-in result constructor.
 These rules also apply inside blocks and `if` arms that return the
 function's result. In `if ready { let x = read()?; Some(x) } else { None }`,
 only the selected arm evaluates its bindings. A failed read returns from
-the function. This rule does not move a `?` out of a condition or a
-conditional used to compute a local value.
+the function.
+
+When a conditional computes a local value, either arm can end in a
+fallible expression. In `let cost = if free { 0 } else { read(n)? + fee };`,
+the free case skips the read. A failed read skips the addition and
+returns from the function. Only a successful arm binds `cost`.
 
 The reader follows `?` in tuple, sequence and set elements in source
 order. In a map it visits each key before its value. In
