@@ -811,6 +811,21 @@ def Row.join (p q : Row) (i : Nat) : Option Row := do
   let s := (Atom.scale m ⟨p.k, p.ts⟩).add (Atom.scale n ⟨q.k, q.ts⟩)
   some ⟨s.k, s.ts, List.zipWith (fun x y => m * x + n * y) p.weights q.weights⟩
 
+/-- For a large system, index bounds by the entire ordered term list.
+Keep the original position on ties. A stronger bound takes a new position,
+so reversing the surviving rows preserves the elimination order. -/
+private def indexedRows (rows : List Row) : List Row := Id.run do
+  let mut best : Std.HashMap (List (Int × Nat)) (Int × Nat) := {}
+  let mut kept : Array (Option Row) := #[]
+  for r in rows do
+    if r.ts.isEmpty then continue
+    if let some (k, i) := best[r.ts]? then
+      if k ≥ r.k then continue
+      kept := kept.setIfInBounds i none
+    best := best.insert r.ts (r.k, kept.size)
+    kept := kept.push (some r)
+  return kept.foldl (fun rs r => match r with | some x => x :: rs | none => rs) []
+
 /-- Fourier and Motzkin's elimination. The bounds of a finite cell need no weight, because
 `Cube.refutes` takes them into account. -/
 partial def eliminate (rows : List Row) : Option (List Nat) :=
@@ -820,12 +835,14 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
     -- Keep one row per term list, preserving the first witness on ties.
     -- A new term list can share the whole tail. Only a stronger bound
     -- needs to remove the old row before moving to the front.
-    let rows := rows.foldl (init := ([] : List Row)) fun kept r =>
-      if r.ts.isEmpty then kept else
-      let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
-      match kept.find? matchesRow with
-      | none => r :: kept
-      | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
+    -- A short list costs less to scan than to index. Both paths keep every winning row.
+    let rows := if rows.length > 64 then indexedRows rows else
+      rows.foldl (init := ([] : List Row)) fun kept r =>
+        if r.ts.isEmpty then kept else
+        let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
+        match kept.find? matchesRow with
+        | none => r :: kept
+        | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
     -- and keep first occurrence order, which breaks ties between equal costs.
     let (cells, counts) := Id.run do

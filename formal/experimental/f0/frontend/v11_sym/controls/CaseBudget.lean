@@ -33,6 +33,16 @@ private def repeatedBounds (j : Job) : IO Unit := do
     | throw (.userError "missed the contradiction between repeated bounds")
   unless ws == [0, 1, 0, 0, 1] && Case.check j.T (fun _ _ => false) deep x t do
     throw (.userError "the first strongest bound did not supply the refutation")
+  -- Both variables contradict their bounds. Strengthening x last puts
+  -- it first on a cost tie. Equal copies of y must not displace it.
+  let upperY : Atom := ⟨0, [(1, 1)]⟩
+  let facts := [bounds (-1), ⟨1, [(-1, 0)]⟩, upperY, ⟨1, [(-1, 1)]⟩, bounds 0] ++
+    List.replicate 128 upperY
+  let y : Ctx := ⟨⟨[.int, .int], facts⟩, []⟩
+  let some u@(.move (.absurd us) []) ← (refute (← IO.mkRef 0) y).run j
+    | throw (.userError "missed a contradiction in a large system")
+  unless us == [0, 1, 0, 0, 1] && Case.check j.T (fun _ _ => false) deep y u do
+    throw (.userError "large-system tie changed the chosen refutation")
 
 -- After its first child the wider split ties on live children, but it wins
 -- if both remaining children close. Its certificate must include all three.
