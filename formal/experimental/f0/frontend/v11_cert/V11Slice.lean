@@ -32,7 +32,7 @@ partial def Slots.quote : Slots → Expr
 
 instance : ToExpr Slots := ⟨Slots.quote, mkConst ``Slots⟩
 
-/-- States checked by one kernel theorem. Small theorems keep the kernel's caches small. -/
+/-- Grain for dividing files and for groups of action choices. A file can contain finer proofs. -/
 def grain : Nat := 7
 
 /-- `t_01` is the subtree at path `01`, `v_01` the state at its root, `c_01` the proof that it
@@ -66,6 +66,9 @@ def states : Kind where
   check := ``step
   sound := ``step_sound
   context := [mkConst `program]
+  -- Split while both children have multiple states. Each state retains
+  -- reductions for its successors, step properties and refinement checks.
+  batch := 4
 
 /-- The same table under constraints. The environment has `context` in place of `program`. -/
 def bounded : Kind := { states with
@@ -73,7 +76,8 @@ def bounded : Kind := { states with
   claim := ``FastC.Stepped
   check := ``FastC.step
   sound := ``FastC.step_sound
-  context := [mkConst `context] }
+  context := [mkConst `context]
+  batch := grain }
 
 private def Kind.writeTable (k : Kind) (path : String) (stop : String → Tree → Bool)
     (piece : String → String → Name) : CommandElabM Unit := do
@@ -110,7 +114,7 @@ elab "closureTable " path:str depth:num : command => do
   states.writeTable path.getString (fun s _ => s.length ≥ depth.getNat)
     (fun kind s => ns ++ .mkSimple (kind ++ s))
 
-/-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `grain` states. -/
+/-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `states.batch` states. -/
 elab "table " path:str : command => states.table path.getString
 
 /-- Constrained steps can check the full invariant on each excluded successor.

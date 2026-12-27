@@ -52,8 +52,8 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   the raw model. `FastC.safe` concludes `SafeC`.
 - `V11Slice`: names the tree piece by piece, proves contiguous slices in separate files, and
   joins them. Only `Covered.node` builds a larger claim, from two neighbours and the state between
-  them, so a gap, an overlap or a wrong order does not typecheck. Each kernel theorem covers at
-  most seven states, which keeps memory under 1 GB a process.
+  them, so a gap, an overlap or a wrong order does not typecheck. The plain table checks at
+  most four states per reduction so the kernel can release its cache between subtrees.
 - `V11Load`: `Bound` in pieces, for models whose `init` tries many choices. `loadR` is the term of
   the loader with a variable for its run of `init`, and equals the loader by definition. The run
   is then checked over consecutive values of the first choice. `Loads.bound` concludes `Bound`.
