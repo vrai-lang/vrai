@@ -334,4 +334,18 @@ theorem flagEq_disabled : SourceSem.step flagEqCtx (row 7 3 true) =
 theorem flagEq_fault : SourceSem.step flagEqCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Negated equality on Boolean operands still propagates the left fault.
+def flagNe : Graph := graph% "flagNe"
+def flagNeCtx := ((ready flagNe "calls").get (by decide +kernel)).1
+
+theorem flagNe_translates : Translates flagNe "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagNe "calls").get (by decide +kernel)) (by rfl')
+theorem flagNe_enabled : SourceSem.step flagNeCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem flagNe_disabled : SourceSem.step flagNeCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] false := by rfl'
+theorem flagNe_fault : SourceSem.step flagNeCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
