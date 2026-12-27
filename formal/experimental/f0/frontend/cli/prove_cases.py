@@ -39,6 +39,42 @@ def main(binary: Path, group: str = "") -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    if group in ("", "recurrence"):
+        source = Path(__file__).resolve().parents[1] / "v11_recurrence/controls.spock"
+        for model, premise in (("finished", "witnessed"), ("separate", "impossible"),
+                               ("implicit_idle", "unknown"), ("siblings", "unknown")):
+            partial = model == "siblings"
+            row = prove(source, model, exit_code=15 if partial else 0)
+            result = row["result"]
+            proof = row.get("conditional_recurrence")
+            need(proof == result["conditional_recurrence"] == result["receipt"]["conditional_recurrence"], row)
+            need(row["request"] == result["receipt"]["request"] == result["confined"]["request"], row)
+            need(result["receipt"]["statement"] == "RecurrenceStatementV11.Claim", row)
+            need(proof["condition"] == "each-guard-eventually-always" and proof["premise"] == premise, row)
+            closed = [(e["position"], e["index"]) for e in result["confined"]["properties"] if not e["open"]]
+            need(closed == [(proof["position"], proof["index"])] and proof["index"] == 0, row)
+            if partial:
+                need(row["status"] == "incomplete" and result["confined"]["properties"][1]["open"], row)
+                need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+            else:
+                need(result["status"] == "verified-full-constrained" and not row["omissions"], row)
+
+        # The human headline must qualify the proof even if the user never reads the JSON below it.
+        text = subprocess.run([binary, "prove", source, "--model", "separate", "--local", "--backend", "kernel"],
+                              capture_output=True, text=True, check=True).stdout.splitlines()[0]
+        need("constrained implication" in text and "each binding" in text and "impossible" in text, text)
+
+        for model in ("common", "stutter", "raw", "blocked", "trapped", "bad_goal", "malformed_guard"):
+            row = prove(source, model, exit_code=15)
+            need(row["status"] == "incomplete" and "conditional_recurrence" not in row, row)
+            result = row["result"]
+            # The fallback certifies safety. Neither the property nor fairness is settled.
+            need(result["status"] == "verified-projected", row)
+            need("conditional_recurrence" not in result and "conditional_recurrence" not in result["receipt"], row)
+            need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+        if group:
+            return
+
     if group in ("", "bounds"):
         # Spock evaluates each range bound as a constant in 64 bits, whatever varies and whatever is reached.
         plain = """const N: Nat;
@@ -167,12 +203,16 @@ model m {
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
             (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
              "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+            (stages.with_name("admissions.spock"), "admissions", "Holder", "2", "scanned",
+             "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
             (stages.with_name("clearances.spock"), "clearances", "Employee", "2", "cleared",
              "require !(exists c: Code { !(c in self.certs[i]) });",
              "require exists j: Employee { all c: Code { c in self.certs[j] } };", 1),
+            (stages.with_name("riders.spock"), "riders", "Rider", "2", "valid",
+             "require i == j;", "require true;", 3),
             (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
              "require all i: Inspector { !self.sealed[i] };",
              "require exists i: Inspector { !self.sealed[i] };", 2),
@@ -197,6 +237,19 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        # Outside the declared range, even a write that satisfies scanned must fail.
+        with tempfile.TemporaryDirectory() as temp:
+            invalid = Path(temp) / "invalid.spock"
+            control = stages.with_name("admissions.spock").read_text()
+            for value in (-1, 3):
+                invalid.write_text(control.replace("update(i, 2)", f"update(i, {value})"))
+                run = subprocess.run([binary, "check", invalid, "--model", "admissions", "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+                need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
+                refused = prove(invalid, "admissions", "Holder", exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")

@@ -156,6 +156,17 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+For a
+[conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence),
+the experimental `prove --backend kernel` headline identifies the constrained
+implication on admitted fair runs. For each binding, all steps after its own
+cutoff must take that action or stutter. Under that premise the goal recurs.
+In JSON, `conditional_recurrence` carries the same occurrence, condition
+and premise as `result.receipt.conditional_recurrence`.
+A proved implication with an impossible premise is vacuous. An open sibling
+keeps the overall request incomplete even when the implication is proved.
+The CLI recipe `prove-recurrence` exercises these cases.
+
 The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
 For `voucher_life_cycle::three_vouchers`, [updates by one worker](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries)
 leave every other voucher’s view unchanged. One voucher suffices to
@@ -180,6 +191,10 @@ that the map is total and that each lookup or update uses the same
 constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
 when each fixed key leads to a value whose equality survives restriction
 in both directions.
+
+For a literal map, the cutoff proof can instead check that the lookup
+key and every possible result survive restriction unchanged. A missing
+key still faults. This rule does not assume that the map is total.
 
 For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
 the cutoff can include witnesses from every visited element. Lean checks
@@ -236,6 +251,12 @@ element, so both can occur in guards and updates on this route.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.
+
+The experimental cutoff checker can keep [fixed integer ranges](../formal/experimental/f0/frontend/v11_family/README.md#fixed-integer-ranges)
+in each worker's state. Lean checks that the integer cases cover all
+writes and that each case passes the declared bounds at every worker
+count. The `prove-cutoff` recipe rejects writes past either endpoint,
+even when the authored invariant would allow them.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,

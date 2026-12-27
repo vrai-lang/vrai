@@ -3,8 +3,8 @@
 use crate::cloud_cmd::{CloudTargetArgs, Target};
 use crate::prove::scope;
 use crate::source_certificate::{
-    Disposition, Engine, FiniteBudget, LIMIT, Limits, Model, Reply, Run, graph, invoke, load_with,
-    selected,
+    Condition, ConditionalRecurrence, Disposition, Engine, FiniteBudget, LIMIT, Limits, Model,
+    Premise, Reply, Run, graph, invoke, load_with, selected,
 };
 use crate::suite::SuiteArgs;
 use anyhow::{Result, ensure};
@@ -191,15 +191,47 @@ enum Outcome {
 struct Answer {
     outcome: Outcome,
     result: Value,
+    // Keep this with the accepted answer. A late resource refusal replaces the
+    // answer but still uses the original request receipt.
+    conditional_recurrence: Option<ConditionalRecurrence>,
+}
+
+impl std::fmt::Display for ConditionalRecurrence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let condition = match self.condition {
+            Condition::EachGuardEventuallyAlways => {
+                "for each binding all sufficiently late steps take its action or stutter"
+            }
+        };
+        let premise = match self.premise {
+            Premise::Unknown => "unknown",
+            Premise::Witnessed => "witnessed",
+            Premise::Impossible => "impossible, so the implication is vacuous",
+        };
+        write!(
+            f,
+            "constrained implication proved for properties@{}[{}] on admitted fair runs. \
+             If {condition}, the goal recurs. Premise: {premise}",
+            self.position, self.index
+        )
+    }
 }
 
 impl Answer {
     fn open(why: impl Into<String>) -> Self {
-        Self { outcome: Outcome::Incomplete, result: json!({"reason":why.into()}) }
+        Self {
+            outcome: Outcome::Incomplete,
+            result: json!({"reason":why.into()}),
+            conditional_recurrence: None,
+        }
     }
 
     fn failed(error: anyhow::Error) -> Self {
-        Self { outcome: Outcome::Error, result: json!({"reason":error.to_string()}) }
+        Self {
+            outcome: Outcome::Error,
+            result: json!({"reason":error.to_string()}),
+            conditional_recurrence: None,
+        }
     }
 
     fn emit(&self, receipt: &Receipt, json: bool) -> u8 {
@@ -233,14 +265,17 @@ impl Answer {
         row["proved_scope"] = json!((code == 0).then_some(receipt.proof.scope));
         row["result"] = self.result.clone();
         if json {
+            if let Some(proof) = self.conditional_recurrence {
+                row["conditional_recurrence"] = json!(proof);
+            }
             println!("{row}");
         } else {
-            print!(
-                "{}: {} (experimental)\n{}",
-                receipt.model,
-                status,
-                scope::summary(&receipt.proof)
-            );
+            print!("{}: {status} (experimental)", receipt.model);
+            if let Some(proof) = self.conditional_recurrence {
+                print!(" | {proof}");
+            }
+            println!();
+            print!("{}", scope::summary(&receipt.proof));
             println!(
                 "requested: {}  constraints: {:?}",
                 receipt.requested.join(", "),
@@ -291,7 +326,7 @@ fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
     {
         result["witness"] = trace;
     }
-    Answer { outcome, result }
+    Answer { outcome, result, conditional_recurrence: reply.attested.conditional_recurrence }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -410,6 +445,7 @@ fn family(
     };
     Ok(Answer {
         outcome,
+        conditional_recurrence: None,
         result: json!({"detail":detail,"cpu_seconds":cpu,"peak_mb":peak,"witness":witness}),
     })
 }
@@ -531,7 +567,7 @@ fn smt(
         spock_smt::ProveOutcome::Error { .. } => Outcome::Error,
         _ => Outcome::Incomplete,
     };
-    Ok(Answer { outcome, result: json!(report) })
+    Ok(Answer { outcome, result: json!(report), conditional_recurrence: None })
 }
 
 fn execute(

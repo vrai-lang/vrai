@@ -85,11 +85,11 @@ diff --git a/spock/crates/spock_types/src/files.rs b/spock/crates/spock_types/sr
 diff --git a/spock/crates/spock_types/src/lower.rs b/spock/crates/spock_types/src/lower.rs
 --- a/spock/crates/spock_types/src/lower.rs
 +++ b/spock/crates/spock_types/src/lower.rs
-@@ -186,6 +186,7 @@ pub(crate) fn lower_files(
+@@ -211,6 +211,7 @@ pub(crate) fn lower_files(
      let display_name = model.filter(|_| !pairs.is_empty()).map(str::to_owned);
      let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
          .map_err(|d| vec![d])?;
 +    graph.observe();
-     let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
+     let scope = units(file, origin.path, &graph, &options).map_err(|d| vec![d])?;
      // Effect resolution consumes a name map. Keep every remaining trait choice
      // until short, full and aliased spellings can be compared by concrete ID.

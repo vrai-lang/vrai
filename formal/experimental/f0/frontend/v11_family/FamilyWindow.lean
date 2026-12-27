@@ -27,6 +27,7 @@ def fieldShapes : Sh → List Sh
   | .table s | .covered s => fieldShapes s
   | .keyed m s => .data (List.replicate m []) :: fieldShapes s
   | .set s => .set s :: fieldShapes s
+  | .range lo hi => [.range lo hi]
   | .bool | .atom => []
 def rowShapes : List (List Sh) → List Sh
   | [] => []

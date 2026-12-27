@@ -220,6 +220,7 @@ partial def kdOf : Sh → MetaM Kd
   | .table s => return .map (← kdOf s)
   | .covered _ => throwError "covered tables are only used for the cutoff deadlock proof"
   | .keyed _ _ => throwError "a map with fixed keys has no kind here"
+  | .range .. => throwError "an integer range has no kind here"
   | .data rows => do
     if rows.all (·.isEmpty) then return .enum rows.length
     let [row] := rows | return .variant
@@ -373,8 +374,9 @@ private def proveClauses (ns : Name) (m T : String) (task : Asked) : MetaM Unit 
   let list (field f : Name) (e : Lean.Expr) := every fun N => do
     mkEq (← mkAppM field #[← mkAppM ``Program.prog #[mkApp P N]]) (← mkAppM f #[N, e])
   let uniform ← mkAppM ``Uniform.mk #[← list ``Prog.funcs ``fills (← mkAppM ``Script.fs #[tE]), ← list ``Prog.acts ``fillAs (← mkAppM ``Script.ts #[tE]),
-    ← part ``Program.next nextE, ← part ``Program.invariants invs, ← part ``Program.bounded (mkConst ``Bool.false),
+    ← part ``Program.next nextE, ← part ``Program.invariants invs,
     ← part ``Program.deadlock stuck, ← part ``Program.terminal (toExpr (none : Option Nat))]
+  let plain ← part ``Program.bounded (mkConst ``Bool.false)
   let free ← every fun N => do mkEq (mkApp K N) (toExpr ([] : List Constraint))
   let yes := mkConst ``Bool.true
   let SE ← mkAppM ``Script.S #[tE]
@@ -404,7 +406,7 @@ private def proveClauses (ns : Name) (m T : String) (task : Asked) : MetaM Unit 
     evaluated (← mkEq (← mkAppM ``nth #[← mkAppM ``Script.ts #[tE], i]) (← mkAppM ``Option.some #[← mkAppM field #[tE]]))
   let settled := mkAppN (mkConst ``Settled.mk) #[tE, invs, nextE, initE, ← at_ nextE ``Script.next, ← at_ initE ``Script.init, declared,
     ← evaluated (← mkEq (← mkAppM ``Kd.full #[SE]) yes), ← evaluated (← mkEq (← mkAppM ``Script.fine #[tE]) yes), found]
-  let safe := mkAppN (mkConst ``safe_symbolic) #[mkConst ``atomElems, P, K, tE, nextE, initE, invs, uniform, free, settled]
+  let safe := mkAppN (mkConst ``safe_symbolic) #[mkConst ``atomElems, P, K, tE, nextE, initE, invs, uniform, plain, free, settled]
   declare (ns ++ `safe) (← safeGoal P K initE) safe true
   logInfo m!"symbolic-preservation (clauses={t.clauses.length}, inductive={more.length}, goals={goals.length}, moves={(certs.map Cert.size).foldl (· + ·) 0})"
 

@@ -263,7 +263,7 @@ private theorem comparable_eq {N is} (W : Win N is) :
     exact forall_congr' fun i => forall_congr' fun hi =>
       comparable_eq W (s := s) c (h i hi) (h' i hi)
   | .bool, _, _, _, _, c, r, r' | .atom, _, _, _, _, c, r, r'
-  | .data _, _, _, _, _, c, r, r' => rel_eq W c r r'
+  | .range .., _, _, _, _, c, r, r' | .data _, _, _, _, _, c, r, r' => rel_eq W c r r'
   | .table _, _, _, _, _, c, _, _ | .set _, _, _, _, _, c, _, _ => by cases c
 
 /-- Two values of one shape with equality preserved in both directions. -/
@@ -288,6 +288,10 @@ def setHint (i : Core → Option Sh) (a : Core) : Option Sh :=
     | .op _ [x, y] => i x <|> i y
     | _ => none
 
+private def fixedEntry (s : Sh) : V → Bool
+  | .con 0 [_, v] => s.still v
+  | _ => false
+
 def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o : Op) (es : List Core) (S : Sh) : Bool :=
   match o, es, S with
   | .put, [m, k, x], .table s => c m (.table s) && (c k .atom && c x s)
@@ -309,6 +313,10 @@ def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o :
   | .toMap, [.collect everyAtom (.list [.con 0 [.var 0, .lit v]])], .table s => deep && s.still v
   | .toMap, [.collect (.lit keys) (.list [.con 0 [.var 0, .lit v]])], .keyed size s =>
       deep && (keys.same (.list (@atoms atomElems size)) && s.still v)
+  -- Restricting the worker domain must leave the lookup key unchanged.
+  | .get, [.lit (.list rows), key], s => match i key with
+    | some t => t.flat && t.whole && rows.all (fixedEntry s)
+    | none => false
   | _, _, _ => false
 
 /-- These patterns inspect only the tag and introduce no locals. -/
@@ -521,6 +529,28 @@ private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s 
   normalized (fun e v m => (List.mem_append.mp m).elim ((a.1 e).2 v) ((b.1 e).2 v))
     (fun o v m => (List.mem_append.mp m).elim (a.2 o v) (b.2 o v))
 
+private theorem fixed_read (W : Win N is) {s : Sh} (x : V) :
+    ∀ {rows : List V}, rows.all (fixedEntry s) = true →
+      SameR (Rel N is s) (orFault (find x rows)) (orFault (find x rows))
+  | [], _ => trivial
+  | entry :: rows, h => by
+    rw [List.all_cons] at h
+    obtain ⟨e, t⟩ := Bool.and_eq_true_iff.mp h
+    unfold fixedEntry at e
+    split at e <;> try cases e
+    rename_i key v
+    rw [show V.con 0 [key, v] = pairOf key v from rfl, find_cons]
+    split
+    · exact still_rel W e
+    · exact fixed_read W x t
+
+private theorem literal_read (p : Prog) (M k : Nat) (env : List V) (rows : List V) (key : Core) :
+    eval p (k + 2) env (fill M (.op .get [.lit (.list rows), key])) =
+      (eval p (k + 1) env (fill M key)).bind fun x => orFault (find x rows) := by
+  rw [evalAt]
+  simp only [fill, fills, evalStep, evals_cons, eval]
+  cases (interp p (k + 1)).ev env (fill M key) <;> rfl
+
 theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
     (ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
   intro k le env env' R
@@ -665,6 +695,20 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
     rw [@const_map atomElems p size (k+1) env v (by omega),
       @const_map atomElems q size (k+1) env' v (by omega)]
     exact ⟨_, _, rfl, rfl, fun _ _ => still_rel W h.2.2⟩
+  · rename_i rows key s
+    split at h <;> try cases h
+    rename_i t info
+    simp only [Bool.and_eq_true] at h
+    have keyRel := say info
+    cases k with
+    | zero => trivial
+    | succ k =>
+      rw [literal_read, literal_read]
+      refine keyRel.bind fun x y r => ?_
+      have xx := still_rel W (s := t) (rel_still h.1.1 h.1.2 r).1
+      have same : y = x := (rel_eq W h.1.1 r xx).mp rfl
+      subst y
+      exact fixed_read W x h.2
   · cases h
 
 theorem ite_rel {c a b : Core} {S k env env'}

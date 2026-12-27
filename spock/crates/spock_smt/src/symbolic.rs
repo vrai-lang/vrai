@@ -266,7 +266,7 @@ fn check_symbolic_here(program: &Program, options: &SymbolicOptions) -> Symbolic
     }
 
     // Unroll step 0 (`s_0` from `init`).
-    let init_step_skolems = append_step(&enc, &mut base_script, &enc.init_branches, None, 0);
+    let init_step_skolems = append_step(&enc, &mut base_script, &enc.init_branches, None, 0, false);
     let mut step_branch_args: Vec<StepBranchArgs> = vec![init_step_skolems];
 
     // Check depth 0 (State types, invariants, initial_props).
@@ -341,7 +341,14 @@ fn check_symbolic_here(program: &Program, options: &SymbolicOptions) -> Symbolic
             return finish(options.depth, SymbolicOutcome::Ok, &session);
         }
         let prev = format!("s_{}", d - 1);
-        let args = append_step(&enc, &mut base_script, &enc.next_branches, Some(&prev), d);
+        let args = append_step(
+            &enc,
+            &mut base_script,
+            &enc.next_branches,
+            Some(&prev),
+            d,
+            options.solver == Solver::Z3,
+        );
         step_branch_args.push(args);
 
         match check_depth(
@@ -747,8 +754,37 @@ fn append_step_constraints(enc: &Encoded<'_>, script: &mut Source, d: usize) {
     }
 }
 
-/// Declares `s_{d}` and `act_{d}` and asserts that `(s_{d-1} -> s_{d})` is one of `branches`.
-/// Returns, per branch, the renamed argument `(name, ty, smt_expr)` for decoding, plus any
+/// For a concrete struct, each branch either writes a field or copies its
+/// projection. Keep the original relation for opaque successors, dense
+/// updates and abstract sorts (which need branch_state_eq's workaround).
+fn sparse_fields(enc: &Encoded<'_>, branches: &[Branch]) -> Option<Vec<String>> {
+    if branches.len() < 2 || enc.has_abstract_model() {
+        return None;
+    }
+    let id = enc.program.state;
+    let TypeDefKind::Struct(fields) = &enc.program.types[id.index()].kind else {
+        return None;
+    };
+    let copies: Vec<_> = (0..fields.len()).map(|i| format!("(T_{}_f{i} s_cur)", id.0)).collect();
+    // Each write introduces an ite in the common successor, even when
+    // another branch fires. Require copies to cover those tests in every
+    // branch, with a strict saving in at least one.
+    let mut sparse = false;
+    for b in branches {
+        let values = b.next_fields.as_ref()?;
+        if values.len() != copies.len() {
+            return None;
+        }
+        let copied = values.iter().zip(&copies).filter(|(v, c)| v == c).count();
+        let written = values.len() - copied;
+        if written > copied {
+            return None;
+        }
+        sparse |= written < copied;
+    }
+    sparse.then_some(copies)
+}
+
 /// Appends symbolic step `d` (`s_d`, `act_d`, and per-branch axioms/guards/updates) to `script`.
 fn append_step(
     enc: &Encoded<'_>,
@@ -756,11 +792,21 @@ fn append_step(
     branches: &[Branch],
     prev_state: Option<&str>,
     d: usize,
+    share_updates: bool,
 ) -> StepBranchArgs {
     writeln!(script, "(declare-const s_{d} {})", enc.state_sort);
     writeln!(script, "(declare-const act_{d} Int)");
     let mut disj = Vec::with_capacity(branches.len());
     let mut per_branch_args = Vec::with_capacity(branches.len());
+    let mut updates = prev_state.filter(|_| share_updates).and_then(|prev| {
+        let fields = sparse_fields(enc, branches)?;
+        Some(
+            fields
+                .into_iter()
+                .map(|copy| (replace_ident(&copy, "s_cur", prev), Vec::new()))
+                .collect::<Vec<_>>(),
+        )
+    });
 
     for (bi, b) in branches.iter().enumerate() {
         let tag = format!("d{d}_b{bi}");
@@ -784,10 +830,19 @@ fn append_step(
         if guard != "true" {
             parts.push(guard);
         }
-        let next = rename_all(b.next.clone());
-        let renamed_fields: Option<Vec<String>> =
-            b.next_fields.as_ref().map(|fs| fs.iter().map(|f| rename_all(f.clone())).collect());
-        parts.push(enc.branch_state_eq(&format!("s_{d}"), &next, renamed_fields.as_deref()));
+        if let (Some(fields), Some(values)) = (&mut updates, &b.next_fields) {
+            for ((copy, writes), value) in fields.iter_mut().zip(values) {
+                let value = rename_all(value.clone());
+                if value != *copy {
+                    writes.push((bi, value));
+                }
+            }
+        } else {
+            let next = rename_all(b.next.clone());
+            let renamed_fields: Option<Vec<String>> =
+                b.next_fields.as_ref().map(|fs| fs.iter().map(|f| rename_all(f.clone())).collect());
+            parts.push(enc.branch_state_eq(&format!("s_{d}"), &next, renamed_fields.as_deref()));
+        }
         disj.push(smt_and(&parts));
 
         let renamed_args =
@@ -796,6 +851,21 @@ fn append_step(
     }
 
     writeln!(script, "(assert {})", smt_or(&disj));
+    // Exactly one tag holds in the disjunction above. Under that tag
+    // each ite returns the selected branch's value, falling through to
+    // the old projection only when that branch copies it. Guards and
+    // Skolem axioms stay inside the corresponding disjunct.
+    if let Some(fields) = updates {
+        write!(script, "(assert (= s_{d} (mk_T_{}", enc.program.state.0);
+        for (copy, writes) in fields {
+            script.push(' ');
+            for (bi, value) in &writes {
+                write!(script, "(ite (= act_{d} {bi}) {value} ");
+            }
+            write!(script, "{copy}{}", ")".repeat(writes.len()));
+        }
+        writeln!(script, ")))");
+    }
     per_branch_args
 }
 
@@ -1556,7 +1626,7 @@ fn triage_single_cti(
             writeln!(base_script, "(assert {smt})");
         }
 
-        let init_skolems = append_step(enc, &mut base_script, &enc.init_branches, None, 0);
+        let init_skolems = append_step(enc, &mut base_script, &enc.init_branches, None, 0, false);
         if enc.state_typeok {
             writeln!(base_script, "(assert (typeok_{state_ty_idx} s_0))");
         }
@@ -1579,7 +1649,7 @@ fn triage_single_cti(
                 append_state_constraints(enc, &mut base_script, d - 1);
                 let prev = format!("s_{}", d - 1);
                 let skolems =
-                    append_step(enc, &mut base_script, &enc.next_branches, Some(&prev), d);
+                    append_step(enc, &mut base_script, &enc.next_branches, Some(&prev), d, false);
                 if enc.state_typeok {
                     writeln!(base_script, "(assert (typeok_{state_ty_idx} s_{d}))");
                 }
@@ -1604,7 +1674,8 @@ fn triage_single_cti(
                 }
                 append_state_constraints(enc, &mut query_tail, d);
                 let post_step = d + 1;
-                let _ = append_step(enc, &mut query_tail, &post_branches, Some(&s_d), post_step);
+                let _ =
+                    append_step(enc, &mut query_tail, &post_branches, Some(&s_d), post_step, false);
                 let checking_typeok = matches!(target, Some(TriageTarget::StateTypeOk));
                 if enc.state_typeok && !checking_typeok {
                     writeln!(query_tail, "(assert (typeok_{state_ty_idx} s_{post_step}))");
