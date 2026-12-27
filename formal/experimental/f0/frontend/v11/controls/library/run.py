@@ -427,6 +427,21 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("rational minimum rounds exactly", "", """let n = 0 - 9223372036854775807 - 1;
         Rational::from_int(n).round() == n""", SAFE, None),
     ("rational zero denominator still faults", "", "Rational::new(1, self.n - 2).den() > 0", FAULT, None),
+    ("text cluster boundaries use two scalars", "", """
+        let accent = Char::from_code(769).unwrap_or('x');
+        let s = String::from_chars(['e', accent]);
+        let i = self.n - 2;
+        s.len() == 2 && s.byte_len() == 3 && s[1] == accent &&
+        s.slice(0, i).concat(s.slice(i, 2)) == s &&
+        s.ends_with(accent.to_string()) && !s.contains("é")""", SAFE, None),
+    ("text cluster equality does not normalize", "", """
+        let accent = Char::from_code(769).unwrap_or('x');
+        let s = if self.n == 2 { "é" } else { "e".concat(accent.to_string()) };
+        s == "é" """, FALSE, None),
+    ("text cluster byte length is not a slice endpoint", "", """
+        let accent = Char::from_code(769).unwrap_or('x');
+        let s = String::from_chars(['e', accent]);
+        s.slice(0, self.n) == s""", FAULT, None),
     ("text indexes count scalars", "", """let s = "é水🦀a";
         s[self.n - 1] == s.chars()[self.n - 1] && s.slice(1, 3) == "水🦀" """, SAFE, None),
     ("text index past the end", "", '"é"[1] == \'a\'', FAULT, None),
