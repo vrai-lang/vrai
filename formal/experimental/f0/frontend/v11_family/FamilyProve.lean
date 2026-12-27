@@ -61,6 +61,7 @@ def unfill (n : Nat) : Core → Core
   | .list es => .list (unfills n es)
   | .ite c a b => .ite (unfill n c) (unfill n a) (unfill n b)
   | .let_ a b => .let_ (unfill n a) (unfill n b)
+  | .match_ e arms => .match_ (unfill n e) (unfillArms n arms)
   | .call f es => .call f (unfills n es)
   | .all d b => .all (unfill n d) (unfill n b)
   | .exists_ d b => .exists_ (unfill n d) (unfill n b)
@@ -69,6 +70,10 @@ def unfill (n : Nat) : Core → Core
 def unfills (n : Nat) : List Core → List Core
   | [] => []
   | e :: es => unfill n e :: unfills n es
+def unfillArms (n : Nat) : List (Pat × Option Core × Core) → List (Pat × Option Core × Core)
+  | [] => []
+  | (p, none, b) :: rest => (p, none, unfill n b) :: unfillArms n rest
+  | (p, some g, b) :: rest => (p, some (unfill n g), unfill n b) :: unfillArms n rest
 end
 
 mutual
