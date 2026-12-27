@@ -17,3 +17,7 @@ comprehension build lean dump:
 # Repeated starts in first-seen order and a fault in the final choice.
 choice build lean dump:
     "{{dump}}" choice.spock | LEAN_PATH="{{build}}/lib" "{{lean}}" -s65536 --run Starts.lean 1 0 2
+
+# Out-of-order and repeated initial states in the compiled reader. The build needs V11Search.
+unsorted build lean dump:
+    "{{dump}}" unsorted.spock | LEAN_PATH="{{build}}/lib" "{{lean}}" -s65536 --run Unsorted.lean
