@@ -10,3 +10,6 @@ controls build out spock dump:
 
 spec-controls build out dump:
     python3 -B spec_controls.py {{quote(build)}} {{quote(out)}} {{quote(dump)}}
+
+spec-command spock:
+    python3 -B spec_command.py {{quote(spock)}}

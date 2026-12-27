@@ -1,0 +1,68 @@
+// Tick is the fair goal. The extra 1 -> 2 edge changes the image without
+// taking tick and leaves tick enabled. A stutter-only edge test misses it.
+struct Meter { left: Int, }
+
+impl Meter {
+    action start() -> Meter { Meter { left: 3 } }
+    action tick(self) -> Meter {
+        require self.left > 0;
+        Self { left: self.left - 1 }
+    }
+    action raise(self) -> Meter {
+        require self.left == 1;
+        Self { left: 2 }
+    }
+    action move(self) -> Meter { any { self.tick(), self.raise() } }
+    action exit(self) -> Meter { Self { left: 4 } }
+    action escape(self) -> Meter { any { self.tick(), self.exit() } }
+    action broken(self) -> Meter { Self { left: 1 / (self.left - 3) } }
+    fn legal(self) -> Bool { 0 <= self.left && self.left <= 3 }
+    fn blocked(self) -> Bool { self.left == 3 }
+    fn rank(self) -> Int { self.left }
+    fn image(self) -> Meter { self }
+}
+
+spec watch {
+    init = Meter::start;
+    next = Meter::move;
+    fairness = [weakly_fair(Meter::tick)];
+}
+
+spec faulty {
+    init = Meter::start;
+    next = Meter::move;
+    fairness = [weakly_fair(Meter::broken)];
+}
+
+model good {
+    init = Meter::start;
+    next = Meter::tick;
+    fairness = [weakly_fair(Meter::tick)];
+    invariants = [Meter::legal];
+    inductive = [Meter::legal];
+    constraints = [Meter::legal];
+    refines = [watch via Meter::image];
+    rankings = [ranking(watch, [(Meter::rank, Meter::tick)])];
+    deadlock = false;
+}
+
+model increase {
+    ..good;
+    next = Meter::move;
+}
+
+model blocked {
+    ..good;
+    constraints = [Meter::blocked];
+}
+
+model raw_exit {
+    ..good;
+    next = Meter::escape;
+}
+
+model fault {
+    ..good;
+    refines = [faulty via Meter::image];
+    rankings = [ranking(faulty, [(Meter::rank, Meter::tick)])];
+}

@@ -173,9 +173,14 @@ def proof(job: Path, spec: bool = False) -> dict[str, tuple[set[str], str]]:
     return sources
 
 
-def replay(lib: Path, job: Path, seconds: float, budget: int, *, spec: bool = False) -> None:
+def replay(lib: Path, job: Path, seconds: float, budget: int, *, spec: bool = False,
+           settled: tuple[str, str] | None = None) -> None:
     lean = check.compiler()
     sources = proof(job, spec)
+    if settled is not None:
+        sources["Settled"] = ({"Verify"}, settled[0])
+        del sources["Audit"]
+        sources["SpecAudit"] = ({"Settled"}, settled[1])
     spent = [seconds]
 
     def compile_one(name: str) -> None:
@@ -188,7 +193,8 @@ def replay(lib: Path, job: Path, seconds: float, budget: int, *, spec: bool = Fa
     check.schedule({name: needs for name, (needs, _) in sources.items()}, compile_one, 1)
     if sum(spent) > budget:
         raise check.Refusal(check.overspent(budget))
-    print((job / "Audit.log").read_text().strip())
+    audit_log = "SpecAudit.log" if settled is not None else "Audit.log"
+    print((job / audit_log).read_text().strip())
     print(f"total CPU seconds {sum(spent):.2f}")
 
 

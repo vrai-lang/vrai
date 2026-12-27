@@ -1,0 +1,316 @@
+//! Independent comparison of the narrow declared spec proof with the request
+//! graph and the engine's lowering. Unsupported shapes keep the old routes.
+use crate::source_certificate::{Disposition, Engine, Invariants, Model, Place, Reply, last};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Proof {
+    digest: String,
+    request: Place,
+    spec: Vec<String>,
+    map: Vec<String>,
+    fairness: usize,
+    goal: Place,
+    rankings: usize,
+    index: usize,
+    rank: String,
+    helper: String,
+    property: Option<(usize, (usize, String))>,
+}
+
+pub(super) struct Expected {
+    proof: Proof,
+    constraints: Vec<(String, usize)>,
+    inductive: usize,
+}
+
+fn path(value: &Value) -> Option<Vec<String>> {
+    value["segments"].as_array()?.iter().map(|v| Some(v["text"].as_str()?.to_owned())).collect()
+}
+
+fn expr(value: &Value) -> Option<Vec<String>> {
+    path(&value["kind"]["Path"])
+}
+
+fn sequence(value: &Value) -> Option<&[Value]> {
+    Some(value["kind"]["Seq"].as_array()?.as_slice())
+}
+
+fn entries<'a>(file: &'a Value, kind: &str, name: &str) -> Option<&'a Value> {
+    file["ast"]["items"].as_array()?.iter().find_map(|item| {
+        let item = item.get(kind)?;
+        (item["name"]["text"] == name).then_some(item)
+    })
+}
+
+fn spec<'a>(files: &'a [Value], name: &[String]) -> Option<&'a [Value]> {
+    let (id, module) = name.split_last()?;
+    let file = if module.is_empty() {
+        files.first()?
+    } else {
+        files.iter().find(|f| f["module"] == module.join("::"))?
+    };
+    Some(entries(file, "Spec", id)?["entries"].as_array()?.as_slice())
+}
+
+// Model overrides retain the inherited slot. The linker prepends imported
+// constants and opens an included spec in place. Decline ambiguous overrides.
+fn slots<'a>(files: &'a [Value], name: &str) -> Option<Vec<&'a Value>> {
+    let file = files.first()?;
+    let mut chain = Vec::new();
+    let mut current = entries(file, "Model", name)?;
+    loop {
+        if chain.len() >= file["ast"]["items"].as_array()?.len() {
+            return None;
+        }
+        chain.push(current);
+        if current["base"].is_null() {
+            break;
+        }
+        current = entries(file, "Model", current["base"]["text"].as_str()?)?;
+    }
+    let mut result = Vec::new();
+    for f in files {
+        for item in f["ast"]["items"].as_array()? {
+            if !item["Const"]["value"].is_null() {
+                result.push(item);
+            }
+            if let Some(givens) = item["Use"]["givens"].as_array() {
+                result.extend(givens.iter().filter(|g| g.get("Const").is_some()));
+            }
+        }
+    }
+    for model in chain.into_iter().rev() {
+        for entry in model["entries"].as_array()? {
+            if let Some(include) = entry.get("Spec") {
+                result.extend(spec(files, &path(&include["spec"])?)?);
+            } else if let Some(key) = entry["Set"]["key"]["text"].as_str()
+                && let Some(old) = result.iter_mut().find(|v| v["Set"]["key"]["text"] == key)
+            {
+                *old = entry;
+            } else {
+                result.push(entry);
+            }
+        }
+    }
+    Some(result)
+}
+
+fn level(value: &Value) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
+    let [target, case] = value["kind"]["Call"]["args"].as_array()?.as_slice() else { return None };
+    let [pair] = sequence(&case["value"])? else { return None };
+    let [rank, helper] = pair["kind"]["Tuple"].as_array()?.as_slice() else { return None };
+    Some((expr(&target["value"])?, expr(rank)?, expr(helper)?))
+}
+
+pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expected> {
+    let m = &read.program.model;
+    if m.rankings.is_empty()
+        || !read.constrained()
+        || m.inductive.is_empty()
+        || read.reduced()
+        || !read.listed().is_empty()
+        || !m.hidden.is_empty()
+    {
+        return None;
+    }
+    let [request] = read.requests.as_slice() else { return None };
+    let [refinement] = m.refinements.as_slice() else { return None };
+    let [goal] = refinement.fairness.as_slice() else { return None };
+    let [fair] = m.fairness.as_slice() else { return None };
+    if [goal, fair].iter().any(|c| c.strong || !c.binders.is_empty() || c.changes.is_some()) {
+        return None;
+    }
+    let files = graph["files"].as_array()?;
+    let slots = slots(files, name)?;
+    let setting = |key: &str| slots.iter().position(|e| e["Set"]["key"]["text"] == key);
+    let value = |i: usize| Some(&slots.get(i)?["Set"]["value"]);
+    let position = slots.iter().position(|e| e.get("Refines").is_some())?;
+    let [entry] = slots.get(position)?["Refines"]["refinements"].as_array()?.as_slice() else {
+        return None;
+    };
+    let target = path(&entry["spec"])?;
+    let map = path(&entry["map"])?;
+    if target.last()? != last(&request.target) || map.last()? != last(read.name(request.map)) {
+        return None;
+    }
+    let goal_pos =
+        spec(files, &target)?.iter().position(|e| e["Set"]["key"]["text"] == "fairness")?;
+    let rankings = setting("rankings")?;
+    let levels = sequence(value(rankings)?)?.iter().map(level).collect::<Option<Vec<_>>>()?;
+    let index = levels.iter().position(|l| l.0 == target)?;
+    let (_, rank, helper) = levels.get(index)?;
+    let action = read.program.actions.get(fair.action.index())?;
+    if levels.len() != m.rankings.len()
+        || levels.len() != read.properties().len() + 1
+        || helper.last()? != last(&action.name)
+        || levels.iter().any(|l| &l.1 != rank || &l.2 != helper)
+        || m.rankings.get(index)?.property
+            != m.properties.get(request.init_property.checked_add(1)?)?.name
+    {
+        return None;
+    }
+    let property = match read.properties().as_slice() {
+        [] if setting("properties").is_none() => None,
+        [only] => {
+            let pos = setting("properties")?;
+            let [decl] = sequence(value(pos)?)? else { return None };
+            let named = expr(decl)?;
+            let at = levels.iter().position(|l| l.0 == named)?;
+            let property = &m.properties.get(*only)?.name;
+            if at == index
+                || last(property) != named.last()?
+                || m.rankings.get(at)?.property != *property
+            {
+                return None;
+            }
+            Some((pos, (at, named.last()?.clone())))
+        }
+        _ => return None,
+    };
+    let mut constraints = Vec::new();
+    for (key, count) in
+        [("constraints", m.constraints.len()), ("step_constraints", m.step_constraints.len())]
+    {
+        if count > 0 {
+            let i = setting(key)?;
+            if sequence(value(i)?)?.len() != count {
+                return None;
+            }
+            constraints.extend(std::iter::repeat_n((key.to_owned(), i), count));
+        }
+    }
+    constraints.sort_by_key(|s| s.1);
+    let proof = Proof {
+        digest: String::new(),
+        request: Place { position, index: request.occurrence },
+        spec: target,
+        map,
+        fairness: setting("fairness")?,
+        goal: Place { position: goal_pos, index: 0 },
+        rankings,
+        index,
+        rank: rank.last()?.clone(),
+        helper: helper.last()?.clone(),
+        property,
+    };
+    Some(Expected { proof, constraints, inductive: setting("inductive")? })
+}
+
+pub(super) fn agrees(reply: &Reply, mut expected: Expected) -> anyhow::Result<()> {
+    let a = &reply.attested;
+    let Disposition::VerifiedFullConstrained { engine: Engine::Induction, scope, .. } =
+        &reply.result
+    else {
+        anyhow::bail!("spec ranking strategy drift")
+    };
+    expected.proof.digest.clone_from(&reply.sent);
+    anyhow::ensure!(
+        a.spec_rank.as_ref() == Some(&expected.proof)
+            && matches!(a.receipt.as_ref().and_then(|r| r.invariants), Some(Invariants::Declared))
+            && a.inductive.as_ref().is_some_and(|i| i.position == expected.inductive)
+            && a.hidden.is_none()
+            && a.continuation.is_none()
+            && a.omissions.is_none()
+            && scope.constraints == expected.constraints
+            && scope.pending.is_empty()
+            && scope.omitted.is_empty(),
+        "spec ranking obligation drift"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_certificate::{
+        Attested, Disk, Entry, Receipt, Scope, Semantics, SourceRoot, Statement, Steps, complete,
+        graph, load,
+    };
+
+    #[test]
+    fn spec_rank_receipt_requires_every_occurrence_and_declared_invariant() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../spock/specs/ewd998.spock");
+        let text = std::fs::read_to_string(path).unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let input = Entry { path, source: &text, root: &root, files: &Disk };
+        let model = "small_live";
+        let read = load(input, model).unwrap();
+        let source = graph(input, model).unwrap();
+        let asked =
+            || expected(&source, model, &read).expect("the two source levels should resolve");
+        let sent = String::from("sent");
+        let proof = Proof {
+            digest: sent.clone(),
+            request: Place { position: 12, index: 0 },
+            spec: vec!["async_termination_detection".into(), "main".into()],
+            map: vec!["State".into(), "as_td".into()],
+            fairness: 5,
+            goal: Place { position: 2, index: 0 },
+            rankings: 13,
+            index: 0,
+            rank: "rank".into(),
+            helper: "system".into(),
+            property: Some((11, (1, "liveness".into()))),
+        };
+        let mut reply = Reply {
+            result: Disposition::VerifiedFullConstrained {
+                engine: Engine::Induction,
+                semantics: Semantics::Current,
+                scope: Scope {
+                    constraints: vec![("constraints".into(), 9)],
+                    omitted: vec![],
+                    pending: vec![],
+                },
+                step_properties: None,
+                handlers: None,
+                generics: None,
+                refinements: None,
+                confined: None,
+            },
+            attested: Attested {
+                receipt: Some(Receipt {
+                    request: sent.clone(),
+                    statement: Statement::SpecRank.claim().into(),
+                    invariants: Some(Invariants::Declared),
+                    continuation: None,
+                }),
+                inductive: Some(Steps {
+                    position: 8,
+                    names: vec!["type_ok".into(), "inv".into(), "qb".into()],
+                }),
+                spec_rank: Some(proof.clone()),
+                ..Attested::default()
+            },
+            sent,
+            engine_unanswered: false,
+        };
+        reply.attests().unwrap();
+        agrees(&reply, asked()).unwrap();
+        complete(&reply.result, &reply.attested, &read).unwrap();
+        for change in [
+            |p: &mut Proof| p.digest.clear(),
+            |p: &mut Proof| p.map.clear(),
+            |p: &mut Proof| p.spec.clear(),
+            |p: &mut Proof| p.goal.index += 1,
+            |p: &mut Proof| p.request.position += 1,
+            |p: &mut Proof| p.fairness += 1,
+            |p: &mut Proof| p.helper.clear(),
+            |p: &mut Proof| p.rank = "round".into(),
+            |p: &mut Proof| p.index = 1,
+            |p: &mut Proof| p.property = None,
+        ] {
+            let mut bad = proof.clone();
+            change(&mut bad);
+            reply.attested.spec_rank = Some(bad);
+            assert!(agrees(&reply, asked()).is_err());
+        }
+        reply.attested.spec_rank = Some(proof);
+        if let Disposition::VerifiedFullConstrained { scope, .. } = &mut reply.result {
+            scope.constraints.clear();
+        }
+        assert!(agrees(&reply, asked()).is_err());
+    }
+}

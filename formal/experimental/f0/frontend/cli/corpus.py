@@ -144,6 +144,7 @@ PARTS = {
     "confined": lambda v: isinstance(v, dict),
     "fair": lambda v: isinstance(v, dict),
     "behavior": lambda v: isinstance(v, dict),
+    "spec_rank": lambda v: isinstance(v, dict),
     "progress": lambda v: isinstance(v, dict),
     "handlers": lambda v: isinstance(v, list) and bool(v)
     and all(isinstance(h, dict) and set(h) == {"effect", "handler", "position"} for h in v),
@@ -172,6 +173,7 @@ SHAPES = {
         [["behavior"], ["handlers", "generics", "imports"]], ["step_properties", "refinements"]),
     "OrbitStatementV11.Claim": ([["symmetry"]], []),
     "RankingStatementV11.Claim": ([["ranking"]], []),
+    "SpecRankStatementV11.Claim": ([["spec_rank"]], []),
     "ProgressStatementV11.Claim": ([["progress"]], ["step_properties"]),
 }
 
@@ -271,6 +273,12 @@ def evidenced(result: dict) -> None:
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
     if "temporal" in result:
         assert result["engine"] == "finite", ("temporal replay requires finite evidence", result)
+    if "spec_rank" in result:
+        assert status == "verified-full-constrained" and result["engine"] == "induction", result
+        assert result["spec_rank"]["digest"] == result["receipt"]["request"], result
+        assert "inductive" in result and result["receipt"]["invariants"] == "declared", result
+        scope = result["scope"]
+        assert scope["constraints"] and not scope["omitted"] and not scope["pending"], result
     if "progress" in result:
         progress(result)
     if status == "assumptions-refuted":

@@ -56,8 +56,10 @@ GROUPS = (
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
+    ("../v11_within_rank", "WithinRank"),
+    ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 "
+                         "ProgressStatementV11 SpecRankStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
@@ -73,6 +75,7 @@ GROUPS = (
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
+    ("../v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
     (".", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
@@ -85,6 +88,7 @@ MANIFESTS = {
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
+    "SpecRankStatementV11.Claim": "p1_spec_rank.json",
     "ProgressStatementV11.Claim": "p1_progress.json",
     "OrbitStatementV11.Claim": "p1_orbit.json",
     "PastStatementV11.Claim": "p1_past.json",
@@ -366,6 +370,7 @@ def library(lean: Path) -> Path:
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
              "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("KeyRequest", "F0.V11.Sym.Make.KeyRequest.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
+WRITERS["proposerankedmap"] = ("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap")
 WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
 
@@ -2072,6 +2077,40 @@ def progress_line(job: Path, model: str, digest: str, attempt: dict, begun: floa
                 wall_s=round(monotonic() - begun, 1), **costs(job, progress=True))
 
 
+def declared_spec(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
+    """A complete constrained proof only. On refusal keep every ordinary route available."""
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        inputs = stage(job, request, digest)
+        if "original.json" not in inputs:
+            return None
+        (job / "bin").mkdir()
+        name = "proposerankedmap"
+        (job / "bin" / name).symlink_to(writer(lean, lib, name))
+        begun = monotonic()
+        script = HERE.parent / "v11_ranked_map/spec_run.py"
+        code, _ = limited([sys.executable, "-I", "-B", str(script), str(lib)], ATTEMPT_SECONDS,
+                          DISCOVERY_TIMEOUT, job / "spec.log", job, dict(os.environ), JOB_MEMORY)
+        if code:
+            logged(lambda: dict(model=request["model"], request=digest, route="spec_rank",
+                                status="unverified", reason=(job / "spec.log").read_text()[-500:],
+                                statement="-", wall_s=round(monotonic() - begun, 1), **costs(job)))
+            return None
+        if any((job / key).read_bytes() != data for key, data in inputs.items() if key != "graph.json"):
+            raise Refusal("spec ranking input drift")
+        proof = json.loads((job / "inventory.json").read_bytes())
+        receipt = dict(statement="SpecRankStatementV11.Claim", request=digest, invariants="declared")
+        inductive = proof.pop("inductive_")
+        constraints = proof.pop("constraints")
+        attested(receipt, inputs, inductive=inductive)
+        logged(lambda: dict(model=request["model"], request=digest, route="spec_rank",
+                            status="verified-full-constrained", reason="-", statement=receipt["statement"],
+                            wall_s=round(monotonic() - begun, 1), **costs(job)))
+        return dict(status="verified-full-constrained", semantics="v1.1", engine="induction",
+                    receipt=receipt, spec_rank=dict(proof, digest=digest), inductive=inductive,
+                    scope=dict(constraints=constraints, pending=[], omitted=[]))
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """Replay violations first. Past the finite cap, check an explicit induction argument
     before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
@@ -2082,6 +2121,9 @@ def check(request: dict, digest: str | None = None) -> dict:
     digest = digest or digest_of(request)
     found = request.get("engine")
     past = isinstance(found, dict) and "large" in found
+    if request.get("spec_rank") is True:
+        if result := declared_spec(lean, lib, request, digest):
+            return result
 
     def ordinary() -> dict:
         try:
@@ -2293,7 +2335,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"SpecAudit": "audit", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:

@@ -16,6 +16,33 @@ def run(build: Path, out: Path, dump: Path) -> None:
         replay(build / "lib", job, seconds, budget, spec=True)
 
     broken(build, out, dump)
+    edges(build, out, dump)
+
+
+def edges(build: Path, out: Path, dump: Path) -> None:
+    from spec_run import run as settle
+    entry = str((HERE / "controls/edges.spock").relative_to(ROOT))
+    for model, reason in (("good", None), ("increase", "edge: a step raises the rank"),
+                          ("blocked", "may stop a step of the helper"),
+                          ("raw_exit", "outside the constraints"),
+                          ("fault", "weak fairness does not follow")):
+        job = out / model
+        graph = export(job, entry, model, dump)
+        if reason is None:
+            (job / "original.json").write_bytes(graph)
+            (job / "bin").symlink_to(build / "bin")
+            settle(build / "lib", job)
+            (job / "SpecMutations.lean").write_bytes((HERE / "SpecMutations.lean").read_bytes())
+            check.compile_module(check.compiler(), build / "lib", job, "SpecMutations")
+            continue
+        try:
+            certify(build, job, graph, model, declarations(graph, model), spec=True)
+        except check.Refusal as error:
+            if reason not in str(error):
+                raise
+            print(f"{model} rejected ({reason})")
+        else:
+            raise SystemExit(f"unexpected proof of {model}")
 
 
 def broken(build: Path, out: Path, dump: Path) -> None:
