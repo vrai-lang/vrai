@@ -278,8 +278,15 @@ at each size through the cutoff stay the same. A successor that
 establishes the invariant independently can leave the input fields
 symbolic. For a guard known to return a Boolean, a smaller finite split requested
 by its body can go first. Every case still checks the entire action.
-Each alternative can split several inputs independently,
-dividing a fixed allowance among the children at each split. Lean
+A choice over two or more literals can share one proof
+for all choices when a fresh cell holding any member suffices to
+check the body. Lean verifies freshness, coverage and the guarantee
+of a successor, if used. This also applies inside a called action when
+Lean can evaluate the arguments and check the body with those bindings
+at the remaining depth. Each alternative can split several inputs independently,
+dividing a fixed allowance among the children at each split. If a
+local case still needs a split, the outer proof can first split on
+the input requested by the action in the original group. Lean
 checks all cases for safety. For these independent alternatives the
 kernel checks each split on a shared input in a separate proof part.
 When deadlock freedom is requested, at least one

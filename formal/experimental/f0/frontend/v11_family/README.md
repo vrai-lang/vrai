@@ -466,6 +466,13 @@ flag lets each case establish its own successor while the assignment
 bits stay local to the third action. Each split still covers the entire
 domain, with all alternatives checked again on every child.
 
+When a local case needs another split after spending its allowance,
+the outer proof can return to the first finite input the action needs
+in the original group. In [records](controls/records.spock) this
+decides which pair of revisions matters. Each pair then needs checking
+only in the case that uses it. The `prove-cutoff` recipe rejects
+letting a different clerk sign.
+
 The independent check and the joint check share the search allowance
 across all sizes. Either must cover the whole size it proves.
 
@@ -542,6 +549,23 @@ set. It checks this implication separately for every membership bit.
 In [archives](controls/archives.spock) rotating editions swaps the
 sets while keeping the featured article available. The `prove-cutoff`
 recipe rejects featuring an article other than the one published.
+
+An action choosing from two or more literals can check its body once
+using a fresh cell ranging over the list. Lean checks that the cell
+cannot affect the input state, earlier bindings or facts. It then
+instantiates the proof at each literal. If the check needs a particular
+choice, the evaluator can still check the alternatives separately.
+In [lamps](controls/lamps.spock) the two lamps receive the same
+indication at one crossing. The `prove-cutoff` recipe rejects sending
+it to lamps at different crossings.
+
+Choices in a called action can use the same checks. Lean verifies
+the argument values at the call site and checks the body in its own
+frame at the remaining depth. In [issued gates](controls/issued_gates.spock), a
+helper can issue a pass or cancel one. The issue action can share
+one proof across passes even though cancellation needs to inspect
+the old pass. The `prove-cutoff` recipe rejects recording a pass
+at a different gate.
 
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.

@@ -369,6 +369,12 @@ model m {
             (stages.with_name("heating.spock"), "heating", "Room", "2", "applied",
              "require i == j && self.actual[i] != self.desired[i];",
              "require self.actual[i] != self.desired[i];", 3),
+            (stages.with_name("records.spock"), "records", "Clerk", "2", "recorded",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("issued_gates.spock"), "gates", "Gate", "2", "accounted",
+             "require g == h;", "require true;", 3),
+            (stages.with_name("lamps.spock"), "lamps", "Crossing", "2", "paired",
+             "require i == j;", "require true;", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
