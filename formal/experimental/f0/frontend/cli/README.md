@@ -189,7 +189,9 @@ as a property or a request is open or `vacant` has an entry. [TASKS_W14_15.md](T
 
 A model whose fairness has binders or watches a view, and one that is changed by handlers, generic functions or imports, has
 all this in one place, `behavior`, with `properties`, `requests`, `fairness`, `vacant` and `lasso` as above. Its claim has one
-reading of the fairness for the properties and the requests. If a failing behavior of such a model needs a view, the CLI attempts none.
+reading of the fairness for the properties and the requests. For a counterexample under a `changes:` clause,
+the kernel also checks a closed set containing all starts. The model’s fairness must be defined throughout that set.
+For a failed fair refinement, the same check applies to the spec at the mapped states.
 
 If the model binds effects to local handlers, the result has them under `handlers`, in the order of the source, each
 with its `effect`, its `handler` and the `position` of the binding. The proof is about the normal form that
@@ -639,8 +641,9 @@ Those about chances go before all of these, and no other kind is ever beside the
 
 For a model whose fairness binds variables, the experimental selector can replay a failing lasso before
 searching a closure or trying induction. It requires a source property at the reported position, a matching
-`fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
-clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
+`fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources. When a clause watches
+a view, the selector also needs the engine’s state set for the closure check. See the `broad_lasso` and
+`fairness_views` groups of `just exercise-some`.
 
 The experimental behavior reader keeps every occurrence in `properties`, including repeated names. One expression
 without brackets occupies index zero. A one-state function literal tests the initial state. Both the behavior

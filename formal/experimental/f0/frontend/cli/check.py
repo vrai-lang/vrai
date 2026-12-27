@@ -1724,12 +1724,26 @@ def failure : RefineFailure := mapFailure% "map.json"
                            if plan["behavior"] else claimed(plan, FAILED_MAP + "failure", "violationR bound kernel_rfl%")))}
 
 
+def view_proofs(plan: dict) -> tuple[str, str, str]:
+    """Supply the model and (for a failed clause) goal view premises of the behavior claim."""
+    if not plan.get("viewClosure"):
+        return "", "(seesB_plain kernel_rfl%)", "(goalSeesB_plain kernel_rfl%)"
+    path = "clause.json" if plan["route"] == "clause" else "lasso.json"
+    closure = f"""def viewed : Tree := tree% "{path}"
+theorem viewStarts : behaving.program.starts.all viewed.has = true := kernel_rfl%
+theorem viewClosed : Clean behaving.program viewed viewed :=
+  (kernel_rfl% : clean behaving.program viewed viewed = true)
+"""
+    return (closure, "(seesB viewStarts viewClosed kernel_rfl%)",
+            "(goalSeesB viewStarts viewClosed kernel_rfl%)")
+
+
 def failed_property(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """A fair behavior that ends in a loop and breaks a property. It needs no closed set of states, and says nothing of
-    the states elsewhere. Again no other statement fits."""
-    return {"Verify": (set(), "def looping : Loop V := failingOn%\n" + bounded(plan, "") + claimed(
-        plan, ".refuted failingAt% looping", "violationB behavior_bound (seesB_plain kernel_rfl%) kernel_rfl%"
-        if plan["behavior"] else "violationT judged_bound kernel_rfl%"))}
+    """A fair behavior that ends in a loop and breaks a property."""
+    closure, sees, _ = view_proofs(plan)
+    proof = f"violationB behavior_bound {sees} kernel_rfl%" if plan["behavior"] else "violationT judged_bound kernel_rfl%"
+    return {"Verify": (set(), "def looping : Loop V := failingOn%\n" + bounded(plan, "") + closure +
+                       claimed(plan, ".refuted failingAt% looping", proof))}
 
 
 def missed(plan: dict) -> dict[str, tuple[set[str], str]]:
@@ -1753,12 +1767,13 @@ def rounded(plan: dict) -> dict[str, tuple[set[str], str]]:
 
 def failed_clause(plan: dict) -> dict[str, tuple[set[str], str]]:
     """The same for a clause of the fairness that a request asks for."""
+    closure, sees, goal = view_proofs(plan)
     if plan["behavior"]:
-        claim = claimed(plan, ".broken clauseAt% clausePlace% looping", "brokenB behavior_bound (seesB_plain kernel_rfl%) "
-                        "(goalSeesB_plain kernel_rfl%) kernel_rfl%")
+        claim = claimed(plan, ".broken clauseAt% clausePlace% looping",
+                        f"brokenB behavior_bound {sees} {goal} kernel_rfl%")
     else:
         claim = claimed(plan, ".refuted clauseAt% clausePlace% looping", "violationF fair_bound kernel_rfl%")
-    return {"Verify": (set(), "def looping : Loop V := clauseOn%\n" + bounded(plan, "") + claim)}
+    return {"Verify": (set(), "def looping : Loop V := clauseOn%\n" + bounded(plan, "") + closure + claim)}
 
 
 # A claim that covers the symmetry of the model. The kernel closes the representatives under every renaming, or replays

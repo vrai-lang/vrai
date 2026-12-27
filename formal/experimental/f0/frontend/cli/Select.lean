@@ -272,15 +272,19 @@ def certifyMap (s : Subject) (cert : RefineCertificate) : IO Unit := do
   finish (← s.packet (some (.map cert.failure)) cert.states.length) 0 [("route",toJson Report.Route.map.name)]
 
 /-- What a file has for some `properties` or `requests`, by their places. -/
-def forPlaces (s : Subject) (field : String) (all : List (Occurrence × List (String × Json))) : Json :=
-  .mkObj [("policy",F0.V11.policy), ("model",s.model),
-    (field,.mkObj (all.map fun (k, more) => (F0.V11.occurrenceKey k, .mkObj more)))]
+def forPlaces (s : Subject) (field : String) (all : List (Occurrence × List (String × Json)))
+    (views : Option Certificate := none) : Json :=
+  let header := match views with
+    | none => Json.mkObj [("policy",F0.V11.policy), ("model",s.model)]
+    | some cert => cert.toJson
+  header.setObjVal! field (.mkObj (all.map fun (k, more) => (F0.V11.occurrenceKey k, .mkObj more)))
 
 /-- A fair behavior on which a property fails. `s` has the claim about it. False if it cannot be reported by name. -/
-def certifyLasso (s : Subject) (k : Occurrence) (l : Loop V) : IO Bool := do
+def certifyLasso (s : Subject) (k : Occurrence) (l : Loop V) (views : Option Certificate := none) : IO Bool := do
   let .ok named := F0.V11.lassoReport s.graph s.model l | return false
-  write "lasso.json" (forPlaces s "properties" [(k,[("lasso",l.toJson)])])
-  finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0 [("route",toJson Report.Route.lasso.name)]
+  write "lasso.json" (forPlaces s "properties" [(k,[("lasso",l.toJson)])] views)
+  finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0
+    [("route",toJson Report.Route.lasso.name), ("viewClosure",toJson views.isSome)]
   return true
 
 /-- The same for a property of the past or a deadline, with the place where it fails. -/
@@ -305,11 +309,11 @@ def certifyWithin (s : Subject) : IO Bool := do
   | _ => return false
 
 /-- The same for a clause of the fairness that a request asks for. -/
-def certifyClause (s : Subject) (k : Occurrence) (i : Nat) (l : Loop V) : IO Bool := do
+def certifyClause (s : Subject) (k : Occurrence) (i : Nat) (l : Loop V) (views : Option Certificate := none) : IO Bool := do
   let .ok named := F0.V11.lassoReport s.graph s.model l | return false
-  write "clause.json" (forPlaces s "requests" [(k,[("lasso",l.toJson), ("clause",i)])])
+  write "clause.json" (forPlaces s "requests" [(k,[("lasso",l.toJson), ("clause",i)])] views)
   finish (← { s with lasso := some named }.packet (some (.clause k i)) l.states.length) 0
-    [("route",toJson Report.Route.clause.name)]
+    [("route",toJson Report.Route.clause.name), ("viewClosure",toJson views.isSome)]
   return true
 
 inductive Proposal where
@@ -1068,8 +1072,21 @@ private def separateProducts (verdict : F0.V11.JudgedT → F0.V11.Search.FoundT)
     proofs := proofs.push p.toJson
   return .arr proofs
 
-/-- The same for a source whose claim goes by the one reading of the fairness. A clause that watches a part of the state
-    has no failing behavior in a claim here, so what fails in a model with one stays open. -/
+/-- A watched view must answer even off the counterexample. Check the proposed state set
+before writing it for kernel replay. A plain lasso still needs no closure. -/
+private def withViews (model : String) (c : F0.V11.BehaviorContext) (states : Thunk (List V))
+    (goal : Option F0.V11.Goal) (emit : Option Certificate → IO Bool) : IO Bool := do
+  if c.model.views.isEmpty && goal.all (·.views.isEmpty) then return ← emit none
+  let states := states.get
+  if states.isEmpty then return false
+  let sorted := (states.toArray.qsort fun v w => v.cmp w == .lt).toList
+  let tree := F0.V11.build sorted
+  unless c.program.starts.all tree.has && F0.V11.clean c.program tree tree && c.sees tree do return false
+  if let some f := goal then
+    unless c.goalSees f.refined.at_ tree do return false
+  emit (some ⟨model, none, sorted⟩)
+
+/-- Properties and fair requests under a single reading of the model's fairness. -/
 def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : Json)
     (supplied : Option (Nat × Json)) : IO Bool := do
   let .ok c := F0.V11.readB s.graph s.model | return false
@@ -1083,20 +1100,22 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let words := ((lists.asked.map (·.1)).zip answers) ++ ((owing.map (·.request.at_)).zip heard)
   let word := fun (k : Occurrence) => ((words.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
   let claim := fun (out : BehaviorStatementV11.Outcome) => { s with behaving := some ⟨lists,out⟩ : Subject }
-  -- A fair violation needs only its own states. Recheck the source occurrence,
-  -- every edge including the closing one, and the expanded fairness before proposing it.
+  -- Recheck the source occurrence, every edge including the closing one, and the expanded fairness.
   let witness : Option (Occurrence × Loop V) := do
     let (i, raw) ← supplied
-    guard (c.model.views.isEmpty && answers[i]? == some "fails")
+    guard (answers[i]? == some "fails")
     let (k, _) ← lists.asked[i]?
     let l ← (F0.V11.engineLasso s.graph s.model raw).toOption
     guard (F0.V11.brokenT c.temporal k l)
     pure (k, l)
-  if let some (k, l) := witness then
-    if ← certifyLasso (claim (.refuted k l)) k l then return true
-  let states := match F0.V11.Hint.engineStates s.graph s.model found with
+  -- Plain supplied loops do not need the state set, even when the engine has one.
+  let closure := Thunk.mk fun _ => match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
+  let property := fun k l => withViews s.model c closure none (certifyLasso (claim (.refuted k l)) k l ·)
+  if let some (k, l) := witness then
+    if ← property k l then return true
+  let states := closure.get
   -- Mixed histories and pending refinements keep their existing routes.
   let recurring := lists.owed.isEmpty && lists.asked.all (·.2.judged)
   let responses := recurring && c.judged.any fun j =>
@@ -1188,8 +1207,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
       else gaps := s!"{key}: product needs {p.arcs.length} arcs, limit {arcs}" :: gaps
     | .refuted l =>
-      if c.model.views.isEmpty then
-        if ← certifyLasso (claim (.refuted j.at_ l)) j.at_ l then return true
+      if ← property j.at_ l then return true
     | _ => pure ()
   let mut requests : List (Occurrence × Json) := []
   -- Every judged request has to be safe for any of them to hold.
@@ -1199,8 +1217,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       match F0.V11.Search.judgeF c.fair states ways.get r.fair with
       | .holds p => requests := requests ++ [(r.refined.at_,p.toJson)]
       | .refuted i l =>
-        if c.model.views.isEmpty && r.views.isEmpty then
-          if ← certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l then return true
+        if ← withViews s.model c closure (some r)
+            (certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l ·) then return true
       | _ => pure ()
   let left := c.asks.filter fun (k, _) => !proofs.any (·.1 == k)
   let ks := (left.filter (·.2 matches .unsupported _)).map (·.1)
