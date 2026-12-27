@@ -6369,9 +6369,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     .max(0);
             return usize::try_from(size).ok().filter(|n| *n <= 8);
         }
-        let Type::Def(tid) = self.enc.p.tys[elem.index()] else { return None };
-        let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind else { return None };
-        (names.len() <= 8).then_some(names.len())
+        // Bound the full sort, including every payload of every variant.
+        // In particular, never narrow integer fields to their declared range.
+        let size = type_size(self.enc.p, &self.enc.const_ints, elem, false, &mut Vec::new());
+        usize::try_from(size.max).ok().filter(|n| *n <= 8)
     }
 
     fn inline_call_with<F>(

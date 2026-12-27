@@ -2440,3 +2440,35 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn set_recursion_counts_variants_and_payloads_without_narrowing_ranges() {
+    let check = |ty: &str, items: &str, expected: i64| {
+        let source = format!(
+            r#"
+            type Item = | Stop | Data({ty});
+            fn count(s: Set<Item>) -> Int {{
+                if s.is_empty() {{ 0 }} else {{
+                    let x = choose i in s {{ true }};
+                    1 + count(s - {{x}})
+                }}
+            }}
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: count({items}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.n == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome
+    };
+    let items = "{Data(true), Stop, Data(false)}";
+    assert_eq!(check("Bool", items, 3), ProveOutcome::Proved);
+    let wrong = check("Bool", items, 2);
+    assert!(matches!(wrong, ProveOutcome::Failed { .. }), "{wrong:?}");
+    let unbounded = check("0..=1", "{Stop, Data(0)}", 2);
+    assert!(matches!(unbounded, ProveOutcome::Error { .. }), "{unbounded:?}");
+}
