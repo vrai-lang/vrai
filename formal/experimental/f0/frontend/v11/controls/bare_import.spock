@@ -1,0 +1,16 @@
+// As bare_option.spock, for constructors that another file declares. A new name in the import changes nothing.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+use replies::{Answer, Some as Sure};
+
+struct State { answer: Answer, other: Option<Int> }
+
+impl State {
+    action init() -> State { State { answer: Sure, other: None } }
+    action next(self) -> State { let x: Answer = Sure; State { answer: x, other: Some(1) } }
+    fn sure(self) -> Bool { self.answer == Sure }
+    fn alone(self) -> Bool { self.other == None }
+}
+
+model sure { init = State::init; next = State::next; invariants = [State::sure]; }
+model alone { init = State::init; next = State::next; invariants = [State::alone]; }

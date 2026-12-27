@@ -176,10 +176,8 @@ def Env.value (s : Env) (p : Path) : Check Path := do
     if s.locals.contains x.text then return p
     if let some c ← s.ctor? x then return { p with segments := [c] }
     if s.builtin values x.text then return p
-  | [x, m] =>
-    if x.text == "Self" then
-      let some owner := s.receiver | throw "unbound Self"
-      return { p with segments := [x, ← s.member owner m] }
+  | [x, _] =>
+    -- `Self` before a member is a type of that name and not the receiver, so it resolves like any other.
     if s.params.contains x.text || s.builtin builtinTypes x.text then return p
   | _ => pure ()
   s.path (fun a => a.kind == .const || a.kind == .ctor || a.kind == .fn) p

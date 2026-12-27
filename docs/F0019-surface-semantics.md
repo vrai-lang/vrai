@@ -912,12 +912,18 @@ not inherit its signature.
 A source variant can declare constructors named `Some` and `None` beside an
 `Option`. In the experimental reader, `Reply::Some(x)` and `Reply::None`
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
-constructs an `Option`, as in Spock.
+constructs an `Option`, as in Spock. A bare `Some` or `None` without an
+argument needs an expected type, such as a field's or a parameter's.
+The reader refuses `let x = None;` and `Some == self.reply`, also when the
+constructor comes from another file or was imported under another name.
 
-A qualified constructor can name a variant declared as `type Self`.
-The experimental reader resolves `Self::Open` against that declaration.
+In front of a member, `Self` is a type of that name and never the receiver.
+The experimental reader resolves `Self::Open` and `Self::f(x)` against a
+declared `type Self`, even if the enclosing implementation has a function
+`Open` or `f`. Without that declaration it refuses them, as Spock does.
 A return type of `Self` and a `Self { ... }` record literal still refer
-to the enclosing implementation.
+to the enclosing implementation. An alias gives access to the constructors
+of its type and not to its functions.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.

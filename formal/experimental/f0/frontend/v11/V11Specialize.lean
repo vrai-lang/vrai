@@ -960,11 +960,9 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
       | none => constructor p
-    | [t, x] => match (named env t.text).bind (nth env.decls) with
-      | some (owner, _) => match callable (env.funcs ++ env.acts) owner x.text with
-        | some (_, f) => read owner f
-        | none => constructor p
-      | none => []
+    | [t, x] => match member env (env.funcs ++ env.acts) t.text x.text with
+      | some (_, f) => read t.text f
+      | none => constructor p
     | _ => []
 
 def Ctx.fieldWants (c : Ctx) (p : Path) : T (List (String × Ty)) := do
