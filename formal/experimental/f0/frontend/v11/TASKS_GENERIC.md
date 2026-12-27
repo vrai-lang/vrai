@@ -115,7 +115,7 @@ Rust accepts these, and they have no verdict here. The controls hold one of each
 - Generic functions or callbacks in a program of several files, or beside an import (control).
 - A closure in a local, a sequence or a result (controls). Rust gives such a value a meaning.
 - A function type as a type argument, or as a parameter of a function that is not generic (controls).
-- Generic functions as values, such as `map_seq(xs, id)` (control), and generic methods (control), actions and types.
+- Generic functions used outside a call or a callback, and generic methods (control), actions and types.
 - The specializer handles function values for sequence `map` and `fold`, and for `all` and `any` on
   sequences and sets. The elaborator also applies literals and named functions directly for set
   `map`, sequence `find`, and `filter`, `flat_map` and `count` on both. On maps it applies
