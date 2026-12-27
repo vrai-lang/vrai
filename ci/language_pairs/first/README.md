@@ -26,6 +26,12 @@ The [bound fairness](bound.spock) control removes the instance that forces
 a visit to 2. The [branch deadline](branch.spock) keeps 2 reachable but
 takes two steps instead of one.
 
+Run `just probe effect-handler function-constant` to check two reader fixes.
+The [handler](handler.spock) reads 1 with `One` and 2 with `Two`. The
+[function constant](function_const.spock) tests `n < 2` after a toggle or a
+jump. Both pairs now require `verified-full` on the good model and a replayed
+refutation of `State::safe` at slot 0 on the bad one.
+
 ## Reproductions at the base revision
 
 Each ID below selects the smallest pair in its file with `just probe ID`.
@@ -58,9 +64,7 @@ failure. The experimental command returns `unverified` on both sides.
 
 | ID | Source and reader diagnostic |
 |---|---|
-| effect-handler | [Returning the whole state after a read](handler.spock) gives “a step changes self, and init does not”. Changing the binding makes the read return 2. |
 | TraitKeyword.Trait | [A pure method on Int](trait_call.spock) gives “gap: declaration”. |
-| function-constant | [A function-valued constant](function_const.spock) gives “gap: type at 35”. |
 | generic-impl | [A generic accessor](generic_method.spock) stops at its receiver, “gap: expression at 327”. |
 | generic-struct | [A generic literal](generic_record.spock) gives “gap: expression at 292”. |
 | generic-variant | [A typed local](generic_sum.spock) gives “gap: type at 306”. |
