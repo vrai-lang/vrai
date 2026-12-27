@@ -556,22 +556,38 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
                 "rank.json")
 
 
+def last_obligation(log: Path) -> str:
+    """A killed writer can leave a partial line, or no log at all."""
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 8192))
+            tail = stream.read(8192)
+    except OSError:
+        return ""
+    for line in reversed(tail.split(b"\n")[:-1]):
+        label, _, site = line.partition(b"\t")
+        if label == b"obligation" and site.strip():
+            return ", last reported obligation: " + site.decode(errors="replace")[:400]
+    return ""
+
+
 def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copies: dict[str, bytes], out: str) -> None:
     """Run one writer. What it leaves is evidence for the kernel, and nothing else of it is read."""
     program, place = writer(lean, lib, named), job / named
     place.mkdir()
     for name, data in copies.items():
         (place / name).write_bytes(data)
+    log = job / (named + ".log")
     try:
-        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, job / (named + ".log"), place,
+        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, log, place,
                              dict(os.environ), WRITER_MEMORY)
     except subprocess.TimeoutExpired as error:
-        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds") from error
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds{last_obligation(log)}") from error
     except MemoryError as error:
-        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB") from error
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB{last_obligation(log)}") from error
     spend(job, named, cost)
     if code:
-        said = (job / (named + ".log")).read_text(errors="replace").strip()
+        said = log.read_text(errors="replace").strip()
         raise Refusal(f"no symbolic certificate: {said.rpartition('uncaught exception: ')[2][:8192]}")
     found = place / out
     if found.is_symlink() or not found.is_file():

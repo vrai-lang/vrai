@@ -519,6 +519,31 @@ class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
 
+    def test_writer_limit_reports_only_the_last_announced_obligation(self) -> None:
+        # A process can be killed before the writer emits a failure report.
+        for stop, cause in [(subprocess.TimeoutExpired("symhint", 1), "CPU seconds"), (MemoryError(), "MB")]:
+            for marker in ("", "obligation\tstart at sample.spock byte 20\nobligation\tstep at sample.spock byte 40\n"):
+                with self.subTest(cause=cause, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    job = Path(tmp)
+
+                    def interrupt(cmd, seconds, timeout, log, *args):
+                        log.write_text(marker + "obligation\tincomplete")
+                        raise stop
+
+                    written = self.check["written"]
+                    with mock.patch.dict(written.__globals__, writer=lambda *_: Path("symhint"), limited=interrupt):
+                        with self.assertRaises(self.check["Refusal"]) as caught:
+                            written(Path("lean"), job, job, "symhint", [], {}, "sym.json")
+                    message = str(caught.exception)
+                    self.assertIn(cause, message)
+                    self.assertNotIn("start at", message)
+                    self.assertNotIn("incomplete", message)
+                    if marker:
+                        self.assertIn("last reported obligation: step at sample.spock byte 40", message)
+                    else:
+                        self.assertTrue(message.endswith(cause), message)
+                    self.assertFalse((job / "sym.json").exists())
+
     def test_coverage_guard_can_record_module_limits(self) -> None:
         observer = runpy.run_path(str(HERE.parents[4] / "ci/coverage_guard/observe.py"))
         processes: list[dict] = []
