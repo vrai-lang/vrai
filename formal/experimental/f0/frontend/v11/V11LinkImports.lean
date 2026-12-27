@@ -144,7 +144,20 @@ def Env.path (s : Env) (ok : Symbol → Bool) (p : Path) : Check Path := do
     return ⟨[x, ← s.member sym.target m], p.span⟩
   | _ => throw "invisible qualified name"
 
-/-- Built-in names of values, and of types, that no unit declares. -/
+/-- Whether a type name stays as written because it is built in. The linked file reads it among the
+entry's declarations, which keep their names, so an entry that has such a name is refused elsewhere. -/
+def Env.keepsType (s : Env) (x : String) : Check Bool := do
+  if !(← s.scope.keepsType x) then return false
+  ensure (!F0.Modules.openTypes.contains x || s.scope.unit.symbols.any (·.key == x) ||
+    (s.names.lookup x).isNone) ("ambiguous type " ++ x)
+  return true
+
+/-- Whether the name before a member is built in. No declaration or import of the file has it. -/
+def Env.keepsOwner (s : Env) (x : String) : Check Bool := do
+  if !builtinTypes.contains x || s.scope.ownType x || s.scope.imports.any (·.alias == some x) then return false
+  s.keepsType x
+
+/-- Built-in names of values that no unit declares. -/
 def Env.builtin (s : Env) (xs : List String) (x : String) : Bool := xs.contains x && !s.keys.contains x
 
 def values : List String := "ranking" :: "when" :: builtinNames
@@ -155,7 +168,7 @@ def Env.type (s : Env) (p : Path) : Check Path := do
     if x.text == "Self" then
       ensure (s.receiver.isSome || s.inTrait) "unbound Self"
       return p
-    if s.builtin builtinTypes x.text then return p
+    if ← s.keepsType x.text then return p
   s.path (fun a => a.kind == .ty && !s.isTrait a.target) p
 
 def Env.trait (s : Env) (p : Path) : Check Path := s.path (fun a => a.kind == .ty && s.isTrait a.target) p
@@ -174,13 +187,16 @@ def Env.value (s : Env) (p : Path) : Check Path := do
   match p.segments with
   | [x] =>
     if s.locals.contains x.text then return p
+    if Link.keepsOption s.scope p then return p
+    if F0.Modules.optionCtor x.text then return ← s.path (·.kind == .const) p
     if let some c ← s.ctor? x then return { p with segments := [c] }
     if s.builtin values x.text then return p
   | [x, m] =>
     if x.text == "Self" then
       let some owner := s.receiver | throw "unbound Self"
       return { p with segments := [x, ← s.member owner m] }
-    if s.params.contains x.text || s.builtin builtinTypes x.text then return p
+    if s.params.contains x.text then return p
+    if ← s.keepsOwner x.text then return p
   | _ => pure ()
   s.path (fun a => a.kind == .const || a.kind == .ctor || a.kind == .fn) p
 
@@ -190,6 +206,8 @@ def Env.record (s : Env) (p : Path) : Check Path := do
     if x.text == "Self" then
       ensure s.receiver.isSome "unbound Self"
       return p
+    if F0.Modules.optionCtor x.text && s.ctors.any (·.key == x.text) &&
+        !s.scope.visible.any (fun a => a.key == x.text && a.kind == .ty) then return p
     if let some c ← s.ctor? x then return { p with segments := [c] }
   s.path (fun a => (a.kind == .ty && !s.isTrait a.target) || a.kind == .ctor) p
 
@@ -210,9 +228,11 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
         if binding then
           fresh x
           return (.mk k a, [x.text])
+        -- The type of the scrutinee says whose constructor this is.
+        if F0.Modules.optionCtor x.text then return (.mk k a, [])
         -- An arm can name a constructor of the scrutinee without importing it.
         -- Keep the owner explicit so a mismatch cannot turn into a binder.
-        if x.text.toList.head?.any Char.isUpper && x.text != "None" &&
+        if x.text.toList.head?.any Char.isUpper &&
             !s.locals.contains x.text && (Link.find s.scope.visible x.text).isNone then
           if let [c] := s.ctors.filter (·.key == x.text) then
             if let some owner := c.owner then
@@ -340,7 +360,7 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
     return .mapOf (← w.expr s a) (← w.expr s b) bs
   | .struct p ts fs base =>
     return .struct (← s.record p) (← ts.mapM (w.type s)) (← fs.mapM (w.field s)) (← base.mapM ev)
-  | .call f xs => return .call (← ev f) (← w.args s xs)
+  | .call f xs => return .call (← if ← s.scope.textCallee f then pure f else ev f) (← w.args s xs)
   | .method r m xs => return .method (← ev r) m (← w.args s xs)
   | .field e x => return .field (← ev e) x
   | .component e i a => return .component (← ev e) i a
