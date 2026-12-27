@@ -9,8 +9,8 @@ constant. `CountClaim g m o x lo hi` says the same of every graph that differs f
 integer from `lo` to `hi`. The constant may be the end of a range type, so this can be a claim about any number of processes.
 
 It is a claim beside the others and changes none. The graphs are those of `NumberStatementV11.withNumber`, and the reader is `readS` with
-its limits. A range with more than `mostValues` = 16,777,216 values has no elements for the reader, and an empty range is no type, so
-a claim about a range has two ends. They are parts of the claim. It also says whether deadlock is checked, as
+its limits. The reader refuses to enumerate a range with more than `mostValues` = 16,777,216 values.
+The claim names both ends of a nonempty interval of parameter values. It also says whether deadlock is checked, as
 `FamilyStatementV11.FamilyClaim` does.
 -/
 
