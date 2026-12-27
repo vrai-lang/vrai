@@ -175,6 +175,8 @@ model m {
              "require i == j;", "require true;", 3),
             (stages.with_name("ceilings.spock"), "ceilings", "Holder", "2", "respects_limit",
              "require self.ceiling[j] >= 1;", "require self.ceiling[i] >= 1;", 3),
+            (stages.with_name("training.spock"), "training", "Worker", "2", "recorded",
+             "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),

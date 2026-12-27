@@ -1,4 +1,5 @@
 import FamilyAvailable
+import FamilyRanges
 
 /-!
 # Quantifiers and actions on a view
@@ -42,14 +43,22 @@ own view at that shape, and the body is checked at the very same shape. -/
 def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
   (.bool :: localShapes Γ).find? fun s => vs.all s.still
 
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
-    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
-    Seen N Γ env l fun is env' => Q is (v :: env') := by
-  obtain ⟨k, js, e, len, show_⟩ := seen
-  refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
+theorem fixed_still {Γ s vs} (choice : fixedChoice Γ vs = some s) : ∀ v ∈ vs, s.still v = true := by
   unfold fixedChoice at choice
   have all := List.find?_some choice
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
+  exact List.all_eq_true.mp all
+
+theorem Seen.constant {N Γ env s v l Q} (same : Sh.still s v = true)
+    (seen : Seen N (s :: Γ) (v :: env) l Q) :
+    Seen N Γ env l fun is env' => Q is (v :: env') := by
+  obtain ⟨k, js, e, len, show_⟩ := seen
+  exact ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _
+    ⟨v, v, env, env', rfl, rfl, still_rel W same, r⟩⟩
+
+theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
+    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
+    Seen N Γ env l fun is env' => Q is (v :: env') :=
+  Seen.constant (fixed_still choice v mem) seen
 
 /-! ## Quantifiers -/
 
@@ -175,6 +184,12 @@ def fixedWidth (b : Bool) (w : Wd) : Nat → Wd
     let pass := w.lim (.ok (.bool b))
     ⟨lmax w.t (lplus pass u.t), lmax w.f (lplus pass u.f), max w.x (pass.getD 0 + u.x)⟩
 
+/-- Pay for at most `cap` continuing tests plus the final test. The
+actual list can be empty, so each bound is available even then. -/
+def boundedWidth (b : Bool) (w : Wd) (cap : Nat) : Wd :=
+  let paid := cap * (w.lim (.ok (.bool b))).getD 0
+  ⟨some (paid + w.t.getD 0), some (paid + w.f.getD 0), paid + w.x⟩
+
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
   (fixedChoice Γ vs).bind fun s => (body s).map fun w => fixedWidth b w vs.length
 
@@ -202,6 +217,14 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       | _, _, _ => none
     | .all (.lit (.list vs)) b => widFixed true Γ vs fun s => wid fs n (s :: Γ) b
     | .exists_ (.lit (.list vs)) b => widFixed false Γ vs fun s => wid fs n (s :: Γ) b
+    | .all (.op (.range inc) [a, z]) body => match n with
+      | m + 1 => (Interval.plan m Γ inc a z).bind fun (s, cap) =>
+        (wid fs n (s :: Γ) body).map fun w => boundedWidth true w cap
+      | 0 => none
+    | .exists_ (.op (.range inc) [a, z]) body => match n with
+      | m + 1 => (Interval.plan m Γ inc a z).bind fun (s, cap) =>
+        (wid fs n (s :: Γ) body).map fun w => boundedWidth false w cap
+      | 0 => none
     | .all d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else none
     | .exists_ d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else none
     | .call f es => match infs (inf n Γ) es, nth fs f with
@@ -298,7 +321,39 @@ private theorem fixed_stop (b : Bool) (w : Wd) (n : Nat) (r : Res V) :
     rw [e]
     exact .nat (Nat.le_max_left _ _)
 
-private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice Γ vs = some s)
+private theorem max_add_le {a b c : Option Nat} {n : Nat} (h : c.getD 0 ≤ n + a.getD 0) :
+    (lmax a (lplus b c)).getD 0 ≤ n + b.getD 0 + a.getD 0 := by
+  cases a <;> cases b <;> cases c <;> simp only [lmax, lplus, Option.getD] at * <;> omega
+
+private theorem bounded_cost (b : Bool) (w : Wd) {n cap : Nat} (len : n ≤ cap) (r : Res V) :
+    Most ((fixedWidth b w n).lim r) ((boundedWidth b w cap).lim r) := by
+  let pass := (w.lim (.ok (.bool b))).getD 0
+  have cost : ∀ m, ((fixedWidth b w m).t.getD 0 ≤ m * pass + w.t.getD 0) ∧
+      ((fixedWidth b w m).f.getD 0 ≤ m * pass + w.f.getD 0) ∧
+      (fixedWidth b w m).x ≤ m * pass + w.x := by
+    intro m
+    induction m with
+    | zero => cases b <;> simp [fixedWidth]
+    | succ m ih =>
+      simp only [fixedWidth, Nat.succ_mul]
+      refine ⟨max_add_le ih.1, max_add_le ih.2.1, ?_⟩
+      change max w.x (pass + _) ≤ _
+      omega
+  obtain ⟨t, f, x⟩ := cost n
+  have le := Nat.mul_le_mul_right pass len
+  rcases three r with rfl | rfl | ⟨h, _⟩
+  · intro k e
+    change (fixedWidth b w n).t = some k at e
+    rw [e] at t
+    exact ⟨_, rfl, show k ≤ cap * pass + w.t.getD 0 by simpa only [Option.getD] using Nat.le_trans t (Nat.add_le_add_right le _)⟩
+  · intro k e
+    change (fixedWidth b w n).f = some k at e
+    rw [e] at f
+    exact ⟨_, rfl, show k ≤ cap * pass + w.f.getD 0 by simpa only [Option.getD] using Nat.le_trans f (Nat.add_le_add_right le _)⟩
+  · rw [h, h]
+    exact .nat (Nat.le_trans x (Nat.add_le_add_right le _))
+
+private theorem list_seen (b : Bool) {n Γ vs body w s} (choice : ∀ v ∈ vs, Sh.still s v = true)
     (h : Shows P N (s :: Γ) n body w) {k} (le : n ≤ k) (env) :
     let f := fun (M : Nat) (e : List V) (v : V) => eval (P M) k (v :: e) (fill M body)
     Seen N Γ env ((fixedWidth b w vs.length).lim (quant b (f N env) vs)) fun is env' =>
@@ -317,7 +372,7 @@ private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice �
     intro mem
     have first : Seen N Γ env (w.lim (f N env v)) fun is env' =>
         SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
-      Seen.fixed choice (mem (List.mem_cons_self ..)) (h k le (v :: env))
+      Seen.constant (choice v (mem (List.mem_cons_self ..))) (h k le (v :: env))
     rw [List.length_cons]
     by_cases go : f N env v = .ok (.bool b)
     · rw [quant_go go]
@@ -342,6 +397,49 @@ private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : fixedChoice �
         exact ⟨c, rfl, rfl⟩
       · trivial
       · trivial
+
+private theorem bounded_seen (b : Bool) {n Γ d body w s cap k}
+    (agree : ∀ {is env env'}, Win N is → RelAll N is Γ env env' →
+      SameR (SameList s cap) (eval (P N) k env (fill N d)) (eval (P is.length) k env' (fill is.length d)))
+    (h : Shows P N (s :: Γ) n body w) (le : n ≤ k) (env) :
+    let run := fun (M : Nat) (e : List V) => (elements (eval (P M) k e (fill M d))).bind
+      (quant b (fun v => eval (P M) k (v :: e) (fill M body)))
+    Seen N Γ env ((boundedWidth b w cap).lim (run N env)) fun is env' =>
+      SameR (Rel N is .bool) (run N env) (run is.length env') := by
+  let f := fun M e v => eval (P M) k (v :: e) (fill M body)
+  let items := fun M e => eval (P M) k e (fill M d)
+  have same : ∀ is env', Win N is → RelAll N is Γ env env' →
+      SameR (SameList s cap) (items N env) (items is.length env') := fun _ _ => agree
+  change Seen N Γ env ((boundedWidth b w cap).lim ((elements (items N env)).bind (quant b (f N env)))) fun is env' =>
+    SameR _ ((elements (items N env)).bind (quant b (f N env))) ((elements (items is.length env')).bind (quant b (f is.length env')))
+  generalize items N env = r at same ⊢
+  cases r with
+  | fault | gap =>
+    all_goals
+      refine .always fun is env' W R => ?_
+      have t := same is env' W R
+      generalize items is.length env' = z at t ⊢
+      cases z <;> first | exact t.elim | trivial
+  | ok v =>
+    by_cases ok : ∃ xs : List V, v = .list xs ∧ xs.length ≤ cap ∧ ∀ x ∈ xs, s.still x = true
+    · obtain ⟨xs, rfl, len, valid⟩ := ok
+      refine (list_seen b valid h le env).mono (bounded_cost b w len _) fun is env' W R q => ?_
+      have t := same is env' W R
+      generalize items is.length env' = z at t ⊢
+      cases z <;> try exact t.elim
+      obtain ⟨ys, e, rfl, _⟩ := t
+      cases e
+      exact q
+    · have no : ∀ is env', Win N is → ¬RelAll N is Γ env env' := by
+        intro is env' W R
+        have t := same is env' W R
+        generalize items is.length env' = z at t
+        cases z <;> try exact t.elim
+        obtain ⟨xs, e, _, valid⟩ := t
+        exact ok ⟨xs, e, valid⟩
+      generalize (elements (.ok v)).bind (quant b (f N env)) = r
+      rcases three r with e | e | ⟨e, _⟩ <;> rw [e] <;>
+        exact .always fun is env' W R => (no is env' W R).elim
 
 private theorem quant_seen (b : Bool) {n Γ d body w w' k}
     (domain : quantDomain n Γ d = true) (h : Shows P N (.atom :: Γ) n body w)
@@ -772,14 +870,26 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact fixed_seen true choice (wid_seen T hu) (k := k + 1) (by omega) env
+      exact list_seen true (fixed_still choice) (wid_seen T hu) (k := k + 1) (by omega) env
     · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact fixed_seen false choice (wid_seen T hu) (k := k + 1) (by omega) env
+      exact list_seen false (fixed_still choice) (wid_seen T hu) (k := k + 1) (by omega) env
+    · split at h <;> try cases h
+      obtain ⟨⟨s, cap⟩, plan, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
+      exact bounded_seen true (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
+    · split at h <;> try cases h
+      obtain ⟨⟨s, cap⟩, plan, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
+      exact bounded_seen false (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
     · split at h <;> try cases h
       rename_i dom
       obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
