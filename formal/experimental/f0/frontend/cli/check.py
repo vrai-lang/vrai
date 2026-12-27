@@ -987,7 +987,7 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
         join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
   exact ⟨(FairPieces.indexes present{i}).1, {ways}⟩
-theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
+theorem checkedFair{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
   FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 {stations} images{i} kernel_rfl% {edges}
 """
     return parts, join
@@ -995,7 +995,7 @@ theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
 
 def with_request(plan: dict, i: int, step: str) -> str:
     if plan.get("fairPieces"):
-        return f"(Exists.elim checked{i} (fun _ proof => {step} proof))"
+        return f"(Exists.elim checkedFair{i} (fun _ proof => {step} proof))"
     checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
     return f"({step} (provesF_of {checks}))"
 
