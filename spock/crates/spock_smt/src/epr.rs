@@ -70,6 +70,8 @@ pub(crate) fn init_trivially_nonempty(program: &Program) -> bool {
                 if matches!(domain.as_ref(), Domain::Type(d) if k == d)
                     && small_interval(program, *k).is_some()
                     && (!restricted[v.index()]
+                        || matches!(program.tys[v.index()], Type::Set(et)
+                            if literal_interval(program,value) == Some(et))
                         || matches!(value.kind, ExprKind::Int(n)
                         if small_interval(program, *v).is_some_and(|r| r.contains(&n)))) => {}
             _ => return false,
@@ -718,7 +720,42 @@ fn index_function<'a>(program: &'a Program, m: &Expr, k: &'a Expr) -> Option<(&'
 }
 
 fn range_map(p: &Program, ty: Ty) -> bool {
-    matches!(p.tys[ty.index()],Type::Map(k,v) if integer_key_domain(p,k) && small_interval(p,v).is_some())
+    let Type::Map(k, v) = p.tys[ty.index()] else { return false };
+    integer_key_domain(p, k)
+        && (small_interval(p, v).is_some()
+            || matches!(p.tys[v.index()], Type::Set(et) if cell_interval(p) == Some(et)))
+}
+
+// Integer set literals have element type Int. Use a common interval for
+// every set-valued cell so that bit positions agree through calls and aliases.
+fn cell_interval(p: &Program) -> Option<Ty> {
+    let mut intervals = p.state_fields().iter().filter_map(|f| {
+        let Type::Map(_, v) = p.tys[f.ty.index()] else { return None };
+        let Type::Set(et) = p.tys[v.index()] else { return None };
+        matches!(p.tys[et.index()], Type::Range { .. }).then_some(et)
+    });
+    let first = intervals.next()?;
+    small_interval(p, first)?;
+    intervals.all(|t| t == first).then_some(first)
+}
+
+fn literal_interval(p: &Program, e: &Expr) -> Option<Ty> {
+    let ExprKind::Set(elems) = &e.kind else { return None };
+    let Type::Set(et) = p.tys[e.ty.index()] else { return None };
+    let ty = cell_interval(p)?;
+    if et != ty && !matches!(p.tys[et.index()], Type::Int) {
+        return None;
+    }
+    let interval = small_interval(p, ty)?;
+    elems.iter().all(|e| matches!(e.kind, ExprKind::Int(n) if interval.contains(&n))).then_some(ty)
+}
+
+fn empty_cell<'a>(p: &Program, e: &'a Expr) -> Option<&'a Expr> {
+    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &e.kind else { return None };
+    let ExprKind::Builtin(Builtin::Len, args) = &lhs.kind else { return None };
+    let [set] = args.as_slice() else { return None };
+    let Type::Set(et) = p.tys[set.ty.index()] else { return None };
+    (matches!(rhs.kind, ExprKind::Int(0)) && cell_interval(p) == Some(et)).then_some(set)
 }
 
 /// True when a map literal's keys are guaranteed distinct at compile time (0/1 entries, or
@@ -1029,6 +1066,12 @@ fn pattern_in_epr(p: &Pattern) -> bool {
 }
 
 fn expr_in_epr(program: &Program, e: &Expr) -> bool {
+    if let Some(set) = empty_cell(program, e) {
+        return expr_in_epr(program, set);
+    }
+    if literal_interval(program, e).is_some() {
+        return true;
+    }
     if closed_comparison(program, e).is_some() {
         return true;
     }
@@ -1041,7 +1084,7 @@ fn expr_in_epr(program: &Program, e: &Expr) -> bool {
     if let ExprKind::MapOf { domain, value, .. } = &e.kind
         && let Domain::Type(t) = domain.as_ref()
         && integer_key_domain(program, *t)
-        && matches!(value.kind, ExprKind::Int(_))
+        && (matches!(value.kind, ExprKind::Int(_)) || literal_interval(program, value).is_some())
     {
         return true;
     }
@@ -2394,6 +2437,10 @@ impl<'a> EprCtx<'a> {
     }
 
     fn eval(&mut self, e: &Expr, env: &FxHashMap<LocalId, Val>) -> Option<Val> {
+        if let Some(set) = empty_cell(self.p, e) {
+            let Val::Set { bits, .. } = self.eval(set, env)? else { return None };
+            return Some(Val::Bool(self.or_all(&bits).not()));
+        }
         if let Some(b) = closed_comparison(self.p, e) {
             return Some(Val::Bool(if b { self.lit_true } else { self.lit_false }));
         }
@@ -2631,6 +2678,7 @@ impl<'a> EprCtx<'a> {
             }
             ExprKind::Set(elems) => {
                 let Type::Set(elem_ty) = self.p.tys[e.ty.index()] else { return None };
+                let elem_ty = literal_interval(self.p, e).unwrap_or(elem_ty);
                 let keys = self.ground_keys(elem_ty)?;
                 let evaled: Vec<Val> =
                     elems.iter().map(|x| self.eval(x, env)).collect::<Option<_>>()?;
@@ -2966,9 +3014,15 @@ impl<'a> EprCtx<'a> {
         for (f, v) in self.p.state_fields().iter().zip(fields) {
             if range_map(self.p, f.ty) {
                 let Type::Map(_, vt) = self.p.tys[f.ty.index()] else { return None };
-                let interval = small_interval(self.p, vt)?;
                 let Val::Map { entries, .. } = v else { return None };
                 for (_, cell) in entries {
+                    if let (Type::Set(et), Val::Set { elem_ty, .. }) =
+                        (&self.p.tys[vt.index()], cell)
+                        && elem_ty == et
+                    {
+                        continue;
+                    }
+                    let interval = small_interval(self.p, vt)?;
                     let Val::Int(alts) = cell else { return None };
                     if alts.iter().any(|(n, _)| !interval.contains(n)) {
                         return None;
@@ -3669,6 +3723,38 @@ model false_goal { ..safe; inductive = [State::binary]; invariants = [State::zer
         }
         let escaped = load(&src.replace("self.x.update(p, 1)", "self.x.update(p, 2)"));
         assert_eq!(try_prove(&escaped, true), EprStatus::Fallback);
+        let p = load(src);
+        assert!(init_trivially_nonempty(&p));
+        assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }));
+    }
+
+    #[test]
+    fn set_valued_cells_check_every_read_choice() {
+        let src = include_str!("../../../specs/simple_regular.spock");
+        let load = |s: &str| load_inline(s, Some("eight"));
+        // Dropping either member would hide one of these violations.
+        let reader = r#"
+type Slot = 1..=2;
+struct State { cells: Map<Slot, Set<0..=1>>, bad: Bool }
+impl State {
+    action init() -> State { State { cells: {i -> {0,1} for i: Slot}, bad: false } }
+    action next(self) -> State {
+        any i: Slot { any n in self.cells[i] { Self { ..self, bad: n == TARGET } } }
+    }
+    fn ok(self) -> Bool { !self.bad }
+}
+model read { init = State::init; next = State::next; invariants = [State::ok]; }
+"#;
+        for target in ["0", "1"] {
+            let broken = load_inline(&reader.replace("TARGET", target), Some("read"));
+            let report = spock_engine::check(&broken, &spock_engine::Options::exact());
+            assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+            assert_eq!(try_prove(&broken, true), EprStatus::Fallback, "{target}");
+        }
+        let outside = load(&src.replace("self.x.update(p, {1})", "self.x.update(p, {1, 2})"));
+        assert_eq!(try_prove(&outside, true), EprStatus::Fallback);
+        let empty = load(&src.replace("self.x.update(p, {0, 1})", "self.x.update(p, {})"));
+        assert_eq!(try_prove(&empty, true), EprStatus::Fallback);
         let p = load(src);
         assert!(init_trivially_nonempty(&p));
         assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }));
