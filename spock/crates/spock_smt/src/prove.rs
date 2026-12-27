@@ -2227,7 +2227,94 @@ fn check_restarting<'t>(
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    let result = put(session, "", &task.body);
+    // Z3 may fail to construct a model for arrays of sequences. Retry the
+    // full query with a restricted pre-state. Only SAT transfers. Keep the
+    // original unknown and transcript for every other result.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.has_pre
+        && matches!(
+            task.kind,
+            ObligationKind::StepInductive | ObligationKind::StepType | ObligationKind::WellDefined
+        )
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+        && let Some(extra) = uniform_queue_maps(enc)
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+    {
+        let limit = if options.timeout.is_zero() {
+            Duration::from_secs(1)
+        } else {
+            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+        };
+        let query = format!("{}{extra}", task.body);
+        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query) {
+            *session = trial;
+            return (Ok(CheckSat::Sat), &task.body);
+        }
+    }
+    (result, &task.body)
+}
+
+/// For a state with a map of queues, try a pre-state where each small
+/// map is total with one symbolic value shared by its keys. A matrix
+/// shares its value across both dimensions. Queue lengths stay symbolic.
+fn uniform_queue_maps(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Ty, Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let fill = |map_ty: Ty, value: &str| -> Option<String> {
+        let Type::Map(key, ty) = p.tys[map_ty.index()] else { return None };
+        let keys: Vec<_> = match &p.tys[key.index()] {
+            Type::Range { lo, hi } => {
+                let (&start, &end) = (enc.const_ints.get(lo)?, enc.const_ints.get(hi)?);
+                if end.saturating_sub(start) >= 8 {
+                    return None;
+                }
+                (start..=end).map(crate::encode::smt_int).collect()
+            }
+            Type::Def(id)
+                if let TypeDefKind::Atoms(keys) = &p.types[id.index()].kind
+                    && keys.len() <= 8 =>
+            {
+                (0..keys.len()).map(|a| format!("T_{}_a{a}", id.0)).collect()
+            }
+            _ => return None,
+        };
+        let cv = enc.canonical_tys[ty.index()].0;
+        let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(map_ty));
+        for k in keys {
+            map = format!("(store {map} {k} (OptSome_{cv} {value}))");
+        }
+        Some(map)
+    };
+    let mut out = Source::default();
+    let mut rows = Vec::with_capacity(fields.len());
+    let mut has_queues = false;
+    for (i, field) in fields.iter().enumerate() {
+        let var = format!("uni_{i}");
+        if let Type::Map(_, inner) = p.tys[field.ty.index()] {
+            let (ty, cell) = if let Type::Map(_, val) = p.tys[inner.index()] {
+                (val, fill(inner, &var))
+            } else {
+                (inner, Some(var.clone()))
+            };
+            if let Some(map) = cell.and_then(|value| fill(field.ty, &value)) {
+                writeln!(out, "(declare-const {var} {})", enc.sort(ty));
+                rows.push(map);
+                has_queues |= matches!(p.tys[ty.index()], Type::Seq(_));
+                continue;
+            }
+        }
+        writeln!(out, "(declare-const {var} {})", enc.sort(field.ty));
+        rows.push(var);
+    }
+    if !has_queues {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, rows.join(" "));
+    Some(out.into_string())
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2689,6 +2776,43 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn queue_map_updates_can_violate_type_preservation() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/disruptor_spmc.spock");
+        let source = std::fs::read_to_string(path).expect("read Disruptor");
+        let program = spock_types::load_all(path, &source, Some("spmc")).expect("Disruptor");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| task.label == "State::begin_read preserves State types");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepType);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
     }
 
     #[test]

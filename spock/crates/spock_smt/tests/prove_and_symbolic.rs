@@ -56,6 +56,37 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn queue_map_updates_still_fail_for_distinct_channels() {
+    let source = r#"
+type Node = 1..=2;
+struct State { channels: Map<Node, Map<Node, Seq<Int>>>, bad: Bool }
+impl State {
+    action init() -> State {
+        State {
+            channels: { a -> { b -> if a == b { [] } else { [1] } for b: Node } for a: Node },
+            bad: false,
+        }
+    }
+    action step(self) -> State {
+        require self.channels[1][1].len() != self.channels[1][2].len();
+        Self { ..self, bad: true }
+    }
+    fn ok(self) -> Bool { !self.bad }
+}
+model mixed { init = State::init; next = State::step; invariants = [State::ok]; deadlock = false; }
+"#;
+    let program = load_inline(source, Some("mixed"));
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
