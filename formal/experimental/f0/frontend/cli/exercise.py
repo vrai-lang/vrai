@@ -4430,10 +4430,22 @@ theorem verified""").encode()
                 continue
             if name == "false-last":
                 self.rejected("false second value", "Leaf0 failed", check.prove, self.lean, self.lib, job, inputs)
-                assert "(kernel)" in (job / "Leaf0.log").read_text()
+                log = (job / "Leaf0.log").read_text()
+                assert "(kernel) application type mismatch" in log and "[V.bool true]" in log, log
+                assert "'Job.leaf1.first'" not in log, log
                 continue
             check.prove(self.lean, self.lib, job, inputs)
             assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "assumptions-checked"
+            # Whole-leaf reduction has the same verdict. Require the proof to use both halves.
+            (job / "QuantSplit.lean").write_text("""import Leaf0
+open Lean in
+run_cmd do
+  let some (.thmInfo thm) := (← getEnv).find? `Job.leaf1 | throwError "missing quantifier leaf"
+  let used := thm.value.getUsedConstants
+  unless used.contains `Job.leaf1.first && used.contains `F0.V11.Piece.quant_more do
+    throwError "unsplit quantifier leaf"
+""")
+            check.compile_module(self.lean, self.lib, job, "QuantSplit")
 
     def generics(self) -> None:
         """Generic functions and closures are proved on copies of them, and the claim is about the source."""
