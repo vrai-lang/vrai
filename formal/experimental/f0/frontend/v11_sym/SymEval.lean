@@ -1373,4 +1373,24 @@ def sinterp (p : Prog) (c : Cube) (fuel : Nat) : Sinterp :=
 
 def sev (p : Prog) (c : Cube) (n : Nat) : List Sv → Core → Sr := (sinterp p c n).ev
 
+/-- Compiled expression evaluation recurs directly. Build the action and
+test evaluators only on paths that use them. Inlining the same step lets
+the compiler discard the unused fields even on literals and variables. -/
+def sevLoop (p : Prog) (c : Cube) : Nat → List Sv → Core → Sr
+  | 0, _, _ => .need .stuck
+  | n + 1, env, e =>
+    let next : Sinterp := ⟨sevLoop p c n, fun xs a => (sinterp p c n).rn xs a,
+      fun xs b => (sinterp p c n).test xs b⟩
+    inline (sevStep p c next (fun d => sevLoop p d n) env e)
+
+@[csimp] theorem sev_loop : @sev = @sevLoop := by
+  funext p c n
+  induction n generalizing c with
+  | zero => rfl
+  | succ n ih =>
+    funext env e
+    rw [sevLoop]
+    simp only [← ih]
+    rfl
+
 end F0.V11.Sym
