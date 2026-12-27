@@ -582,7 +582,10 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   the existing fair refinement or behavior claim. A cycle in the smaller
   graph cannot refute the request. See `just exercise-some` group `fair_quotient`.
 * With expanded fairness the selector can also try a conjunction of `leads_to(P, Q)` responses with
-  state predicates. When changes can cycle, it groups states by atom values and stutter marks alone.
+  state predicates. Before building a layered product, the selector skips a conjunction of
+  recurrence or response formulas if its minimum arc count on even one state exceeds the
+  proof budget. Other properties and fair refinements remain eligible. See `layered_budget`.
+  When changes can cycle, it groups states by atom values and stutter marks alone.
   Each concrete state must have a path to a stutter where every fair action is disabled for this search
   to supply a continuation. The product checks the entire property, including every quantified instance.
   Other occurrences can remain open. See the `temporal_quotient`, `layered_behavior` and `cyclic_response`

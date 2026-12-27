@@ -638,6 +638,20 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
   | .refinement tr f => if c.selected.contains f.at_ then some ⟨s.model,f,tr⟩ else none
   | _ => none
 
+/-- A lower bound on the arcs of the one-piece product, before enumerating its truth vectors.
+    For a conjunction of recurrence and response properties, guess false for every inner
+    "always not q". Every outer body is then true at every state. Any constant choice for
+    the outer bits except all true gives a viable false start and carries along every step.
+    Each such choice therefore needs at least the stutter arc at every reachable state. -/
+private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
+  let parts := f.conjuncts
+  if parts.all (fun
+    | .always (.eventually q) => q.still
+    | .leadsTo p q => p.still && q.still
+    | _ => false) then
+    (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
+  else 0
+
 /-- The same bounded search for either reading of fairness. Only the statewise
     checker may use these proofs, since the arcs describe the quotient. -/
 private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
@@ -645,6 +659,9 @@ private def layered (c : TemporalContext) (states : List V) (holding : List F0.V
     List (Occurrence × Json) :=
   let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
   holding.filterMap fun j => do
+    -- Even a one-state quotient cannot fit an oversized conjunction.
+    -- Skip it before constructing truth vectors, without dropping siblings.
+    guard (requiredArcs j.form (Thunk.mk fun _ => 1) ≤ arcs)
     let p ← proof j
     guard (p.arcs.length ≤ arcs)
     pure (j.at_, p.toJson)
@@ -1010,20 +1027,6 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
       unless n.commits model steps.context do refuse "unsupported source: a step that can take an operation back"
     return { s with maps := some (maps,xs.map (·.1)) }
   | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
-
-/-- A lower bound on the arcs of the one-piece product, before enumerating its truth vectors.
-    For a conjunction of recurrence and response properties, guess false for every inner
-    "always not q". Every outer body is then true at every state. Any constant choice for
-    the outer bits except all true gives a viable false start and carries along every step.
-    Each such choice therefore needs at least the stutter arc at every reachable state. -/
-private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
-  let parts := f.conjuncts
-  if parts.all (fun
-    | .always (.eventually q) => q.still
-    | .leadsTo p q => p.still && q.still
-    | _ => false) then
-    (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
-  else 0
 
 /-- Check each recurring duty from every state. The bound is for the sum
 over the original property, including all the instances of a binder. -/
