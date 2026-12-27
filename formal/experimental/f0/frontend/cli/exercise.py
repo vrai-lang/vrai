@@ -446,7 +446,7 @@ class Exercise:
         # engine that is asked first.
         for name, settings in [("call", "expect = ok(State::within);"), ("other-word", "expect = nonsense;"),
                                ("pair", "expect = State::ok;"), ("list", "expect = [ok];"),
-                               ("bare-invariant", "expect = invariant;"),
+                               ("absent-step", "expect = step_property;"),
                                ("no-deadlock", "deadlock = false; expect = deadlock;"),
                                ("twice", "expect = ok; expect = ok;"),
                                ("view", "expect = ok; view = State::within;"),
