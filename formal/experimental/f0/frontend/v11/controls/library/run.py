@@ -236,6 +236,18 @@ fn calc(n: Int) -> Option<Int> { let x = read(n)?.1; Some(x) }
 fn read(n: Int) -> Option<S> { if n == 3 { None } else { Some(S { n: n + 1 }) } }
 fn calc(n: Int) -> Option<Int> { Some(read(n)?.n) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1) })", SAFE, None),
+    ("guarded operand skips both a fault and a missing value", HELP + """
+fn calc(n: Int) -> Option<Bool> { Some(n != 3 && 8 / (n - 3) < half(n)?) }
+""", "calc(self.n) == Some(self.n == 2)", SAFE, None),
+    ("guarded operand propagates None from an evaluated comparison", HELP + """
+fn calc(n: Int) -> Option<Bool> { Some(n == 2 || half(n)? > 0) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("guarded operand preserves the first fallible argument", HELP + """
+fn calc(n: Int) -> Result<Bool, Int> { Ok(n > 2 ==> low(n - 1)? < low(n)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok(true) } else { Err(3) })", SAFE, None),
+    ("guarded operand evaluates a fault before a reached None", HELP + """
+fn calc(n: Int) -> Option<Bool> { Some(n == 3 && 8 / (n - 3) < half(n)?) }
+""", "calc(self.n).is_some()", FAULT, None),
     ("conditional try skips None on true or", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }
