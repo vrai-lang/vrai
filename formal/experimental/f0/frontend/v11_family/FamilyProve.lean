@@ -166,7 +166,7 @@ def groupCases (mode : Cells.Mode) (p : Program) (s : Sym.Sv) : Nat → Sym.Cube
     | _ => failure
 
 def Model.groups (m : Model) (init b : Nat) : Option (List (Cells.Mode × Groups)) := do
-  guard (m.S.whole && cellShape m.S)
+  guard (cellShape m.S)
   let plan := (List.range b).mapM fun k => do
     let p := m.at_ (k + 1)
     guard (startsWell p (m.keep (k + 1)) init)
@@ -207,14 +207,12 @@ partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .no
   let e ← evaluated (← mkEq (mkAppN (mkConst ``more) #[m.SE, m.keepE, kE, uE]) (toExpr tail))
   m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.keepE, n', kE, uE, toExpr tail, e, all])
 
-def Model.startProof (m : Model) (init bE : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
+def Model.startProof (m : Model) (init bE : Lean.Expr) : MetaM Lean.Expr := do
   let yes := mkConst ``Bool.true
-  let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
   let starts ← withLocalDeclD `k (mkConst ``Nat) fun k => do
     let i ← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]
     mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P i, mkApp m.keepE i, init])
-  let starts ← evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
-  pure (whole, starts)
+  evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
 
 deriving instance ToExpr for Sym.Dom
 deriving instance ToExpr for Sym.Atom
@@ -243,7 +241,7 @@ partial def Model.groupPart (m : Model) (mode p s : Lean.Expr) (n : Nat) (c : Sy
   let cases ← evaluated (← mkEq (mkApp2 (mkConst ``Sym.Cube.casesOf) (toExpr c) (toExpr i)) (toExpr (some ds)))
   m.theorem_ goal (mkAppN (mkConst ``Cells.split_of) #[mode, p, s, prev, toExpr c, toExpr i, toExpr ds, e, cases, all])
 
-def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b : Nat) (groups : List (Cells.Mode × Groups)) : Proof Lean.Expr := do
+def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b extra : Nat) (groups : List (Cells.Mode × Groups)) : Proof Lean.Expr := do
   let parts ← groups.zipIdx.mapM fun ((mode, g), k) => do
     let l := Cells.layout (k + 1) m.S
     let size := toExpr (k + 1)
@@ -255,12 +253,13 @@ def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b : Nat) (group
     pure (mkAppN (mkConst ``Cells.verify_of) #[toExpr mode, p, s, toExpr n, toExpr c, part])
   withCurrHeartbeats do
   let bE := mkRawNatLit b
-  let eq ← mkEq (mkApp3 (mkConst ``Cells.grouped) m.P m.SE bE) (mkConst ``Bool.true)
+  let eq ← mkEq (mkApp3 (mkConst ``Cells.grouped) m.P m.SE (toExpr (b + extra))) (mkConst ``Bool.true)
   let test := mkApp2 (mkConst ``Cells.sizeTest) m.P m.SE
-  let small ← m.theorem_ eq (← allParts test (List.range b) parts)
-  let (whole, starts) ← m.startProof init bE
+  let small ← m.theorem_ eq (← allParts test (List.range (b + extra)) parts)
+  let room ← evaluated (← mkEq (mkApp (mkConst ``Cells.slots) m.SE) (toExpr (some extra)))
+  let starts ← m.startProof init bE
   let inv ← mkAppM ``Uniform.invariants #[uniform]
-  pure (mkAppN (mkConst ``Cells.sufficient) #[m.P, m.SE, invs, init, bE, inv, whole, starts, small])
+  pure (mkAppN (mkConst ``Cells.sufficient) #[m.P, m.SE, invs, init, bE, toExpr extra, inv, room, starts, small])
 
 def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) : Proof Lean.Expr := do
   let parts ← grown.mapM (m.deep b 0)
@@ -273,7 +272,8 @@ def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) 
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, part, all]
     tail := w :: tail
   let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, zero]) (toExpr tail))
-  let (whole, starts) ← m.startProof init bE
+  let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
+  let starts ← m.startProof init bE
   let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, toExpr tail, bE, e, all]
   let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, init, bE, whole, starts, steps]
   m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, init, bE]) value
@@ -315,10 +315,12 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
       keepE := mkAppN (mkConst ``retain) #[P, S, invs, toExpr rows], part := ns ++ `part }
   let code := candidate none
-  let (rows, b, checked) ← if let some groups := code.groups new.init b then do
-    let (proof, _) ← (code.cellProof init invs uniform b groups).run 0
+  let some extra := Cells.slots shape | no "the state has no fixed bound on stored atoms"
+  let (rows, b, checked) ← if let some groups := code.groups new.init (b + extra) then do
+    let (proof, _) ← (code.cellProof init invs uniform b extra groups).run 0
     pure (none, b, proof)
   else do
+    unless shape.whole do no "the grouped checks with stored atoms did not close"
     let (rows, b, code) ← match code.fails new.init b with
       | none => pure (none, b, code)
       | some (_, why) => do
@@ -340,8 +342,8 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, toExpr rows]) (toExpr (some b)))
   let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, toExpr rows, mkRawNatLit b, bounded, checked]
   declare (ns ++ `safe) (← safeGoal P K init) safe true
-  -- How it is proved. The kernel has just checked that `bound` gives this number.
-  logInfo m!"cutoff-enumeration (bound={b})"
+  -- Grouped checks add the storage allowance to the witness bound.
+  logInfo m!"cutoff-enumeration (bound={b + extra})"
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true

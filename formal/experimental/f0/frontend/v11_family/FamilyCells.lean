@@ -163,4 +163,111 @@ theorem covers_fields (k : Nat) : ∀ ss ws, ws ∈ valuesAll k ss → Covers in
     exact covers_cons (covers_layout k s v mem) (covers_fields k ss ws tail)
 end
 
+/-! ## Atoms stored in the state
+
+A direct reference cannot be projected away. Count the places that can
+hold one, then retain the actual occupants along with the step witnesses.
+A sum uses only one constructor. Fields of a record can all be occupied.
+Maps with a varying number of rows still need a view of every row. -/
+
+mutual
+def slots : Sh → Option Nat
+  | .atom => some 1
+  | .data rs => slotsAt rs
+  | s => if s.whole then some 0 else none
+def slotsAt : List (List Sh) → Option Nat
+  | [] => some 0
+  | r :: rs => (slotsAll r).bind fun x => (slotsAt rs).map (max x)
+def slotsAll : List Sh → Option Nat
+  | [] => some 0
+  | s :: ss => (slots s).bind fun x => (slotsAll ss).map (x + ·)
+end
+
+/-- A list of at most `n` atoms that suffices for every larger view. -/
+def Saved (N n : Nat) (p : List Nat → Prop) : Prop :=
+  ∃ js : List Nat, js.length ≤ n ∧ (∀ i ∈ js, i < N) ∧
+    ∀ is, Win N is → (∀ i ∈ js, i ∈ is) → p is
+
+theorem Saved.more {N n m} {p q : List Nat → Prop} (h : Saved N n p) (le : n ≤ m)
+    (f : ∀ is, p is → q is) : Saved N m q := by
+  obtain ⟨js, len, lt, see⟩ := h
+  exact ⟨js, Nat.le_trans len le, lt, fun is W sub => f is (see is W sub)⟩
+
+theorem Saved.both {N a b} {p q r : List Nat → Prop} (x : Saved N a p) (y : Saved N b q)
+    (f : ∀ is, p is → q is → r is) : Saved N (a + b) r := by
+  obtain ⟨xs, lx, tx, hx⟩ := x
+  obtain ⟨ys, ly, ty, hy⟩ := y
+  refine ⟨xs ++ ys, by rw [List.length_append]; exact Nat.add_le_add lx ly,
+    fun i h => (List.mem_append.mp h).elim (tx i) (ty i), fun is W sub => ?_⟩
+  exact f is (hx is W fun i h => sub i (List.mem_append_left _ h))
+    (hy is W fun i h => sub i (List.mem_append_right _ h))
+
+private theorem whole_saved {N n} {s : Sh} {v w}
+    (h : (if s.whole then some 0 else none) = some n) (r : Rel N (List.range N) s v w) :
+    Fits N s v ∧ Saved N n (fun is => ∃ u, u ∈ values is.length s ∧ Rel N is s v u) := by
+  split at h <;> cases h
+  rename_i whole
+  have fits := rel_left whole r
+  exact ⟨fits, [], Nat.le_refl _, by simp, fun _ W _ => view W whole fits⟩
+
+mutual
+theorem saved {N} : ∀ {s : Sh} {n v w}, slots s = some n → Rel N (List.range N) s v w →
+    Fits N s v ∧ Saved N n (fun is => ∃ u, u ∈ values is.length s ∧ Rel N is s v u)
+  | .atom, _, _, _, h, r => by
+    cases h
+    have eq := rel_own (s := .atom) rfl r
+    subst eq
+    refine ⟨r, ?_⟩
+    obtain ⟨j, i, at_, rfl, _⟩ := r
+    have lt := List.mem_range.mp (List.mem_of_getElem? at_)
+    refine ⟨[i], Nat.le_refl _, by simpa using lt, fun is _ sub => ?_⟩
+    obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp (sub i List.mem_cons_self)
+    have rel : Rel N is .atom (atomV i) (atomV k) := ⟨k, i, hk, rfl, rfl⟩
+    exact ⟨_, rel_values (s := .atom) rfl rel, rel⟩
+  | .data rs, _, _, _, h, r => by
+    obtain ⟨t, vs, ws, rfl, _, r⟩ := r
+    obtain ⟨fits, keep⟩ := savedAt (a := 0) h r
+    refine ⟨⟨t, vs, vs, rfl, rfl, fits⟩, keep.more (Nat.le_refl _) ?_⟩
+    rintro is ⟨us, m, rel⟩
+    exact ⟨.con t us, by simpa only [values, Nat.zero_add] using m, t, vs, us, rfl, rfl, rel⟩
+  | .bool, _, _, _, h, r | .set _, _, _, _, h, r | .table _, _, _, _, h, r
+  | .keyed _ _, _, _, _, h, r => whole_saved h r
+theorem savedAt {N} : ∀ {rs : List (List Sh)} {n t a vs ws}, slotsAt rs = some n →
+    RelAt N (List.range N) rs t vs ws → RelAt N (List.range N) rs t vs vs ∧
+      Saved N n (fun is => ∃ us, V.con (a + t) us ∈ valuesAt is.length a rs ∧ RelAt N is rs t vs us)
+  | [], _, _, _, _, _, _, r => r.elim
+  | row :: rs, _, 0, a, _, _, h, r => by
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨y, _, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨fits, keep⟩ := savedAll (ss := row) hx r
+    refine ⟨fits, keep.more (Nat.le_max_left _ _) ?_⟩
+    rintro is ⟨us, m, rel⟩
+    exact ⟨us, by simp only [valuesAt, List.mem_append, List.mem_map]; exact .inl ⟨_, m, rfl⟩, rel⟩
+  | _ :: rs, _, t + 1, a, _, _, h, r => by
+    obtain ⟨x, _, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨fits, keep⟩ := savedAt (rs := rs) (t := t) (a := a + 1) hy r
+    refine ⟨fits, keep.more (Nat.le_max_right _ _) ?_⟩
+    rintro is ⟨us, m, rel⟩
+    refine ⟨us, ?_, rel⟩
+    rw [show a + (t + 1) = a + 1 + t by omega]
+    exact List.mem_append_right _ m
+theorem savedAll {N} : ∀ {ss : List Sh} {n vs ws}, slotsAll ss = some n →
+    RelAll N (List.range N) ss vs ws → RelAll N (List.range N) ss vs vs ∧
+      Saved N n (fun is => ∃ us, us ∈ valuesAll is.length ss ∧ RelAll N is ss vs us)
+  | [], _, _, _, _, r => by
+    exact ⟨⟨r.1, r.1⟩, [], Nat.zero_le _, by simp, fun _ _ _ => ⟨[], by simp [valuesAll], r.1, rfl⟩⟩
+  | s :: ss, _, _, _, h, r => by
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v, w, vs, ws, rfl, _, a, b⟩ := r
+    obtain ⟨f, first⟩ := saved (s := s) hx a
+    obtain ⟨g, rest⟩ := savedAll (ss := ss) hy b
+    refine ⟨⟨v, v, vs, vs, rfl, rfl, f, g⟩, first.both rest ?_⟩
+    rintro is ⟨u, m, r⟩ ⟨us, m', r'⟩
+    refine ⟨u :: us, ?_, v, u, vs, us, rfl, rfl, r, r'⟩
+    simp only [valuesAll, List.mem_flatMap, List.mem_map]
+    exact ⟨u, m, us, m', rfl⟩
+end
+
 end F0.V11.Family.Cells

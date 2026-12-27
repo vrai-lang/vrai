@@ -233,6 +233,10 @@ A choice from a fixed literal domain can use the same value in every view
 when Lean checks that each value is preserved by restriction. A deadlock
 then needs evidence for every alternative, including every fixed subset
 when the choice ranges over a fixed powerset.
+A state can also store a worker directly in a record or enum field.
+Grouped checks reserve room for each stored reference in addition to
+the witnesses required for a bad step. A one-worker replay is available
+only when every state can be projected onto any one worker.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 For experimental requests, syntax errors exit 2. Invalid input, checker

@@ -132,18 +132,22 @@ def sizeTest (P : Nat → Program) (S : Sh) (k : Nat) : Bool :=
 def grouped (P : Nat → Program) (S : Sh) (b : Nat) : Bool :=
   (List.range b).all (sizeTest P S)
 
-theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b : Nat}
+theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b extra : Nat}
     (inv : ∀ N, (P N).invariants = invs)
-    (whole : S.whole = true)
+    (room : slots S = some extra)
     (starts : ((List.range b).all fun k => startsWell (P (k + 1)) (retain P S invs none (k + 1)) init) = true)
-    (small : grouped P S b = true) :
+    (small : grouped P S (b + extra) = true) :
     Sufficient P S (retain P S invs none) init b := by
-  refine ⟨whole, starts, ?_⟩
-  intro m localFilter k hk N v fits good is len W
-  obtain ⟨u, mem, rel⟩ := view W whole fits
+  refine ⟨fun h => (saved room h).1, starts, ?_⟩
+  intro m localFilter N v pos one fits good js valid size
+  obtain ⟨ids, len, lt, see⟩ := (saved room fits).2
+  have le : (js ++ ids).length ≤ b + extra := by rw [List.length_append]; omega
+  obtain ⟨is, W, sub, k, hk, eq⟩ :=
+    keep_few pos (fun i h => (List.mem_append.mp h).elim (valid i) (lt i)) le (by omega)
+  obtain ⟨u, mem, rel⟩ := see is W fun i h => sub i (List.mem_append_right _ h)
   have pre := (localFilter N v).1 good is W u rel
-  rw [len] at mem pre
-  refine ⟨u, rel, ?_⟩
+  refine ⟨is, W, fun i h => sub i (List.mem_append_left _ h), u, rel, ?_⟩
+  rw [eq] at mem pre ⊢
   obtain ⟨ρ, sat, eq⟩ := assignment (covers_layout _ _ _ mem)
   unfold grouped at small
   have ok := List.all_eq_true.mp small k (List.mem_range.mpr hk)
