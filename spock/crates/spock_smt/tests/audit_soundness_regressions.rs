@@ -2326,3 +2326,43 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn sequence_padding_stops_at_the_limit_and_preserves_the_prefix() {
+    let check = |next: &str, limit: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Cell = | Byte(Int) | Blank
+            fn extend(s: Seq<Cell>, n: Int) -> Seq<Cell> {{
+                if s.len() >= n {{ s }} else {{ extend({next}, n) }}
+            }}
+            struct State {{ data: Seq<Cell> }}
+            impl State {{
+                action init() -> State {{ State {{ data: extend([Byte(1)], {limit}) }} }}
+                action next(self) -> State {{ self }}
+                fn valid(self) -> Bool {{ self.data == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let push = "s.push(Blank)";
+    for (n, result) in [("3", "[Byte(1), Blank, Blank]"), ("0", "[Byte(1)]")] {
+        assert_eq!(check(push, n, result), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(push, "2", "[Blank, Blank]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(push, "1 / 0", "[Byte(1)]");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    for next in ["s", "s.push(Byte(1 / 0))"] {
+        let (pr, sym) = check(next, "2", "[Byte(1)]");
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}

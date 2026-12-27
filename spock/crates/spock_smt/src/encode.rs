@@ -530,6 +530,32 @@ pub(crate) fn typeok_flags(program: &Program) -> Vec<bool> {
     flags
 }
 
+// For every finite sequence and integer limit, max(0, limit - length)
+// decreases by one on the only recursive path. Restrict the appended
+// value to a leaf so it cannot hide another call or an evaluation fault.
+fn is_sequence_padding(fid: FnId, f: &spock_ir::Function) -> bool {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Ge, lhs, rhs) = &cond.kind else { return false };
+    let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind else { return false };
+    let ExprKind::Call(callee, args) = &otherwise.kind else { return false };
+    let [seq, n] = args.as_slice() else { return false };
+    let ExprKind::Builtin(Builtin::Push, push) = &seq.kind else { return false };
+    let [original, value] = push.as_slice() else { return false };
+    let same_seq = |e: &Expr| matches!(e.kind, ExprKind::Local(LocalId(0)));
+    let same_limit = |e: &Expr| matches!(e.kind, ExprKind::Local(LocalId(1)));
+    *callee == fid
+        && matches!(xs.as_slice(), [s] if same_seq(s))
+        && same_seq(then)
+        && same_seq(original)
+        && same_limit(rhs)
+        && same_limit(n)
+        && match &value.kind {
+            ExprKind::Ctor(_, _, fields) => fields.is_empty(),
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Atom(..) | ExprKind::Const(_) => true,
+            _ => false,
+        }
+}
+
 impl<'p> Encoder<'p> {
     fn new(p: &'p Program, standard_smt: bool) -> Self {
         let canonical_tys = compute_canonical_tys(p);
@@ -599,7 +625,7 @@ impl<'p> Encoder<'p> {
         self.emit_typeok_fns()?;
         self.define_consts()?;
 
-        // Emit non-recursive pure functions that don't require extra Skolem axioms.
+        // Emit eligible pure functions that need no auxiliary axioms.
         self.emit_functions()?;
 
         let state_ty = self.state_ty()?;
@@ -1486,7 +1512,7 @@ impl<'p> Encoder<'p> {
     }
 
     fn emit_functions(&mut self) -> Result<(), EncodeError> {
-        // Emit non-recursive functions that don't require extra Skolem axioms as `define-fun`,
+        // Emit pure functions that do not require extra Skolem axioms,
         // in topological call order.
         let n = self.p.fns.len();
         let mut visited = vec![false; n];
@@ -1518,9 +1544,16 @@ impl<'p> Encoder<'p> {
             self.fn_defined.insert(fid);
             return Ok(());
         }
-        if f.recursive || expr_needs_skolem(&f.body) {
+        let definition = if f.recursive {
+            if !is_sequence_padding(fid, f) {
+                return Ok(());
+            }
+            "define-fun-rec"
+        } else if expr_needs_skolem(&f.body) {
             return Ok(());
-        }
+        } else {
+            "define-fun"
+        };
         // Emit callees first.
         let mut callees = Vec::new();
         collect_callees(&f.body, &mut callees);
@@ -1536,6 +1569,11 @@ impl<'p> Encoder<'p> {
             env.insert(LocalId(i), pname);
         }
         let ret_sort = self.sort(f.ret);
+        // Permit the single decreasing self-call while encoding the body.
+        // If any check or auxiliary axiom is needed, withdraw the declaration.
+        if f.recursive {
+            self.fn_defined.insert(fid);
+        }
         let mut ctx = ExprCtx::new(self, &f.locals, env);
         let body = match ctx.expr(&f.body) {
             Ok(b)
@@ -1546,9 +1584,12 @@ impl<'p> Encoder<'p> {
             {
                 b
             }
-            _ => return Ok(()),
+            _ => {
+                self.fn_defined.remove(&fid);
+                return Ok(());
+            }
         };
-        writeln!(self.preamble, "(define-fun fn_{} ({params}) {ret_sort} {body})", fid.0);
+        writeln!(self.preamble, "({definition} fn_{} ({params}) {ret_sort} {body})", fid.0);
         self.fn_defined.insert(fid);
         Ok(())
     }
