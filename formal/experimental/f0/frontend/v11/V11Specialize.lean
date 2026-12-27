@@ -710,6 +710,13 @@ def Ctx.pass (go : Go) (c : Ctx) (ls : Locals) (ps : List String) (which : Expr 
       let (rest, found) ← c.pass go ls ps which rest found
       return ((e, t, done) :: rest, found)
 
+private def inferred (ps : List String) (found : Found) (x : String) : T (List Ty) :=
+  ps.mapM fun p => match lookup p found with
+    | some t => do
+      need (!anyIn (fun | .never => true | _ => false) depth t) s!"cannot infer type parameter {p} for {x}"
+      pure t
+    | none => throw s!"cannot infer type parameter {p} for {x}"
+
 /-- `call_generic_fn`. -/
 def Ctx.generic (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : FnItem) (types : Option (List TypeExpr))
     (args : List Arg) (s : Span) : T Expr := do
@@ -744,11 +751,7 @@ def Ctx.generic (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : FnItem
     -- A closure learns the types of its parameters from the other arguments.
     let (rows, found) ← c.pass go ls ps (!literal ·) rows found
     let (rows, found) ← c.pass go ls ps literal rows found
-    let ts ← ps.mapM fun p => match lookup p found with
-      | some t => do
-        need (!anyIn (fun | .never => true | _ => false) depth t) s!"cannot infer type parameter {p} for {x}"
-        pure t
-      | none => throw s!"cannot infer type parameter {p} for {x}"
+    let ts ← inferred ps found x
     let item ← instantiate c.free f ts s
     let es ← (rows.zip item.params).mapM fun ((_, _, done), p) => do
       let some (e, k) := done | throw "an argument that no pass read"
@@ -961,8 +964,29 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
     return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
+/-- Resolve a generic name only in a callback position. The payload fixes
+the input type. Only Option.filter also supplies a result type. -/
+private def Ctx.payloadCallback? (c : Ctx) (ls : Locals) (r : Expr) (m : String) (args : List Arg) :
+    T (Option Arg) := do
+  let [.mk none (.mk (.path ⟨[x], _⟩) s)] := args | return none
+  if (lookup x.text ls).isSome then return none
+  let some f := c.free.generic? x.text | return none
+  let input := match ← c.infer ls none r, m with
+    | .opt u, "map" | .opt u, "and_then" | .opt u, "filter"
+    | .res u _, "map" | .res u _, "and_then" | .res _ u, "map_err" => some u
+    | _, _ => none
+  let some input := input | return none
+  let [.mk _ paramTy _] := f.params | throw "callback arity"
+  let ps := f.typeParams.map (·.text)
+  let found ← learn ps depth paramTy input []
+  let found ← if m == "filter" then check (learn ps depth f.ret .bool found) else pure found
+  let item ← instantiate c.free f (← inferred ps found x.text) s
+  return some (.mk none (var s item.name.text))
+
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
+  if let some arg ← c.payloadCallback? ls r m.text args then
+    return .mk (.method r m [arg]) s
   -- A local function is already a closure variant. Let the receiver decide
   -- whether it is applied here before treating the argument as an escape.
   let g ← get

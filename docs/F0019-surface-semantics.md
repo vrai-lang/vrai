@@ -622,6 +622,11 @@ locally bound function. For example, a set can reuse a predicate in
 `filter` and `count`, and a map can apply a captured function to its values
 with `map_values`. An escaping closure still gives no verdict.
 
+For an unshadowed generic function passed to `Option` or `Result` methods,
+the reader infers its type arguments from the payload. For `map_err` this
+is the error type. For `filter` the predicate must also return `Bool`.
+The method applies the specialized function only on the matching arm.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
