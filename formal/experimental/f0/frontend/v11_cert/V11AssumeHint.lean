@@ -29,10 +29,13 @@ abbrev Planner := StateT (Array Nat) IO
 
 def fail {α} (why : String) : Planner α := throw (IO.userError why)
 
+private def elapsed (start : Nat) : Planner Nat := do
+  return ((← IO.monoNanosNow) - start) / 1000 + 1
+
 def timed {α} (f : Unit → α) : Planner (α × Nat) := do
   let start ← IO.monoNanosNow
   let r ← IO.lazyPure f
-  return (r, ((← IO.monoNanosNow) - start) / 1000 + 1)
+  return (r, ← elapsed start)
 
 def leaf (us : Nat) (r : Option V) : Planner Plan := do
   let id := (← get).size
@@ -75,6 +78,28 @@ theorem eval_nullary {p : Prog} {f : Nat} {b : Core} (h : nth p.funcs f = some b
     (k : Nat) (env : List V) : eval p (k + 1) env (.call f []) = eval p k [] b := by
   simp only [eval, interp, evalStep, evCall, evals, Res.bind, h, frame]
 
+private def finishOp (ev : Core → Res V) (o : Op) (rest : List Core) (first : Res V) : Res V :=
+  first.bind fun v => (evals ev rest).bind fun vs => apply o (v :: vs)
+
+theorem eval_first (p : Prog) (k : Nat) (env : List V) (o : Op) (x : Core) (xs : List Core) :
+    eval p (k + 1) env (.op o (x :: xs)) =
+      finishOp (eval p k env) o xs (eval p k env x) := by
+  simp only [eval, interp, evalStep, evals, finishOp]
+  cases (interp p k).ev env x <;> cases evals ((interp p k).ev env) xs <;> rfl
+
+/-- While timing an operator, note whether its first operand alone
+exceeded the threshold. The rest of the trial still runs as in eval_first. -/
+private def Setting.trial (s : Setting) (k : Nat) (env : List V) (e : Core) :
+    Planner (Res V × Nat × Bool) := do
+  if let .op o (x :: xs) := e then
+    let start ← IO.monoNanosNow
+    let ev := eval s.prog k env
+    let (first, us) ← timed fun _ => ev x
+    let r ← IO.lazyPure fun _ => finishOp ev o xs first
+    return (r, ← elapsed start, us > heavy)
+  let (r, us) ← timed fun _ => eval s.prog (k + 1) env e
+  return (r, us, false)
+
 mutual
 /-- `known` is the result, if the engine has said so. `measured` says the
 same evaluation has already required splitting. An indivisible expression
@@ -83,14 +108,16 @@ partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known 
     (measured := false) : Planner Plan := do
   let k + 1 := n | fail "fuel"
   if let some plan ← s.past k env e then return plan
+  let mut measuredFirst := false
   if (known.isNone && !measured) || !splits e then
-    let (r, us) ← timed fun _ => eval s.prog n env e
+    let (r, us, first) ← s.trial k env e
+    measuredFirst := first
     match r with
     | .gap g => unless splits e && tooMany g do fail (gapText g)
     | r => if us ≤ heavy || !splits e then return ← leaf us (← value r)
   match e with
   | .op o es =>
-    let (plans, vs) ← s.operands k env es
+    let (plans, vs) ← s.operands k env es measuredFirst
     let some vs := vs | return .operands none plans
     match o, vs with
     | .maps, _ => match apply o vs with
@@ -152,10 +179,12 @@ partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known 
     return .values (some (.list out.toList)) dom steps.toList
   | _ => fail "no rule"
 
-partial def Setting.operands (s : Setting) (n : Nat) (env : List V) : List Core → Planner (List Plan × Option (List V))
+partial def Setting.operands (s : Setting) (n : Nat) (env : List V) (args : List Core)
+    (measuredFirst := false) : Planner (List Plan × Option (List V)) :=
+  match args with
   | [] => return ([], some [])
   | e :: es => do
-    let plan ← s.go n env e none
+    let plan ← s.go n env e none measuredFirst
     let some v := plan.result | return ([plan], none)
     let (plans, vs) ← s.operands n env es
     return (plan :: plans, vs.map (v :: ·))
