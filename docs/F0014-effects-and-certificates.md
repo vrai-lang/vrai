@@ -100,6 +100,11 @@ A consuming action of a plain trait can return `(Self, data)` or
 the reader which local owns the instance. The other component must be
 ordinary data. Effects still require the instance first.
 
+A non-spec function on a plain trait can take `self` by value and
+return the instance to the client. The caller must use the new binding
+and cannot read the old field again. The function does not commit the
+step, so a guard may still follow it if no earlier action committed.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
