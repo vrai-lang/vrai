@@ -639,9 +639,19 @@ private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Sha
   unfold Machine.operandHint
   split <;> first | decide | assumption
 
+theorem branchDirect {g a b p q r sp} (arm : Direct l a) :
+    Direct l (Flat.branch g a b p q r sp) := by
+  have scalar : Machine.localRecord l (Flat.branch g a b p q r sp) = false := by
+    rw [Flat.branch,Machine.localRecord,arm.1] <;> rfl
+  refine ⟨scalar,rfl,?_⟩
+  intro recv xs
+  unfold Flat.branch at *
+  rw [Machine.actionValue,scalar] <;> rfl
+
 -- The source infers a conditional from the first arm unless it needs
 -- contextual typing. Check only the shape used for that decision.
 private def independent : Expr → Bool
+  | .mk (.if_ _ (.mk [] a _) (some (.mk (.block (.mk [] _ _)) _))) _ => independent a
   | .mk (.int _) _ | .mk (.bool _) _ | .mk (.path ⟨[_],_⟩) _
   | .mk (.field (.mk .selfValue _) _) _ | .mk (.quant ..) _
   | .mk (.binary ..) _ | .mk (.unary ..) _ => true
@@ -649,10 +659,20 @@ private def independent : Expr → Bool
 
 private theorem independentArm (ok : independent e = true) :
     Direct l e ∧ ∀ i, SourceSem.needsContext i e = false := by
-  unfold independent at ok
-  split at ok <;> first
-    | contradiction
+  induction e using independent.induct
+  · rename_i ih
+    rw [independent] at ok
+    obtain ⟨direct,closed⟩ := ih ok
+    refine ⟨branchDirect direct,?_⟩
+    intro i
+    cases i with
+    | zero => rfl
+    | succ n => simp [SourceSem.needsContext,closed n]
+  all_goals first
     | exact ⟨⟨rfl,rfl,fun _ _ => rfl⟩,fun i => by cases i <;> rfl⟩
+    | exfalso
+      unfold independent at ok
+      split at ok <;> first | contradiction | solve_by_elim
 
 private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   let arg := operand (n+3) child env
@@ -695,8 +715,6 @@ private def nested : Nat → Reads × Reads
 def quantified := (nested 253).1
 
 theorem quantifiedDirect {v}
-    (arm : ∀ {g a b p q r sp}, Direct l a →
-      Direct l (Flat.branch g a b p q r sp))
     (hit : quantified env e = some (v,u)) : Direct l e := by
   change layer 252 (nested 252).1 (nested 252).2 env e = _ at hit
   unfold layer at hit
@@ -704,7 +722,7 @@ theorem quantifiedDirect {v}
   split at hit <;> try exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · simp only [bind,Option.bind_eq_some_iff,guard_ok] at hit
     obtain ⟨_,_,_,ok,_⟩ := hit
-    exact arm (independentArm ok).1
+    exact branchDirect (independentArm ok).1
   · exact quantifiedAtDirect hit
 
 private theorem subtractCompile {a b v n w}

@@ -115,15 +115,6 @@ def extended : Reads := fun env e => do
   guard (decide (q.height ≤ 256))
   return (v,q)
 
-private theorem branchDirect {g a b p q r sp} (arm : Direct l a) :
-    Direct l (Flat.branch g a b p q r sp) := by
-  have scalar : Machine.localRecord l (Flat.branch g a b p q r sp) = false := by
-    rw [Flat.branch,Machine.localRecord,arm.1] <;> rfl
-  refine ⟨scalar,rfl,?_⟩
-  intro recv xs
-  unfold Flat.branch at *
-  rw [Machine.actionValue,scalar] <;> rfl
-
 private theorem plain {flat n} (hit : Extension.read env [] flat n e = some (v,q)) : Direct l e := by
   induction n generalizing flat e v q with
   | zero => contradiction
@@ -176,7 +167,7 @@ def scalars : Reads := orElse simple (orElse extended quantified)
 theorem scalarsReads : Scalars cs ctx scalars (fun l env => Own cs ctx l env ∧ Own cs ctx l env) := by
     have quant : Scalars cs ctx quantified (Own cs ctx) :=
       ⟨fun g => g.1,fun g => g.2,Own.under,
-        fun _ hit => quantifiedDirect branchDirect hit,
+        fun _ hit => quantifiedDirect hit,
         fun g h hit => quantifiedCompile g.2.1 h hit⟩
     have both := extendedReads.orElse quant
     exact simpleReads.orElse ⟨fun g => g.1,fun g => g.2,Own.under,

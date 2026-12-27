@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def nestedFirst : Graph := graph% "nestedFirst"
+def nestedFirstCtx := ((ready nestedFirst "toggle").get (by decide +kernel)).1
+
+theorem nestedFirst_translates : Translates nestedFirst "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce nestedFirst "toggle").get (by decide +kernel)) (by rfl')
+theorem nestedFirst_masked : SourceSem.step nestedFirstCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem nestedFirst_fault : SourceSem.step nestedFirstCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def conditionalPair : Graph := graph% "conditionalPair"
 def conditionalPairCtx := ((ready conditionalPair "toggle").get (by decide +kernel)).1
 
