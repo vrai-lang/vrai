@@ -44,6 +44,9 @@ TARGET = {
 
 ALL = CASES | additions()
 for key, (_, name, _) in EXERCISES.items():
+    if name == "inline_goal":
+        TARGET[key] = ("property", name, 3)
+        continue
     TARGET[key] = ("property", name, 3 if name == "visits" else 4) if name in ("visits", "bounded") else ("invariant", name, 2)
 
 
@@ -139,6 +142,8 @@ def observation(case, entry, model):
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
         if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad"):
             routes = {"lasso" if model == "visits_bad" else "round"}
+        if Path(entry).stem == "inline_goal":
+            routes = {"lasso" if r["status"] == "refuted" else "whole"}
         if r["engine"] == "induction":
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
@@ -170,17 +175,19 @@ def source_target(entry, model, key):
         position = 2
     field = {"invariant": "invariants", "step_property": "step_properties", "property": "properties"}[kind]
     settings = models[model]
-    require(list(settings)[position] == field and settings[field] == f"[State::{name}]", "wrong source target")
+    expression = {"inline_goal": "eventually(State::done)"}.get(name, f"State::{name}")
+    require(list(settings)[position] == field and settings[field] == f"[{expression}]", "wrong source target")
     return kind, name, position
 
 
 def ordinary(case, kind, name, broken):
     code, stock = case["stock"]
-    expected = dict(kind=kind, name="State::" + name) if broken else dict(kind="ok")
+    label = {"inline_goal": "property 1"}.get(name, "State::" + name)
+    expected = dict(kind=kind, name=label) if broken else dict(kind="ok")
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
-    if broken and name in ("visits", "bounded"):
+    if broken and name in ("visits", "bounded", "inline_goal"):
         require(stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
     require(states == (NEGATIVE_PREFIX[name] if broken else []), "wrong Rust trace")
@@ -189,6 +196,7 @@ def ordinary(case, kind, name, broken):
 def check_target(r, kind, name, position, broken):
     if kind == "property":
         part, asks, statement = {
+            "inline_goal": ("temporal", None, "Temporal"),
             "visits": ("behavior", None, "Behavior"),
             "bounded": ("confined", None, "Confined"),
             "moves": ("behavior", None, "Behavior"),
@@ -206,7 +214,7 @@ def check_target(r, kind, name, position, broken):
             fair = CORPUS["fair_evidence"](r)
             expected = [dict(index=0, names=[], position=2, strong=False, values=[])] if position == 3 else []
             require(not fair["vacant"] and fair["fairness"] == expected, "wrong fairness")
-        if name in ("visits", "bounded") and broken:
+        if name in ("visits", "bounded", "inline_goal") and broken:
             require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 2, "wrong counterexample loop")
         failure = {"propertyFalse": dict(position=position, index=0)}
