@@ -40,6 +40,29 @@ private def order (p : FairProof) (i : Nat) : Empty := (p.graphs[i]?.getD ([], .
 def valid (c : FairContext) (f : FairRefined) (p : FairProof) : Bool :=
   f.goals.fairness.clauses.zipIdx.all fun (k, i) => (order p i).check (condsOf c k.strong) []
 
+/-- A station already records the legal steps. Extra ways may have no
+    station, in which case keep the original computation. -/
+def way (c : FairContext) (p : FairProof) (x : V × Way) : Bool :=
+  leads c.temporal p.ways x.1 x.2 (match p.stations.find x.1 with
+    | some s => s.next
+    | none => legal.steps c.program x.1)
+
+theorem ways {c : FairContext} {f : FairRefined} {p : FairProof}
+    (stations : p.stations.toList.all (stationOk c f) = true)
+    (h : p.ways.toList.all (way c p) = true) :
+    p.ways.toList.all (fun x => leads c.temporal p.ways x.1 x.2) = true := by
+  apply List.all_eq_true.mpr
+  intro x hx
+  have ok := List.all_eq_true.mp h x hx
+  unfold way at ok
+  split at ok
+  · rename_i s found
+    have good := List.all_eq_true.mp stations _ (Map.mem_of_find found)
+    simp only [stationOk, Bool.and_eq_true] at good
+    rw [← alike_eq good.1.2] at ok
+    exact ok
+  · exact ok
+
 def edges (c : FairContext) (f : FairRefined) (p : FairProof) (x : V × Station) : Bool :=
   f.goals.fairness.clauses.zipIdx.all fun (k, i) =>
     (x.1 :: x.2.next).all fun w =>

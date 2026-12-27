@@ -4503,6 +4503,25 @@ theorem verified""").encode()
         assert json.loads((lied / "packet.json").read_text())["failure"] == {
             "fairnessFalse": dict(position=3, index=0, clause=0)}
 
+        # A duplicate successor still lets a way take the chosen step. The
+        # station must nevertheless agree exactly with the legal steps.
+        job, inputs = self.job("station-steps", PROCS, "every", engine=self.exported(PROCS, "every"))
+        plan = json.loads((job / "plan.json").read_text())
+        write(job, "plan.json", dict(plan, fairPieces=True, ms=0))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        fair = json.loads((job / "fair.json").read_text())
+        proof = fair["requests"][plan["keeping"][0]]["proof"]
+        v, step = next((v, y) for v, y in proof["ways"] if isinstance(y, list))
+        successors = next(row[2] for w, row in proof["stations"] if v == w)
+        assert step[1] in successors
+        successors.append(step[1])
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        (job / "Fair.olean").unlink()
+        self.rejected("duplicate successor", "Fair failed", check.compile_module, self.lean, self.lib, job, "Fair")
+        assert "(kernel)" in (job / "Fair.log").read_text()
+
     def fair_corpus(self) -> None:
         """The checks of a closure with many states are modules of their own, one of the corpus here."""
         found = self.run(PAR, "mc", "verified-full")

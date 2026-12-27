@@ -1021,14 +1021,15 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
         for name in ("Here", "Covers", "Images"):
             parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
         p = f"kept{i}"
-        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
+        ways = split(f"Way{i}", f"{p}.ways.toList", f"FairPieces.way fairly {p}", depth, "")
         stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
         edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
-        join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
+        join += f"""theorem stations{i} : {KEEPS["Stations"].format(i=i)} := {stations}
+theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
-  exact ⟨kernel_rfl%, {ways}⟩
+  exact ⟨kernel_rfl%, FairPieces.ways stations{i} {ways}⟩
 theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
-  FairPieces.proves (p := {p}) here{i} closed{i} covers{i} {stations} images{i} kernel_rfl% {edges}
+  FairPieces.proves (p := {p}) here{i} closed{i} covers{i} stations{i} images{i} kernel_rfl% {edges}
 """
     return parts, join
 
