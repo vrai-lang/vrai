@@ -3,6 +3,7 @@ from cases import HERE
 
 # Stable ID, file stem, source predicate, source dependence.
 EXERCISES = {
+    "helper.qualified": ("via_helper", "via_helper", "The qualified call forwards the goal of reaching 1. Only the fair toggle can reach it."),
     "Item.Const": ("values", "permitted", "The declared ceiling accepts both 0 and 1 but rejects 2."),
     "ExprKind.If": ("values", "branch", "The toggle uses both arms. At 2 the nonzero arm fails."),
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),
