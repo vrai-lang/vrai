@@ -1,0 +1,106 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn distinct_values(self) -> Bool { [0, self.n, 0].elements() == (0..=self.n) }
+    fn front(self) -> Bool { [self.n, 9].head() < 2 }
+    fn append_value(self) -> Bool { [4].push(self.n) == [4, self.n % 2] }
+    fn middle(self) -> Bool { [4, self.n, 5].slice(1, 2) == [self.n % 2] }
+    fn remaining(self) -> Bool { [4, self.n, 5].tail() == [self.n % 2, 5] }
+    fn empty_prefix(self) -> Bool { [4, 5].slice(0, self.n).is_empty() == (self.n % 2 == 0) }
+    fn prefix_length(self) -> Bool { [4, 5].slice(0, self.n).len() <= 1 }
+    fn replace_value(self) -> Bool { [4, 5].update(1, self.n) == [4, self.n % 2] }
+    fn one_large(self) -> Bool { [4, self.n, 0].count(fn(x) { x >= 2 }) == 1 }
+    fn keep_large(self) -> Bool { [4, self.n, 5].filter(fn(x) { x >= 2 }) == [4, 5] }
+    fn first_large(self) -> Bool { [self.n, 4, 5].find(fn(x) { x >= 2 }) == Some(4) }
+    fn expand_entries(self) -> Bool {
+        [4, self.n].flat_map(fn(x) { [x, x + 1] }) == [4, 5, self.n, self.n % 2 + 1]
+    }
+}
+
+model distinct_values_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::distinct_values];
+}
+model distinct_values_bad { ..distinct_values_ok; next = State::jump; }
+
+model front_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::front];
+}
+model front_bad { ..front_ok; next = State::jump; }
+
+model append_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::append_value];
+}
+model append_value_bad { ..append_value_ok; next = State::jump; }
+
+model middle_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::middle];
+}
+model middle_bad { ..middle_ok; next = State::jump; }
+
+model remaining_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::remaining];
+}
+model remaining_bad { ..remaining_ok; next = State::jump; }
+
+model empty_prefix_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::empty_prefix];
+}
+model empty_prefix_bad { ..empty_prefix_ok; next = State::jump; }
+
+model prefix_length_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::prefix_length];
+}
+model prefix_length_bad { ..prefix_length_ok; next = State::jump; }
+
+model replace_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::replace_value];
+}
+model replace_value_bad { ..replace_value_ok; next = State::jump; }
+
+model one_large_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::one_large];
+}
+model one_large_bad { ..one_large_ok; next = State::jump; }
+
+model keep_large_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::keep_large];
+}
+model keep_large_bad { ..keep_large_ok; next = State::jump; }
+
+model first_large_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::first_large];
+}
+model first_large_bad { ..first_large_ok; next = State::jump; }
+
+model expand_entries_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::expand_entries];
+}
+model expand_entries_bad { ..expand_entries_ok; next = State::jump; }
