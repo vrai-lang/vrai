@@ -169,6 +169,9 @@ when each fixed key leads to a value whose equality survives restriction
 in both directions. A [map comprehension](../formal/experimental/f0/frontend/v11_family/README.md#rebuilding-a-map-over-fixed-keys)
 can compute a new value for every fixed key. Lean checks the resulting
 table or the first failure in constructor order.
+For a [returned map over workers](../formal/experimental/f0/frontend/v11_family/README.md#rebuilding-the-worker-map),
+Lean checks each retained row and allows one extra worker to preserve
+the first fault or gap in the original order.
 
 For [function calls inside values](../formal/experimental/f0/frontend/v11_family/README.md#function-calls-inside-values),
 the cutoff checker verifies the arguments in the caller and the body

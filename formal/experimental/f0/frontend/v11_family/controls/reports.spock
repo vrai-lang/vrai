@@ -1,0 +1,47 @@
+// A team member signs a report only after filling one of its fields.
+type Member;
+type Field;
+
+fn blank() -> Map<Field, Bool> {
+    { f -> false for f: Field }
+}
+
+struct State {
+    report: Map<Member, Map<Field, Bool>>,
+    signed: Map<Member, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            report: { i -> blank() for i: Member },
+            signed: { i -> false for i: Member },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Member {
+            any {
+                any f: Field {
+                    Self { ..self, report: self.report.update(i, self.report[i].update(f, true)) }
+                },
+                {
+                    require self.report[i] != blank();
+                    Self { ..self, signed: self.signed.update(i, true) }
+                },
+            }
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all i: Member { self.signed[i] ==> self.report[i] != blank() }
+    }
+}
+
+model reports {
+    type Field = {date, name};
+    type Member = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

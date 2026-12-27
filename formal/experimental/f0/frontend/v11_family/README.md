@@ -187,6 +187,25 @@ entry and sign the catalog. The invariant says a signed catalog has
 at least one published entry. The `prove-cutoff` recipe rejects a copy
 in which an unverified editor can sign an empty catalog.
 
+### Rebuilding the worker map
+
+In a returned state, a comprehension can emit a pair for each worker.
+Its key must be the bound worker, and its value must pass the local
+expression check in that worker's environment. On success, every view
+computes the corresponding entries for the workers it retains. If a row
+faults or hits a gap, the view needs to keep the first failing worker.
+Restriction preserves order, so all earlier retained rows still succeed
+and evaluation stops with the same kind of failure. A constructor also
+stops at the first failing field. This costs at most one extra worker
+for a failure across all fields and none for a successful return.
+
+The CLI recipe `prove-cutoff` checks both a call that initializes every
+member's report (`controls/reports.spock`) and an update that depends
+on which clerk is issuing a form (`controls/filings.spock`). It rejects
+one copy that lets a member sign a blank report based on another
+member's work, and another that lets a clerk issue a receipt using
+another clerk's registration.
+
 ### Function calls inside values
 
 The local expression checker follows a call when it can infer the shape

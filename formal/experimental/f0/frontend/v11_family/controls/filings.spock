@@ -1,0 +1,46 @@
+// A clerk can issue a receipt only after registering.
+type Clerk;
+type Form = | Receipt | Notice
+
+struct State {
+    registered: Map<Clerk, Bool>,
+    issued: Map<Clerk, Set<Form>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            registered: { i -> false for i: Clerk },
+            issued: { i -> {} for i: Clerk },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Clerk {
+            any {
+                Self { ..self, registered: self.registered.update(i, true) },
+                any f: Form {
+                    require self.registered[i];
+                    Self {
+                        ..self,
+                        issued: {
+                            j -> if i == j { self.issued[j] | {f} } else { self.issued[j] }
+                            for j: Clerk
+                        },
+                    }
+                },
+            }
+        }
+    }
+
+    fn authorized(self) -> Bool {
+        all i: Clerk { Receipt in self.issued[i] ==> self.registered[i] }
+    }
+}
+
+model filings {
+    type Clerk = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::authorized];
+}

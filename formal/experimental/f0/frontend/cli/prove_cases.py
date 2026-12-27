@@ -56,6 +56,10 @@ def main(binary: Path, group: str = "") -> None:
              "require self.pending == clear() && exists j: Worker { self.passed[j] };"),
             (stages.with_name("catalog.spock"), "catalog", "Editor", "2", "recorded",
              "require self.verified[i];", "require exists j: Editor { self.verified[j] };"),
+            (stages.with_name("reports.spock"), "reports", "Member", "2", "complete",
+             "require self.report[i] != blank();", "require exists j: Member { self.report[j] != blank() };"),
+            (stages.with_name("filings.spock"), "filings", "Clerk", "2", "authorized",
+             "require self.registered[i];", "require exists j: Clerk { self.registered[j] };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

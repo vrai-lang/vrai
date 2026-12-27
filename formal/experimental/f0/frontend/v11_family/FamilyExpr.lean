@@ -648,7 +648,7 @@ theorem eval_call {N : Nat} {fs f b k env es}
 
 /-! ## Computing one entry per fixed key -/
 
-private def rowResult (f : V → Res V) (x : V) : Res V :=
+def rowResult (f : V → Res V) (x : V) : Res V :=
   (f x).bind fun v => .ok (.list [pairOf x v])
 
 private def entryAt (f : V → Res V) (i : Nat) : V :=
@@ -656,7 +656,7 @@ private def entryAt (f : V → Res V) (i : Nat) : V :=
   | .ok v => v
   | _ => default
 
-private theorem gather_row {f : V → Res V} {x xs v} (e : f x = .ok v) :
+theorem gather_row {f : V → Res V} {x xs v} (e : f x = .ok v) :
     gather (rowResult f) (x :: xs) =
       (gather (rowResult f) xs).bind fun vs => .ok (pairOf x v :: vs) := by
   simp only [gather, rowResult, e, Res.bind]
@@ -692,10 +692,10 @@ private theorem gather_fixed {s f g} : ∀ {m a : Nat},
     · simp only [gather, rowResult, e, e', Res.bind]; trivial
     · simp only [gather, rowResult, e, e', Res.bind]; trivial
 
-private def finishTable (xs : List V) : Res V :=
+def finishTable (xs : List V) : Res V :=
   (buildMap xs).bind fun vs => .ok (.list vs)
 
-private theorem eval_table {p : Prog} {m k env e} :
+theorem eval_table {p : Prog} {m k env e} :
     eval p (k + 5) env (.op .toMap [.collect (.lit (.list (atoms m))) (.list [.con 0 [.var 0, e]])]) =
       (gather (rowResult fun x => eval p (k + 1) (x :: env) e) (atoms m)).bind finishTable := by
   have body : (fun x => eval p (k + 3) (x :: env) (.list [.con 0 [.var 0, e]])) =

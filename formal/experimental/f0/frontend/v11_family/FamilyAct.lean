@@ -1,4 +1,4 @@
-import FamilyWindow
+import FamilyReturns
 
 /-!
 # Steps on a view
@@ -172,7 +172,7 @@ theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
   | n + 1, Γ, a => match a with
-    | .ret e => if chk fs n Γ e S then some ⟨0, 0⟩ else none
+    | .ret e => if retChk fs n Γ e S then some ⟨0, if chk fs n Γ e S then 0 else 1⟩ else none
     | .require c a => match wid fs n Γ c, widA fs ts S n Γ a with
       | some c, some a => some ⟨c.t.getD 0 + a.to, max c.x (c.t.getD 0 + a.x)⟩
       | _, _ => none
@@ -262,6 +262,10 @@ theorem branch_seen {n Γ c wc} (hc : Shows P N Γ n c wc) {k env e} (le : n ≤
       simp only [onBool, hgap]
       exact shown_gap trivial
 
+private theorem ret_width {r : Res V} {e : Ev}
+    (h : Has (Run.after r fun v => .done [v] false) e) : failureCost r ≤ Wa.lim ⟨0, 1⟩ e := by
+  cases r <;> cases e <;> first | exact Nat.le_refl _ | exact Nat.zero_le _ | cases h
+
 theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {n Γ a w}, widA fs ts S n Γ a = some w →
     ShowsA P N S Γ n a w
   | 0, _, _, _, h => by cases h
@@ -274,9 +278,13 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
     · rename_i c
       split at h <;> cases h
       rename_i ok
-      refine .always fun is env' W R => ?_
-      have r := chk_rel W (T.funcs N) (T.funcs is.length) ok k le env env' R
       change Has (Run.after (eval (P N) k env (fill N c)) fun v => .done [v] false) e at H
+      have seen : Seen N Γ env (some (Wa.lim ⟨0, if chk fs n Γ c S then 0 else 1⟩ e)) fun is env' =>
+          SameR (Rel N is S) (eval (P N) k env (fill N c)) (eval (P is.length) k env' (fill is.length c)) := by
+        split
+        · exact .always fun is env' W R => chk_rel W (T.funcs N) (T.funcs _) (by assumption) k le env env' R
+        · exact (ret_seen (N := N) T ok k le env).mono (.nat (ret_width H)) fun _ _ _ _ r => r
+      refine seen.mono (.refl _) fun is env' W R r => ?_
       change Shown N is S (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => .done [v] false) e
       generalize eval (P N) k env (fill N c) = x at H r
       generalize eval (P is.length) k env' (fill is.length c) = y at r ⊢
