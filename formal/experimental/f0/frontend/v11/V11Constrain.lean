@@ -79,6 +79,28 @@ def listed (items : List Item) (owner : String) : ModelEntry × Nat → Except S
   | (.set k (.mk (.seq []) _) _, _) => throw ("empty " ++ k.text)
   | _ => throw "constraints setting"
 
+/-- Identify the owner before reading any filters. The pinned endpoint
+check requires self on next. Also accept the same state named explicitly. -/
+private def endpointOwner (items : List Item) (es : List ModelEntry) : Except String String := do
+  match endpoints items es with
+  | .ok owner => return owner
+  | .error why =>
+    let some (a, _) := setting es "init" | throw why
+    let some (b, _) := setting es "next" | throw why
+    let some (o, i) := pair a | throw why
+    let some (p, n) := pair b | throw why
+    let [_] := items.filter (fun
+      | .struct st => st.name.text == o.text && st.typeParams.isEmpty
+      | _ => false) | throw why
+    let .ok start := methodAt items o.text i.text | throw why
+    let .ok step := stepAt items p.text n.text | throw why
+    let [.mk _ input _] := step.params | throw why
+    let state := fun t => [some o.text, some "Self"].contains (typeName? t)
+    unless o.text == p.text && start.kind == .action && start.selfParam.isNone &&
+        step.kind == .action && step.selfParam.isNone && state input &&
+        state start.ret && state step.ret do throw why
+    return o.text
+
 /-- `admit` for all models. A constrained model goes through the same linker, composition,
 refinement requests and validator, with every entry at its canonical position. So unknown settings
 are still refused. The constraints stay in source order, repeated ones too. -/
@@ -91,7 +113,7 @@ def prepare (g : Graph) (m : String) : Except String (Plan × List Filter) :=
     | [] => throw e
     | s :: rest => do
       unless distinct ((s :: rest).map (F0.Modules.key ·.1)) do throw "constraints setting"
-      let owner ← endpoints items es
+      let owner ← endpointOwner items es
       let first ← listed items owner s
       let more ← rest.mapM (listed items owner)
       let plan ← planOf g linked flat m items es (strip flat m) (es.filter (!isFilter ·))
@@ -520,6 +542,7 @@ theorem loadWith_reads {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
   rename_i owner init
   have owned : ∃ e s o n, setting (entriesOf model) "init" = some (e, s) ∧ pair e = some (o, n) ∧
       o.text = owner := by
+    unfold stateAction at first
     have first := Load.of_ok first
     split at first <;> try contradiction
     rename_i e s set

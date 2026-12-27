@@ -860,6 +860,11 @@ spec sets it" is stale) need `Model` and `Safe` extensions (F0018 cost table: 50
 Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
 
+A state action selected by `next` can take `self` or name the input state
+explicitly. The experimental reader binds the current state once in
+either case. The input and output must have the same state type as
+`init`.
+
 For stateful models the experimental f0 v1.1 reader accepts a single path
 in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
 a list of one, following Rust's `Lowerer::list`. The usual owner and signature

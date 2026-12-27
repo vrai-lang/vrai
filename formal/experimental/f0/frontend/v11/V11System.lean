@@ -291,6 +291,23 @@ def isTest : Item → Bool
   | .test _ => true
   | _ => false
 
+private def namedState (env : Env) (owner : String) (f : FnItem) : Bool :=
+  match f.selfParam, f.params, declAt env owner with
+  | none, [.mk _ t _], some d =>
+    (typeOf { env with owner } depth t).toOption.any (sameTy depth (.data d))
+  | _, _, _ => false
+
+/-- The next action takes the state once, either as self or as its sole
+named parameter. The compiler binds either form at the same position. -/
+def stateAction (env : Env) (es : List ModelEntry) (key : String) : Load (String × Nat × Bool) :=
+  Load.of <| do
+    let some (e, _) := SourceSem.setting es key | throw (.frame key)
+    let some (o, a) := SourceSem.pair e | throw (.frame key)
+    let some (i, f) := callable env.acts o.text a.text | throw (.name a.text)
+    let named := key == "next" && namedState env o.text f
+    unless f.params.isEmpty || named do throw (.frame "action signature")
+    pure (o.text, i, f.selfParam.isSome || named)
+
 /-- Load a model, and compile further predicates of its state into the same function table. The
 result gives their indices in order. `extra` has the constraints a model lists, by kind and name. -/
 def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × String)) :
@@ -305,14 +322,8 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   let (gs, env) ← environment items es
   let defs ← Load.of (defsOf env)
   constBounds defs gs env.consts
-  let action := fun (key : String) => Load.of <| do
-    let some (e, _) := SourceSem.setting es key | throw (.frame key)
-    let some (o, a) := SourceSem.pair e | throw (.frame key)
-    let some (i, f) := callable env.acts o.text a.text | throw (.name a.text)
-    unless f.params.isEmpty do throw (.frame "action signature")
-    pure (o.text, i, f.selfParam.isSome)
-  let (owner, init, false) ← action "init" | .gap (.frame "init signature")
-  let (owner', next, true) ← action "next" | .gap (.frame "next signature")
+  let (owner, init, false) ← stateAction env es "init" | .gap (.frame "init signature")
+  let (owner', next, true) ← stateAction env es "next" | .gap (.frame "next signature")
   if owner != owner' then .gap (.frame "init and next owners") else
   let some d := declAt env owner | .gap (.name owner)
   let .struct _ ← Load.of (decl env d) | .gap (.frame "state type")

@@ -17,14 +17,8 @@ open SourceSem (Gap Res)
 def assemble (compiled : List Entry → M Prog) (shape : Nat → Ty × Bool) (plan : Loading.Plan)
     (extra : List (FilterKind × String)) (es : List ModelEntry) (env : Env) (defs : Defs) :
     Load (Program × Nat × List Nat × List Nat) := do
-  let action := fun (key : String) => Load.of <| do
-    let some (e, _) := SourceSem.setting es key | throw (.frame key)
-    let some (o, a) := SourceSem.pair e | throw (.frame key)
-    let some (i, f) := callable env.acts o.text a.text | throw (.name a.text)
-    unless f.params.isEmpty do throw (.frame "action signature")
-    pure (o.text, i, f.selfParam.isSome)
-  let (owner, init, false) ← action "init" | .gap (.frame "init signature")
-  let (owner', next, true) ← action "next" | .gap (.frame "next signature")
+  let (owner, init, false) ← stateAction env es "init" | .gap (.frame "init signature")
+  let (owner', next, true) ← stateAction env es "next" | .gap (.frame "next signature")
   if owner != owner' then .gap (.frame "init and next owners") else
   let some d := declAt env owner | .gap (.name owner)
   let .struct _ ← Load.of (decl env d) | .gap (.frame "state type")

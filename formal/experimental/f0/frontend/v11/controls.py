@@ -123,6 +123,10 @@ SOURCES = [
      "let x: u8 = one_of({self.i});", "type mismatch"),
     ("alternatives bind Nat and Int", TYPES, "grouped_types", "Right(Nat)", "Right(Int)",
      "alternatives bind different names"),
+    ("next takes a different state", CONTROLS / "named_step.spock", "changes",
+     "flip(previous: Switch)", "flip(previous: Other)", "action signature"),
+    ("next takes the state twice", CONTROLS / "named_step.spock", "changes",
+     "flip(previous: Switch)", "flip(self, previous: Switch)", "action signature"),
     ("init returns another type", TYPES, "elements", "model elements { init = State::init;",
      "model elements { init = State::zero;", "state type"),
     ("next returns another type", TYPES, "elements", "model elements { init = State::init; next = State::still;",
@@ -558,6 +562,7 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
                     "boxed", "near")),
         *(("runtime", m, "violation", ["step"])
           for m in ("overflow", "divides", "past_end", "no_key", "guard_fault")),
+        ("named_step", "frozen", "violation", ["false", 0]),
         ("runtime", "leaves_range", "violation", ["false", 0]),
         *(("probes", m, "violation", ["fault", 0]) for m in ("in1", "ck", "rem1")),
         ("names", "shadow_safe", "violation", ["false", 0]),
