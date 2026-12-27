@@ -80,12 +80,12 @@ model m {
                    .replace("fn ok(", "fn moves(self, after: S) -> Bool { true }\n    fn ok(")
                    .replace("[S::ok];", "[S::ok];\n    step_properties = [S::moves];"))
         top = "9223372036854775807"
+        # The step would give the field a value that is no Int.
+        free = (plain.replace("x: 0..=(1 * 1)", "x: Int")
+                .replace("{ i > self.x }", "{ i >= 0 && (self.x < 2 || self.x > i) }"))
         for name, text, axis, method, edits in (
+            ("value", free, "N=0..=0", "induction", (("0..=(2 - 1)", f"({top} + 1)..=({top} + 1)"),)),
             ("number", plain, "N=0..=2", "induction", (
-                # The value would be no Int, and the invariant would hold because of that.
-                ("0..=(2 - 1) { S { x: i } } }\n    fn ok(self) -> Bool { all i: (last() - 1)..=last() { i > self.x } }",
-                 f"({top} + 1)..=({top} + 1) {{ S {{ x: i }} }} }}\n"
-                 f"    fn ok(self) -> Bool {{ self.x == 0 || self.x > {top} }}"),
                 ("(last() - 1)..=last()", "(last() + 1)..=(last() + 1)"),
                 ("0..=(1 * 1)", f"0..=({top} + 1)"),
                 ("0..=(1 * 1)", f"0..=(({top} + 1) - {top})"),
@@ -94,7 +94,7 @@ model m {
                 ("0..=(1 * 1)", "0..=(10000000000 * 10000000000)"),
                 ("0..=(6 - 1)", f"0..=({top} + 1)"),
                 ("all i: (last() - 1)..=last() { i > self.x }",
-                 f"if self.x == 7 {{ all i: 0..=({top} + 1) {{ i < 0 }} }} else {{ true }}"))),
+                 f"if self.x == 7 {{ all i: ({top} + 1)..=({top} + 1) {{ i < 0 }} }} else {{ true }}"))),
             ("atoms", keyed, "P", "symbolic-preservation", (
                 ("(0 - 2)..=0", f"0..=({top} + 1)"), ("(0 - 2)..=0", f"(-{top} - 2)..=0"))),
             ("count", counted, "N=1..=2", "symbolic-preservation", (("(0 - 2)..=0", f"0..=({top} + 1)"),)),
