@@ -2887,17 +2887,18 @@ fn model_confirms(session: &mut Session, preamble: &str, assumptions: &str, body
     }
     claim.push(')');
     let Ok(value) = session.model_value(claim) else { return false };
+    valid_model_value(session, preamble, &value)
+}
+
+fn valid_model_value(session: &Session, preamble: &str, value: &str) -> bool {
     if value == "true" {
         return true;
     }
-    // Z3 may reduce the whole conjunction to a closed formula with
-    // quantifiers (e.g. a map type check over a finite datatype). Require
-    // that value to hold independently. In particular, do not assert the
-    // original query or any model equalities that could be inconsistent.
-    // Keep compressed powers on the literal-true path. Replaying a
-    // solver-specific repetition may expand an unbounded sequence.
-    if value.contains("(seq.power ") || (!value.contains("(forall ") && !value.contains("(exists "))
-    {
+    // Z3 can leave a quantified formula or even a ground array read.
+    // Require the residual to hold independently, without any assertions
+    // or model equalities from the original query. Do not replay compressed
+    // sequence powers, which can expand to unbounded size.
+    if value == "false" || value.contains("seq.power") {
         return false;
     }
     let Ok(mut check) = session.validation_session() else { return false };

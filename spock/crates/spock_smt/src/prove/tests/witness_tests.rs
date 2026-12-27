@@ -56,6 +56,20 @@ fn a_quantified_model_value_must_hold_without_the_query() {
     assert!(!model_confirms(&mut solver, &format!("{sorts}{invalid}"), "", valid));
 }
 
+#[test]
+fn a_ground_array_read_must_hold_without_the_query() {
+    let sorts = "(declare-datatypes ((Key 0)) (((left) (right))))\n";
+    let solver = session();
+    // Z3 can leave a read of the last write unevaluated after eliminating
+    // the quantifiers in a sequence comprehension.
+    let read =
+        "(select (store (store ((as const (Array Key Bool)) false) right true) left false) left)";
+    let valid = format!("(let ((b {read})) (not b))");
+    let invalid = format!("(let ((b {read})) b)");
+    assert!(!valid_model_value(&solver, sorts, &invalid));
+    assert!(valid_model_value(&solver, sorts, &valid));
+}
+
 const SIMPLE: &str = r#"
 struct State { xs: Seq<Int> }
 impl State {
