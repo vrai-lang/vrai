@@ -2340,28 +2340,33 @@ fn check_restarting<'t>(
         }
     }
     let result = full(session, "");
-    // Conjoin a short-queue pre-state with the complete undecided query.
-    // Only SAT transfers. In particular, UNSAT here cannot prove anything
-    // about longer queues or enter the proof cache. Keep the original
-    // transcript and reason unless we actually find a model to decode.
-    let limit = if options.timeout.is_zero() {
-        Duration::from_secs(1)
-    } else {
-        options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
-    };
+    // Restrict the complete counterexample query only after it was undecided.
+    // Only SAT transfers. UNSAT on a sample cannot prove the obligation or
+    // enter the proof cache. Keep the original session on any failed trial.
     if matches!(result, Ok(CheckSat::Unknown(_)))
         && task.has_pre
-        && task.kind == ObligationKind::StepInductive
         && options.solver == Solver::Z3
         && !enc.has_abstract_model()
-        && let Some(extra) = short_queue_witness(enc)
-        // A successful trial becomes the pooled worker. Limit this query
-        // only, so a reset restores the caller's full timeout.
-        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
-        && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &format!("{}{extra}", task.body), &enc.preamble)
     {
-        *session = trial;
-        return (Ok(CheckSat::Sat), &task.body);
+        let limit = if options.timeout.is_zero() {
+            Duration::from_secs(1)
+        } else {
+            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+        };
+        let mut samples = Vec::new();
+        if task.kind == ObligationKind::StepInductive {
+            samples.push(short_queue_witness(enc));
+            samples.push(uniform_record_witness(enc));
+        }
+        for extra in samples.into_iter().flatten() {
+            let query = format!("{}{extra}", task.body);
+            if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+                && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query, &enc.preamble)
+            {
+                *session = trial;
+                return (Ok(CheckSat::Sat), &task.body);
+            }
+        }
     }
     (result, &task.body)
 }
@@ -2404,6 +2409,67 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
         }
     }
     if !has_queues {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
+    Some(out.into_string())
+}
+
+/// Restrict a counterexample search to sets of records that agree on
+/// their payload. Give a record with an atom key one entry per key and
+/// other records a singleton. No cardinality bound transfers to a proof.
+fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut out = Source::default();
+    let mut members = Vec::with_capacity(fields.len());
+    let mut keyed = false;
+    for (i, field) in fields.iter().enumerate() {
+        if let Type::Set(elem) = p.tys[field.ty.index()]
+            && let Type::Def(id) = p.tys[elem.index()]
+            && let TypeDefKind::Struct(parts) = &p.types[id.index()].kind
+            && !parts.is_empty()
+        {
+            let mut set = format!("((as const {}) false)", enc.sort(field.ty));
+            let (prefixes, payload) = if let Some((first, rest)) = parts.split_first()
+                && let Type::Def(key) = p.tys[first.ty.index()]
+                && let TypeDefKind::Atoms(atoms) = &p.types[key.index()].kind
+                && !rest.is_empty()
+                && atoms.len() <= 8
+            {
+                keyed = true;
+                let keys =
+                    (0..atoms.len()).map(|a| format!(" T_{}_a{a}", key.0)).collect::<Vec<_>>();
+                (keys, rest)
+            } else {
+                (vec![String::new()], parts.as_slice())
+            };
+            let mut args = Vec::new();
+            for (j, part) in payload.iter().enumerate() {
+                let value = format!("same_{i}_{j}");
+                writeln!(out, "(declare-const {value} {})", enc.sort(part.ty));
+                args.push(value);
+            }
+            let args = args.join(" ");
+            for prefix in prefixes {
+                set = format!("(store {set} (mk_T_{}{prefix} {args}) true)", id.0);
+            }
+            members.push(set);
+        } else if let Type::Map(key, value) = p.tys[field.ty.index()]
+            && let Type::Def(k) = p.tys[key.index()]
+            && matches!(p.types[k.index()].kind, TypeDefKind::Atoms(_))
+        {
+            let cv = enc.canonical_tys[value.index()].0;
+            writeln!(out, "(declare-const cell_{i} {})", enc.sort(value));
+            members.push(format!("((as const {}) (OptSome_{cv} cell_{i}))", enc.sort(field.ty)));
+        } else {
+            writeln!(out, "(declare-const full_{i} {})", enc.sort(field.ty));
+            members.push(format!("full_{i}"));
+        }
+    }
+    if !keyed {
         return None;
     }
     writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
@@ -3030,6 +3096,43 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
                 task.label,
                 result.progress_outcome()
             );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn proposal_creation_can_violate_the_inductive_invariant() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_ballots")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| task.label == "State::phase2a preserves State::inv3#2");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
         }
     }
 
