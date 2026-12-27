@@ -1810,15 +1810,19 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         join = "Covered.node c_00 s_0 c_01"
         self.recompiled("closure alone", job, "Verify", join, "Covered.node c_00 s_0 c_01.1", "mismatch")
         self.recompiled("repeated refinement slice", job, "Verify", join, "Covered.node c_00 s_0 c_00", "mismatch")
-        # Lose a raw successor from the hint, with the same source, map and table.
+        # Even two valid slots for the right targets cannot trade places.
         slots = job / "slots_01.json"
         original = slots.read_bytes()
         hints = json.loads(original)
-        next(row for row in hints["slots"] if row).pop()
-        slots.write_text(json.dumps(hints))
+        row = next(row for row in hints["slots"] if len(row) >= 2 and row[0] != row[1])
         (job / "Part01.olean").unlink()
-        self.rejected("missing raw successor", "Part01 failed", check.compile_module, self.lean, self.lib, job, "Part01")
-        assert "(kernel)" in (job / "Part01.log").read_text()
+        for name, changed in [("reordered raw successors", [row[1], row[0], *row[2:]]),
+                              ("missing raw successor", row[:-1])]:
+            row[:] = changed
+            slots.write_text(json.dumps(hints))
+            self.rejected(name, "Part01 failed", check.compile_module, self.lean, self.lib, job, "Part01")
+            assert "(kernel)" in (job / "Part01.log").read_text()
+            assert not (job / "Part01.olean").exists()
         slots.write_bytes(original)
         check.compile_module(self.lean, self.lib, job, "Part01")
         # The starts are a check of their own.
@@ -1836,6 +1840,16 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         check.prove(self.lean, self.lib, job, inputs)
         assert len(list(job.glob("Part*.olean"))) == 2
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        # Keep the start, but remove a state it can reach in the first subtree.
+        missing = job.with_name("map-missing-state")
+        shutil.copytree(job, missing, ignore=shutil.ignore_patterns("*.olean", "*.log", "audited.json"))
+        cert = json.loads((missing / "cert.json").read_bytes())
+        cert["states"].pop(1)
+        (missing / "cert.json").write_text(json.dumps(cert))
+        check.compile_module(self.lean, self.lib, missing, "Subject")
+        self.rejected("tree missing a successor", "Part0 failed", check.compile_module, self.lean, self.lib, missing, "Part0")
+        assert "(kernel)" in (missing / "Part0.log").read_text()
+        assert not (missing / "Part0.olean").exists()
         part = (job / "Part1.lean").read_text()
         cut = re.sub(r"theorem m1 .*\n", "", part)
         assert cut != part
@@ -1847,7 +1861,8 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         assert "m1" in (job / "Verify.log").read_text()
 
         # By slot within a constraint, which excludes the step from 70 to 71. The requests judge it anyway.
-        text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        step = "if self.credit < 90 { self.credit + 1 } else { 7 }"
+        text = COUNTER.format(step=step, bound="self.credit <= 71")
         text = text.replace("<= 8", "<= 70").replace("    fn low", """    fn same(self) -> State { self }
     action climb(self) -> State { require self.credit < {top}; Self { ..self, credit: self.credit + 1 } }
     fn low""").replace("model counter", "spec climbing { init = State::init; next = State::climb; }\nmodel counter")
@@ -1883,6 +1898,25 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
             self.rejected(f"excluded target breaks {name}", "Part11 failed", check.prove,
                           self.lean, self.lib, changed, inputs)
             assert "(kernel)" in (changed / "Part11.log").read_text()
+
+        # Without constraints, 71 is in the table. Every target has a valid
+        # slot and image, but the spec can still forbid the step from 70 to 71.
+        plain = text.replace("constraints = [State::low]; ", "")
+        plain = plain.replace(step, "if self.credit < 71 { self.credit + 1 } else { self.credit }")
+        self.place("plain.spock", plain.replace("{top}", "80"))
+        valid, inputs = self.job("plain-map", "plain.spock", "counter", self.home)
+        plan = json.loads((valid / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["maps"] and plan["states"] == 65, plan
+        (valid / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, valid, inputs)
+        assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full"
+        self.place("blocked.spock", plain.replace("{top}", "70"))
+        blocked, inputs = self.job("blocked-map", "blocked.spock", "counter", self.home, propose=False)
+        for file in ("cert.json", "plan.json"):
+            shutil.copyfile(valid / file, blocked / file)
+        self.rejected("covered target breaks refinement", "Part11 failed", check.prove,
+                      self.lean, self.lib, blocked, inputs)
+        assert "(kernel)" in (blocked / "Part11.log").read_text()
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
@@ -2250,21 +2284,34 @@ print(json.dumps(result))
         assert [x for x, _ in older["scope"]["omitted"]] == ["symmetry"], older
 
     def rankings(self) -> None:
-        """One entry of `rankings` proves its property. The claim is projected, and the binary lets no other through."""
-        found = self.run(RINGS, "small_live", "verified-projected", CONSENT)
+        """Matching spec and property rankings settle both. A property proof alone stays projected."""
+        full = self.run(RINGS, "small_live", "verified-full-constrained", keep_receipt=True)
+        assert full["receipt"]["statement"] == "SpecRankStatementV11.Claim", full
+        assert full["spec_rank"]["property"] == [11, [1, "liveness"]], full
+
+        # Change only the spec rank in a temporary copy. The property rank at index 1 still works.
+        source = (ROOT / RINGS).read_text()
+        spec = "ranking(async_termination_detection::main, [(State::rank,"
+        assert spec in source
+        (self.home / "ranking").mkdir()
+        projected = "ranking/ewd998.spock"
+        self.place(projected, source.replace(spec, spec.replace("::rank", "::round"), 1))
+        imported = (ROOT / RINGS).with_name("async_termination_detection.spock")
+        self.place(f"ranking/{imported.name}", imported.read_text())
+        found = self.run(projected, "small_live", "verified-projected", CONSENT, cwd=self.home)
         assert found["engine"] == "induction" and found["ranking"]["property"] == "liveness", found
         assert found["ranking"]["index"] == 1, found
         assert [x for x, _ in found["scope"]["omitted"]] == ["refines", "rankings"], found
         assert found["inductive"] == dict(position=8, names=["type_ok", "inv", "qb"]), found
         assert len(found["scope"]["pending"]) == 1, found
-        denied = self.run(RINGS, "small_live", "unverified")
+        denied = self.run(projected, "small_live", "unverified", cwd=self.home)
         assert denied["reason"].startswith(CONSENT_REQUIRED), denied
         for name, edit, why in [
                 ("a ranking as full", "result['status'] = 'verified-full'; del result['scope']", "refinement drift"),
                 ("the other ranking", "result['ranking']['index'] = 0", "ranking drift"),
                 ("no other ranking open", "result['scope']['omitted'].pop()", "ranking scope drift"),
                 ("the property without its ranking", "del result['ranking']", "swapped statement")]:
-            self.tampered(name, edit, why, RINGS, "small_live")
+            self.tampered(name, edit, why, projected, "small_live", cwd=self.home)
         job, inputs = self.job("ranking", RINGS, "small_live", engine=PAST)
         rank = json.loads((job / "rank.json").read_text())
         # Its three parts say why the property waits, why the helper stays enabled, and why each step of it lowers the rank.
@@ -3665,8 +3712,9 @@ print(json.dumps(result))
             self.recompiled(f"product missing its {side} start", job, "Product0Data",
                             '"temporal.json"', '"missing.json"', "mismatch")
         self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
-        self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
-        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
+        self.recompiled("a property without its ways", job, "Verify", "checks 0 kernel_rfl% both_",
+                        "checks 1 kernel_rfl% both_", "mismatch")
+        self.recompiled("a property without one of its slices", job, "Product0", "import Product0At11\n", "", "both_11")
         self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1 w_ j0_", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_.1)",
@@ -4449,11 +4497,49 @@ theorem verified""").encode()
         assert check.inspect_job(self.lean, self.lib, job, inputs)["failure"] == {
             "fairnessFalse": dict(position=3, index=0, clause=1)}
 
+        # Both requests have the same paths. A different proof of the second
+        # request must also work, but the first cannot cover a broken second.
+        job, inputs = self.job("shared-ways", PROCS, "every", engine=self.exported(PROCS, "every"))
+        plan = json.loads((job / "plan.json").read_text())
+        write(job, "plan.json", dict(plan, fairPieces=True, ms=0))
+        fair = json.loads((job / "fair.json").read_text())
+        first, second = [fair["requests"][key]["proof"]["ways"] for key in plan["keeping"]]
+        assert first == second
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        steps = [way for _, way in second if isinstance(way, list)]
+        for way in steps:
+            way[0] += 1  # Still strictly decreasing towards each loop.
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        check.compile_module(self.lean, self.lib, job, "Fair")
+        steps[-1][0] = 0
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        (job / "Fair.olean").unlink()
+        self.rejected("invalid second path", "Fair failed", check.compile_module, self.lean, self.lib, job, "Fair")
+        assert "(kernel)" in (job / "Fair.log").read_text()
+
         # A request that holds, beside a property that does.
         job, inputs = proposed("kept", "asked", "whole")
         good = json.loads((job / "fair.json").read_text())
         proof = good["requests"]["3.0"]["proof"]
         assert {"ways", "stations", "images", "graphs"} <= set(proof), list(proof)
+        # The same request in pieces. Both indexes must cover the whole
+        # tree, even when every remaining list entry is well formed.
+        pieces, staged = self.job("kept-pieces", FAIRLY, "asked", engine=self.exported(FAIRLY, "asked"))
+        plan = json.loads((pieces / "plan.json").read_text())
+        write(pieces, "plan.json", dict(plan, fairPieces=True))
+        check.prove(self.lean, self.lib, pieces, staged)
+        assert check.inspect_job(self.lean, self.lib, pieces, staged)["status"] == "verified-full"
+        for field in ("ways", "stations"):
+            missing = dict(proof, **{field: proof[field][1:]})
+            write(pieces, "fair.json", dict(good, requests={"3.0": dict(proof=missing)}))
+            check.compile_module(self.lean, self.lib, pieces, "Subject")
+            (pieces / "Covers0.olean").unlink(missing_ok=True)
+            self.rejected(f"missing entry in {field}", "Covers0 failed", check.compile_module,
+                          self.lean, self.lib, pieces, "Covers0")
+            assert "(kernel)" in (pieces / "Covers0.log").read_text()
         other = self.home / "jobs" / "kept-broken"
         for field in ("ways", "stations", "images", "graphs"):
             shutil.copytree(job, other)
@@ -4502,6 +4588,22 @@ theorem verified""").encode()
         lied, _ = self.job("lied", FAIRLY, "cycle", engine=dict(self.exported(FAIRLY, "cycle"), fair=["holds"]))
         assert json.loads((lied / "packet.json").read_text())["failure"] == {
             "fairnessFalse": dict(position=3, index=0, clause=0)}
+        # Split two fair requests. The middle way is the map's root, so it
+        # belongs to neither subtree. It must still be checked exactly as a leaf is.
+        job, inputs = self.job("split-fair", PROCS, "every", engine=self.exported(PROCS, "every"))
+        plan = json.loads((job / "plan.json").read_text())
+        write(job, "plan.json", dict(plan, fairPieces=True, ms=2 * check.PART_SECONDS / check.KERNEL_RATE))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        fair = json.loads((job / "fair.json").read_text())
+        ways = fair["requests"][plan["keeping"][1]]["proof"]["ways"]
+        root = ways[len(ways) // 2]
+        root[1] = [0, root[0]]  # No step can decrease zero.
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        (job / "Fair1.olean").unlink()
+        self.rejected("invalid way at the split", "Fair1 failed", check.compile_module, self.lean, self.lib, job, "Fair1")
+        assert "(kernel)" in (job / "Fair1.log").read_text()
 
     def fair_corpus(self) -> None:
         """The checks of a closure with many states are modules of their own, one of the corpus here."""

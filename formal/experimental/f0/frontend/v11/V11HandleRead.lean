@@ -539,7 +539,7 @@ theorem loadWith_table {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   split at h <;> try contradiction
   cases h
-  exact ⟨_, linked, Load.of_ok table, rfl⟩
+  exact ⟨_, linked, linkModel_link (Load.of_ok table), rfl⟩
 
 /-- **The table runs the source.** An action of the program at the place of a callable is what that callable
 compiles to, or no step reaches it. With `operations_named` that says which bodies are the operations. -/
@@ -551,9 +551,15 @@ theorem compiled_act {plan m extra p is} (h : loadWith plan m extra = .ok (p, is
 
 /-! ## The places of the settings -/
 
+/-- `behaviorOf` admits at most one local spec, with just init and next. The linker
+splices both in its place. The extra slot has no entry of its own in the model. -/
+def Normal.retained (n : Normal) (j : Nat) : Option Nat :=
+  let p := n.entries.findIdx fun | .spec .. => true | _ => false
+  if j = p + 1 then none else some (if p < j then j - 1 else j)
+
 /-- A setting of the normal model, by its key and place, at the place that it has in the source. -/
 def Normal.locate (n : Normal) : String × Nat → Option (String × Nat)
-  | (k, j) => match n.entries[j]?, n.kept[j]? with
+  | (k, j) => (n.retained j).bind fun t => match n.entries[t]?, n.kept[t]? with
     | some (.set k' _ _), some i => if k'.text == k then some (k, i) else none
     | _, _ => none
 
@@ -569,17 +575,18 @@ def Normal.limits (n : Normal) (c : Context) : Option (List (String × Nat)) :=
 
 /-- A place that `locate` gives has the setting of that key in the source. -/
 theorem located {g m n f x w} (h : Normalizes g m n f x w) {s k i} (at_ : n.locate s = some (k, i)) :
-    k = s.1 ∧ n.kept[s.2]? = some i ∧ ∃ key v span, x.entries[i]? = some (.set key v span) ∧ key.text = k := by
+    k = s.1 ∧ (n.retained s.2).bind (n.kept[·]?) = some i ∧
+      ∃ key v span, x.entries[i]? = some (.set key v span) ∧ key.text = k := by
   obtain ⟨k', j⟩ := s
   unfold Normal.locate at at_
-  dsimp only at at_
+  obtain ⟨t, index, at_⟩ := Option.bind_eq_some_iff.mp at_
   split at at_ <;> try contradiction
   rename_i key v span i' e place
   split at at_ <;> try contradiction
   rename_i same
   cases at_
-  refine ⟨rfl, place, key, v, span, ?_, eq_of_beq same⟩
-  rw [(settings h).2.2.2.1 j, place] at e
+  refine ⟨rfl, Option.bind_eq_some_iff.mpr ⟨t, index, place⟩, key, v, span, ?_, eq_of_beq same⟩
+  rw [(settings h).2.2.2.1 t, place] at e
   exact e
 
 /-- What a claim leaves out is a setting of the source at that place, and a claim that leaves nothing out is

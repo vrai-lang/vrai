@@ -360,6 +360,11 @@ theorem link_domain (h : ∀ owner, dom { env with owner } = dom' { env with own
     Wide.link dom env = Wide.link dom' env := by
   delta Wide.link
   rw [reached_domain h]
+
+theorem linkModel_domain (h : ∀ owner, dom { env with owner } = dom' { env with owner }) :
+    Wide.linkModel dom env = Wide.linkModel dom' env := by
+  delta Wide.linkModel
+  rw [link_domain h]
 end
 
 end F0.V11.Family

@@ -202,6 +202,20 @@ def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
+  -- The first unresolved operand wins, even if a later one would fault.
+  let operand := fun (e : Core) => match e with
+    | .var 0 => (Sx.need (.split 0) : Sr)
+    | .var _ => .fault
+    | _ => .ok (bool true)
+  let .need (.split 0) := sOperator cube operand .eq [.var 0, .var 1]
+    | throw (.userError "a later operand hid a split")
+  let .fault := sOperator cube operand .eq [.var 1, .var 0]
+    | throw (.userError "a later operand hid a fault")
+  let .ok (.val (.bool false)) := sOperator cube operand .not [yes]
+    | throw (.userError "lost a unary result")
+  let put := Core.op .put [.lit (.list []), .lit (.int 1), no]
+  let .ok (.list [.con 0 [.val (.int 1), .val (.bool false)]]) := sev c.base.prog cube budget [] put
+    | throw (.userError "lost a three-argument map update")
   let j ← Probe.jobOf c h {} {} "step"
   sharedGuard j
   splitBeforeBinding j

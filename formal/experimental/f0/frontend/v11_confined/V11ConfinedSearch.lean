@@ -1,4 +1,4 @@
-import V11TemporalSearch
+import V11TemporalLinear
 import V11ConfinedQuote
 
 /-!
@@ -40,7 +40,7 @@ def Net.finishBy (step : V → List V) (x : Product) (n : Net) (order : List Nat
     | some (v, bs) => m.insert v ((bs, new) :: m.getD v [])
     | none => m) (∅ : Std.TreeMap V (List (List Bool × Nat)) V.cmp)
   let nodes := treeOf rows.toList
-  pure ⟨nodes, ← x.arcsBy step nodes, empty⟩
+  pure ⟨nodes, ← x.arcsBy step nodes, empty, false⟩
 
 /-! ## The states within the constraints -/
 
@@ -181,15 +181,19 @@ the proof, leaving counterexamples to replay from an admitted start. -/
 private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : Form Nat)
     (nodes arcs : Nat) : Except String (Nat × Dead) := do
   let (trigger, goal, reply) ← match p with
-    | .leadsTo (.atom a) (.atom b) => pure (a, b, true)
-    | .always (.implies (.atom a) (.always (.atom b))) => pure (a, b, false)
-    | _ => throw "expected an atomic response or persistence"
+    | .leadsTo a b | .always (.implies a (.eventually b)) => do
+      unless a.still && b.still do throw "expected a response between state predicates"
+      pure (a.plain, b.plain, true)
+    | .always (.implies (.atom a) (.always (.atom b))) => pure (Plain.atom a, Plain.atom b, false)
+    | _ => throw "expected a response or atomic persistence"
   let .always f := p.plain | throw "expected an always suffix"
   let x := c.product (j.about p) f
+  -- Neither side needs a temporal guess. The only guess belongs to the suffix.
+  let holds := fun (q : Plain) v => q.value (x.values · v) [] []
   let mut g : PendingQ := {}
   for v in states do
     unless j.answered p v do throw "undefined suffix predicate"
-    if x.values trigger v && (!reply || !x.values goal v) then
+    if holds trigger v && (!reply || !holds goal v) then
       if g.todo.size ≥ nodes then throw "pending state budget"
       g := g.add v
   let mut i := 0
@@ -198,8 +202,8 @@ private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : 
     for w in v :: onward c.context v do
       -- The stutter also checks the goal at the trigger itself.
       if reply then
-        if x.values goal w then continue
-      else unless x.values goal w do throw "persistence goal lost"
+        if holds goal w then continue
+      else unless holds goal w do throw "persistence goal lost"
       if g.arcs.size ≥ arcs then throw "pending arc budget"
       if !g.ids.contains w && g.todo.size ≥ nodes then throw "pending state budget"
       g := g.add w
@@ -217,15 +221,45 @@ private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : 
 The full safety table and continuation witnesses are shared. -/
 def responsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
     Except String (List Dead) := do
+  unless j.duties.any (·.matter == .live) do throw "expected live duties"
   let mut remaining := nodes
   let mut left := arcs
   let mut proofs := []
   for duty in j.duties do
-    let .live p := duty | throw "expected live duties"
+    let .live p := duty | do
+      unless c.owes j (build states) duty do throw "unmet state or step duty"
+      continue
     let (count, dead) ← pendingQ c states j p remaining left
     remaining := remaining - count
     left := left - dead.arcs.length
     proofs := dead :: proofs
+  return proofs.reverse
+
+/-- If even the pending states are too numerous, try the ordinary response
+quotient on admitted moves. Each instance pays for all its classes and
+product arcs. Only the kernel's concrete rows establish the result. -/
+def groupedResponsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
+    Option (List Dead) := do
+  -- Check the whole occurrence before building the graph. The two response
+  -- spellings have identical Form.plain bodies, including the atom indices.
+  let replies ← j.duties.mapM fun
+    | .live (.leadsTo a b) | .live (.always (.implies a (.eventually b))) => do
+      guard (a.still && b.still)
+      pure (Form.leadsTo a b)
+    | .live (.always (.eventually b)) => do
+      guard b.still
+      pure (Form.always (.eventually b))
+    | _ => none
+  let space ← Linear.spaceOf c.strict states (onward c.context)
+  let mut remaining := nodes
+  let mut left := arcs
+  let mut proofs : List Dead := []
+  for p in replies do
+    let (count, proof) ← Linear.responseProduct c.strict space .leaf (j.about p) p remaining
+    guard (proof.arcs.length ≤ left)
+    remaining := remaining - count
+    left := left - proof.arcs.length
+    proofs := ⟨proof.nodes, proof.arcs, proof.empty, true⟩ :: proofs
   return proofs.reverse
 
 private def productQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) (f : Plain) (initial : List V)

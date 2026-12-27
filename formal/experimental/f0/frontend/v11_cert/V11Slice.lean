@@ -32,7 +32,7 @@ partial def Slots.quote : Slots → Expr
 
 instance : ToExpr Slots := ⟨Slots.quote, mkConst ``Slots⟩
 
-/-- States checked by one kernel theorem. Small theorems keep the kernel's caches small. -/
+/-- Grain for dividing files and for groups of action choices. A file can contain finer proofs. -/
 def grain : Nat := 7
 
 /-- `t_01` is the subtree at path `01`, `v_01` the state at its root, `c_01` the proof that it
@@ -66,6 +66,9 @@ def states : Kind where
   check := ``step
   sound := ``step_sound
   context := [mkConst `program]
+  -- Split while both children have multiple states. Each state retains
+  -- reductions for its successors, step properties and refinement checks.
+  batch := 4
 
 /-- The same table under constraints. The environment has `context` in place of `program`. -/
 def bounded : Kind := { states with
@@ -73,7 +76,8 @@ def bounded : Kind := { states with
   claim := ``FastC.Stepped
   check := ``FastC.step
   sound := ``FastC.step_sound
-  context := [mkConst `context] }
+  context := [mkConst `context]
+  batch := grain }
 
 private def Kind.writeTable (k : Kind) (path : String) (stop : String → Tree → Bool)
     (piece : String → String → Name) : CommandElabM Unit := do
@@ -110,7 +114,7 @@ elab "closureTable " path:str depth:num : command => do
   states.writeTable path.getString (fun s _ => s.length ≥ depth.getNat)
     (fun kind s => ns ++ .mkSimple (kind ++ s))
 
-/-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `grain` states. -/
+/-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `states.batch` states. -/
 elab "table " path:str : command => states.table path.getString
 
 /-- Constrained steps can check the full invariant on each excluded successor.
@@ -284,21 +288,25 @@ def literal (name : Name) (action : Expr) (result : Run) : CommandElabM Result :
 
 def prog : Expr := mkApp (mkConst ``Program.prog) (mkApp (mkConst ``Context.base) (mkConst `context))
 
-/-- A range of alternatives can be checked without running its neighbours.
-The concatenation theorem binds both the input range and the output states. -/
-partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM Result := do
-  let action := mkApp2 (mkConst ``group) prog (toExpr xs)
-  if xs.length ≤ grain then return ← literal name action (group p xs)
+/-- Quote each alternative with its environment once, at the leaf. The parent
+uses the same concatenation for the group and the proof of its outputs. -/
+partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM (Expr × Result) := do
+  let action := mkApp (mkConst ``group) prog
+  if xs.length ≤ grain then
+    let args := toExpr xs
+    return (args, ← literal name (mkApp action args) (group p xs))
   let (ys, zs) := xs.splitAt (xs.length / 2)
-  let l ← blocks (name ++ `left) p ys
-  let r ← blocks (name ++ `right) p zs
-  save name action (l.states ++ r.states) <| mkAppN (mkConst ``Branch.append)
-    #[prog, toExpr ys, toExpr zs, toExpr l.states, toExpr r.states, l.proof, r.proof]
+  let (left, l) ← blocks (name ++ `left) p ys
+  let (right, r) ← blocks (name ++ `right) p zs
+  let args := mkApp3 (mkConst ``List.append [0]) (mkConst ``Action) left right
+  let proof := mkAppN (mkConst ``Branch.append)
+    #[prog, left, right, toExpr l.states, toExpr r.states, l.proof, r.proof]
+  return (args, ← save name (mkApp action args) (l.states ++ r.states) proof)
 
 partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result := do
   let action := mkApp2 (mkConst ``execute) prog (toExpr x)
   let some xs := fork p x.fuel x.env x.body | return ← literal name action (execute p x)
-  let parts ← if xs.length > grain then blocks (name ++ `choices) p xs else do
+  let (args, parts) ← if xs.length > grain then blocks (name ++ `choices) p xs else do
     let mut tail : List Action := []
     let mut r ← literal (name ++ `empty) (mkApp2 (mkConst ``group) prog (toExpr tail)) (.done [] false)
     for y in xs.reverse, i in [0:xs.length] do
@@ -308,11 +316,12 @@ partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result :
       tail := y :: tail
       r ← save ((name ++ `join).num i) (mkApp2 (mkConst ``group) prog (toExpr tail))
         (l.states ++ r.states) proof
-    pure r
-  let result := toExpr (some xs)
+    pure (toExpr xs, r)
+  let ty := toTypeExpr (List Action)
+  let result := mkApp2 (mkConst ``Option.some [0]) ty args
   let eq := mkApp2 (mkConst ``Eq.refl [1]) (toTypeExpr (Option (List Action))) result
   save name action parts.states <| mkApp6 (mkConst ``split_run)
-    prog (toExpr x) (toExpr xs) (toExpr parts.states) eq parts.proof
+    prog (toExpr x) args (toExpr parts.states) eq parts.proof
 
 end Branch
 

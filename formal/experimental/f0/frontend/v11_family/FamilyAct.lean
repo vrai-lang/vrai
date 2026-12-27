@@ -131,11 +131,51 @@ def Wa.lim (w : Wa) : Ev → Nat
   | .to _ => w.to
   | _ => w.x
 
+/-- A conditional binding may get its shape from either branch. Check the
+whole expression, including the guard and the other branch, at that shape. -/
+def bindingShape (n : Nat) (Γ : List Sh) (e : Core) : Option Sh :=
+  let hint := match e with
+    | .ite _ a b => inf n Γ a <|> inf n Γ b
+    | _ => inf n Γ e
+  hint.filter (chk n Γ e)
+
+theorem bindingShape_rel {N is p q n Γ e s} (W : Win N is) (h : bindingShape n Γ e = some s) :
+    Agree N is p q Γ n e s :=
+  chk_rel W (Option.filter_eq_some_iff.mp h).2
+
 def widArms (f : Act → Option Wa) : List Act → Option Wa
   | [] => some ⟨0, 0⟩
   | a :: ts => match f a, widArms f ts with
     | some u, some w => some ⟨max u.to w.to, max u.x w.x⟩
     | _, _ => none
+
+/-- A choice may range over all workers or a local set of workers. -/
+def workerDomain (n : Nat) (Γ : List Sh) : Core → Bool
+  | everyAtom => true
+  | d => chk n Γ d (.set .atom)
+
+/-- Run membership, unlike a short-circuiting fold, needs no order on a set. -/
+private def Members (N : Nat) (is : List Nat) (xs ys : List V) : Prop :=
+  (∀ x ∈ xs, x ∈ atoms N) ∧ (∀ y ∈ ys, y ∈ atoms is.length) ∧
+  ∀ i j, is[j]? = some i → (atomV i ∈ xs ↔ atomV j ∈ ys)
+
+private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
+    (h : workerDomain n Γ d = true) (le : n ≤ k + 1)
+    (W : Win N is) (R : RelAll N is Γ env env') :
+    SameR (Members N is) (elements (eval p (k+1) env (fill N d)))
+      (elements (eval q (k+1) env' (fill is.length d))) := by
+  unfold workerDomain at h
+  split at h
+  · change Members N is (atoms N) (atoms is.length)
+    refine ⟨fun _ m => m, fun _ m => m, fun i j at_ => ?_⟩
+    exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)
+      (List.mem_map.mpr ⟨j, List.mem_range.mpr (List.getElem?_eq_some_iff.mp at_).1, rfl⟩)
+  · have r := chk_rel (p := p) (q := q) W h (k+1) le env env' R
+    generalize eval p (k+1) env (fill N d) = x at r ⊢
+    generalize eval q (k+1) env' (fill is.length d) = y at r ⊢
+    cases x <;> cases y <;> first | exact r.elim | trivial | skip
+    obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
+    exact ⟨(vx.1 rfl).2, (vy.1 rfl).2, fun i j at_ => m _ _ ⟨j, i, at_, rfl, rfl⟩⟩
 
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
@@ -145,14 +185,19 @@ def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act →
     | .require c a => match wid fs n Γ c, widA fs ts S n Γ a with
       | some c, some a => some ⟨c.t.getD 0 + a.to, max c.x (c.t.getD 0 + a.x)⟩
       | _, _ => none
-    | .let_ e a => match inf n Γ e with
+    | .let_ e a => match bindingShape n Γ e with
       | some s => widA fs ts S n (s :: Γ) a
       | none => none
     | .ite c a b => match wid fs n Γ c, widA fs ts S n Γ a, widA fs ts S n Γ b with
       | some c, some a, some b => some ⟨max (c.t.getD 0 + a.to) (c.f.getD 0 + b.to),
           max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))⟩
       | _, _, _ => none
-    | .any everyAtom a => (widA fs ts S n (.atom :: Γ) a).map fun w => ⟨w.to + 1, w.x + 1⟩
+    | .any (.lit (.list vs)) a => match fixedChoice Γ vs with
+      | some s => widA fs ts S n (s :: Γ) a
+      | none => none
+    | .any d a => if workerDomain n Γ d then
+        (widA fs ts S n (.atom :: Γ) a).map fun w => ⟨w.to + 1, w.x + 1⟩
+      else none
     | .arms bs => widArms (widA fs ts S n Γ) bs
     | .call f es => match infs (inf n Γ) es, nth ts f with
       | some ss, some b => widA fs ts S n ss.reverse b
@@ -274,7 +319,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i s i
       have rel : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        inf_rel (p := P N) (q := P is.length) W i k le env env' R
+        bindingShape_rel (p := P N) (q := P is.length) W i k le env env' R
       change Has (Run.after (eval (P N) k env (fill N c)) fun v => run (P N) k (v :: env) (fillA N a)) e at H
       change Seen _ _ _ _ fun is env' => Shown N is S
         (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => run (P is.length) k (v :: env') (fillA is.length a)) e
@@ -316,22 +361,68 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       · cases e with
         | to v => exact absurd rfl (h v)
         | _ => simp only [Wa.lim]; omega
-    · rename_i a
+    · rename_i vs a
+      split at h <;> try cases h
+      rename_i s choice
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by
+        have : n ≠ 0 := by rintro rfl; cases h
+        omega⟩
+      change Has (runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) vs) e at H
+      obtain ⟨v, m, hv⟩ := has_runs H
+      have seen := Seen.fixed choice m (widA_seen T TA h (k + 1) le (v :: env) e hv)
+      refine seen.mono (.refl _) fun is env' _ _ shown => ?_
+      change Shown N is S (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) vs) e
+      exact shown_runs m shown
+    · rename_i d a _
+      split at h <;> try cases h
+      rename_i dom
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      change Has (runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) (atoms N)) e at H
-      obtain ⟨v, m, H⟩ := has_runs H
-      obtain ⟨i, hi, rfl⟩ := List.mem_map.mp m
-      have hi := List.mem_range.mp hi
-      have s := widA_seen T TA hu (k + 1) le (atomV i :: env) e H
-      have lim : Wa.lim ⟨u.to + 1, u.x + 1⟩ e = u.lim e + 1 := by cases e <;> rfl
-      rw [lim]
-      refine s.keep hi fun is env' j W R at_ s => ?_
-      have hj := (List.getElem?_eq_some_iff.mp at_).1
-      change Shown N is S (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) (atoms is.length)) e
-      exact shown_runs (List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩) s
+      have see := fun is env' (W : Win N is) (R : RelAll N is Γ env env') =>
+        workerDomain_rel (p := P N) (q := P is.length) dom le W R
+      change Has (Run.after (elements (eval (P N) (k+1) env (fill N d)))
+        (runs fun v => run (P N) (k+1) (v :: env) (fillA N a))) e at H
+      change Seen _ _ _ _ fun is env' => Shown N is S (Run.after
+        (elements (eval (P is.length) (k+1) env' (fill is.length d)))
+        (runs fun v => run (P is.length) (k+1) (v :: env') (fillA is.length a))) e
+      generalize elements (eval (P N) (k+1) env (fill N d)) = r at see H
+      cases r with
+      | ok xs =>
+        have members : ∀ is env', Win N is → RelAll N is Γ env env' → ∃ ys,
+            elements (eval (P is.length) (k+1) env' (fill is.length d)) = .ok ys ∧ Members N is xs ys := by
+          intro is env' W R
+          have t := see is env' W R
+          generalize elements (eval (P is.length) (k+1) env' (fill is.length d)) = z at t ⊢
+          cases z <;> first | exact t.elim | exact ⟨_, rfl, t⟩
+        obtain ⟨x, m, H⟩ := has_runs (f := fun v => run (P N) (k+1) (v :: env) (fillA N a)) (xs := xs) H
+        by_cases ok : x ∈ atoms N
+        · obtain ⟨i, hi, rfl⟩ := List.mem_map.mp ok
+          have s := widA_seen T TA hu (k+1) le (atomV i :: env) e H
+          have lim : Wa.lim ⟨u.to + 1, u.x + 1⟩ e = u.lim e + 1 := by cases e <;> rfl
+          rw [lim]
+          refine s.keep (List.mem_range.mp hi) fun is env' j W R at_ s => ?_
+          obtain ⟨ys, eq, r⟩ := members is env' W R
+          rw [eq]
+          exact shown_runs ((r.2.2 i j at_).mp m) s
+        · refine .always fun is env' W R => ?_
+          obtain ⟨ys, _, r⟩ := members is env' W R
+          exact absurd (r.1 _ m) ok
+      | fault =>
+        refine .always fun is env' W R => ?_
+        have t := see is env' W R
+        generalize elements (eval (P is.length) (k+1) env' (fill is.length d)) = z at t ⊢
+        cases z <;> try exact t.elim
+        cases e with
+        | fault => exact .inr rfl
+        | _ => cases H
+      | gap g =>
+        refine .always fun is env' W R => ?_
+        have t := see is env' W R
+        generalize elements (eval (P is.length) (k+1) env' (fill is.length d)) = z at t ⊢
+        cases z <;> try exact t.elim
+        exact shown_gap trivial
     · rename_i bs
       change Has (runs (run (P N) k env) (fillAs N bs)) e at H
       obtain ⟨x, m, H⟩ := has_runs H
@@ -384,7 +475,7 @@ end
 /-- An action that gives nothing. If a model checks deadlock, a state where `next` is idle is a failure. -/
 def Idle (r : Run) : Prop := Has r .gap ∨ r = .done [] false
 
-def widAll (f : Act → Option (Option Nat)) : List Act → Option (Option Nat)
+def widAll {α} (f : α → Option (Option Nat)) : List α → Option (Option Nat)
   | [] => some (some 0)
   | a :: ts => match f a, widAll f ts with
     | some u, some w => some (lplus u w)
@@ -399,15 +490,20 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
     | .require c a => match wid fs n Γ c, widB fs ts n Γ a with
       | some c, some a => some (lmax (lplus c.t a) (lplus c.f (some 0)))
       | _, _ => none
-    | .let_ e a => match inf n Γ e with
+    | .let_ e a => match bindingShape n Γ e with
       | some s => widB fs ts n (s :: Γ) a
       | none => none
     | .ite c a b => match wid fs n Γ c, widB fs ts n Γ a, widB fs ts n Γ b with
       | some c, some a, some b => some (lmax (lplus c.t a) (lplus c.f b))
       | _, _, _ => none
-    | .any everyAtom a => match widB fs ts n (.atom :: Γ) a with
-      | none | some (some (_ + 1)) => none
-      | _ => some (some 0)
+    | .any (.lit (.list vs)) a => match fixedChoice Γ vs with
+      | some s => if n = 0 then none else widAll (fun _ => widB fs ts n (s :: Γ) a) vs
+      | none => none
+    | .any d a => if workerDomain n Γ d then
+        match widB fs ts n (.atom :: Γ) a with
+        | none | some (some (_ + 1)) => none
+        | _ => some (some 0)
+      else none
     | .arms bs => widAll (widB fs ts n Γ) bs
     | .call f es => match infs (inf n Γ) es, nth ts f with
       | some ss, some b => widB fs ts n ss.reverse b
@@ -474,17 +570,18 @@ theorem branch_idle {n Γ c wc} (hc : Shows P N Γ n c wc) {k env} (le : n ≤ k
     | fault => simp [onBool] at h
     | gap => simp [onBool] at h
 
-theorem all_idle {Γ : List Sh} {k env} {f : Act → Option (Option Nat)} (h : ∀ b w, f b = some w → Rests P N Γ k env b w) :
-    ∀ {bs w}, widAll f bs = some w → (∀ b ∈ bs, run (P N) k env (fillA N b) = .done [] false) →
-      Seen N Γ env w fun is env' => ∀ b ∈ bs, Idle (run (P is.length) k env' (fillA is.length b))
+theorem all_idle {α Γ env} {f : α → Option (Option Nat)} {Q : α → List Nat → List V → Prop} :
+    ∀ {bs w}, widAll f bs = some w → (∀ b ∈ bs, ∀ u, f b = some u → Seen N Γ env u (Q b)) →
+      Seen N Γ env w fun is env' => ∀ b ∈ bs, Q b is env'
   | [], _, e, _ => by
     cases e
     exact .always fun _ _ _ _ _ h => by cases h
-  | b :: bs, _, e, r => by
+  | b :: bs, _, e, h => by
     unfold widAll at e
     split at e <;> cases e
-    refine (h b _ (by assumption) (r b (by simp))).both
-      (all_idle h (bs := bs) (by assumption) fun b m => r b (List.mem_cons_of_mem _ m)) fun is env' W R x y c m => ?_
+    refine (h b (by simp) _ (by assumption)).both
+      (all_idle (bs := bs) (f := f) (Q := Q) (by assumption) fun b m => h b (List.mem_cons_of_mem _ m))
+      fun _ _ _ _ x y c m => ?_
     rcases List.mem_cons.mp m with rfl | m
     · exact x
     · exact y c m
@@ -513,7 +610,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i s i
       have rel : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        inf_rel (p := P N) (q := P is.length) W i k le env env' R
+        bindingShape_rel (p := P N) (q := P is.length) W i k le env env' R
       change Run.after (eval (P N) k env (fill N c)) (fun v => run (P N) k (v :: env) (fillA N a)) = _ at H
       change Seen _ _ _ _ fun is env' => Idle
         (Run.after (eval (P is.length) k env' (fill is.length c)) fun v => run (P is.length) k (v :: env') (fillA is.length a))
@@ -537,7 +634,22 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         (.done [] true) .gap = _ at H
       exact branch_idle (wid_seen T (by assumption)) le (f' := fun is env' _ => run (P is.length) k env' (fillA is.length a))
         (g' := fun is env' _ => run (P is.length) k env' (fillA is.length b)) H (iha _ (by assumption)) (ihb _ (by assumption))
-    · rename_i a
+    · rename_i vs a
+      split at h <;> try cases h
+      rename_i s choice
+      split at h <;> try cases h
+      rename_i enough
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+      change runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) vs = _ at H
+      change Seen N Γ env w fun is env' =>
+        Idle (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) vs)
+      refine (all_idle (Q := fun v is env' =>
+        Idle (run (P is.length) (k + 1) (v :: env') (fillA is.length a))) h ?_).mono (.refl _)
+        fun _ _ _ _ seen => idle_runs seen
+      exact fun v m _ huv => Seen.fixed choice m (widB_seen T TA huv (k + 1) le (v :: env) (runs_idle H v m))
+    · rename_i d a _
+      split at h <;> try cases h
+      rename_i dom
       obtain ⟨u, e, more, rfl⟩ : ∃ u, widB fs ts n (.atom :: Γ) a = some u ∧ (∀ m, u ≠ some (m + 1)) ∧ w = some 0 := by
         generalize widB fs ts n (.atom :: Γ) a = x at h
         match x, h with
@@ -546,14 +658,28 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by
         have : n ≠ 0 := by rintro rfl; cases e
         omega⟩
-      change runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) (atoms N) = _ at H
+      have see := fun is env' (W : Win N is) (R : RelAll N is Γ env env') =>
+        workerDomain_rel (p := P N) (q := P is.length) dom le W R
+      change Run.after (elements (eval (P N) (k+1) env (fill N d)))
+        (runs fun v => run (P N) (k+1) (v :: env) (fillA N a)) = _ at H
+      generalize elements (eval (P N) (k+1) env (fill N d)) = x at see H
+      cases x <;> try cases H
+      rename_i xs
       refine .always fun is env' W R => ?_
-      change Idle (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) (atoms is.length))
+      change Idle (Run.after (elements (eval (P is.length) (k+1) env' (fill is.length d)))
+        (runs fun v => run (P is.length) (k+1) (v :: env') (fillA is.length a)))
+      have t := see is env' W R
+      generalize elements (eval (P is.length) (k+1) env' (fill is.length d)) = z at t ⊢
+      cases z <;> try exact t.elim
+      rename_i ys
+      change Members N is xs ys at t
+      change runs (fun v => run (P N) (k+1) (v :: env) (fillA N a)) xs = _ at H
+      change Idle (runs (fun v => run (P is.length) (k+1) (v :: env') (fillA is.length a)) ys)
       refine idle_runs fun v m => ?_
-      obtain ⟨j, hj, rfl⟩ := List.mem_map.mp m
+      obtain ⟨j, hj, rfl⟩ := List.mem_map.mp (t.2.1 v m)
       have hj := List.mem_range.mp hj
       have at_ := List.getElem?_eq_getElem (l := is) (i := j) hj
-      have H := runs_idle H (atomV is[j]) (List.mem_map.mpr ⟨_, List.mem_range.mpr (W.small _ (List.mem_of_getElem? at_)), rfl⟩)
+      have H := runs_idle H (atomV is[j]) ((t.2.2 _ _ at_).mpr m)
       obtain ⟨m, W', l, len, s⟩ := widB_seen T TA e (k + 1) le (atomV _ :: env) H
       have : m = 0 := by
         cases m with
@@ -564,8 +690,10 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       exact s is W (fun _ h => by cases h) _ ⟨_, _, _, _, rfl, rfl, ⟨j, _, at_, rfl, rfl⟩, R⟩
     · rename_i bs
       change runs (run (P N) k env) (fillAs N bs) = _ at H
-      refine (all_idle (fun b u hu => widB_seen T TA hu k le env) h fun b m => runs_idle H _ (fillAs_mem m)).mono (.refl _)
-        fun is env' W R s => ?_
+      have seen := all_idle (Q := fun b is env' =>
+        Idle (run (P is.length) k env' (fillA is.length b))) h
+        (fun b m _ hu => widB_seen T TA hu k le env (runs_idle H _ (fillAs_mem m)))
+      refine seen.mono (.refl _) fun is env' W R s => ?_
       change Idle (runs (run (P is.length) k env') (fillAs is.length bs))
       refine idle_runs fun x m => ?_
       obtain ⟨b, mb, rfl⟩ := mem_fillAs m
