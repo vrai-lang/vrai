@@ -1,0 +1,51 @@
+// A thermostat applies the requested setting unless the room is offline.
+type Room;
+type Setting = | Standby | Fan | Heat | Cool | Auto
+
+struct State {
+    desired: Map<Room, Setting>,
+    actual: Map<Room, Setting>,
+    online: Map<Room, Bool>,
+    synced: Set<Room>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            desired: { r -> Standby for r: Room },
+            actual: { r -> Standby for r: Room },
+            online: { r -> true for r: Room },
+            synced: {},
+        }
+    }
+
+    action adjust(self, i: Room, j: Room) -> State {
+        require i == j && self.actual[i] != self.desired[i];
+        if self.online[i] {
+            Self { ..self, actual: self.actual.update(i, self.desired[j]), synced: {i} }
+        } else {
+            Self { ..self, actual: self.actual.update(i, Standby), synced: {} }
+        }
+    }
+
+    action next(self) -> State {
+        any i: Room {
+            any {
+                any s: Setting { Self { ..self, desired: self.desired.update(i, s), synced: {} } },
+                any b: Bool { Self { ..self, online: self.online.update(i, b) } },
+                any j: Room { self.adjust(i, j) },
+            }
+        }
+    }
+
+    fn applied(self) -> Bool {
+        all i: Room { i in self.synced ==> self.actual[i] == self.desired[i] }
+    }
+}
+
+model heating {
+    type Room = {office, shop};
+    init = State::init;
+    next = State::next;
+    invariants = [State::applied];
+}

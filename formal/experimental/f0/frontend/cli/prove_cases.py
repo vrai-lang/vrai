@@ -78,6 +78,9 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("displays.spock"), "displays", "Screen", "2", "current",
              "require i == j && self.shown[i] != self.pending[i];",
              "require self.shown[i] != self.pending[i];", 3),
+            (stages.with_name("heating.spock"), "heating", "Room", "2", "applied",
+             "require i == j && self.actual[i] != self.desired[i];",
+             "require self.actual[i] != self.desired[i];", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

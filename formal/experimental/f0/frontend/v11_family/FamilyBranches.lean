@@ -190,24 +190,35 @@ theorem runPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
     (fun _ _ => preserved_ok sat pre) checked
   exact ⟨insts ρ xs, r, by simp [insts_map, List.all_map, Function.comp_def, post], by simp [insts_map]⟩
 
+private def bodyRequest (c : Cube) (fallback w : Want) : Want :=
+  match refineRequest c fallback, refineRequest c w with
+  | .split i, .split j => match nth c.doms i, nth c.doms j with
+    | some (.fin xs), some (.fin ys) =>
+      if 1 < ys.length && ys.length < xs.length && ys.length ≤ steps then .split j else fallback
+    | _, _ => fallback
+  | _, _ => fallback
+
 /-- A Boolean guard can disable an alternative whose body is safe even
-without the guard. Such an alternative promises no successor. Follow
-action calls at their actual arguments and remaining fuel. -/
-def guarded (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Bool
+without the guard. Such an alternative promises no successor. If the
+body asks for a smaller finite split, try it before deciding the guard. The
+children must still check the entire action, including the guard. -/
+def guarded (p : Program) (s : Sv) (c : Cube) (fallback : Want) :
+    Nat → List Sv → Act → Sx Unit
   | n + 1, env, .require g a => match answer p.prog c env n g with
     | .both => match runPart p s c n env a with
-      | .ok _ => true
-      | _ => false
-    | _ => false
+      | .ok _ => .ok ()
+      | .need w => .need (bodyRequest c fallback w)
+      | .fault => .need fallback
+    | _ => .need fallback
   | n + 1, env, .call f es =>
     match nth p.prog.acts f, sEvals (sev p.prog c n env) es with
-    | some a, .ok args => guarded p s c n (sFrame args []) a
-    | _, _ => false
-  | _, _, _ => false
+    | some a, .ok args => guarded p s c fallback n (sFrame args []) a
+    | _, _ => .need fallback
+  | _, _, _ => .need fallback
 
-theorem guarded_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
+theorem guarded_ok {p : Program} {s c ρ fallback} (sat : c.Sat ρ)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
-    ∀ {n env a}, guarded p s c n env a = true →
+    ∀ {n env a}, guarded p s c fallback n env a = .ok () →
       Passed p (run p.prog n (insts ρ env) a) false := by
   intro n
   induction n with
@@ -254,7 +265,7 @@ def admittedPart (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a 
   match runPart p s c n env a with
   | .fault => (holdsAll p.prog c s p.invariants).bind fun b =>
     if b then .fault else .ok true
-  | .need w => if guarded p s c n env a then .ok false else .need w
+  | .need w => (guarded p s c w n env a).bind fun _ => .ok false
   | r => r
 
 theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
@@ -266,8 +277,9 @@ theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
   · obtain ⟨b, e, h⟩ := bind_ok h
     rw [(holdsAll_ok sat e).symm.trans pre] at h
     cases h
-  · split at h <;> cases h
-    exact guarded_ok sat pre (by assumption)
+  · obtain ⟨⟨⟩, part, h⟩ := bind_ok h
+    cases h
+    exact guarded_ok sat pre part
   · exact runPart_ok sat pre h
 
 def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
