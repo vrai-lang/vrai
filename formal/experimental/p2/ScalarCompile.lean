@@ -32,7 +32,7 @@ private theorem children {k u v}
   obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safe a)
   exact ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩
 
-private theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
+theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint k (Machine.hint l a))
     (lhs : visit (d+1) l recv names none a = some ta)
     (item : visit d l recv names none b = some tb) :
@@ -48,7 +48,7 @@ private theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
     show operandHint l (.mk (.set [b]) r) = none from rfl,lhs,rhs] <;> rfl
 
-private theorem visitMember {k} {d : Nat} {l recv names w a ta b tb c tc r sp}
+theorem visitMember {k} {d : Nat} {l recv names w a ta b tb c tc r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint k (Machine.hint l a))
     (lhs : visit (d+1) l recv names none a = some ta)
     (first : visit d l recv names none b = some tb)
@@ -66,23 +66,19 @@ private theorem visitMember {k} {d : Nat} {l recv names w a ta b tb c tc r sp}
 
 -- Subtraction is overloaded. The left operand has an integer hint or
 -- none, and a bare set literal cannot pass the scalar reader on the right.
-private theorem visitSub {d recv names w ta tb sp z}
+theorem visitSub {d recv names w ta tb sp}
     (safe : w ≠ some Shape.nat)
     (left : visit d l recv names (operandHint l b) a = some ta)
     (right : visit d l recv names (operandHint l a) b = some tb)
-    (hint : Hint .int (Machine.hint l a)) (scalar : read env table flat n b = some z) :
+    (hint : Hint .int (Machine.hint l a)) (notSet : ∀ ys p, b ≠ .mk (.set ys) p) :
     visit (d+1) l recv names w (.mk (.binary .sub a b) sp) = some (.sub ta tb) := by
-  have notSet : ∀ ys p, b ≠ .mk (.set ys) p := by
-    intro ys p eq
-    subst b
-    cases n <;> contradiction
   rw [visit]
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,left,right,
     bind,Option.bind_some,Option.pure_def]
   rcases hint with eq | eq <;> rw [eq] <;> simp only [shapeOf] <;>
     split <;> first | rfl | exact False.elim (notSet _ _ rfl)
 
-private theorem separate {g a b p q r sp} (l : Machine.Layout) (xs : List String)
+theorem separate {g a b p q r sp} (l : Machine.Layout) (xs : List String)
     (h : (computed g || computed a || computed b) = true) :
     Machine.shared l xs (Flat.branch g a b p q r sp) = false := by
   have no {e} (hit : computed e = true) : Machine.shared l xs e = false := by
@@ -136,7 +132,7 @@ private theorem derive
           obtain ⟨tg,rg,pg⟩ := guardRead j (by omega) none (by decide)
           obtain ⟨ta,ra,pa⟩ := yes j (by omega) w nw
           obtain ⟨tb,rb,pb⟩ := no j (by omega) w nw
-          refine ⟨.select tg ta tb,?_,conditionalResult pg pa pb hx⟩
+          refine ⟨.select tg ta tb,?_,conditionalResult pg pa pb (closedArm hx)⟩
           erw [Flat.branch_read nw rg ra rb]
           simp [Flat.useInline,separate l _ sep]
     · simp only [negate,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
@@ -231,7 +227,10 @@ private theorem derive
         | refine ⟨.negate (.lt ta tb),?_,comparisonResult .ge pa pb⟩
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
         | refine ⟨.add ta tb,?_,pa.add pb _⟩
-        | exact ⟨.sub ta tb,visitSub nw ra rb pa.hint hy,pa.sub pb _⟩
+        | refine ⟨.sub ta tb,visitSub nw ra rb pa.hint ?_,pa.sub pb _⟩
+          intro ys p eq
+          cases eq
+          cases n <;> contradiction
         | refine ⟨.times ta tb,?_,arithmeticResult .mul pa pb⟩
         | refine ⟨.quot ta tb,?_,arithmeticResult .div pa pb⟩
         | refine ⟨.rem ta tb,?_,arithmeticResult .rem pa pb⟩

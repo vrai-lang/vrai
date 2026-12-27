@@ -84,7 +84,8 @@ theorem coreDerives {e} (ok : core e = true) : Derives e := by
 -- At least one computed child keeps the producer on its select route.
 -- All-shared branches remain with the existing B1 reader.
 def computed : Expr → Bool
-  | .mk (.binary ..) _ | .mk (.unary .not _) _ | .mk (.field ..) _ => true
+  | .mk (.binary ..) _ | .mk (.unary .not _) _ | .mk (.field ..) _
+  | .mk (.quant ..) _ => true
   | _ => false
 
 def conditional (g a b : Option Reading) : Option Reading := do
@@ -181,7 +182,7 @@ private theorem joined {k x y} (left : HasType k x) (right : HasType k y) :
 
 -- With flat permission consumed, an arm cannot be a block, an if, or
 -- a collection literal needing contextual typing.
-private theorem closedArm {env table n v} (hit : read env table false n a = some v) (i) :
+theorem closedArm {env table n v} (hit : read env table false n a = some v) (i) :
     SourceSem.needsContext i a = false := by
   cases i with
   | zero => rfl
@@ -197,11 +198,11 @@ private theorem closedArm {env table n v} (hit : read env table false n a = some
       unfold core at ok
       split at ok <;> first | rfl | contradiction
 
-theorem conditionalResult {g c tg k p q r env table n z}
+theorem conditionalResult {g c tg k p q r}
     (guarded : Result mode bs ctx l s ρ g .flag c tg)
     (yes : Result mode bs ctx l s ρ a k u ta)
     (no : Result mode bs ctx l s ρ b k v tb)
-    (hit : read env table false n a = some z) :
+    (closed : ∀ i, SourceSem.needsContext i a = false) :
     Result mode bs ctx l s ρ (Flat.branch g a b p q r sp) k (Flat.price c u v)
       (.select tg ta tb) := by
   refine ⟨?_,fun _ _ => rfl,.inl rfl,?_,
@@ -210,7 +211,7 @@ theorem conditionalResult {g c tg k p q r env table n z}
     simp only [Flat.price,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at room
     obtain ⟨fuel,rfl⟩ : ∃ i, fuel = i+2 := ⟨fuel-2,by omega⟩
     rw [Flat.branch,SourceSem.tyOf]
-    simp only [closedArm hit (fuel+1),Bool.false_eq_true,ite_false,List.foldl_nil]
+    simp only [closed (fuel+1),Bool.false_eq_true,ite_false,List.foldl_nil]
     exact joined (yes.known (fuel+1) (by omega)) (no.known fuel (by omega))
   · intro Γ scope Φ
     obtain ⟨_,eg,⟨pg⟩⟩ := guarded.proof scope Φ
