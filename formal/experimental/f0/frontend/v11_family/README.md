@@ -246,6 +246,14 @@ In [lamps](controls/lamps.spock) the two lamps receive the same
 indication at one crossing. The `prove-cutoff` recipe rejects sending
 it to lamps at different crossings.
 
+Choices in a called action can use the same checks. Lean verifies
+the argument values at the call site and checks the body in its own
+frame at the remaining depth. In [gates](controls/gates.spock), a
+helper can issue a pass or cancel one. The issue action can share
+one proof across passes even though cancellation needs to inspect
+the old pass. The `prove-cutoff` recipe rejects recording a pass
+at a different gate.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of
