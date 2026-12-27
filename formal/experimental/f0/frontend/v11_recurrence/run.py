@@ -14,7 +14,7 @@ import check
 
 RESPONSE = HERE.parent / "v11_response"
 RESPONSE_MODULES = ("V11Response", "V11ResponseCert", "V11ResponseQuote", "V11ResponseSearch")
-MODULES = ("V11Recurrence", "V11RecurrenceCert", "V11RecurrenceQuote", "V11RecurrenceSearch")
+MODULES = ("V11Recurrence", "V11RecurrenceCert", "V11RecurrenceQuote", "RecurrenceEvidence", "V11RecurrenceSearch")
 OPTIONS = """set_option Elab.async false
 set_option maxRecDepth 65536
 open F0.V11 F0.V11.Recurrence
@@ -30,7 +30,7 @@ class Experiment:
     together: bool = False
 
 
-def modules(model: str, key: str, count: int, response: bool) -> dict[str, str]:
+def modules(model: str, key: str, count: int, response: bool, premise: str | None = None) -> dict[str, str]:
     """Replay the same three checks for each slice of the safety certificate."""
     pos, idx = map(int, key.split("."))
     name = json.dumps(model, ensure_ascii=False)
@@ -61,9 +61,13 @@ theorem reading : {reader} graph {name} subject place = some {claims} := kernel_
         data += f'def v{p} : V := treeroot% "cert.json" "{p}"\n'
         data += f"def t{p} : Tree := .node t{p}0 v{p} t{p}1\n"
     data += "theorem starts : startsC subject.context t = true := kernel_rfl%\n"
+    if premise is not None:
+        data = "import RecurrenceDriver\n" + data
     result = {"Data": data}
     join = "".join(f"import Part{p}\n" for p in leaves) + OPTIONS
     predicates = {"safe": "goodC subject.context t", "good": f"{space}.row subject rule", "fair": "route subject ways"}
+    if premise == "impossible":
+        predicates["excludedAt"] = "RecurrenceStatementV11.excludes subject rule"
     for p in leaves:
         part = "import Data\n" + OPTIONS
         for label, pred in predicates.items():
@@ -79,6 +83,26 @@ theorem reading : {reader} graph {name} subject place = some {claims} := kernel_
     result["Audit"] = f"""import Proof
 import V11Audit
 #eval auditRoot `verified [`F0.V11.readQ, `F0.V11.{reader}, `F0.V11.{space}.checked] "verified"
+"""
+    if premise is not None:
+        evidence = {
+            "unknown": "True.intro",
+            "witnessed": "⟨kernel_rfl%, RecurrenceStatementV11.witnessed rule kernel_rfl%⟩",
+            "impossible": "RecurrenceStatementV11.excluded starts safe excludedAt",
+        }[premise]
+        result["Proof"] += f"""theorem certified : RecurrenceStatementV11.Claim graph {name} place
+    (detailsAt% {pos} {idx}) .{premise} :=
+  RecurrenceStatementV11.claim kernel_rfl% source reading verified ({evidence})
+"""
+        result["Audit"] = f"""import Proof
+import Release
+{OPTIONS}
+example : RecurrenceStatementV11.Claim (inputGraph% "graph.json") modelName% ⟨{pos}, {idx}⟩
+    (detailsAt% {pos} {idx}) .{premise} := certified
+#eval show Lean.Elab.Command.CommandElabM Unit from do
+  Release.stated `certified .recurrence
+  Release.audit `certified (Release.roots .recurrence) []
+  RecurrenceDriver.report ⟨{pos}, {idx}⟩ .{premise}
 """
     return result
 

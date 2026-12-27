@@ -119,10 +119,7 @@ def extended : Reads := fun env e => do
 private theorem plain (hit : Extension.read env [] true 127 e = some (v,q)) : Direct l e := by
   unfold Extension.read at hit
   dsimp only at hit
-  split at hit
-  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
-  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
-  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
+  split at hit <;> try exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · simp only [bind,Option.bind_eq_some_iff,guard_ok] at hit
     obtain ⟨_,ok,_⟩ := hit
     unfold Extension.core at ok

@@ -222,6 +222,15 @@ and the property that it names. The result has them under `ranking`. Such a clai
 and `rankings` if that has no other entry. Whatever else the model sets stays omitted. If nothing would be, [check.py](check.py) and the binary
 still refuse a full claim, and the model ends as `unverified`.
 
+The experimental [conditional recurrence](../v11_recurrence) result covers one
+constrained implication. Both the headline and the receipt include
+`conditional_recurrence` with the property `position` and `index`,
+`condition: each-guard-eventually-always` and `premise` (default `unknown`).
+Each binder assignment must eventually hold on every subsequent step,
+with a separate cutoff per assignment. Only checked evidence gives
+`witnessed` or `impossible`. Even a vacuous implication can be verified.
+No status here asserts unconditional convergence or nonvacuity.
+
 Every conclusion has a `receipt` with the SHA-256 of the `request` and the name of the `statement` that is proved:
 
 ```json
@@ -240,6 +249,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `RefineStatementV11.Claim` | `refinements` | `step_properties` |
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
+| `RecurrenceStatementV11.Claim` | `conditional_recurrence`, `confined` | |
 | `ProgressStatementV11.Claim` | `progress` | `step_properties` |
 | `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
 | `ProbStatementV11.Claim` | `chances` | `step_properties`, `refinements` |
@@ -636,6 +646,13 @@ can use one ordinary product per conjunct, each checked from the initial states.
 unsupported property, which stays open. Suffix search coalesces identical steps with identical fairness marks. Replay checks every
 concrete step. All products for one property together must fit the 1,250-arc limit. Each product
 search takes at most 512 input states. See `bound_properties` in `just exercise-some`.
+
+For a conjunction of `eventually(q)` visits with one-state predicates, each visit
+can happen at a different time. The experimental behavior selector tries a separate
+product from the initial states for each visit when the number of states times
+the number of truth vectors exceeds the arc budget. This estimates search cost.
+If the separate proofs do not fit the shared budget, the selector still tries the
+whole conjunction. See `eventual_visits` in `just exercise-some`.
 
 For a one-state response the experimental selector can also group states before searching.
 It stops at the reply predicate, then labels the remaining components by the fairness clause
