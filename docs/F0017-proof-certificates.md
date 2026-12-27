@@ -419,6 +419,8 @@ For a helper that returns its sequence once the length meets a target and otherw
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
+For a choice from an already evaluated set of integer pairs with second component equal to a local key, experimental SMT can define the least first component as a single-valued lookup. Its auxiliary value defaults to zero when there is no minimum, so the defining equation remains satisfiable even on that failure path. The encoder still requires a matching pair with no earlier match, independent of any declared subrange.
+
 Experimental SMT recognizes a recursive permutation of an integer sequence that prepends each indexed item to every ordering of the sequence with that occurrence sliced out. The empty sequence has just the empty permutation. For membership, the candidate must have the same length and the same occurrence count at every integer. The input and the largest index range still owe their evaluation checks.
 
 Experimental SMT can count pairs drawn from two concrete integer ranges with a product of at most 64 candidates. Filters may remove any candidates. The encoder tests membership in the actual set and carries the coordinate bounds through a filter only when the projection preserves both coordinates in order.
