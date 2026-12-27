@@ -29,7 +29,7 @@ def fieldShapes : Sh → List Sh
   | .keyed m s => .data (List.replicate m []) :: fieldShapes s
   | .set s => .set s :: fieldShapes s
   | .range lo hi => [.range lo hi]
-  | .bool | .atom => []
+  | .bool | .atom | .ordered .. => []
 def rowShapes : List (List Sh) → List Sh
   | [] => []
   | ss :: rs => localShapes ss ++ rowShapes rs
@@ -190,8 +190,32 @@ def boundedWidth (b : Bool) (w : Wd) (cap : Nat) : Wd :=
   let paid := cap * (w.lim (.ok (.bool b))).getD 0
   ⟨some (paid + w.t.getD 0), some (paid + w.f.getD 0), paid + w.x⟩
 
+/-- A literal list of groups can also be read as a choice of ordered
+lists. Check the elements and the proposed cap for every group. -/
+private def orderedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
+  let cap := vs.foldl (fun n v => match v with | .list xs => max n xs.length | _ => n) 0
+  ((.bool :: localShapes Γ).map (Sh.ordered cap)).find? fun s => vs.all s.still
+
+private def fixedBody (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
+  match (fixedChoice Γ vs).bind body with
+  | some w => some w
+  | none => (orderedChoice Γ vs).bind body
+
+private theorem fixedBody_ok {Γ vs body w} (h : fixedBody Γ vs body = some w) :
+    ∃ s, (∀ v ∈ vs, Sh.still s v = true) ∧ body s = some w := by
+  unfold fixedBody at h
+  split at h
+  · cases h
+    rename_i good
+    obtain ⟨s, choice, checked⟩ := Option.bind_eq_some_iff.mp good
+    exact ⟨s, fixed_still choice, checked⟩
+  · obtain ⟨s, choice, checked⟩ := Option.bind_eq_some_iff.mp h
+    unfold orderedChoice at choice
+    have all := List.find?_some choice
+    exact ⟨s, List.all_eq_true.mp all, checked⟩
+
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
-  (fixedChoice Γ vs).bind fun s => (body s).map fun w => fixedWidth b w vs.length
+  (fixedBody Γ vs body).map fun w => fixedWidth b w vs.length
 
 /-- Keep the ordinary check when possible. Only retry the true arm if
 the condition supplies a tighter interval for a local. -/
@@ -240,8 +264,12 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       | m + 1 => (Interval.plan m Γ inc a z).bind fun (s, cap) =>
         (wid fs n (s :: Γ) body).map fun w => boundedWidth false w cap
       | 0 => none
-    | .all d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else none
-    | .exists_ d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else none
+    | .all d b => match inf n Γ d with
+      | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w => boundedWidth true w cap
+      | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else none
+    | .exists_ d b => match inf n Γ d with
+      | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w => boundedWidth false w cap
+      | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else none
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
@@ -412,6 +440,12 @@ private theorem list_seen (b : Bool) {n Γ vs body w s} (choice : ∀ v ∈ vs, 
         exact ⟨c, rfl, rfl⟩
       · trivial
       · trivial
+
+private theorem ordered_agree {n Γ d s cap k is env env'} {p q : Prog}
+    (hint : inf n Γ d = some (.ordered cap s)) (le : n ≤ k)
+    (W : Win N is) (R : RelAll N is Γ env env') :
+    SameR (SameList s cap) (eval p k env (fill N d)) (eval q k env' (fill is.length d)) :=
+  inf_rel W hint k le env env' R
 
 private theorem bounded_seen (b : Bool) {n Γ d body w s cap k}
     (agree : ∀ {is env env'}, Win N is → RelAll N is Γ env env' →
@@ -895,20 +929,20 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       rcases underGuard_some guard with plain | ⟨Δ, cond, narrowed⟩
       · exact .inl (wid_seen T plain)
       · exact .inr ⟨Δ, cond, wid_seen T narrowed⟩
-    · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+    · obtain ⟨u, good, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨s, choice, hu⟩ := fixedBody_ok good
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact list_seen true (fixed_still choice) (wid_seen T hu) (k := k + 1) (by omega) env
-    · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+      exact list_seen true choice (wid_seen T hu) (k := k + 1) (by omega) env
+    · obtain ⟨u, good, rfl⟩ := Option.map_eq_some_iff.mp h
+      obtain ⟨s, choice, hu⟩ := fixedBody_ok good
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact list_seen false (fixed_still choice) (wid_seen T hu) (k := k + 1) (by omega) env
+      exact list_seen false choice (wid_seen T hu) (k := k + 1) (by omega) env
     · split at h <;> try cases h
       obtain ⟨⟨s, cap⟩, plan, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -921,22 +955,34 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
       exact bounded_seen false (fun W R => Interval.agree plan (by omega) W R) (wid_seen T hu) (k := k + 1) (by omega) env
-    · split at h <;> try cases h
-      rename_i dom
-      obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-        have : n ≠ 0 := by rintro rfl; cases h
-        omega⟩
-      exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
-    · split at h <;> try cases h
-      rename_i dom
-      obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-        have : n ≠ 0 := by rintro rfl; cases h
-        omega⟩
-      exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
+    · split at h
+      · rename_i cap s hint
+        obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+        exact bounded_seen true (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
+      · split at h <;> try cases h
+        rename_i dom
+        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+          have : n ≠ 0 := by rintro rfl; cases h
+          omega⟩
+        exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
+    · split at h
+      · rename_i cap s hint
+        obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+        exact bounded_seen false (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
+      · split at h <;> try cases h
+        rename_i dom
+        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+          have : n ≠ 0 := by rintro rfl; cases h
+          omega⟩
+        exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
     · rename_i f es
       split at h <;> try cases h
       rename_i ss b e1 e2

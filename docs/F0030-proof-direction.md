@@ -255,6 +255,10 @@ can include addition and subtraction. The source evaluator still
 reports overflow at each operation. A local integer's interval can
 also shrink in a branch whose guard excludes one endpoint.
 
+A [group selected from a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#iterating-over-a-group-from-a-fixed-choice)
+can pass through a call and supply the domain of another quantifier.
+The proof keeps its exact order so early failures remain visible.
+
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive

@@ -199,6 +199,7 @@ theorem rel_own {N} : ∀ {s : Sh} {v w}, s.flat = true → Rel N (List.range N)
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     rw [relAt_own f h]
   | .set _, _, _, f, _ => by cases f
+  | .ordered .., _, _, f, _ => by cases f
   | .covered _, _, _, f, _ => by cases f
   | .table _, _, _, f, _ | .keyed _ _, _, _, f, _ => by cases f
 theorem relAt_own {N} : ∀ {rs : List (List Sh)} {t vs ws}, Sh.flatRows rs = true → RelAt N (List.range N) rs t vs ws → vs = ws
@@ -227,6 +228,7 @@ theorem rel_left {N} : ∀ {s : Sh} {v w}, s.whole = true → Rel N (List.range 
     obtain ⟨xs, _, rfl, _, vx, _⟩ := h
     refine ⟨xs, xs, rfl, rfl, vx, by rwa [List.length_range], fun x y r => ?_⟩
     rw [rel_own o r]
+  | .ordered .., _, _, o, _ => by cases o
   | .covered _, _, _, o, _ => by cases o
   | .keyed _ s, _, _, o, h => by
     obtain ⟨f, g, rfl, _, h⟩ := h

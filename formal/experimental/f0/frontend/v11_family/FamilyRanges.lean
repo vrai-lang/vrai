@@ -14,11 +14,6 @@ open SourceSem (Res)
 set_option linter.unusedSectionVars false
 variable [Elems]
 
-/-- A successful domain and its view have the same elements in the same
-order, including repetitions. Faults and gaps pass through separately. -/
-def SameList (s : Sh) (cap : Nat) (v w : V) : Prop :=
-  ∃ xs : List V, v = .list xs ∧ w = .list xs ∧ xs.length ≤ cap ∧ ∀ x ∈ xs, s.still x = true
-
 namespace Interval
 
 def plan (n : Nat) (Γ : List Sh) (inc : Bool) (a b : Core) : Option (Sh × Nat) :=

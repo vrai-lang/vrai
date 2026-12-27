@@ -332,6 +332,24 @@ with a lower or upper endpoint removed. Lean uses the actual
 Boolean result to justify the smaller interval. The other arm,
 faults and gaps retain the original rule.
 
+### Iterating over a group from a fixed choice
+
+In [rosters](controls/rosters.spock), one call asks whether every
+desk in a roster has signed and at least one has signed. The roster
+can be empty. The outer choice is a literal list, so a view can
+keep each roster exactly as written.
+
+If the ordinary check fails, the checker tries an ordered list as
+the local shape. It proposes a cap from the longest group. Lean
+checks each candidate's length and every element against a common
+shape. It proves that passing this local into a function preserves
+the actual sequence. Either quantifier can then use the same witness
+budget as a bounded interval.
+
+An ordinary set in the state has only a membership guarantee.
+That alone cannot justify reordering a test that might fail before
+it reaches the deciding element.
+
 ### Sets of tuples with bounds
 
 A [stamp](controls/stamps.spock) pairs a level with a holder.
