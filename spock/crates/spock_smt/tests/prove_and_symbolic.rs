@@ -636,6 +636,63 @@ model c { init = State::init; next = State::next; invariants = [State::in_set]; 
 }
 
 #[test]
+fn proves_paxos_with_sets_of_bounded_records() {
+    let program = load_spec("paxos.spock", Some("one_acceptor"));
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(3),
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    assert_eq!(report.proved, report.obligations);
+}
+
+#[test]
+fn bounded_record_insertion_checks_the_actual_member() {
+    let source = r#"
+struct Packet { slot: 0..=2, urgent: Bool, ack: Bool }
+struct State { log: Set<Packet> }
+impl State {
+    action init() -> State { State { log: {} } }
+    action record(self) -> State {
+        any slot: 0..=2, urgent: Bool, ack: Bool {
+            Self { log: self.log | {Packet { slot: slot, urgent: urgent, ack: ack }} }
+        }
+    }
+    action bad(self) -> State {
+        Self { log: self.log | {Packet { slot: 3, urgent: true, ack: false }} }
+    }
+    fn missing(self) -> Bool {
+        !(Packet { slot: 2, urgent: true, ack: false } in self.log)
+    }
+}
+model good { init = State::init; next = State::record; deadlock = false; }
+model bad { ..good; next = State::bad; }
+model absent { ..good; invariants = [State::missing]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let report = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    for (model, kind) in
+        [("bad", ObligationKind::StepType), ("absent", ObligationKind::StepInductive)]
+    {
+        let program = load_inline(source, Some(model));
+        let report = prove(&program, &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|failure| failure.kind == kind)),
+            "{model}: {report:#?}"
+        );
+        let sym = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+        assert!(
+            matches!(&sym.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+            "{model}: {sym:#?}"
+        );
+    }
+}
+
+#[test]
 fn erased_range_sorts_avoid_tuple_and_option_sort_mismatches() {
     let spec = r#"
 struct State { t: (Bool, 0..=1), m: Map<Bool, 0..=3> }
