@@ -737,6 +737,12 @@ call. For `Some`, `Ok` and `Err` it reads the corresponding payload type
 from the expected option or result. A declared function still takes
 precedence over a constructor with the same name.
 
+When f0 specializes a model, a generic call inside a typed single-state
+predicate in a `Temporal` function can use the same copies as its actions.
+For example, in `all k in 0..2 { eventually(fn(s: State) { ... }) }`
+a sequence callback can compare each element of `s.readings` with `k`.
+The temporal reader still checks the predicate signature and formula.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
@@ -1007,7 +1013,10 @@ source file and spans.
 For a derived field (Spock F0012), the experimental f0 reader calls the
 declared getter on the current receiver each time the field is read. The
 field occupies no slot in the state. A literal cannot supply it, and a
-method declared in an impl still needs parentheses.
+method declared in an impl still needs parentheses. In a state with effects,
+the reader checks each getter before substituting handlers, even if the
+model never reads it. A getter may read ordinary fields such as `self.n`.
+Reading a handler slot or calling a method on `self` is refused.
 
 ## TT+
 
