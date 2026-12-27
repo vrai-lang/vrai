@@ -1266,9 +1266,15 @@ impl<'p> Encoder<'p> {
             ),
             Type::Range { lo, hi } => format!("(and (<= c_{} {var}) (<= {var} c_{}))", lo.0, hi.0),
             Type::Set(e) => {
+                // For sets of records the support construction enumerates the
+                // Cartesian product of field domains. Keep the pointwise check
+                // below so a store only needs to establish the new member's type.
+                let record = matches!(self.p.tys[e.index()], Type::Def(id)
+                    if matches!(self.p.types[id.index()].kind, TypeDefKind::Struct(_)));
                 if !self.ty_needs_typeok(*e) {
                     "true".to_owned()
                 } else if !self.standard_smt
+                    && !record
                     && let Some(elems) = self.domain_type_elements(*e, 16)
                 {
                     // Exact quantifier-free finite-support encoding for Z3: `x` equals the
