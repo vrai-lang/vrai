@@ -27,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
-MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
+MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyBounds FamilyExpr "
            "FamilyRows FamilySeen FamilyAvailable FamilyWindow FamilyAct FamilyIdle FamilyWrites FamilyCover FamilyPoint FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
            "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()

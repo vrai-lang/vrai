@@ -175,6 +175,7 @@ under Lean's default heartbeat limit.
 | File | What it proves |
 | --- | --- |
 | `FamilyShape` | what a view is, and that a view on one atom more is among finitely many (`ext`) |
+| `FamilyBounds` | that all states of a cutoff shape satisfy the evaluator's range checks |
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
 | `FamilySeen` | the common witness and call rules for Boolean and set expressions |
@@ -260,6 +261,26 @@ would witness a failure of the author's `inv`, giving a cutoff of three.
 The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
+
+### Fixed integer ranges
+
+In [admissions](controls/admissions.spock), each holder has a level in
+`0..=2`. The number of holders varies. Their levels keep the same values
+in every view. The cutoff checker includes every integer between the
+declared endpoints in the finite cases.
+
+For a bounded state, Lean checks a second obligation. It compares the
+proposed shape with the program's erased state type and constructor
+table at arbitrary population size. Each range must fit inside the
+declared bounds. A record must have the right fields, and a table
+whose key type was erased must pass the check at each entry. A part with
+no declared bound is erased to `never` by the reader. This proves
+the evaluator's `within` check on each state preserved by the cutoff
+proof, even when the authored invariant ignores a field.
+
+The CLI recipe `prove-cutoff` checks both endpoints. It rejects
+crediting another holder, as well as writing a level below zero or
+above two while the authored invariant still holds.
 
 ### Maps indexed by a fixed enumeration
 

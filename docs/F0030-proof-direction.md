@@ -237,6 +237,12 @@ The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.
 
+The experimental cutoff checker can keep [fixed integer ranges](../formal/experimental/f0/frontend/v11_family/README.md#fixed-integer-ranges)
+in each worker's state. Lean checks that the integer cases cover all
+writes and that each case passes the declared bounds at every worker
+count. The `prove-cutoff` recipe rejects writes past either endpoint,
+even when the authored invariant would allow them.
+
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive
