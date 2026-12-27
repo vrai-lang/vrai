@@ -83,6 +83,11 @@ the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
 borrow a returned instance.
 
+In experimental f0, a tuple binding can move plain trait locals alongside
+data. In `let (k, h) = (h, k)`, both inputs move before either output name
+is bound. Each instance keeps its original slot. Using one input twice
+or discarding an instance is refused.
+
 In a full state literal, Spock checks plain trait moves in field declaration
 order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
 moves `h` before the borrow even though the borrow is written first.
