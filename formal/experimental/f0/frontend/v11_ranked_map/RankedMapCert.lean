@@ -1,3 +1,4 @@
+import SpecRank
 import RankedMap
 import RankSym
 import SymRefine
@@ -150,5 +151,43 @@ theorem claim {g m k scope i rs r} {c : Context} (h : Hint) {frames cert pick su
     refine V11.RankedMap.holds ranked fun v w => ?_
     rw [agree] at w
     exact check_sound ok (lets_starts.symm.trans (within_lets w)) (inside v w)
+
+end F0.V11.Sym.RankedMap
+
+namespace F0.V11.Sym.RankedMap
+open SourceSem
+
+theorem spec {g m scope i} {c : Context} (h : Hint) {frames cert pick subs t}
+    (quots : List (Int × Atom)) {u : RankCert} {d : SpecRank.Reading} {a : FairContext} {ts}
+    (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
+    (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true)
+    (decl : SpecRank.read g m = some d) (linked : h.steps = d.witness.table)
+    (ok : RankCheck c { h with quots } d.witness u)
+    (source : WithinRank.read g m = some a)
+    (base : readC g m = .ok a.base.steps.context) (free : a.base.steps.properties = [])
+    (maps : Mapped c h i a.all) (goals : links c h d.witness a.judged ts = true) :
+    SpecRank.Proved g m d a := by
+  obtain ⟨raw, ran, _, bound, safe, inside⟩ := covers h around same starts body
+  have agree := Except.ok.inj (base.symm.trans bound.1)
+  have o := owes (h := { h with quots }) linked ok (fun v within inv => by
+    obtain ⟨ws, look, _⟩ := step_sound body within inv
+    exact ⟨ws, look⟩) inside
+  obtain ⟨σ, b, _⟩ := o.holds.inhabited bound safe
+  have live : d.witness.Holds a.base.steps.context := agree.symm ▸ o.holds
+  refine ⟨decl, source, ⟨⟨agree.symm ▸ safe, ?_⟩, ?_⟩, live, ?_⟩
+  · intro e _
+    change a.base.steps.judge e = _
+    simp [StepContext.judge, free, Program.scan]
+  · intro q m
+    obtain ⟨_, checked⟩ := maps.each q m
+    exact checked.holds agree ran inside
+  · intro f m
+    obtain ⟨_, checked⟩ := links_sound goals f m
+    have bridge : ∀ v, a.base.steps.context.Within v → V11.RankedMap.Bridge d.witness f v := by
+      intro v w
+      rw [agree] at w
+      exact check_sound checked (lets_starts.symm.trans (within_lets w)) (inside v w)
+    exact ⟨V11.RankedMap.holds live bridge, fun _ hk =>
+      SpecRank.transfer (agree.symm ▸ o) bridge hk ⟨σ 0, agree.symm ▸ b.within 0⟩⟩
 
 end F0.V11.Sym.RankedMap

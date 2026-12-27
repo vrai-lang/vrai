@@ -313,6 +313,31 @@ For `four`: `ranking(async_termination_detection::main, [(State::rank, State::sy
 - **Leads-to** uses `Reg := p`. `eventually(q)` is `leads_to(true, q)`.
 - The lowering is `spock_types/src/lower/ranking.rs`; the IR is `Model.rankings` and `Model.closure` (`spock_ir`), which the engine does not read.
 
+### Experimental declared fair refinement
+
+The unsigned source checker can prove a constrained request with one map,
+one unbound weak spec clause, one weak model action and an authored
+single-level spec ranking. It requires declared inductive predicates. For a
+ranked leads-to property alongside it, the two declarations must resolve to
+the same rank and helper. Otherwise the spec-only proof uses the region
+where the declared rank is positive. Each proof must show that the region
+covers every image where the abstract action can change. These sufficient
+conditions can leave valid rankings open.
+
+The statement checks raw starts and steps, including exits. Progress and
+the existence of a fair continuation apply inside the effective constraints.
+Model fairness uses the helper on the model program. Spec enabledness and
+steps use the action on the request expansion. A changing image alone does
+not take that action. The proof checks nonincrease while the goal remains
+enabled and strict decrease on helper moves, even when a step takes the
+goal. It claims no behavior after an exit and applies only to the requested
+instance. Unsupported declarations and unrelated omissions retain the
+ordinary routes. The parser export remains trusted.
+
+The experimental `v11_ranked_map` recipes `spec-controls` and `spec-command`
+exercise the proof and the source command. No ledger result follows from
+running these controls.
+
 ## 8. `elab` on `four` [measured, `ProbeC.lean`]
 
 | model | `elabFull` | `elabRefine … 0` |

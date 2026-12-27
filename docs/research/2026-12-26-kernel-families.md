@@ -173,12 +173,15 @@ The writer can reject this sample before unfolding the recursion.
 Both requests stay open. The diagnostic establishes no model violation.
 
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
-fault freedom, conservation and `within_stock`. Both use author-supplied
-`inductive` declarations, reported separately from checked duties.
-`natural_stock::two_units` supplies conservation (`inductive@4`).
-`stock_ledger::conserved` adds nonnegativity (`inductive@6`) and fixes
-`RETURN_UNIT=true`. Trimming a signed request to a nonnegative interval
-would prove a different claim.
+fault freedom, conservation and `within_stock`, and `stock_ledger::conserved`
+fixes `RETURN_UNIT=true`. At `c49123506` the driver had exempted
+`inductive@` omissions (`inductive@4` on `natural_stock::two_units`,
+`inductive@6` on `stock_ledger::conserved`) instead of checking declared
+`inductive` predicates; the family wrapper now expands declared `inductive`
+predicates into the checked invariants through `InductiveStatementV11.Claim`,
+so both models prove with zero omissions and `stock_ledger::conserved`
+includes `State::nonnegative` in its proved duties. Trimming a signed
+request to a nonnegative interval would prove a different claim.
 
 ### Guard faults and initial paths
 

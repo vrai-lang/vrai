@@ -57,8 +57,10 @@ GROUPS = (
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_recurrence", "V11Recurrence V11RecurrenceCert RecurrenceEvidence V11RecurrenceQuote"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
+    ("../v11_within_rank", "WithinRank"),
+    ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 RecurrenceStatementV11 "
+                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
@@ -75,6 +77,7 @@ GROUPS = (
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
+    ("../v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
     (".", "Report SymReport KeyRequest KeyEvidence Select Release RecurrenceDriver FairPieces"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
@@ -87,6 +90,7 @@ MANIFESTS = {
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
+    "SpecRankStatementV11.Claim": "p1_spec_rank.json",
     "RecurrenceStatementV11.Claim": "p1_recurrence.json",
     "ProgressStatementV11.Claim": "p1_progress.json",
     "OrbitStatementV11.Claim": "p1_orbit.json",
@@ -157,7 +161,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Fair\d*|Keep|Continuation(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Fair\d*|Keep|(?:Confine\d*|Continuation|Ways|Product\d+)(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -369,6 +373,7 @@ def library(lean: Path) -> Path:
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
              "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("KeyRequest", "F0.V11.Sym.Make.KeyRequest.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
+WRITERS["proposerankedmap"] = ("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap")
 WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
 
@@ -813,9 +818,14 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
 theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["holding"]) if i not in plan.get("suffixes", [])
              } if plan["behavior"] else statewise(plan, depth, sliced)
-    older |= {f"Confine{i}": f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
-theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := kernel_rfl%
-""" for i, key in enumerate(plan["within"])}
+    for i, key in enumerate(plan["within"]):
+        name = f"Confine{i}"
+        statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
+        if plan.get("responsePieces"):
+            older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
+        else:
+            older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
+                           + statement + "kernel_rfl%\n")
     past = {f"Recall{i}": f"""def history{i} : Kept := kept% "past.json" {json.dumps(key)}
 theorem recalled{i} : provesP recalling (recalledAt% {i}) {table} history{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["recalled"])}
@@ -840,6 +850,10 @@ class StateCheck(NamedTuple):
 
 
 def state_checks(plan: dict) -> dict[str, StateCheck]:
+    if plan.get("responsePieces"):
+        return {f"Confine{i}": StateCheck(f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
+noncomputable def waiting{i} : V → Bool := SuffixQ.row confining (boundAt% {i}) within{i}
+""", f"q{i}", f"u{i}", f"waiting{i}") for i, key in enumerate(plan["within"])}
     if plan.get("continuation"):
         return {"Continuation": StateCheck("""def continuing : TemporalContext :=
   continuingOf% (mappedOf% (steppedOf% context))
@@ -1007,8 +1021,9 @@ def safe(plan: dict, proof: str, reached: str) -> str:
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
-    while (plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS and plan["states"] > 2 ** (depth + 2)
-           and depth < DEPTH):
+    while ((plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS
+            or (plan.get("layeredBehavior") and plan["states"] > 64 * 2 ** depth))
+           and plan["states"] > 2 ** (depth + 2) and depth < DEPTH):
         depth += 1
     # The safety sample does not measure replay of the products at each state.
     suffixes = plan.get("suffixes")
@@ -1095,12 +1110,14 @@ theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks
             join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                             f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if plan.get("layeredBehavior"):
-        # Share the way table, then replay every product along the same subtrees as safety.
-        for declarations, h, _, predicate in state_checks(plan).values():
+        # Share the way table, then replay each state check in its own subtree module.
+        for name, (declarations, h, _, predicate) in state_checks(plan).items():
             data += declarations
             for at in turns(depth):
-                parts[f"Part{at}"] += (f"theorem {h}_{at} : EachState {predicate} t{at} := "
-                                       f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
+                target = f"{name}At{at}" if depth else "Part"
+                parts[target] = parts.get(target, "") + (
+                    f"theorem {h}_{at} : EachState {predicate} t{at} := "
+                    f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
             join += "".join(f"theorem {h}_{at} : EachState {predicate} t{at} := EachState.node {h}_{at}0 "
                             f"(kernel_rfl% : {predicate} v{at} = true) {h}_{at}1\n" for at in inner)
     elif plan.get("continuation") or any(plan[kind] for kind in (
@@ -1533,6 +1550,8 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
                         lambda name: compile_module(lean, lib, job, name), HEAVY)
     subject = (HERE / "Subject.lean").read_text()
+    if plan.get("responsePieces"):
+        subject = "import V11ConfinedFast\n" + subject
     if plan.get("fairPieces"):
         subject = "import FairPieces\n" + subject
     if plan["composed"]:
@@ -2142,6 +2161,45 @@ def progress_line(job: Path, model: str, digest: str, attempt: dict, begun: floa
                 wall_s=round(monotonic() - begun, 1), **costs(job, progress=True))
 
 
+def declared_spec(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
+    """A complete constrained proof only. On refusal keep every ordinary route available."""
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        inputs = stage(job, request, digest)
+        if "original.json" not in inputs:
+            return None
+        (job / "bin").mkdir()
+        name = "proposerankedmap"
+        (job / "bin" / name).symlink_to(writer(lean, lib, name))
+        begun = monotonic()
+        script = HERE.parent / "v11_ranked_map/spec_run.py"
+        try:
+            code, _ = limited([sys.executable, "-I", "-B", str(script), str(lib)], ATTEMPT_SECONDS,
+                              DISCOVERY_TIMEOUT, job / "spec.log", job, dict(os.environ), JOB_MEMORY)
+        except (subprocess.TimeoutExpired, MemoryError) as error:
+            reason = type(error).__name__
+        else:
+            reason = (job / "spec.log").read_text()[-500:] if code else None
+        if reason is not None:
+            logged(lambda: dict(model=request["model"], request=digest, route="spec_rank",
+                                status="unverified", reason=reason,
+                                statement="-", wall_s=round(monotonic() - begun, 1), **costs(job)))
+            return None
+        if any((job / key).read_bytes() != data for key, data in inputs.items() if key != "graph.json"):
+            raise Refusal("spec ranking input drift")
+        proof = json.loads((job / "inventory.json").read_bytes())
+        receipt = dict(statement="SpecRankStatementV11.Claim", request=digest, invariants="declared")
+        inductive = proof.pop("inductive_")
+        constraints = proof.pop("constraints")
+        attested(receipt, inputs, inductive=inductive)
+        logged(lambda: dict(model=request["model"], request=digest, route="spec_rank",
+                            status="verified-full-constrained", reason="-", statement=receipt["statement"],
+                            wall_s=round(monotonic() - begun, 1), **costs(job)))
+        return dict(status="verified-full-constrained", semantics="v1.1", engine="induction",
+                    receipt=receipt, spec_rank=dict(proof, digest=digest), inductive=inductive,
+                    scope=dict(constraints=constraints, pending=[], omitted=[]))
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """Replay violations first. Past the finite cap, check an explicit induction argument
     before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
@@ -2152,6 +2210,9 @@ def check(request: dict, digest: str | None = None) -> dict:
     digest = digest or digest_of(request)
     found = request.get("engine")
     past = isinstance(found, dict) and "large" in found
+    if request.get("spec_rank") is True:
+        if result := declared_spec(lean, lib, request, digest):
+            return result
 
     def ordinary() -> dict:
         try:
@@ -2206,14 +2267,31 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
         # The safety proof can still succeed with the setting left open.
         result = attempt(lean, lib, request, digest, plain)
     found = request.get("engine")
-    for words in ("chances", "branching", "past", "fair", "temporal"):
+    retryable = ("resource timeout", "resource limit")
+    for words in ("chances", "branching", "past"):
         if (request.get("hint") is None and isinstance(found, dict) and found.get(words) is not None
-                and unproved(result, ("resource timeout", "resource limit"))):
-            # A claim that leaves branching time open, then the past and deadlines, then every fair request, and then
-            # every property, may still have a proof. It gives no credit for any of them.
+                and unproved(result, retryable)):
+            # A claim that leaves branching time open, then the past and deadlines, may still have a proof.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
             result = attempt(lean, lib, request, digest, plain)
+    if request.get("hint") is None and isinstance(found, dict) and unproved(result, retryable):
+        if found.get("fair") is not None and found.get("temporal") is not None:
+            # Keep a provable fair refinement first, then a provable temporal property, before dropping both.
+            for omit in (("temporal",), ("fair",), ("fair", "temporal")):
+                if not unproved(result, retryable):
+                    break
+                reduced = {k: v for k, v in found.items() if k not in omit}
+                result = attempt(lean, lib, dict(request, engine=reduced), digest, plain)
+                if not unproved(result, retryable) or omit == ("fair", "temporal"):
+                    found = reduced
+                    request = dict(request, engine=found)
+        else:
+            for words in ("fair", "temporal"):
+                if found.get(words) is not None and unproved(result, retryable):
+                    found = {k: v for k, v in found.items() if k != words}
+                    request = dict(request, engine=found)
+                    result = attempt(lean, lib, request, digest, plain)
     # The engine already established that a history job has too many states for finite replay.
     if found == {"large": True, "history": True}:
         return result
@@ -2283,7 +2361,9 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
             why, properties = note
             details.append(why)
         elif not properties:
-            if names.isdisjoint({"properties", "refines"}):
+            if "properties" not in names and scope["pending"]:
+                details.append("fairness remains open with a pending refinement")
+            elif names.isdisjoint({"properties", "refines"}):
                 details.append("no standalone proof of fair continuation")
             elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
                 details.append("no temporal answer supplied for replay")
@@ -2366,7 +2446,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:

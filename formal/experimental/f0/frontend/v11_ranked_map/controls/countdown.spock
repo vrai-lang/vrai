@@ -1,0 +1,30 @@
+struct Counter { left: Int, }
+
+impl Counter {
+    action start() -> Counter { Counter { left: 3 } }
+    action tick(self) -> Counter {
+        require self.left > 0;
+        Self { left: self.left - 1 }
+    }
+    fn legal(self) -> Bool { 0 <= self.left && self.left <= 3 }
+    fn remaining(self) -> Int { self.left }
+    fn image(self) -> Counter { self }
+}
+
+spec clock {
+    init = Counter::start;
+    next = Counter::tick;
+    fairness = [weakly_fair(Counter::tick)];
+}
+
+model countdown {
+    init = Counter::start;
+    next = Counter::tick;
+    fairness = [weakly_fair(Counter::tick)];
+    invariants = [Counter::legal];
+    inductive = [Counter::legal];
+    constraints = [Counter::legal];
+    refines = [clock via Counter::image];
+    rankings = [ranking(clock, [(Counter::remaining, Counter::tick)])];
+    deadlock = false;
+}

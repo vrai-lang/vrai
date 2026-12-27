@@ -1742,21 +1742,12 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     //    - `constraints` are checked at initiation and on every successor above, and assumed in
     //      `pre_block` like `enc.inductive`; `step_constraints` are checked under each branch,
     //      where the state constraints and the step constraints before them hold.
-    for inv in &enc.invariants {
-        if (inv.eval_checks.is_empty() && inv.choose_defined.is_empty())
-            || (ind_from_invariants
-                && enc
-                    .program
-                    .model
-                    .invariants
-                    .iter()
-                    .any(|&fid| enc.program.fns[fid.index()].name == inv.name))
-            || (inv.skolems.is_empty()
-                && inv.axioms.is_empty()
-                && enc.inductive.iter().any(|ind| {
-                    ind.skolems.is_empty() && ind.axioms.is_empty() && ind.smt == inv.smt
-                }))
-        {
+    for (idx, inv) in enc.invariants.iter().enumerate() {
+        let already_in_inductive =
+            enc.program.model.invariants.get(idx).is_some_and(|fid| {
+                ind_from_invariants || enc.program.model.inductive.contains(fid)
+            });
+        if (inv.eval_checks.is_empty() && inv.choose_defined.is_empty()) || already_in_inductive {
             continue;
         }
         let mut prefix_no_wd = pre_block.clone();

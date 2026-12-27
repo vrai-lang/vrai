@@ -4,9 +4,11 @@ from pathlib import Path
 import re
 import sys
 
-from cases import CASES, HERE
+from cases import HERE
+from expansion import EXERCISES
+from history import history_lines, snapshot
 from inventory import inventory, require, symbols
-from validate import TARGET, read_evidence, evaluate
+from validate import ALL, TARGET, evaluate
 
 REPORT = Path("docs/research/language-coverage.md")
 STATEMENT = "../../formal/experimental/f0/frontend/statement_v11/"
@@ -23,13 +25,24 @@ WITNESSES = {
 
 def render(data):
     rows = inventory()
-    outcomes = evaluate(data)
-    require(CASES.keys() <= rows.keys(), "missing exercise")
+    outcomes = evaluate(data, data["revision"], ALL)
+    require(ALL.keys() <= rows.keys() and all(rows[key][0] != "Excluded" for key in ALL), "missing exercise")
+    metrics = data["measurement"]
+    run = "Boat" if metrics["runner"] == "local" else "Hosted"
+    groups = {"Interactions": "Combinations", "Flagged": "Extensions"}
+    sets = {}
+    for key, (area, _, _) in rows.items():
+        if area != "Excluded":
+            sets.setdefault(groups.get(area, "Core"), []).append(key)
+    totals = [f"{group} {sum(k in outcomes and outcomes[k][0] == 'checked' for k in keys)}/{len(keys)}"
+              for group, keys in sorted(sets.items())]
     lines = [
         "# Language coverage of the experimental source checker",
         "",
-        f"**Provisional pilot on {data['date']} at [`{data['revision'][:9]}`](https://github.com/vrai-lang/vrai/tree/{data['revision']}).** "
+        f"**Provisional {run} diagnostics on {data['date']} at [`{data['revision'][:9]}`](https://github.com/vrai-lang/vrai/tree/{data['revision']}).** "
         "Reviews of the measured revision and harness are pending. No current coverage or proof credit.",
+        "",
+        "Checked / catalogued by set · " + " · ".join(totals) + ".",
         "",
         "Each checked cell requires both a complete proof and a checked counterexample to the same duty. "
         "Counts describe fixed examples only. Each link below opens the pair and its first blocker.",
@@ -39,26 +52,31 @@ def render(data):
     ]
     areas = sorted({a for a, _, _ in rows.values()} - {"Excluded", "Flagged", "Interactions"})
     for area in areas + ["Flagged", "Interactions"]:
-        group = {"Interactions": "Combinations", "Flagged": "Extensions"}.get(area, "Core")
+        group = groups.get(area, "Core")
         keys = [key for key, (a, _, _) in rows.items() if area == a]
         counts = Counter(outcomes[k][0] if k in outcomes else "untested" for k in keys)
-        examples = ", ".join(f"[{k}](#{k.replace('.', '')}) ({outcomes[k][0]})" for k in keys if k in outcomes)
+        examples = ", ".join(f"[{k}](#{k.lower().replace('.', '')}) ({outcomes[k][0]})" for k in keys if k in outcomes)
         lines.append(f"| {group} | {area} | {counts['checked']} / {len(keys)} | {counts['unsupported']} | "
                      f"{counts['partial']} | {counts['resource']} | {counts['unknown']} | {counts['untested']} | {examples} |")
     exclusions = sum(a == "Excluded" for a, _, _ in rows.values())
     lines.extend([
         "",
-        "## Inventory v1",
+        *history_lines(data, rows, outcomes),
+        f"## Inventory v{(HERE / 'version.txt').read_text().split()[0]}",
         "",
         f"All {len(list(symbols()))} extracted symbols mapped, 0 unclassified within the scan. "
         f"{exclusions} crosswalk entries are excluded (internal representations, test plumbing or grouping nodes). "
-        "Every [catalog](../../ci/language_coverage/catalog.tsv) entry outside the seven pairs and exclusions is untested. "
+        "Every [catalog](../../ci/language_coverage/catalog.tsv) entry outside the measured pairs and exclusions is untested. "
         "Lowering-only forms and combinations remain a partial inventory. No language-wide percentage.",
         "",
         "See the [method and exclusions](../../ci/language_coverage/README.md) and "
-        "[compact evidence](../../ci/language_coverage/evidence.json). "
-        "The examples vary context, with source declarations only. No Pipeline, discovery, scale, every-size or "
-        "fixed-corpus credit. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.",
+        "[compact evidence](../../ci/language_coverage/snapshot.json). "
+        "The examples vary context with source declarations only. These checks give no credit for Pipeline, "
+        "the fixed 294, blind or large instances, scale, every-size families or invariant discovery. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.",
+        "",
+        f"{run} collection took {metrics['wall_seconds']:.1f} seconds after the Rust builds. "
+        f"Peak child RSS was {metrics['peak_child_kib'] / 1024:.1f} MiB. "
+        "The hosted job reports its own runner minutes. No forecast from this observation.",
         "",
         "## Paired requests",
         "",
@@ -69,8 +87,9 @@ def render(data):
     for key, pair in data["cases"].items():
         status, cause = outcomes[key]
         name = TARGET[key][1]
+        witness = WITNESSES[key] if key in WITNESSES else EXERCISES[key][2]
         lines.extend(["", "### " + key, "", f"**{status}**. {rows[key][1]} (`State::{name}`). {cause}",
-                      "", WITNESSES[key], "",
+                      "", witness, "",
                       "| Source | Rust default / experimental | Ordinary | f0 |",
                       "|---|---|---|---|"])
         for case in pair:
@@ -95,7 +114,7 @@ def render(data):
 
 
 if __name__ == "__main__":
-    body = render(read_evidence())
+    body = render(snapshot())
     if sys.argv[1:] == ["write"]:
         REPORT.write_text(body)
     else:

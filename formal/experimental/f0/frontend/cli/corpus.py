@@ -129,6 +129,33 @@ def lists(value: object, keys: set[str]) -> bool:
     return isinstance(value, dict) and set(value) == keys and all(isinstance(v, list) for v in value.values())
 
 
+def spec_rank(value: object) -> bool:
+    """One unbound goal and request. Only a sibling response permits a second rank."""
+    def name(x: object) -> bool:
+        return isinstance(x, str) and bool(x)
+
+    def single(x: object) -> bool:
+        return (isinstance(x, dict) and set(x) == {"position", "index"}
+                and count(x["position"]) and count(x["index"]) and x["index"] == 0)
+
+    if not isinstance(value, dict) or set(value) != {
+        "digest", "request", "spec", "map", "fairness", "goal", "rankings", "index", "rank", "helper", "property"
+    }:
+        return False
+    if not (single(value["request"]) and single(value["goal"])
+            and all(count(value[k]) for k in ("fairness", "rankings", "index"))
+            and all(name(value[k]) for k in ("rank", "helper", "digest"))
+            and all(isinstance(value[k], list) and value[k] and all(map(name, value[k])) for k in ("spec", "map"))):
+        return False
+    match value["property"]:
+        case None:
+            return value["index"] == 0
+        case [position, [index, prop]]:
+            return count(position) and count(index) and name(prop) and {index, value["index"]} == {0, 1}
+        case _:
+            return False
+
+
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
     "conditional_recurrence": lambda v: isinstance(v, dict),
@@ -149,6 +176,7 @@ PARTS = {
     "confined": lambda v: isinstance(v, dict),
     "fair": lambda v: isinstance(v, dict),
     "behavior": lambda v: isinstance(v, dict),
+    "spec_rank": spec_rank,
     "progress": lambda v: isinstance(v, dict),
     "handlers": lambda v: isinstance(v, list) and bool(v)
     and all(isinstance(h, dict) and set(h) == {"effect", "handler", "position"} for h in v),
@@ -178,6 +206,7 @@ SHAPES = {
         [["behavior"], ["handlers", "generics", "imports"]], ["step_properties", "refinements"]),
     "OrbitStatementV11.Claim": ([["symmetry"]], []),
     "RankingStatementV11.Claim": ([["ranking"]], []),
+    "SpecRankStatementV11.Claim": ([["spec_rank"]], []),
     "ProgressStatementV11.Claim": ([["progress"]], ["step_properties"]),
 }
 
@@ -286,6 +315,14 @@ def evidenced(result: dict) -> None:
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
     if "temporal" in result:
         assert result["engine"] == "finite", ("temporal replay requires finite evidence", result)
+    if "spec_rank" in result:
+        assert status == "verified-full-constrained" and result["engine"] == "induction", result
+        assert PARTS["spec_rank"](result["spec_rank"]), result
+        assert result["spec_rank"]["digest"] == statement(result, "SpecRankStatementV11.Claim"), result
+        assert PARTS["inductive"](result.get("inductive")) and result["receipt"].get("invariants") == "declared", result
+        assert result.keys() & PARTS.keys() == {"inductive", "spec_rank"}, result
+        scope = result["scope"]
+        assert scope["constraints"] and not scope["omitted"] and not scope["pending"], result
     if "progress" in result:
         progress(result)
     if status == "assumptions-refuted":
@@ -670,7 +707,7 @@ def widened(identity: Key, want: dict, result: dict) -> dict:
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
     if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
-                              "ranking", "progress", "continuation"} & result.keys():
+                              "ranking", "spec_rank", "progress", "continuation"} & result.keys():
         return want
     if "continuation" in result:
         want = continued(identity, want, result)
@@ -688,6 +725,24 @@ def widened(identity: Key, want: dict, result: dict) -> dict:
         want = reduced(want, result)
     if "ranking" in result:
         want = ranked(want, result)
+    if "spec_rank" in result:
+        proof = result["spec_rank"]
+        pos = proof["request"]["position"]
+        covered = [["fairness", proof["fairness"]], ["refines", pos], ["rankings", proof["rankings"]]]
+        if proof["property"] is not None:
+            covered.append(["properties", proof["property"][0]])
+        assert sorted(want["omitted"]) == sorted(covered), (want, result)
+        # ModuleScope qualifies imported symbols by source file. Local spec names stay bare.
+        *module, target = proof["spec"]
+        if module:
+            entry = Path(identity[0])
+            root = next((p for p in entry.parents if p.name == "spec"), entry.parent)
+            assert all(part.isidentifier() for part in module), proof
+            source = root.joinpath(*module).with_suffix(".spock")
+            target = f"{source}#{target}"
+        assert want["pending"] == [[pos, [target], proof["map"]]], (want, result)
+        assert want["constraints"] and want["constraints"] == result["scope"]["constraints"], (want, result)
+        want = dict(want, omitted=[], pending=[])
     if "progress" in result:
         assert not want["pending"] and not want["constraints"], (want, result)
         assert sorted(k for k, _ in want["omitted"]) == ["fairness", "properties"], (want, result)

@@ -35,6 +35,7 @@ pub struct CoiProgram {
 pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
     let m = &program.model;
     if !m.step_properties.is_empty()
+        || !m.refinements.is_empty()
         || !m.step_constraints.is_empty()
         || m.view.is_some()
         || !m.symmetry.is_empty()

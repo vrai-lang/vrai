@@ -1,0 +1,14 @@
+struct State { n: u8 }
+impl State {
+    action init() -> State { State { n: 254u8 } }
+    action toggle(self) -> State { State { n: 255u8 } }
+    action jump(self) -> State { State { n: 253u8 } }
+    fn wraps(self) -> Bool { self.n.wrapping_add(2u8) <= 1u8 }
+}
+
+model wraps_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::wraps];
+}
+model wraps_bad { ..wraps_ok; next = State::jump; }

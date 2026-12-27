@@ -18,6 +18,7 @@ import V11BranchWitness
 import V11ProbCert
 import V11ConfinedFast
 import RankAudit
+import SpecRankAudit
 import ProgressAudit
 import B0V1Inventory
 import Lean.Util.CollectAxioms
@@ -212,6 +213,7 @@ def roots : Report.Statement → List Name
       ``F0.V11.Compose.BoundQ] ++ behavior
   | .orbit => [``OrbitStatementV11.claim, ``F0.V11.readO]
   | .ranking => rankNeeds
+  | .specRank => symNeeds ++ SpecRankAudit.needs
   | .recurrence => [`RecurrenceStatementV11.claim, `F0.V11.readQ, `F0.V11.Recurrence.readRule,
       `F0.V11.Recurrence.checked, `F0.V11.Recurrence.continuation, `F0.V11.Recurrence.recurrent]
   | .progress => symNeeds ++ ProgressAudit.progress
@@ -248,6 +250,7 @@ elab "claimFor% " graph:term:max covered:term:max : term => do
   let stx ← match statement with
     | .assumptions => `(AssumeStatementV11.Claim $graph modelName% assumptions% uncovered%
         assumeOutcome%)
+    | .specRank => throwError "spec ranking requires its own symbolic audit"
     | .recurrence => throwError "conditional recurrence requires its own audit"
     | .progress => throwError "progress requires its own settled theorem and symbolic audit"
     | .orbit => do

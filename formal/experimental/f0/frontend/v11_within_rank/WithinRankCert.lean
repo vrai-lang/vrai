@@ -25,7 +25,7 @@ theorem sound {g m c all p} (bound : read g m = some c)
   have hit := fun v r => h v (cover v r)
   refine ⟨c, bound, rfl, ⟨⟨closedC starts body, StepContext.holds_tree cover steps⟩,
     holds_tree cover first maps⟩, fun v r => ⟨Fairness.answered_iff.mp (hit v r).1.2,
-    closesQ_sound closed v (cover v r)⟩, fun f hf => ?_⟩
+    closesQ_sound cover closed v r⟩, fun f hf => ?_⟩
   obtain ⟨rank, check⟩ := Evidence.checked (I := c.base.steps.context.Within)
     (next := onward c.base.steps.context) count (fun v r => (hit v r).2) hf
   refine ⟨fun v r => ?_, fun _ b fair _ follows => ?_⟩

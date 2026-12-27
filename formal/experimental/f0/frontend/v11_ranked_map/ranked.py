@@ -113,9 +113,11 @@ def propose(build: Path, job: Path, entry: str, model: str, dump: Path) -> tuple
     return certify(build, job, graph, model, selection(build, job, graph, model))
 
 
-def certify(build: Path, job: Path, graph: bytes, model: str, candidate: Candidate) -> tuple[float, int]:
+def certify(build: Path, job: Path, graph: bytes, model: str, candidate: Candidate, *, spec: bool = False) -> tuple[float, int]:
     invariant, other, options, budget, fallback = candidate
     prefix = ["declared"] if fallback else []
+    if spec:
+        prefix.append("spec")
     inputs = {"graph.json": graph, "asserted.json": json.dumps(invariant).encode()}
     args = ["graph.json", model, "asserted.json", other, "sym.json"]
     program = build / "bin/proposerankedmap"
@@ -126,34 +128,59 @@ def certify(build: Path, job: Path, graph: bytes, model: str, candidate: Candida
     return spent + write(program, job, cmd, "rankhint", "rank.json", inputs), budget
 
 
-def proof(job: Path) -> dict[str, tuple[set[str], str]]:
+SPEC_RESULT = """
+theorem connected : Sym.RankedMap.links context hint ranked fair.judged links = true := kernel_rfl%
+theorem result : SpecRank.Proved subject model declaration fair :=
+  Sym.RankedMap.spec hint quots around same_scope starts steps from_spec rfl ranks
+    reading underlying free mapped connected
+"""
+
+
+def proof(job: Path, spec: bool = False) -> dict[str, tuple[set[str], str]]:
     cert = json.loads((job / "sym.json").read_bytes())
     rank = json.loads((job / "rank.json").read_bytes())
     count = len(cert["mapParts"])
     items = ", ".join(f"refined{i}" for i in range(count))
     bound = BOUND + f"theorem requests : fair.all = [{items}] := kernel_rfl%\n"
+    definitions = check.SYM_RANKED
+    if spec:
+        bound += "theorem from_spec : SpecRank.read subject model = some declaration := kernel_rfl%\n"
+        definitions = ("def declaration : SpecRank.Reading := specReading%\n"
+                       "def ranked : Ranked := declaration.witness\n"
+                       "def hint :" + definitions.split("def hint :", 1)[1])
     modules = check.symbolic_parts({"maps": True, "past": False}, cert, rank, bound)
     own = READING + "".join(REQUEST.format(i=i) for i in range(count))
     subject = (check.HERE / "SymSubject.lean").read_text()
-    subject = "import RankedMapInput\n" + subject.replace(check.SYM_HINT, check.SYM_RANKED + own)
+    subject = "import RankedMapInput\n" + subject.replace(check.SYM_HINT, definitions + own)
     maps = ".nil"
     for i in reversed(range(count)):
         maps = f"(.cons map{i} mapped{i} {maps})"
-    result = f"theorem mapped : Mapped context hint place fair.all := requests.symm ▸ {maps}\n" + RESULT
+    result = f"theorem mapped : Mapped context hint place fair.all := requests.symm ▸ {maps}\n" + (SPEC_RESULT if spec else RESULT)
 
     sources = {}
     for name, (needs, body) in modules.items():
         head = "".join(f"import {n}\n" for n in sorted(needs)) or subject
         if name == "Verify":
+            if spec:
+                body = body.split("theorem from_source :", 1)[0]
             body += result
         sources[name] = (needs, head + check.HEAD + "open F0.V11.Sym F0.V11.Loads\n" + body + "end Job\n")
-    sources["Audit"] = ({"Verify"}, AUDIT)
+    audit = AUDIT
+    if spec:
+        audit = audit.replace('#eval auditRank `Job.verified [] "ranking"', '').replace(
+            "``Sym.live,", "``Sym.owes, ``SpecRank.read, ``SpecRank.transfer,")
+    sources["Audit"] = ({"Verify"}, audit)
     return sources
 
 
-def replay(lib: Path, job: Path, seconds: float, budget: int) -> None:
+def replay(lib: Path, job: Path, seconds: float, budget: int, *, spec: bool = False,
+           settled: tuple[str, str] | None = None) -> None:
     lean = check.compiler()
-    sources = proof(job)
+    sources = proof(job, spec)
+    if settled is not None:
+        sources["Settled"] = ({"Verify"}, settled[0])
+        del sources["Audit"]
+        sources["SpecAudit"] = ({"Settled"}, settled[1])
     spent = [seconds]
 
     def compile_one(name: str) -> None:
@@ -166,7 +193,8 @@ def replay(lib: Path, job: Path, seconds: float, budget: int) -> None:
     check.schedule({name: needs for name, (needs, _) in sources.items()}, compile_one, 1)
     if sum(spent) > budget:
         raise check.Refusal(check.overspent(budget))
-    print((job / "Audit.log").read_text().strip())
+    audit_log = "SpecAudit.log" if settled is not None else "Audit.log"
+    print((job / audit_log).read_text().strip())
     print(f"total CPU seconds {sum(spent):.2f}")
 
 

@@ -11,6 +11,7 @@ import TemporalStatementV11
 import PlacedBehaviorStatementV11
 import OrbitStatementV11
 import RankingStatementV11
+import SpecRankStatementV11
 import ProgressStatementV11
 import RecurrenceStatementV11
 import OmissionStatementV11
@@ -419,7 +420,7 @@ instance : ToJson Imports where
     each. -/
 inductive Statement where
   | assumptions | source | step | refine | temporal | past | branch | prob | confined | fairRefine | behavior | compose | imports
-  | placedBehavior | orbit | ranking | progress | recurrence
+  | placedBehavior | orbit | ranking | specRank | progress | recurrence
   deriving BEq
 
 /-- The claim, by its name in Lean. -/
@@ -440,6 +441,7 @@ def Statement.claim : Statement → Name
   | .placedBehavior => ``PlacedBehaviorStatementV11.Claim
   | .orbit => ``OrbitStatementV11.Claim
   | .ranking => ``RankingStatementV11.Claim
+  | .specRank => ``SpecRankStatementV11.Claim
   | .recurrence => ``RecurrenceStatementV11.Claim
   | .progress => ``ProgressStatementV11.Claim
 
@@ -447,17 +449,17 @@ def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
   [.assumptions, .source, .step, .refine, .temporal, .past, .branch, .prob, .confined, .fairRefine, .behavior, .compose,
-    .imports, .placedBehavior, .orbit, .ranking, .progress, .recurrence]
+    .imports, .placedBehavior, .orbit, .ranking, .specRank, .progress, .recurrence]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
   | steps | refinements | temporal | past | branching | chances | confined | fair | behavior | handlers | generics | imports | symmetry
-  | ranking | progress | recurrence
+  | ranking | specRank | progress | recurrence
   deriving BEq
 
 def Part.all : List Part :=
   [.steps, .refinements, .temporal, .past, .branching, .chances, .confined, .fair, .behavior, .handlers, .generics,
-    .imports, .symmetry, .ranking, .progress, .recurrence]
+    .imports, .symmetry, .ranking, .specRank, .progress, .recurrence]
 
 def Part.name : Part → String
   | .steps => "step_properties"
@@ -474,6 +476,7 @@ def Part.name : Part → String
   | .imports => "imports"
   | .symmetry => "symmetry"
   | .ranking => "ranking"
+  | .specRank => "spec_rank"
   | .recurrence => "conditional_recurrence"
   | .progress => "progress"
 
@@ -504,6 +507,7 @@ def Statement.shape : Statement → Shape
   | .placedBehavior => ⟨[[.behavior], [.handlers, .generics, .imports]],[.steps, .refinements]⟩
   | .orbit => ⟨[[.symmetry]],[]⟩
   | .ranking => ⟨[[.ranking]],[]⟩
+  | .specRank => ⟨[[.specRank]],[]⟩
   | .recurrence => ⟨[[.recurrence], [.confined]],[]⟩
   | .progress => ⟨[[.progress]],[.steps]⟩
 

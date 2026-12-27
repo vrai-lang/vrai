@@ -1,0 +1,16 @@
+use bounds;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn below(self) -> Bool { self.n <= bounds::ceiling }
+}
+
+model below_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::below];
+}
+model below_bad { ..below_ok; next = State::jump; }
