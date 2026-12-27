@@ -2189,7 +2189,8 @@ const RESTART_SLICES: [Duration; 3] =
 /// seeds ([`RESTART_SLICES`]), where `sat` or `unsat` is; `body` for the whole timeout under the
 /// default seed, the query as it was always put. So the earlier runs change an answer only from
 /// `unknown` to one they decide. Slices over a quarter of the timeout are not run, nor any
-/// under a solver other than z3.
+/// under a solver other than z3. After an unknown on the complete query,
+/// a restricted pre-state can still supply a counterexample to that query.
 fn check_restarting<'t>(
     enc: &Encoded<'_>,
     session: &mut Session,
@@ -2227,7 +2228,75 @@ fn check_restarting<'t>(
             answer => return (answer, &task.body),
         }
     }
-    (put(session, "", &task.body), &task.body)
+    let result = put(session, "", &task.body);
+    // Conjoin a short-queue pre-state with the complete undecided query.
+    // Only SAT transfers. In particular, UNSAT here cannot prove anything
+    // about longer queues or enter the proof cache. Keep the original
+    // transcript and reason unless we actually find a model to decode.
+    let limit = if options.timeout.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+    };
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.has_pre
+        && task.kind == ObligationKind::StepInductive
+        && options.solver == Solver::Z3
+        && !enc.has_abstract_model()
+        && let Some(extra) = short_queue_witness(enc)
+        // A successful trial becomes the pooled worker. Limit this query
+        // only, so a reset restores the caller's full timeout.
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+        && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &format!("{}{extra}", task.body))
+    {
+        *session = trial;
+        return (Ok(CheckSat::Sat), &task.body);
+    }
+    (result, &task.body)
+}
+
+/// A restriction for counterexample search only. A small map of queues
+/// often witnesses a failed induction step even when quantified sequence
+/// constraints prevent Z3 from constructing an arbitrary array model.
+fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut out = Source::default();
+    let mut members = Vec::with_capacity(fields.len());
+    let mut has_queues = false;
+    for (i, field) in fields.iter().enumerate() {
+        if let Type::Map(key, value) = p.tys[field.ty.index()]
+            && let Type::Seq(item) = p.tys[value.index()]
+            && let Type::Def(kid) = p.tys[key.index()]
+            && let TypeDefKind::Atoms(atoms) = &p.types[kid.index()].kind
+            && atoms.len() <= 8
+        {
+            let cv = enc.canonical_tys[value.index()].0;
+            let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
+            for a in 0..atoms.len() {
+                let cell = format!("short_v_{i}_{a}");
+                has_queues = true;
+                writeln!(out, "(declare-const {cell} {})", enc.sort(item));
+                writeln!(out, "(declare-const short_b_{i}_{a} Bool)");
+                let term = format!(
+                    "(ite short_b_{i}_{a} (seq.unit {cell}) (as seq.empty {}))",
+                    enc.sort(value)
+                );
+                map = format!("(store {map} T_{}_a{a} (OptSome_{cv} {term}))", kid.0);
+            }
+            members.push(map);
+        } else {
+            writeln!(out, "(declare-const short_f{i} {})", enc.sort(field.ty));
+            members.push(format!("short_f{i}"));
+        }
+    }
+    if !has_queues {
+        return None;
+    }
+    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
+    Some(out.into_string())
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;

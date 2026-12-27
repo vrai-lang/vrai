@@ -267,6 +267,68 @@ model m {
 }
 
 #[test]
+fn queue_map_induction_recovers_a_concrete_counterexample() {
+    let program = load_spec("tcp.spock", Some("two_peers"));
+    let report = prove(
+        &program,
+        &ProveOptions {
+            no_cache: true,
+            timeout: std::time::Duration::from_secs(2),
+            workers: 3,
+            ..Default::default()
+        },
+    );
+    // An induction pre-state need not be reachable. Consuming the last
+    // message can expose two idle peers that disagree about establishment.
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected a counterexample to induction, got {:?}", report.outcome);
+    };
+    assert!(
+        failures.iter().any(|f| {
+            f.kind == ObligationKind::StepInductive
+                && f.target == "State::inv"
+                && f.cti.pre.is_some()
+                && f.cti.post.is_some()
+        }),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn queue_map_induction_still_fails_when_a_long_queue_is_required() {
+    let source = r#"
+type Peer;
+struct State { mail: Map<Peer, Seq<Int>>, bad: Bool }
+impl State {
+    action init() -> State { State { mail: { p -> [1, 2] for p: Peer }, bad: false } }
+    action consume(self, p: Peer) -> State {
+        require self.mail[p].len() >= 2;
+        Self { ..self, bad: true }
+    }
+    action next(self) -> State { any p: Peer { self.consume(p) } }
+    fn safe(self) -> Bool { !self.bad }
+}
+model m {
+    type Peer = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::safe];
+}
+"#;
+    let program = load_inline(source, None);
+    let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("a two-message queue violates safety: {report:?}");
+    };
+    assert!(
+        failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.cti.pre.is_some()
+            && f.cti.post.is_some()),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn proves_and_disproves_step_properties() {
     let spec = r#"
 const ALLOW_DEC: Bool;
