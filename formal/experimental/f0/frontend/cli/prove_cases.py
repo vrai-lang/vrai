@@ -200,6 +200,7 @@ def main(binary: Path, sets_only: bool = False) -> None:
     prove(SPECS / "barrier.spock", "six", "N", exit_code=15)
     stock = prove(ledger, "conserved", "STOCK")
     assert stock["scope"] == "range" and stock["fixed"]["RETURN_UNIT"] == "true"
+    assert not stock["omissions"] and "State::nonnegative" in stock["checked"], stock
     lost = prove(ledger, "lost_unit", "STOCK=1..9223372036854775807", exit_code=1)
     assert lost["result"]["witness"]["trace"] and lost["fixed"]["RETURN_UNIT"] == "false"
     partial = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387903", exit_code=15)
@@ -358,10 +359,44 @@ model writes {
         assert "anchor" not in unset["varying"][0]
         source.write_text(source.read_text().replace(" && self.can_commit()", ""))
         prove(source, "three_rms", exit_code=15)
+        # Violated `inductive` predicates are checked invariants and must never be
+        # dropped as harmless omissions in partial-map, bounded, or cutoff proofs.
+        for stem, text, model, axis in (
+            ("flags_ind.spock", flags.read_text(), "pair", "Key"),
+            ("pair_ind.spock", pair.read_text(), "pair", "Item"),
+            ("plain_ind.spock", plain, "three", "RM"),
+        ):
+            source = Path(temp) / stem
+            source.write_text(
+                text.replace("action next(self) -> State {",
+                             "fn bad(self) -> Bool { false }\n    action next(self) -> State {")
+                .replace("next = State::next;", "next = State::next;\n    inductive = [State::bad];")
+            )
+            check = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            outcome = json.loads(check.stdout)["outcome"]
+            assert check.returncode != 0 and outcome == {"kind": "invariant", "name": "State::bad"}, outcome
+            refused = prove(source, model, axis, exit_code=15)
+            assert refused["scope"] == "every" and not refused["checked"], refused
+
+        # A valid `inductive` predicate is expanded into the kernel-checked invariants.
+        source = Path(temp) / "pair_ind_ok.spock"
+        source.write_text(
+            pair.read_text()
+            .replace("action next(self) -> State {",
+                     "fn valid(self) -> Bool { self.phase >= 2 && self.phase <= 3 }\n    action next(self) -> State {")
+            .replace("next = State::next;", "next = State::next;\n    inductive = [State::valid];")
+        )
+        valid_ind = prove(source, "pair", "Item")
+        assert valid_ind["scope"] == "every" and not valid_ind["omissions"], valid_ind
+        assert "State::valid" in valid_ind["checked"], valid_ind
+
+        source = Path(temp) / "other.spock"
         source.write_text(ledger.read_text().replace("const STOCK = 2;", "").replace("STOCK", "AMOUNT"))
         unset_number = prove(source, "conserved")
         assert unset_number["varying"][0]["domain"] == "0..=9223372036854775807"
         assert "anchor" not in unset_number["varying"][0]
+        assert not unset_number["omissions"] and "State::nonnegative" in unset_number["checked"], unset_number
 
         # Setting a local flag without its shared flag breaks the tuple invariant.
         flags = Path(__file__).resolve().parents[1] / "v11_family/controls/tuple.spock"
