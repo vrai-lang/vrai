@@ -66,6 +66,8 @@ def conditional (g a b : Option Reading) : Option Reading := do
   guard (x.1.kind == y.1.kind)
   return (⟨x.1.kind,c.1.uses ++ x.1.uses ++ y.1.uses⟩,Flat.price c.2 x.2 y.2)
 
+def negative (i : Int) (p sp : Span) : Expr := .mk (.unary .neg (.mk (.int i) p)) sp
+
 -- Spend the same depth on the two B1 passes. The finite set is consumed
 -- only here. It cannot escape into state, helpers or another scalar term.
 def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option Reading
@@ -84,6 +86,8 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .implies a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .eq a b) _ | .mk (.binary .ne a b) _ => equality (child a) (child b)
+    | .mk (.unary .neg (.mk (.int i) _)) _ =>
+      if n ≥ 1 ∧ 0 ≤ i ∧ i < 2^63 then some (⟨.int,[]⟩,node [leaf]) else none
     | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
       if flat && (computed g || computed a || computed b) then
         match n with
@@ -101,6 +105,30 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
 variable {mode : Mode} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
     {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {a b : Expr} {u v : Size}
     {ta tb : Machine.Term} {sp : Span}
+
+theorem negativeResult {i : Int} {p} (lo : 0 ≤ i) (hi : i < 2^63) :
+    Result mode bs ctx l s ρ (negative i p sp) .int (node [leaf]) (Flat.raw (negative i p sp)) := by
+  have inlineOK : Flat.Inline bs .int (negative i p sp) :=
+    ⟨.int,rfl,rfl,fun _ => ⟨rfl,fun _ fit => ⟨.neg i fit lo hi⟩⟩⟩
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .int
+  · intros; rfl
+  · exact .inl rfl
+  · intro Γ scope Φ
+    exact inlineOK.evidence scope.locals Φ
+  · intro xs n hn depth δ
+    simp only [node,leaf,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hn
+    obtain ⟨m,rfl⟩ : ∃ m, n = m+2 := ⟨n-2,by omega⟩
+    have ok : SourceSem.inRange i = true := by
+      apply Bool.and_eq_true_iff.mpr
+      constructor <;> apply decide_eq_true <;> simp only [SourceSem.minI64,SourceSem.maxI64] <;> omega
+    rw [negative,SourceSem.eval]
+    simp only [SourceSem.support,SourceSem.eval,ok,ite_true,Flat.raw,Machine.Term.evalIn,
+      Machine.Site.eval,Raw.observeRaw]
+    exact Flat.checked (-i)
 
 private theorem room {n} (hn : 2 * (node [u,v]).expanded ≤ n) :
     ∃ m, n = m+1 ∧ 2 * u.expanded ≤ m ∧ 2 * v.expanded ≤ m := by

@@ -365,4 +365,18 @@ theorem actionIf_disabled : SourceSem.step actionIfCtx (row 2 2 true) =
 theorem actionIf_fault : SourceSem.step actionIfCtx (row 2 0 true) =
     .done [row 2 1 true,row 3 0 true] true := by rfl'
 
+-- Dividing the minimum signed integer by negative one must report overflow.
+def negativeGuard : Graph := graph% "negativeGuard"
+def negativeGuardCtx := ((ready negativeGuard "calls").get (by decide +kernel)).1
+
+theorem negativeGuard_translates : Translates negativeGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce negativeGuard "calls").get (by decide +kernel)) (by rfl')
+theorem negativeGuard_enabled : SourceSem.step negativeGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem negativeGuard_equal : SourceSem.step negativeGuardCtx (row 3 3 true) =
+    .done [row 4 3 true,row 4 3 true,row 3 3 false,row 4 3 true] false := by rfl'
+theorem negativeGuard_overflow : SourceSem.step negativeGuardCtx (row (-9223372036854775808) 3 true) =
+    .done [row (-9223372036854775807) 3 true,row (-9223372036854775807) 3 true,row (-9223372036854775808) 3 false,row (-9223372036854775807) 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

@@ -84,7 +84,17 @@ private theorem derive
     try dsimp only at ok
     split at ok
     -- Handle special forms first, then the binary operators together.
-    rotate_right 4
+    rotate_right 5
+    · split at ok <;> try contradiction
+      next bounds =>
+        cases ok
+        intro d hd w nw
+        cases d with
+        | zero => contradiction
+        | succ =>
+          refine ⟨_,?_,negativeResult bounds.2.1 bounds.2.2⟩
+          rw [visit]
+          simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false] <;> rfl
     · split at ok <;> try contradiction
       next cond =>
         have sep := (Bool.and_eq_true_iff.mp cond).2
