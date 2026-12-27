@@ -3285,7 +3285,29 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
            guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
-  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
+  -- A killed process cannot write a failure report. Flush each announcement before the
+  -- work it describes. The model itself is the location for obligations with no single action.
+  let site : Option (String → String) := do
+    let file ← g.files.find? (·.path == g.entry)
+    let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+    let selected ← models.find? (·.name.text == model)
+    let es := (F0.Modules.inherited models selected models.length).toOption.getD []
+    return fun phase =>
+      let (label, key) := match phase with
+        | "start" => ("start", "init")
+        | "step" => ("step", "next")
+        | "own" => ("state checks", "")
+        | "edges" => ("step properties", "step_properties")
+        | "table" => ("step property initialization", "step_properties")
+        | _ => (s!"refinement ({phase})", "")
+      let span := ((SourceSem.setting es key).map (·.2)).getD selected.span
+      s!"{label} for {model} at {file.path} byte {span.lo}"
+  let announce := fun (phase : String) => do
+    if let some where_ := site then
+      let stdout ← IO.getStdout
+      stdout.putStrLn s!"obligation\t{where_ phase}"
+      stdout.flush
+  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try announce j.phase *> m.run j catch e => do
     if let some again := retry then
       if ← again.get then throw e
     if let some (branch, x) ← failed.get then
