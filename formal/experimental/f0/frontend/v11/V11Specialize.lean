@@ -884,12 +884,20 @@ def binders (go : Go) (c : Ctx) : Locals → List Binder → T (List Binder × L
 
 /-! ### Expressions -/
 
+/-- Align the declared parameters with the written argument list. Dot syntax
+already supplies the receiver. A qualified call writes it as argument zero. -/
+private def parameterTypes (env : Env) (owner : String) (f : FnItem) (dot : Bool) : List (Option Ty) :=
+  let ts := f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
+  match dot, f.selfParam with
+  | true, none => ts.drop 1
+  | false, some _ => (declAt env owner).map Ty.data :: ts
+  | _, _ => ts
+
 /-- What the parameters of a declared function want. It only helps inference, so a type that has no reading says
 nothing. -/
 def Ctx.wants (c : Ctx) (p : Path) : T (List (Option Ty)) := do
   let env ← c.env
-  let read := fun (owner : String) (f : FnItem) =>
-    f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
+  let read := fun (owner : String) (f : FnItem) => parameterTypes env owner f (dot := false)
   return match p.segments with
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
@@ -989,7 +997,15 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | .res u e =>
       return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
-  return .mk (.method r m (← c.args go ls [] args)) s
+  -- The receiver has already been specialized. Use its declaration to
+  -- specialize generic calls in trailing arguments before elaboration.
+  let wants ← if args.all (fun a => every c.free.unnamed deep (ofArg a)) then pure [] else do
+    let env ← c.env
+    let .ok (_, .data d) := (elaborator elabFuel env).inf ls none r | pure []
+    let some (owner, _) := nth env.decls d | pure []
+    let some (_, f) := callable (env.funcs ++ env.acts) owner m.text | pure []
+    pure (parameterTypes env owner f (dot := true))
+  return .mk (.method r m (← c.args go ls wants args)) s
 
 def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :
     T (Expr × List (Arm × Option Expr)) := do

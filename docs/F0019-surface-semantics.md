@@ -628,6 +628,12 @@ the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
 once. Only `None` and `Err` evaluate the default, so a division by zero
 there faults only on those branches.
 
+When a generic call supplies a method argument, the experimental f0
+reader matches each argument to its declared parameter. In `s.write(k, v)`,
+`s` supplies the receiver. In `State::write(s, k, v)`, it occupies the
+first argument. Either spelling gives `v` the declared value type when
+specializing a generic call in that position.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
