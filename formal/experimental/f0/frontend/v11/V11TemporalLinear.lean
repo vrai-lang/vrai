@@ -284,7 +284,6 @@ def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
     Option (Space × Array Nat) := do
   let mut classes : Std.HashMap (Nat × List Bool) Nat := ∅
   let mut reps : Array V := #[]
-  let mut number : Std.TreeMap V Nat V.cmp := ∅
   let mut ids : Array Nat := #[]
   for i in [0:s.states.size] do
     let v := s.states[i]!
@@ -300,7 +299,14 @@ def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
       classes := classes.insert key k
       reps := reps.push v
     ids := ids.push k
-    number := number.insert v k
+  -- A concrete space already indexes each state by position. Reuse
+  -- the tree when it covers precisely these states, keeping the
+  -- original insertion order for repeated or differently indexed inputs.
+  let number := if s.number.size == ids.size &&
+      s.number.all (fun v i => s.states[i]?.any (v.same ·)) then
+    s.number.map fun _ i => ids[i]!
+  else
+    s.states.zipIdx.foldl (fun m (v, i) => m.insert v ids[i]!) (∅ : Std.TreeMap V Nat V.cmp)
   let mut next : Out := .replicate reps.size #[]
   let mut seen : Std.HashSet (Nat × Nat × Nat) := ∅
   for i in [0:s.states.size] do
