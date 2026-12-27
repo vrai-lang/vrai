@@ -168,8 +168,9 @@ def unread(paths: dict[str, Path]) -> str:
 
 def faults(paths: dict[str, Path]) -> str:
     """The search of a model with two duties, from places where an answer of the writer is easy to take for another."""
-    run = Auto(Request(graph_of(f"{PLACE}/gap.spock", paths["dump"]), "both"), "faults", paths)
-    run.hint()
+    # Replay the shared source checks under both properties before breaking the first rank.
+    run, record = attempt(paths, f"{PLACE}/gap.spock", "both", "faults")
+    need(record["outcome"] == "won", f"gap::both: {record}")
     first, second = run.later
     budget, syntax = auto["Budget"](run.policy.search, run.policy.memory), auto["Syntax"]()
     unknown = auto["Guess"](syntax.field("nowhere"), 0)
