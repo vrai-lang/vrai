@@ -16,11 +16,19 @@ struct State { n: Int }
 impl State {
     action init() -> State { State { n: 0 } }
     action next(self) -> State { State { n: 1 - self.n } }
+    action other(self) -> State { self.next() }
+    action excursion(self) -> State {
+        any { self, State { n: 0 }, { require self.n == 0; any i in 1..4 { State { n: i } } } }
+    }
+    action ring(self) -> State { State { n: (self.n + 1) % 3 } }
     fn small(self) -> Bool { self.n <= 1 }
     fn zero(self) -> Bool { self.n == 0 }
     fn visits() -> Temporal { all i in 0..2 { eventually(fn(s: State) { s.n == i }) } }
     fn misses() -> Temporal { all i in 0..3 { eventually(fn(s: State) { s.n == i }) } }
     fn fair() -> Fairness { [weakly_fair(State::next)] }
+    fn separate() -> Fairness { [weakly_fair(State::other)] }
+    fn rotates() -> Fairness { [weakly_fair(State::ring)] }
+    fn returns() -> Fairness { [weakly_fair(State::excursion)] }
 }
 fn stays_small() -> Temporal { always(State::small) }
 model base {
@@ -34,7 +42,8 @@ model earlier_bad { ..base; properties = [always(State::zero), State::visits]; }
 model reversed_order { ..base; properties = [State::visits, always(State::small)]; }
 model repeated { ..base; properties = [stays_small, stays_small]; }
 model direct_bad { ..base; properties = [fn(s: State) { s.n == 1 }]; }
-model remains_open { ..base; properties = [stays_small, State::visits, State::fair]; }
+model combined { ..base; properties = [stays_small, State::visits, State::fair]; }
+model remains_open { ..base; properties = [stays_small, State::visits, State::separate]; }
 model one_named { ..base; properties = stays_small; }
 model one_inline { ..base; properties = always(State::zero); }
 model one_bound { ..base; properties = State::visits; }
@@ -42,6 +51,20 @@ model one_direct { ..base; properties = fn(s: State) { s.n == 0 }; }
 model expected { ..base; properties = [always(State::zero)]; expect = property; }
 model expected_named { ..one_named; expect = property(stays_small); }
 model fair_toggler { ..base; properties = [State::fair]; }
+model unfair_toggler { init = State::init; next = State::next; properties = [State::fair]; }
+model choices {
+    init = State::init;
+    next = State::excursion;
+    fairness = [weakly_fair(State::excursion)];
+    properties = [State::returns];
+}
+model idle_choice { ..choices; fairness = []; }
+model longer_cycle {
+    init = State::init;
+    next = State::ring;
+    fairness = [weakly_fair(State::ring)];
+    properties = [State::rotates];
+}
 """)
 
     def compare(model: str, status: str, *args: str, kind: str = "ok", name: str = "",
@@ -76,7 +99,18 @@ model fair_toggler { ..base; properties = [State::fair]; }
 
     # The toggle can change twice. It is always enabled and happens infinitely often on fair
     # behaviors. Requiring disabled states without checking the premise would falsely refute it.
-    compare("fair_toggler", "unverified")
+    for model in ("fair_toggler", "choices"):
+        result = compare(model, "verified-full")
+        assert [p["open"] for p in result["behavior"]["properties"]] == [False], result
+    for model, name, pos in (("unfair_toggler", "fair", 2), ("idle_choice", "returns", 3)):
+        result = compare(model, "refuted", kind="property", name="State::" + name)
+        assert result["failure"] == broken(pos) and result["behavior"]["lasso"]["states"], result
+
+    # A third step is needed to get back. A different action in the same model
+    # cannot borrow the next action's progress either.
+    compare("longer_cycle", "unverified")
+    combined = compare("combined", "verified-full")
+    assert [p["open"] for p in combined["behavior"]["properties"]] == [False, False, False], combined
     partial = compare("remains_open", "verified-projected", CONSENT)
     assert [p["open"] for p in partial["behavior"]["properties"]] == [False, False, True], partial
 

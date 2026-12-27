@@ -876,6 +876,17 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
+For a single request for weak fairness of the model's own `next`, the
+experimental reader also checks for recurring returns. There must be one
+initial state with at least one changing successor. From every such
+successor there must be a change, and every change must return to that
+initial state. Explicit stutters are allowed. The action is then enabled
+throughout each behavior and it changes infinitely often exactly when
+both the initial state and its complement recur
+(`returningFormula_keeps`). The ordinary behavior check still has to prove
+both recurrences under the declared assumptions or exhibit a fair run
+that breaks one. Other cases retain the previous readings.
+
 A `log` path selects a decoder for trace checking. `inputs` lists the actions a test
 supplies and `environment` lists hidden actions taken by the environment.
 Experimental source safety follows all of `next` and records each of these
