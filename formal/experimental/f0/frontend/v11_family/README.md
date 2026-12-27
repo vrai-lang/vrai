@@ -282,6 +282,20 @@ The CLI recipe `prove-cutoff` checks both endpoints. It rejects
 crediting another holder, as well as writing a level below zero or
 above two while the authored invariant still holds.
 
+### Sets of tuples with bounds
+
+A [stamp](controls/stamps.spock) pairs a level with a holder.
+Dropping that holder from a view drops the stamp too. Checking only
+the pairs that survive could miss an out-of-range level. The set
+relation therefore requires each member on each side to fit its
+shape at that size and at any larger size. The latter lets an
+extended view keep the stamps it already had.
+
+Lean checks this whenever a set is built or restricted. It checks
+each tuple field against the erased type in order, then proves the
+evaluator's bounds test for the entire set. The `prove-cutoff`
+recipe also tries a stamp below and above the interval.
+
 ### Maps indexed by a fixed enumeration
 
 A map keyed by the worker type loses the entries of workers omitted

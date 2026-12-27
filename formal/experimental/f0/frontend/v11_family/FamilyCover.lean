@@ -65,7 +65,7 @@ private theorem cover_table {s : Sh} {v w} (whole : s.whole = true) (flat : s.fl
   obtain ⟨ys, _, ey, _, good, _⟩ := rel i i (List.getElem?_range hi)
   cases e.symm.trans ey
   have member : x ∈ values 1 s := by
-    simpa using rel_values flat (still_rel (Win.all 1) (s := s) (good.2 whole x m))
+    simpa using rel_values flat (still_rel (Win.all 1) (s := s) (member_still whole (good.2 x m)))
   obtain ⟨j, hj, ys, h, mem⟩ := law is win kept x member ⟨i, hi, xs, e, m⟩
   exact ⟨j, hj, ys, by rw [← same j (win.small j hj), h], mem⟩
 

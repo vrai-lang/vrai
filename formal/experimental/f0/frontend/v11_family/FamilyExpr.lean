@@ -454,7 +454,7 @@ theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem 
 private theorem ValidSet.filter {k s xs} (h : ValidSet k s xs) (p : V → Bool) :
     ValidSet k s (xs.filter p) :=
   ⟨fun e => ⟨ascending_filter p (h.1 e).1, fun v m => (h.1 e).2 v (List.mem_filter.mp m).1⟩,
-   fun o v m => h.2 o v (List.mem_filter.mp m).1⟩
+   fun v m => h.2 v (List.mem_filter.mp m).1⟩
 
 /-- Intersection and difference both keep elements according to membership
 in the second set. Membership agrees at every retained element. -/
@@ -465,7 +465,7 @@ theorem filter_rel (test : Bool → Bool) {s v w v' w'}
       (opLists (fun xs ys => .ok (.list (xs.filter fun x => test (mem x ys)))) [w, w']) := by
   obtain ⟨xs, ys, rfl, rfl, vx, vy, r⟩ := a
   obtain ⟨xs', ys', rfl, rfl, _, _, r'⟩ := b
-  refine ⟨_, _, rfl, rfl, vx.filter _, vy.filter _, fun x y e => ?_⟩
+  refine ⟨_, _, rfl, rfl, ValidSet.filter vx _, ValidSet.filter vy _, fun x y e => ?_⟩
   rw [List.mem_filter, List.mem_filter, r x y e, mem_same (r' x y e)]
 
 /-- The map that gives each atom `v`. -/
@@ -494,32 +494,33 @@ theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
     rw [cmp_eq.mpr rfl] at this
     cases this
 
-theorem fixed_mem (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
-    (a : FixedMembers s xs) (b : FixedMembers s ys)
-    (h : ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)) : ∀ x, x ∈ xs ↔ x ∈ ys :=
-  fun x => ⟨fun m => (h x x (still_rel W (a o x m))).mp m, fun m => (h x x (still_rel W (b o x m))).mpr m⟩
+theorem member_still {n s x} (o : Sh.whole s = true) (m : Member n s x) : s.still x = true :=
+  (rel_still m.1 o (m.2 n (Nat.le_refl _))).1
 
-private theorem fixed_lists {s : Sh} (f : s.flat = true) : ∀ {es : List Core} {vs ws},
-    RelAll N is (es.map fun _ => s) vs ws → FixedMembers s vs ∧ FixedMembers s ws
-  | [], _, _, h => by obtain ⟨rfl, rfl⟩ := h; simp [FixedMembers]
+theorem fixed_mem (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
+    (a : ∀ x ∈ xs, Member N s x) (b : ∀ y ∈ ys, Member is.length s y)
+    (h : ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)) : ∀ x, x ∈ xs ↔ x ∈ ys :=
+  fun x => ⟨fun m => (h x x (still_rel W (member_still o (a x m)))).mp m,
+    fun m => (h x x (still_rel W (member_still o (b x m)))).mpr m⟩
+
+private theorem member_lists (W : Win N is) {s : Sh} (f : s.flat = true) : ∀ {es : List Core} {vs ws},
+    RelAll N is (es.map fun _ => s) vs ws → (∀ x ∈ vs, Member N s x) ∧ (∀ y ∈ ws, Member is.length s y)
+  | [], _, _, h => by obtain ⟨rfl, rfl⟩ := h; simp
   | _ :: es, _, _, h => by
     obtain ⟨v, w, vs, ws, rfl, rfl, r, rest⟩ := h
-    obtain ⟨a, b⟩ := fixed_lists f (es := es) rest
-    constructor
-    · intro o
-      exact List.forall_mem_cons.mpr ⟨(rel_still f o r).1, a o⟩
-    · intro o
-      exact List.forall_mem_cons.mpr ⟨(rel_still f o r).2, b o⟩
+    obtain ⟨a, b⟩ := member_lists W f (es := es) rest
+    obtain ⟨l, r⟩ := member_view W f r
+    exact ⟨List.forall_mem_cons.mpr ⟨l, a⟩, List.forall_mem_cons.mpr ⟨r, b⟩⟩
 
 private theorem normalized {k s xs} (h : s = Sh.atom → ∀ v ∈ xs, v ∈ atoms k)
-    (fixed : FixedMembers s xs) : ValidSet k s (toSet xs) :=
+    (members : ∀ x ∈ xs, Member k s x) : ValidSet k s (toSet xs) :=
   ⟨fun e => ⟨toSet_ascending xs, fun v m => h e v (mem_toSet.mp m)⟩,
-   fun o x m => fixed o x (mem_toSet.mp m)⟩
+   fun x m => members x (mem_toSet.mp m)⟩
 
 private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s ys) :
     ValidSet k s (toSet (xs ++ ys)) :=
   normalized (fun e v m => (List.mem_append.mp m).elim ((a.1 e).2 v) ((b.1 e).2 v))
-    (fun o v m => (List.mem_append.mp m).elim (a.2 o v) (b.2 o v))
+    (fun v m => (List.mem_append.mp m).elim (a.2 v) (b.2 v))
 
 theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
     (ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
@@ -795,7 +796,7 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
         cases evals (fun e => eval prog k env (fill M e)) es <;> rfl
       rw [run, run]
       refine (evals_each see).bind fun vs ws r => ?_
-      obtain ⟨vx, vy⟩ := fixed_lists h.1 r
+      obtain ⟨vx, vy⟩ := member_lists W h.1 r
       refine ⟨_, _, rfl, rfl, normalized ?_ vx, normalized ?_ vy, fun x y e => ?_⟩
       · rintro rfl; exact (atom_lists W r).1
       · rintro rfl; exact (atom_lists W r).2
@@ -816,7 +817,7 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       simp only [fill, evalAt, evalStep, evals_fills]
       have items := Bool.and_eq_true_iff.mp h.2
       refine (evals_each fun e he => see (List.all_eq_true.mp items.1 e he)).bind fun vs ws r => ?_
-      obtain ⟨vx, vy⟩ := fixed_lists h.1 r
+      obtain ⟨vx, vy⟩ := member_lists W h.1 r
       refine ⟨vs, ws, rfl, rfl, ⟨?_, vx⟩, ⟨?_, vy⟩, relAll_mem W h.1 r⟩
       · rintro rfl; exact ⟨(short_lists items.2 r rfl).1, (atom_lists W r).1⟩
       · rintro rfl; exact ⟨(short_lists items.2 r rfl).2, (atom_lists W r).2⟩
