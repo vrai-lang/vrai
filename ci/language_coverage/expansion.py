@@ -311,6 +311,7 @@ EXERCISES = {
     "helper.qualified": ("via_helper", "via_helper", "The qualified call forwards the goal of reaching 1. Only the fair toggle can reach it."),
     "predicate.closure": ("via_closure", "via_closure", "The predicate reads the changing state. The toggle reaches 1 while the jump cycle skips it."),
     "predicate.explicit-return": ("via_result", "via_result", "The predicate with a written Boolean result accepts 1 on the toggle and rejects both states of the jump cycle."),
+    "property.free": ("free_goal", "free_goal", "The top-level property requires a visit to 1. The toggle supplies it and the jump cycle misses it."),
 }
 
 

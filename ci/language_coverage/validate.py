@@ -45,7 +45,7 @@ TARGET = {
 ALL = CASES | additions()
 LINEAR = {name for stem, name, _ in EXERCISES.values() if stem == "linear"}
 HISTORY = {name for stem, name, _ in EXERCISES.values() if stem == "history_pairs"}
-TEMPORAL = ("via_helper", "via_closure", "via_result",)
+TEMPORAL = ("via_helper", "via_closure", "via_result", "free_goal",)
 FAIR_EXIT = (,)
 for key, (stem, name, _) in EXERCISES.items():
     if stem in TEMPORAL + FAIR_EXIT:
@@ -200,13 +200,15 @@ def source_target(entry, model, key):
         position = 2
     field = {"invariant": "invariants", "step_property": "step_properties", "property": "properties"}[kind]
     settings = models[model]
-    require(list(settings)[position] == field and settings[field] == f"[State::{name}]", "wrong source target")
+    expression = {"free_goal": "free_goal"}.get(name, f"State::{name}")
+    require(list(settings)[position] == field and settings[field] == f"[{expression}]", "wrong source target")
     return kind, name, position
 
 
 def ordinary(case, kind, name, broken):
     code, stock = case["stock"]
-    expected = dict(kind=kind, name="State::" + name) if broken else dict(kind="ok")
+    label = {"free_goal": "free_goal"}.get(name, "State::" + name)
+    expected = dict(kind=kind, name=label) if broken else dict(kind="ok")
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
