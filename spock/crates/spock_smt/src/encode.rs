@@ -366,8 +366,8 @@ fn bitvec_error(span: Option<Span>) -> EncodeError {
     EncodeError::new(BITVEC_UNSUPPORTED, span)
 }
 
-const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types or one bounded set, and no \
-     sequence comprehensions; use `spock check`";
+const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types or one bounded set, and bounded \
+     sequence comprehensions over ranges or sequence literals; use `spock check`";
 
 /// Most combinations of binder values a `sum` may expand to.
 const SUM_EXPANSION_LIMIT: usize = 4096;
@@ -379,7 +379,16 @@ fn fold_error(span: Option<Span>) -> EncodeError {
 pub(crate) fn fold_eligibility(program: &Program) -> Result<(), EncodeError> {
     // Ctx::sum_of checks enumeration bounds after constants have been resolved.
     let unsupported = |e: &Expr| match &e.kind {
-        ExprKind::SeqOf { .. } => true,
+        ExprKind::SeqOf { binders, .. } => binders.iter().any(|(_, dom)| {
+            !matches!(
+                dom,
+                Domain::Seq(Expr { kind: ExprKind::Seq(_), .. })
+                    | Domain::Set(Expr {
+                        kind: ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _),
+                        ..
+                    })
+            )
+        }),
         ExprKind::SumOf { binders, .. } => {
             !matches!(binders.as_slice(), [(_, Domain::Set(_))])
                 && binders.iter().any(|(_, d)| !matches!(d, Domain::Type(_)))
@@ -3476,6 +3485,90 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         Ok(acc)
     }
 
+    /// Expand one domain per prefix in source order. A sequence literal is
+    /// evaluated in full before its members are visited, duplicates included.
+    fn seq_of(
+        &mut self,
+        e: &Expr,
+        binders: &[(LocalId, Domain)],
+        filter: Option<&Expr>,
+        value: &Expr,
+    ) -> Result<String, EncodeError> {
+        let mut rows: Vec<Vec<String>> = vec![Vec::new()];
+        let mut remaining = SUM_EXPANSION_LIMIT;
+        for (i, (_, dom)) in binders.iter().enumerate() {
+            let mut next = Vec::new();
+            for row in rows {
+                let items = self.with_bound(
+                    &binders[..i],
+                    &row,
+                    |cx| -> Result<Vec<String>, EncodeError> {
+                        match dom {
+                            Domain::Seq(Expr { kind: ExprKind::Seq(xs), .. })
+                                if xs.len() <= remaining =>
+                            {
+                                xs.iter().map(|x| cx.expr(x)).collect()
+                            }
+                            Domain::Set(Expr {
+                                kind:
+                                    ExprKind::Builtin(
+                                        op @ (Builtin::RangeSet | Builtin::RangeSetExcl),
+                                        args,
+                                    ),
+                                ..
+                            }) => {
+                                let [lo, hi] = args.as_slice() else {
+                                    return Err(fold_error(Some(e.span)));
+                                };
+                                let Some(start) = cx.eval_const_int(lo) else {
+                                    return Err(fold_error(Some(e.span)));
+                                };
+                                let Some(end) = cx.eval_const_int(hi) else {
+                                    return Err(fold_error(Some(e.span)));
+                                };
+                                cx.materialize_range(*op, args)?;
+                                let mut range = start..=end;
+                                if *op == Builtin::RangeSetExcl {
+                                    range.next_back();
+                                }
+                                if !matches!(range.size_hint().1, Some(n) if n <= remaining) {
+                                    return Err(fold_error(Some(e.span)));
+                                }
+                                Ok(range.map(smt_int).collect())
+                            }
+                            _ => Err(fold_error(Some(e.span))),
+                        }
+                    },
+                )?;
+                remaining =
+                    remaining.checked_sub(items.len()).ok_or_else(|| fold_error(Some(e.span)))?;
+                for item in items {
+                    let mut prefix = row.clone();
+                    prefix.push(item);
+                    next.push(prefix);
+                }
+            }
+            rows = next;
+        }
+        let empty = format!("(as seq.empty {})", self.enc.sort(e.ty));
+        let mut parts = vec![empty.clone()];
+        for row in rows {
+            let part = self.with_bound(binders, &row, |cx| -> Result<String, EncodeError> {
+                if let Some(filter) = filter {
+                    let guard = cx.expr(filter)?;
+                    cx.scope.push(ScopeFrame::Guard(guard.clone()));
+                    let item = cx.expr(value);
+                    cx.scope.pop();
+                    Ok(format!("(ite {guard} (seq.unit {}) {empty})", item?))
+                } else {
+                    Ok(format!("(seq.unit {})", cx.expr(value)?))
+                }
+            })?;
+            parts.push(part);
+        }
+        Ok(if parts.len() == 1 { empty } else { format!("(seq.++ {})", parts.join(" ")) })
+    }
+
     /// Runs `f` with each binder's local bound to the SMT term at the same position of `terms`,
     /// then restores the previous bindings, origins and typeok marks.
     fn with_bound<T>(
@@ -4475,7 +4568,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(cterm)
             }
             ExprKind::SumOf { binders, value } => self.sum_of(e, binders, value),
-            ExprKind::SeqOf { .. } => Err(fold_error(Some(e.span))),
+            ExprKind::SeqOf { binders, filter, value } => {
+                self.seq_of(e, binders, filter.as_deref(), value)
+            }
             ExprKind::SetOf { binders, filter, value } => {
                 let Type::Set(et) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 // Identity comprehension `{ x for x in s }` is just `s` (η-reduction).

@@ -393,6 +393,8 @@ Estimates are [guess] unless a measurement is cited.
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
+Experimental SMT expands sequence comprehensions over constant integer ranges and sequence literals in iteration order. Each literal retains its duplicates. A filter guards evaluation of the output expression, while the domain is checked before filtering. Expansion stops with an unsupported result above 4096 total binder assignments across all prefixes.
+
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**

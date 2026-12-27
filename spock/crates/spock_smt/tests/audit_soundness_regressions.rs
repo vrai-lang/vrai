@@ -2326,3 +2326,41 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn sequence_comprehensions_keep_order_duplicates_and_guards() {
+    let check = |term: &str, expected: &str| {
+        let source = format!(
+            r#"
+            struct State {{ xs: Seq<Int> }}
+            impl State {{
+                action init() -> State {{ State {{ xs: {term} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.xs == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let nested = "[6 / j for i in 1..=2, j in [3, 0, i, i] if j != 0]";
+    let ok = (ProveOutcome::Proved, SymbolicOutcome::Ok);
+    assert_eq!(check(nested, "[2,6,6,2,3,3]"), ok);
+    assert_eq!(check("[i for i in 2..2, j in [1 / 0]]", "[]"), ok);
+    for wrong in ["[2,6,2,3]", "[2,3,3,2,6,6]"] {
+        let (pr, sym) = check(nested, wrong);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    }
+    for bad in ["[0 for i in [1 / 0] if false]", "[1 / i for i in 0..1]"] {
+        let (pr, sym) = check(bad, "[]");
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("[i for i in 0..=4096]", "[]");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
