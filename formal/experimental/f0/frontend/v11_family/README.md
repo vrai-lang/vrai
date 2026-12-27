@@ -172,6 +172,21 @@ in the source.
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
 
+### Rebuilding a map over fixed keys
+
+A comprehension may compute a different entry for each fixed key.
+The input list must contain the constructors in order and the pair
+must reuse the bound key unchanged. Lean checks the value expression
+with that key added to the local frame. It follows the evaluator's
+ordered collection of pairs up to a fault or gap, or proves that the
+result is a total table with related entries at every key. This
+requires keeping all keys.
+
+In `controls/catalog.spock` each verified editor can publish a selected
+entry and sign the catalog. The invariant says a signed catalog has
+at least one published entry. The `prove-cutoff` recipe rejects a copy
+in which an unverified editor can sign an empty catalog.
+
 ### Function calls inside values
 
 The local expression checker follows a call when it can infer the shape

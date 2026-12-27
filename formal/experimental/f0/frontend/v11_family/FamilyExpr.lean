@@ -283,8 +283,6 @@ def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o :
   | .mem, [a, b], .bool => chkMem c i a b
   -- A map that gives each atom the same value.
   | .toMap, [.collect everyAtom (.list [.con 0 [.var 0, .lit v]])], .table s => deep && s.still v
-  | .toMap, [.collect (.lit keys) (.list [.con 0 [.var 0, .lit v]])], .keyed size s =>
-      deep && (keys.same (.list (@atoms atomElems size)) && s.still v)
   | _, _, _ => false
 
 /-- These patterns inspect only the tag and introduce no locals. -/
@@ -311,6 +309,11 @@ def chk (fs : List Core) : Nat → List Sh → Core → Sh → Bool
       | .set s => s.flat && es.all (chk fs n Γ · s)
       | _ => false
     | .ite c a b => chk fs n Γ c .bool && (chk fs n Γ a S && chk fs n Γ b S)
+    | .op .toMap [.collect (.lit keys) (.list [.con 0 [.var 0, body]])] =>
+      match S, n with
+      | .keyed m s, k + 4 => keys.same (.list (@atoms atomElems m)) &&
+          chk fs (k + 1) (.data (List.replicate m []) :: Γ) body s
+      | _, _ => false
     | .op o es => chkOp (chk fs n Γ) (inf n Γ) (Nat.ble 4 n) o es S
     | .match_ e arms => match inf n Γ e with
       | some (.data rows) => rows.all List.isEmpty && arms.all (chkArm (chk fs n Γ) S)
@@ -555,13 +558,6 @@ theorem chkOp_rel {fs} (W : Win N is) {n Γ o es S} (h : chkOp (chk fs n Γ) (in
     simp only [fill, fills]
     rw [const_map (by omega), const_map (by omega)]
     exact ⟨_, _, rfl, rfl, fun _ _ _ => still_rel W h.2⟩
-  · rename_i keys v size s
-    simp only [Bool.and_eq_true, same_iff] at h
-    have deep := Nat.ble_eq.mp h.1
-    simp only [fill, fills, h.2.1]
-    rw [@const_map atomElems p size (k+1) env v (by omega),
-      @const_map atomElems q size (k+1) env' v (by omega)]
-    exact ⟨_, _, rfl, rfl, fun _ _ => still_rel W h.2.2⟩
   · cases h
 
 theorem ite_rel {c a b : Core} {S k env env'}
@@ -650,6 +646,106 @@ theorem eval_call {N : Nat} {fs f b k env es}
   rw [frame_eq, List.append_nil]
   rfl
 
+/-! ## Computing one entry per fixed key -/
+
+private def rowResult (f : V → Res V) (x : V) : Res V :=
+  (f x).bind fun v => .ok (.list [pairOf x v])
+
+private def entryAt (f : V → Res V) (i : Nat) : V :=
+  match f (@atomV atomElems i) with
+  | .ok v => v
+  | _ => default
+
+private theorem gather_row {f : V → Res V} {x xs v} (e : f x = .ok v) :
+    gather (rowResult f) (x :: xs) =
+      (gather (rowResult f) xs).bind fun vs => .ok (pairOf x v :: vs) := by
+  simp only [gather, rowResult, e, Res.bind]
+  cases gather (rowResult f) xs <;> rfl
+
+/-- Stop on the same fault or gap, or produce two total tables with
+related values at every key. The value of entryAt on errors is unused. -/
+private theorem gather_fixed {s f g} : ∀ {m a : Nat},
+    (∀ i, a ≤ i → i < a + m → SameR (Rel N is s) (f (@atomV atomElems i)) (g (@atomV atomElems i))) →
+    SameR (fun xs ys => xs = @tabFrom atomElems a m (entryAt f) ∧
+      ys = @tabFrom atomElems a m (entryAt g) ∧
+      ∀ i, a ≤ i → i < a + m → Rel N is s (entryAt f i) (entryAt g i))
+      (gather (rowResult f) ((List.range' a m).map (@atomV atomElems)))
+      (gather (rowResult g) ((List.range' a m).map (@atomV atomElems)))
+  | 0, a, _ => ⟨rfl, rfl, fun i _ _ => by omega⟩
+  | m + 1, a, h => by
+    rw [List.range'_succ, List.map_cons]
+    have head := h a (Nat.le_refl _) (by omega)
+    cases e : f (@atomV atomElems a) <;> cases e' : g (@atomV atomElems a) <;>
+      rw [e, e'] at head <;> try exact head.elim
+    · rw [gather_row e, gather_row e']
+      refine (gather_fixed (m := m) (a := a+1) (s := s) (f := f) (g := g)
+        (fun i _ _ => h i (by omega) (by omega))).bind ?_
+      rintro _ _ ⟨rfl, rfl, rest⟩
+      refine ⟨?_, ?_, fun i lo hi => ?_⟩
+      · simp only [tabFrom, List.range'_succ, List.map_cons, entryAt, e]
+      · simp only [tabFrom, List.range'_succ, List.map_cons, entryAt, e']
+      · by_cases eq : i = a
+        · subst i
+          simp only [entryAt, e, e']
+          exact head
+        · exact rest i (by omega) (by omega)
+    · simp only [gather, rowResult, e, e', Res.bind]; trivial
+    · simp only [gather, rowResult, e, e', Res.bind]; trivial
+
+private def finishTable (xs : List V) : Res V :=
+  (buildMap xs).bind fun vs => .ok (.list vs)
+
+private theorem eval_table {p : Prog} {m k env e} :
+    eval p (k + 5) env (.op .toMap [.collect (.lit (.list (atoms m))) (.list [.con 0 [.var 0, e]])]) =
+      (gather (rowResult fun x => eval p (k + 1) (x :: env) e) (atoms m)).bind finishTable := by
+  have body : (fun x => eval p (k + 3) (x :: env) (.list [.con 0 [.var 0, e]])) =
+      rowResult (fun x => eval p (k + 1) (x :: env) e) := by
+    funext x
+    have pair : eval p (k + 2) (x :: env) (.con 0 [.var 0, e]) =
+        (eval p (k + 1) (x :: env) e).bind fun v => .ok (pairOf x v) := by
+      change (evals (eval p (k + 1) (x :: env)) [.var 0, e]).bind (fun vs => .ok (V.con 0 vs)) = _
+      rw [evals_cons, evals_cons]
+      cases eval p (k + 1) (x :: env) e <;> rfl
+    change (evals (eval p (k + 2) (x :: env)) [.con 0 [.var 0, e]]).bind (fun vs => .ok (V.list vs)) = _
+    rw [evals_cons, pair, rowResult]
+    cases eval p (k + 1) (x :: env) e <;> rfl
+  have step : eval p (k + 4) env (.collect (.lit (.list (atoms m))) (.list [.con 0 [.var 0, e]])) =
+      (gather (rowResult fun x => eval p (k + 1) (x :: env) e) (atoms m)).bind fun xs => .ok (.list xs) := by
+    rw [← body]
+    rfl
+  change (evals (eval p (k + 4) env) [_]).bind (apply .toMap) = _
+  rw [evals_cons, step]
+  cases gather (rowResult fun x => eval p (k + 1) (x :: env) e) (atoms m) <;> rfl
+
+private theorem enum_member : ∀ {m i}, i < m →
+    Rel N is (.data (List.replicate m [])) (@atomV atomElems i) (@atomV atomElems i)
+  | m, i, h => by
+    refine ⟨i, [], [], rfl, rfl, relAt_nth (row := []) ?_ ⟨rfl, rfl⟩⟩
+    induction i generalizing m with
+    | zero => cases m <;> first | rfl | omega
+    | succ i ih =>
+      cases m with
+      | zero => omega
+      | succ m => exact ih m (by omega)
+
+private theorem fixed_map_rel {n m Γ e s}
+    (body : Agree N is p q (.data (List.replicate m []) :: Γ) (n + 1) e s) :
+    Agree N is p q Γ (n + 5)
+      (.op .toMap [.collect (.lit (.list (@atoms atomElems m))) (.list [.con 0 [.var 0, e]])]) (.keyed m s) := by
+  intro k le env env' r
+  obtain ⟨k, rfl⟩ : ∃ j, k = j + 5 := ⟨k - 5, by omega⟩
+  simp only [fill, fills]
+  rw [@eval_table atomElems, @eval_table atomElems, @atoms_range atomElems]
+  refine (gather_fixed (N := N) (is := is) (m := m) (a := 0) (s := s)
+    (f := fun x => eval p (k + 1) (x :: env) (fill N e))
+    (g := fun x => eval q (k + 1) (x :: env') (fill is.length e)) ?_).bind ?_
+  · intro i _ hi
+    exact body _ (by omega) _ _ ⟨_, _, _, _, rfl, rfl, enum_member (by omega), r⟩
+  · rintro _ _ ⟨rfl, rfl, rows⟩
+    simp only [finishTable, buildMap_tab, Res.bind]
+    exact ⟨_, _, by rw [@tab_from atomElems], by rw [@tab_from atomElems],
+      fun i hi => rows i (Nat.zero_le _) (by omega)⟩
+
 theorem chk_rel {fs} (W : Win N is) (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) : ∀ {n Γ e S}, chk fs n Γ e S = true → Agree N is p q Γ n e S
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, S, h => by
@@ -661,7 +757,12 @@ theorem chk_rel {fs} (W : Win N is) (hp : p.funcs = fills N fs) (hq : q.funcs = 
       · cases h
     have ih : ∀ {e s}, chk fs n Γ e s = true → Agree N is p q Γ n e s := chk_rel W hp hq
     split at h
-    case h_5 o es => exact chkOp_rel W h ih
+    case h_5 keys body =>
+      split at h <;> try cases h
+      obtain ⟨e, ok⟩ := Bool.and_eq_true_iff.mp h
+      rw [same_iff.mp e]
+      exact fixed_map_rel (chk_rel W hp hq ok)
+    case h_6 => exact chkOp_rel W h ih
     all_goals
       intro k le env env' R
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
