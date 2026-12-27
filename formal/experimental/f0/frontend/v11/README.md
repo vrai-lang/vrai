@@ -283,13 +283,13 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A source's own constructor `Ok` or `Err`, its own type alias `Char` or its own struct
-  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside a
-  declared `Ok` or `Err`, a character or string beside an own `Char`, or a decimal,
-  `Rational::new`, `Rational::from_int` or `to_rational` beside an own
-  `Rational`, is refused where the model reaches it. Rust would decide by the
-  expected type. An own `Rational` is a plain struct: `2/4` is not `1/2`, it has
-  no order, and a set may hold it.
+- A source's own constructor `Ok` or `Err` or its own type alias `Char`. A
+  `Result` or `?` beside a declared `Ok` or `Err`, or a character or string
+  beside an own `Char`, is refused where the model reaches it.
+- A source's own struct `Rational` alongside built-in rational values. The
+  struct has structural equality. Built-in conversions still reduce fractions.
+  Specialization refuses to write a built-in type annotation that would
+  resolve to the struct.
 - `test` items beside the models of a single file. They tell a driver how to run
   a model, so no model reads them. The plan and the claim keep the graph with
   its tests. In a source of several files both linkers still refuse them.

@@ -45,7 +45,7 @@ structure Env where
   ownOk : Bool := false
   /-- The source has its own type `Char`. Then there are no characters or strings. -/
   ownChar : Bool := false
-  /-- The source has its own struct `Rational`. Then there are no built-in rationals. -/
+  /-- Type annotations named `Rational` denote the source struct in this environment. -/
   ownRational : Bool := false
 
 abbrev Locals := List (String × Ty)
@@ -1182,15 +1182,13 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
   | ["String", "from_chars"], [a] => do
     if env.ownChar then no "reserved name" s
     return (← r.check ls (.seq .char) a, .text)
-  | ["Rational", "new"], [a, b] => do
-    if env.ownRational then no "reserved name" s
-    return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
-  | ["Rational", "from_int"], [a] => do
-    if env.ownRational then no "reserved name" s
-    return (mkOp .ratOf [← r.check ls .int a], .rat)
   | [t, m], _ => do
-    -- Rust reads these two as the built-in ones, whatever the source declares.
-    if env.ownRational && t == "Rational" && (m == "new" || m == "from_int") then no "reserved name" s
+    -- As in Spock, a declared type owns its associated functions.
+    if t == "Rational" && !env.ownRational then
+      match m, args with
+      | "new", [a, b] => return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
+      | "from_int", [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
+      | _, _ => no "call" s
     if let some d := named env t then
       if let some (owner, _) := nth env.decls d then
         if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
@@ -1596,7 +1594,6 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none => no "method" s
   | t, name, _ => do
     if args.isEmpty && t.integral && name == "to_rational" then
-      if env.ownRational then no "reserved name" s
       return ← one .ratOf .rat
     -- Only Int and ranges have a built-in to_nat. On Nat this name
     -- can denote a user method that returns a different value.
@@ -1677,7 +1674,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .floatLit raw => match hint with
       | some .rat => decimal raw s
       | some (.float w) => floatLit raw (some w) s
-      | _ => if env.ownRational then no "reserved name" s else floatLit raw none s
+      | _ => floatLit raw none s
     | .charLit c =>
       if env.ownChar then no "reserved name" s
       else pure (.lit (.int (Int.ofNat c.toNat)), .char)
@@ -1932,9 +1929,9 @@ def builtinNames : List String :=
 that no lookup has to decide between the two.
 
 A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
-both meanings then live side by side: the expected type decides, and `Rational::new` is always the
-built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
-string or a built-in rational is refused where it does. -/
+the built-in and declared meanings live side by side. Here a local `Rational` names a record in
+type annotations and qualified calls. Integer conversions still produce built-in rationals.
+A source with its own result constructors or `Char` still cannot use the corresponding built-ins. -/
 def unreserved (env : Env) (consts : List String) : M Env := do
   let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)

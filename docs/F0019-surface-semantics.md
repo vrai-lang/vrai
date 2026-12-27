@@ -692,7 +692,13 @@ zero for the empty string. Each recursive call drops one scalar. This
 keeps the existing SMT alphabet and does not require a byte sequence.
 A solver can still return unknown on symbolic strings.
 
-In a `Rational` context the experimental reader evaluates signed decimal
+If a source declares a struct named `Rational`, type annotations and record
+literals use that declaration. So do `Rational::new` and `Rational::from_int`
+when defined. Integer `to_rational()` still constructs a built-in fraction. The experimental
+reader distinguishes those types even when the record has fields named
+`num` and `den`.
+
+In a built-in `Rational` context the experimental reader evaluates signed decimal
 literals and powers of ten exactly. It follows Spock's `parse_decimal` by
 trimming trailing fractional zeros before checking the scale. Zero needs
 no power of ten. A nonzero value must fit the intermediate integer format
