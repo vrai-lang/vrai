@@ -186,6 +186,10 @@ The replay checks use a search tree of individual views. The one-worker
 check requires a nonzero entry. Lean proves that a successful lookup
 implies membership even for an unsorted tree. An omitted or misplaced
 entry can still block the checks of starts and successor closure.
+An extension adds the highest index. The checker visits indices in
+descending order, so a missing new view can rule out the extension
+before checking old pairs again. A pair filter still checks every
+ordered pair in each accepted state, including a worker with itself.
 The `prove-cutoff` recipe checks [posters](controls/posters.spock),
 where each artist can hold any subset of five colors.
 

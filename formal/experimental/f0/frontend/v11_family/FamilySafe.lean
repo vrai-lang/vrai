@@ -35,16 +35,19 @@ def nice (p : Prog) (invs : List Nat) (v : V) : Bool := invs.all fun i =>
   | .ok (.bool true) => true
   | _ => false
 
+private def workerCheck (S : Sh) (ps : Peers) (N : Nat) (v : V) :=
+  (List.range N).reverse.all fun i => ps.has (point i S v)
+
 /-- The normal cutoff checks preservation of the declared invariants.
 Alternatively, check each worker or pair against a finite replay, and check the
 declared invariants on every combination that this allows. -/
 def retain (P : Nat → Program) (S : Sh) (invs : List Nat) (rows : Replay) (N : Nat) (v : V) : Bool :=
   match rows with
   | .invariants => nice (P N).prog invs v
-  | .workers ps => (List.range N).all fun i => ps.has (point i S v)
+  | .workers ps => workerCheck S ps N v
   | .pairs peers => peers.keep id S N v
   | .split ps tables =>
-    ((List.range N).all fun i => ps.has (point i S v)) && tables.keep (tableKey S) S N v
+    workerCheck S ps N v && tables.keep (tableKey S) S N v
 
 abbrev FilterAt := Nat → V → Bool
 
@@ -382,13 +385,10 @@ def LocalFilter (S : Sh) (keep : FilterAt) (m : Nat) (separate : Bool) : Prop :=
         (∀ i ∈ W, i < N) ∧ ∀ js, Win N js → (∀ i ∈ W, i ∈ js) →
           ∀ w, Rel N js S v w → keep js.length w = false)
 
-private def workerCheck (S : Sh) (ps : Peers) (N : Nat) (v : V) :=
-  (List.range N).all fun i => ps.has (point i S v)
-
 private theorem worker_local (whole : S.whole = true) (ps : Peers) :
     LocalFilter S (workerCheck S ps) 1 false := by
   intro N v
-  simp only [workerCheck, List.all_eq_true, List.mem_range, List.all_eq_false]
+  simp only [workerCheck, List.all_eq_true, List.mem_reverse, List.mem_range, List.all_eq_false]
   constructor
   · intro good js W w r j hj
     have at_ := List.getElem?_eq_getElem hj
@@ -402,8 +402,8 @@ private theorem worker_local (whole : S.whole = true) (ps : Peers) :
 private theorem pair_local (whole : S.whole = true) (rows : Peers) (key : V → V) :
     LocalFilter S (rows.keep key S) 2 false := by
   intro N v
-  simp only [Peers.keep, List.all_eq_false, Bool.not_eq_true, List.mem_range]
-  simp only [List.all_eq_true, List.mem_range]
+  simp only [Peers.keep, List.all_eq_false, Bool.not_eq_true, List.mem_reverse, List.mem_range]
+  simp only [List.all_eq_true, List.mem_reverse, List.mem_range]
   constructor
   · intro good js W w r j hj k hk
     have a := List.getElem?_eq_getElem hj
@@ -468,13 +468,13 @@ theorem pool_view {rows m} (locality : LocalFilter S (retain P S invs rows) m ro
       obtain ⟨u, m, r⟩ := view W whole fits
       exact ⟨u, List.mem_filter.mpr ⟨m, (locality N v).1 good [] W u r⟩, r⟩
     | workers ps =>
-      have h := List.all_eq_true.mp good 0 (List.mem_range.mpr pos)
+      have h := List.all_eq_true.mp good 0 (List.mem_reverse.mpr (List.mem_range.mpr pos))
       exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.has_key h, rfl⟩), shared_view whole fits⟩
     | split ps _ =>
-      have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp good).1 0 (List.mem_range.mpr pos)
+      have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp good).1 0 (List.mem_reverse.mpr (List.mem_range.mpr pos))
       exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.has_key h, rfl⟩), shared_view whole fits⟩
     | pairs ps =>
-      have i := List.mem_range.mpr pos
+      have i := List.mem_reverse.mpr (List.mem_range.mpr pos)
       have h := List.all_eq_true.mp (List.all_eq_true.mp good 0 i) 0 i
       change ps.has (point 0 S v) = true at h
       exact ⟨_, mem_compact.mpr (List.mem_map.mpr ⟨_, Peers.has_key h, rfl⟩), shared_view whole fits⟩

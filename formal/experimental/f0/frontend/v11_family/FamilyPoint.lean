@@ -169,8 +169,11 @@ def Peers.allow (rows : Peers) (same : Bool) (x y : V) : Bool :=
   let (bit, mask) := rows.lookup x
   if same then !(bit == 0) else !((mask &&& (rows.lookup y).1) == 0)
 
+/-- An extension adds the last worker. Test its own key and its peers
+first, before comparing all the old pairs again. -/
 def Peers.keep (rows : Peers) (key : V → V) (S : Sh) (N : Nat) (v : V) : Bool :=
-  (List.range N).all fun i => (List.range N).all fun j =>
+  let indices := (List.range N).reverse
+  indices.all fun i => indices.all fun j =>
     rows.allow (i == j) (key (point i S v)) (key (point j S v))
 
 theorem Peers.view {N is} {i j x y : Nat} {S : Sh} {v w} (rows : Peers) (key : V → V) (W : Win N is)
