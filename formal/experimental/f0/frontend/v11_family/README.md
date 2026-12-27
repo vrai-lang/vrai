@@ -169,6 +169,26 @@ The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
 
+### Quantifying over a set of workers
+
+For `all v in self.admitted` or `exists v in self.rejected`, membership
+alone cannot determine what the evaluator sees. A predicate can fault
+before a later worker would have stopped the search. Lean checks that
+the set contains workers of this population in strictly increasing
+order, including after a union and when extending a view.
+
+Membership for every retained worker must agree in both states. A
+predicate result that continues the search must survive restriction
+without any extra witnesses. The first worker to stop the search stays
+in the view along with the witnesses for its result. Every earlier
+member still in the view must give the continuation result. This also
+handles a fault or gap at that first worker. The domain expression itself
+must agree on all views.
+
+The `prove-cutoff` recipe checks both quantifiers in a screening policy.
+Allowing a rejected visitor to pass because another visitor was never
+rejected breaks the invariant with two visitors.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression

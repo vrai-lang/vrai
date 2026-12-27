@@ -1,0 +1,45 @@
+// Every admission needs a check. A rejected visitor cannot pass one.
+type Visitor;
+
+struct State {
+    admitted: Set<Visitor>,
+    rejected: Set<Visitor>,
+    checked: Map<Visitor, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { admitted: {}, rejected: {}, checked: { v -> false for v: Visitor } }
+    }
+
+    action next(self) -> State {
+        any v: Visitor {
+            any {
+                {
+                    require !(v in self.rejected);
+                    Self { ..self, checked: self.checked.update(v, true) }
+                },
+                {
+                    require self.checked[v];
+                    Self { ..self, admitted: self.admitted | {v} }
+                },
+                {
+                    require !self.checked[v];
+                    Self { ..self, rejected: self.rejected | {v} }
+                },
+            }
+        }
+    }
+
+    fn screened(self) -> Bool {
+        all v in self.admitted { self.checked[v] }
+            && !(exists v in self.rejected { self.checked[v] })
+    }
+}
+
+model screening {
+    type Visitor = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::screened];
+}

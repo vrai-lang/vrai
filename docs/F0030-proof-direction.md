@@ -161,6 +161,11 @@ For `voucher_life_cycle::three_vouchers`, the acting voucher and a witness
 to a failed invariant suffice. Lean checks fault freedom and the published
 `consistent` invariant for all positive counts, with deadlock checking off.
 
+For [quantifiers over sets of workers](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-set-of-workers),
+the cutoff proof preserves the first member that stops evaluation.
+The kernel checks order as well as membership so a later answer cannot
+hide an earlier failure.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

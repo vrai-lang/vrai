@@ -394,7 +394,7 @@ theorem const_map {p : Prog} {M k env v} (h : 5 ≤ k) :
   rw [tab_from, buildMap_tab]
   rfl
 
-private theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
+theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
   | [], _ => .nil
   | v :: vs, h => by
     refine List.nodup_cons.mpr ⟨fun m => ?_, distinct_values h.2⟩
@@ -404,7 +404,7 @@ private theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
 
 private theorem normalized {k s xs} (h : s = Sh.atom → ∀ v ∈ xs, v ∈ atoms k) :
     ValidSet k s (toSet xs) :=
-  fun e => ⟨distinct_values (toSet_ascending xs), fun v m => h e v (mem_toSet.mp m)⟩
+  fun e => ⟨toSet_ascending xs, fun v m => h e v (mem_toSet.mp m)⟩
 
 private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s ys) :
     ValidSet k s (toSet (xs ++ ys)) :=
@@ -573,11 +573,11 @@ private theorem atom_lists (W : Win N is) : ∀ {es : List Core} {vs ws},
 
 private theorem short_lists {es : List Core} {vs ws} {s : Sh}
     (h : (!s.same .atom || Nat.ble es.length 1) = true) (r : RelAll N is (es.map fun _ => s) vs ws)
-    (e : s = .atom) : vs.Nodup ∧ ws.Nodup := by
+    (e : s = .atom) : Ascending vs ∧ Ascending ws := by
   subst s
   match es with
-  | [] => obtain ⟨rfl, rfl⟩ := r; simp
-  | [_] => obtain ⟨_, _, _, _, rfl, rfl, _, rfl, rfl⟩ := r; simp
+  | [] => obtain ⟨rfl, rfl⟩ := r; simp [Ascending]
+  | [_] => obtain ⟨_, _, _, _, rfl, rfl, _, rfl, rfl⟩ := r; simp [Ascending]
   | _ :: _ :: _ => cases h
 
 theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N is p q Γ n e S
