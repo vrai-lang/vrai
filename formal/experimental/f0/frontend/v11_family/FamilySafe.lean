@@ -58,18 +58,33 @@ def pool (S : Sh) (keep : FilterAt) (rows : Replay) : Nat → List V
     | .workers ps | .pairs ps | .split ps _ => compact (ps.keys.map (shared S))
   | k + 1 => ((pool S keep rows k).flatMap (ext k S)).filter (keep (k + 1))
 
-/-- Check closure and requested deadlock freedom at every transition size.
-An invariant failure already has a view of size at most `limit`. -/
-def stepsWell (p : Program) (keep : V → Bool) (limit size : Nat) (v : V) : Bool := match p.transition v with
-  | .done ws false => ws.all keep && !(p.deadlock && ws.isEmpty) &&
-      (Nat.blt limit size || nice p.prog p.invariants v)
+/-- Both limits include the first positive size. A broad invariant need
+not force the checker to execute the action at the same sizes. -/
+structure Limits where
+  inv : Nat
+  step : Nat
+
+def Limits.size (l : Limits) := max l.inv l.step
+
+def movesWell (p : Program) (keep : V → Bool) (v : V) : Bool := match p.transition v with
+  | .done ws false => ws.all keep && !(p.deadlock && ws.isEmpty)
   | _ => false
+
+def stepsWell (p : Program) (keep : V → Bool) (limit : Limits) (size : Nat) (v : V) : Bool :=
+  (Nat.blt limit.step size || movesWell p keep v) &&
+  (Nat.blt limit.inv size || nice p.prog p.invariants v)
+
+private theorem checked_move {p keep limit size v} (h : stepsWell p keep limit size v = true)
+    (le : size ≤ limit.step) : movesWell p keep v = true := by
+  rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp h).1 with lt | ok
+  · exact absurd (Nat.blt_eq.mp lt) (Nat.not_lt.mpr le)
+  · exact ok
 
 def more (S : Sh) (keep : FilterAt) (k : Nat) (u : V) : List V :=
   (ext k S u).filter (keep (k + 1))
 
 /-- The steps go well from all states of `pool` that come from `u` by up to `n` more atoms. -/
-def deep (P : Nat → Program) (S : Sh) (keep : FilterAt) (limit : Nat) : Nat → Nat → V → Bool
+def deep (P : Nat → Program) (S : Sh) (keep : FilterAt) (limit : Limits) : Nat → Nat → V → Bool
   | 0, _, _ => true
   | n + 1, k, u => (more S keep k u).all fun w =>
       stepsWell (P (k + 1)) (keep (k + 1)) limit (k + 1) w && deep P S keep limit n (k + 1) w
@@ -113,21 +128,19 @@ def nextCost (fs : List Core) (ts : List Act) (S : Sh) (next : Nat) (w : Wa) (m 
   | some a => closureCost fs ts S a w m separate
   | none => w.to + m
 
-def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) (rows : Replay) : Option Nat :=
+def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) (rows : Replay) : Option Limits :=
   match widI fs S invs, (nth ts next).bind (widA fs ts S 1000 [S]), widD fs ts S next stuck, nth ts init with
   | some i, some w, some d, some (.ret e) => match widA fs ts S 1000 [] (.ret e) with
     | some u =>
       let f := filterWidth rows i
-      some (max (max (max 1 d) i) (max (max (nextCost fs ts S next w f rows.separate) w.x) (max (closureCost fs ts S (.ret e) u f rows.separate) u.x)))
+      let step := max (nextCost fs ts S next w f rows.separate) w.x
+      let start := max (closureCost fs ts S (.ret e) u f rows.separate) u.x
+      some ⟨max 1 i, max (max 1 d) (max step start)⟩
     | none => none
   | _, _, _, _ => none
 
-/-- Even if no atom is needed to see failure, the family starts at one. -/
-def invariantLimit (fs : List Core) (S : Sh) (invs : List Nat) : Nat :=
-  max 1 ((widI fs S invs).getD 0)
-
 /-- What the kernel evaluates, for sizes up to `b`. The command cuts it in parts (`deep_of`). -/
-structure Checked (P : Nat → Program) (S : Sh) (keep : FilterAt) (rows : Replay) (limit init b : Nat) : Prop where
+structure Checked (P : Nat → Program) (S : Sh) (keep : FilterAt) (rows : Replay) (limit : Limits) (init b : Nat) : Prop where
   whole : S.whole = true
   starts : ((List.range b).all fun k => startsWell (P (k + 1)) (keep (k + 1)) init) = true
   steps : (pool S keep rows 0).all (deep P S keep limit b 0) = true
@@ -612,7 +625,7 @@ theorem look_nice {p : Program} {v ws} (b : Ranged p v) (z : p.terminal = none) 
 theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs stuck) (free : ∀ N, K N = [])
     (ranges : ∀ N, boundsCovered (P N) S = true)
     {rows b} (hb : bound fs ts S next init invs stuck rows = some b)
-    (c : Checked P S (retain P S invs rows) rows (invariantLimit fs S invs) init b) : ∀ N, 0 < N → SafeAt P K init N := by
+    (c : Checked P S (retain P S invs rows) rows b init b.size) : ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
   have whole := c.whole
   unfold bound at hb
@@ -621,11 +634,14 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
   split at hb
   case h_2 => cases hb
   rename_i u hu
-  have hb := Option.some.inj hb
   obtain ⟨a, ha, hw⟩ := Option.bind_eq_some_iff.mp hw
+  have hb := Option.some.inj hb
   simp only [nextCost, ha] at hb
+  subst b
+  let step := max (max 1 d) (max (max (closureCost fs ts S a w (filterWidth rows i) rows.separate) w.x)
+    (max (closureCost fs ts S (.ret e) u (filterWidth rows i) rows.separate) u.x))
   have small := c.small
-  simp only [invariantLimit, hi, Option.getD_some] at small
+  change ∀ k, k < max (max 1 i) step → _ at small
   have locality := retain_local U.funcs hi whole rows
   have nextAt : ∀ M v, (P M).transition v = run (P M).prog (budget - 1) [v] (fillA M a) := fun M v => by
     unfold Program.transition
@@ -633,10 +649,10 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
     exact enterA (by rw [U.acts]; exact nth_fillAs ha)
   have initAt : ∀ M, run (P M).prog budget [] (.call init []) = run (P M).prog (budget - 1) [] (fillA M (.ret e)) := fun M =>
     enter0 (by rw [U.acts]; exact nth_fillAs he)
-  obtain ⟨vs, hvs, start⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := []) hu locality (by omega)
+  obtain ⟨vs, hvs, start⟩ := run_well (N := N) U.funcs U.acts whole pos (b := step) (env := []) hu locality (by omega)
     (by omega) (by omega) rfl (.inl ⟨_, rfl⟩) ⟨rfl, rfl⟩ fun is W k hk len => by
       refine ⟨[], ⟨rfl, rfl⟩, rfl, ?_⟩
-      have := (small k hk).2
+      have := (small k (by omega)).2
       rw [← len] at this
       unfold startsWell at this
       split at this
@@ -653,16 +669,16 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
     simp only [free]
     refine inductionSafe (fun v => Fits N S v ∧ retain P S invs rows N v = true) (fun v h => start v (mem_compact.mp h)) ?_
     rintro v ⟨fits, good⟩
-    obtain ⟨ws, hws, ok⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := [v]) hw locality (by omega) (by omega) (by omega) (by simp [good])
+    obtain ⟨ws, hws, ok⟩ := run_well (N := N) U.funcs U.acts whole pos (b := step) (env := [v]) hw locality (by omega) (by omega) (by omega) (by simp [good])
       (.inr ⟨v, rfl, rfl⟩) (alone fits) fun is W k hk len => by
         obtain ⟨u, m, r⟩ := pool_view locality whole pos fits good _ is len W
         refine ⟨[u], alone r, by simp [(locality N v).1 good is W u r], ?_⟩
-        have := (small k hk).1 u m
+        have := checked_move ((small k (by omega)).1 u m) (show k+1 ≤ step by omega)
         rw [← len] at this
-        unfold stepsWell at this
+        unfold movesWell at this
         split at this
         · rename_i ws h
-          exact ⟨ws, by rw [← nextAt]; exact h, (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp this).1).1⟩
+          exact ⟨ws, by rw [← nextAt]; exact h, (Bool.and_eq_true_iff.mp this).1⟩
         · cases this
     have moves : ((P N).deadlock && ws.isEmpty) = false := by
       rw [U.deadlock]
@@ -675,10 +691,10 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
           simp only [widD, ite_true, ha, Option.bind_some] at hd
           obtain ⟨m, W, l, len, s⟩ := idleBound_seen (P := fun N => (P N).prog) ⟨U.funcs⟩ U.acts fits hd enough hws
           cases l
-          obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : d ≤ b)) (by omega)
+          obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : d ≤ step)) (by omega)
           obtain ⟨u, m, r⟩ := pool_view locality whole pos fits good _ is len w
-          have := (small k hk).1 u m
-          unfold stepsWell at this
+          have := checked_move ((small k (by omega)).1 u m) (show k+1 ≤ step by omega)
+          unfold movesWell at this
           rw [← len, U.deadlock] at this
           have s := s is w sub [u] (alone r)
           dsimp only at s
@@ -706,15 +722,13 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
         -- another duty forced the transition cutoff to be larger.
         obtain ⟨is, W, sub, k, hk, size⟩ := keep_few pos lt (Nat.le_trans len (by omega : i ≤ max 1 i)) (by omega)
         obtain ⟨u, mem, rel⟩ := pool_view locality whole pos fits good _ is size W
-        have step := (small k (by omega)).1 u mem
-        rw [← size] at step
-        unfold stepsWell at step
-        split at step
-        · have ok := (Bool.and_eq_true_iff.mp step).2
-          rw [U.invariants, bad is W sub u rel, Bool.or_false] at ok
-          have := Nat.blt_eq.mp ok
-          omega
-        · cases step
+        have test := (small k (by omega)).1 u mem
+        rw [← size] at test
+        have ok := (Bool.and_eq_true_iff.mp test).2
+        rw [U.invariants, bad is W sub u rel, Bool.or_false] at ok
+        have := Nat.blt_eq.mp ok
+        change max 1 i < is.length at this
+        omega
     · change (P N).transition v = _
       rw [nextAt]
       exact hws
