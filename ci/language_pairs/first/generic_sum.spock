@@ -1,0 +1,20 @@
+// generic-variant
+type Reading<T> = | Sample(T) | Missing
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn safe(self) -> Bool {
+        let v: Reading<Int> = Sample(self.n);
+        match v { Sample(x) => x <= 1, Missing => false }
+    }
+}
+
+model generic_sum_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model generic_sum_bad { ..generic_sum_ok; next = State::jump; }

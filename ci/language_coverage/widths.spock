@@ -1,0 +1,69 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn byte_limit(self) -> Bool {
+        self.n.to_u8().wrapping_sub(2u8) >= 254u8
+    }
+    fn short_limit(self) -> Bool {
+        (32768 + self.n).to_u16().wrapping_mul(2u16) <= 2u16
+    }
+    fn word_limit(self) -> Bool {
+        (2147483647 - self.n).to_i32().saturating_add(1i32) == 2147483647i32
+    }
+    fn wide_limit(self) -> Bool {
+        let top = 18446744073709551615u64;
+        let x = top - self.n.to_u64();
+        x.saturating_mul(x) == top && x.wrapping_mul(x) <= 4u64
+    }
+    fn signed_floor(self) -> Bool {
+        (self.n - 128).to_i8().saturating_sub(1i8) == -128
+    }
+    fn unsigned_high(self) -> Bool {
+        (128 + self.n).to_u8() >> 1u8 == 64u8
+    }
+}
+
+model byte_limit_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::byte_limit];
+}
+model byte_limit_bad { ..byte_limit_ok; next = State::jump; }
+
+model short_limit_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::short_limit];
+}
+model short_limit_bad { ..short_limit_ok; next = State::jump; }
+
+model word_limit_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::word_limit];
+}
+model word_limit_bad { ..word_limit_ok; next = State::jump; }
+
+model wide_limit_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::wide_limit];
+}
+model wide_limit_bad { ..wide_limit_ok; next = State::jump; }
+
+model signed_floor_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::signed_floor];
+}
+model signed_floor_bad { ..signed_floor_ok; next = State::jump; }
+
+model unsigned_high_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::unsigned_high];
+}
+model unsigned_high_bad { ..unsigned_high_ok; next = State::jump; }

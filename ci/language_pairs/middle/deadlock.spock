@@ -1,0 +1,17 @@
+// expect.deadlock
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action stop(self) -> State {
+        require self.n == 0;
+        State { n: 2 }
+    }
+}
+model live_ok {
+    init = State::init;
+    next = State::toggle;
+    deadlock = true;
+    expect = deadlock;
+}
+model live_bad { ..live_ok; next = State::stop; }

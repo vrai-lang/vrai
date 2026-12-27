@@ -10,6 +10,13 @@ def main (args : List String) : IO Unit := do
   unless c.overTerm (-3) 0 == some (-6) && (c.overTerm 0 1).isNone &&
       c.overAll 2 [(3, 2), (4, 3)] == some 4 do
     throw (.userError "wrong finite bound for a negative weight, empty domain or disjoint marks")
+  -- Cross the same cell twice, then return to an earlier one. A mark
+  -- encountered after a plain term must still share its value with the next.
+  let d : Cube := ⟨[.fin [.int 2, .int 7], .int], [⟨-5, [(1, 1)]⟩]⟩
+  unless d.overTerms [(1, 1), (2, 1), (-3, 0)] == some 9 &&
+      (d.overTerms [(1, 1), (1, 2)]).isNone &&
+      c.overTerms [(1, 0), (3, 2), (4, 3)] == some 11 do
+    throw (.userError "wrong bound after a repeated cell, missing domain or mark")
   -- The first step grows an empty map. The next two add and consume triples.
   checkModel dump "mc_reachability" "graph_7" (steps := 3)
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
@@ -20,6 +27,13 @@ def main (args : List String) : IO Unit := do
   let solve := fun (a : Rat) => nonneg 2 #[#[3, a], #[0, 1]] #[0, 1]
   unless solve (-2) == some #[2 / 3, 1] && (solve 2).isNone do
     throw (.userError "wrong nonnegative solution after a zero ratio pivot")
+  -- A strong bound with different terms cannot prove the query.
+  -- A weaker bound on those exact terms still sets the cutoff.
+  let diff := fun (k : Int) => (⟨k, [(1, 0), (-1, 1)]⟩ : Atom)
+  let bounds : Cube := ⟨[.int, .int, .int],
+    [⟨2 ^ 80, [(1, 2), (-1, 1)]⟩, ⟨2 ^ 80, [(1, 0), (1, 2)]⟩, diff (-4)]⟩
+  unless bounds.entails (diff (-4)) && !bounds.entails (diff (-3)) do
+    throw (.userError "a different term list changed the stored bound")
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let t := Ty.map (.range 1 2) .int
   let (p, sk) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run {})

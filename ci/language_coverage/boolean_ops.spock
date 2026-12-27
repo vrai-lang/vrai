@@ -1,0 +1,39 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn both(self) -> Bool { !(self.n > 0 && self.n != 1) }
+    fn either(self) -> Bool { self.n == 0 || self.n == 1 }
+    fn implied(self) -> Bool { self.n != 0 ==> self.n == 1 }
+    fn excluded(self) -> Bool { !(self.n == 2) }
+}
+
+model both_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::both];
+}
+model both_bad { ..both_ok; next = State::jump; }
+
+model either_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::either];
+}
+model either_bad { ..either_ok; next = State::jump; }
+
+model implied_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::implied];
+}
+model implied_bad { ..implied_ok; next = State::jump; }
+
+model excluded_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::excluded];
+}
+model excluded_bad { ..excluded_ok; next = State::jump; }

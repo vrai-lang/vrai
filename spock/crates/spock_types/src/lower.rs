@@ -129,6 +129,26 @@ pub(crate) struct Origin<'a> {
     pub files: &'a dyn Files,
 }
 
+pub(crate) struct LowerOptions {
+    allow_abstract: bool,
+    ghost_fields: bool,
+    struct_lets: bool,
+}
+
+impl LowerOptions {
+    pub(crate) fn standard(allow_abstract: bool) -> Self {
+        Self {
+            allow_abstract,
+            ghost_fields: cfg!(feature = "experimental-ghost-carriers"),
+            struct_lets: cfg!(feature = "experimental-struct-lets"),
+        }
+    }
+
+    #[cfg(feature = "test-ghost-fixtures")]
+    pub(crate) const GHOST_FIXTURE: Self =
+        Self { allow_abstract: false, ghost_fields: true, struct_lets: true };
+}
+
 /// Lowers `file`, at `origin`, and the modules it uses, with abstract types and constants left
 /// abstract when `allow_abstract`.
 pub(crate) fn lower_graph(
@@ -137,7 +157,8 @@ pub(crate) fn lower_graph(
     model: Option<&str>,
     allow_abstract: bool,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
-    lower_files(file, origin, model, allow_abstract, None).map_err(|errors| {
+    let options = LowerOptions::standard(allow_abstract);
+    lower_files(file, origin, model, options, None).map_err(|errors| {
         // A diagnostic without a file points into the file checked.
         errors
             .into_iter()
@@ -160,21 +181,23 @@ pub(crate) fn lower_declarations(
 ) -> Result<ir::Program, Vec<Diagnostic>> {
     let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
         .map_err(|d| vec![d])?;
-    let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
+    let options = LowerOptions::standard(true);
+    let scope = units(file, origin.path, &graph, &options).map_err(|d| vec![d])?;
     let pure = crate::pure::desugar(file).map_err(|d| vec![d])?;
     let mut effects = crate::effects::Resolved::none(file);
     if let Some(p) = pure {
         effects.file = std::borrow::Cow::Owned(p.file);
         effects.pure = p.impls;
     }
-    lower_prepared(&effects, scope, None, Vec::new(), None, true, None).map(|loaded| loaded.program)
+    lower_prepared(&effects, scope, None, Vec::new(), None, options, None)
+        .map(|loaded| loaded.program)
 }
 
 pub(crate) fn lower_files(
     file: &ast::File,
     origin: &Origin<'_>,
     model: Option<&str>,
-    allow_abstract: bool,
+    options: LowerOptions,
     contracts: Option<&mut Vec<crate::Contract>>,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
@@ -188,7 +211,7 @@ pub(crate) fn lower_files(
     let display_name = model.filter(|_| !pairs.is_empty()).map(str::to_owned);
     let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
         .map_err(|d| vec![d])?;
-    let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
+    let scope = units(file, origin.path, &graph, &options).map_err(|d| vec![d])?;
     // Effect resolution consumes a name map. Keep every remaining trait choice
     // until short, full and aliased spellings can be compared by concrete ID.
     let named = pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect();
@@ -200,7 +223,7 @@ pub(crate) fn lower_files(
         .collect();
     let file: &ast::File = &resolved.file;
     let model = resolve_model(file, base_model).map_err(one)?;
-    lower_prepared(&resolved, scope, Some(model), bindings, display_name, allow_abstract, contracts)
+    lower_prepared(&resolved, scope, Some(model), bindings, display_name, options, contracts)
 }
 
 /// Lowers `resolved`'s file, whose effect handlers are already bound (F0014), for `model`, or
@@ -211,7 +234,7 @@ fn lower_prepared<'a>(
     model: Option<ResolvedModel<'_>>,
     trait_bindings: Vec<(String, String)>,
     display_model_name: Option<String>,
-    allow_abstract: bool,
+    options: LowerOptions,
     contracts: Option<&mut Vec<crate::Contract>>,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
@@ -236,7 +259,9 @@ fn lower_prepared<'a>(
         cur: 0,
         model,
         display_model_name,
-        allow_abstract,
+        allow_abstract: options.allow_abstract,
+        ghost_fields: options.ghost_fields,
+        struct_lets: options.struct_lets,
         program,
         expect: crate::Expect::Ok,
         #[cfg(any(
@@ -685,6 +710,7 @@ pub(super) fn units<'a>(
     file: &'a ast::File,
     path: &str,
     graph: &'a crate::files::Graph<'_>,
+    options: &LowerOptions,
 ) -> R<Vec<Unit<'a>>> {
     let mut paths = vec![path.to_owned()];
     let mut units = vec![Unit {
@@ -868,7 +894,7 @@ pub(super) fn units<'a>(
     traits::validate_enumerations(&units)?;
     // Check declarations across the resolved graph, including uninstantiated bodies.
     // Existing generic structs, traits and impls do not declare function type parameters.
-    let ghost = cfg!(feature = "experimental-ghost-carriers");
+    let ghost = options.ghost_fields;
     let generic_functions = cfg!(feature = "experimental-generic-functions");
     if !ghost || !generic_functions {
         for unit in &units {
@@ -1098,6 +1124,8 @@ struct Lowerer<'a> {
     /// Expanded model display name (e.g. `ring[Net=GoodNet]`) when trait bindings were selected.
     display_model_name: Option<String>,
     allow_abstract: bool,
+    ghost_fields: bool,
+    struct_lets: bool,
     program: ir::Program,
     expect: crate::Expect,
     #[cfg(any(
@@ -1548,7 +1576,7 @@ impl<'a> Lowerer<'a> {
         self.check_trait_impls().map_err(one)?;
         self.declare_specs().map_err(one)?;
         // Linearity checks run as bodies are lowered, before final monomorphization.
-        if cfg!(feature = "experimental-ghost-carriers") {
+        if self.ghost_fields {
             self.ghost_ops =
                 self.ghost_operations(&self.trait_effects(resolved).map_err(one)?).map_err(one)?;
         }
@@ -5900,7 +5928,7 @@ impl<'a> Lowerer<'a> {
         opaque: Opaque,
         span: Span,
     ) -> R<Vec<(LocalId, ir::Expr)>> {
-        if !cfg!(feature = "experimental-struct-lets")
+        if !self.struct_lets
             && let Some(at) = struct_pattern(pattern)
         {
             return err(at, "unsupported struct patterns in let bindings");
@@ -8711,7 +8739,7 @@ impl<'a> Lowerer<'a> {
                             return err(arg.span, "changes takes one state");
                         }
                         // A view is no predicate: its parameter reads as a `let` of the state.
-                        if !cfg!(feature = "experimental-struct-lets")
+                        if !self.struct_lets
                             && let Some(at) = params.iter().find_map(|p| struct_pattern(&p.pattern))
                         {
                             return err(at, "unsupported struct patterns in let bindings");

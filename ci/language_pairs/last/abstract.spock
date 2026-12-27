@@ -1,0 +1,21 @@
+// Leave Seat unbound. Replacing always fits, adding twice can overflow
+// when two distinct seats exist. See atoms.spock for concrete instances.
+type Seat;
+struct State { occupied: Set<Seat> }
+impl State {
+    action init() -> State { State { occupied: {} } }
+    action replace(self) -> State {
+        any s: Seat { State { occupied: {s} } }
+    }
+    action add(self) -> State {
+        any s: Seat { State { occupied: self.occupied | {s} } }
+    }
+    fn fits(self) -> Bool { self.occupied.len() <= 1 }
+}
+model abstract_ok {
+    init = State::init;
+    next = State::replace;
+    deadlock = false;
+    invariants = [State::fits];
+}
+model abstract_bad { ..abstract_ok; next = State::add; }

@@ -1,0 +1,64 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    action detour(self) -> State { State { n: (self.n + 2) % 3 } }
+
+    action split(self) -> State { any { State { n: 1 }, State { n: 2 } } }
+    fn start(self) -> Bool { self.n == 0 }
+    fn goal(self) -> Bool { self.n == 1 }
+    fn trap(self) -> Bool { self.n == 2 }
+    fn small(self) -> Bool { self.n < 2 }
+
+    fn both() -> Temporal { possibly(State::goal) && possibly(State::trap) }
+    fn implies_goal() -> Temporal { always_branch(State::start ==> possibly_next(State::goal)) }
+    fn avoids() -> Temporal { !possibly(State::trap) }
+    fn either() -> Temporal { possibly(State::goal) || possibly_next(State::start) }
+    fn at_goal() -> Temporal { possibly(fn(s: State) { s.n + 1 == 2 }) }
+    fn stays_small() -> Temporal { always_branch(State::small) }
+    fn must_visit() -> Temporal { inevitably(State::goal) }
+    fn can_visit() -> Temporal { possibly(State::goal) }
+    fn immediate() -> Temporal { possibly_next(State::goal) }
+    fn safe_cycle() -> Temporal { potentially_always(State::small) }
+
+    // Both routes reach 1. Only the direct route meets the one-step bound.
+    fn before_limit() -> Temporal { within(1) { possibly(State::goal) } }
+    // The split reaches each goal in one step. The detour needs two for 1.
+    fn both_soon() -> Temporal {
+        within(1) { possibly(State::goal) && possibly(State::trap) }
+    }
+    fn follows_toggle(self, after: State) -> Bool { steps_to(self.toggle(), after) }
+}
+
+model direct { init = State::init; next = State::toggle; }
+model skips { ..direct; next = State::jump; }
+model late { ..direct; next = State::detour; }
+
+model both_ok { ..late; properties = [State::both]; }
+model both_bad { ..direct; properties = [State::both]; }
+model implies_goal_ok { ..direct; properties = [State::implies_goal]; }
+model implies_goal_bad { ..late; properties = [State::implies_goal]; }
+model avoids_ok { ..direct; properties = [State::avoids]; }
+model avoids_bad { ..skips; properties = [State::avoids]; }
+model either_ok { ..direct; properties = [State::either]; }
+model either_bad { ..skips; properties = [State::either]; }
+model at_goal_ok { ..direct; properties = [State::at_goal]; }
+model at_goal_bad { ..skips; properties = [State::at_goal]; }
+model stays_small_ok { ..direct; properties = [State::stays_small]; }
+model stays_small_bad { ..skips; properties = [State::stays_small]; }
+model must_visit_ok { ..direct; properties = [State::must_visit]; }
+model must_visit_bad { ..skips; properties = [State::must_visit]; }
+model can_visit_ok { ..direct; properties = [State::can_visit]; }
+model can_visit_bad { ..skips; properties = [State::can_visit]; }
+model immediate_ok { ..direct; properties = [State::immediate]; }
+model immediate_bad { ..late; properties = [State::immediate]; }
+model safe_cycle_ok { ..direct; properties = [State::safe_cycle]; }
+model safe_cycle_bad { ..skips; properties = [State::safe_cycle]; }
+model both_soon_ok { ..direct; next = State::split; properties = [State::both_soon]; }
+model both_soon_bad { ..late; properties = [State::both_soon]; }
+model before_limit_ok { ..direct; properties = [State::before_limit]; }
+model before_limit_bad { ..late; properties = [State::before_limit]; }
+model follows_toggle_ok { ..direct; step_properties = [State::follows_toggle]; }
+model follows_toggle_bad { ..skips; step_properties = [State::follows_toggle]; }

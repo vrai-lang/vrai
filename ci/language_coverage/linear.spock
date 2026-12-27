@@ -1,0 +1,54 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action late() -> State { State { n: 1 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn two(self) -> Bool { self.n == 2 }
+    fn three(self) -> Bool { self.n == 3 }
+
+    fn arrives() -> Temporal { eventually(State::one) }
+    fn responds() -> Temporal { leads_to(State::zero, State::one) }
+    fn exchanges() -> Temporal { all i in 0..2 { leads_to(fn(s: State) { s.n == i }, fn(s: State) { s.n == 1 - i }) } }
+    fn returns() -> Temporal { always(eventually(State::one)) }
+    fn conditional() -> Temporal { eventually(State::two) ==> eventually(State::one) }
+    fn both() -> Temporal { eventually(State::zero) && eventually(State::one) }
+    fn avoids() -> Temporal { !eventually(State::two) }
+    fn either() -> Temporal { eventually(State::three) || eventually(State::one) }
+    fn odd() -> Temporal { exists i in 0..2 { eventually(fn(s: State) { s.n == 2 * i + 1 }) } }
+    fn starts() -> Temporal { fn(s: State) { s.n == 0 } }
+}
+
+model toggle {
+    init = State::init;
+    next = State::toggle;
+    fairness = [weakly_fair(State::toggle)];
+}
+model jump {
+    init = State::init;
+    next = State::jump;
+    fairness = [weakly_fair(State::jump)];
+}
+
+model arrives_ok { ..toggle; properties = [State::arrives]; }
+model arrives_bad { ..jump; properties = [State::arrives]; }
+model responds_ok { ..toggle; properties = [State::responds]; }
+model responds_bad { ..jump; properties = [State::responds]; }
+model exchanges_ok { ..toggle; properties = [State::exchanges]; }
+model exchanges_bad { ..jump; properties = [State::exchanges]; }
+model returns_ok { ..toggle; properties = [State::returns]; }
+model returns_bad { ..jump; properties = [State::returns]; }
+model conditional_ok { ..toggle; properties = [State::conditional]; }
+model conditional_bad { ..jump; properties = [State::conditional]; }
+model both_ok { ..toggle; properties = [State::both]; }
+model both_bad { ..jump; properties = [State::both]; }
+model avoids_ok { ..toggle; properties = [State::avoids]; }
+model avoids_bad { ..jump; properties = [State::avoids]; }
+model either_ok { ..toggle; properties = [State::either]; }
+model either_bad { ..jump; properties = [State::either]; }
+model odd_ok { ..toggle; properties = [State::odd]; }
+model odd_bad { ..jump; properties = [State::odd]; }
+model starts_ok { ..toggle; properties = [State::starts]; }
+model starts_bad { ..toggle; init = State::late; properties = [State::starts]; }

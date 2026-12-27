@@ -1,0 +1,55 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn joined(self) -> Bool { ([0] ++ [self.n])[1] <= 1 }
+    fn difference(self) -> Bool { 2 in ({0, 1, 2} - {self.n}) }
+    fn intersection(self) -> Bool { !({self.n} & {0, 1}).is_empty() }
+    fn united(self) -> Bool { ({0, 1} | {self.n}) == {0, 1} }
+    fn included(self) -> Bool { {0, self.n} <= {0, 1} }
+    fn member(self) -> Bool { self.n in {0, 1} }
+}
+
+model joined_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::joined];
+}
+model joined_bad { ..joined_ok; next = State::jump; }
+
+model difference_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::difference];
+}
+model difference_bad { ..difference_ok; next = State::jump; }
+
+model intersection_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::intersection];
+}
+model intersection_bad { ..intersection_ok; next = State::jump; }
+
+model united_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::united];
+}
+model united_bad { ..united_ok; next = State::jump; }
+
+model included_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::included];
+}
+model included_bad { ..included_ok; next = State::jump; }
+
+model member_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::member];
+}
+model member_bad { ..member_ok; next = State::jump; }

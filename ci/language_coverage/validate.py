@@ -9,7 +9,7 @@ import sys
 
 from cases import BIN, CASES, CLI, DUMPS, FLAGS, HERE
 from inventory import require
-from expansion import EXERCISES, additions, files
+from expansion import EXERCISES, PREDICATE, additions, files
 from run import digest
 
 
@@ -43,7 +43,18 @@ TARGET = {
 
 
 ALL = CASES | additions()
-for key, (_, name, _) in EXERCISES.items():
+LINEAR = {name for stem, name, _ in EXERCISES.values() if stem == "linear"}
+HISTORY = {name for stem, name, _ in EXERCISES.values() if stem == "history_pairs"}
+TEMPORAL = ("via_helper", "via_closure", "via_result", "free_goal", "inline_goal")
+FAIR_EXIT = ("weak_exit", "strong_exit")
+for key, (stem, name, _) in EXERCISES.items():
+    name = PREDICATE.get(key, name)
+    if stem in ("linear", *TEMPORAL, *FAIR_EXIT):
+        TARGET[key] = ("property", name, 3)
+        continue
+    if stem == "history_pairs":
+        TARGET[key] = ("property", name, 2)
+        continue
     TARGET[key] = ("property", name, 3 if name == "visits" else 4) if name in ("visits", "bounded") else ("invariant", name, 2)
 
 
@@ -60,8 +71,22 @@ NEGATIVE_PREFIX = {
 }
 
 
-for _, name, _ in EXERCISES.values():
+for key, (_, name, _) in EXERCISES.items():
+    name = PREDICATE.get(key, name)
     NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 2}]
+NEGATIVE_PREFIX["starts"] = [{"n": 1}]
+# Rust reports the trigger for a missed deadline. The checked trace
+# continues through the detour to the state beyond the deadline.
+DEADLINES = {"on_time": [{"n": 0}], "respond_again": [{"n": 0}, {"n": 1}]}
+for name in HISTORY:
+    NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 3}, {"n": 2}]
+for name in ("after_start", "excluded"):
+    NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 3}]
+# Stuttering at 3 already gives the weak previous operator an unsafe predecessor.
+NEGATIVE_PREFIX["initial_or_safe"] = [{"n": 0}, {"n": 3}, {"n": 3}]
+NEGATIVE_PREFIX.update(DEADLINES)
+for name in FAIR_EXIT:
+    NEGATIVE_PREFIX[name] = [{"n": 0}]
 NEGATIVE_PREFIX["wraps"] = [{"n": {"type": "u8", "value": v}} for v in ("254", "253")]
 NEGATIVE_PREFIX["bounded"] = [{"n": 0}, {"n": -1}]
 
@@ -137,8 +162,12 @@ def observation(case, entry, model):
         require(all(a["request"] == receipt["request"] and a["model"] == model
                     for a in case["attempts"]), "attempt for another request")
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
-        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad"):
-            routes = {"lasso" if model == "visits_bad" else "round"}
+        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad", "unfair"):
+            routes = {"round" if model == "bounded_bad" else "lasso"}
+        if Path(entry).stem in ("linear", *TEMPORAL, *FAIR_EXIT):
+            routes = {"lasso" if r["status"] == "refuted" else "whole"}
+        if entry == str(HERE / "history_pairs.spock"):
+            routes = {"miss" if r["status"] == "refuted" else "whole"}
         if r["engine"] == "induction":
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
@@ -149,6 +178,10 @@ def observation(case, entry, model):
                     and (a["reason"] == "-" or r["status"] == "verified-projected")
                     for a in case["attempts"]), "audit mismatch")
     return r
+
+
+def source_expression(name: str) -> str:
+    return {"free_goal": "free_goal", "inline_goal": "eventually(State::done)"}.get(name, f"State::{name}")
 
 
 def source_target(entry, model, key):
@@ -166,29 +199,44 @@ def source_target(entry, model, key):
                 settings[field.strip()] = value.strip()
         models[name] = settings
     kind, name, position = TARGET[key]
-    if model == "unfair":
+    if model == "unfair" or model in {target + "_bad" for target in FAIR_EXIT}:
         position = 2
     field = {"invariant": "invariants", "step_property": "step_properties", "property": "properties"}[kind]
     settings = models[model]
-    require(list(settings)[position] == field and settings[field] == f"[State::{name}]", "wrong source target")
+    expression = source_expression(name)
+    require(list(settings)[position] == field and settings[field] == f"[{expression}]", "wrong source target")
     return kind, name, position
 
 
 def ordinary(case, kind, name, broken):
     code, stock = case["stock"]
-    expected = dict(kind=kind, name="State::" + name) if broken else dict(kind="ok")
+    label = {"free_goal": "free_goal", "inline_goal": "property 1"}.get(name, "State::" + name)
+    expected = dict(kind=kind, name=label) if broken else dict(kind="ok")
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
-    if broken and name in ("visits", "bounded"):
+    if broken and kind == "property" and name in LINEAR:
+        require(stock.get("back_to") == (None if name == "starts" else 0), "wrong Rust loop")
+    if broken and kind == "property" and name in HISTORY:
+        require(stock.get("back_to") is None, "unexpected Rust loop")
+    if broken and name in ("visits", "bounded", "schedule", *TEMPORAL, *FAIR_EXIT):
         require(stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
-    require(states == (NEGATIVE_PREFIX[name] if broken else []), "wrong Rust trace")
+    # Names may repeat in unrelated fixtures. History traces apply only to properties.
+    prefix = [{"n": 0}, {"n": 2}] if kind == "invariant" and name in HISTORY else NEGATIVE_PREFIX[name]
+    require(states == (prefix if broken else []), "wrong Rust trace")
 
 
 def check_target(r, kind, name, position, broken):
     if kind == "property":
         part, asks, statement = {
+            **{target: ("temporal", None, "Temporal") for target in LINEAR},
+            "exchanges": ("behavior", None, "Behavior"),
+            "odd": ("behavior", None, "Behavior"),
+            **{target: ("past", {"within": 1} if target in DEADLINES else "past", "Past")
+               for target in HISTORY},
+            **{target: ("temporal", None, "Temporal") for target in TEMPORAL},
+            **{target: ("behavior", None, "Behavior") for target in FAIR_EXIT},
             "visits": ("behavior", None, "Behavior"),
             "bounded": ("confined", None, "Confined"),
             "moves": ("behavior", None, "Behavior"),
@@ -206,9 +254,22 @@ def check_target(r, kind, name, position, broken):
             fair = CORPUS["fair_evidence"](r)
             expected = [dict(index=0, names=[], position=2, strong=False, values=[])] if position == 3 else []
             require(not fair["vacant"] and fair["fairness"] == expected, "wrong fairness")
-        if name in ("visits", "bounded") and broken:
+        if name in LINEAR and broken:
+            # Rust stops at the initial failure. The certificate also shows the fair continuation.
+            states = [{"n": 1}, {"n": 0}] if name == "starts" else NEGATIVE_PREFIX[name]
+            require(block["lasso"] == dict(back=0, states=states) and r["states"] == 2, "wrong linear loop")
+        if name in HISTORY and broken:
+            states = NEGATIVE_PREFIX[name]
+            if name in DEADLINES:
+                states = states + [{"n": 3}, {"n": 2}]
+            require(block["lasso"] == dict(back=None, states=states)
+                    and r["states"] == len(states), "wrong past trace")
+        if name in ("visits", "bounded", *TEMPORAL) and broken:
             require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 2, "wrong counterexample loop")
+        if name in ("schedule", *FAIR_EXIT) and broken:
+            require(block["lasso"] == dict(back=None, states=NEGATIVE_PREFIX[name])
+                    and r["states"] == 1, "wrong stuttering counterexample")
         failure = {"propertyFalse": dict(position=position, index=0)}
     elif kind == "step_property":
         statement = "Step"

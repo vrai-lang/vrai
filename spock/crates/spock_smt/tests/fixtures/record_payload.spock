@@ -1,0 +1,24 @@
+type Key;
+type Mode;
+const ACTIVE: Mode;
+struct Entry { key: Key, mode: Mode }
+struct State { data: Set<Entry>, tripped: Bool }
+impl State {
+    action init() -> State {
+        State { data: { Entry { key: k, mode: ACTIVE } for k: Key }, tripped: false }
+    }
+    action trip(self) -> State {
+        require exists e in self.data { e.mode == ACTIVE };
+        Self { ..self, tripped: true }
+    }
+    fn quiet(self) -> Bool { !self.tripped }
+}
+model second {
+    type Key = {left, right};
+    type Mode = {idle, running};
+    const ACTIVE = running;
+    init = State::init;
+    next = State::trip;
+    invariants = [State::quiet];
+    deadlock = false;
+}

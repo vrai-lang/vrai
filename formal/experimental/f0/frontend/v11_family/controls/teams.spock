@@ -1,0 +1,42 @@
+// A worker signs in at a desk that belongs to one of the duty teams.
+type Worker;
+type Desk;
+const TEAMS: Set<Set<Desk>>;
+
+struct State {
+    signed: Map<Desk, Set<Worker>>,
+    present: Set<Worker>,
+}
+
+impl State {
+    action init() -> State {
+        State { signed: {d -> {} for d: Desk}, present: {} }
+    }
+
+    action next(self) -> State {
+        any i: Worker, d: Desk {
+            any {
+                Self { ..self, signed: self.signed.update(d, self.signed[d] | {i}) },
+                any team in TEAMS {
+                    require d in team && i in self.signed[d];
+                    Self { ..self, present: self.present | {i} }
+                },
+            }
+        }
+    }
+
+    fn on_duty(self) -> Bool {
+        all i: Worker {
+            i in self.present ==> exists d: Desk, team in TEAMS { d in team && i in self.signed[d] }
+        }
+    }
+}
+
+model teams {
+    type Worker = {first, second};
+    type Desk = {north, south};
+    const TEAMS = {{}, {north}};
+    init = State::init;
+    next = State::next;
+    invariants = [State::on_duty];
+}

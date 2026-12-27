@@ -132,8 +132,10 @@ def bvType? (s : String) : Option Ty :=
     | _ => none
 
 /-- A fixed-width literal's type: digits, then `u8`..`i64`. -/
-def bvLiteral? (raw : String) : Option Ty :=
-  let suffix := raw.dropWhile (fun c => c != 'u' && c != 'i')
+def bvLiteral? (raw : String) : Option Ty := do
+  let digits := (raw.dropPrefix "-").toString
+  guard (digits.toList.head?.any Char.isDigit)
+  let suffix := digits.dropWhile (fun c => c.isDigit || c == '_')
   bvType? suffix.toString
 
 /-! ## State -/

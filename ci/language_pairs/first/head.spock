@@ -1,0 +1,15 @@
+// Builtin.Head
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn safe(self) -> Bool { [self.n, 2].head() < 2 }
+}
+
+model head_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model head_bad { ..head_ok; next = State::jump; }
