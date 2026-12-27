@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyBounds FamilyExpr "
-           "FamilyRows FamilySeen FamilyAvailable FamilyWindow FamilyAct FamilyIdle FamilyWrites FamilyCover FamilyPoint FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
+           "FamilyRows FamilySeen FamilyAvailable FamilyWindow FamilyReturns FamilyAct FamilyIdle FamilyWrites FamilyCover FamilyPoint FamilySafe FamilyCells FamilyGuards FamilyCarry FamilyBranches FamilyCellSteps FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
            "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
@@ -677,6 +677,16 @@ def binding_controls(family: Family) -> None:
     # A local result shape alone cannot make a population-wide guard local.
     family.changed("remote", source.read_text(), "if self.latched[d]", "if all other: Door { self.latched[other] }")
     family.refused("Remote", family.safe("remote", "hall", "Door"), "no fixed number of atoms decides a step")
+
+    source = HERE / "controls/invitations.spock"
+    family.graph("guests", source)
+    text = family.safe("guests", "invitations", "Guest") + stated("guests", "invitations", "Guest", "true")
+    family.proved("Guests", text, ["guests.every", "guests.source"])
+    # The old map suggests the right shape even when a new value is not local.
+    family.changed("globalReply", source.read_text(), "update(i, true)",
+                   "update(i, all j: Guest { j in self.invited })")
+    family.refused("GlobalReply", family.safe("globalReply", "invitations", "Guest"),
+                   "no fixed number of atoms decides a step")
 
 
 def published_controls(family: Family, model: str, kind: str) -> None:

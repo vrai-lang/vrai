@@ -171,7 +171,8 @@ model m {
         tickets = stages.with_name("tickets.spock")
         meeting = stages.with_name("meeting.spock")
         reservations = stages.with_name("seats.spock")
-        for source, model, axis, anchor, invariant, guard, weakened, bound in (
+        gates = stages.with_name("gates.spock")
+        for source, model, axis, anchor, invariant, guard, weakened, bound, *reason in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
@@ -219,6 +220,65 @@ model m {
             (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
              "require all i: Inspector { !self.sealed[i] };",
              "require exists i: Inspector { !self.sealed[i] };", 2),
+            (stages.with_name("tokens.spock"), "tokens", "Operator", "2", "qualified",
+             "require self.trained[i];", "require exists j: Operator { self.trained[j] };", 1),
+            (stages.with_name("ports.spock"), "ports", "Port", "2", "permitted",
+             "require self.permission[p] == grant;", "require exists q: Port { self.permission[q] == grant };", 2),
+            (stages.with_name("invitations.spock"), "invitations", "Guest", "2", "invited_first",
+             "require i in self.invited;", "require exists j: Guest { j in self.invited };", 2),
+            (stages.with_name("inspections.spock"), "inspections", "Train", "2", "inspected",
+             "require !(exists c: Checkpoint { !(c in self.passed[t]) });",
+             "require exists u: Train { all c: Checkpoint { c in self.passed[u] } };", 2),
+            (stages.with_name("dispatch.spock"), "dispatch", "Responder", "2", "one_recipient",
+             "require i in self.radio;", "require exists j: Responder { j in self.radio };", 3),
+            (gates, "gates", "Gate", "2", "prepared",
+             "require self.ready[g];", "require exists h: Gate { self.ready[h] };", 2),
+            (stages.with_name("switches.spock"), "switches", "Switch", "2", "interlocked",
+             "require self.latched[i];", "require exists j: Switch { self.latched[j] };", 2),
+            (stages.with_name("worker_inspections.spock"), "inspections", "Worker", "2", "inspected",
+             "require self.pending == clear() && self.passed[i];",
+             "require self.pending == clear() && exists j: Worker { self.passed[j] };", 2),
+            (stages.with_name("catalog.spock"), "catalog", "Editor", "2", "recorded",
+             "require self.verified[i];", "require exists j: Editor { self.verified[j] };", 2),
+            (stages.with_name("reports.spock"), "reports", "Member", "2", "complete",
+             "require self.report[i] != blank();", "require exists j: Member { self.report[j] != blank() };", 1),
+            (stages.with_name("filings.spock"), "filings", "Clerk", "2", "authorized",
+             "require self.registered[i];", "require exists j: Clerk { self.registered[j] };", 2),
+            (stages.with_name("relays.spock"), "relays", "Relay", "2", "agree",
+             "sent: self.sent.update(i, true),", "sent: { j -> true for j: Relay },", 1),
+            (stages.with_name("roster.spock"), "roster", "Worker", "2", "admission",
+             "require self.invited[w];", "require exists v: Worker { self.invited[v] };", 2),
+            (stages.with_name("parcels.spock"), "parcels", "Courier", "2", "collected_first",
+             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 2),
+            (stages.with_name("readings.spock"), "readings", "Node", "2", "ready",
+             "require self.connected[n];", "require exists m: Node { self.connected[m] };", 2),
+            (stages.with_name("shifts.spock"), "shifts", "Operator", "2", "qualified",
+             "require i in self.trained && i in self.licensed;",
+             "require i in self.trained && exists j: Operator { j in self.licensed };", 2),
+            (stages.with_name("handoff_leases.spock"), "leases", "Client", "2", "exclusive",
+             "require r == w;", "require true;", 4),
+            (stages.with_name("renewals.spock"), "renewals", "Client", "2", "exclusive",
+             "require r == w;", "require true;", 4),
+            (stages.with_name("sessions.spock"), "sessions", "Pilot", "2", "recorded",
+             "require i == j;", "require true;", 4),
+            (stages.with_name("confirmations.spock"), "confirmations", "Member", "2", "consistent",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("shipments.spock"), "shipments", "Parcel", "2", "complete",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("signals.spock"), "signals", "Port", "2", "synchronized",
+             "require !self.send;", "require !self.send || i != j;", 3),
+            (stages.with_name("scanners.spock"), "scanners", "Scanner", "2", "marked",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("voyages.spock"), "voyages", "Sailor", "2", "signed_by_captain",
+             "require i == j;", "require true;", 4),
+            (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("captains.spock"), "captains", "Crew", "2", "qualified",
+             "require self.trained[i];", "require exists j: Crew { self.trained[j] };", 3,
+             "the grouped checks with stored atoms did not close"),
+            (stages.with_name("manifests.spock"), "manifests", "Crate", "2", "labeled",
+             "require self.label[i] == self.declared[i];",
+             "require exists j: Crate { self.label[j] == self.declared[j] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -239,7 +299,8 @@ model m {
                 need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
-                need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+                expected = reason[0] if reason else "one-worker views do not suffice with 2 atoms"
+                need(expected in refused["result"]["reason"], refused)
         # Outside the declared range, even a write that satisfies scanned must fail.
         with tempfile.TemporaryDirectory() as temp:
             invalid = Path(temp) / "invalid.spock"
@@ -305,6 +366,35 @@ model m {
             need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
             refused = prove(blocked, "tickets", "Ticket", exit_code=15)
             need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            blocked.write_text(gates.read_text().replace("require self.passes.is_empty();",
+                                                        "require !self.passes.is_empty();"))
+            run = subprocess.run([binary, "check", blocked, "--model", "gates", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
+            need([step["state"]["passes"] for step in report["trace"]] == [[]], report)
+            refused = prove(blocked, "gates", "Gate", exit_code=15)
+            need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
+
+        # Some assignments allow a successor, but the initial one has none.
+        request = "State { pending: self.pending | {r}, readers: {}, writers: {} }"
+        for model, axis, guard, disabled in (
+            ("renewals", "Client", request, "{ require r in self.pending; " + request + " }"),
+            ("sessions", "Pilot", "require !self.active;", "require self.active;"),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                blocked = Path(temp) / "blocked.spock"
+                text = stages.with_name(f"{model}.spock").read_text()
+                need(text.count(guard) == 1, text)
+                blocked.write_text(text.replace(guard, disabled))
+                run = subprocess.run([binary, "check", blocked, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
+                refused = prove(blocked, model, axis, exit_code=15)
+                need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 

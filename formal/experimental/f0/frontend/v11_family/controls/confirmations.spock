@@ -1,0 +1,39 @@
+// Recording an event and confirming it must name the same member.
+// Entries for other members keep their previous values.
+type Member;
+type Stage = | New | Pending | Accepted | Declined
+
+struct State {
+    filed: Map<Member, Stage>,
+    confirmed: Map<Member, Stage>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            filed: { i -> New for i: Member },
+            confirmed: { i -> New for i: Member },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Member, j: Member, stage: Stage {
+            require i == j;
+            State {
+                filed: self.filed.update(i, stage),
+                confirmed: self.confirmed.update(j, stage),
+            }
+        }
+    }
+
+    fn consistent(self) -> Bool {
+        all i: Member { self.filed[i] == self.confirmed[i] }
+    }
+}
+
+model confirmations {
+    type Member = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+}

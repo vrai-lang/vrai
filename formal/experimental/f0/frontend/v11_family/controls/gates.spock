@@ -1,0 +1,51 @@
+// The available passes can change, but their type does not grow with Gate.
+type Gate;
+type Pass = | Staff | Guest
+
+struct State {
+    passes: Set<Pass>,
+    ready: Map<Gate, Bool>,
+    opened: Map<Gate, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            passes: {},
+            ready: { g -> false for g: Gate },
+            opened: { g -> false for g: Gate },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.passes.is_empty();
+                Self { ..self, passes: {Staff, Guest} }
+            },
+            any p in self.passes {
+                any g: Gate {
+                    any {
+                        Self { ..self, ready: self.ready.update(g, true) },
+                        {
+                            require p in self.passes;
+                            require self.ready[g];
+                            Self { ..self, opened: self.opened.update(g, true) }
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+    fn prepared(self) -> Bool {
+        all g: Gate { self.opened[g] ==> self.ready[g] }
+    }
+}
+
+model gates {
+    type Gate = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::prepared];
+}

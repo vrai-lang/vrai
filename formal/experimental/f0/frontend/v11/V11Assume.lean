@@ -743,7 +743,7 @@ theorem prepare_among {g m p fs} (h : prepare g m = .ok (p, fs)) :
       split at prior <;> try contradiction
       rename_i model chosen
       have same : canonical g m = .ok (.pinned graph, flat', items', model.entries) := by
-        simp only [canonical, Link.link_prior modules, Link.Linked.graph, models, unit, chosen, Bind.bind,
+        simp only [canonical, selectedGraph, Link.link_prior modules, Link.Linked.graph, models, unit, chosen, Bind.bind,
           Except.bind, Pure.pure, Except.pure]
       cases found.symm.trans same
       have seen : Among (Frontend.view flat m model.entries).graph m model.entries := by

@@ -120,16 +120,21 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     ranks := ranks.set! i sorted.size
     sorted := sorted.push v
   let number := index.map fun _ i => ranks[i]!
-  let next ← sorted.mapM fun v => do
-    let ws ← (v :: step v).mapM (number.get? ·)
+  -- Weak clauses use the same bit for disabled and taken. Strong
+  -- clauses use the following bit for taken. Compute both once per clause.
+  let clauses := c.fairness.clauses.zipIdx.map fun (k, n) =>
+    let idle : Nat := 1 <<< (2 * n)
+    (k, idle, if k.strong then idle <<< 1 else idle)
+  let next ← sorted.mapIdxM fun i v => do
+    -- The first edge is the stutter at the rank just assigned to v.
+    let ws := i :: (← (step v).mapM (number.get? ·))
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
-    let moves ← c.fairness.clauses.mapM fun k => do
+    let moves ← clauses.mapM fun (k, idle, taken) => do
       let .ok xs := c.fairness.changes k v | none
-      pure (k.strong, xs.isEmpty, xs.filterMap (number.get? ·))
-    pure (ws.map fun w => (w, maskOf (moves.zipIdx.flatMap fun ((strong, idle, xs), n) =>
-      let took := xs.contains w
-      if strong then (if idle then [2 * n] else []) ++ (if took then [2 * n + 1] else [])
-      else if idle || took then [2 * n] else []))).toArray
+      -- Check whether the action is disabled before filtering out missing targets.
+      pure (if xs.isEmpty then idle else 0, taken, xs.filterMap (number.get? ·))
+    pure (ws.map fun w => (w, moves.foldl (init := 0) fun marks (idle, taken, xs) =>
+      marks ||| (if xs.contains w then taken else idle))).toArray
   pure ⟨sorted, number, next⟩
 
 /-- The same walk without a state that comes twice in a row. -/
@@ -284,21 +289,24 @@ def layers (c : TemporalContext) (s : Space) : Option (Array Nat × Map Way) := 
   let entries ← (s.states.toList.zip ways.toList).mapM fun (v, way) => way.map (v, ·)
   pure (height, treeOf entries)
 
+/-- Together with spaceOf this checks answered on every concrete state.
+A fault is not a false atom, even in a non-representative state. -/
+private def truthRow (j : JudgedT) (atoms : List Nat) (v : V) : Option (List Bool) :=
+  atoms.mapM fun a => do
+    let .ok b := j.truth a v | none
+    pure b
+
 /-- Group states with a common label that agree on every atom. Include every marked
     transition from every member, even when two members have different successors.
     The overapproximation can lose proofs. It never supplies a counterexample. -/
-def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
-    Option (Space × Array Nat) := do
+private def groupRows (s : Space) (labels : Array Nat) (limit : Nat)
+    (read : Nat → V → Option (List Bool)) : Option (Space × Array Nat) := do
   let mut classes : Std.HashMap (Nat × List Bool) Nat := ∅
   let mut reps : Array V := #[]
   let mut ids : Array Nat := #[]
   for i in [0:s.states.size] do
     let v := s.states[i]!
-    -- Together with spaceOf this checks answered on every concrete state.
-    -- A fault is not a false atom, even in a non-representative state.
-    let values ← j.form.atoms.mapM fun a => do
-      let .ok b := j.truth a v | none
-      pure b
+    let values ← read i v
     let key := (labels[i]!, values)
     let k := classes.getD key reps.size
     if k == reps.size then
@@ -324,6 +332,10 @@ def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
         seen := seen.insert (a, b, marks)
         next := next.modify a (·.push (b, marks))
   pure (⟨reps, number, next⟩, ids)
+
+def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
+    Option (Space × Array Nat) :=
+  groupRows s labels limit fun _ v => truthRow j j.form.atoms v
 
 /-- Label the reply-free graph, from the bottom components up. Each
 level picks one fairness clause in source order. A component can stay at
@@ -401,11 +413,19 @@ def responseProduct (c : TemporalContext) (s : Space) (ways : Map Way) (j : Judg
     (part : Form Nat) (limit : Nat) : Option (Nat × Proof) := do
   let goal ← responseGoal part
   let .always body := part.plain | none
+  -- The reply uses atoms of this same part. Evaluate each occurrence
+  -- once, retaining the checked rows in concrete state order for grouping.
+  let atoms := part.atoms
+  let rows ← s.states.mapM (truthRow j atoms)
   let waiting := s.states.mapIdx fun i v =>
-    if goal.plain.value (j.reads · v) [] [] then #[] else s.next[i]!
+    let row := atoms.zip rows[i]!
+    let read := fun a => match row.lookup a with
+      | some b => b
+      | none => j.reads a v
+    if goal.plain.value read [] [] then #[] else s.next[i]!
   let labels := responseLevels (fairConds 0 c.fairness.clauses).toArray waiting
   let one := { j with form := part }
-  let (q, ids) ← quotient s labels one limit
+  let (q, ids) ← groupRows s labels limit fun i _ => rows[i]?
   let p ← judge c { q with next := q.next.map combineMarks } ways one body q.states.toList
   pure (q.states.size, expand s q ids p)
 

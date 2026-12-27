@@ -57,7 +57,7 @@ structure Cube where
 /-! ## Meaning -/
 
 /-- What a value counts for in a linear form: an integer itself, and `true` one. -/
-def num : V → Int
+@[inline] def num : V → Int
   | .int z => z
   | .bool true => 1
   | _ => 0
@@ -479,6 +479,12 @@ theorem bit_known {c : Cube} {ρ b} (sat : c.Sat ρ) : ∀ {g : Bit}, g.known c 
     | some v => rw [e] at h; simp only [Bit.inst, value_sound sat e]; exact Option.some.inj h
   | .any _, h => someYes_sound sat h
 
+/-- A decided bit as a literal. -/
+def Bit.now (c : Cube) (g : Bit) : Bit :=
+  match g.known c with
+  | some b => .lit b
+  | none => g
+
 /-- The elements that are there, if every bit is known. -/
 def picked (c : Cube) : List Bit → List Sv → Option (List Sv)
   | g :: gs, x :: xs => match g.known c, picked c gs xs with
@@ -525,6 +531,12 @@ private theorem bitAt_drop (c : Cube) (off : Nat) (g : Bit) :
       | _ => rfl
   | _ => rfl
 
+private theorem drop_position (c : Cube) (off i : Nat) :
+    (if off ≤ i then (c.doms.drop off).drop (i - off) else c.doms.drop i) = c.doms.drop i := by
+  split
+  · rw [List.drop_drop, show off + (i - off) = i by omega]
+  · rfl
+
 /-- A row of successive cells needs one traversal of the domains. Keep the
 suffix at the last index so repeated indices also work. Restart for an
 earlier cell, and stop as soon as membership is unknown. -/
@@ -545,12 +557,7 @@ private theorem pickedFrom_drop (c : Cube) (off : Nat) (gs : List Bit) (xs : Lis
     cases xs with
     | nil => rfl
     | cons x xs =>
-      have rest : (if off ≤ position off g then (c.doms.drop off).drop (position off g - off)
-          else c.doms.drop (position off g)) = c.doms.drop (position off g) := by
-        split
-        · rw [List.drop_drop, show off + (position off g - off) = position off g by omega]
-        · rfl
-      simp only [pickedFrom, rest, bitAt_drop, ih, picked]
+      simp only [pickedFrom, drop_position, bitAt_drop, ih, picked]
       cases g.known c with
       | none => rfl
       | some b => cases b <;> cases picked c gs xs <;> rfl
@@ -560,6 +567,72 @@ def pickedScan (c : Cube) := pickedFrom c 0 c.doms
 @[csimp] theorem picked_scan : @picked = @pickedScan := by
   funext c gs xs
   exact (pickedFrom_drop c 0 gs xs).symm
+
+/-- After an unknown membership, keep every guard and its element together.
+Use the same domain suffix as `pickedFrom`, but continue past unknown bits. -/
+private def guardedFrom (c : Cube) (off : Nat) (ds : List Dom) :
+    List Bit → List Sv → List (Bit × Sv) → List (Bit × Sv)
+  | g :: gs, x :: xs, acc =>
+    let i := position off g
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    let b := match bitAt c rest g with
+      | some b => Bit.lit b
+      | none => g
+    guardedFrom c i rest gs xs ((b, x) :: acc)
+  | _, _, acc => acc.reverse
+
+private theorem guardedFrom_eq (c : Cube) (gs : List Bit) (xs : List Sv) :
+    ∀ off acc, guardedFrom c off (c.doms.drop off) gs xs acc =
+      acc.reverse ++ (gs.map (Bit.now c)).zip xs := by
+  induction gs generalizing xs with
+  | nil => intro off acc; simp [guardedFrom]
+  | cons g gs ih =>
+    intro off acc
+    cases xs with
+    | nil => simp [guardedFrom]
+    | cons x xs =>
+      simp only [guardedFrom, drop_position, bitAt_drop, ih, List.map_cons, List.zip_cons_cons,
+        List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append, Bit.now]
+
+/-- The flag says whether all guards are known. Drop false rows only
+in that case. At the first unknown guard keep the entire remaining
+list, continuing at this domain instead of starting over. -/
+private def listedFrom (c : Cube) (off : Nat) (ds : List Dom) :
+    List Bit → List Sv → Bool × List (Bit × Sv)
+  | g :: gs, x :: xs =>
+    let i := position off g
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    match bitAt c rest g with
+    | none => (false, guardedFrom c i rest gs xs [(g, x)])
+    | some b =>
+      let (fixed, ys) := listedFrom c i rest gs xs
+      if fixed && !b then (true, ys) else (fixed, (.lit b, x) :: ys)
+  | _, _ => (true, [])
+
+def listed (c : Cube) (gs : List Bit) (xs : List Sv) := (listedFrom c 0 c.doms gs xs).2
+
+theorem listed_eq (c : Cube) (gs : List Bit) (xs : List Sv) :
+    listed c gs xs = match picked c gs xs with
+      | some ss => ss.map fun s => (Bit.lit true, s)
+      | none => (gs.map (Bit.now c)).zip xs := by
+  suffices ∀ off, listedFrom c off (c.doms.drop off) gs xs = (match picked c gs xs with
+      | some ss => (true, ss.map fun s => (Bit.lit true, s))
+      | none => (false, (gs.map (Bit.now c)).zip xs)) by
+    unfold listed
+    rw [show c.doms = c.doms.drop 0 from rfl, this]
+    cases picked c gs xs <;> rfl
+  induction gs generalizing xs with
+  | nil => intro; rfl
+  | cons g gs ih =>
+    intro off
+    cases xs with
+    | nil => rfl
+    | cons x xs =>
+      simp only [listedFrom, drop_position, bitAt_drop, ih, guardedFrom_eq, picked,
+        List.map_cons, List.zip_cons_cons, Bit.now]
+      cases g.known c with
+      | none => rfl
+      | some b => cases b <;> cases picked c gs xs <;> rfl
 
 /-- The elements of a list whose length is known. -/
 def Sv.elems (c : Cube) (s : Sv) : Option (List Sv) :=

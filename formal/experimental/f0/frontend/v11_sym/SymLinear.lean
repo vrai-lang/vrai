@@ -190,6 +190,43 @@ from the first value, since every score may be negative. -/
 /-- The greatest `a · z` over a domain. -/
 def overDomain (a : Int) (vs : List V) : Option Int := overBy (fun v => a * num v) vs
 
+/-- Multiplication preserves order for nonnegative coefficients and
+reverses it otherwise. Scale the extremum only once per finite domain. -/
+private def scaleExtremum (a : Int) : List V → Option Int
+  | [] => none
+  | v :: vs => some (a * (if 0 ≤ a then
+      vs.foldl (fun z w => max z (num w)) (num v)
+    else
+      vs.foldl (fun z w => min z (num w)) (num v)))
+
+@[csimp] theorem overDomain_scale : @overDomain = @scaleExtremum := by
+  funext a vs
+  rw [overDomain, overBy_scan]
+  cases vs with
+  | nil => rfl
+  | cons v vs =>
+    simp only [overByScan, scaleExtremum, Option.some.injEq]
+    split
+    · rename_i pos
+      have step (x y : Int) : max (a * x) (a * y) = a * max x y := by
+        rcases Int.le_total x y with h | h
+        · rw [Int.max_eq_right h, Int.max_eq_right (Int.mul_le_mul_of_nonneg_left h pos)]
+        · rw [Int.max_eq_left h, Int.max_eq_left (Int.mul_le_mul_of_nonneg_left h pos)]
+      generalize num v = z
+      induction vs generalizing z with
+      | nil => rfl
+      | cons w ws ih => rw [List.foldl_cons, List.foldl_cons, step, ih]
+    · rename_i neg
+      have nonpos : a ≤ 0 := by omega
+      have step (x y : Int) : max (a * x) (a * y) = a * min x y := by
+        rcases Int.le_total x y with h | h
+        · rw [Int.min_eq_left h, Int.max_eq_left (Int.mul_le_mul_of_nonpos_left nonpos h)]
+        · rw [Int.min_eq_right h, Int.max_eq_right (Int.mul_le_mul_of_nonpos_left nonpos h)]
+      generalize num v = z
+      induction vs generalizing z with
+      | nil => rfl
+      | cons w ws ih => rw [List.foldl_cons, List.foldl_cons, step, ih]
+
 theorem overDomain_sound {a v vs h} (e : overDomain a vs = some h) (m : v ∈ vs) : a * num v ≤ h :=
   overBy_sound (f := fun v => a * num v) e m
 
@@ -338,6 +375,45 @@ theorem overAll_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {n ts h}, c.overAll
       simp only [tsum]; omega
 
 def Cube.overTerms (c : Cube) (ts : List (Int × Nat)) : Option Int := c.overAll ts.length ts
+
+/-- Walk ascending cells once, keeping the suffix at the current index
+for repeated cells. On a mark, let `overAll` group the remaining marks
+using the original domains and remaining term count. -/
+private def boundsFrom (c : Cube) (off : Nat) (ds : List Dom) : List (Int × Nat) → Option Int
+  | [] => some 0
+  | (a, i) :: ts =>
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    let add := fun (bound : Option Int) => match bound with
+      | some h => match boundsFrom c i rest ts with
+        | some s => some (h + s)
+        | none => none
+      | none => none
+    match nth rest 0 with
+    | some (.mark ..) => c.overAll (ts.length + 1) ((a, i) :: ts)
+    | some (.fin vs) => add (tighter (overDomain a vs) (overFacts a i c.facts))
+    | _ => add (overFacts a i c.facts)
+
+private def boundScan (c : Cube) := boundsFrom c 0 c.doms
+
+@[csimp] theorem overTerms_scan : @Cube.overTerms = @boundScan := by
+  funext c ts
+  suffices ∀ off, c.overAll ts.length ts = boundsFrom c off (c.doms.drop off) ts from this 0
+  induction ts with
+  | nil => intro off; rfl
+  | cons t ts ih =>
+    obtain ⟨a, i⟩ := t
+    intro off
+    have rest : (if off ≤ i then (c.doms.drop off).drop (i - off) else c.doms.drop i) =
+        c.doms.drop i := by
+      split
+      · rw [List.drop_drop, show off + (i - off) = i by omega]
+      · rfl
+    have cell : nth (c.doms.drop i) 0 = nth c.doms i := by
+      simp only [nth_get, List.getElem?_drop, Nat.add_zero]
+    simp only [List.length_cons, boundsFrom, rest, cell, Cube.overAll, Cube.overTerm, ← ih]
+    cases nth c.doms i with
+    | none => rfl
+    | some d => cases d <;> rfl
 
 theorem overTerms_sound {c : Cube} {ρ} (sat : c.Sat ρ) {ts h} (e : c.overTerms ts = some h) : tsum ρ ts ≤ h :=
   overAll_sound sat e
@@ -489,6 +565,26 @@ def Cube.le (c : Cube) (a b : Atom) : Sx Bool := c.decide (a.sub b)
 /-- `a < b` -/
 def Cube.lt (c : Cube) (a b : Atom) : Sx Bool := c.decide ((a.sub b).add (.const 1))
 
+/-- A true comparison of constants already has an interval proof. If
+it fails, still consult the facts before trying the complement. -/
+@[inline] private def leConstants (c : Cube) (a b : Atom) : Sx Bool :=
+  if a.ts.isEmpty && b.ts.isEmpty && decide (a.k ≤ b.k) then .ok true
+  else c.decide (a.sub b)
+
+@[csimp] theorem le_constants : @Cube.le = @leConstants := by
+  funext c a b
+  rcases a with ⟨k, _ | _⟩ <;> rcases b with ⟨l, _ | _⟩ <;> try rfl
+  unfold leConstants Cube.le
+  split
+  · rename_i h
+    simp at h
+    have bound : c.entails ((Atom.mk k []).sub ⟨l, []⟩) = true := by
+      simp [Cube.entails, Cube.overTerms, Cube.overAll, Atom.sub, Atom.add, Atom.scale,
+        show isZero (-1) = false from rfl, scaleTerms, addTerms, Int.neg_mul,
+        ile_iff.mpr (show k + -l ≤ 0 by omega)]
+    simp [Cube.decide, bound]
+  · rfl
+
 theorem bool_ext {a b : Bool} (h : a = true ↔ b = true) : a = b := by
   cases a <;> cases b <;> simp_all
 
@@ -505,7 +601,7 @@ theorem lt_agrees {c : Cube} {a b ρ} (sat : c.Sat ρ) :
     rw [ile_iff, ilt_iff, add_eval, sub_eval, const_eval]; omega)] at h
 
 /-- The overflow check of `fit`. -/
-def Cube.fit (c : Cube) (signed : Bool) (w : Nat) (a : Atom) : Sr :=
+@[inline] def Cube.fit (c : Cube) (signed : Bool) (w : Nat) (a : Atom) : Sr :=
   (c.le (.const (lowest signed w)) a).bind fun
     | false => .fault
     | true => (c.le a (.const (highest signed w))).bind fun

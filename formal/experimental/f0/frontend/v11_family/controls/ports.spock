@@ -1,0 +1,47 @@
+// Status and permission share constructor tags in the decoded program.
+type Port;
+type Status = | Idle | Busy | Offline
+type Permission = | Deny | Allow
+
+struct State {
+    status: Status,
+    permission: Map<Port, Permission>,
+    active: Map<Port, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            status: Idle,
+            permission: { p -> Deny for p: Port },
+            active: { p -> false for p: Port },
+        }
+    }
+
+    action next(self) -> State {
+        any p: Port, grant: Permission {
+            any {
+                {
+                    require !self.active[p];
+                    Self { ..self, status: Busy, permission: self.permission.update(p, grant) }
+                },
+                {
+                    require grant == Allow;
+                    require self.permission[p] == grant;
+                    Self { ..self, active: self.active.update(p, true) }
+                },
+            }
+        }
+    }
+
+    fn permitted(self) -> Bool {
+        all p: Port { self.active[p] ==> self.permission[p] == Allow }
+    }
+}
+
+model ports {
+    type Port = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::permitted];
+}

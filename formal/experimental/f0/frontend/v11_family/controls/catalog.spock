@@ -1,0 +1,50 @@
+// An editor signs when publishing a verified entry.
+type Editor;
+type Entry;
+
+struct State {
+    published: Map<Entry, Bool>,
+    verified: Map<Editor, Bool>,
+    signed: Map<Editor, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            published: { e -> false for e: Entry },
+            verified: { i -> false for i: Editor },
+            signed: { i -> false for i: Editor },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Editor {
+            any {
+                Self { ..self, verified: self.verified.update(i, true) },
+                any selected: Entry {
+                    require self.verified[i];
+                    Self {
+                        ..self,
+                        published: {
+                            e -> if e == selected { self.verified[i] } else { self.published[e] }
+                            for e: Entry
+                        },
+                        signed: self.signed.update(i, true),
+                    }
+                },
+            }
+        }
+    }
+
+    fn recorded(self) -> Bool {
+        all i: Editor { self.signed[i] ==> self.published != { e -> false for e: Entry } }
+    }
+}
+
+model catalog {
+    type Entry = {first, second};
+    type Editor = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}

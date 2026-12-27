@@ -96,6 +96,47 @@ def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
 def rest (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
   (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) && graphs c j j.duties p.dead
 
+private theorem graphs_append {c j ds es xs ys}
+    (left : graphs c j ds xs = true) (right : graphs c j es ys = true) :
+    graphs c j (ds ++ es) (xs ++ ys) = true := by
+  induction ds generalizing xs with
+  | nil => cases xs with
+    | nil => exact right
+    | cons => cases left
+  | cons d ds ih =>
+    cases d with
+    | initial p | invariant p =>
+      simp only [List.cons_append, graphs, Bool.and_eq_true] at left ⊢
+      exact ⟨left.1, ih left.2⟩
+    | step => exact ih left
+    | live p =>
+      cases xs with
+      | nil => cases left
+      | cons x xs =>
+        unfold graphs at left
+        split at left <;> try contradiction
+        rename_i f e
+        simp only [List.cons_append, graphs, e, Bool.and_eq_true] at left ⊢
+        exact ⟨left.1, ih left.2⟩
+
+/-- Reduce the two halves in separate declarations. Only live duties
+consume a product, so the two lists need different cut positions. -/
+def portion (first : Bool) (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
+  (c.at_ k).any fun j =>
+    let i := j.duties.length / 2
+    let left := j.duties.take i
+    let n := left.countP fun d => d matches .live _
+    if first then c.base.starts.any (admitted c.context none) && graphs c j left (p.dead.take n)
+    else graphs c j (j.duties.drop i) (p.dead.drop n)
+
+theorem rest_halves {c k p} (l : portion true c k p = true) (r : portion false c k p = true) :
+    rest c k p = true := by
+  cases e : c.at_ k with
+  | none => simp [portion, e] at l
+  | some j =>
+    simp only [portion, rest, e, Option.any_some, Bool.false_eq_true, ite_false, ite_true, Bool.and_eq_true] at l r ⊢
+    exact ⟨l.1, by simpa only [List.take_append_drop] using graphs_append l.2 r⟩
+
 end SuffixQ
 
 open SuffixQ in

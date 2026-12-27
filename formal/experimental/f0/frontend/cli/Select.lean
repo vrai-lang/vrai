@@ -238,9 +238,34 @@ def startPieces (s : Subject) (cert : Certificate) : Option Json := do
   guard found
   pure (toJson parts)
 
+/-- Cut a large initializer at the first choice. Each piece records the
+number of alternatives and the number of starts they produce. Only use
+the existing literal for the raw output when compaction removed nothing. -/
+def loadPieces (s : Subject) : Option Json := do
+  let p := s.context.base
+  guard (s.listing.isSome && p.starts.length > 1024)
+  let (_, c) ← (F0.V11.Loads.choiceOf s.graph s.model p).toOption
+  let mut parts := #[]
+  let mut size := 0
+  let mut count := 0
+  let mut total := 0
+  for x in c.values do
+    let .done vs false := c.run p.prog [x] | none
+    size := size + vs.length
+    count := count + 1
+    if size >= 512 then
+      parts := parts.push (count, size)
+      total := total + size
+      size := 0
+      count := 0
+  if count > 0 then parts := parts.push (count, size)
+  guard (total + size == p.starts.length && parts.size > 1)
+  pure (toJson parts)
+
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
-def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false) : IO Unit := do
+def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false)
+    (suffixCandidates : List (Occurrence × Json) := []) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
@@ -250,14 +275,32 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole => finish (("layeredBehavior", toJson layeredBehavior) ::
-      (startPieces s cert).toList.map fun pieces => ("starts", pieces))
+  | .whole =>
+    -- Only hints for dividing replay. Keep the products and actual paths in temporal.json.
+    let suffixes := suffixCandidates.filter fun (_, p) => (p.getObjVal? "suffixes").isOk
+    let suffixKeys := suffixes.map fun (k, _) => F0.V11.occurrenceKey k
+    let loopSizes := suffixes.flatMap fun (_, p) =>
+      let ways := ((p.getObjVal? "ways").bind Json.getArr?).toOption.getD #[]
+      ways.toList.zipIdx.filterMap fun (row, i) => do
+        let loop ← (row.getArrVal? 1).toOption
+        let states ← ((loop.getObjVal? "states").bind Json.getArr?).toOption
+        guard (states.size > 1)
+        return (i, states.size)
+    let parts := (startPieces s cert).toList.map fun pieces => ("starts", pieces)
+    let parts := if s.behaving.isSome then
+      ("suffixKeys", toJson suffixKeys) :: ("loopSizes", toJson loopSizes) :: parts else parts
+    finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
-    finish [("depth",toJson depth)]
+    let more := [("depth",toJson depth)]
+    if depth > 0 then
+      if let some cuts := loadPieces s then
+        -- The proof reads the choice from the source graph itself.
+        if (← Report.composed).isNone then return ← finish (("loads", cuts) :: more)
+    finish more
 
 /-- A trace whose last step fails. It has a file and a statement of its own. -/
 def certifyStep (s : Subject) (cert : StepCertificate) : IO Unit := do
@@ -672,9 +715,7 @@ private def layered (c : TemporalContext) (states : List V) (holding : List F0.V
     every judged map, and reconstructs every clause's marked graph. -/
 private def quotientRequests (f : F0.V11.FairContext) (states : List V)
     (rs : List F0.V11.FairRefined) : List (Occurrence × Json) :=
-  rs.filterMap fun r => do
-    let p ← F0.V11.Search.quotientFair f states searchable r
-    pure (r.refined.at_, p.toJson)
+  F0.V11.Search.quotientFair f states searchable rs
 
 private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List V) (ms : Nat)
     (proofs requests : List (Occurrence × Json)) : IO Bool := do
@@ -690,6 +731,20 @@ private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List 
     then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
   certify s ⟨s.model,none,states⟩ ms
   return true
+
+/-- The ordinary temporal claim can check one always body from every
+state. A cycle may have no decreasing layers, but admit a bounded
+quotient after stopping the walk at the response goal. -/
+private def groupedCycles (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT) :
+    List (Occurrence × Json) := Id.run do
+  let eligible := holding.filter fun j => (F0.V11.Search.Linear.responseGoal j.form).isSome
+  if eligible.isEmpty then return []
+  let some space := F0.V11.Search.Linear.spaceOf c states | return []
+  let some ways := F0.V11.Search.Linear.waysOf c space true | return []
+  return eligible.filterMap fun j => do
+    let p ← F0.V11.Search.Linear.responseProof c space ways j j.form searchable
+    guard (p.arcs.length ≤ arcs)
+    pure (j.at_, p.toJson.setObjVal! "suffix" (toJson true))
 
 /-- A claim that decides a property or a request whose spec states a fairness, if there is one to be had: a fair
     behavior on which the first of them fails, or a proof for each that holds. Only one that the engine has the same
@@ -738,6 +793,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     let requests := match keeping with
       | some (f, rs) => quotientRequests f states rs
       | none => []
+    let proofs := if proofs.isEmpty && keeping.isNone then groupedCycles c states holding else proofs
     if proofs.isEmpty && requests.isEmpty then
       let why := if keeping.any (!·.2.isEmpty) then "no layered proof or fair quotient selected"
         else "no layered proof selected"
@@ -1136,7 +1192,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       if !requests.isEmpty then
         write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
       let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
-      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
+      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty) proofs
       return true
     -- A cycle need not have a fair stutter. If layers gave no proof,
     -- try the same bounded suffix search as for an explicit leads_to.
@@ -1240,6 +1296,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
   -- A search tree must be in order.
   certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
+    (suffixCandidates := proofs)
   return true
 
 /-- A claim that covers the symmetry of the model, by one representative of each orbit. The states that they stand for

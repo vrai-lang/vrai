@@ -296,7 +296,10 @@ def prog : Expr := mkApp (mkConst ``Program.prog) (mkApp (mkConst ``Context.base
 uses the same concatenation for the group and the proof of its outputs. -/
 partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM (Expr × Result) := do
   let action := mkApp (mkConst ``group) prog
-  if xs.length ≤ grain then
+  -- Alternatives of one choice share the same prefix and environment.
+  -- Let the kernel reuse their reductions across a wider block than a
+  -- subtree of unrelated states, then release them before the next block.
+  if xs.length ≤ 64 then
     let args := toExpr xs
     return (args, ← literal name (mkApp action args) (group p xs))
   let (ys, zs) := xs.splitAt (xs.length / 2)
