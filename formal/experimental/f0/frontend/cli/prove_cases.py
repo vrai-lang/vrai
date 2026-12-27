@@ -229,6 +229,10 @@ model m {
              "t.0 == k && t.1 == i", "t.0 == k", 4),
             (stages.with_name("clerks.spock"), "clerks", "Worker", "2", "vacant",
              "require i == j;", "require true;", 4),
+            # Two workers over seven fixed desks give 16,384 possible
+            # assignments. The replay keeps only the empty assignment.
+            (stages.with_name("clerks.spock"), "office", "Worker", "2", "cleared",
+             "require i == j;", "require true;", 3),
             (stages.with_name("ranks.spock"), "ranks", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
