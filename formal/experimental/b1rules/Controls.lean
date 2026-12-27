@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def quantChoiceOne : Graph := graph% "quantChoiceOne"
+def quantChoiceOneCtx := ((ready quantChoiceOne "toggle").get (by decide +kernel)).1
+
+theorem quantChoiceOne_translates : Translates quantChoiceOne "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantChoiceOne "toggle").get (by decide +kernel)) (by rfl')
+theorem quantChoiceOne_masked : SourceSem.step quantChoiceOneCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantChoiceOne_fault : SourceSem.step quantChoiceOneCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def quantChoiceRange : Graph := graph% "quantChoiceRange"
 def quantChoiceRangeCtx := ((ready quantChoiceRange "toggle").get (by decide +kernel)).1
 

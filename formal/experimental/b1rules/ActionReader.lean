@@ -63,7 +63,7 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       return most (← es.mapM (action read calls d env)) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.set [item]) _)) _] body) _ => do
-      let (v,q) ← Extension.read env [] true 127 item
+      let (v,q) ← choiceItem env item
       guard (decide (q.height ≤ 255))
       let bs ← Lex.extend env.vars ⟨x.text,x.span,v.kind⟩
       return max (2*q.expanded+2) (← boundCost read (action read calls d) {env with vars := bs} body) + 1
@@ -188,10 +188,9 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       exact mono (ih g h one) (underMost mem)
     · next x p q a r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-      obtain ⟨⟨v,size⟩,lex,_,room,bs,step,n,body,rfl⟩ := hit
+      obtain ⟨⟨v,size⟩,lex,_,_,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
-      obtain ⟨t,em⟩ := Extension.compile (mode := .method cs) (S.fields g).1 h lex
-        (of_decide_eq_true room) (w := none) (by decide)
+      obtain ⟨t,em⟩ := choiceItemCompile (S.fields g).1 h lex none (by decide)
       obtain ⟨_,_,seed⟩ := h.seed step ((em.uniform h).known (2*size.expanded) (Nat.le_refl _))
         (.inl rfl)
       exact drawScalar h step em (boundWalk S (fun g h hit => ih g h hit)
