@@ -415,7 +415,7 @@ private theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
     rw [cmp_eq.mpr rfl] at this
     cases this
 
-private theorem fixed_mem (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
+theorem fixed_mem (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
     (a : FixedMembers s xs) (b : FixedMembers s ys)
     (h : ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)) : ∀ x, x ∈ xs ↔ x ∈ ys :=
   fun x => ⟨fun m => (h x x (still_rel W (a o x m))).mp m, fun m => (h x x (still_rel W (b o x m))).mpr m⟩

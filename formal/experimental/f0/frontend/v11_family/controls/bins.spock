@@ -1,0 +1,39 @@
+// A shared lock can close only after every bin has been emptied.
+type Node;
+type Item = | Letter | Parcel
+
+struct State {
+    bins: Map<Node, Set<Item>>,
+    closed: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { bins: {n -> {} for n: Node}, closed: false }
+    }
+
+    action next(self) -> State {
+        any {
+            self,
+            any n: Node {
+                require !self.closed;
+                Self { ..self, bins: self.bins.update(n, {Letter}) }
+            },
+            {
+                require {self.bins[n] for n: Node}.flatten().is_empty();
+                Self { ..self, closed: true }
+            },
+        }
+    }
+
+    fn clear(self) -> Bool {
+        all n: Node { self.closed ==> self.bins[n].is_empty() }
+    }
+}
+
+model bins {
+    type Node = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::clear];
+}

@@ -144,6 +144,7 @@ under Lean's default heartbeat limit.
 | --- | --- |
 | `FamilyShape` | what a view is, and that a view on one atom more is among finitely many (`ext`) |
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
+| `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
 | `FamilyPoint` | a retained worker has the same one-worker view |
@@ -181,6 +182,19 @@ order and duplicates. It does not apply to sets of terminals.
 The CLI recipe `prove-cutoff` checks the invariant that every badge used
 at a terminal was issued there. Letting one terminal use a badge issued
 at another breaks that invariant with two terminals.
+
+### Collecting a set from every worker
+
+For `{self.bins[n] for n: Node}.flatten()`, an item occurs in a view
+exactly when some retained node holds it. Lean proves this for any local
+expression that checks as a set of fixed values, including when different
+nodes hold identical sets. An empty union stays empty. A nonempty union
+needs one owner to witness nonemptiness. A fault or gap while collecting
+rows needs the first failing node, since the view preserves worker order.
+
+The CLI recipe `prove-cutoff` checks a shared lock that can close only
+if every bin is empty. A copy that tests for just one empty bin can close
+while another bin holds a letter.
 
 ### Matching a local enum
 

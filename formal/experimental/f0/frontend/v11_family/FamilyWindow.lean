@@ -1,4 +1,4 @@
-import FamilyExpr
+import FamilyRows
 
 /-!
 # Quantifiers and actions on a view
@@ -163,6 +163,11 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | n + 1, Γ, e => match e with
     | .lit (.bool true) => some ⟨some 0, none, 0⟩
     | .lit (.bool false) => some ⟨none, some 0, 0⟩
+    | .op .isEmpty [rowUnion e] => match n with
+      | m + 4 => match setHint (inf m (.atom :: Γ)) e with
+        | some (.set s) => if s.whole && chk m (.atom :: Γ) e (.set s) then some ⟨some 0, some 1, 1⟩ else none
+        | _ => none
+      | _ => none
     | .op .isEmpty [a] => match inf n Γ a with
       | some (.set .atom) => some (cardWidth 0)
       | _ => if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
@@ -539,6 +544,46 @@ private theorem size_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Cor
       simp; omega
   | _ => rfl
 
+/-- Any retained owner refutes emptiness. Failures need at most the first
+worker where a row could not be evaluated. -/
+private theorem empty_rows {n Γ e s} (o : Sh.whole s = true) (h : chk n (.atom :: Γ) e (.set s) = true) :
+    Shows P N Γ (n + 5) (.op .isEmpty [rowUnion e]) ⟨some 0, some 1, 1⟩ := by
+  intro k le env
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 5 := ⟨k - 5, by omega⟩
+  let f := fun M (vs : List V) (v : V) => eval (P M) k (v :: vs) (fill M e)
+  have agree : ∀ is vs, Win N is → RelAll N is Γ env vs → RowsRel N is s (f N env) (f is.length vs) :=
+    fun _ _ W R j i at_ => chk_rel W h k (by omega) _ _
+      ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩
+  simp only [empty_eval, eval_rows]
+  rcases rows_cases (N := N) (f := f N env) with ⟨xs, all⟩ | ⟨fail, i, hi, _, stop⟩
+  · change Seen N Γ env (Wd.lim ⟨some 0, some 1, 1⟩ ((rowSets N (f N env)).bind (atMost 0))) fun is vs =>
+      SameR (Rel N is .bool) ((rowSets N (f N env)).bind (atMost 0)) ((rowSets is.length (f is.length vs)).bind (atMost 0))
+    rw [all.eval]
+    cases xs with
+    | nil =>
+      refine Seen.always (k := 0) fun is vs W R => ?_
+      obtain ⟨ys, eval, own⟩ := all.view W o (agree _ _ W R)
+      have empty : ys = [] := by
+        refine List.eq_nil_iff_forall_not_mem.mpr fun x m => ?_
+        obtain ⟨i, member, owner⟩ := (own x).mp m
+        exact List.not_mem_nil ((all.mem x).mpr ⟨i, W.small i member, owner⟩)
+      rw [eval, empty]
+      exact ⟨true, rfl, rfl⟩
+    | cons x xs =>
+      obtain ⟨i, hi, owner⟩ := (all.mem x).mp List.mem_cons_self
+      refine ⟨1, [i], rfl, by simp [hi], fun is W sub vs R => ?_⟩
+      obtain ⟨ys, eval, own⟩ := all.view W o (agree _ _ W R)
+      have m := (own x).mpr ⟨i, sub i List.mem_cons_self, owner⟩
+      rw [eval]
+      cases ys with
+      | nil => cases m
+      | cons => exact ⟨false, rfl, rfl⟩
+  · have lim : Wd.lim ⟨some 0, some 1, 1⟩ ((rowSets N (f N env)).bind (atMost 0)) = some 1 := by
+      cases e : rowSets N (f N env) <;> first | rfl | exact (fail ⟨_, e⟩).elim
+    rw [lim]
+    refine ⟨1, [i], rfl, by simp [hi], fun is W sub vs R => ?_⟩
+    exact (stop W (sub i List.mem_cons_self) (agree _ _ W R)).bind fun _ _ h => h.elim
+
 private theorem chk_shows {n Γ e} (c : chk n Γ e .bool = true) :
     Shows P N Γ n e ⟨some 0, some 0, 0⟩ := by
   intro k le env
@@ -563,7 +608,13 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
       exact Seen.always (k := 0) fun _ _ _ _ => ⟨false, rfl, rfl⟩
-    · rename_i a
+    · split at h <;> try cases h
+      split at h <;> try cases h
+      split at h <;> cases h
+      rename_i ok
+      have ok := Bool.and_eq_true_iff.mp ok
+      exact empty_rows ok.1 ok.2
+    · rename_i a _
       split at h
       · cases h
         rename_i info
