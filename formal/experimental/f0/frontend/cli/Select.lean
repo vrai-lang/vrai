@@ -1096,7 +1096,9 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     -- One state predicate under eventually needs only one temporal bit.
     let holding := c.judged.filter fun j => word j.at_ == "holds" && match j.form with
       | .eventually p => p.still
-      | _ => false
+      | f => f.conjuncts.all (fun
+          | .leadsTo p q => p.still && q.still
+          | _ => false) && requiredArcs f (Thunk.mk fun _ => 1) ≤ arcs
     if holding.isEmpty then
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
       return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks

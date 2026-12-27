@@ -573,6 +573,12 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   each concrete marked edge in pieces and checks the proposed order under
   the existing fair refinement or behavior claim. A cycle in the smaller
   graph cannot refute the request. See `just exercise-some` group `fair_quotient`.
+* With expanded fairness the selector can also try a conjunction of `leads_to(P, Q)` responses with
+  state predicates. When changes can cycle, it groups states by atom values and stutter marks alone.
+  Each concrete state must have a path to a stutter where every fair action is disabled for this search
+  to supply a continuation. The product checks the entire property, including every quantified instance.
+  Other occurrences can remain open. See the `temporal_quotient`, `layered_behavior` and `cyclic_response`
+  groups of `just exercise-some`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
