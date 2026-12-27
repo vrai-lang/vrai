@@ -654,7 +654,11 @@ with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
 `Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
 a missing half returns `None` from the callback. The enclosing `map`
-therefore returns `Some(None)`.
+therefore returns `Some(None)`. Following Spock's `try_op` and `compatible`,
+`?` requires an exact error type match (`Nat`, ranges and `Int` do not
+convert), `Result` types do not implicitly coerce in either parameter, and
+an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
+payload type; explicit `Err(...)` still coerces its argument.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
