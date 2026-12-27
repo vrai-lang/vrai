@@ -164,6 +164,19 @@ def slot_values(paths: dict[str, Path]) -> str:
     return "slot values\tbounded payload proved, overflow refused"
 
 
+def set_records(paths: dict[str, Path]) -> str:
+    """A symbolic field may select a member, but it may not fill a gap in the domain."""
+    row = dict(entry=str((HERE / "controls/set_records.spock").relative_to(prove["ROOT"])), adds="-", model="send",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"symbolic record: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "invalid"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "invalid", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"unexpected record: {found}")
+    return "set records\tsymbolic member proved, missing key refused"
+
+
 def sequence_frame(paths: dict[str, Path]) -> str:
     """Preserve the quantified predicate only across the unrelated write."""
     row = dict(entry=str((HERE / "controls/sequence_frame.spock").relative_to(prove["ROOT"])), adds="-",
@@ -288,6 +301,7 @@ def main() -> None:
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
     lines.append(slot_values(paths))
+    lines.append(set_records(paths))
     lines.append(sequence_frame(paths))
     lines.append(split_assertion(paths))
     lines.append(switches(paths))

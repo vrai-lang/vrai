@@ -1,0 +1,43 @@
+// The writer has to compare a symbolic message ID with both sides of a gap.
+const IDS: Set<Int> = {0, 2};
+
+struct Message {
+    id: Int,
+    ack: Bool,
+}
+
+struct State {
+    id: Int,
+    seen: Set<Message>,
+}
+
+impl State {
+    action init() -> State {
+        State { id: 2, seen: {} }
+    }
+
+    action send(self) -> State {
+        require self.id == 2;
+        Self { ..self, seen: {Message { id: self.id, ack: true }} }
+    }
+
+    action invalid(self) -> State {
+        require self.id == 2;
+        Self { ..self, seen: {Message { id: self.id - 1, ack: true }} }
+    }
+
+    fn valid(self) -> Bool {
+        self.id == 2 && all m in self.seen { m.id in IDS }
+    }
+}
+
+model send {
+    init = State::init;
+    next = State::send;
+    invariants = [State::valid];
+}
+
+model invalid {
+    ..send;
+    next = State::invalid;
+}

@@ -1645,24 +1645,23 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     let put := fun (σ : Array (Option Sv)) (g : Bit) (s : Sv) => match g with
       | .cell i => σ.set! i (some s)
       | .lit _ | .any _ => σ
+    let fixedKeys := xs.all (· matches .val _)
     if sameSlots c (c.same sameDepth) pat s then
       -- Keep the selectors and the payload cells together. Reading the
       -- concrete list here would split every unchanged collection on length.
       let σ := gs.foldl (fun σ g => put σ g g.sv) σ
       xs.foldl (init := .ok σ) fun r x => r.bind fun σ => fitting c x x σ
-    else if xs.all fun | .val _ => true | _ => false then match s.setOf c with
-      | some (hs, ws) =>
-        -- A key outside a proposed universe must be absent, even if all
-        -- the keys that do have bits could be fitted successfully.
-        let keys := xs.filterMap fun | .val u => some u | _ => none
-        match (hs.zip ws).find? (fun (h, w) => match h with
-          | .any _ => true
-          | .lit false => false
-          | _ => !F0.V11.mem w keys) with
-        | some (.lit true, _) => .fault
-        | some (h, _) => Bit.ask c h
-        | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
-      | none => undecided c [s]
+    else if let some (hs, ws) := (if fixedKeys then s.setOf c else none) then
+      -- A key outside a proposed universe must be absent, even if all
+      -- the keys that do have bits could be fitted successfully.
+      let keys := xs.filterMap fun | .val u => some u | _ => none
+      match (hs.zip ws).find? (fun (h, w) => match h with
+        | .any _ => true
+        | .lit false => false
+        | _ => !F0.V11.mem w keys) with
+      | some (.lit true, _) => .fault
+      | some (h, _) => Bit.ask c h
+      | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
     else if let some width := queueWidth xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
@@ -1677,7 +1676,10 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
             match slots[i * width + tag]? with
             | some (g, x) => fitting c x y (put σ g (bool true))
             | none => .fault
-    else if keyedEntries xs then match s.elems c with
+    -- A returned set can have a known order but symbolic fields. Match
+    -- those entries against the fixed keys in order, asking for bounds
+    -- through the same equality check as any other literal pattern.
+    else if fixedKeys || keyedEntries xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
         -- Only a matching row consumes an entry. Every entry must fit, and the
