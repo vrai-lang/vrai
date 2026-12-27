@@ -440,7 +440,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
-| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. A claim by the one reading of the fairness has `propertyB` instead, which checks the whole product in one piece |
+| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. For expanded fairness, `checkedPropertyB` checks one or more ordinary products with `propertyB` or checks every conjunct from every state with `sat_suffixes` |
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
@@ -594,7 +594,17 @@ and constrained readers can expand a finite `all` or `exists` around temporal op
 older reader leaves open. The source fixes every domain and each predicate's captured values. For example,
 `all i in 0..2 { eventually(fn(s: State) { s.n == i }) }` allows the two visits to happen at different times.
 Empty expansions, failed domain evaluations and bound predicates of two states stay open. The original property
-keeps one source position and needs evidence for the whole formula. See `bound_properties` in `just exercise-some`.
+keeps one source position and needs evidence for the whole formula.
+
+For a conjunction of one-state `leads_to(p, q)` and `always(eventually(q))` formulas, including a finite
+`all`, the experimental behavior checker can use one smaller product per conjunct. It checks
+`p ==> eventually(q)` or `eventually(q)` from **every** reachable state. Each product uses the full
+source fairness. The kernel checks a fair continuation from every state and requires every conjunct
+in source order. If this suffix check is unavailable and a single product exceeds the bound, the selector
+can use one ordinary product per conjunct, each checked from the initial states. This also works beside an
+unsupported property, which stays open. Suffix search coalesces identical steps with identical fairness marks. Replay checks every
+concrete step. All products for one property together must fit the 1,250-arc limit. The search still
+needs at most 512 states. See `bound_properties` in `just exercise-some`.
 
 A weak fairness request in `properties` can be checked on the unconstrained behavior route if each changing
 result disables the same action instance. The reader checks this at each state used for the proof or lasso.

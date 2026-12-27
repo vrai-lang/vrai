@@ -620,7 +620,7 @@ private def unread (plan : F0.Loading.Plan) (model why : String) (ks : List Occu
 
 /-- A statewise proof may start the body of an outer always at every state instead of
     tracking that operator from the initial states. Both products have the same arc budget.
-    The one-piece behavior checker only accepts the original product. -/
+    A behavior proof can instead check a conjunction of such suffixes. -/
 def statewiseProof (c : TemporalContext) (states : List V) (j : F0.V11.JudgedT)
     (p : F0.V11.Proof) : Option Json := do
   if p.arcs.length ≤ arcs then return p.toJson
@@ -1001,6 +1001,23 @@ private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
     (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
   else 0
 
+/-- Check each recurring duty from every state. The bound is for the sum
+over the original property, including all the instances of a binder. -/
+private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Space) (ways : F0.V11.Map F0.V11.Way)
+    (j : F0.V11.JudgedT) : Option Json := do
+  -- Several enabled actions may give the same marked step, including a
+  -- stutter. Replay still checks every concrete successor with Product.tight.
+  let space := { space with next := space.next.map fun row => row.toList.eraseDups.toArray }
+  let mut left := arcs
+  let mut parts := #[]
+  for part in j.form.conjuncts do
+    let .always body := part.plain | none
+    let p ← F0.V11.Search.Linear.judge c space ways j body space.states.toList
+    guard (p.arcs.length ≤ left)
+    left := left - p.arcs.length
+    parts := parts.push (Json.mkObj [("nodes", p.nodes.toJson toJson), ("empty", p.empty.toJson)])
+  return Json.mkObj [("ways", ways.toJson F0.V11.Way.toJson), ("suffixes", .arr parts)]
+
 /-- Try the conjunction as separate products only where the combined recurrence or
     response product is too large. The arc budget belongs to the source occurrence. -/
 private def separateProducts (verdict : F0.V11.JudgedT → F0.V11.Search.FoundT)
@@ -1063,11 +1080,17 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       certifyMap (claim (.violation cert.states cert.failure)) cert
       return true
   let some ms ← sample s states.toArray | return false
-  let ways := F0.V11.Search.waysOf c.temporal states
-  let verdict := F0.V11.Search.Linear.verdicts c.temporal states
+  let ways := Thunk.mk fun _ => F0.V11.Search.waysOf c.temporal states
+  let found := do
+    let space ← F0.V11.Search.Linear.spaceOf c.temporal states
+    pure (space, ← F0.V11.Search.Linear.waysOf c.temporal space)
+  let verdict := F0.V11.Search.Linear.inSpace c.temporal found fun j =>
+    F0.V11.Search.judge c.temporal states ways.get j
   let reached := Thunk.mk fun _ => match F0.V11.Search.exploreR c.refined searchable with
     | .closed vs => vs.length
     | _ => 0
+  -- Mixed histories and pending refinements keep their existing routes.
+  let recurring := lists.owed.isEmpty && lists.asked.all (·.2.judged)
   let mut gaps := []
   let mut proofs : List (Occurrence × Json) := []
   for j in c.judged do
@@ -1075,6 +1098,11 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     let key := s!"properties@{j.at_.position}[{j.at_.index}]"
     if word j.at_ == "holds" then
       let least := requiredArcs j.form reached
+      if recurring && least > 0 && j.form.conjuncts.length > 1 then
+        if let some (space, paths) := found then
+          if let some proof := suffixProof c.temporal space paths j then
+            proofs := proofs ++ [(j.at_, proof)]
+            continue
       if least > arcs then
         match separateProducts verdict j with
         | .ok ps => proofs := proofs ++ [(j.at_,ps)]
@@ -1094,7 +1122,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   if (failingFair s c.fair).isNone then
     for r in c.goals do
       unless ["holds","fails"].contains (word r.refined.at_) do continue
-      match F0.V11.Search.judgeF c.fair states ways r.fair with
+      match F0.V11.Search.judgeF c.fair states ways.get r.fair with
       | .holds p => requests := requests ++ [(r.refined.at_,p.toJson)]
       | .refuted i l =>
         if c.model.views.isEmpty && r.views.isEmpty then
