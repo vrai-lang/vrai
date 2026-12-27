@@ -2028,10 +2028,10 @@ partial def stays (T : Tables) (truth : Cube → Sx Bool) (x : Ctx) : Cert (Case
   | .guard .. => false
   | _ => match truth x.cube with | .ok b => b | _ => false
 
-/-- Replay takes leading moves before evaluating a binding. A split can turn a cell
+/-- Replay takes leading moves before evaluating an action input. A split can turn a cell
 in a linear form into a constant, so a guard decided by a fact about the old form
-may now need its own proof. Rebuild only where replay binds a different term. -/
-partial def rebind (T : Tables) (eval : Cube → Sr) (prior : Sv)
+may now need its own proof. Rebuild where replay no longer gets the same input. -/
+partial def rebind {α : Type} [BEq α] (T : Tables) (eval : Cube → Sx α) (prior : α)
     (again : Ctx → Make (Cert (Case δ))) (x : Ctx) (t : Cert (Case δ)) : Make (Cert (Case δ)) := do
   match t with
   | .move m kids =>
@@ -2145,10 +2145,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .ok a => go a
     | .fault => closed s!"{what} faults"
     | .need w => branch w what
+  -- The checker consumes no certificate node for these actions. Re-evaluate
+  -- their inputs after any moves that the continuation puts at the front.
+  let resume := fun {α : Type} [BEq α] (eval : Cube → Sx α) (v : α) (go : Make (Cert (Case δ))) => do
+    let kid ← go
+    let .move .. := kid | return kid
+    rebind T eval v (fun y => acting y s n env a) x kid
+  let term := fun (e : Core) (c : Cube) => sev (T .model) c k env e
   match a with
-  | .ret _ => on result "result" fun v => match s with
+  | .ret e => on result "result" fun v => match s with
     | [] => do lifted g x n env a v (← g.land x v)
-    | (m, env', b) :: s => acting x s m (v :: env') b
+    | (m, env', b) :: s => resume (term e) v (acting x s m (v :: env') b)
   | .require e a =>
     let truth := fun (c : Cube) => (sev (T .model) c k env e).bind (Sv.truth c)
     let apart : Unit → Make (Cert (Case δ)) := fun _ => do
@@ -2178,11 +2185,10 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
           match ← dead y with
           | some d => pure (.move d [])
           | none => acting y s k (v :: env) a
-    on r "binding" fun v => do
-      let kid ← acting x s k (v :: env) a
-      let .move .. := kid | return kid
-      rebind T (fun c => sev (T .model) c k env e) v (fun y => acting y s n env (.let_ e a)) x kid
-  | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) "condition" fun b' => acting x s k env (if b' then a else b)
+    on r "binding" fun v => resume (term e) v (acting x s k (v :: env) a)
+  | .ite e a b =>
+    let test := fun c => (term e c).bind (Sv.truth c)
+    on (test x.cube) "condition" fun choice => resume test choice (acting x s k env (if choice then a else b))
   | .any d a =>
     if j.sets && x.cube.doms.isEmpty && x.hyps.isEmpty && isSet d then
       if let some found := cover (T .model) deep x.cube [] k env d then
@@ -2238,13 +2244,21 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
   | .call f args => on (sEvals ev args) "arguments" fun vs => match nth (T .model).acts f with
-    | some b => into s!"action {f}" (acting x s k (sFrame vs []) b)
+    | some b =>
+      let go := into s!"action {f}" (acting x s k (sFrame vs []) b)
+      if args.all (fun e => e matches .var _ | .lit _) then go else
+        resume (fun c => sEvals (sev (T .model) c k env) args) vs go
     | none => stop "no such action" x
   | .bind a b => acting x ((k, env, b) :: s) k env a
   | .match_ part e arms => on (ev e) "scrutinee" fun v => do
-    on (sSelect x.cube (sev (T .model) x.cube k) v env arms) "pattern" (fun r => match r with
-      | some (env', b) => acting x s k env' b
-      | none => if part then pure .off else stop "no arm" x)
+    -- Compare the selected arm as well as its bound variables.
+    let indexed := arms.zipIdx.map fun ((p, guard, _), i) => (p, guard, i)
+    let select := fun c v => sSelect c (sev (T .model) c k) v env indexed
+    on (select x.cube v) "pattern" fun r => match r with
+      | some (env', i) => match nth arms i with
+        | some (_, _, b) => resume (fun c => (term e c).bind (select c)) r (acting x s k env' b)
+        | none => stop "no arm" x
+      | none => if part then pure .off else stop "no arm" x
   | .unused => stop "unused" x
 end
 

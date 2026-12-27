@@ -64,11 +64,20 @@ private def splitBeforeBinding (j : Job) : IO Unit := do
   let env := [Sv.cell 0, Sv.cell 1]
   let zero := Core.lit (.int 0)
   let diff := Core.op (.arith .sub true 64) [.var 0, .var 1]
-  let a := Act.let_ diff (.require (.op (.rel .le) [.var 0, zero])
-    (.ite (.op .eq [.var 1, zero]) (.ret yes) (.ret no)))
-  let t ← (acting entering x [] budget env a).run j
-  unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
-    throw (.userError "guard after a split binding did not replay")
+  let split := fun i => Act.ite (.op .eq [.var i, zero]) (.ret yes) (.ret no)
+  let body := Act.require (.op (.rel .le) [.var 0, zero]) (split 1)
+  let prog := { j.c.base.prog with acts := [body] }
+  let j := { j with c := { j.c with base := { j.c.base with prog } } }
+  let actions := [("let", Act.let_ diff body), ("call", .call 0 [.var 0, diff]),
+    ("continuation", .bind (.ret diff) body), ("match", .match_ false diff [(.bind, none, body)]),
+    ("condition", .ite (.op (.rel .le) [.var 0, .var 1]) (split 0) (.ret no))]
+  let mut failed := []
+  for (name, a) in actions do
+    let t ← (acting entering x [] budget env a).run j
+    unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
+      failed := name :: failed
+  unless failed.isEmpty do
+    throw (.userError s!"action after a split did not replay for {failed.reverse}")
 
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
