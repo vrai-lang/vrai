@@ -594,7 +594,6 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   if let some hs := hints then
     need (hs.length == ps.length) s!"expected a function of {hs.length} parameters, found {ps.length}"
   let used := allNames deep (.expr body)
-  need (!used.contains "Self") "Self in a closure"
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
@@ -612,19 +611,26 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   -- Inside, the state is an ordinary local.
   let inside := fun (x : String) => if x == "self" then selfName else x
   let inner : Locals := held.map fun (x, t) => (inside x, t)
-  let c' := { c with owner := "" }
+  -- The generated apply function has no impl. Resolve Self while walking
+  -- this arm, before combining callbacks from different owners.
+  let c' ← if used.contains "Self" then do
+      need (!c.owner.isEmpty) "Self outside an impl"
+      pure { c with subst := ("Self", app s c.owner []) :: c.subst }
+    else pure { c with owner := "" }
   let inner ← (ps.zip ts).foldlM (fun ls ((p, _), t) => c'.pattern ls p t) inner
   let declared ← ret.mapM c.known
   if let (some t, some w) := (declared, want) then
     need (fits depth t w) "the result type of a closure"
   let body ← go c' inner (declared <|> want) body
+  if used.contains "Self" then
+    need (every (fun n => !(names n).contains "Self") deep (.expr body)) "unresolved Self in a closure"
   let r ← match want <|> declared with
     | some r => pure r
     | none => c'.infer inner none body
   -- The apply function returns r. Check a different declared type inside this arm,
   -- so even an intermediate Nat result of an Int fold has to be nonnegative.
   let body := if declared.any (fun t => !sameTy depth t r) then
-      block s [.let_ (bind s "result?") (ret.map c.type) body s] (var s "result?")
+      block s [.let_ (bind s "result?") (ret.map c'.type) body s] (var s "result?")
     else body
   let k ← intern s ts r
   let j := ((nth (← get).fnTypes k).map (·.sites.length)).getD 0
@@ -1035,6 +1041,11 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
         let (bs, ls) ← binders go c ls bs
         pure (.mapOf (← go c ls none a) (← go c ls t b) bs)
       | .struct p ts fs base => do
+        let p := match p.segments, ts with
+          | [x], [] =>
+            if x.text == "Self" && !c.owner.isEmpty && (lookup "Self" c.subst).isSome
+            then path x.span c.owner else p
+          | _, _ => p
         let want ← c.fieldWants p
         let fs ← fs.mapM fun (x, e) => match e with
           | some e => do pure (x, some (← go c ls (lookup x.text want) e))

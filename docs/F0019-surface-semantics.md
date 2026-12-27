@@ -622,6 +622,11 @@ locally bound function. For example, a set can reuse a predicate in
 `filter` and `count`, and a map can apply a captured function to its values
 with `map_values`. An escaping closure still gives no verdict.
 
+In a callback inside an `impl`, a `Self` record update and a local type
+annotation refer to the enclosing type. The experimental reader resolves
+them before callbacks with the same signature share a generated function.
+The receiver value in `..self` remains a capture.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
