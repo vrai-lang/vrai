@@ -2488,3 +2488,38 @@ fn recursive_unions_stop_only_after_all_possible_additions() {
     assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
     assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
 }
+
+#[test]
+fn recursive_range_unions_stop_only_after_all_possible_additions() {
+    let check = |rule: &str, expected: &str| {
+        let source = format!(
+            r#"
+            fn grow(s: Set<Int>) -> Set<Int> {{
+                let next = s | {{ i for i in 1..=3 if {rule} }};
+                if next == s {{ s }} else {{ grow(next) }}
+            }}
+            struct State {{ found: Set<Int> }}
+            impl State {{
+                action init() -> State {{ State {{ found: grow({{0}}) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.found == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "(i - 1) in s";
+    assert_eq!(check(step, "{0,1,2,3}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    assert_eq!(check("false", "{0}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(step, "{0,1,2}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // Even the final, stable union must be evaluated.
+    let (pr, sym) = check("if 3 in s { 1 / (i - 1) == 0 } else { (i - 1) in s }", "{0,1,2,3}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

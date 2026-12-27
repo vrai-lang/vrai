@@ -3683,6 +3683,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 }
             }
             ExprKind::Binary(BinOp::Union, a, b) => {
+                // A union of quantified arrays can be undecidable even for
+                // three candidates. Update just those slots and keep the
+                // ordinary comprehension membership and evaluation checks.
+                if matches!(self.countdown, Some(Countdown::Growing { .. }))
+                    && matches!(a.kind, ExprKind::Local(_))
+                    && let Some(range) = self.addition_range(b)
+                    && let Type::Set(elem) = self.enc.p.tys[b.ty.index()]
+                {
+                    let base = self.expr(a)?;
+                    let mut union = base.clone();
+                    for n in range {
+                        let key = smt_int(n);
+                        let added = self.encode_set_member(&key, elem, b)?;
+                        union = format!("(store {union} {key} (or (select {base} {key}) {added}))");
+                    }
+                    return Ok(union);
+                }
                 // Lower `s | {e1, ..}` and `{e1, ..} | s` directly to `(store ... true)` chains:
                 // standard SMT-LIB2 (works in both Z3 and cvc5), faster than `(_ map or)`, and
                 // avoids Z3 5.4.1's incomplete model completion on `(_ map or)`.
@@ -6384,7 +6401,26 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         {
             return (names.len() <= 8).then_some(names.len());
         }
-        None
+        self.addition_range(extra)?.size_hint().1
+    }
+
+    // The first binder is projected unchanged. Subsequent domains and
+    // filters can only remove candidates. Its endpoints must not depend
+    // on the current recursive frame.
+    fn addition_range(&self, extra: &Expr) -> Option<std::ops::RangeInclusive<i64>> {
+        let ExprKind::SetOf { binders, value, .. } = &extra.kind else { return None };
+        let (x, Domain::Set(set)) = binders.first()? else { return None };
+        if !matches!(value.kind, ExprKind::Local(l) if l == *x) {
+            return None;
+        }
+        let range = match set.kind {
+            ExprKind::Const(id) => self.enc.p.consts[id.index()].value.as_ref()?,
+            _ => set,
+        };
+        let ExprKind::Builtin(Builtin::RangeSet, endpoints) = &range.kind else { return None };
+        let [lo, hi] = endpoints.as_slice() else { return None };
+        let (lo, hi) = (self.eval_const_int(lo)?, self.eval_const_int(hi)?);
+        (lo <= hi && lo.abs_diff(hi) < 8).then_some(lo..=hi)
     }
 
     /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
