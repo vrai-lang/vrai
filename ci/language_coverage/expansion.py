@@ -236,6 +236,7 @@ EXERCISES = {
     "ExprKind.Closure": ("captured_closure", "captured", "The closure captures the state. At 2 neither element passes the filter."),
     "ExprKind.Try": ("propagation", "propagated", "The two toggle values propagate as Some. At 2 the early return propagates None."),
     "primitive-impl": ("primitive", "below", "An inherent Int method accepts 0 and 1 and rejects 2."),
+    "derived-field": ("derived", "affordable", "The derived total adds one to the base. A base of 2 costs 3."),
 }
 
 
