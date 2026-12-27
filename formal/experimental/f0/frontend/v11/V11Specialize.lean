@@ -1100,11 +1100,18 @@ def walk : Nat → Go
 
 /-- Read the returned literal against the copy's signature. Its captures are
 the parameters of this call, independent of other calls of the same copy. -/
-def Ctx.functionBody (c : Ctx) (ls : Locals) (ret : Ty) (b : Block) : T Block := do
+def Ctx.functionBody (c : Ctx) (ls : Locals) (ret : Ty) (f : FnItem) : T Block := do
   let g ← get
-  let some k := fnAt g ret | body (walk deep) c ls (some ret) b
+  let some k := fnAt g ret | do
+    -- Lower early returns before inferring locals. In `let x = f(t)?.value;`
+    -- the projection belongs to the success arm and sees its payload type.
+    let env ← c.env
+    let b := match f.kind, F0.V11.functionBody env ret f with
+      | .fn, .mk (.block b) _ => b
+      | _, _ => f.body
+    body (walk deep) c ls (some ret) b
   let some sig := nth g.fnTypes k | throw "an unknown type of function"
-  let .mk [] e s := b | throw "expected a returned closure literal"
+  let .mk [] e s := f.body | throw "expected a returned closure literal"
   need (literal e) "expected a returned closure literal"
   let (value, actual) ← callback (walk deep) c ls (some sig.params) (some sig.ret) e
   need (Nat.beq k actual) "a callback of another type"
@@ -1115,7 +1122,7 @@ def Ctx.fn (c : Ctx) (f : FnItem) : T FnItem := do
   let env ← c.env
   let ls ← lift s!"parameters of {f.name.text}" (parameters env ⟨c.owner, f⟩)
   let ret ← lift s!"result of {f.name.text}" (typeOf env depth f.ret)
-  return { f with body := ← c.functionBody ls ret f.body }
+  return { f with body := ← c.functionBody ls ret f }
 
 /-- The reason of a refusal, with the function that it is about. -/
 def inside (x : String) (t : T FnItem) : T FnItem := fun g => match t g with

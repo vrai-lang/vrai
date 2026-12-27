@@ -708,6 +708,11 @@ remaining path can propagate a missing value or error from `read`.
 Implication skips its right operand with a true result when its
 antecedent is false. This rule handles one `?` in the expression.
 
+When specializing a function, f0 lowers early returns before inferring
+the types of its local bindings. In `let due = check(input)?.subtotal - 1;`
+the field belongs to the successful order. A failed check returns the
+original error before the projection or subtraction.
+
 The experimental reader applies these rules inside a literal callback
 with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
