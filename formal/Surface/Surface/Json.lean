@@ -97,7 +97,7 @@ def scalar (v : Json) : D Char := do
    graphs, so encoding always recovers the original variant. -/
 private def numericPattern (v : Json) : D PatternKind := do
   let raw ← str v
-  if raw.startsWith "'" || raw.startsWith "\"" then throw "invalid fixed-width pattern"
+  if raw.startsWith "'" || raw.startsWith "\"" || raw.startsWith "F" then throw "invalid fixed-width pattern"
   return .bitVec raw
 
 mutual
@@ -169,6 +169,7 @@ mutual
       | "Char" => return .bitVec ("'" ++ String.singleton (← scalar v))
       | "Str" => return .bitVec ("\"" ++ (← str v))
       | "BitVec" => numericPattern v
+      | "Float" => return .bitVec ("F" ++ (← str v))
       | "Bool" => PatternKind.bool <$> bool v
       | "Positional" => do
         let xs ← arr v
@@ -481,6 +482,7 @@ mutual
         | .bitVec l => match l.toList with
           | ['\'', c] => tag "Char" (.str (String.singleton c))
           | '"' :: cs => tag "Str" (.str (String.ofList cs))
+          | 'F' :: cs => tag "Float" (.str (String.ofList cs))
           | _ => tag "BitVec" (.str l)
         | .bool b => tag "Bool" (.bool b)
         | .positional p xs => tag "Positional" (.arr #[encPath p, jlist encPattern xs])

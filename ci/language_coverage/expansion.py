@@ -115,6 +115,7 @@ EXERCISES = {
     "TextOp.StrStartsWith": ("unicode", "prefix", "Only 1 has the prefix on the toggle. The jump also starts with é."),
     "string.is_empty": ("unicode", "empty_word", "The empty string and é match the parity test. At 2 the string remains nonempty."),
     "Pattern.Rational": ("rational_patterns", "selected", "At 0, -2/2 matches -1. At 1, 1/2 skips the integer arms. The jump to 2 makes 4/2 match the rejected alternative."),
+    "PatternKind.Float": ("float_arms", "rounded", "The first arm misses negative zero. The rounded tenth matches at 1 and 2 but accepts only 1."),
 }
 
 

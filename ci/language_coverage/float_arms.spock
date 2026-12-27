@@ -1,0 +1,24 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn rounded(self) -> Bool {
+        let v: f32 = if self.n == 0 { -0.0 } else { 0.1 };
+        match v {
+            0.0 => false,
+            -0.0 => self.n == 0,
+            1e-1f32 => self.n == 1,
+            _ => false,
+        }
+    }
+}
+
+model rounded_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::rounded];
+}
+model rounded_bad { ..rounded_ok; next = State::jump; }

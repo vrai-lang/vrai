@@ -383,6 +383,42 @@ def fixedLit (raw : String) (s : Span) : M (V × Ty) := do
   let .ok v := fit sg w z | no "literal" s
   return (v, .bits sg w)
 
+/-- Spock removes trailing fractional zeros before checking the scale and
+the magnitude. Integer zeros still count towards the magnitude. -/
+private def trimFraction : Nat → Nat → Nat × Nat
+  | 0, n => (n, 0)
+  | k + 1, n => if Nat.beq (n % 10) 0 then trimFraction k (n / 10) else (n, k + 1)
+
+/-- Read a decimal in a Rational context exactly, without rounding through a float. -/
+def decimal (raw : String) (s : Span) : M (Core × Ty) := do
+  let (negative, body) := unsignedText raw
+  let some (whole, _, rest) := Ieee.someDigits body.toList 0 | no "literal" s
+  let some (n, places, rest) := (match rest with
+    | '.' :: cs => Ieee.someDigits cs whole
+    | _ => some (whole, 0, rest)) | no "literal" s
+  let some (exponent, []) := Ieee.exponent rest | no "literal" s
+  if Nat.beq places 0 && exponent.isNone then no "literal" s
+  let e := exponent.getD 0
+  let .ok _ := fit true 32 e | no "literal" s
+  if Nat.beq n 0 then return (.lit (.con 0 [.int 0, .int 1]), .rat)
+  let (n, places) := trimFraction places n
+  let scale := e - Int.ofNat places
+  -- Rational::parse_decimal forms the magnitude and power of ten in i128.
+  -- Check before exponentiating, even for a very large negative exponent.
+  unless Nat.ble scale.natAbs 38 do no "literal" s
+  let .ok _ := fit true 128 (Int.ofNat n) | no "literal" s
+  let num := (if negative then -Int.ofNat n else Int.ofNat n) * 10 ^ scale.toNat
+  let .ok v := ratMk num (10 ^ (-scale).toNat) | no "literal" s
+  return (.lit v, .rat)
+
+/-- A float literal, rounded once. A suffix says its type, then the expected type, else it is `f64`. A
+suffix that is not the expected type is a type mismatch where the literal is used. -/
+def floatLit (raw : String) (want : Option Nat) (s : Span) : M (Core × Ty) :=
+  let (negative, raw) := unsignedText raw
+  match Ieee.literal (want.bind floatWidth) raw with
+  | .ok (w, b) => pure (.lit (Ieee.toV w (if negative then Ieee.neg w b else b)), .float w.bits)
+  | .error .syntax => no "literal" s
+
 /-! ## Patterns -/
 
 def spreadOr : Nat → Pat → List Pat
@@ -560,7 +596,16 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         if env.ownChar then no "reserved name" s else pure (.plain (.lit (stringValue cs)), [])
       | '\'' :: _, _ | '"' :: _, _ => no "pattern type" s
       | _, _ => do
-        let (v, u) ← fixedLit raw s
+        -- Surface.Json preserves Float in the raw slot with a leading F.
+        let (v, u) ← match raw.toList with
+          | 'F' :: cs => do
+            let text := String.ofList cs
+            let (.lit v, u) ← (match t with
+              | .rat => decimal text s
+              | .float w => floatLit text (some w) s
+              | _ => no "pattern type" s) | no "literal" s
+            pure (v, u)
+          | _ => fixedLit raw s
         unless sameTy depth t u do no "pattern type" s
         pure (.plain (.lit v), [])
     | .tuple ps => match t with
@@ -724,42 +769,6 @@ def integerLiteral : Expr → Bool
   | _ => false
 
 def untyped (e : Expr) : Bool := integerLiteral e || needsContext depth e
-
-/-- Spock removes trailing fractional zeros before checking the scale and
-the magnitude. Integer zeros still count towards the magnitude. -/
-private def trimFraction : Nat → Nat → Nat × Nat
-  | 0, n => (n, 0)
-  | k + 1, n => if Nat.beq (n % 10) 0 then trimFraction k (n / 10) else (n, k + 1)
-
-/-- Read a decimal in a Rational context exactly, without rounding through a float. -/
-def decimal (raw : String) (s : Span) : M (Core × Ty) := do
-  let (negative, body) := unsignedText raw
-  let some (whole, _, rest) := Ieee.someDigits body.toList 0 | no "literal" s
-  let some (n, places, rest) := (match rest with
-    | '.' :: cs => Ieee.someDigits cs whole
-    | _ => some (whole, 0, rest)) | no "literal" s
-  let some (exponent, []) := Ieee.exponent rest | no "literal" s
-  if Nat.beq places 0 && exponent.isNone then no "literal" s
-  let e := exponent.getD 0
-  let .ok _ := fit true 32 e | no "literal" s
-  if Nat.beq n 0 then return (.lit (.con 0 [.int 0, .int 1]), .rat)
-  let (n, places) := trimFraction places n
-  let scale := e - Int.ofNat places
-  -- Rational::parse_decimal forms the magnitude and power of ten in i128.
-  -- Check before exponentiating, even for a very large negative exponent.
-  unless Nat.ble scale.natAbs 38 do no "literal" s
-  let .ok _ := fit true 128 (Int.ofNat n) | no "literal" s
-  let num := (if negative then -Int.ofNat n else Int.ofNat n) * 10 ^ scale.toNat
-  let .ok v := ratMk num (10 ^ (-scale).toNat) | no "literal" s
-  return (.lit v, .rat)
-
-/-- A float literal, rounded once. A suffix says its type, then the expected type, else it is `f64`. A
-suffix that is not the expected type is a type mismatch where the literal is used. -/
-def floatLit (raw : String) (want : Option Nat) (s : Span) : M (Core × Ty) :=
-  let (negative, raw) := unsignedText raw
-  match Ieee.literal (want.bind floatWidth) raw with
-  | .ok (w, b) => pure (.lit (Ieee.toV w (if negative then Ieee.neg w b else b)), .float w.bits)
-  | .error .syntax => no "literal" s
 
 /-- A comparison of two scalars. `==` on floats is that of IEEE 754. Inside any other value it is
 equality of values, as in Rust: the zeros differ, and NaN is itself. -/
