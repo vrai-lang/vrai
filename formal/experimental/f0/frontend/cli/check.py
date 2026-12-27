@@ -1301,9 +1301,43 @@ theorem m{at} : Refines {of} t t{at} := checked{at}.2.2
 INITIAL = "theorem initial : readC subject model = .ok context := kernel_rfl%\n"
 
 
+def initial_pieces(cuts: list[list[int]]) -> tuple[str, str]:
+    """Check both executions of init against the ordered starts, one choice range at a time."""
+    def run(name: str, program: str, place: str) -> str:
+        text = f"""theorem {name}Choice : Loads.focus {program} budget [] [] (.call {place} []) =
+    some first := kernel_rfl%
+"""
+        i = a = 0
+        pieces = []
+        for index, (n, k) in enumerate(cuts):
+            piece = f"{name}Piece{index}"
+            text += (f"theorem {piece} : Loads.Piece {program} first context.base.starts "
+                     f"{i} {n} {a} {k} := Loads.piece kernel_rfl%\n")
+            pieces.append(piece)
+            i += n
+            a += k
+        joined = neighbours("Loads.Piece.join", pieces)
+        return text + f"""theorem {name} : Loads.initial {program} {place} = .done context.base.starts false :=
+  Loads.ran {name}Choice {joined} kernel_rfl% kernel_rfl%
+"""
+
+    base = """def place : Nat := initOf%
+def first : Loads.Choice := firstChoice%
+theorem around : Loads.AroundC subject model context place :=
+  Loads.aroundC askedOf% kernel_rfl% fun _ => kernel_rfl%
+""" + run("entered", "context.base.prog", "place")
+    table = """def linked : Sym.Judged := judgedOf%
+theorem aroundTable : Sym.AroundS subject model linked := fun _ => kernel_rfl%
+""" + run("reentered", "linked.table.prog", "linked.place")
+    return base, table + """theorem initialized : readS subject model = .ok stepped :=
+  (Sym.boundS (Loads.boundC (scope := scope) around entered nofun kernel_rfl%)
+    aroundTable kernel_rfl% reentered nofun).1
+"""
+
+
 def after_initial(plan: dict, bound: str) -> str:
     """Rewrite with the reader equations. Unfolding readS instead can force readC again."""
-    readers = ["readS", "initial"]
+    readers = ["initialized"] if plan.get("loads") else ["readS", "initial"]
     if plan["maps"]:
         readers.insert(0, "readR")
     if plan["confined"]:
@@ -1378,8 +1412,9 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     count = len(paths) if held else min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
     if plan["listedSteps"]:
-        table += INITIAL
-        bound = after_initial(plan, bound)
+        first, second = initial_pieces(plan["loads"]) if plan.get("loads") else (INITIAL, "")
+        table += first
+        bound = second + after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
     data = "Subject"
     if paired:
@@ -1981,6 +2016,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
+            if plan.get("loads"):
+                subject = subject.replace("import Report", "import SymReport")
         # A property join can also import batches. Render each such consumer
         # only after the scheduler knows which child modules succeeded.
         batches = part_claims.keys() | slot_batches.keys()

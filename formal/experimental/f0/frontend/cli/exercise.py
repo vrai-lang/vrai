@@ -1988,6 +1988,23 @@ model counter {
         self.rejected("a slice without its steps", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
         assert "h_01" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
 
+        # The last two choices of init produce no state. Checking the
+        # resulting list alone would not detect a missing final choice.
+        text = COUNTER.format(step="self.credit", bound="self.credit < 65")
+        text = text.replace("State { credit: 7 }", "any n in 0..=66 { require n < 65; State { credit: n } }")
+        text = text.replace("    fn low", "    fn same(self, next: State) -> Bool { self.credit == next.credit }\n    fn low")
+        text = text.replace("deadlock = false;", "step_properties = [State::same]; deadlock = false;")
+        self.place("choices.spock", text)
+        job, inputs = self.job("step-starts", "choices.spock", "counter", self.home)
+        plan = json.loads((job / "plan.json").read_bytes())
+        assert plan["route"] == "slots" and plan["listedSteps"] and plan["states"] == 65, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2, loads=[[32, 32], [35, 33]])))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        for module in ("Bound", "Subject"):
+            self.recompiled("missing last choice in " + module, job, module,
+                            "first context.base.starts 32 35 32 33", "first context.base.starts 32 34 32 33", "(kernel)")
+
         # The same within a constraint, which excludes the step from 70 to 71. The properties judge it anyway.
         text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
         text = text.replace("<= 8", "<= 70").replace("    fn low", "    fn turns(self, next: State) -> Bool { {} }\n    fn low")

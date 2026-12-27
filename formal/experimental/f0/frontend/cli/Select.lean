@@ -238,6 +238,30 @@ def startPieces (s : Subject) (cert : Certificate) : Option Json := do
   guard found
   pure (toJson parts)
 
+/-- Cut a large initializer at the first choice. Each piece records the
+number of alternatives and the number of starts they produce. Only use
+the existing literal for the raw output when compaction removed nothing. -/
+def loadPieces (s : Subject) : Option Json := do
+  let p := s.context.base
+  guard (s.listing.isSome && p.starts.length > 1024)
+  let (_, c) ← (F0.V11.Loads.choiceOf s.graph s.model p).toOption
+  let mut parts := #[]
+  let mut size := 0
+  let mut count := 0
+  let mut total := 0
+  for x in c.values do
+    let .done vs false := c.run p.prog [x] | none
+    size := size + vs.length
+    count := count + 1
+    if size >= 512 then
+      parts := parts.push (count, size)
+      total := total + size
+      size := 0
+      count := 0
+  if count > 0 then parts := parts.push (count, size)
+  guard (total + size == p.starts.length && parts.size > 1)
+  pure (toJson parts)
+
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
 def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false) : IO Unit := do
@@ -257,7 +281,12 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
-    finish [("depth",toJson depth)]
+    let more := [("depth",toJson depth)]
+    if depth > 0 then
+      if let some cuts := loadPieces s then
+        -- The proof reads the choice from the source graph itself.
+        if (← Report.composed).isNone then return ← finish (("loads", cuts) :: more)
+    finish more
 
 /-- A trace whose last step fails. It has a file and a statement of its own. -/
 def certifyStep (s : Subject) (cert : StepCertificate) : IO Unit := do
