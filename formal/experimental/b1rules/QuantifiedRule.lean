@@ -637,12 +637,12 @@ private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Sha
   unfold Machine.operandHint
   split <;> first | decide | assumption
 
-private def layer (n : Nat) (child : Reads) : Reads := fun env e =>
+private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   let arg := operand (n+3) child env
   match e with
   | .mk (.unary .not a) _ => Extension.negate (arg a)
   | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
-    Extension.singleMembership (arg a) (scalarAt (n+2) env b)
+    Extension.singleMembership (arg a) (operand (n+2) item env b)
   | .mk (.binary .in_ a (.mk (.set [b,c]) _)) _ =>
     Extension.membership b c (arg a) (scalarAt (n+2) env b) (scalarAt (n+2) env c)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -654,26 +654,34 @@ private def layer (n : Nat) (child : Reads) : Reads := fun env e =>
 
 /-- Each connective spends one producer visit. The final three suffice for a
     quantifier with a singleton domain and an atomic predicate. -/
-private def nested : Nat → Reads
-  | 0 => quantifiedAt 0
-  | n+1 => layer n (nested n)
+private def nested : Nat → Reads × Reads
+  | 0 => (quantifiedAt 0,fun _ _ => none)
+  | n+1 =>
+    -- Set elements spend a second visit on the set constructor.
+    let prev := nested n
+    (layer n prev.1 prev.2,prev.1)
 
-def quantified := nested 253
+def quantified := (nested 253).1
 
 theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
-  change layer 252 (nested 252) env e = _ at hit
+  change layer 252 (nested 252).1 (nested 252).2 env e = _ at hit
   unfold layer at hit
   dsimp only at hit
   split at hit <;> first | exact ⟨rfl,rfl,fun _ _ => rfl⟩ | exact quantifiedAtDirect hit
 
 private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ) (n : Nat) :
-    Compiles cs ctx l env (n+3) (nested n) := by
+    Compiles cs ctx l env (n+3) (nested n).1 ∧ Compiles cs ctx l env (n+2) (nested n).2 := by
   induction n with
-  | zero => exact fun hit w safe => quantifiedAtCompile fields h hit w safe
-  | succ n ih =>
+  | zero =>
+    refine ⟨fun hit w safe => quantifiedAtCompile fields h hit w safe,?_⟩
+    intro e v u hit
+    contradiction
+  | succ n both =>
+    obtain ⟨ih,item⟩ := both
+    refine ⟨?_,ih⟩
     intro e v u hit w safe
-    rw [nested] at hit
+    change layer n (nested n).1 (nested n).2 env e = _ at hit
     unfold layer at hit
     dsimp only at hit
     split at hit
@@ -696,7 +704,7 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       obtain ⟨⟨x,q⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := hit
       cases eq
       obtain ⟨ta,pa⟩ := operandCompile fields h ih hx none (by decide)
-      obtain ⟨tb,pb⟩ := scalarAtCompile fields h hy none (by decide)
+      obtain ⟨tb,pb⟩ := operandCompile fields h item hy none (by decide)
       rw [← eq_of_beq kind] at pb
       refine ⟨.member ta (.singleton tb),?_,
         fun scope Φ => (Extension.singleResult (sp := sp) (r := r)
@@ -759,6 +767,6 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
     (hit : quantified env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
     ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u 256 w t :=
-  nestedCompile fields h 253 hit w safe
+  (nestedCompile fields h 253).1 hit w safe
 
 end B1.V1.Actions.Rules

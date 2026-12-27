@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def quantSingleItem : Graph := graph% "quantSingleItem"
+def quantSingleItemCtx := ((ready quantSingleItem "toggle").get (by decide +kernel)).1
+
+theorem quantSingleItem_translates : Translates quantSingleItem "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantSingleItem "toggle").get (by decide +kernel)) (by rfl')
+theorem quantSingleItem_masked : SourceSem.step quantSingleItemCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantSingleItem_fault : SourceSem.step quantSingleItemCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def quantPairMember : Graph := graph% "quantPairMember"
 def quantPairMemberCtx := ((ready quantPairMember "toggle").get (by decide +kernel)).1
 
