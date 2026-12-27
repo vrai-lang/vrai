@@ -26,6 +26,13 @@ def statements (read : Reads) (last : Lex.Env → Option Nat) :
     return max (2*q.expanded) (← statements read last {env with vars := bs} ss)
   | _,_ => none
 
+def boundCost (read : Reads) (visit : Lex.Env → Expr → Option Nat) (env : Lex.Env) :
+    AnyBody → Option Nat
+  | .block (.mk ss b _) => statements read (fun env => visit env b) env ss
+  | .arms es => do
+    guard (!es.isEmpty)
+    return most (← es.mapM (visit env))
+
 def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → Expr → Option Nat
   | 0,_,_ => none
   | d+1,env,e => match e with
@@ -41,28 +48,24 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       guard (!es.isEmpty)
       return most (← es.mapM (action read calls d env)) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
-        (.in_ (.mk (.set [.mk (.bool _) _,.mk (.bool _) _]) _)) _] (.block (.mk ss b _))) _ => do
+        (.in_ (.mk (.set [.mk (.bool _) _,.mk (.bool _) _]) _)) _] body) _ => do
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.flag⟩
-      return max 3 (← statements read (fun env => action read calls d env b)
-        {env with vars := bs} ss) + 1
+      return max 3 (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
-        (.in_ (.mk (.set [.mk (.bool _) _]) _)) _] (.block (.mk ss b _))) _ => do
+        (.in_ (.mk (.set [.mk (.bool _) _]) _)) _] body) _ => do
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.flag⟩
-      return max 3 (← statements read (fun env => action read calls d env b)
-        {env with vars := bs} ss) + 1
+      return max 3 (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
-        (.in_ (.mk (.set [.mk (.int a) _]) _)) _] (.block (.mk ss b _))) _ => do
+        (.in_ (.mk (.set [.mk (.int a) _]) _)) _] body) _ => do
       guard (Lex.fits a)
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
-      return max 3 (← statements read (fun env => action read calls d env b)
-        {env with vars := bs} ss) + 1
+      return max 3 (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
-        (.in_ (.mk (.set [.mk (.int a) _,.mk (.int z) _]) _)) _] (.block (.mk ss b _))) _ => do
+        (.in_ (.mk (.set [.mk (.int a) _,.mk (.int z) _]) _)) _] body) _ => do
       guard (Lex.fits a)
       guard (Lex.fits z)
       let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
-      return max 3 (← statements read (fun env => action read calls d env b)
-        {env with vars := bs} ss) + 1
+      return max 3 (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.range (.mk (.int a) _) (.mk (.int z) _) _) _)) _] (.block (.mk ss b _))) _ => do
       guard (Lex.fits a)
@@ -119,6 +122,27 @@ theorem sequence (S : Scalars cs ctx read good) {last : Lex.Env → Option Nat}
       exact letIn h (S.direct g first) step em (Nat.le_max_left ..)
         (mono (ih (S.under g ⟨x.text,x.span,v.kind⟩ _) seed later) (Nat.le_max_right ..))
 
+private theorem boundWalk (S : Scalars cs ctx read good) {source : AnyBody}
+    (ih : ∀ {l env s ρ n e}, good l env → Runtime (.method cs) env.vars ctx l s ρ →
+      action read calls d env e = some n → Walks cs ctx hs l env.vars d n e)
+    (g : good l env) (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (hit : boundCost read (action read calls d) env source = some n) :
+    BoundBody cs ctx hs d l env.vars n source := by
+  cases source with
+  | block b =>
+    cases b with
+    | mk ss e p =>
+      exact sequence (b := e) (ss := ss) (next := fun c ys => Machine.walk hs true d c ys e)
+        S (fun g h hit => ih g h hit) g h hit
+  | arms es =>
+    simp only [boundCost,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+      Option.some.injEq] at hit
+    obtain ⟨_,ne,ns,all,rfl⟩ := hit
+    refine choices (es := es) (read := Machine.walk hs true d l (Flat.names env.vars))
+      (by intro bad; simp [bad] at ne) fun e mem => ?_
+    obtain ⟨m,mem,one⟩ := mapped all e mem
+    exact mono (ih g h one) (underMost mem)
+
 /-- Everything the reader admits has the source's candidates, order,
 repetitions and fault, for every state and every ambient environment. -/
 theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
@@ -145,33 +169,33 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       refine any (by intro bad; simp [bad] at ne) fun e mem => ?_
       obtain ⟨m,mem,one⟩ := mapped all e mem
       exact mono (ih g h one) (underMost mem)
-    · next x p q a i b j r k ss tail u sp =>
+    · next x p q a i b j r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
       have seed := h.enter step (.flag false) .flag (.inl rfl) []
-      exact chooseFlags h step (sequence S (fun g h hit => ih g h hit)
+      exact chooseFlags h step (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.flag⟩ none) seed body)
-    · next x p q a i r k ss tail u sp =>
+    · next x p q a i r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
       have seed := h.enter step (.flag a) .flag (.inl rfl) []
-      exact drawFlag h step (sequence S (fun g h hit => ih g h hit)
+      exact drawFlag h step (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.flag⟩ none) seed body)
-    · next x p q a i r k ss tail u sp =>
+    · next x p q a i r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨_,fit,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
       have seed := h.enter step (.int a) .int (.inl rfl) []
-      exact drawInteger fit h step (sequence S (fun g h hit => ih g h hit)
+      exact drawInteger fit h step (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.int⟩ none) seed body)
-    · next x p q a i z j r k ss tail u sp =>
+    · next x p q a i z j r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨_,ha,_,hz,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
       have seed := h.enter step (.int a) .int (.inl rfl) []
-      exact chooseIntegers ha hz h step (sequence S (fun g h hit => ih g h hit)
+      exact chooseIntegers ha hz h step (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,.int⟩ none) seed body)
     · next x p q a i z j inc r k ss tail u sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit

@@ -125,6 +125,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "boundArms",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any b in {true, false} { { require !b || self.on || 7 / 0 < 1; self }, Self { ..self, on: b } }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

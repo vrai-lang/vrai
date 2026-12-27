@@ -12,7 +12,7 @@ never agrees with anything.
 | File | Rules |
 |---|---|
 | `RangeRule` | Literal integer ranges support inclusive and half-open bounds. At the minimum exclusive endpoint, a domain is empty and a range type is refused. Candidates follow ascending binder order, including an empty run when the upper endpoint is smaller. |
-| `ActionRules` | `require`, `let`, block, action `if` with `else`, `any { .. }`, choice over one or two literals of the same Boolean or integer type, terminal `self` and `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
+| `ActionRules` | `require`, `let`, block, action `if` with `else`, `any { .. }`, choice with a block or ordered arms over one or two literals of the same Boolean or integer type, terminal `self` and `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
 | `RecordRule` | Complete record literals and partial updates of `self`, with explicit or shorthand fields. A fault of any written field is the fault of the update. |
 | `ActionReader` | One total reader for all these forms and its soundness (`walks`), a method body as the producer reads it (`method`), and a table of methods in declaration order (`table`). |
 

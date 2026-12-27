@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def boundArms : Graph := graph% "boundArms"
+def boundArmsCtx := ((ready boundArms "toggle").get (by decide +kernel)).1
+
+theorem boundArms_translates : Translates boundArms "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce boundArms "toggle").get (by decide +kernel)) (by rfl')
+theorem boundArms_masked : SourceSem.step boundArmsCtx (bit true) =
+    .done [bit false,bit true,bit false,bit true,bit true,bit false] false := by rfl'
+theorem boundArms_fault : SourceSem.step boundArmsCtx (bit false) =
+    .done [bit true,bit false,bit false,bit true,bit true] true := by rfl'
+
 def exclusiveDraw : Graph := graph% "exclusiveDraw"
 def exclusiveDrawCtx := ((ready exclusiveDraw "toggle").get (by decide +kernel)).1
 
