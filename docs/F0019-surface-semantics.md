@@ -663,7 +663,10 @@ payload type; explicit `Err(...)` still coerces its argument.
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
-use the declared width. A checked shift faults for negative counts and
+use the declared width. On a fixed-width operand, `!` flips every bit
+and keeps the signedness and width. The reader uses XOR with the
+all-ones value of that type. On a Boolean, `!` negates the truth value.
+A checked shift faults for negative counts and
 counts at least the width. A wrapping shift reduces the raw count modulo
 the width. Left shift discards high bits and signed right shift extends
 the sign, following Spock's `BitVec::bitwise`.

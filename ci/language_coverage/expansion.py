@@ -3,6 +3,22 @@ from cases import HERE
 
 # Stable ID, file stem, source predicate, source dependence.
 EXERCISES = {
+    "BvOp.Not": ("bitwise", "complement",
+        "Complementing -128 and -127 gives 127 and 126. At 2 both the i8 and u64 complements fall below their bounds."),
+    "BitOp.And": ("bitwise", "masked",
+        "Only 2 sets the selected bit."),
+    "BitOp.Or": ("bitwise", "filled",
+        "Setting the low bit gives 1 for 0 and 1, but 3 for 2."),
+    "BitOp.Xor": ("bitwise", "flipped",
+        "Flipping the low bit exchanges 0 and 1 and takes 2 to 3."),
+    "BitOp.Shl": ("bitwise", "discarded",
+        "Left shift drops the high bit of 128 and 129. Shifting 130 leaves 4."),
+    "BitOp.Shr": ("bitwise", "extended",
+        "An arithmetic shift of -4 or -3 gives -2. Shifting -2 gives -1."),
+    "BitOp.WrappingShl": ("bitwise", "reduced",
+        "Count 17 reduces to 1 at width 16, taking 0 and 1 to 0 and 2, but 2 to 4."),
+    "BitOp.WrappingShr": ("bitwise", "negative_count",
+        "The raw count 249 reduces to 1. Both negative operands shift to -1, while 0 stays zero."),
     "Item.Const": ("values", "permitted", "The declared ceiling accepts both 0 and 1 but rejects 2."),
     "ExprKind.If": ("values", "branch", "The toggle uses both arms. At 2 the nonzero arm fails."),
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),
