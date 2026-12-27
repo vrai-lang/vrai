@@ -2669,6 +2669,28 @@ fn uniform_queue_maps(enc: &Encoded<'_>, kind: ObligationKind) -> Option<String>
             continue;
         }
         let var = format!("uni_{i}");
+        // A record can hold the tables indexed by a queue reader. Sample each
+        // table independently and leave its non-map siblings symbolic.
+        if let Type::Def(id) = p.tys[field.ty.index()]
+            && let TypeDefKind::Struct(parts) = &p.types[id.index()].kind
+            && parts.iter().any(|part| matches!(p.tys[part.ty.index()], Type::Map(..)))
+        {
+            let mut cols = Vec::with_capacity(parts.len());
+            for (j, part) in parts.iter().enumerate() {
+                let name = format!("{var}_{j}");
+                if let Type::Map(_, ty) = p.tys[part.ty.index()]
+                    && let Some(map) = fill(part.ty, &name)
+                {
+                    writeln!(out, "(declare-const {name} {})", enc.sort(ty));
+                    cols.push(map);
+                } else {
+                    writeln!(out, "(declare-const {name} {})", enc.sort(part.ty));
+                    cols.push(name);
+                }
+            }
+            rows.push(format!("(mk_T_{} {})", id.0, cols.join(" ")));
+            continue;
+        }
         if let Type::Map(_, inner) = p.tys[field.ty.index()] {
             let (ty, leaf, cell) = if let Type::Map(_, val) = p.tys[inner.index()] {
                 if kind == ObligationKind::StepInductive
@@ -3900,6 +3922,45 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             assert_eq!(failure.kind, ObligationKind::StepInductive);
             assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn nested_maps_expose_an_invalid_slot_at_end_read() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/disruptor_spmc.spock");
+        let source = std::fs::read_to_string(path).expect("read Disruptor");
+        let program = spock_types::load_all(path, &source, Some("spmc")).expect("Disruptor");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label == "State::end_read evaluation well-defined: the key isn't in the map"
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            results.iter().all(|r| matches!(r, VcResult::Proved(_) | VcResult::Failed(_)))
+                && results.iter().any(|r| matches!(r, VcResult::Failed(f)
+                if f.kind == ObligationKind::WellDefined && f.cti.pre.is_some())),
+            "expected a missing slot with no unresolved reads, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
+        );
     }
 
     #[test]

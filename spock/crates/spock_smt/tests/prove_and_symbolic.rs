@@ -604,6 +604,44 @@ model wrong { init = State::init; next = State::step; invariants = [State::limit
 }
 
 #[test]
+fn unequal_nested_slots_can_refute_an_invariant() {
+    let source = r#"
+type Node = 1..=2;
+struct Batch { ids: Map<Node, Int> }
+struct State { batch: Batch, q: Map<Node, Seq<Int>>, seen: Bool }
+impl State {
+    action init() -> State {
+        State {
+            batch: Batch { ids: { a -> if a == 1 { 7 } else { 8 } for a: Node } },
+            q: { b -> [1] for b: Node },
+            seen: false,
+        }
+    }
+    action step(self) -> State {
+        require 1 in self.batch.ids.keys() && 2 in self.batch.ids.keys();
+        require self.batch.ids[1] != self.batch.ids[2];
+        Self { ..self, seen: true }
+    }
+    fn limit(self) -> Bool { all i: Node { self.q[i].len() <= 4 } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good { init = State::init; next = State::step; invariants = [State::limit]; deadlock = false; }
+model wrong { init = State::init; next = State::step; invariants = [State::limit, State::unseen]; deadlock = false; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &options);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unseen")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
