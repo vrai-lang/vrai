@@ -342,6 +342,14 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("bits full unsigned width", "", """
         let top = 1u64 << 63u64;
         top > 0u64 && (top >> 63) == 1u64 && (top ^ top) == 0u64""", SAFE, None),
+    ("map annotations convert only visited entries", "", """
+        {1 -> self.n, 2 -> -1}.any(fn(k, v: Nat) { k == 1 && v == self.n })""", SAFE, None),
+    ("map annotations check the value before the body", "", """
+        {1 -> self.n, 2 -> -1}.all(fn(k, v: Nat) { k == 2 || v == self.n })""", FAULT, None),
+    ("map annotations check the key before filtering", "", """
+        {2 - self.n -> 1}.filter(fn(k: Nat, v) { k == v }).is_empty()""", FAULT, None),
+    ("map annotations keep the key and captured value distinct", "", """
+        {1 -> 2, 2 -> self.n}.filter(fn(k: Nat, v: Nat) { k < v && v == self.n }) == {1 -> 2}""", FALSE, None),
     ("map callbacks see entries in key order", "", """
         let m = {2 -> 0, 1 -> self.n};
         m.any(fn(k, v) { k == 1 || 1 / v > 0 }) && !m.all(fn(k, v) { k > 1 && 1 / v > 0 })""", SAFE, None),

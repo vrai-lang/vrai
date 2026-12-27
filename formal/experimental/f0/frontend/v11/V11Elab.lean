@@ -1310,23 +1310,25 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
   let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
-    let (p, t, input) ← match key, ps with
-      | none, [(p, t)] => pure (p, t, u)
-      | some k, [(p, a), (q, b)] => do
-        for (ann, actual) in [(a, k), (b, u)] do
-          if let some ty := ann then
-            unless sameTy depth (← typeOf env depth ty) actual do no "map parameter" s
-        pure (Pattern.mk (.tuple [p, q]) s, none, Ty.tuple [k, u])
-      | _, _ => no "callback" s
     -- No source can write the empty name of the payload.
     let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    let (params, input) ← match key, ps with
+      | none, [(p, t)] => pure ([Stmt.let_ p t payload s], u)
+      | some k, [(p, none), (q, none)] =>
+        pure ([Stmt.let_ (.mk (.tuple [p, q]) s) none payload s], Ty.tuple [k, u])
+      | some k, [(p, a), (q, b)] => do
+        -- As in lower_hof_call, coerce each argument when visiting this entry.
+        unless distinct (patternNames depth p ++ patternNames depth q) do no "repeated name" s
+        pure ([Stmt.let_ p a (.mk (.component payload 0 s) s) s,
+               Stmt.let_ q b (.mk (.component payload 1 s) s) s], Ty.tuple [k, u])
+      | _, _ => no "callback" s
     let own ← ret.mapM (typeOf env depth)
     -- A failed `?` returns from this callback, inside the parameter binding.
     let resultTy := own.or want
     let body := match resultTy, body with
       | some ret, .mk (.block b) span => returnBlock env ret b span
       | _, _ => body
-    let (c, t) ← r.inf (("", input) :: ls) resultTy (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    let (c, t) ← r.inf (("", input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do

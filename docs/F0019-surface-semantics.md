@@ -600,7 +600,10 @@ of the supplied nodes to the transitive closure.
 The reader evaluates a map once and visits its entries in key order.
 `map_values` receives the value alone. The predicates of `filter`, `any`
 and `all` take the key first and the corresponding value second. As in
-Spock, `any` and `all` stop at the first decisive entry.
+Spock, `any` and `all` stop at the first decisive entry. An inline predicate
+can annotate either parameter. The reader checks each argument against
+its annotation before evaluating the body for that entry. A negative
+value passed to a `Nat` parameter faults only if the predicate visits it.
 
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
