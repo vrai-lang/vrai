@@ -188,6 +188,18 @@ The CLI recipe `prove-cutoff` checks the invariant that every badge used
 at a terminal was issued there. Letting one terminal use a badge issued
 at another breaks that invariant with two terminals.
 
+An action can also choose a member of a set whose element type stays
+fixed. The set may change from step to step. For a given state, Lean
+checks that each choice remains available on the view. For deadlock,
+every choice on the view must come from the full state, and the body
+must stay idle without extra workers. An empty set gives no step even
+when the body always succeeds.
+
+In [gates](controls/gates.spock), an empty pass set enables loading passes.
+The next step chooses a pass and a gate. The `prove-cutoff` recipe checks
+that only prepared gates open. It also tries a copy that lets one gate use
+another's preparation and a copy stuck with no passes.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression

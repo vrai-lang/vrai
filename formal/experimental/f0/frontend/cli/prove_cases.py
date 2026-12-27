@@ -38,6 +38,7 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
+        gates = stages.with_name("gates.spock")
         for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
@@ -47,6 +48,8 @@ def main(binary: Path, group: str = "") -> None:
              "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 2),
             (stages.with_name("dispatch.spock"), "dispatch", "Responder", "2", "one_recipient",
              "require i in self.radio;", "require exists j: Responder { j in self.radio };", 3),
+            (gates, "gates", "Gate", "2", "prepared",
+             "require self.ready[g];", "require exists h: Gate { self.ready[h] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -68,6 +71,17 @@ def main(binary: Path, group: str = "") -> None:
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            blocked.write_text(gates.read_text().replace("require self.passes.is_empty();",
+                                                        "require !self.passes.is_empty();"))
+            run = subprocess.run([binary, "check", blocked, "--model", "gates", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
+            need([step["state"]["passes"] for step in report["trace"]] == [[]], report)
+            refused = prove(blocked, "gates", "Gate", exit_code=15)
+            need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 
