@@ -30,73 +30,6 @@ def ensure (ok : Bool) (why : String) : Check Unit := if ok then .ok () else .er
 def maxInstances : Nat := 128
 def maxNodes : Nat := 256
 
-/-! ## Walking a tree
-
-One function lists the parts of a node. There is no default case, so a new constructor cannot be passed over. -/
-
-inductive Node where
-  | type (t : TypeExpr)
-  | expr (e : Expr)
-  | localClosure (e : Expr)
-  | pattern (p : Pattern)
-
-def ofArg : Arg → Node
-  | .mk _ e => .expr e
-
-def ofBinder : Binder → List Node
-  | .mk p (.in_ e) _ => [.pattern p, .expr e]
-  | .mk p (.type t) _ => [.pattern p, .type t]
-
-def ofStmt : Stmt → List Node
-  | .let_ p none e@(.mk (.lambda .fn ..) _) _
-  | .let_ p none e@(.mk (.closure ..) _) _ => [.pattern p, .localClosure e]
-  | .let_ p t e _ => .pattern p :: t.toList.map .type ++ [.expr e]
-  | .require e _ => [.expr e]
-  | .requireLet p e _ => [.pattern p, .expr e]
-
-def ofBlock : Block → List Node
-  | .mk ss e _ => ss.flatMap ofStmt ++ [.expr e]
-
-def ofArm : Arm → List Node
-  | .mk p e _ => [.pattern p, .expr e]
-
-def ofParam : Param → Node
-  | .mk _ t _ => .type t
-
-def parts : Node → List Node
-  | .type (.mk k _) => match k with
-    | .path _ ts | .anyTrait _ ts | .tuple ts => ts.map .type
-    | .fnType ts t => ts.map .type ++ [.type t]
-    | .range a b _ => [.expr a, .expr b]
-  | .pattern (.mk k _) => match k with
-    | .wild | .path _ | .int _ | .bitVec _ | .bool _ => []
-    | .positional _ ps | .tuple ps | .or ps => ps.map .pattern
-    | .named _ fs _ => fs.filterMap fun (_, p) => p.map .pattern
-  | .expr (.mk k _) | .localClosure (.mk k _) => match k with
-    | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue
-    | .hole => []
-    | .genericPath _ ts _ => ts.map .type
-    | .tuple xs | .set xs | .seq xs => xs.map .expr
-    | .setOf v bs f | .seqOf v bs f => .expr v :: bs.flatMap ofBinder ++ f.toList.map .expr
-    | .map xs => xs.flatMap fun (a, b) => [.expr a, .expr b]
-    | .mapOf a b bs => .expr a :: .expr b :: bs.flatMap ofBinder
-    | .struct _ ts fs base => ts.map .type ++ fs.filterMap (fun (_, e) => e.map .expr) ++
-        base.toList.map .expr
-    | .call f xs => .expr f :: xs.map ofArg
-    | .method r _ xs => .expr r :: xs.map ofArg
-    | .field e _ | .component e _ _ | .unary _ e | .try_ e => [.expr e]
-    | .index a b | .binary _ a b | .range a b _ => [.expr a, .expr b]
-    | .if_ c t e => .expr c :: ofBlock t ++ e.toList.map .expr
-    | .match_ e as => .expr e :: as.flatMap ofArm
-    | .guardedMatch e as => .expr e :: as.flatMap fun (a, g) => ofArm a ++ g.toList.map .expr
-    | .block b | .within _ b => ofBlock b
-    | .quant _ bs b | .any bs (.block b) => bs.flatMap ofBinder ++ ofBlock b
-    | .any bs (.arms es) => bs.flatMap ofBinder ++ es.map .expr
-    | .random _ e b => .expr e :: ofBlock b
-    | .closure ps e => ps.map ofParam ++ [.expr e]
-    | .lambda _ ps t e => ps.flatMap (fun | .mk p t _ => .pattern p :: t.toList.map .type) ++
-        t.toList.map .type ++ [.expr e]
-
 def texts (p : Path) : List String := p.segments.map (·.text)
 
 /-- The names that a node itself writes. A field without a value is a name as well. -/
@@ -172,37 +105,9 @@ def temporal (f : FnItem) : Bool := match f.ret with
   | .mk (.path ⟨[x], _⟩ []) _ => x.text == "Temporal" || x.text == "Fairness"
   | _ => false
 
-def ofFn (f : FnItem) : List Node := f.params.map ofParam ++ .type f.ret :: ofBlock f.body
-
 /-- The function stays as it is. -/
 def Free.plainFn (w : Free) (f : FnItem) : Bool :=
   f.typeParams.isEmpty && (ofFn f).all (every (if temporal f then w.unnamed else w.first) deep)
-
-def ofDecls (fs : List FieldDecl) : List Node := fs.map (.type ·.ty)
-
-def ofEntry : ModelEntry → List Node
-  | .const _ e _ | .set _ e _ => [.expr e]
-  | .type _ ts t _ => .type t :: ts.map .type
-  | .atoms .. | .spec .. | .refines .. => []
-
-/-- The nodes of a declaration that is no function. -/
-def ofItem : Item → List Node
-  | .const c => .type c.ty :: c.value.toList.map .expr
-  | .type t => match t.def_ with
-    | .atoms => []
-    | .alias t => [.type t]
-    | .variant cs => cs.flatMap fun c => match c.payload with
-      | .none => []
-      | .positional ts => ts.map .type
-      | .named fs => ofDecls fs
-  | .struct s => ofDecls s.fields ++ s.derived.flatMap ofFn
-  | .model m => m.entries.flatMap ofEntry
-  | .spec s => s.entries.flatMap ofEntry
-  | .impl i => i.items.flatMap ofFn
-  | .fn f => ofFn f
-  | .trait t => t.items.flatMap (fun m => .type m.ret :: m.params.map ofParam) ++ t.laws.flatMap ofFn
-  | .interface i => i.ops.flatMap fun m => .type m.ret :: m.params.map ofParam
-  | .test _ | .use _ => []
 
 def freeOf (items : List Item) : Free :=
   let fs := items.filterMap fun | .fn f => some f | _ => none
@@ -407,19 +312,6 @@ def Ctx.env (c : Ctx) : T Env := do return { (← get).env with owner := c.owner
 def Ctx.infer (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) : T Ty := do
   let (_, t) ← lift "untyped" ((elaborator elabFuel (← c.env)).inf ls hint e)
   return t
-
-def substType (subst : List (String × TypeExpr)) : Nat → TypeExpr → TypeExpr
-  | 0, t => t
-  | n + 1, .mk k s =>
-    let go := substType subst n
-    match k with
-    | .path ⟨[x], a⟩ [] => match lookup x.text subst with
-      | some t => t
-      | none => .mk (.path ⟨[x], a⟩ []) s
-    | .path p ts => .mk (.path p (ts.map go)) s
-    | .tuple ts => .mk (.tuple (ts.map go)) s
-    | .fnType ts t => .mk (.fnType (ts.map go) (go t)) s
-    | k => .mk k s
 
 def Ctx.type (c : Ctx) (t : TypeExpr) : TypeExpr := match c.subst with
   | [] => t

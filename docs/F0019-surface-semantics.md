@@ -608,6 +608,11 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+For generic variants, experimental f0 substitutes the named or tuple type
+arguments written in the source into constructor payloads. A constructor
+like `Filled(n)` needs a concrete expected type such as `Cell<Int>`.
+A different use of the same variant cannot supply this context.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
