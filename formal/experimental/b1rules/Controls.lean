@@ -218,4 +218,20 @@ theorem negatedGuard_disabled : SourceSem.step negatedGuardCtx (row 8 3 true) =
 theorem negatedGuard_fault : SourceSem.step negatedGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Only a true premise evaluates the division. A false premise enables the branch.
+def implication : Graph := graph% "implication"
+def implicationCtx := ((ready implication "calls").get (by decide +kernel)).1
+
+theorem implication_translates : Translates implication "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce implication "calls").get (by decide +kernel)) (by rfl')
+theorem implication_masked : SourceSem.step implicationCtx (row 0 2 true) =
+    .done [row 1 2 true,row 1 2 true,row 0 2 false,row 0 1 true,row 1 2 true] false := by rfl'
+theorem implication_fault : SourceSem.step implicationCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 1 0 true] true := by rfl'
+theorem implication_disabled : SourceSem.step implicationCtx (row 7 0 true) =
+    .done [row 8 0 true,row 8 0 true,row 7 0 false,row 8 0 true] false := by rfl'
+theorem implication_enabled : SourceSem.step implicationCtx (row 8 0 true) =
+    .done [row 9 0 true,row 9 0 true,row 8 0 false,row 8 1 true,row 9 0 true] false := by rfl'
+
 end B1.V1.Actions.Rules.Controls
