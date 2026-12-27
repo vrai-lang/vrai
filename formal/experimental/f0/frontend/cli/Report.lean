@@ -1544,22 +1544,28 @@ def readable {α} (what : String) : Except F0.V11.Refusal α → Elab.Term.TermE
   | .ok c => return c
   | .error (.admission why) => throwError "{what}: {why}"
   | .error _ => throwError "{what}: no meaning"
+-- Quote only the new fields at each layer. Rereading the underlying
+-- context can repeat a large initializer. Bound checks the assembled
+-- literals against the full source reader.
 /-- `steppedOf% c`: the step properties of the model, over its context `c`. -/
 elab "steppedOf% " c:term : term => do
+  if (← IO.ofExcept (F0.V11.listing (← plan).1 (← model))).isNone then
+    return ← Elab.Term.elabTerm (← `(F0.V11.StepContext.mk $c (F0.V11.Context.base $c) none [])) none
   let s ← readable "step properties" (F0.V11.readS (← input) (← model))
   return mkApp4 (mkConst ``F0.V11.StepContext.mk) (← Elab.Term.elabTerm c (some (mkConst ``F0.V11.Context)))
     (toExpr s.table) (toExpr s.setting) (toExpr s.properties)
 /-- `mappedOf% s`: the requests of the model and what the judged ones run, over its steps `s`. -/
 elab "mappedOf% " s:term : term => do
-  let c ← readable "refinement" (F0.V11.readR (← input) (← model) .finite)
+  let xs ← readable "refinement" (F0.V11.placed (← input) (← model) .finite)
   return mkApp3 (mkConst ``F0.V11.RefineContext.mk)
-    (← Elab.Term.elabTerm s (some (mkConst ``F0.V11.StepContext))) (toExpr c.standings) (toExpr c.refined)
+    (← Elab.Term.elabTerm s (some (mkConst ``F0.V11.StepContext)))
+    (toExpr (xs.map fun x => (x.1.request.at_, x.1.standing))) (toExpr (xs.filterMap (·.2)))
 /-- `judgingOf% r`: the properties and the fairness of the model, beside what `r` says of its refinements. -/
 elab "judgingOf% " r:term : term => do
-  let c ← readable "properties" (F0.V11.readT (← input) (← model))
+  let (fairness, answers) ← readable "properties" (F0.V11.answers (← input) (← model))
   return mkApp4 (mkConst ``F0.V11.TemporalContext.mk)
-    (← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext))) (toExpr c.fairness) (toExpr c.standings)
-    (toExpr c.judged)
+    (← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext)))
+    (toExpr fairness) (toExpr (answers.map (·.brief))) (toExpr (answers.filterMap (·.judged)))
 elab "continuingOf% " r:term : term => do
   let some (_, c) ← standalone (← claimed) | throwError "no standalone fairness"
   return mkApp4 (mkConst ``F0.V11.TemporalContext.mk)
