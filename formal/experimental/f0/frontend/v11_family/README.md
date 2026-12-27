@@ -301,6 +301,14 @@ the same filter, so the successor cannot fail on that view. This saves
 one witness for successor checks. Faults, gaps, deadlock, state shapes
 and initial states still have their ordinary checks.
 
+A choice can also follow one or more `require` guards. The checker
+keeps the witnesses for each guard to succeed, then checks the
+chosen worker's writes in the same state. In the nomination model in
+[election](controls/election.spock), every flag must be down before
+a worker is nominated. That condition stays true on every view. Two
+workers suffice instead of three. Requiring only one lowered flag
+allows the second worker to win too.
+
 A guard can also need a witness just to return the input unchanged.
 For [election](controls/election.spock), trying to win when somebody
 has already won takes that path. Because the input passed the filter,
