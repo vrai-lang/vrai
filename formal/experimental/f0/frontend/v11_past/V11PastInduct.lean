@@ -163,6 +163,26 @@ theorem local_next {A B : Nat → Bool} {f : Past Nat} {m : Memo} {previous : Bo
     rcases forked with rfl | rfl <;> simp only [Past.next, Past.first, Memo.left, step, now rfl]
   | once | historically | since | prevDistinct => simp [localAt] at short
 
+/-- Only a previous *distinct* position needs an equality test on program states. -/
+def observesChange : Past Nat → Bool
+  | .atom _ => false
+  | .prevDistinct _ => true
+  | .not p | .once p | .historically p | .previously p | .weakPreviously p => observesChange p
+  | .and p q | .or p q | .implies p q | .since p q => observesChange p || observesChange q
+
+theorem next_independent {f : Past Nat} {A : Nat → Bool} {m : Memo}
+    (blind : observesChange f = false) (same : Bool) :
+    f.next A same m = f.next A false m := by
+  induction f generalizing m with
+  | atom => rfl
+  | prevDistinct => simp [observesChange] at blind
+  | not p ih | once p ih | historically p ih | previously p ih | weakPreviously p ih =>
+    simp only [observesChange] at blind
+    simp only [Past.next, ih blind]
+  | and p q ih jh | or p q ih jh | implies p q ih jh | since p q ih jh =>
+    simp only [observesChange, Bool.or_eq_false_iff] at blind
+    simp only [Past.next, ih blind.1, jh blind.2]
+
 /-- How many preceding positions the nested previous operators can refer to.
 Other operators may remember more history, but do not delay their operands. -/
 def previousDepth : Past Nat → Nat

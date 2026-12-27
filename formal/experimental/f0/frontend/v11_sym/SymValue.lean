@@ -328,7 +328,7 @@ inductive Sx (α : Type) where
 /-- What the symbolic evaluator gives for an expression. -/
 abbrev Sr := Sx Sv
 
-def Sx.bind {α β} (r : Sx α) (k : α → Sx β) : Sx β :=
+@[inline] def Sx.bind {α β} (r : Sx α) (k : α → Sx β) : Sx β :=
   match r with
   | .ok a => k a
   | .fault => .fault
@@ -424,7 +424,7 @@ theorem insts_val {ρ} : ∀ {vs : List V}, insts ρ (vs.map .val) = vs
   | v :: vs => by simp only [List.map_cons, insts, Sv.inst, insts_val (vs := vs)]
 
 /-- The constructor and its arguments, if they are known. -/
-def Sv.fields (c : Cube) (s : Sv) : Option (Nat × List Sv) :=
+@[inline] def Sv.fields (c : Cube) (s : Sv) : Option (Nat × List Sv) :=
   match s.head c with
   | .con t as => some (t, as)
   | .val (.con t vs) => some (t, vs.map .val)

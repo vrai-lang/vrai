@@ -122,6 +122,10 @@ SLICE = "(.op .slice [.list [.var 1, int 8, .var 0], .var 0, int 3])"
 AT_ONE = "[⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩]"
 
 JOIN = "(.op .union [.list [int 2], .op .toSet [.list [.var 0]]])"
+JOIN_RECORDS = ("(.op .union [.lit (.list [.con 0 [.int 1, .bool true]]), "
+                ".list [.con 0 [.var 0, bool false]]])")
+FIXED = ".val (.con 0 [.int 1, .bool true])"
+SYMBOLIC = ".con 0 [.cell 0, .val (.bool false)]"
 COLLECT_SET = "(.op .toSet [.collect (.list [.var 1, .var 0, .var 1]) (.list [.var 0])])"
 REMOVE = "(.op .diff [.list [int 1, int 2], .op .toSet [.list [.var 0]]])"
 REMOVE_PAIR = ("(.op .diff [.list [.con 0 [int 1, bool true], .con 0 [int 1, bool false]], "
@@ -134,6 +138,19 @@ CHECKS = [
     ("union inserts after a smaller member", f"yields [⟨3, [(-1, 0)]⟩] {JOIN} (.list [val 2, .cell 0])", True),
     ("union cannot assume the order", f"yields [] {JOIN} (.list [.cell 0, val 2])", False),
     ("union drops repeated integers", f"yields [⟨2, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] {JOIN} (.list [.cell 0])", True),
+    ("union orders records by their first unequal field",
+     f"yields [⟨2, [(-1, 0)]⟩] {JOIN_RECORDS} (.list [{FIXED}, {SYMBOLIC}])", True),
+    ("union breaks a symbolic tie on the next field",
+     f"yields {AT_ONE} {JOIN_RECORDS} (.list [{SYMBOLIC}, {FIXED}])", True),
+    ("union cannot use a later field before deciding the first",
+     f"yields [] {JOIN_RECORDS} (.list [{SYMBOLIC}, {FIXED}])", False),
+    ("union cannot discard a record with a different last field",
+     f"yields {AT_ONE} {JOIN_RECORDS} (.list [{SYMBOLIC}])", False),
+    ("a comprehension drops equal records",
+     f"yields {AT_ONE} (.op .toSet [.list [.con 0 [.var 0], .con 0 [int 1]]]) (.list [.con 0 [val 1]])", True),
+    ("constructor tags decide before symbolic payloads",
+     "yields [] (.op .toSet [.list [.con 1 [.var 0], .con 0 [.var 1]]]) "
+     "(.list [.con 0 [.cell 1], .con 1 [.cell 0]])", True),
     ("a comprehension sorts and deduplicates", f"yields {LESS} {COLLECT_SET} (.list [.cell 0, .cell 1])", True),
     ("union with a comprehension drops overlap",
      f"yields {LESS} (.op .union [{COLLECT_SET}, .list [.var 0]]) (.list [.cell 0, .cell 1])", True),
@@ -878,8 +895,9 @@ def checked(lean: Lean, cwd: Path, name: str, imports: str, rows: list[tuple[str
 
 
 def reader(lean: Lean, cwd: Path) -> list[str]:
-    """Read two fields, then replace the file with different text of the same length."""
+    """Change a file without changing its length, then read repeated subtrees at different types."""
     (cwd / "reader.json").write_text('{"a":1,"b":2}')
+    (cwd / "rows.json").write_text('{"rows":[[[7,1],[7,1]],[[7,1],[7,2]]]}')
     lean.must(cwd, "Reader", """import SymRead
 set_option Elab.async false
 def first : Nat := sym% "reader.json" "a"
@@ -887,8 +905,12 @@ def second : Nat := sym% "reader.json" "b"
 run_elab IO.FS.writeFile "reader.json" r#"{"a":3,"b":4}"#
 def changed : Nat := sym% "reader.json" "a"
 example : [first, second, changed] = [1, 2, 3] := rfl
+open F0.V11.Sym
+def certRows : List (Cert Nat) × List (Cert Int) := sym% "rows.json" "rows"
+example : certRows = ([.done 1, .done 1], [.done 1, .done 2]) := rfl
 """)
-    return ["accepted\tsymbolic fields follow a same-length change to the certificate"]
+    return ["accepted\tsymbolic fields follow a same-length change to the certificate",
+            "accepted\trepeated symbolic subtrees respect their expected types and differing leaves"]
 
 
 def source(lean: Lean, out: Path, i: int) -> str:

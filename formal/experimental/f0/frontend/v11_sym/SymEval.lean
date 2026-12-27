@@ -536,9 +536,30 @@ def intOrder (c : Cube) (s t : Sv) : Sx Ordering :=
       | false => .ok .gt
   | _, _ => undecided c [s, t]
 
+/-- Lexicographic order. A later field matters only after equality of the prefix. -/
+def orderFields (cmp : Sv → Sv → Sx Ordering) : List Sv → List Sv → Sx Ordering
+  | [], [] => .ok .eq
+  | [], _ :: _ => .ok .lt
+  | _ :: _, [] => .ok .gt
+  | a :: as, b :: bs => (cmp a b).bind fun
+    | .eq => orderFields cmp as bs
+    | o => .ok o
+
+/-- Compare set members in the canonical order, even when a record
+contains an integer determined only by the bounds in this branch. -/
+def memberOrder (c : Cube) : Nat → Sv → Sv → Sx Ordering
+  | 0, _, _ => .need .stuck
+  | n + 1, s, t => match s.known c, t.known c with
+    | some a, some b => .ok (V.cmp a b)
+    | _, _ => match s.fields c, t.fields c with
+      | some (i, xs), some (j, ys) => match ncmp i j with
+        | .eq => orderFields (memberOrder c n) xs ys
+        | o => .ok o
+      | _, _ => intOrder c s t
+
 def sInsert (c : Cube) (s : Sv) : List Sv → Sx (List Sv)
   | [] => .ok [s]
-  | t :: ts => (intOrder c s t).bind fun
+  | t :: ts => (memberOrder c sameDepth s t).bind fun
     | .lt => .ok (s :: t :: ts)
     | .eq => .ok (t :: ts)
     | .gt => (sInsert c s ts).bind fun rest => .ok (t :: rest)
@@ -1124,6 +1145,34 @@ def sGather (c : Cube) (f : Cube → Sv → Sr) (t : Sv → Option (Bit × List 
   | [] => .ok []
   | x :: xs => (sRow c (fun d => f d x.2) (t x.2) x.1).bind fun a => (sGather c f t xs).bind fun b => .ok (a ++ b)
 
+/-- A definitely absent item contributes nothing, whatever the test says.
+Skip it before evaluating the comprehension's condition. -/
+private def gatherPresent (c : Cube) (f : Cube → Sv → Sr) (t : Sv → Option (Bit × List Sv)) :
+    List Item → Sx (List Item)
+  | [] => .ok []
+  | (.lit false, _) :: xs => gatherPresent c f t xs
+  | (g, s) :: xs => (sRow c (fun d => f d s) (t s) g).bind fun a =>
+    (gatherPresent c f t xs).bind fun b => .ok (a ++ b)
+
+@[csimp] theorem sGather_present : @sGather = @gatherPresent := by
+  funext c f t xs
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [sGather, ih]
+    obtain ⟨g, s⟩ := x
+    cases g with
+    | lit b =>
+      cases b with
+      | true => rfl
+      | false =>
+        have skip (q : Option (Bit × List Sv)) : sRow c (fun d => f d s) q (.lit false) = .ok [] := by
+          match q with
+          | none | some (_, _) => rfl
+        simp only [gatherPresent, skip]
+        cases gatherPresent c f t xs <;> rfl
+    | _ => rfl
+
 def sItems (c : Cube) (r : Sr) : Sx (List Item) :=
   r.bind fun s => match s.items c with
     | some xs => .ok xs
@@ -1170,7 +1219,7 @@ structure Sinterp where
   /-- `sTest` at this fuel. -/
   test : List Sv → Core → Option (Bit × List Sv)
 
-def sIte {α} (c : Cube) (r : Sr) (yes no : Unit → α) (fault : α) (need : Want → α) : α :=
+@[inline] def sIte {α} (c : Cube) (r : Sr) (yes no : Unit → α) (fault : α) (need : Want → α) : α :=
   match r.bind (Sv.truth c) with
   | .ok true => yes ()
   | .ok false => no ()
@@ -1372,5 +1421,34 @@ def sinterp (p : Prog) (c : Cube) (fuel : Nat) : Sinterp :=
       fun env a => srnStep p c (sinterp p c n) env a, fun env e => sTest c (sinterp p c n).ev env e⟩
 
 def sev (p : Prog) (c : Cube) (n : Nat) : List Sv → Core → Sr := (sinterp p c n).ev
+
+/-- Compiled expression evaluation recurs directly. Build the action and
+test evaluators only on paths that use them. Inlining the same step lets
+the compiler discard the unused fields even on literals and variables.
+Comprehension tests reenter the loop at the fuel of the condition. -/
+def sevLoop (p : Prog) (c : Cube) : Nat → List Sv → Core → Sr
+  | 0, _, _ => .need .stuck
+  | n + 1, env, e =>
+    let next : Sinterp := ⟨sevLoop p c n, fun xs a => (sinterp p c n).rn xs a,
+      fun xs b => match n with
+        | 0 => none
+        | k + 1 => sTest c (sevLoop p c k) xs b⟩
+    inline (sevStep p c next (fun d => sevLoop p d n) env e)
+
+@[csimp] theorem sev_loop : @sev = @sevLoop := by
+  funext p c n
+  induction n using Nat.strongRecOn generalizing c with
+  | ind n ih =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      funext env e
+      rw [sevLoop]
+      simp only [← ih n (by omega)]
+      cases n with
+      | zero => rfl
+      | succ k =>
+        simp only [← ih k (by omega)]
+        rfl
 
 end F0.V11.Sym
