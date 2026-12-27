@@ -1,4 +1,4 @@
-import FamilySafe
+import FamilyCellSteps
 import V11Search
 
 /-!
@@ -139,6 +139,29 @@ def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.r
 counts for each of these theorems, as it does for theorems that somebody writes one after the other. -/
 def steps : Nat := 24
 
+/-- Avoid materializing a powerset or a sum containing maps as a single cell. -/
+partial def cellShape : Sh → Bool
+  | .data [ss] => ss.all cellShape
+  | .keyed _ s | .table s => cellShape s
+  | s => s.flat
+
+/-- Try grouping only when all sizes together fit in one part. This is a
+search budget only. The proof recomputes every split and checks every leaf. -/
+def casesLeft (p : Program) (s : Sym.Sv) : Nat → Sym.Cube → Nat → Option Nat
+  | 0, _, _ | _, _, 0 => none
+  | n + 1, c, left + 1 => match Cells.leaf p c s with
+    | .ok true => some left
+    | .need (.split i) => (c.casesOf i).bind fun ds =>
+      ds.foldlM (fun remaining d => casesLeft p s n d.2 remaining) (left + 1)
+    | _ => none
+
+def Model.groupable (m : Model) (init b : Nat) : Bool :=
+  m.S.whole && cellShape m.S && ((List.range b).foldlM (fun left k => do
+    let p := m.at_ (k + 1)
+    guard (startsWell p (m.keep (k + 1)) init)
+    let l := Cells.layout (k + 1) m.S
+    casesLeft p (l.make 0) (l.doms.length + 1) ⟨l.doms, []⟩ left) steps).isSome
+
 abbrev Proof := StateT Nat MetaM
 
 def Model.theorem_ (m : Model) (type value : Lean.Expr) : Proof Lean.Expr := do
@@ -167,6 +190,23 @@ partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .no
   let e ← evaluated (← mkEq (mkAppN (mkConst ``more) #[m.SE, m.keepE, kE, uE]) (toExpr tail))
   m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.keepE, n', kE, uE, toExpr tail, e, all])
 
+def Model.startProof (m : Model) (init bE : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
+  let yes := mkConst ``Bool.true
+  let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
+  let starts ← withLocalDeclD `k (mkConst ``Nat) fun k => do
+    let i ← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]
+    mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P i, mkApp m.keepE i, init])
+  let starts ← evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
+  pure (whole, starts)
+
+def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b : Nat) : Proof Lean.Expr := do
+  let bE := mkRawNatLit b
+  let eq ← mkEq (mkApp3 (mkConst ``Cells.grouped) m.P m.SE bE) (mkConst ``Bool.true)
+  let small ← m.theorem_ eq (← evaluated eq)
+  let (whole, starts) ← m.startProof init bE
+  let inv ← mkAppM ``Uniform.invariants #[uniform]
+  pure (mkAppN (mkConst ``Cells.sufficient) #[m.P, m.SE, invs, init, bE, inv, whole, starts, small])
+
 def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) : Proof Lean.Expr := do
   let parts ← grown.mapM (m.deep b 0)
   withCurrHeartbeats do
@@ -178,11 +218,7 @@ def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) 
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, part, all]
     tail := w :: tail
   let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, zero]) (toExpr tail))
-  let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
-  let starts ← withLocalDeclD `k (mkConst ``Nat) fun k => do
-    let i ← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]
-    mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P i, mkApp m.keepE i, init])
-  let starts ← evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
+  let (whole, starts) ← m.startProof init bE
   let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, toExpr tail, bE, e, all]
   let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, init, bE, whole, starts, steps]
   m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, init, bE]) value
@@ -224,22 +260,27 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
       keepE := mkAppN (mkConst ``retain) #[P, S, invs, toExpr rows], part := ns ++ `part }
   let code := candidate none
-  let (rows, b, code) ← match code.fails new.init b with
-    | none => pure (none, b, code)
-    | some (_, why) => do
-      -- Try the one-worker execution graph. Only the values enter the proof.
-      -- Lean still checks all starts, all combinations and all successors.
-      let p := at_ 1
-      let .done starts false := run p.prog budget [] (.call new.init []) | no why
-      let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | no why
-      let rows := some (states.map (point 0 shape))
-      let some b := width rows | no why
-      let retry := candidate rows
-      if let some (count, _) := retry.fails new.init b then
-        no m!"{why}. The one-worker views do not suffice with {someAtoms count}"
-      pure (rows, b, retry)
-  let grown := (pool shape code.keep 0).map (code.grown b 0)
-  let (checked, _) ← (code.checked init b grown).run 0
+  let (rows, b, checked) ← if code.groupable new.init b then do
+    let (proof, _) ← (code.cellProof init invs uniform b).run 0
+    pure (none, b, proof)
+  else do
+    let (rows, b, code) ← match code.fails new.init b with
+      | none => pure (none, b, code)
+      | some (_, why) => do
+        -- Try the one-worker execution graph. Only the values enter the proof.
+        -- Lean still checks all starts, all combinations and all successors.
+        let p := at_ 1
+        let .done starts false := run p.prog budget [] (.call new.init []) | no why
+        let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | no why
+        let rows := some (states.map (point 0 shape))
+        let some b := width rows | no why
+        let retry := candidate rows
+        if let some (count, _) := retry.fails new.init b then
+          no m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+        pure (rows, b, retry)
+    let grown := (pool shape code.keep 0).map (code.grown b 0)
+    let (checked, _) ← (code.checked init b grown).run 0
+    pure (rows, b, ← mkAppM ``Checked.sufficient #[checked])
   withCurrHeartbeats do
   let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, toExpr rows]) (toExpr (some b)))
   let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, toExpr rows, mkRawNatLit b, bounded, checked]

@@ -377,6 +377,21 @@ theorem pool_view {keep m} (locality : LocalFilter S keep m) (whole : S.whole = 
       rw [len] at m'
       exact ⟨w, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨u, m, m'⟩, good⟩, r'⟩
 
+/-- The only obligations used from the small cases. The explicit pool and a
+cover of all shape values may use different representations of the same view. -/
+structure Sufficient (P : Nat → Program) (S : Sh) (keep : FilterAt) (init b : Nat) : Prop where
+  whole : S.whole = true
+  starts : ((List.range b).all fun k => startsWell (P (k + 1)) (keep (k + 1)) init) = true
+  steps : ∀ {m}, LocalFilter S keep m → ∀ k, k < b → ∀ {N v}, Fits N S v → keep N v = true →
+    ∀ is : List Nat, is.length = k + 1 → Win N is →
+      ∃ u, Rel N is S v u ∧ stepsWell (P (k + 1)) (keep (k + 1)) u = true
+
+theorem Checked.sufficient {keep b} (c : Checked P S keep init b) : Sufficient P S keep init b := by
+  refine ⟨c.whole, c.starts, ?_⟩
+  intro m locality k hk N v fits good is len W
+  obtain ⟨u, mem, rel⟩ := pool_view locality c.whole fits good _ is len W
+  exact ⟨u, rel, (c.small k hk).1 u mem⟩
+
 /-! ## Safe at every size -/
 
 /-- What holds of the states that a run gives, if no view on a few atoms goes wrong. -/
@@ -488,7 +503,7 @@ theorem look_nice {p : Program} {v ws} (b : Ranged p v) (z : p.terminal = none) 
 
 theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs stuck) (free : ∀ N, K N = [])
     {rows b} (hb : bound fs ts S next init invs stuck rows = some b)
-    (c : Checked P S (retain P S invs rows) init b) : ∀ N, 0 < N → SafeAt P K init N := by
+    (c : Sufficient P S (retain P S invs rows) init b) : ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
   have whole := c.whole
   unfold bound at hb
@@ -499,7 +514,6 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
   rename_i u hu
   have hb := Option.some.inj hb
   obtain ⟨a, ha, hw⟩ := Option.bind_eq_some_iff.mp hw
-  have small := c.small
   have locality := retain_local U.funcs hi whole rows
   have nextAt : ∀ M v, (P M).transition v = run (P M).prog (budget - 1) [v] (fillA M a) := fun M v => by
     unfold Program.transition
@@ -510,7 +524,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
   obtain ⟨vs, hvs, start⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := []) hu locality (by omega) (by omega) (by omega)
     ⟨rfl, rfl⟩ fun is W k hk len => by
       refine ⟨[], ⟨rfl, rfl⟩, ?_⟩
-      have := (small k hk).2
+      have := List.all_eq_true.mp c.starts k (List.mem_range.mpr hk)
       rw [← len] at this
       unfold startsWell at this
       split at this
@@ -529,9 +543,8 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
     rintro v ⟨fits, good⟩
     obtain ⟨ws, hws, ok⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := [v]) hw locality (by omega) (by omega) (by omega)
       (alone fits) fun is W k hk len => by
-        obtain ⟨u, m, r⟩ := pool_view locality whole fits good _ is len W
+        obtain ⟨u, r, this⟩ := c.steps locality k hk fits good is len W
         refine ⟨[u], alone r, ?_⟩
-        have := (small k hk).1 u m
         rw [← len] at this
         unfold stepsWell at this
         split at this
@@ -552,8 +565,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
           subst l
           have hd : m = d := hd
           obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : m ≤ b)) (by omega)
-          obtain ⟨u, m, r⟩ := pool_view locality whole fits good _ is len w
-          have := (small k hk).1 u m
+          obtain ⟨u, r, this⟩ := c.steps locality k hk fits good is len w
           unfold stepsWell at this
           rw [← len, U.deadlock] at this
           have s := s is w sub [u] (alone r)
@@ -574,8 +586,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
       | false =>
         obtain ⟨js, len, lt, bad⟩ := (nice_view U.funcs hi v).2 h
         obtain ⟨is, W, sub, k, hk, size⟩ := keep_few pos lt (Nat.le_trans len (by omega : i ≤ b)) (by omega)
-        obtain ⟨u, mem, rel⟩ := pool_view locality whole fits good _ is size W
-        have step := (small k hk).1 u mem
+        obtain ⟨u, rel, step⟩ := c.steps locality k hk fits good is size W
         rw [← size] at step
         unfold stepsWell at step
         split at step

@@ -148,10 +148,32 @@ under Lean's default heartbeat limit.
 | `FamilyAct` | the same for what a step gives, and for having no step |
 | `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
+| `FamilyCells` | a simultaneous assignment for each value in a finite view |
+| `FamilyCellSteps` | step preservation for all assignments in a group |
 
 The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
+
+### Grouping finite views
+
+In [the roster](controls/roster.spock), admission requires the worker's
+own invitation. At each cutoff size, the same checks would run for all 64
+settings of the notice board. The checker can keep all six entries symbolic,
+even when an action changes one of them.
+
+For the declared-invariant check, each record field or total map entry
+can have its own finite cells. Lean checks that every value of the view
+has an assignment, then uses the V11 symbolic evaluator. A split checks
+every value of one cell. A leaf either rules out the precondition or checks
+the entire step, including faults, the deadlock setting and the invariant
+on every successor. Only a decided result can discharge a leaf.
+
+This attempt handles records and maps with flat leaves. If it cannot
+finish within one proof part, the command tries the explicit pool.
+The cutoff, initial-state check, lift to arbitrary size and specialization
+to the original claim are shared. The `prove-cutoff` recipe also checks
+the copy that admits a worker on someone else's invitation.
 
 ### Maps indexed by a fixed enumeration
 

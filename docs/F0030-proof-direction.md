@@ -166,6 +166,12 @@ a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
 constructor in both views.
 
+For [groups of finite views](../formal/experimental/f0/frontend/v11_family/README.md#grouping-finite-views),
+the kernel can check many assignments to record fields and map entries
+together. It checks coverage of the finite cases and the same step
+obligations at each size up to the cutoff. The method remains
+`cutoff-enumeration`.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

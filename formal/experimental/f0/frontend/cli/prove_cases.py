@@ -48,6 +48,8 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };"),
+            (stages.with_name("roster.spock"), "roster", "Worker", "2", "admission",
+             "require self.invited[w];", "require exists v: Worker { self.invited[v] };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

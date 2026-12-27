@@ -1,0 +1,144 @@
+import FamilyCells
+
+/-!
+# Checking cutoff cases in groups
+
+An undecided guard or invariant can ask for one cell. Check all values of
+that cell and keep the others symbolic. A successful leaf proves the full
+step obligation for every assignment that satisfies the declared invariants.
+-/
+
+namespace F0.V11.Family.Cells
+open Sym
+
+def checkAll {α : Type} (test : α → Sx Bool) : List α → Sx Bool
+  | [] => .ok true
+  | x :: xs => (test x).bind fun b => if b then checkAll test xs else .ok false
+
+theorem checkAll_ok {α : Type} {test : α → Sx Bool} {f : α → Bool}
+    (ok : ∀ x b, test x = .ok b → f x = b) :
+    ∀ {xs b}, checkAll test xs = .ok b → xs.all f = b
+  | [], _, h => by cases h; rfl
+  | x :: xs, b, h => by
+    rw [checkAll] at h
+    cases e : test x with
+    | ok a =>
+      rw [e] at h
+      rw [List.all_cons, ok x _ e]
+      cases a with
+      | false => cases h; rfl
+      | true => exact checkAll_ok ok h
+    | fault | need => rw [e] at h; cases h
+
+def holdsAll (p : Prog) (c : Cube) (s : Sv) (is : List Nat) : Sx Bool :=
+  checkAll (fun i => (sev p c budget [s] (.call i [.var 0])).bind (Sv.truth c)) is
+
+theorem holdsAll_ok {p c s is ρ b} (sat : c.Sat ρ) (h : holdsAll p c s is = .ok b) :
+    nice p is (s.inst ρ) = b := by
+  unfold holdsAll at h
+  unfold nice
+  refine checkAll_ok ?_ h
+  intro i a e
+  cases r : sev p c budget [s] (.call i [.var 0]) with
+  | ok t =>
+    rw [r] at e
+    have v : eval p budget [] (.call i [.lit (s.inst ρ)]) = .ok (V.bool a) :=
+      (sev_ok sat r).trans (congrArg _ (truth_sound sat (s := t) e))
+    rw [v]
+    cases a <;> rfl
+  | fault | need => rw [r] at e; cases e
+
+def checkNext (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
+  match (sinterp p.prog c budget).rn [s] (.call p.next [.var 0]) with
+  | .need w => .need w
+  | .done xs false =>
+    if p.deadlock && xs.isEmpty then .ok false
+    else checkAll (fun t => holdsAll p.prog c t p.invariants) xs
+  | .done _ true => .ok false
+
+theorem checkNext_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : checkNext p c s = .ok true)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true := by
+  have run : AgreesRun ρ (p.transition (s.inst ρ))
+      ((sinterp p.prog c budget).rn [s] (.call p.next [.var 0])) :=
+    (mirror (p := p.prog) sat budget).rn [s] (.call p.next [.var 0])
+  unfold checkNext at h
+  split at h <;> try cases h
+  rename_i xs hr
+  rw [hr] at run
+  split at h <;> try cases h
+  rename_i live
+  have post := checkAll_ok (f := fun t => nice p.prog p.invariants (Sv.inst ρ t))
+    (fun _ _ => holdsAll_ok sat) h
+  unfold stepsWell
+  rw [show p.transition (s.inst ρ) = .done (insts ρ xs) false from run]
+  simp [insts_map, List.all_map, Function.comp_def, post, live, pre]
+
+def leaf (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
+  (holdsAll p.prog c s p.invariants).bind fun b =>
+    if b then checkNext p c s else .ok true
+
+theorem leaf_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok true)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true := by
+  unfold leaf at h
+  cases e : holdsAll p.prog c s p.invariants with
+  | ok b =>
+    rw [e] at h
+    have eq := (holdsAll_ok sat e).symm.trans pre
+    rw [eq] at h
+    exact checkNext_ok sat h pre
+  | fault | need => rw [e] at h; cases h
+
+def check (p : Program) (s : Sv) : Nat → Cube → Bool
+  | 0, _ => false
+  | n + 1, c => match leaf p c s with
+    | .ok b => b
+    | .need (.split i) => match c.casesOf i with
+      | some ds => ds.all fun d => check p s n d.2
+      | none => false
+    | _ => false
+
+theorem check_ok {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    ∀ {n c}, Cube.Sat c ρ → check p s n c = true →
+      stepsWell p (nice p.prog p.invariants) (s.inst ρ) = true
+  | 0, _, _, h => by cases h
+  | n + 1, c, sat, h => by
+    rw [check] at h
+    split at h
+    · rename_i b e
+      exact leaf_ok sat (h ▸ e) pre
+    · split at h
+      · rename_i ds e
+        obtain ⟨d, m⟩ := casesOf_has sat e
+        exact check_ok pre (casesOf_sat sat e m) (List.all_eq_true.mp h _ m)
+      · cases h
+    · cases h
+
+def atSize (p : Program) (S : Sh) (k : Nat) : Bool :=
+  let l := layout k S
+  check p (l.make 0) (l.doms.length + 1) ⟨l.doms, []⟩
+
+def grouped (P : Nat → Program) (S : Sh) (b : Nat) : Bool :=
+  (List.range b).all fun k => atSize (P (k + 1)) S (k + 1)
+
+theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b : Nat}
+    (inv : ∀ N, (P N).invariants = invs)
+    (whole : S.whole = true)
+    (starts : ((List.range b).all fun k => startsWell (P (k + 1)) (retain P S invs none (k + 1)) init) = true)
+    (small : grouped P S b = true) :
+    Sufficient P S (retain P S invs none) init b := by
+  refine ⟨whole, starts, ?_⟩
+  intro m localFilter k hk N v fits good is len W
+  obtain ⟨u, mem, rel⟩ := view W whole fits
+  have pre := (localFilter N v).1 good is W u rel
+  rw [len] at mem pre
+  refine ⟨u, rel, ?_⟩
+  obtain ⟨ρ, sat, eq⟩ := assignment (covers_layout _ _ _ mem)
+  unfold grouped at small
+  have ok := List.all_eq_true.mp small k (List.mem_range.mpr hk)
+  unfold retain at pre ⊢
+  rw [← eq, ← inv (k + 1)] at pre ⊢
+  exact check_ok pre sat ok
+
+end F0.V11.Family.Cells
