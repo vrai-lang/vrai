@@ -413,6 +413,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantDiv",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require 7 / (if (exists f in {true} { f == self.on }) { 2 } else { 0 }) < 4; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

@@ -669,6 +669,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .gt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .ge a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .le a b) _ => Extension.binary .int .flag (arg a) (arg b)
+  | .mk (.binary .div a b) _ => Extension.binary .int .int (arg a) (arg b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -817,6 +818,10 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
         fun scope Φ => (Extension.comparisonResult (sp := sp) .le
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
         fun rel => Extension.comparisonResult .le (pa.uniform rel) (pb.uniform rel)⟩
+      | refine ⟨.quot ta tb,?_,
+        fun scope Φ => (Extension.arithmeticResult (sp := sp) .div
+          (pa.uniform h) (pb.uniform h)).infer scope Φ,
+        fun rel => Extension.arithmeticResult .div (pa.uniform rel) (pb.uniform rel)⟩
       | refine ⟨.disj ta tb,?_,
         fun scope Φ => (Extension.shortCircuitResult (sp := sp) .or
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
