@@ -137,6 +137,36 @@ def widArms (f : Act → Option Wa) : List Act → Option Wa
     | some u, some w => some ⟨max u.to w.to, max u.x w.x⟩
     | _, _ => none
 
+/-! ## Choices that do not vary with the population -/
+
+mutual
+def fieldShapes : Sh → List Sh
+  | .data rs => .data rs :: rowShapes rs
+  | .table s => fieldShapes s
+  | .set s => .set s :: fieldShapes s
+  | .bool | .atom => []
+def rowShapes : List (List Sh) → List Sh
+  | [] => []
+  | ss :: rs => localShapes ss ++ rowShapes rs
+def localShapes : List Sh → List Sh
+  | [] => []
+  | s :: ss => fieldShapes s ++ localShapes ss
+end
+
+/-- Infer one shape from the local environment. Every literal must be its
+own view at that shape, and the body is checked at the very same shape. -/
+def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
+  (.bool :: localShapes Γ).find? fun s => vs.all s.still
+
+theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
+    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
+    Seen N Γ env l fun is env' => Q is (v :: env') := by
+  obtain ⟨k, js, e, len, show_⟩ := seen
+  refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
+  unfold fixedChoice at choice
+  have all := List.find?_some choice
+  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
+
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
@@ -153,6 +183,9 @@ def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act →
           max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))⟩
       | _, _, _ => none
     | .any everyAtom a => (widA fs ts S n (.atom :: Γ) a).map fun w => ⟨w.to + 1, w.x + 1⟩
+    | .any (.lit (.list vs)) a => match fixedChoice Γ vs with
+      | some s => widA fs ts S n (s :: Γ) a
+      | none => none
     | .arms bs => widArms (widA fs ts S n Γ) bs
     | .call f es => match infs (inf n Γ) es, nth ts f with
       | some ss, some b => widA fs ts S n ss.reverse b
@@ -332,6 +365,18 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       have hj := (List.getElem?_eq_some_iff.mp at_).1
       change Shown N is S (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) (atoms is.length)) e
       exact shown_runs (List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩) s
+    · rename_i vs a
+      split at h <;> try cases h
+      rename_i s choice
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by
+        have : n ≠ 0 := by rintro rfl; cases h
+        omega⟩
+      change Has (runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) vs) e at H
+      obtain ⟨v, m, hv⟩ := has_runs H
+      have seen := Seen.fixed choice m (widA_seen T TA h (k + 1) le (v :: env) e hv)
+      refine seen.mono (.refl _) fun is env' _ _ shown => ?_
+      change Shown N is S (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) vs) e
+      exact shown_runs m shown
     · rename_i bs
       change Has (runs (run (P N) k env) (fillAs N bs)) e at H
       obtain ⟨x, m, H⟩ := has_runs H
@@ -384,7 +429,7 @@ end
 /-- An action that gives nothing. If a model checks deadlock, a state where `next` is idle is a failure. -/
 def Idle (r : Run) : Prop := Has r .gap ∨ r = .done [] false
 
-def widAll (f : Act → Option (Option Nat)) : List Act → Option (Option Nat)
+def widAll {α} (f : α → Option (Option Nat)) : List α → Option (Option Nat)
   | [] => some (some 0)
   | a :: ts => match f a, widAll f ts with
     | some u, some w => some (lplus u w)
@@ -408,6 +453,9 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
     | .any everyAtom a => match widB fs ts n (.atom :: Γ) a with
       | none | some (some (_ + 1)) => none
       | _ => some (some 0)
+    | .any (.lit (.list vs)) a => match fixedChoice Γ vs with
+      | some s => if n = 0 then none else widAll (fun _ => widB fs ts n (s :: Γ) a) vs
+      | none => none
     | .arms bs => widAll (widB fs ts n Γ) bs
     | .call f es => match infs (inf n Γ) es, nth ts f with
       | some ss, some b => widB fs ts n ss.reverse b
@@ -474,17 +522,18 @@ theorem branch_idle {n Γ c wc} (hc : Shows P N Γ n c wc) {k env} (le : n ≤ k
     | fault => simp [onBool] at h
     | gap => simp [onBool] at h
 
-theorem all_idle {Γ : List Sh} {k env} {f : Act → Option (Option Nat)} (h : ∀ b w, f b = some w → Rests P N Γ k env b w) :
-    ∀ {bs w}, widAll f bs = some w → (∀ b ∈ bs, run (P N) k env (fillA N b) = .done [] false) →
-      Seen N Γ env w fun is env' => ∀ b ∈ bs, Idle (run (P is.length) k env' (fillA is.length b))
+theorem all_idle {α Γ env} {f : α → Option (Option Nat)} {Q : α → List Nat → List V → Prop} :
+    ∀ {bs w}, widAll f bs = some w → (∀ b ∈ bs, ∀ u, f b = some u → Seen N Γ env u (Q b)) →
+      Seen N Γ env w fun is env' => ∀ b ∈ bs, Q b is env'
   | [], _, e, _ => by
     cases e
     exact .always fun _ _ _ _ _ h => by cases h
-  | b :: bs, _, e, r => by
+  | b :: bs, _, e, h => by
     unfold widAll at e
     split at e <;> cases e
-    refine (h b _ (by assumption) (r b (by simp))).both
-      (all_idle h (bs := bs) (by assumption) fun b m => r b (List.mem_cons_of_mem _ m)) fun is env' W R x y c m => ?_
+    refine (h b (by simp) _ (by assumption)).both
+      (all_idle (bs := bs) (f := f) (Q := Q) (by assumption) fun b m => h b (List.mem_cons_of_mem _ m))
+      fun _ _ _ _ x y c m => ?_
     rcases List.mem_cons.mp m with rfl | m
     · exact x
     · exact y c m
@@ -562,10 +611,25 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       have : W' = [] := List.length_eq_zero_iff.mp (by have := len.1; omega)
       subst this
       exact s is W (fun _ h => by cases h) _ ⟨_, _, _, _, rfl, rfl, ⟨j, _, at_, rfl, rfl⟩, R⟩
+    · rename_i vs a
+      split at h <;> try cases h
+      rename_i s choice
+      split at h <;> try cases h
+      rename_i enough
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+      change runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) vs = _ at H
+      change Seen N Γ env w fun is env' =>
+        Idle (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) vs)
+      refine (all_idle (Q := fun v is env' =>
+        Idle (run (P is.length) (k + 1) (v :: env') (fillA is.length a))) h ?_).mono (.refl _)
+        fun _ _ _ _ seen => idle_runs seen
+      exact fun v m _ huv => Seen.fixed choice m (widB_seen T TA huv (k + 1) le (v :: env) (runs_idle H v m))
     · rename_i bs
       change runs (run (P N) k env) (fillAs N bs) = _ at H
-      refine (all_idle (fun b u hu => widB_seen T TA hu k le env) h fun b m => runs_idle H _ (fillAs_mem m)).mono (.refl _)
-        fun is env' W R s => ?_
+      have seen := all_idle (Q := fun b is env' =>
+        Idle (run (P is.length) k env' (fillA is.length b))) h
+        (fun b m _ hu => widB_seen T TA hu k le env (runs_idle H _ (fillAs_mem m)))
+      refine seen.mono (.refl _) fun is env' W R s => ?_
       change Idle (runs (run (P is.length) k env') (fillAs is.length bs))
       refine idle_runs fun x m => ?_
       obtain ⟨b, mb, rfl⟩ := mem_fillAs m
