@@ -1187,8 +1187,11 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
         keys = " ".join(json.dumps(plan["holding"][i]) for i in suffixes)
         data += f'behaviorProofs "temporal.json" {keys}\n'
         for n, i in enumerate(suffixes):
-            data += (f"noncomputable def passes{i} : V → Bool := "
-                     f"BehaviorProof.checkAt judging (holdingAt% {i}) suffixProof{n}\n")
+            # holdingAt% reads the request during elaboration. Bind the same
+            # occurrence for the row predicate and its final proof in Verify.
+            data += (f"def suffixAt{n} : Occurrence := holdingAt% {i}\n"
+                     f"noncomputable def passes{i} : V → Bool := "
+                     f"BehaviorProof.checkAt judging suffixAt{n} suffixProof{n}\n")
         checks = ", ".join(f"passes{i}" for i in suffixes)
         data += f"""noncomputable def checks : List (V → Bool) :=
   [good judging.base t,
@@ -1212,8 +1215,8 @@ theorem h : Held stepped t := EachState.atIndex (f := stepped.heldAt) checks 1 k
 theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks 2 kernel_rfl% j_
 """
         for n, i in enumerate(suffixes):
-            join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t suffixProof{n} = true :=
-  provesBehavior_of_each (p := suffixProof{n}) (c := judging) (k := holdingAt% {i})
+            join += f"""theorem judged{i} : provesBehavior judging suffixAt{n} t suffixProof{n} = true :=
+  provesBehavior_of_each (p := suffixProof{n}) (c := judging) (k := suffixAt{n})
     checks {n + 3} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
     else:
