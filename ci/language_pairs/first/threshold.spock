@@ -1,0 +1,2 @@
+const WIDTH: Int;
+fn fits(x: Int) -> Bool { x < WIDTH }

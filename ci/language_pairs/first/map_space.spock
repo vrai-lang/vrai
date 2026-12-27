@@ -1,0 +1,15 @@
+// Builtin.Maps
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn safe(self) -> Bool { {0 -> self.n} in maps({0}, {0, 1}) }
+}
+
+model map_space_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model map_space_bad { ..map_space_ok; next = State::jump; }
