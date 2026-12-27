@@ -6815,6 +6815,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         (ExprKind::Field(..), Type::Seq(_) | Type::Tuple(_) | Type::Set(_)) => true,
                         (ExprKind::Index(..), Type::Def(id)) =>
                             matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Struct(_)),
+                        (ExprKind::Binary(BinOp::Intersect, ..), _) => true,
                         _ => false,
                     }
                 {
