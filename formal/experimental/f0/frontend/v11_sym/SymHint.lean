@@ -965,7 +965,16 @@ def contradictionBy (c : Cube) : Option (List Nat) := do
   let facts := (c.facts.zipIdx.filterMap fun (f, i) => if f.k ≤ -2 ^ 32 then none else
     some ({ f with k := min f.k (2 ^ 20) }, i)).toArray
   let (width, rows) := system c (facts.map (·.1))
-  let cols ← support width (rows.toArray.map fun r => FloatArray.mk (r.map Float.ofInt))
+  -- Most coefficients, including the unused slack columns, are zero.
+  -- Start from the same packed zero row and write only the nonzero entries.
+  let zero := FloatArray.mk (Array.replicate (width + 1) (Float.ofInt 0))
+  let pack := fun (r : Array Int) => Id.run do
+    let mut out := zero
+    for h : i in [:r.size] do
+      let a := r[i]
+      if a != 0 then out := out.set! i (Float.ofInt a)
+    return out
+  let cols ← support width (rows.toArray.map pack)
   let used := (List.range facts.size).filter cols.contains |>.toArray.filterMap fun i => facts[i]?
   let (width, rows) := system c (used.map (·.1))
   let y ← nonneg width (rows.toArray.map fun r => (r.extract 0 width).map fun (a : Int) => (a : Rat))

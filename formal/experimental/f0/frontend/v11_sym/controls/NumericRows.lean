@@ -33,6 +33,13 @@ def main (args : List String) : IO Unit := do
     if accepts [.int (-9)] || accepts [.int (-1)] || accepts [.int 0] || accepts [.bool true] ||
         accepts [.int (-8), .int (-6), .int (-2)] then
       throw (.userError "an invalid range element or extra row fit")
+  -- The marked system 3x + 2m ≤ 0, x ≥ lo has a solution at
+  -- lo = 0. At lo = 1 the witness has to cancel the free variable x.
+  let marked := fun (lo : Int) => (⟨[.fin [.int 0, .int 1], .mark 0 [.int 0], .int],
+    [⟨0, [(3, 2), (2, 1)]⟩, ⟨lo, [(-1, 2)]⟩]⟩ : Cube)
+  let some weights := contradiction (marked 1) | throw (.userError "missed an inconsistent marked system")
+  unless (marked 1).refutes weights && (contradiction (marked 0)).isNone do
+    throw (.userError "wrong marked solution with a free integer")
   let (tree, rows) ← IO.ofExcept (make (.set (.tuple [axis, axis])))
   unless fits tree rows (.list [pairOf (.int (-6)) (.int (-3))]) &&
       !fits tree rows (.list [pairOf (.int (-8)) (.int 0)]) do
