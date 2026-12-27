@@ -169,6 +169,9 @@ can recover the initial shared fields from any retained worker's view.
 It checks all starts, the authored invariants and closure under steps
 even when the replay is incomplete. The `prove-cutoff` recipe tests
 this on a registry that publishes after all workers have checked in.
+The checker can also project individual views from the three-worker
+replay. It uses the smaller cutoff only if Lean proves that every
+combination it admits satisfies the same checks.
 
 Lean checks the effect of each alternative separately. For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource

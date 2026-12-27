@@ -141,9 +141,18 @@ the source invariants, avoid faults and gaps, have a step when required, and
 keep every successor's views in the list. Missing reachable views therefore
 block the proof.
 
-If one-worker views fail, the command tries pairs from a three-worker
-execution graph with the same 10,000-state limit. A third worker can change
-a shared field without acting on either member of the pair. In
+If the first replay fails its closure check, the command explores a
+three-worker execution graph with the same 10,000-state limit. This graph
+can show a worker observing another worker's action. When the projected
+individual views give a smaller cutoff than pairs, the command tries to
+prove closure of all their combinations first. In
+[the assembly](controls/assembly.spock), a worker can arrive after the
+session opens. The `prove-cutoff` recipe checks this at cutoff two and
+rejects publication with an absent worker.
+
+The command still tries pairs when the individual views do not suffice.
+A third worker can change a shared field without acting on either member
+of the pair. In
 `controls/meeting.spock`, for example, the two unreserved desks can see
 a meeting in progress while a third desk holds the reservation.
 
