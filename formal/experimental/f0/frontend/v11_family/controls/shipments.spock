@@ -1,9 +1,10 @@
-// A dispatch files and stamps a parcel, then records a receipt.
+// Express service requires a stamp. Each stamp needs a receipt.
 // Parcels outside the dispatch retain their status.
 type Parcel;
+type Service = | Standard | Express
 
 struct State {
-    sent: Map<Parcel, Bool>,
+    service: Map<Parcel, Service>,
     stamped: Map<Parcel, Bool>,
     receipt: Map<Parcel, Bool>,
 }
@@ -11,17 +12,17 @@ struct State {
 impl State {
     action init() -> State {
         State {
-            sent: { i -> false for i: Parcel },
+            service: { i -> Standard for i: Parcel },
             stamped: { i -> false for i: Parcel },
             receipt: { i -> false for i: Parcel },
         }
     }
 
     action next(self) -> State {
-        any i: Parcel, j: Parcel {
+        any i: Parcel, j: Parcel, service: Service {
             require i == j;
             State {
-                sent: self.sent.update(i, true),
+                service: self.service.update(i, service),
                 stamped: self.stamped.update(i, true),
                 receipt: self.receipt.update(j, true),
             }
@@ -29,7 +30,7 @@ impl State {
     }
 
     fn complete(self) -> Bool {
-        all i: Parcel { self.sent[i] ==> self.stamped[i] }
+        all i: Parcel { self.service[i] == Express ==> self.stamped[i] }
             && all i: Parcel { self.stamped[i] ==> self.receipt[i] }
     }
 }
