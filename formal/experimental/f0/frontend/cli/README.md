@@ -103,9 +103,10 @@ steps. It lists the log decoder (`log`) and the trace roles (`inputs` and
 role list needs projection consent.
 
 A list of `properties` may mix named functions, free functions and inline formulas.
-A function returning `Fairness` there asks whether the behavior is fair. That entry
-stays open and supplies no hypothesis for its neighbors. If the claim decides an
-entry, the result has all of them under `temporal`, in the order of the source:
+A function returning `Fairness` there asks whether the behavior is fair. It supplies no
+hypothesis for its neighbors. The behavior reader can decide some of these requests
+under `behavior`. If the ordinary temporal reader decides an entry, the result lists
+all of them under `temporal`, in the order of the source:
 
 ```json
 {"request": "e9ca...", "properties": [{"position": 3, "index": 0, "standing": "selected", "open": false}], "lasso": {"states": [["Closed"], ["Open"]], "back": 0}}
@@ -660,6 +661,9 @@ If the separate proofs do not fit the shared budget, the selector still tries th
 whole conjunction. See `eventual_visits` in `just exercise-some`.
 
 For a one-state response the experimental selector can also group states before searching.
+On closures within the search bound this fallback also applies to a conjunction
+of recurring visits, even when no response is requested. Each visit supplies
+its own goal. See `recurring_visits` in `just exercise-some`.
 It stops at the reply predicate, then labels the remaining components by the fairness clause
 a run would miss if it stayed there. States in the same class agree on the label and every atom
 of the conjunct. Search includes steps from all class members and takes the union of the fairness
@@ -670,7 +674,11 @@ See `fair_response_quotient` in `just exercise-some`.
 
 A weak fairness request in `properties` can be checked on the unconstrained behavior route if each changing
 result disables the same action instance. The reader checks this at each state used for the proof or lasso.
-A second consecutive change blocks that answer. Strong fairness requests and requests with a view stay open.
+For a single weak fairness request naming `next`, another reading permits consecutive changes.
+It checks that there is one initial state, that a change is possible there and at each changing
+successor, and that every change from those successors returns to the initial state. The property
+then requires recurring visits both to the initial state and away from it. Stutters count as neither
+departures nor returns. A request with a view stays open.
 Only the model's `fairness` setting supplies assumptions. See `property_forms` in `just exercise-some`.
 
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
