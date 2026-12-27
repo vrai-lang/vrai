@@ -169,6 +169,9 @@ can recover the initial shared fields from any retained worker's view.
 It checks all starts, the authored invariants and closure under steps
 even when the replay is incomplete. The `prove-cutoff` recipe tests
 this on a registry that publishes after all workers have checked in.
+The command also estimates how much the product grows with the first
+two workers. On the station control this puts replay first even though
+the state has no shared fields. The direct check remains a fallback.
 The checker can also project individual views from the three-worker
 replay. It uses the smaller cutoff only if Lean proves that every
 combination it admits satisfies the same checks. Lean also checks that

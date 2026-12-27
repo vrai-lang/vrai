@@ -236,8 +236,8 @@ def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) 
   let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, init, bE, whole, starts, steps]
   m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, init, bE]) value
 
-/-- Compare the size of the empty-worker product with the existing replay
-search budget before building any lists. This only orders proof attempts. -/
+/-- Compare the size of a state product with the existing replay search
+budget before building any lists. This only orders proof attempts. -/
 private def replayBudget : Nat := 10000
 
 private def cap (n : Nat) : Nat := min n (replayBudget + 1)
@@ -246,20 +246,21 @@ private def power (n m : Nat) : Nat :=
   cap (n ^ min (replayBudget.log2 + 1) m)
 
 mutual
-private def rootCount : Sh → Nat
+private def valueCount (k : Nat) : Sh → Nat
   | .bool => 2
   | .range a b => cap (b + 1 - a).toNat
-  | .atom | .ordered .. | .covered .. => 0
-  | .table _ => 1
-  | .keyed m s => power (rootCount s) m
-  | .set s => power 2 (rootCount s)
-  | .data rows => rowCount rows
-private def rowCount : List (List Sh) → Nat
+  | .atom => k
+  | .ordered .. | .covered .. => 0
+  | .table s => power (valueCount k s) k
+  | .keyed m s => power (valueCount k s) m
+  | .set s => power 2 (valueCount k s)
+  | .data rows => rowCount k rows
+private def rowCount (k : Nat) : List (List Sh) → Nat
   | [] => 0
-  | r :: rs => cap (fieldCount r + rowCount rs)
-private def fieldCount : List Sh → Nat
+  | r :: rs => cap (fieldCount k r + rowCount k rs)
+private def fieldCount (k : Nat) : List Sh → Nat
   | [] => 1
-  | s :: ss => cap (rootCount s * fieldCount ss)
+  | s :: ss => cap (valueCount k s * fieldCount k ss)
 end
 
 /-- See the head of this file. -/
@@ -341,9 +342,10 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let direct (_ : Unit) : Except MessageData (Replay × Nat × Model) := do
     if let some (_, why) := code.fails new.init b then throw why
     return (.invariants, b, code)
-  -- A shared product can exceed the replay budget before even one worker
-  -- enters the view. Prefer the smaller search, with the other as fallback.
-  let attempt : Except MessageData (Replay × Nat × Model) := if rootCount shape > replayBudget then
+  -- Even a small shared product can grow sharply when adding the first
+  -- pair of workers. Count only sizes that the direct check would visit.
+  let preferReplay := valueCount 0 shape > replayBudget || valueCount (min b 2) shape > replayBudget
+  let attempt : Except MessageData (Replay × Nat × Model) := if preferReplay then
       match replayProof () with
       | .ok a => .ok a
       | .error explain => (direct ()).mapError explain
