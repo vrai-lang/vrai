@@ -128,6 +128,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("7 % self.a in {0, 1}", "9223372036854775807 + 1 / self.a > 0"),
     ),
     (
+        "differenceGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "9223372036854775807 - 1 / self.a > 0"),
+    ),
+    (
         "calls_order",
         HERE / "calls.spock",
         (CALLS, "any { self.flip(), self.bump(), self.bump() }"),

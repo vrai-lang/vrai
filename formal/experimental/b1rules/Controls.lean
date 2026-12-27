@@ -262,4 +262,18 @@ theorem sumGuard_overflow : SourceSem.step sumGuardCtx (row 1 3 true) =
 theorem sumGuard_fault : SourceSem.step sumGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Subtracting a negative quotient can overflow. A failed divisor still faults.
+def differenceGuard : Graph := graph% "differenceGuard"
+def differenceGuardCtx := ((ready differenceGuard "calls").get (by decide +kernel)).1
+
+theorem differenceGuard_translates : Translates differenceGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce differenceGuard "calls").get (by decide +kernel)) (by rfl')
+theorem differenceGuard_enabled : SourceSem.step differenceGuardCtx (row 1 3 true) =
+    .done [row 2 3 true,row 2 3 true,row 1 3 false,row 1 1 true,row 2 3 true] false := by rfl'
+theorem differenceGuard_overflow : SourceSem.step differenceGuardCtx (row (-1) 3 true) =
+    .done [row 0 3 true,row 0 3 true,row (-1) 3 false,row 0 3 true] true := by rfl'
+theorem differenceGuard_fault : SourceSem.step differenceGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
