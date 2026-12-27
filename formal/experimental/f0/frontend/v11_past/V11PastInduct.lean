@@ -44,20 +44,52 @@ The updates themselves are always the original `first` and `next`. -/
 
 def fork (l r : Memo) : List Memo := [.node false l r, .node true l r]
 
+/-- Try both prior bits, keeping just one case when the current children force the result. -/
+def outcomes (l r : Memo) (update : Bool → Bool) : List Memo :=
+  if update false = update true then [.node (update false) l r] else fork l r
+
 def cells (A : Nat → Bool) : Past Nat → List Memo
   | .atom i => [.node (A i) .leaf .leaf]
   | .not p => (cells A p).map fun l => .node (!l.now) l .leaf
   | .and p q => (cells A p).flatMap fun l => (cells A q).map fun r => .node (l.now && r.now) l r
   | .or p q => (cells A p).flatMap fun l => (cells A q).map fun r => .node (l.now || r.now) l r
   | .implies p q => (cells A p).flatMap fun l => (cells A q).map fun r => .node (!l.now || r.now) l r
-  | .since p q => (cells A p).flatMap fun l => (cells A q).flatMap fun r => fork l r
-  | .once p | .historically p | .prevDistinct p | .previously p | .weakPreviously p =>
+  | .since p q => (cells A p).flatMap fun l => (cells A q).flatMap fun r =>
+    outcomes l r fun old => r.now || (l.now && old)
+  | .once p => (cells A p).flatMap fun l => outcomes l .leaf fun old => l.now || old
+  | .historically p => (cells A p).flatMap fun l => outcomes l .leaf fun old => l.now && old
+  | .prevDistinct p | .previously p | .weakPreviously p =>
     (cells A p).flatMap fun l => fork l .leaf
 
 theorem fork_mem {b l r} : Memo.node b l r ∈ fork l r := by cases b <;> simp [fork]
 
+theorem outcome_mem {l r} (update : Bool → Bool) (old : Bool) :
+    Memo.node (update old) l r ∈ outcomes l r update := by
+  unfold outcomes
+  split
+  · cases old <;> simp_all
+  · exact fork_mem
+
+theorem once_mem (l : Memo) (old : Bool) :
+    Memo.node (l.now || old) l .leaf ∈ outcomes l .leaf (fun b => l.now || b) :=
+  outcome_mem (fun b => l.now || b) old
+
+theorem hist_mem (l : Memo) (old : Bool) :
+    Memo.node (l.now && old) l .leaf ∈ outcomes l .leaf (fun b => l.now && b) :=
+  outcome_mem (fun b => l.now && b) old
+
+theorem since_mem (l r : Memo) (old : Bool) :
+    Memo.node (r.now || (l.now && old)) l r ∈ outcomes l r (fun b => r.now || (l.now && b)) :=
+  outcome_mem (fun b => r.now || (l.now && b)) old
+
 theorem first_mem {A B : Nat → Bool} {f : Past Nat} (eq : ∀ i ∈ f.atoms, A i = B i) :
     f.first A ∈ cells B f := by
+  have once (l : Memo) : Memo.node l.now l .leaf ∈ outcomes l .leaf (fun old => l.now || old) := by
+    simpa using once_mem l false
+  have hist (l : Memo) : Memo.node l.now l .leaf ∈ outcomes l .leaf (fun old => l.now && old) := by
+    simpa using hist_mem l true
+  have since (l r : Memo) : Memo.node r.now l r ∈ outcomes l r (fun old => r.now || (l.now && old)) := by
+    simpa using since_mem l r false
   induction f <;> simp only [Past.first, cells, Past.atoms, List.forall_mem_append] at *
   · exact List.mem_singleton.mpr (by rw [eq _ List.mem_cons_self])
   · exact List.mem_map.mpr ⟨_, by apply_assumption; assumption, rfl⟩
@@ -66,7 +98,9 @@ theorem first_mem {A B : Nat → Bool} {f : Past Nat} (eq : ∀ i ∈ f.atoms, A
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.1,
         List.mem_map.mpr ⟨_, by apply_assumption; exact eq.2, rfl⟩⟩
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.1,
-        List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.2, fork_mem⟩⟩
+        List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.2, since _ _⟩⟩
+    | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, once _⟩
+    | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, hist _⟩
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, fork_mem⟩
 
 theorem next_mem {A B : Nat → Bool} {f : Past Nat} (eq : ∀ i ∈ f.atoms, A i = B i) (same : Bool) (m : Memo) :
@@ -79,7 +113,9 @@ theorem next_mem {A B : Nat → Bool} {f : Past Nat} (eq : ∀ i ∈ f.atoms, A 
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.1,
         List.mem_map.mpr ⟨_, by apply_assumption; exact eq.2, rfl⟩⟩
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.1,
-        List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.2, fork_mem⟩⟩
+        List.mem_flatMap.mpr ⟨_, by apply_assumption; exact eq.2, since_mem _ _ m.now⟩⟩
+    | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, once_mem _ m.now⟩
+    | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, hist_mem _ m.now⟩
     | exact List.mem_flatMap.mpr ⟨_, by apply_assumption; assumption, fork_mem⟩
 
 end F0.V11.PastInduct

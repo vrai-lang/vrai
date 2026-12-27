@@ -233,8 +233,8 @@ refused.
 v1.0 validates the shape of a setting even when no claim covers it. v1.1 does
 not read these at all, and lists each in the scope:
 
-- `fairness` and `rankings`, which only liveness uses, and `hidden` and the
-  path in `log`, which only trace checking uses;
+- `fairness` and `rankings`, which only liveness uses, and the trace settings
+  `hidden`, `inputs`, `environment` and the path in `log`;
 - an empty list for any setting that the scope excludes, as in
   `step_properties = []`.
 
@@ -263,6 +263,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   `read(n)?.1`, `read(n)?[i]` and `read(n)?.push(x)`. A right operand
   ending in `?` also works under `&&`, `||` and `==>`, as in
   `Some(ready && read()?)`. Other binary operators still require it on the left.
+  In a callback with a declared `Option` or `Result` return type, the same
+  forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
   `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
@@ -333,8 +335,7 @@ over it. They stay, and are not proved again.
   covers every graph.
 - That the evaluator means what the Rust engine does is tested, not proved.
 - v1.1 accepts a few programs that the Rust engine refuses, such as a struct
-  pattern in a `let`, ghost fields, `let n: Nat = e?;` where `e` holds an `Int`,
-  or a malformed `fairness`.
+  pattern in a `let`, ghost fields, or a malformed `fairness`.
 - A declaration may not take a built-in name, such as `one_of` or `Result`,
   except `Ok`, `Char` and `Rational` as described above.
 

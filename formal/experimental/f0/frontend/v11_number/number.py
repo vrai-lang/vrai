@@ -393,9 +393,48 @@ model branch {
     need(mixed.outcome == "open", f"a sample became a uniform result: {mixed.outcome}")
 
 
+def liveness_controls(lab: Lab) -> None:
+    """A state where an action faults is not a deadlock. A state where every action is off is one."""
+    source = lab.out / "Liveness.spock"
+    source.write_text("""const N: Int;
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action low(self) -> State { require self.x <= 0; self }
+    action high(self) -> State { require self.x > 0; require self.x + N > 0; self }
+    action next(self) -> State { any { self.low(), self.high() } }
+    action wait(self) -> State { require self.x >= N; self }
+}
+
+model faulting {
+    const N = 1;
+    init = State::init;
+    next = State::next;
+}
+
+model stuck {
+    const N = 1;
+    init = State::init;
+    next = State::wait;
+}
+""")
+    # Some state has no successor, but only because `x + N` overflows there.
+    faulting = lab.attempt("faulting", Request(source, "faulting", "N", 1, TOP))
+    need(faulting.outcome == "open" and "no proof of safety: a guard faults in the step obligation" in faulting.said
+         and "a deadlock" not in faulting.said, f"a faulting state: {faulting.outcome}\n{faulting.said}")
+    print("refused  a state where an action faults: as a fault", flush=True)
+    # `init` reaches a state where the only guard is false, for every N.
+    stuck = lab.attempt("stuck", Request(source, "stuck", "N", 1, TOP))
+    need(stuck.outcome == "violation" and KINDS[stuck.cert["failure"][0]] == "deadlock"
+         and "no proof of safety: a deadlock" in stuck.said, f"a deadlock: {stuck.outcome}\n{stuck.said}")
+    print("violation  a state where every action is off: a deadlock", flush=True)
+
+
 def controls(lab: Lab) -> None:
     """What must not be proved. First by the search, and then by the kernel, which is given a good certificate for something else."""
     trace_controls(lab)
+    liveness_controls(lab)
     binder_controls(lab)
     recursion_controls(lab)
     wide = {"a loss from 0": Request(STOCK, "lost_unit", "STOCK", 0, TOP),

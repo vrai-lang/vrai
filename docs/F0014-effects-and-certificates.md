@@ -81,11 +81,37 @@ instance to the new name. Earlier names can still supply data fields. Only
 the current name can supply an instance, serve as an update base or return
 the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
-borrow a returned instance. Calling a method on `self` passes every plain
-trait field, so each must still be live. After a move, the reader only
-allows helpers that cannot reach a handler read. Direct data projections
-remain available. The reader treats each bound action as a possible commit
-and still checks compiled progress.
+borrow a returned instance.
+
+In a full state literal, Spock checks plain trait moves in field declaration
+order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
+moves `h` before the borrow even though the borrow is written first.
+Shorthand fields follow the same rule. An update with `..base` checks
+explicit fields in written order. Writing `net: self.net` moves a plain
+trait instance immediately, so
+`n: self.net.count()` can precede that field but cannot follow it. Omitted
+fields move last. An effect permits either order for this borrow.
+Calling a method on `self` passes every plain trait field, so each must
+still be live. After an effect moves, the reader allows helpers on the old
+state only if they cannot reach a handler read.
+
+A state action moves its receiver before evaluating its arguments. An
+argument can still project a data field or read an effect slot. It cannot
+borrow a plain trait slot or pass the whole state to a helper if that
+state carries a plain trait. A client can bind the result of the read
+before the call. This applies in every branch and when binding a pair.
+
+An alias for an effect instance cannot reuse a handler name, even after
+the instance moves away, until a data binding shadows the name. When a
+state contains an effect, the reader requires a direct state in the first
+component of a pair. A branch can return a complete pair in each arm.
+
+The reader treats each bound state action and each consuming operation
+as a possible commit. For plain traits, it checks subsequent calls in the
+source before substitution erases the move. A guard or a potentially empty
+choice in a callee can disable the step. This check follows references by
+name across implementations, so it can refuse an unrelated method with
+the same name. The compiled progress check for effects remains in force.
 A parameterless function returning `self` directly can remain in the file
 if no state method or selected model setting references it.
 

@@ -649,6 +649,17 @@ remaining path can propagate a missing value or error from `read`.
 Implication skips its right operand with a true result when its
 antecedent is false. This rule handles one `?` in the expression.
 
+The experimental reader applies these rules inside a literal callback
+with a declared `Option` or `Result` return type. The callback parameters
+and captured values remain in scope. In
+`Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
+a missing half returns `None` from the callback. The enclosing `map`
+therefore returns `Some(None)`. Following Spock's `try_op` and `compatible`,
+`?` requires an exact error type match (`Nat`, ranges and `Int` do not
+convert), `Result` types do not implicitly coerce in either parameter, and
+an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
+payload type; explicit `Err(...)` still coerces its argument.
+
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
@@ -846,8 +857,25 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
-A `log` path selects a decoder for trace checking. Source safety uses `next`
-and records the decoder as an omission.
+A `log` path selects a decoder for trace checking. `inputs` lists the actions a test
+supplies and `environment` lists hidden actions taken by the environment.
+Experimental source safety follows all of `next` and records each of these
+settings as an omission, even when a role list is empty.
+
+The experimental behavior reader first expands each property independently.
+If the older reader judges no property or cannot read the fairness setting,
+the fallback can check a remaining single `strongly_fair(a)`
+or `weakly_fair(a)` in place or in a named `Temporal` formula. The action must
+be linked by the model. Every changing result of `a` must allow only stutters
+under the selected `next`. This includes a result with no successors. A run
+can then take `a` at most once, so Spock's infinitely-many-takes alternative
+cannot hold. Strong fairness requires that `a` eventually stay disabled.
+Weak fairness requires that it be disabled infinitely often.
+
+The reader checks the condition on each state used in a proof or counterexample.
+A further change, a fault or a missing result for that check leaves the label
+undefined. The `finishing_fairness` group of `just exercise-some` compares the
+two meanings with Spock and checks that a restart blocks this reduction.
 
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or

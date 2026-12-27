@@ -24,6 +24,8 @@ already proves safety for every positive count on Pipeline.
 
 * Only **f0** counts for [language support](F0019-surface-semantics.md).
   Require semantics and a checked route for the combination requested.
+  The [provisional language matrix](research/language-coverage.md) pairs
+  fixed examples with counterexamples and lists untested contexts.
   An unread test-only setting may be omitted by name and occurrence for
   a partial result only. Never use `expect` as evidence.
 * In the temporal lane, land branching properties first. Probability stays
@@ -289,10 +291,19 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    one-state recurrence and response, the experimental behavior checker can
    check the body of each outer `always` from every reachable state. All
    conjuncts share the property's arc budget and the full source fairness.
+   A response product can group states by their predicates and the fairness
+   clause that forces progress toward the reply. Only search uses the groups.
+   The kernel checks the proposed assignment on every concrete state and step.
    A counterexample must replay the loop under the same expanded fairness.
-   The experimental CLI exercises both in the `bound_properties` group of
-   `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
+   See the experimental CLI groups `bound_properties` and `fair_response_quotient`
+   in `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
    separates reader gaps from missing certificates.
+   For eventualities under expanded fairness, the experimental selector can
+   search a smaller graph when every cycle is a stutter. The kernel checks
+   each start and every concrete transition, including stutters, and a fair
+   continuation from every reachable state. The `layered_behavior` group of
+   `just exercise-some` removes one fairness instance and checks that a
+   stuttering run can then defeat the property.
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
    The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)

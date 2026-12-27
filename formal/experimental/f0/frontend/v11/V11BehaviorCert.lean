@@ -216,30 +216,87 @@ def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : Behavio
   | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
 
-/-- Either certificate establishes the same property on the original behavior context. -/
-theorem checkedPropertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
-    (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
-    (h : provesBehavior c.temporal k all p = true) : SafeB g m scope (k :: ps) ks := by
+/-- Replay closure, step predicates and suffix products in the same reduction
+so that they can share the evaluation of the program at each state. -/
+def checkRow (s : StepContext) (all : Tree) (passes : V → Bool) (v : V) : Bool :=
+  good s.context.base all v && s.heldAt v && passes v
+
+theorem checkedRows {s all passes t} (h : EachState (checkRow s all passes) t) :
+    Clean s.context.base all t ∧ Held s t ∧ EachState passes t := by
+  induction t with
+  | leaf => exact ⟨rfl, rfl, rfl⟩
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at h
+    obtain ⟨cl, hl, pl⟩ := left h.1
+    obtain ⟨cr, hr, pr⟩ := right h.2.2
+    have mid := h.2.1
+    simp only [checkRow, Bool.and_eq_true] at mid
+    exact ⟨Clean.node cl mid.1.1 cr, Held.node hl mid.1.2 hr, EachState.node pl mid.2 pr⟩
+
+/-- Project one check from a shared reduction on the same concrete tree. -/
+theorem EachState.atIndex {all : Tree} {f : V → Bool} (fs : List (V → Bool)) (i : Nat)
+    (entry : fs[i]? = some f) (each : EachState (fun v => fs.all (· v)) all) : EachState f all := by
+  induction all with
+  | leaf => rfl
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at each
+    exact EachState.node (left each.1)
+      (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? entry)) (right each.2.2)
+
+/-- Check the properties together so the kernel can reuse reductions of
+the steps and fairness clauses. Extract one property's check by its index. -/
+theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
+    (fs : List (V → Bool)) (i : Nat) (atIndex : fs[i]? = some (BehaviorProof.checkAt c k p))
+    (split : (match p with | .products _ => false | .suffixes .. => true) = true)
+    (found : (c.at_ k).isSome = true) (each : EachState (fun v => fs.all (· v)) all) :
+    provesBehavior c k all p = true := by
   cases p with
-  | products p => exact propertyB (p := p) bound older starts body h
+  | products => contradiction
   | suffixes ways parts =>
+    refine Bool.and_eq_true_iff.mpr ⟨found, ?_⟩
+    exact EachState.atIndex fs i atIndex each
+
+/-- A property can be checked by products, suffixes or at every state of the concrete
+    closure. The latter reconstructs the arcs, including stutters, instead of
+    trusting the graph used to search for the proof. -/
+inductive PropertyCheck (c : TemporalContext) (k : Occurrence) (all : Tree) : Prop where
+  | whole {p} (passed : provesBehavior c k all p = true)
+  | rows {j ways ns p} (placed : c.at_ k = some j) (on : EachState (c.goesOn ways) all)
+      (each : EachState (c.passes j ns p false) all) (first : c.startsFor j ns false = true)
+
+theorem checkedPropertyB {g m scope c ps ks k all} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
+    (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
+    (h : PropertyCheck c.temporal k all) : SafeB g m scope (k :: ps) ks := by
+  cases h with
+  | whole passed =>
+    rename_i p
+    cases p with
+    | products p => exact propertyB (p := p) bound older starts body passed
+    | suffixes ways parts =>
+      obtain ⟨d, b, safe, props, goals⟩ := older
+      cases Except.ok.inj (bound.1.symm.trans b.1)
+      refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
+      rcases List.mem_cons.mp mem with rfl | mem
+      · rw [provesBehavior, Bool.and_eq_true] at passed
+        obtain ⟨j, at_⟩ := Option.isSome_iff_exists.mp passed.1
+        have checks (v) (r : Reached c.temporal.base v) :
+            (c.temporal.answered j v = true ∧ c.temporal.goesOn ways v = true) ∧
+            c.temporal.suffixChecks j v j.form.conjuncts parts = true := by
+          simpa only [BehaviorProof.checkAt, at_, Bool.and_eq_true] using Tree.every_mem passed.2 (reached_mem starts body v r)
+        have on := fun v (r : Reached c.temporal.base v) => (checks v r).1.2
+        refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (checks v r).1.1, fun v r => ?_,
+          fun σ behaves fair => Form.sat_conjuncts.mpr (sat_suffixes (fun v r => (checks v r).2) behaves fair)⟩
+        have here := on v r
+        cases found : ways.find v with
+        | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
+        | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+      · exact props i mem
+  | rows placed on each first =>
     obtain ⟨d, b, safe, props, goals⟩ := older
     cases Except.ok.inj (bound.1.symm.trans b.1)
     refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
     rcases List.mem_cons.mp mem with rfl | mem
-    · rw [provesBehavior, Bool.and_eq_true] at h
-      obtain ⟨j, at_⟩ := Option.isSome_iff_exists.mp h.1
-      have checks (v) (r : Reached c.temporal.base v) :
-          (c.temporal.answered j v = true ∧ c.temporal.goesOn ways v = true) ∧
-          c.temporal.suffixChecks j v j.form.conjuncts parts = true := by
-        simpa only [BehaviorProof.checkAt, at_, Bool.and_eq_true] using Tree.every_mem h.2 (reached_mem starts body v r)
-      have on := fun v (r : Reached c.temporal.base v) => (checks v r).1.2
-      refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (checks v r).1.1, fun v r => ?_,
-        fun σ behaves fair => Form.sat_conjuncts.mpr (sat_suffixes (fun v r => (checks v r).2) behaves fair)⟩
-      have here := on v r
-      cases found : ways.find v with
-      | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
-      | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+    · exact judged_each false placed (reached_mem starts body) on each first
     · exact props i mem
 
 /-- **One more fair request holds**, by the check of `V11FairRefineCert`. -/

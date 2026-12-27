@@ -239,7 +239,7 @@ def startPieces (s : Subject) (cert : Certificate) : Option Json := do
 
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
-def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
+def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
@@ -249,7 +249,8 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
     continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole => finish ((startPieces s cert).toList.map fun pieces => ("starts", pieces))
+  | .whole => finish (("layeredBehavior", toJson layeredBehavior) ::
+      (startPieces s cert).toList.map fun pieces => ("starts", pieces))
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
@@ -636,6 +637,17 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
   | .refinement tr f => if c.selected.contains f.at_ then some ⟨s.model,f,tr⟩ else none
   | _ => none
 
+/-- The same bounded search for either reading of fairness. Only the statewise
+    checker may use these proofs, since the arcs describe the quotient. -/
+private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
+    (byEnabled : Bool := false) :
+    List (Occurrence × Json) :=
+  let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
+  holding.filterMap fun j => do
+    let p ← proof j
+    guard (p.arcs.length ≤ arcs)
+    pure (j.at_, p.toJson)
+
 /-- Search only a bounded quotient, and only for requests Spock says hold.
     The kernel still checks every concrete step, including the simulation for
     every judged map, and reconstructs every clause's marked graph. -/
@@ -1004,7 +1016,7 @@ private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
 /-- Check each recurring duty from every state. The bound is for the sum
 over the original property, including all the instances of a binder. -/
 private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Space) (ways : F0.V11.Map F0.V11.Way)
-    (j : F0.V11.JudgedT) : Option Json := do
+    (j : F0.V11.JudgedT) (grouped : Bool) : Option Json := do
   -- Several enabled actions may give the same marked step, including a
   -- stutter. Replay still checks every concrete successor with Product.tight.
   let space := { space with next := space.next.map fun row => row.toList.eraseDups.toArray }
@@ -1012,7 +1024,10 @@ private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Spac
   let mut parts := #[]
   for part in j.form.conjuncts do
     let .always body := part.plain | none
-    let p ← F0.V11.Search.Linear.judge c space ways j body space.states.toList
+    let p ← if grouped then
+      F0.V11.Search.Linear.responseProof c space ways j part searchable
+    else
+      F0.V11.Search.Linear.judge c space ways j body space.states.toList
     guard (p.arcs.length ≤ left)
     left := left - p.arcs.length
     parts := parts.push (Json.mkObj [("nodes", p.nodes.toJson toJson), ("empty", p.empty.toJson)])
@@ -1061,19 +1076,38 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let states := match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
+  -- Mixed histories and pending refinements keep their existing routes.
+  let recurring := lists.owed.isEmpty && lists.asked.all (·.2.judged)
+  let responses := recurring && c.judged.any fun j =>
+    word j.at_ == "holds" && j.form.conjuncts.any (fun | .leadsTo p q => p.still && q.still | _ => false)
+  let large := states.length > searchable
   if states.isEmpty then
     let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
     return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks
-  if states.length > searchable then
+  if large && !responses then
     let rs := c.fair.judged.filter (word ·.refined.at_ == "holds")
     let requests := quotientRequests c.fair states rs
-    if requests.isEmpty then
+    if !requests.isEmpty then
+      let some ms ← sample s states.toArray | return false
+      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+      let s := claim (.holds [] (requests.map (·.1)))
+      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
+      return true
+    -- One state predicate under eventually needs only one temporal bit.
+    let holding := c.judged.filter fun j => word j.at_ == "holds" && match j.form with
+      | .eventually p => p.still
+      | _ => false
+    if holding.isEmpty then
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
       return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks
+    let proofs := layered c.temporal states holding (byEnabled := true)
+    if proofs.isEmpty then
+      let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
+      return ← skipped (unread s.plan s.model s!"{noSearch states.length}, no layered proof selected" ks) c.asks
     let some ms ← sample s states.toArray | return false
-    write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
-    let s := claim (.holds [] (requests.map (·.1)))
-    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
+    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+    let s := claim (.holds (proofs.map (·.1)) [])
+    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms true
     return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
@@ -1083,24 +1117,33 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let ways := Thunk.mk fun _ => F0.V11.Search.waysOf c.temporal states
   let found := do
     let space ← F0.V11.Search.Linear.spaceOf c.temporal states
-    pure (space, ← F0.V11.Search.Linear.waysOf c.temporal space)
+    pure (space, ← F0.V11.Search.Linear.waysOf c.temporal space large)
   let verdict := F0.V11.Search.Linear.inSpace c.temporal found fun j =>
     F0.V11.Search.judge c.temporal states ways.get j
   let reached := Thunk.mk fun _ => match F0.V11.Search.exploreR c.refined searchable with
     | .closed vs => vs.length
     | _ => 0
-  -- Mixed histories and pending refinements keep their existing routes.
-  let recurring := lists.owed.isEmpty && lists.asked.all (·.2.judged)
   let mut gaps := []
   let mut proofs : List (Occurrence × Json) := []
   for j in c.judged do
     unless ["holds","fails"].contains (word j.at_) do continue
     let key := s!"properties@{j.at_.position}[{j.at_.index}]"
+    -- Only the quotient can enter the bounded product search on a large
+    -- closure. Its cycles cannot establish a counterexample.
+    if large then
+      if word j.at_ == "holds" then
+        if let some (space, paths) := found then
+          if let some proof := suffixProof c.temporal space paths j true then
+            proofs := proofs ++ [(j.at_, proof)]
+      continue
     if word j.at_ == "holds" then
       let least := requiredArcs j.form reached
       if recurring && least > 0 && j.form.conjuncts.length > 1 then
         if let some (space, paths) := found then
-          if let some proof := suffixProof c.temporal space paths j then
+          let proof := suffixProof c.temporal space paths j false <|> do
+            guard responses
+            suffixProof c.temporal space paths j true
+          if let some proof := proof then
             proofs := proofs ++ [(j.at_, proof)]
             continue
       if least > arcs then
@@ -1119,7 +1162,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     | _ => pure ()
   let mut requests : List (Occurrence × Json) := []
   -- Every judged request has to be safe for any of them to hold.
-  if (failingFair s c.fair).isNone then
+  if !c.goals.isEmpty && (failingFair s c.fair).isNone then
     for r in c.goals do
       unless ["holds","fails"].contains (word r.refined.at_) do continue
       match F0.V11.Search.judgeF c.fair states ways.get r.fair with
@@ -1132,6 +1175,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let ks := (left.filter (·.2 matches .unsupported _)).map (·.1)
   let why := if gaps.isEmpty then "no product selected for open properties" else String.intercalate ", " gaps.reverse
   if proofs.isEmpty && requests.isEmpty then
+    if large then
+      return ← skipped s!"{noSearch states.length}, no bounded response quotient proof" c.asks
     let why := if gaps.isEmpty then "no temporal or fair refinement certificate selected" else why
     return ← skipped (unread s.plan s.model why ks) c.asks
   unless gaps.isEmpty && ks.isEmpty do selectionNote (unread s.plan s.model why ks) left

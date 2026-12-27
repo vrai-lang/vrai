@@ -36,6 +36,27 @@ def main(binary: Path, sets_only: bool = False) -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    def check_open_collection(filename: str, model: str, field: str) -> None:
+        fixture = Path(__file__).with_name(filename)
+        row = prove(fixture, model, "Worker")
+        need(row["scope"] == "every" and row["method"] == "symbolic-preservation", row)
+        need(set(row["checked"]) == {"fault freedom", "deadlock freedom"}, row)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            choice = "any w: Worker"
+            blocked.write_text(fixture.read_text().replace(choice, f"require self.{field} != {{}};\n        {choice}"))
+            run = subprocess.run([binary, "check", blocked, "--model", model, "--json", "--no-cache"],
+                                 capture_output=True, text=True)
+            need(run.returncode != 0, run.stdout)
+            report = json.loads(run.stdout)
+            need(report["outcome"]["kind"] == "deadlock", report)
+            need([step["state"][field] for step in report["trace"]] == [[]], report)
+            refused = prove(blocked, model, "Worker", exit_code=15)
+            need(not refused["checked"], refused)
+
+    check_open_collection("open_set_map.spock", "pool", "active")
+    check_open_collection("mixed_maps.spock", "jobs", "assigned")
+
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
                              capture_output=True, text=True)
@@ -118,6 +139,21 @@ def main(binary: Path, sets_only: bool = False) -> None:
     seats = prove(EXAMPLES / "seat_reservations.spock", "first_booking_wins", "Guest", exit_code=15)
     need(seats["checked"] == ["fault freedom"], seats)
     need(any(s.startswith("step_properties@") for s in seats["omissions"]), seats)
+    queue = Path(__file__).with_name("fixed_set_map.spock")
+    sent = prove(queue, "queue", "Payload")
+    need(sent["scope"] == "every" and sent["method"] == "symbolic-preservation", sent)
+    need(set(sent["checked"]) == {"fault freedom", "deadlock freedom"}, sent)
+    with tempfile.TemporaryDirectory() as temp:
+        blocked = Path(temp) / "blocked.spock"
+        blocked.write_text(queue.read_text().replace("any { self.send(k, x), self.clear(k) }", "self.send(k, x)"))
+        run = subprocess.run([binary, "check", blocked, "--model", "queue", "--json", "--no-cache"],
+                             capture_output=True, text=True)
+        need(run.returncode != 0, run.stdout)
+        report = json.loads(run.stdout)
+        need(report["outcome"]["kind"] == "deadlock", report)
+        need(len(report["trace"][-1]["state"]["pending"]) == 2, report)
+        failed = prove(blocked, "queue", "Payload", exit_code=15)
+        need(not failed["checked"] and "may deadlock" in failed["result"]["reason"], failed)
     guarded = Path(__file__).with_name("guarded_range.spock")
     flags = prove(guarded, "guarded", "Item")
     need(flags["scope"] == "every" and flags["method"] == "symbolic-preservation", flags)
@@ -223,7 +259,7 @@ def main(binary: Path, sets_only: bool = False) -> None:
     clock = SPECS / "real_time_hour_clock.spock"
     mixed = prove(clock, "mc", "RHO", exit_code=15)
     need(not mixed["checked"] and "witness" not in mixed["result"], mixed)
-    need("no proof of safety: a deadlock" in mixed["result"]["reason"], mixed)
+    need("a guard faults in the step obligation" in mixed["result"]["reason"], mixed)
     need("candidate step fault at RHO = 9223372036854775807" in mixed["result"]["reason"], mixed)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / clock.name

@@ -66,32 +66,6 @@ def Ty.integral : Ty → Bool
 
 def isame (a b : Int) : Bool := match icmp a b with | .eq => true | _ => false
 
-/-- The common type of two uses, or nothing if they cannot meet. Different integer types meet
-at `Int`. -/
-def unify : Nat → Ty → Ty → Option Ty
-  | 0, _, _ => none
-  | n + 1, a, b => match a, b with
-    | .never, t | t, .never => some t
-    | .bool, .bool => some .bool
-    | .rat, .rat => some .rat
-    | .char, .char => some .char
-    | .text, .text => some .text
-    | .float w, .float w' => if Nat.beq w w' then some (.float w) else none
-    | .nat, .nat => some .nat
-    | .range a b, .range c d => some (if isame a c && isame b d then .range a b else .int)
-    | .bits s w, .bits s' w' => if s == s' && w == w' then some (.bits s w) else none
-    | .data i, .data j => if i == j then some (.data i) else none
-    | .opt a, .opt b => (unify n a b).map .opt
-    | .res t e, .res t' e' => do pure (.res (← unify n t t') (← unify n e e'))
-    | .set a, .set b => (unify n a b).map .set
-    | .seq a, .seq b => (unify n a b).map .seq
-    | .map k v, .map k' v' => do pure (.map (← unify n k k') (← unify n v v'))
-    | .tuple as, .tuple bs =>
-      if as.length == bs.length then
-        ((as.zip bs).mapM fun (a, b) => unify n a b).map .tuple
-      else none
-    | a, b => if a.integral && b.integral then some .int else none
-
 /-- How deep a type or a pattern may nest: as deep as the engine lets an expression (`MAX_EXPR_DEPTH` in
 `spock_syntax/src/parser.rs`). Past it the source is refused. `patDepth` and `typeDepth` are more than this. -/
 def depth : Nat := 12000
@@ -111,6 +85,32 @@ def sameTy : Nat → Ty → Ty → Bool
     | .tuple as, .tuple bs =>
       Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => sameTy n a b
     | _, _ => false
+
+/-- The common type of two uses, or nothing if they cannot meet. Different integer types meet
+at `Int`. Like Spock's `compatible`, `Result` is invariant in both parameters. -/
+def unify : Nat → Ty → Ty → Option Ty
+  | 0, _, _ => none
+  | n + 1, a, b => match a, b with
+    | .never, t | t, .never => some t
+    | .bool, .bool => some .bool
+    | .rat, .rat => some .rat
+    | .char, .char => some .char
+    | .text, .text => some .text
+    | .float w, .float w' => if Nat.beq w w' then some (.float w) else none
+    | .nat, .nat => some .nat
+    | .range a b, .range c d => some (if isame a c && isame b d then .range a b else .int)
+    | .bits s w, .bits s' w' => if s == s' && w == w' then some (.bits s w) else none
+    | .data i, .data j => if i == j then some (.data i) else none
+    | .opt a, .opt b => (unify n a b).map .opt
+    | .res t e, .res t' e' => if sameTy n t t' && sameTy n e e' then some (.res t e) else none
+    | .set a, .set b => (unify n a b).map .set
+    | .seq a, .seq b => (unify n a b).map .seq
+    | .map k v, .map k' v' => do pure (.map (← unify n k k') (← unify n v v'))
+    | .tuple as, .tuple bs =>
+      if as.length == bs.length then
+        ((as.zip bs).mapM fun (a, b) => unify n a b).map .tuple
+      else none
+    | a, b => if a.integral && b.integral then some .int else none
 
 def anyIn (p : Ty → Bool) : Nat → Ty → Bool
   | 0, _ => true
@@ -1086,9 +1086,6 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
 
 def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
-  let failure := fun e => do
-    let some (.res t u) := hint | no "result type" s
-    pure (mkCon 1 [← r.check ls u e], Ty.res t u)
   let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
     unless f.selfParam.isNone do no "function receiver" s
     pure (Core.call i (← r.arguments env owner ls f args s), ← result env owner f)
@@ -1110,7 +1107,9 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | "Ok", [e] => do
       let some (.res t u) := hint | no "result type" s
       return (mkCon 0 [← r.check ls t e], .res t u)
-    | "Err", [e] => failure e
+    | "Err", [e] => do
+      let some (.res t u) := hint | no "result type" s
+      return (mkCon 1 [← r.check ls u e], .res t u)
     | "maps", [k, v] => do
       let (ck, .set tk) ← r.inf ls none k | no "maps" s
       let (cv, .set tv) ← r.inf ls none v | no "maps" s
@@ -1135,7 +1134,16 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | some (.opt .bool) => pure (mkCon 1 [.lit (.bool b)], .opt .bool)
     | some (.res .bool u) => pure (mkCon 0 [.lit (.bool b)], .res .bool u)
     | _ => no "Boolean try operand" s
-  | ["?", "Err"], [e] => failure e
+  | ["?", "Ok"], [e] => do
+    let some want := hint | no "try result type" s
+    let (c, got) ← r.inf ls none e
+    unless sameTy depth want got do no "type mismatch" s
+    pure (c, want)
+  | ["?", "Err"], [e] => do
+    let some (.res t u) := hint | no "result type" s
+    let (c, got) ← r.inf ls none e
+    unless sameTy depth u got do no "error type" s
+    pure (mkCon 1 [c], Ty.res t u)
   | ["Option", "Some"], [e] => do
     -- Spock infers this qualified form from the payload only.
     if let some (.opt _) := hint then no "call" s
@@ -1166,6 +1174,114 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     pure (mkOp (.float w o) (← (ts.zip args).mapM fun (t, e) => r.check ls t e), .float w)
   | _, _ => no "call" s
 
+/-! ### Early returns in functions and callbacks -/
+
+/-- Keep each guard inside the scrutinee of the generated match. For example,
+`a && b?` matches on `if a { b } else { success(false) }`. The evaluated arm
+comes first so the skipped arm learns the wrapper and error type from it. -/
+private def guardedTry : Nat → Expr → Option Expr
+  | 0, _ => none
+  | _ + 1, .mk (.try_ e) _ => some e
+  | n + 1, .mk (.binary op a b) s => do
+    let (test, skipped) ← match op with
+      | .and => some (a, false)
+      | .or => some (Expr.mk (.unary .not a) s, true)
+      | .implies => some (a, true)
+      | _ => none
+    let rhs ← guardedTry n b
+    let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
+    let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
+    return .mk (.if_ test (.mk [] rhs s) (some done)) s
+  | _, _ => none
+
+/- Follow the first operand. Only descend on the right when guardedTry
+can preserve every preceding test and its short-circuit result. -/
+private def leadingTry : Nat → Expr → Option (Expr × Expr)
+  | 0, _ => none
+  | n + 1, .mk k s => do
+    match k with
+    | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .tuple (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.tuple (a :: rest)) s)
+    | .seq (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.seq (a :: rest)) s)
+    | .set (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.set (a :: rest)) s)
+    | .map ((key, value) :: rest) =>
+      let (e, key) ← leadingTry n key
+      return (e, .mk (.map ((key, value) :: rest)) s)
+    | .range lo hi inclusive =>
+      let (e, lo) ← leadingTry n lo
+      return (e, .mk (.range lo hi inclusive) s)
+    | .binary op a b =>
+      if let some (e, lhs) := leadingTry n a then
+        return (e, .mk (.binary op lhs b) s)
+      let e ← guardedTry (n + 1) (.mk k s)
+      return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .unary op a =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.unary op a) s)
+    | .method a m args =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.method a m args) s)
+    | .field a f =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.field a f) s)
+    | .component a i u =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.component a i u) s)
+    | .index a i =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.index a i) s)
+    | .call (.mk (.path p) u) (.mk none a :: args) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)
+    | _ => none
+
+/-- Only the success arm runs the remaining statements after `let p = e?;`.
+The patterns resolve against the scrutinee type. For expressions use a
+payload binder and a constructor qualifier that source cannot spell, so
+no binding in scope can capture the generated references. -/
+private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
+  | [], tail => match leadingTry depth tail with
+    | none => ([], tail)
+    | some (e, body) => ([], tryMatch opt e body (SourceSem.exprSpan tail))
+  | .let_ p ann value u :: rest, tail =>
+    let (rest, tail) := early opt rest tail
+    match leadingTry depth value with
+    | none => (.let_ p ann value u :: rest, tail)
+    | some (e, inner) =>
+      let inner := match opt, ann, value with
+        | false, some _, .mk (.try_ _) s =>
+          Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
+        | _, _, _ => inner
+      let body := Expr.mk (.block (.mk (.let_ p ann inner u :: rest) tail u)) u
+      ([], tryMatch opt e body u)
+  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
+where
+  tryMatch (opt : Bool) (e body : Expr) (s : Span) : Expr :=
+    let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
+    let arm := fun (c : String) (body : Expr) =>
+      Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
+    let builtin := fun (ctor : String) => Expr.mk (.path ⟨[⟨"?", s⟩, ⟨ctor, s⟩], s⟩) s
+    if opt then
+      let absent : Path := ⟨[⟨"None", s⟩], s⟩
+      .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (builtin "None") s]) s
+    else
+      .mk (.match_ e [arm "Ok" body,
+        arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
+
+private def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
+  let .mk ss tail s := body
+  let (ss, tail) := match ret with
+    | .opt _ => early true ss tail
+    | .res .. => if env.ownOk then (ss, tail) else early false ss tail
+    | _ => (ss, tail)
+  .mk (.block (.mk ss tail s)) span
+
 /-! ### Methods of `Option` and `Result`
 
 Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
@@ -1190,7 +1306,12 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     -- No source can write the empty name of the payload.
     let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
     let own ← ret.mapM (typeOf env depth)
-    let (c, t) ← r.inf (("", input) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    -- A failed `?` returns from this callback, inside the parameter binding.
+    let resultTy := own.or want
+    let body := match resultTy, body with
+      | some ret, .mk (.block b) span => returnBlock env ret b span
+      | _, _ => body
+    let (c, t) ← r.inf (("", input) :: ls) resultTy (.mk (.block (.mk [.let_ p t payload s] body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
@@ -1819,107 +1940,8 @@ def parameters (env : Env) (c : Callable) : M Locals := do
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
   pure (bindAll (self ++ ps) [])
 
-/-- Keep each guard inside the scrutinee of the generated match. For example,
-`a && b?` matches on `if a { b } else { success(false) }`. The evaluated arm
-comes first so the skipped arm learns the wrapper and error type from it. -/
-private def guardedTry : Nat → Expr → Option Expr
-  | 0, _ => none
-  | _ + 1, .mk (.try_ e) _ => some e
-  | n + 1, .mk (.binary op a b) s => do
-    let (test, skipped) ← match op with
-      | .and => some (a, false)
-      | .or => some (Expr.mk (.unary .not a) s, true)
-      | .implies => some (a, true)
-      | _ => none
-    let rhs ← guardedTry n b
-    let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
-    let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
-    return .mk (.if_ test (.mk [] rhs s) (some done)) s
-  | _, _ => none
-
-/- Follow the first operand. Only descend on the right when guardedTry
-can preserve every preceding test and its short-circuit result. -/
-private def leadingTry : Nat → Expr → Option (Expr × Expr)
-  | 0, _ => none
-  | n + 1, .mk k s => do
-    match k with
-    | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
-    | .tuple (a :: rest) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.tuple (a :: rest)) s)
-    | .seq (a :: rest) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.seq (a :: rest)) s)
-    | .set (a :: rest) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.set (a :: rest)) s)
-    | .map ((key, value) :: rest) =>
-      let (e, key) ← leadingTry n key
-      return (e, .mk (.map ((key, value) :: rest)) s)
-    | .range lo hi inclusive =>
-      let (e, lo) ← leadingTry n lo
-      return (e, .mk (.range lo hi inclusive) s)
-    | .binary op a b =>
-      if let some (e, lhs) := leadingTry n a then
-        return (e, .mk (.binary op lhs b) s)
-      let e ← guardedTry (n + 1) (.mk k s)
-      return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
-    | .unary op a =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.unary op a) s)
-    | .method a m args =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.method a m args) s)
-    | .field a f =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.field a f) s)
-    | .component a i u =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.component a i u) s)
-    | .index a i =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.index a i) s)
-    | .call (.mk (.path p) u) (.mk none a :: args) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)
-    | _ => none
-
-/-- Only the success arm runs the remaining statements after `let p = e?;`.
-The patterns resolve against the scrutinee type. For expressions use a
-payload binder and a constructor qualifier that source cannot spell, so
-no binding in scope can capture the generated references. -/
-private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
-  | [], tail => match leadingTry depth tail with
-    | none => ([], tail)
-    | some (e, body) => ([], tryMatch opt e body (SourceSem.exprSpan tail))
-  | .let_ p ann value u :: rest, tail =>
-    let (rest, tail) := early opt rest tail
-    match leadingTry depth value with
-    | none => (.let_ p ann value u :: rest, tail)
-    | some (e, value) =>
-      let body := Expr.mk (.block (.mk (.let_ p ann value u :: rest) tail u)) u
-      ([], tryMatch opt e body u)
-  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
-where
-  tryMatch (opt : Bool) (e body : Expr) (s : Span) : Expr :=
-    let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
-    let arm := fun (c : String) (body : Expr) =>
-      Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
-    let builtin := fun (ctor : String) => Expr.mk (.path ⟨[⟨"?", s⟩, ⟨ctor, s⟩], s⟩) s
-    if opt then
-      let absent : Path := ⟨[⟨"None", s⟩], s⟩
-      .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (builtin "None") s]) s
-    else
-      .mk (.match_ e [arm "Ok" body,
-        arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
-
 def functionBody (env : Env) (ret : Ty) (f : FnItem) : Expr :=
-  let .mk ss tail s := f.body
-  let (ss, tail) := match ret with
-    | .opt _ => early true ss tail
-    | .res .. => if env.ownOk then (ss, tail) else early false ss tail
-    | _ => (ss, tail)
-  .mk (.block (.mk ss tail s)) f.span
+  returnBlock env ret f.body f.span
 
 def compileFn (env : Env) (c : Callable) : M Core := do
   let env := scopeOf env c

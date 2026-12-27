@@ -1,0 +1,29 @@
+trait Net {
+    action new() -> Self;
+    action send(self, x: Int) -> (Self, Int);
+    fn count(&self) -> Int;
+}
+struct Wire { k: Int }
+impl Net for Wire {
+    action new() -> Self { Wire { k: 0 } }
+    action send(self, x: Int) -> (Self, Int) { (Wire { k: self.k }, self.k) }
+    fn count(&self) -> Int { self.k }
+}
+struct State {
+    n: Int,
+    net: any Net,
+}
+impl State {
+    action init() -> State {
+        let h = Net::new();
+        State { n: h.count(), net: h }
+    }
+    action step(self) -> State { State { ..self, n: self.n } }
+    fn ok(self) -> Bool { self.n >= 0 }
+}
+model m {
+    type Net = Wire;
+    init = State::init;
+    next = State::step;
+    invariants = [State::ok];
+}
