@@ -126,6 +126,14 @@ The same test applies when checking for a blocked action. The door model in
 `controls/permission.spock` exercises both the map lookup and the constant
 constructor, with deadlock checking on.
 
+For an operation in a local binding, the checker first tries the result
+shape. If that is unknown, the first operand with an inferable shape
+supplies a candidate. The same expression check covers every operand
+and the operation itself. In `controls/invitations.spock`, the old set
+determines the shape of a union and the old map that of an update.
+The CLI recipe `prove-cutoff` also rejects a copy that lets one guest
+accept another guest's invitation.
+
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
 If the first check fails, the command explores the one-worker program from its

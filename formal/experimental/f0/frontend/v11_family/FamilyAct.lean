@@ -131,11 +131,12 @@ def Wa.lim (w : Wa) : Ev → Nat
   | .to _ => w.to
   | _ => w.x
 
-/-- A conditional binding may get its shape from either branch. Check the
-whole expression, including the guard and the other branch, at that shape. -/
+/-- A branch or an operand can suggest a shape when the result is
+ambiguous. The whole expression must check at that shape. -/
 def bindingShape (n : Nat) (Γ : List Sh) (e : Core) : Option Sh :=
   let hint := match e with
     | .ite _ a b => inf n Γ a <|> inf n Γ b
+    | .op _ es => inf n Γ e <|> es.findSome? (inf n Γ)
     | _ => inf n Γ e
   hint.filter (chk n Γ e)
 

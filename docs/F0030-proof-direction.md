@@ -195,6 +195,9 @@ can use the execution graph of one worker to restrict the small states it checks
 Lean verifies that the views cover all starts, stay closed under every step,
 and satisfy the original duties in combination. For the published `two_phase`,
 the bound is two and the original three-manager claim follows by specialization.
+For a local operation with an unknown result shape, the checker can use
+an operand to propose one. It checks the full operation at that shape
+before extending the environment for steps and deadlock checks.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 For experimental requests, syntax errors exit 2. Invalid input, checker
