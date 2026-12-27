@@ -92,8 +92,68 @@ fn far() -> Bool { Some(1).is_some() && nothing() == None && silence() == None }
     "type_alias": ({"flag": FLAG}, "use flag::{Flag as Int};", ["{ x for x: Int }.len() == 2"]),
     "option_alias": ({"flag": FLAG}, "use flag::{Reply as Option};", ["Option::Some(1).is_some()"]),
 }
+RECORDS = """type Reply = | Some { x: Int } | None { y: Int }
+fn made() -> Reply { Some { x: 1 } }
+fn gone() -> Reply { None { y: 2 } }
+fn read(r: Reply) -> Int { match r { Some { x } => x, None { y } => y } }
+fn compared() -> Bool { made() == Some { x: 1 } }
+"""
+CASES["records"] = ({"reply": RECORDS}, """use reply;
+type Other = | Some { x: Int } | Empty
+fn own() -> Other { Some { x: 5 } }
+""", ["reply::read(reply::made()) == 1", "reply::read(reply::gone()) == 2", "reply::compared()",
+      "own() == Other::Some { x: 5 }"])
+
+
+def loose(constructors: str, made: str) -> str:
+    return f"type Reply = {constructors}\nfn loose() -> Bool {{ let x = {made}; x == Reply::{made} }}\n"
+
+
+# Without an expected type these are no constructor, not even the only one of that name.
+LOOSE = {
+    "record_some": loose("| Some { x: Int } | None", "Some { x: 1 }"),
+    "record_none": loose("| None { x: Int } | Other", "None { x: 1 }"),
+    "call_none": loose("| Some | None(Int)", "None(1)"),
+    "bare_some": loose("| Some | Other", "Some"),
+}
+# From the review of PR 1662. The entry's constructor was taken in `make`, so `ok` was proved.
+LIB = """type Other = | NAME { x: Int } | Empty
+impl Other {
+    fn val(self) -> Int {
+        match self {
+            OTHERNAME { x } => x + 10,
+            OTHEREmpty => 0,
+        }
+    }
+}
+fn make() -> Int {
+    let r = NAME { x: 1 };
+    r.val()
+}
+"""
+MAIN = """use lib;
+type Reply = | NAME { x: Int } | Empty
+impl Reply {
+    fn val(self) -> Int {
+        match self {
+            REPLYNAME { x } => x + 99,
+            REPLYEmpty => 0,
+        }
+    }
+}
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { lib::make() == 100 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"""
 # Ordinary Spock refuses these, so no route may give a verdict.
 REFUSED: dict[str, Case] = {
+    **{f"{name}_imported": ({"reply": text}, "use reply;\n" + text.splitlines()[0] + "\n", ["reply::loose()"])
+       for name, text in LOOSE.items()},
+    **{f"{name}_entry": ({}, text, ["loose()"]) for name, text in LOOSE.items()},
     "width_domain": ({"wide": WIDTHS + "fn count() -> Int { { x for x: u8 }.len() }\n"}, "use wide;",
                      ["wide::count() == 2"]),
     "width_quantified": ({"wide": WIDTHS + "fn few() -> Bool { all x: u8 { x == u8::Start || x == u8::Stop } }\n"},
@@ -196,6 +256,16 @@ def prelude_names(exercise: Exercise) -> None:
             source = place(f"{name}_{route}", files, entry(before, predicates, route))
             for model in ("holds", "fails"):
                 expect(f"{name}/{route}", source, model, "refused", "unverified")
+    for route, (more, _) in ROUTES.items():
+        for name in ("Some", "None"):
+            # The third linker reads the arms only with their type.
+            for qualify in (False, True):
+                lib, text = (source.replace("OTHER", "Other::" if qualify else "")
+                             .replace("REPLY", "Reply::" if qualify else "").replace("NAME", name)
+                             for source in (LIB, MAIN))
+                label = f"reviewed_{name}_{'qualified' if qualify else 'bare'}"
+                source = place(f"{label}_{route}", {"lib": lib}, text + more)
+                expect(f"{label}/{route}", source, "m", "refused", "unverified")
     for name, files, text in (("effect", {"reply": EFFECT}, WIRED),
                               ("small_effect", {"small": SMALL.replace("COUNT", "2")}, STILL),
                               ("counter", {"wide": COUNTER}, COUNTED)):

@@ -484,7 +484,10 @@ def spelled (x name : String) : Bool :=
   name == x || ((x == "Some" || x == "None") &&
     (name.toList.reverse.takeWhile fun c => c != '#' && c != ':').reverse == x.toList)
 
-/-- A constructor by name: the expected type's own, else the only one of that name. -/
+/-- A constructor by name: the expected type's own, else the only one of that name. As in Spock's
+`resolve_ctor`, a bare `Some` or `None` is only ever the expected type's own. The linkers leave it as
+written, so the only one of that name can be another file's. With its module in front, as in
+`reply::Some`, the linkers give it the name of that declaration, and it needs no expected type. -/
 def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat × Payload) :=
   let at_ := fun (same : String → Bool) (i : Nat) (d : Decl) => match d with
     | .variant cs => (position same (cs.map (·.name.text))).bind fun j =>
@@ -495,7 +498,8 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
     | _ => none
   match own with
   | some r => some r
-  | none => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ (· == x) i d with
+  | none => if x == "Some" || x == "None" then none else
+    match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ (· == x) i d with
     | [r] => some r
     | _ => none
 
