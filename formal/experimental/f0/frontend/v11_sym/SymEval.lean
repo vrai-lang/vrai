@@ -536,9 +536,30 @@ def intOrder (c : Cube) (s t : Sv) : Sx Ordering :=
       | false => .ok .gt
   | _, _ => undecided c [s, t]
 
+/-- Lexicographic order. A later field matters only after equality of the prefix. -/
+def orderFields (cmp : Sv → Sv → Sx Ordering) : List Sv → List Sv → Sx Ordering
+  | [], [] => .ok .eq
+  | [], _ :: _ => .ok .lt
+  | _ :: _, [] => .ok .gt
+  | a :: as, b :: bs => (cmp a b).bind fun
+    | .eq => orderFields cmp as bs
+    | o => .ok o
+
+/-- Compare set members in the canonical order, even when a record
+contains an integer determined only by the bounds in this branch. -/
+def memberOrder (c : Cube) : Nat → Sv → Sv → Sx Ordering
+  | 0, _, _ => .need .stuck
+  | n + 1, s, t => match s.known c, t.known c with
+    | some a, some b => .ok (V.cmp a b)
+    | _, _ => match s.fields c, t.fields c with
+      | some (i, xs), some (j, ys) => match ncmp i j with
+        | .eq => orderFields (memberOrder c n) xs ys
+        | o => .ok o
+      | _, _ => intOrder c s t
+
 def sInsert (c : Cube) (s : Sv) : List Sv → Sx (List Sv)
   | [] => .ok [s]
-  | t :: ts => (intOrder c s t).bind fun
+  | t :: ts => (memberOrder c sameDepth s t).bind fun
     | .lt => .ok (s :: t :: ts)
     | .eq => .ok (t :: ts)
     | .gt => (sInsert c s ts).bind fun rest => .ok (t :: rest)
