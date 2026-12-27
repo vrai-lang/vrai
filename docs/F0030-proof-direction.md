@@ -380,7 +380,9 @@ shortcut labels and research notes. The material findings follow.
   checks emptiness on all moves that keep it pending, including stutters.
   Its draft statement remains outside the driver and the ledger.
   The experimental [constrained driver](../formal/experimental/f0/frontend/v11_confined)
-  uses the pending search for selected atomic replies on large safety tables.
+  uses the pending search for atomic replies and persistence on large safety tables.
+  For `always(A ==> always(B))` it checks B from every trigger onward,
+  including admitted successors where A no longer holds.
   It checks every instance and fair continuation under `ConfinedStatementV11.Claim`.
 * [Experimental local progress](../formal/experimental/f0/frontend/v11_local_progress)
   proves the existing `SafeQ` statement for persistence and replies forced by
