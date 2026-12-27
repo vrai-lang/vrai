@@ -39,13 +39,14 @@ def attempt(paths: dict[str, Path], entry: str, model: str, name: str) -> tuple[
     return run, run.run_it()
 
 
-def won(paths: dict[str, Path], file: str) -> str:
-    run, record = attempt(paths, f"{PLACE}/{file}.spock", "holds", file)
-    need(record["outcome"] == "won", f"{file}::holds: {record}")
+def won(paths: dict[str, Path], file: str, model: str = "holds") -> str:
+    label = f"{file}::{model}"
+    run, record = attempt(paths, f"{PLACE}/{file}.spock", model, file)
+    need(record["outcome"] == "won", f"{label}: {record}")
     found = proposed(run)
-    need(found["rank"] != 0, f"{file}::holds: the rank zero is enough")
+    need(found["rank"] != 0, f"{label}: the rank zero is enough")
     axioms = (run.dir / "SettledAudit.log").read_text().strip()
-    return f"won\t{file}::holds after {record['guesses']} guesses\n{axioms}"
+    return f"won\t{label} after {record['guesses']} guesses\n{axioms}"
 
 
 def proposed(run: Any) -> dict[str, Any]:
@@ -270,7 +271,10 @@ def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
+    for model in ("holds", "composed"):
+        print(won(paths, "batch", model), flush=True)
     for file, entry, models in (
+        ("batch", f"{PLACE}/batch.spock", ("refilled",)),
         ("queue", f"{HERE.parent.relative_to(auto['prove']['ROOT'])}/controls/queue.spock",
          ("holds", "escaping", "blocked", "raising", "unfair")),
         ("parked", f"{PLACE}/parked.spock", ("holds", "escaping", "inline", "interrupted")),
