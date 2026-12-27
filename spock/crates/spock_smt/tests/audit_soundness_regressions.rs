@@ -2440,3 +2440,37 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn countdown_keeps_every_length_in_the_action_domain() {
+    let check = |domain: &str, invariant: &str| {
+        let source = format!(
+            r#"
+            fn triangle(n: Int) -> Int {{
+                if n == 0 {{ 0 }} else {{ n + triangle(n - 1) }}
+            }}
+            struct State {{ n: Int, total: Int }}
+            impl State {{
+                action init() -> State {{
+                    any n in {domain} {{ State {{ n, total: triangle(n) }} }}
+                }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ {invariant} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome
+    };
+    let correct = "self.total == (if self.n == 0 { 0 } else { if self.n == 1 { 1 } else { 3 } })";
+    assert_eq!(check("0..=2", correct), ProveOutcome::Proved);
+    for wrong in ["self.total != 0", "self.total != 1", "self.total != 3"] {
+        let pr = check("0..=2", wrong);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    }
+    for unbounded in ["-1..=2", "0..=17"] {
+        let pr = check(unbounded, correct);
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    }
+}

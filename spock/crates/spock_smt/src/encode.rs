@@ -2911,7 +2911,7 @@ enum ValOrigin {
 
 #[derive(Clone, Copy)]
 enum Countdown {
-    Integer { function: FnId, value: i64 },
+    Integer { function: FnId, lo: i64, hi: i64 },
     Set { function: FnId, max_size: usize },
 }
 
@@ -6279,7 +6279,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         Ok(format!("(+ 0 {})", terms.join(" ")))
     }
 
-    /// Specialize a countdown at function entry. The exact
+    /// Specialize a countdown at function entry. The bounded
     /// parameter belongs to this call frame, never to an arbitrary local with
     /// the same ID in a helper. No approximation at the expansion limit:
     /// unresolved calls still go through the recursive-function refusal.
@@ -6305,8 +6305,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let ExprKind::Local(param) = lhs.kind else { return None };
         let base = self.eval_const_int(rhs)?;
         let arg = args.get(param.index())?;
-        let n = if let Some(countdown) = self.countdown {
-            let Countdown::Integer { function, value } = countdown else { return None };
+        let (lo, hi) = if let Some(countdown) = self.countdown {
+            let Countdown::Integer { function, lo, hi } = countdown else { return None };
             let ExprKind::Binary(BinOp::Sub, a, b) = &arg.kind else { return None };
             if function != fid
                 || !matches!(a.kind, ExprKind::Local(l) if l == param)
@@ -6314,7 +6314,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             {
                 return None;
             }
-            value.checked_sub(1)?
+            // This arm runs only for n != base. With lo >= base the
+            // smallest possible argument after decrement is still base.
+            (lo.saturating_sub(1).max(base), hi.checked_sub(1)?)
         } else if let ExprKind::Builtin(Builtin::Len, xs) = &arg.kind
             && let ExprKind::SetOf { binders, filter: None, value } = &xs.first()?.kind
             && let [(id, Domain::Type(t))] = binders.as_slice()
@@ -6322,17 +6324,27 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             && let Type::Def(tid) = self.enc.p.tys[t.index()]
             && let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind
         {
-            i64::try_from(names.len()).ok()?
+            let n = i64::try_from(names.len()).ok()?;
+            (n, n)
+        } else if let ExprKind::Local(l) = arg.kind {
+            // Only the bounds carried by this binding. A parameter type
+            // alone is not a guarantee about an intermediate integer.
+            *self.local_bounds.get(&l)?
         } else {
-            self.eval_const_int(arg)?
+            let n = self.eval_const_int(arg)?;
+            (n, n)
         };
-        if !(0..=16).contains(&n.checked_sub(base)?) {
+        if lo < base || lo > hi || hi.checked_sub(base)? > 16 {
             return None;
         }
-        Some((
-            Countdown::Integer { function: fid, value: n },
-            if n == base { then } else { otherwise },
-        ))
+        let arm = if hi == base {
+            then
+        } else if lo > base {
+            otherwise
+        } else {
+            &f.body
+        };
+        Some((Countdown::Integer { function: fid, lo, hi }, arm))
     }
 
     /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
