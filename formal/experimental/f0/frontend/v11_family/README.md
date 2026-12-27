@@ -309,6 +309,14 @@ a worker is nominated. That condition stays true on every view. Two
 workers suffice instead of three. Requiring only one lowered flag
 allows the second worker to win too.
 
+If a guard first checks that an input set is empty, replacing it
+with the singleton containing the chosen worker also changes only
+that worker's view. The test must refer to the same field. In
+[box office](controls/box_office.spock), one customer suffices for
+the check because the ticket starts unassigned and a sale records
+who paid. Testing the waiting list instead leaves the ticket open
+to resale. Two customers expose the lost assignment.
+
 A guard can also need a witness just to return the input unchanged.
 For [election](controls/election.spock), trying to win when somebody
 has already won takes that path. Because the input passed the filter,
@@ -371,8 +379,10 @@ on any view keeping the first `k + 1` members. The check uses the same
 argument with zero for `s.is_empty()`. It needs a literal nonnegative
 bound and a set whose shape follows from a variable, field or map lookup.
 
-In `consensus::three_values`, a transition chooses one value. Two values
-would witness a failure of the author's `inv`, giving a cutoff of three.
+In `consensus::three_values`, a transition chooses a value only when
+the chosen set is empty. A view that omits this value still sees
+the empty set. Two values suffice to witness a failure of the
+author's `inv`, giving a cutoff of two.
 The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
