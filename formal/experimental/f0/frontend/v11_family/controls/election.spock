@@ -2,17 +2,17 @@
 type Worker;
 
 struct State {
-    flags: Map<Worker, Bool>,
+    flags: Map<Worker, 0..=1>,
 }
 
 impl State {
     action init() -> State {
-        State { flags: {w -> false for w: Worker} }
+        State { flags: {w -> 0 for w: Worker} }
     }
 
     action try_win(self, w: Worker) -> State {
-        if !exists q: Worker { self.flags[q] } {
-            Self { ..self, flags: self.flags.update(w, true) }
+        if !exists q: Worker { self.flags[q] == 1 } {
+            Self { ..self, flags: self.flags.update(w, 1) }
         } else {
             self
         }
@@ -24,7 +24,7 @@ impl State {
 
     fn unique(self) -> Bool {
         all i: Worker, j: Worker {
-            (self.flags[i] && self.flags[j]) ==> i == j
+            (self.flags[i] == 1 && self.flags[j] == 1) ==> i == j
         }
     }
 }
