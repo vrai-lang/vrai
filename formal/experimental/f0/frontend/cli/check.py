@@ -928,10 +928,13 @@ theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = t
     for i, key in enumerate(plan["within"]):
         name = f"Confine{i}"
         statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
-        if paired_response and i == 0:
-            older[name] = statement + "SuffixQ.checked c_.2 kernel_rfl%\n"
-        elif plan.get("responsePieces"):
-            older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
+        if plan.get("responsePieces"):
+            paired = paired_response and i == 0
+            rows = "c_.2" if paired else f"q{i}_"
+            # Release the first half's reductions before checking the remaining duties.
+            first = f"SuffixQ.portion true confining (boundAt% {i}) within{i}"
+            older[name] = (("" if paired else older[name]) + f"theorem graphs{i} : {first} = true := kernel_rfl%\n"
+                           + statement + f"SuffixQ.checked {rows} (SuffixQ.rest_halves graphs{i} kernel_rfl%)\n")
         else:
             older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
                            + statement + "kernel_rfl%\n")
