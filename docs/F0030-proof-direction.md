@@ -201,6 +201,8 @@ Lean verifies that the views cover all starts, stay closed under every step,
 and satisfy the original duties in combination. For the published `two_phase`,
 the bound is two and the original three-manager claim follows by specialization.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
+It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
+over a fixed tool type as the number of workshops varies.
 
 For experimental requests, syntax errors exit 2. Invalid input, checker
 errors or evidence mismatch exit 150. A reachable violation with a witness

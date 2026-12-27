@@ -43,6 +43,8 @@ def main(binary: Path, group: str = "") -> None:
              " && all rm: RM { rm in self.tm_prepared }", ""),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
              "require exists k: Job { k in self.issued };"),
+            (stages.with_name("kits.spock"), "kits", "Workshop", "2", "equipped",
+             "require Hammer in self.kits[w];", "require exists j: Workshop { Hammer in self.kits[j] };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

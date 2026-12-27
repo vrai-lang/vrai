@@ -153,6 +153,18 @@ The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
 
+### Collecting a set unchanged
+
+For a comprehension such as `{t for t: Tool}`, each iteration emits its
+bound variable once. Lean checks the evaluator has enough fuel for that
+body and proves that the collected list equals the input list, in order.
+The input must itself check as a set, and its evaluation can still fail.
+The enclosing set conversion still sorts and removes duplicates.
+
+The CLI recipe `prove-cutoff` checks a workshop that stocks every tool
+before starting work. A copy that accepts a hammer at any workshop lets
+another workshop start without its saw.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression

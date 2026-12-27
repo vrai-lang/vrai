@@ -277,6 +277,9 @@ def chk : Nat → List Sh → Core → Sh → Bool
       | _ => false
     | .ite c a b => chk n Γ c .bool && (chk n Γ a S && chk n Γ b S)
     | .op o es => chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S
+    | .collect d (.list [.var 0]) => match S with
+      | .set s => Nat.ble 2 n && chk n Γ d (.set s)
+      | _ => false
     | .match_ e arms => match inf n Γ e with
       | some (.data rows) => rows.all List.isEmpty && arms.all (chkArm (chk n Γ) S)
       | _ => false
@@ -537,6 +540,29 @@ theorem arms_rel {c : Core → Sh → Bool} {ev ev' : Eval} {env env' S}
         exact arms_rel see t (arms := rest) h.2
     · cases ok
 
+/-- Collecting the bound variable in a singleton list emits the domain in
+order. The surrounding `toSet`, when present, still runs separately. -/
+private theorem collect_self {k : Nat} (p : Prog) (env : List V) (d : Core) (depth : 2 ≤ k) :
+    eval p (k + 1) env (.collect d (.list [.var 0])) =
+      (eval p k env d).bind fun
+        | .list xs => .ok (.list xs)
+        | _ => bad "domain" := by
+  have body : ∀ x, eval p k (x :: env) (.list [.var 0]) = .ok (.list [x]) := by
+    obtain ⟨j, rfl⟩ : ∃ j, k = j + 2 := ⟨k - 2, by omega⟩
+    exact fun _ => rfl
+  have emit : ∀ xs, gather (fun x => eval p k (x :: env) (.list [.var 0])) xs = .ok xs := by
+    intro xs
+    induction xs with
+    | nil => rfl
+    | cons x xs ih => rw [gather, body, ih]; rfl
+  change (elements (eval p k env d)).bind (fun vs =>
+    (gather (fun v => eval p k (v :: env) (.list [.var 0])) vs).bind fun xs => .ok (V.list xs)) = _
+  cases eval p k env d with
+  | ok v =>
+    cases v <;> try rfl
+    simp only [elements, Res.bind, emit]
+  | _ => rfl
+
 theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N is p q Γ n e S
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, S, h => by
@@ -567,6 +593,13 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       exact ⟨vs, ws, rfl, rfl, relAll_mem W h.1 r⟩
     · simp only [Bool.and_eq_true] at h
       exact ite_rel (see h.1) (see h.2.1) (see h.2.2)
+    · split at h <;> try cases h
+      have h := Bool.and_eq_true_iff.mp h
+      have depth := Nat.le_trans (Nat.le_of_ble_eq_true h.1) (Nat.le_of_succ_le_succ le)
+      simp only [fill, fills, collect_self _ _ _ depth]
+      refine (see h.2).bind fun v w r => ?_
+      obtain ⟨xs, ys, rfl, rfl, rest⟩ := r
+      exact ⟨xs, ys, rfl, rfl, rest⟩
     · split at h <;> try cases h
       rename_i rows info
       have h := Bool.and_eq_true_iff.mp h
