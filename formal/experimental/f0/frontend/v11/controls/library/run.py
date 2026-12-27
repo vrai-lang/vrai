@@ -264,6 +264,17 @@ fn calc(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 0 || read()?) }
 fn read() -> Option<Bool> { None }
 fn calc(n: Int) -> Option<Bool> { Some(n > 2 && (n == 3 || read()?)) }
 """, "calc(self.n) == (if self.n == 4 { None } else { Some(self.n == 3) })", SAFE, None),
+    ("right try preserves the error and both earlier operands", HELP + """
+fn calc(n: Int) -> Result<Int, Int> { Ok((n + 1) - ((n * 2) - low(n)?)) }
+""", "calc(self.n) == (if self.n == 2 { Ok(1) } else { Err(self.n) })", SAFE, None),
+    ("right try evaluates a faulty left operand before None", """
+fn read() -> Option<Int> { None }
+fn calc(n: Int) -> Option<Int> { Some(8 / (n - 2) + read()?) }
+""", "calc(self.n).is_none()", FAULT, None),
+    ("right try takes the width of the payload in a binding", """
+fn read(n: Int) -> Option<u8> { if n == 3 { None } else { Some(n.to_u8()) } }
+fn calc(n: Int) -> Option<u8> { let value = 1 + read(n)?; Some(value) }
+""", "calc(self.n) == Some((self.n + 1).to_u8())", FALSE, None),
     ("nested try propagates an error payload", """
 fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
 fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }

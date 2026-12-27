@@ -262,7 +262,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   `let` or return expression. This includes `Ok(read(n)? + 1)`, `read(n)?.field`,
   `read(n)?.1`, `read(n)?[i]` and `read(n)?.push(x)`. A right operand
   ending in `?` also works under `&&`, `||` and `==>`, as in
-  `Some(ready && read()?)`. Other binary operators still require it on the left.
+  `Some(ready && read()?)`. For eager binary operators such as
+  `+`, the reader evaluates computed left operands before the right-hand `?`.
   In a callback with a declared `Option` or `Result` return type, the same
   forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,

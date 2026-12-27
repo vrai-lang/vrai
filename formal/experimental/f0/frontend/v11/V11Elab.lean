@@ -1209,51 +1209,51 @@ private def guardedTry : Nat → Expr → Option Expr
     return .mk (.if_ test (.mk [] rhs s) (some done)) s
   | _, _ => none
 
-/- Follow the first operand. Only descend on the right when guardedTry
-can preserve every preceding test and its short-circuit result. -/
-private def leadingTry : Nat → Expr → Option (Expr × Expr)
+/- A right-hand `?` in an eager operation must not skip a fault on the
+left. As in Spock's skip_plain_hoist, leave pure leaves and empty literals
+in place so the other operand can still determine their type. -/
+private def plainOperand : Expr → Bool
+  | .mk k _ => match k with
+    | .bool _ | .int _ | .bitVec _ | .floatLit _ | .charLit _ | .strLit _
+    | .path _ | .genericPath .. | .selfValue | .set [] | .seq [] | .map [] => true
+    | _ => false
+
+/-- Bindings evaluated before the fallible operand, that operand, and the
+expression to resume with its payload. Each strict right descent has a
+distinct remaining depth, so its binding cannot hide an earlier one. -/
+private def leadingTry : Nat → Expr → Option (List Stmt × Expr × Expr)
   | 0, _ => none
   | n + 1, .mk k s => do
+    let follow := fun (a : Expr) (resume : Expr → ExprKind) => do
+      let (before, e, inner) ← leadingTry n a
+      return (before, e, Expr.mk (resume inner) s)
     match k with
-    | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
-    | .tuple (a :: rest) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.tuple (a :: rest)) s)
-    | .seq (a :: rest) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.seq (a :: rest)) s)
-    | .set (a :: rest) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.set (a :: rest)) s)
-    | .map ((key, value) :: rest) =>
-      let (e, key) ← leadingTry n key
-      return (e, .mk (.map ((key, value) :: rest)) s)
-    | .range lo hi inclusive =>
-      let (e, lo) ← leadingTry n lo
-      return (e, .mk (.range lo hi inclusive) s)
+    | .try_ e => return ([], e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .tuple (a :: rest) => follow a fun x => .tuple (x :: rest)
+    | .seq (a :: rest) => follow a fun x => .seq (x :: rest)
+    | .set (a :: rest) => follow a fun x => .set (x :: rest)
+    | .map ((key, value) :: rest) => follow key fun x => .map ((x, value) :: rest)
+    | .range lo hi inclusive => follow lo fun x => .range x hi inclusive
     | .binary op a b =>
-      if let some (e, lhs) := leadingTry n a then
-        return (e, .mk (.binary op lhs b) s)
-      let e ← guardedTry (n + 1) (.mk k s)
-      return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
-    | .unary op a =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.unary op a) s)
-    | .method a m args =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.method a m args) s)
-    | .field a f =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.field a f) s)
-    | .component a i u =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.component a i u) s)
-    | .index a i =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.index a i) s)
+      if let some step := follow a (fun x => .binary op x b) then return step
+      match op with
+      | .and | .or | .implies =>
+        let e ← guardedTry (n + 1) (.mk k s)
+        return ([], e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+      | _ =>
+        let (before, e, rhs) ← leadingTry n b
+        if plainOperand a then return (before, e, .mk (.binary op a rhs) s)
+        let span := SourceSem.exprSpan a
+        let path : Path := ⟨[⟨"?" ++ toString n, span⟩], span⟩
+        let bind := Stmt.let_ (.mk (.path path) span) none a span
+        return (bind :: before, e, .mk (.binary op (.mk (.path path) span) rhs) s)
+    | .unary op a => follow a fun x => .unary op x
+    | .method a m args => follow a fun x => .method x m args
+    | .field a f => follow a fun x => .field x f
+    | .component a i u => follow a fun x => .component x i u
+    | .index a i => follow a fun x => .index x i
     | .call (.mk (.path p) u) (.mk none a :: args) =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)
+      follow a fun x => .call (.mk (.path p) u) (.mk none x :: args)
     | _ => none
 
 /-- Only the success arm runs the remaining statements after `let p = e?;`.
@@ -1263,18 +1263,18 @@ no binding in scope can capture the generated references. -/
 private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
   | [], tail => match leadingTry depth tail with
     | none => ([], tail)
-    | some (e, body) => ([], tryMatch opt e body (SourceSem.exprSpan tail))
+    | some (before, e, body) => (before, tryMatch opt e body (SourceSem.exprSpan tail))
   | .let_ p ann value u :: rest, tail =>
     let (rest, tail) := early opt rest tail
     match leadingTry depth value with
     | none => (.let_ p ann value u :: rest, tail)
-    | some (e, inner) =>
+    | some (before, e, inner) =>
       let inner := match opt, ann, value with
         | false, some _, .mk (.try_ _) s =>
           Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
         | _, _, _ => inner
       let body := Expr.mk (.block (.mk (.let_ p ann inner u :: rest) tail u)) u
-      ([], tryMatch opt e body u)
+      (before, tryMatch opt e body u)
   | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
 where
   tryMatch (opt : Bool) (e body : Expr) (s : Span) : Expr :=
