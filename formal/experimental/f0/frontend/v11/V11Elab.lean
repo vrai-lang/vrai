@@ -789,6 +789,7 @@ def needsContext : Nat → Expr → Bool
     | .floatLit raw => (Ieee.parse (unsignedText raw).2).all (·.suffix = .none)
     | .set xs | .seq xs => xs.all (needsContext n)
     | .map [] => true
+    | .call (.mk (.path ⟨[q, f], _⟩) _) [_] => q.text == "?" && f.text == "success"
     | .call (.mk (.path ⟨[f], _⟩) _) [.mk _ x] =>
       f.text == "Some" && needsContext n x || f.text == "Ok" || f.text == "Err"
     | .if_ _ (.mk _ t _) (some o) => needsContext n t && needsContext n o
@@ -1272,12 +1273,14 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
-  -- A skipped Boolean operand completes successfully in the evaluated arm's type.
-  -- The internal qualifier cannot be shadowed by a source binding.
-  | ["?", "success"], [.mk (.bool b) _] => match hint with
-    | some (.opt .bool) => pure (mkCon 1 [.lit (.bool b)], .opt .bool)
-    | some (.res .bool u) => pure (mkCon 0 [.lit (.bool b)], .res .bool u)
-    | _ => no "Boolean try operand" s
+  -- A plain arm borrows the wrapper from its fallible sibling. Infer the
+  -- payload independently so the sibling cannot narrow its arithmetic.
+  | ["?", "success"], [e] => do
+    let (c, t) ← r.inf ls none e
+    match hint with
+    | some (.opt _) => pure (mkCon 1 [c], .opt t)
+    | some (.res _ u) => pure (mkCon 0 [c], .res t u)
+    | _ => no "try operand" s
   | ["?", "Ok"], [e] => do
     let some want := hint | no "try result type" s
     let (c, got) ← r.inf ls none e
@@ -1317,7 +1320,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
 
 /-! ### Early returns in functions and callbacks -/
 
-/-- Lower the right operand of a short circuit without taking any of its
+/-- Lower a conditional operand without taking any of its
 bindings outside the guard. Map the rest of the expression over the first
 success. If the rest can also return early, and_then keeps its error. -/
 private def guardedOperand (step : String → Expr → Option (List Stmt × Expr × Expr))
@@ -1363,6 +1366,14 @@ private def mapEntries : List Expr → Option (List (Expr × Expr))
   | k :: v :: rest => (mapEntries rest).map ((k, v) :: ·)
   | [_] => none
 
+/-- Shorthand fields name a local and consume no computed operand. -/
+private def recordFields : List (Ident × Option Expr) → List Expr →
+    Option (List (Ident × Option Expr))
+  | [], [] => some []
+  | (x, none) :: fs, vs => (recordFields fs vs).map ((x, none) :: ·)
+  | (x, some _) :: fs, v :: vs => (recordFields fs vs).map ((x, some v) :: ·)
+  | _, _ => none
+
 /-- Find the first reachable question mark. Earlier eager operands are
 bound in source order. Their names include both the nesting depth and
 the position, so different operands never share a binding. -/
@@ -1388,6 +1399,10 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
       strict [a, b] fun
         | [x, y] => some (resume x y)
         | _ => none
+    let guarded := guardedOperand (fun key expr => leadingTry key n expr) id n
+    let success := fun (value : Expr) =>
+      let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
+      Expr.mk (.call wrap [.mk none value]) s
     match k with
     | .try_ e =>
       -- In f(g(x)?)? the inner return can skip the outer call entirely.
@@ -1398,25 +1413,37 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
     | .set xs => strict xs (some ∘ ExprKind.set)
     | .map xs => strict (xs.flatMap fun (k, v) => [k, v]) fun ys =>
         ExprKind.map <$> mapEntries ys
+    | .struct p ts fs base =>
+      strict (base.toList ++ fs.filterMap (·.2)) fun vs => do
+        match base, vs with
+        | none, vs => return .struct p ts (← recordFields fs vs) none
+        | some _, b :: vs => return .struct p ts (← recordFields fs vs) (some b)
+        | some _, [] => none
+    | .if_ test (.mk ss yes u) (some other) =>
+      -- Keep each arm's bindings local. Match the selected wrapper once,
+      -- outside the conditional, before resuming the enclosing expression.
+      let left := guarded yes
+      let right := match other with
+        | .mk (.block (.mk rest no b)) t =>
+          (guarded no).map fun v => Expr.mk (.block (.mk rest v b)) t
+        | e => guarded e
+      if left.isNone && right.isNone then none else
+        let yes := Block.mk ss (left.getD (success yes)) u
+        let no := right.getD (success other)
+        return ([], .mk (.if_ test yes (some no)) s, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
     | .range lo hi inclusive => strictPair lo hi fun x y => .range x y inclusive
     | .index a i => strictPair a i ExprKind.index
-    | .struct p [] fs (some base) =>
-      follow base fun x => .struct p [] fs (some x)
-    | .struct p [] fs none =>
-      let (names, (field, some a) :: rest) := fs.span (·.2.isNone) | none
-      follow a fun x => .struct p [] (names ++ (field, some x) :: rest) none
     | .binary op a b =>
       match op with
       | .and | .or | .implies =>
         if let some step := follow a (fun x => .binary op x b) then return step
-        let rhs ← guardedOperand (fun key expr => leadingTry key n expr) id n b
+        let rhs ← guarded b
         let (test, skipped) := match op with
           | .and => (a, false)
           | .or => (Expr.mk (.unary .not a) s, true)
           | _ => (a, true)
         -- The evaluated arm tells the skipped arm its wrapper and error type.
-        let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
-        let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
+        let done := success (.mk (.bool skipped) s)
         let e := Expr.mk (.if_ test (.mk [] rhs s) (some done)) s
         return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
       | _ => strictPair a b (ExprKind.binary op)

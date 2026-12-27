@@ -799,14 +799,25 @@ declaration still takes precedence over a built-in result constructor.
 These rules also apply inside blocks and `if` arms that return the
 function's result. In `if ready { let x = read()?; Some(x) } else { None }`,
 only the selected arm evaluates its bindings. A failed read returns from
-the function. This rule does not move a `?` out of a condition or a
-conditional used to compute a local value.
+the function.
+
+When a conditional computes a local value, either arm can end in a
+fallible expression. In `let cost = if free { 0 } else { read(n)? + fee };`,
+the free case skips the read. A failed read skips the addition and
+returns from the function. Only a successful arm binds `cost`.
 
 The reader follows `?` in tuple, sequence and set elements in source
 order. In a map it visits each key before its value. In
 `Some({n -> read(n)?, 0 -> value(n)})`, a missing value returns `None`
 without evaluating `value(n)`. A fault computing the first key still
 precedes the call to `read`.
+
+In a record the reader evaluates the spread base first, then explicit
+fields in source order. In `Order { ..base(n), discount: coupon(n)? }`,
+a fault in `base(n)` precedes any error from `coupon`. A field written
+as a bare name takes its value from the local binding.
+In `Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
+`None` before computing the fee.
 
 For eager binary operators, `?` can occur on either or both sides.
 This includes indexing and ranges. In `xs[i()?]`, the reader evaluates
@@ -825,12 +836,6 @@ one layer, so either layer can return a missing value.
 An earlier `Ok` or `Err` keeps the type supplied by its position.
 In `f(Err(8 / n), read(n)?)`, the division still runs first. Only
 the constructor stays in the argument list for type checking.
-
-For records, Spock evaluates the spread base first. In
-`Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
-`None` before computing the fee. Without a spread, the reader follows
-the first explicit initializer in source order, skipping shorthand
-names. It leaves a later `?` unsupported to preserve evaluation order.
 
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
