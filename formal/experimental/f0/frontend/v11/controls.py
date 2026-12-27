@@ -595,15 +595,8 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
-# Former refusals. Check both the reachable states and the scope of the resulting proof. Several edits are two lists.
+# Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
-    ("the type String beside an own Char", CONTROLS / "own_char.spock", "words",
-     ["last: Char,", "last: 0 }", "last: c }"],
-     ["last: Char, name: String,", 'last: 0, name: "ab" }', "last: c, name: self.name }"], 13, ".full"),
-    ("an own Rational that holds a string", CONTROLS / "own_rational.spock", "halves",
-     ["den: Int,", "num: 1, den: 2 }", "den: self.den }", "num: 2, den: 4 }", "num: 2, den: 2 }"],
-     ["den: Int,\n    name: String,", 'num: 1, den: 2, name: "a" }', "den: self.den, name: self.name }",
-      'num: 2, den: 4, name: "a" }', 'num: 2, den: 2, name: "a" }'], 3, ".full"),
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
      "type Result = | Fine\ntype Signal =", 5, ".full"),
     ("a decimal beside an own Rational", CONTROLS / "own_rational.spock", "halves", HALVES, "0.5 == 0.5", 3, ".full"),
@@ -632,6 +625,13 @@ SAFE_EDITS = [
      EMPTIES, f"{EMPTIES}\n    inputs = [];", 4,
      '(.projected [("inputs", 1), ("inductive", 5), ("step_properties", 6), '
      '("properties", 7), ("fairness", 8), ("symmetry", 9)] [])'),
+    ("the type String beside an own Char", CONTROLS / "own_char.spock", "words",
+     ["last: Char,", "last: 0 }", "last: c }"],
+     ["last: Char, name: String,", 'last: 0, name: "ab" }', "last: c, name: self.name }"], 13, ".full"),
+    ("an own Rational that holds a string", CONTROLS / "own_rational.spock", "halves",
+     ["den: Int,", "num: 1, den: 2 }", "den: self.den }", "num: 2, den: 4 }", "num: 2, den: 2 }"],
+     ["den: Int,\n    name: String,", 'num: 1, den: 2, name: "a" }', "den: self.den, name: self.name }",
+      'num: 2, den: 4, name: "a" }', 'num: 2, den: 2, name: "a" }'], 3, ".full"),
 ]
 
 # More models that the run must prove unchanged.
@@ -859,6 +859,7 @@ def base(source: Path, model: str) -> tuple[str, str, str]:
 
 def safe_edit(name: str, source: Path, model: str, old: str | list[str], new: str | list[str], states: int,
               scope: str) -> tuple[str, str, str]:
+    """Several edits are two lists."""
     d = OUT / safe_name(name)
     text = source.read_text()
     edits = [(old, new)] if isinstance(old, str) else zip(old, new, strict=True)
