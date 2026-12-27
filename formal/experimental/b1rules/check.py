@@ -133,6 +133,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "rangeArms",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in 0..2 { Self { ..self, on: d > 0 }, { require self.on || 7 / d > 1; self } }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

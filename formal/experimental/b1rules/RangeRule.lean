@@ -5,7 +5,7 @@ open Surface F0029 Receiver Strict
 
 variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.Env}
     {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {hs : List Machine.Helper}
-    {d fuel : Nat} {e : Expr} {ss : List Stmt}
+    {d fuel : Nat} {source : AnyBody}
 
 private def intervalValues (lo hi : Int) :=
   (List.range (hi + 1 - lo).toNat).map fun (i : Nat) => lo + (i : Int)
@@ -55,11 +55,11 @@ private theorem bindAll (xs : List Int) (s : SourceSem.Env) (x : String) (ty : O
   | cons z zs ih => rw [List.map_cons,SourceSem.mapM',ih]; rfl
 
 private theorem runAll (xs : List Int) {x : String} {ty : Option SourceSem.VTy} {n depth : Nat} {code : Machine.Step}
-    (one : ∀ z : Int, Agrees cs ctx (execute ctx ss e n (s.bind x (.int z) ty))
+    (one : ∀ z : Int, Agrees cs ctx (runBound ctx source n (s.bind x (.int z) ty))
       (code.run depth (ρ.extend x (.int z)))) :
     Agrees cs ctx
       (SourceSem.Run.concat (((xs.map fun z => [s.bind x (.int z) ty]).flatten).map
-        (execute ctx ss e n)))
+        (runBound ctx source n)))
       (Machine.collect (fun v => code.run depth (ρ.extend x v)) (xs.map TypedTLA.Val.int)) := by
   induction xs with
   | nil => exact ⟨[],by simp,rfl,rfl⟩
@@ -137,15 +137,14 @@ private theorem runInterval {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits 
   · simp only [rangeTerm,Machine.interval,ite_true,Machine.Term.eval]
     rw [Machine.Term.evalIn,lit ha,lit hb] <;> rfl
 
-theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k u sp} {a b : Int}
+theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k sp} {a b : Int}
     (ha : Lex.fits a = true) (hb : Lex.fits b = true)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
     (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
-    (body : Sequence cs ctx (push l x.text (some .int))
-      {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
-      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    (body : BoundBody cs ctx hs d (push l x.text (some .int))
+      (⟨x.text,x.span,.int⟩ :: env.vars) fuel source) :
     Walks cs ctx hs l env.vars (d+1) (max 2 fuel + 1)
-      (.mk (.any [rangeBinder x p q r i j k a b inc] (.block (.mk ss e u))) sp) := by
+      (.mk (.any [rangeBinder x p q r i j k a b inc] source) sp) := by
   obtain ⟨code,hit,typed,go⟩ := body
   obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
   refine ⟨.over x.text (rangeTerm i j a b inc) code,?_,?_,?_⟩
@@ -158,13 +157,7 @@ theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k u sp} {a b : Int}
       have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
       cases inc <;> simp [rangeBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
         Machine.hint,Machine.element,push] <;> rfl
-    rw [Machine.walk]
-    simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,it,bind,Option.bind_some]
-    change (do
-      let act ← Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
-        ss (push l x.text (some .int)) (Flat.names (⟨x.text,x.span,.int⟩ :: env.vars))
-      return Machine.Step.over x.text (rangeTerm i j a b inc) act) = _
-    rw [hit]; rfl
+    exact readIteration it hit
   · intro Γ scope
     obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
     obtain ⟨evidence⟩ := intervalEvidence (Γ := Γ) (i := i) (j := j) (a := a) (b := b) (inc := inc)
@@ -189,7 +182,7 @@ theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k u sp} {a b : Int}
       domain,SourceSem.domainTyWith,intervalOrder]
     have bound := bindAll (intervalValues a (lastValue b inc)) s x.text (some .int)
     simp only [bind,SourceSem.Res.bind,bound]
-    exact runAll (intervalValues a (lastValue b inc)) one
+    cases source <;> exact runAll (intervalValues a (lastValue b inc)) one
 
 def typedBinder (x : Ident) (p q r i j k : Span) (a b : Int) (inc : Bool) : Binder :=
   .mk (.mk (.path ⟨[x],p⟩) q) (.type (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r)) k
@@ -216,15 +209,14 @@ private theorem sourceBounds {a b : Int} {inc : Bool} (ha : Lex.fits a = true) (
       ite_true,bind,SourceSem.Res.bind,SourceSem.checkedInt,ok top] <;> rfl
   · simp only [SourceSem.boundOf,SourceSem.literalInt,ok ha,ok hb,ite_true] <;> rfl
 
-theorem typedChoice {x : Ident} {p q r i j k u sp} {a b : Int} {inc : Bool}
+theorem typedChoice {x : Ident} {p q r i j k sp} {a b : Int} {inc : Bool}
     (ha : Lex.fits a = true) (hb : Lex.fits b = true) (top : Lex.fits (lastValue b inc) = true)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
     (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
-    (body : Sequence cs ctx (push l x.text none)
-      {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
-      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    (body : BoundBody cs ctx hs d (push l x.text none)
+      (⟨x.text,x.span,.int⟩ :: env.vars) fuel source) :
     Walks cs ctx hs l env.vars (d+1) (max 2 fuel + 1)
-      (.mk (.any [typedBinder x p q r i j k a b inc] (.block (.mk ss e u))) sp) := by
+      (.mk (.any [typedBinder x p q r i j k a b inc] source) sp) := by
   obtain ⟨code,hit,typed,go⟩ := body
   obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
   refine ⟨.over x.text (typedTerm i j a b inc) code,?_,?_,?_⟩
@@ -242,13 +234,7 @@ theorem typedChoice {x : Ident} {p q r i j k u sp} {a b : Int} {inc : Bool}
           valid,notEmpty,Machine.distinct,guard,push,safe,typedTerm,Flat.raw] <;> rfl
       · simp [typedBinder,Machine.iterations,Machine.binder,literalBound ha,literalBound hb,
           valid,notEmpty,Machine.distinct,guard,push,typedTerm,Flat.raw] <;> rfl
-    rw [Machine.walk]
-    simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,it,bind,Option.bind_some]
-    change (do
-      let act ← Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
-        ss (push l x.text none) (Flat.names (⟨x.text,x.span,.int⟩ :: env.vars))
-      return Machine.Step.over x.text (typedTerm i j a b inc) act) = _
-    rw [hit]; rfl
+    exact readIteration it hit
   · intro Γ scope
     obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
     have lit (z : Int) (p : Span) :
@@ -292,6 +278,6 @@ theorem typedChoice {x : Ident} {p q r i j k u sp} {a b : Int} {inc : Bool}
       domain,SourceSem.domainTyWith,ty,intervalOrder]
     have bound := bindAll (intervalValues a (lastValue b inc)) s x.text (some (.range a (lastValue b inc)))
     simp only [bind,SourceSem.Res.bind,bound]
-    exact runAll (intervalValues a (lastValue b inc)) one
+    cases source <;> exact runAll (intervalValues a (lastValue b inc)) one
 
 end B1.V1.Actions.Rules
