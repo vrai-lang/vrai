@@ -59,11 +59,17 @@ every admitted successor and stutter while the reply is outstanding, even after 
 disappears. All conjuncts and binder instances in one occurrence share the 512 pending states
 and 1,250 arcs. Each instance keeps the reader's own bound values.
 
+If that search fails, the driver tries the response quotient from `V11TemporalLinear`.
+It groups admitted states by predicate values and progress toward a reply. All instances
+share the same limits of 512 classes and 1,250 product arcs. The proposer expands the node
+assignment to every concrete member. The kernel checks the emptiness proof against each
+admitted step and stutter with its original fairness marks, including raw enablement.
+
 The kernel checks predicate values, product starts and fair continuations on the same slices
-as safety. Only the product edges and emptiness proof use the smaller pending set. Sampling
-can help find a fair loop, but every reachable state needs a checked route to one. The result
-says nothing about whether a trigger occurs or how long a reply takes. Open siblings stay open.
-The CLI groups `confined_suffixes` and `pending_responses` in `just exercise-some` exercise both paths.
+as safety. Sampling can help find a fair loop, but every reachable state needs a checked route
+to one. The result says nothing about whether a trigger occurs or how long a reply takes.
+Open siblings stay open.
+The CLI groups `confined_suffixes`, `pending_responses` and `confined_quotient` in `just exercise-some` exercise these paths.
 
 ## Models
 

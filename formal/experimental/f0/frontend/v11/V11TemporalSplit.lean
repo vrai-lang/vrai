@@ -112,23 +112,20 @@ def Product.tight (x : Product) (ns : Nodes) (p : Empty) (v : V)
   x.tightWith x.context ns p v steps
 
 /-- **No fair run goes through the product**, by what each of its states passes. -/
-theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Nat → V}
+theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Nat → V} {next : V → List V}
     (same : ∀ i v, x.values i v = true ↔ P i v) (closed : ∀ p ∈ x.bodies, ∀ q ∈ p.bodies, q ∈ x.bodies)
-    (tight : ∀ n, x.tight ns p (σ n) = true)
-    (runs : x.context.base.Runs σ) (fair : x.context.fairness.Fair σ)
+    (tight : ∀ n, x.tight ns p (σ n) (next (σ n)) = true)
+    (runs : ∀ n, σ (n + 1) = σ n ∨ σ (n + 1) ∈ next (σ n)) (fair : x.context.fairness.Fair σ)
     {start : Nat} (first : (ns.number (σ start) (truths P σ x.bodies start)).isSome = true) : False := by
   have step : ∀ n i, ns.number (σ n) (truths P σ x.bodies n) = some i →
       ∃ k, ns.number (σ (n + 1)) (truths P σ x.bodies (n + 1)) = some k ∧
         p.fine x.conds ⟨i, k, x.marks (σ n) (truths P σ x.bodies n) (σ (n + 1))⟩ = true := by
     intro n i here
     obtain ⟨rows, found, row⟩ := Option.bind_eq_some_iff.mp here
-    have next : σ (n + 1) ∈ σ n :: legal.steps x.context.base (σ n) := by
-      rcases runs n with stays | goes
-      · exact stays ▸ List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (mem_steps_iff.mpr goes)
+    have there_ : σ (n + 1) ∈ σ n :: next (σ n) := List.mem_cons.mpr (runs n)
     have all := tight n
     simp only [Product.tight, Product.tightWith, found] at all
-    have one := List.all_eq_true.mp (List.all_eq_true.mp all _ next) _ (numberOf_mem row)
+    have one := List.all_eq_true.mp (List.all_eq_true.mp all _ there_) _ (numberOf_mem row)
     have guess : truths P σ x.bodies (n + 1) ∈ vectors x.bodies.length := by
       have := @mem_vectors (truths P σ x.bodies (n + 1))
       rwa [show (truths P σ x.bodies (n + 1)).length = x.bodies.length by simp [truths]] at this
@@ -247,19 +244,18 @@ theorem behaves_reached {p : Program} {σ : Nat → V} (h : p.Behaves σ) : ∀ 
     · exact stays ▸ behaves_reached h n
     · exact (behaves_reached h n).step goes
 
-/-- Exclude a counterexample starting at any position of the original fair behavior. -/
-theorem sat_each {c : TemporalContext} {j : JudgedT} {ns p σ start} {f : Plain}
-    (behaves : c.base.Behaves σ) (fair : c.fairness.Fair σ)
+/-- Check the product on the same steps as the run, with implicit stutters. -/
+theorem sat_each_by {c : TemporalContext} {j : JudgedT} {ns p start} {σ : Nat → V} {f : Plain} {next : V → List V}
+    (runs : ∀ n, σ (n + 1) = σ n ∨ σ (n + 1) ∈ next (σ n)) (fair : c.fairness.Fair σ)
     (first : (c.forFormula j f).beginsAt ns f (σ start) = true)
-    (tight : ∀ v, Reached c.base v → (c.forFormula j f).tight ns p v = true) :
+    (tight : ∀ n, (c.forFormula j f).tight ns p (σ n) (next (σ n)) = true) :
     f.Sat (fun i v => j.truth i v = .ok true) σ start := by
   classical
   refine Decidable.byContradiction fun no => ?_
   let x := c.forFormula j f
   have same : ∀ i v, x.values i v = true ↔ j.truth i v = .ok true := fun i v => JudgedT.reads_iff
   have closed : ∀ a ∈ x.bodies, ∀ q ∈ a.bodies, q ∈ x.bodies := fun a ha => Plain.bodies_closed ha
-  refine Product.none_each (start := start) same closed (fun n => tight _ (behaves_reached behaves n))
-    behaves.2 fair ?_
+  refine Product.none_each (start := start) same closed tight runs fair ?_
   have all := List.all_eq_true.mp first _
     (show truths (fun i v => j.truth i v = .ok true) σ x.bodies start ∈ vectors x.bodies.length by
       have := @mem_vectors (truths (fun i v => j.truth i v = .ok true) σ x.bodies start)
@@ -267,6 +263,15 @@ theorem sat_each {c : TemporalContext} {j : JudgedT} {ns p σ start} {f : Plain}
   have value := value_truths (n := start) (σ := σ) same (f := f) (ps := x.bodies) fun _ h => h
   rw [viable_truths same closed, value] at all
   simpa [no] using all
+
+/-- Exclude a counterexample starting at any position of the original fair behavior. -/
+theorem sat_each {c : TemporalContext} {j : JudgedT} {ns p σ start} {f : Plain}
+    (behaves : c.base.Behaves σ) (fair : c.fairness.Fair σ)
+    (first : (c.forFormula j f).beginsAt ns f (σ start) = true)
+    (tight : ∀ v, Reached c.base v → (c.forFormula j f).tight ns p v = true) :
+    f.Sat (fun i v => j.truth i v = .ok true) σ start :=
+  sat_each_by (next := legal.steps c.base) (fun n => (behaves.2 n).imp id mem_steps_iff.mpr)
+    fair first (fun n => tight _ (behaves_reached behaves n))
 
 /-! ## Slices -/
 

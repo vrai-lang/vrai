@@ -1,5 +1,6 @@
 import V11Confined
 import V11FairRefineCert
+import V11TemporalSplit
 
 /-!
 # Certificates for temporal properties within constraints
@@ -206,7 +207,10 @@ namespace Recurrence
 def route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
   (ways.find v).any (leadsQ c ways v)
 
-theorem continuation {c : ConfinedContext} {ways : Map Way}
+end Recurrence
+
+open Recurrence in
+theorem Recurrence.continuation {c : ConfinedContext} {ways : Map Way}
     (h : ∀ v, c.context.Within v → route c ways v = true)
     (v : V) (hv : c.context.Within v) : c.Continues v := by
   have atState : ∀ n v (x : Way), c.context.Within v → ways.find v = some x →
@@ -237,8 +241,6 @@ theorem continuation {c : ConfinedContext} {ways : Map Way}
   cases found : ways.find v with
   | none => have := h v hv; simp [route, found] at this
   | some x => exact atState _ v x hv found rfl
-
-end Recurrence
 
 /-- Check the witness at every state of the table. Successors used by
 reachable witnesses are reachable by the same admitted moves. -/
@@ -323,6 +325,7 @@ structure Dead where
   nodes : Nodes
   arcs : List Arc
   empty : Empty
+  grouped : Bool := false
 
 /-- Start at every state required by `each`. Every successor is checked against the original constraints. -/
 def ConfinedContext.excludes (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead)
@@ -351,11 +354,21 @@ theorem ConfinedContext.excludes_sound {c : ConfinedContext} {j f d each σ n}
   rw [viable_truths same closed, value] at all
   simpa [no] using all
 
+/-- A grouped product records only the search arcs. Check the expanded assignment
+on every concrete admitted edge and stutter, using the raw fairness marks. -/
+def ConfinedContext.suffixRow (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V) : Bool :=
+  let x := c.product j f
+  x.beginsAt d.nodes f v && (!d.grouped || x.tight d.nodes d.empty v (onward c.context v))
+
+def ConfinedContext.suffixGraph (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) : Bool :=
+  if d.grouped then Empty.check (c.product j f).conds d.empty d.arcs
+  else c.excludes j f d (fun _ => true)
+
 /-- An outer always (including a response) permits checking the body at every admitted position.
     The original whole-product certificate is still accepted for any formula. -/
 def ConfinedContext.always (c : ConfinedContext) (j : JudgedQ) (all : Tree) (p : Form Nat) (d : Dead) : Bool :=
   (match p.plain with
-   | .always f => c.excludes (j.about p) f d (fun test => all.every test)
+   | .always f => all.every (c.suffixRow (j.about p) f d) && c.suffixGraph (j.about p) f d
    | _ => false) ||
   c.excludes (j.about p) p.plain d fun test => c.base.starts.all fun v => !admitted c.context none v || test v
 
@@ -370,7 +383,19 @@ theorem ConfinedContext.always_sound {c : ConfinedContext} {j all p d}
   · split at suffix <;> try contradiction
     rename_i f eq
     rw [eq, Plain.Sat]
-    exact fun n _ => excludes_sound suffix behaves fair fun _ ok => Tree.every_mem ok (inside _ (behaves.within n))
+    intro n _
+    obtain ⟨rows, graph⟩ := Bool.and_eq_true _ _ |>.mp suffix
+    have atState := fun m => Tree.every_mem rows (inside _ (behaves.within m))
+    cases grouped : d.grouped with
+    | true =>
+      simp only [suffixRow, grouped, Bool.not_true, Bool.false_or, Bool.and_eq_true] at atState
+      exact sat_each_by (c := c.strict) (j := j.about p) (f := f) (p := d.empty)
+        (Context.runs_onward behaves.runs) fair (atState n).1 fun m => (atState m).2
+    | false =>
+      have first := (Bool.and_eq_true _ _ |>.mp (atState n)).1
+      refine excludes_sound (d := d) (j := j.about p) (each := fun test => test (σ n)) ?_
+        behaves fair (fun _ ok => ok)
+      simpa only [suffixGraph, grouped, Bool.false_eq_true, ↓reduceIte, excludes, first, Bool.true_and] using graph
   · refine excludes_sound whole behaves fair fun test ok => ?_
     have one := List.all_eq_true.mp ok _ behaves.raw
     simpa only [admitted_iff.mpr behaves.admitted, Bool.not_true, Bool.false_or] using one

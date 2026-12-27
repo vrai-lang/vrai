@@ -1,4 +1,4 @@
-import V11TemporalSearch
+import V11TemporalLinear
 import V11ConfinedQuote
 
 /-!
@@ -40,7 +40,7 @@ def Net.finishBy (step : V → List V) (x : Product) (n : Net) (order : List Nat
     | some (v, bs) => m.insert v ((bs, new) :: m.getD v [])
     | none => m) (∅ : Std.TreeMap V (List (List Bool × Nat)) V.cmp)
   let nodes := treeOf rows.toList
-  pure ⟨nodes, ← x.arcsBy step nodes, empty⟩
+  pure ⟨nodes, ← x.arcsBy step nodes, empty, false⟩
 
 /-! ## The states within the constraints -/
 
@@ -220,6 +220,25 @@ def responsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs
     remaining := remaining - count
     left := left - dead.arcs.length
     proofs := dead :: proofs
+  return proofs.reverse
+
+/-- If even the pending states are too numerous, try the ordinary response
+quotient on admitted moves. Each instance pays for all its classes and
+product arcs. Only the kernel's concrete rows establish the result. -/
+def groupedResponsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
+    Option (List Dead) := do
+  guard (j.duties.all fun | .live (.leadsTo (.atom _) (.atom _)) => true | _ => false)
+  let space ← Linear.spaceOf c.strict states (onward c.context)
+  let mut remaining := nodes
+  let mut left := arcs
+  let mut proofs : List Dead := []
+  for duty in j.duties do
+    let .live p := duty | none
+    let (count, proof) ← Linear.responseProduct c.strict space .leaf (j.about p) p remaining
+    guard (proof.arcs.length ≤ left)
+    remaining := remaining - count
+    left := left - proof.arcs.length
+    proofs := ⟨proof.nodes, proof.arcs, proof.empty, true⟩ :: proofs
   return proofs.reverse
 
 private def productQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) (f : Plain) (initial : List V)

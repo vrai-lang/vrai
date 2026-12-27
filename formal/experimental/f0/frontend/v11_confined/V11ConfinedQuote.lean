@@ -32,7 +32,7 @@ elab "confined% " path:str model:str : term => do
 def Dead.toJson (d : Dead) : Json := .mkObj [
   ("nodes", d.nodes.toJson fun rows => Lean.toJson rows),
   ("arcs", .arr (d.arcs.map fun a => .arr #[.num a.src, .num a.dst, Lean.toJson a.marks]).toArray),
-  ("empty", d.empty.toJson)]
+  ("empty", d.empty.toJson), ("grouped", Lean.toJson d.grouped)]
 
 def Dead.ofJson (j : Json) : Except String Dead := do
   let .arr arcs ← j.getObjVal? "arcs" | throw "arcs"
@@ -41,7 +41,8 @@ def Dead.ofJson (j : Json) : Except String Dead := do
     arcs := ← arcs.toList.mapM fun
       | .arr #[s, d, m] => do pure ⟨← fromJson? s, ← fromJson? d, ← fromJson? m⟩
       | _ => throw "arc"
-    empty := ← Empty.ofJson (← j.getObjVal? "empty") }
+    empty := ← Empty.ofJson (← j.getObjVal? "empty")
+    grouped := ← fromJson? ((j.getObjVal? "grouped").toOption.getD (.bool false)) }
 
 def KeptQ.toJson (p : KeptQ) : Json := .mkObj [
   ("ways", p.ways.toJson Way.toJson), ("dead", .arr (p.dead.map Dead.toJson).toArray)]

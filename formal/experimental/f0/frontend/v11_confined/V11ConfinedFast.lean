@@ -32,14 +32,14 @@ namespace SuffixQ
 def rows (c : ConfinedContext) (j : JudgedQ) (v : V) : List Duty → List Dead → Bool
   | [], [] => true
   | .live p :: ds, d :: xs => match p.plain with
-    | .always f => j.answered p v && (c.product (j.about p) f).beginsAt d.nodes f v && rows c j v ds xs
+    | .always f => j.answered p v && c.suffixRow (j.about p) f d v && rows c j v ds xs
     | _ => false
   | _, _ => false
 
 def graphs (c : ConfinedContext) (j : JudgedQ) : List Duty → List Dead → Bool
   | [], [] => true
   | .live p :: ds, d :: xs => match p.plain with
-    | .always f => c.excludes (j.about p) f d (fun _ => true) && graphs c j ds xs
+    | .always f => c.suffixGraph (j.about p) f d && graphs c j ds xs
     | _ => false
   | _, _ => false
 
@@ -65,10 +65,9 @@ private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
       split at g <;> try cases g
       rename_i f e
       simp only [rows, e, Bool.and_eq_true] at h
-      simp only [ConfinedContext.excludes, Bool.and_eq_true] at g
-      simp only [ConfinedContext.owesAll, ConfinedContext.always, e, ConfinedContext.excludes,
-        Bool.and_eq_true, Bool.or_eq_true]
-      exact ⟨⟨every fun v m => (h v m).1.1, Or.inl ⟨⟨every fun v m => (h v m).1.2, g.1.1.2⟩, g.1.2⟩⟩,
+      simp only [Bool.and_eq_true] at g
+      simp only [ConfinedContext.owesAll, ConfinedContext.always, e, Bool.and_eq_true, Bool.or_eq_true]
+      exact ⟨⟨every fun v m => (h v m).1.1, Or.inl ⟨every fun v m => (h v m).1.2, g.1⟩⟩,
         ih (fun v m => (h v m).2) g.2⟩
 
 def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
@@ -77,7 +76,10 @@ def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
 def rest (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
   (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) && graphs c j j.duties p.dead
 
-theorem checked {c k p all} (h : EachState (row c k p) all) (g : rest c k p = true) :
+end SuffixQ
+
+open SuffixQ in
+theorem SuffixQ.checked {c k p all} (h : EachState (row c k p) all) (g : rest c k p = true) :
     provesQ c k all p = true := by
   have atState := fun v (m : all.Mem v) => Tree.every_mem h m
   cases e : c.at_ k with
@@ -88,5 +90,4 @@ theorem checked {c k p all} (h : EachState (row c k p) all) (g : rest c k p = tr
     exact ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
       owes (fun v m => (atState v m).2) g.2⟩
 
-end SuffixQ
 end F0.V11

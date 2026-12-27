@@ -972,7 +972,10 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
       unless word j.at_ == "holds" do continue
       match F0.V11.Search.responsesQ c states j searchable arcs with
       | .ok ds => pending := (j.at_, ds) :: pending
-      | .error e => gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
+      | .error e =>
+        if let some ds := F0.V11.Search.groupedResponsesQ c states j searchable arcs then
+          pending := (j.at_, ds) :: pending
+        else gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
     if pending.isEmpty then
       return ← skipped (String.intercalate ", " (noSearch states.length :: gaps.reverse)) c.standings
     let some ways := F0.V11.Search.routesQ searchable arcs c states
