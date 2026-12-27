@@ -1,0 +1,68 @@
+const ceiling: Int = 1;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn permitted(self) -> Bool { self.n <= ceiling }
+    fn branch(self) -> Bool { if self.n == 0 { true } else { self.n == 1 } }
+    fn square(self) -> Bool { self.n * self.n == self.n }
+    fn half(self) -> Bool { self.n / 2 == 0 }
+    fn residue(self) -> Bool { self.n % 2 == self.n }
+    fn matched(self) -> Bool { match self.n { 0 => true, 1 => true, _ => false } }
+    fn paired(self) -> Bool {
+        let pair: (Int, Int) = (self.n, 1);
+        let (a, b) = pair;
+        a <= b
+    }
+}
+
+model permitted_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::permitted];
+}
+model permitted_bad { ..permitted_ok; next = State::jump; }
+
+model branch_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::branch];
+}
+model branch_bad { ..branch_ok; next = State::jump; }
+
+model square_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::square];
+}
+model square_bad { ..square_ok; next = State::jump; }
+
+model half_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::half];
+}
+model half_bad { ..half_ok; next = State::jump; }
+
+model residue_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::residue];
+}
+model residue_bad { ..residue_ok; next = State::jump; }
+
+model matched_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::matched];
+}
+model matched_bad { ..matched_ok; next = State::jump; }
+
+model paired_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::paired];
+}
+model paired_bad { ..paired_ok; next = State::jump; }

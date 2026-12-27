@@ -1,8 +1,8 @@
-pilot revision:
+measure revision *rows:
     cd ../../formal/experimental/f0/frontend/cli && just build
     cd ../../spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
     cd ../../spock && cargo build --locked --release -p spock_types --example surface_ast_dump
-    cd ../.. && python3 -B ci/language_coverage/run.py {{quote(revision)}}
+    cd ../.. && python3 -B ci/language_coverage/run.py {{quote(revision)}} {{rows}}
 
 # Fast, offline check for pull requests and merge groups.
 check:
