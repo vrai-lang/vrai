@@ -713,6 +713,13 @@ The experimental f0 elaborator accepts a source variant named `Err` on the same
 terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
 Spock can also resolve mixed uses by their expected types.
 
+For a bare constructor in a call to a free function, the experimental f0
+linker follows the declared parameter type, as in Spock's `checked_args`.
+When a call supplies the left operand of an equality, its return type can
+disambiguate the constructor on the right. An imported signature uses the
+type arguments supplied to that instance. A local hiding the function does
+not inherit its signature.
+
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.

@@ -118,13 +118,16 @@ linker, this one follows that type into:
   and both sides of `|`, `&`, `-` and `++`;
 - the `elements()` of a sequence.
 
-Both `write_through_cache` models need the last three. A hint only picks among
+Both `write_through_cache` models need the last three. A free function's
+signature also determines the type of each positional argument and the
+result type used on the left of an equality. Imported signatures follow
+the type arguments of their own instance. A hint only picks among
 constructors of one name: the loader checks all types again, and refuses a
 constructor of another type.
 
 If the linker does not know the type, the constructor must be the only one of its
 name and visible. A name that several types share is refused, as in v1.0. So
-these still need a full path: an argument of a function, or of a constructor that
+these still need a full path: an argument of a constructor that
 is itself written with its type (`Note::One(Black)`), an element of a list
 literal, the left side of `==` or `in`, and anything under a local that hides the
 constructor. `controls/nested.spock` and its edits in `controls.py` hold these

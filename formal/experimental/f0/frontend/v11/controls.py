@@ -475,7 +475,7 @@ SOURCES += [
            "modules: unresolved name White"),
     nested("one argument too many", ONE, "note: One(White, Black), last", BLACK),
     nested("an argument under a qualified constructor", ONE, "note: Note::One(Black), last", BLACK),
-    aside("an argument of a function", "fn more() -> Bool { same(Black) == parts::Color::White }", BLACK),
+    aside("an extra argument of a function", "fn more() -> Bool { same(Black, Black) == parts::Color::White }", BLACK),
     aside("an argument under a local with the name of a constructor",
           "fn more(One: Int) -> Note { One(Black) }", BLACK),
     # The elements of a set or a list, and the set operators.

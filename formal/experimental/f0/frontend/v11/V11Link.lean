@@ -275,6 +275,8 @@ def typed (s : Scope) (t : TypeExpr) : Scope :=
 /-- The pinned `infer`, with the component of a tuple and the head of a sequence. -/
 def infer (s : Scope) : Expr → Hint
   | .mk (.block (.mk [] tail _)) _ => infer s tail
+  | .mk (.call (.mk (.path ⟨[x],_⟩) _) _) _ =>
+    if s.locals.contains x.text then .unknown else s.types.field (.named x.text) "()"
   | .mk (.field b x) _ => s.types.field (infer s b) x.text
   | .mk (.index b _) _ => (infer s b).arg? "Map"
   | .mk (.component b i _) _ => s.types.field (infer s b) (part i)
@@ -478,10 +480,10 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
         let [.mk id arg] := xs | throw "Some arity"
         return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
     let f ← w.expr s f
-    -- The payload of a constructor says what its arguments are. A local of that name is none.
+    -- Positional slots belong to a constructor or a free function, never a shadowing local.
     let owner := match f with
       | .mk (.path ⟨[x], _⟩) _ =>
-        if !s.locals.contains x.text && s.types.constructors.any (·.target == x.text) then Hint.named x.text
+        if !s.locals.contains x.text then Hint.named x.text
         else .unknown
       | _ => .unknown
     return .call f (← xs.zipIdx.mapM fun (.mk i e, n) =>
@@ -562,6 +564,13 @@ def walk := walker depth
 def collectTypes (all : List Scope) : Check Types := do
   let mut ts : Types := {}
   for s in all do
+    for e in s.imports do
+      for arg in e.site.givens do
+        if let .type x ty _ := arg then
+          let dst := { s with unit := e.dest }
+          let id ← dst.rename x .ty
+          let ty ← walk.ty s ty
+          ts := { ts with aliases := (id.text, hint ty) :: ts.aliases }
     -- What a declared type says about `owner`'s field `name`, and about the tuples in it.
     let field := fun (owner name : String) (t : TypeExpr) => do
       let t ← walk.ty s t
@@ -589,6 +598,12 @@ def collectTypes (all : List Scope) : Check Types := do
       | .struct st =>
         let x ← s.rename st.name .ty
         ts := { ts with fields := (← fields x.text st.fields) ++ ts.fields }
+      | .fn f =>
+        let id ← s.rename f.name .fn
+        let args ← f.params.zipIdx.mapM fun (.mk _ t _, i) => field id.text (slot i) t
+        -- No field or positional slot can be spelled like a call.
+        let result ← field id.text "()" f.ret
+        ts := { ts with fields := result ++ args.flatten ++ ts.fields }
       | .const c =>
         let x ← s.rename c.name .const
         let ty ← walk.ty s c.ty
