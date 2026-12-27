@@ -56,6 +56,41 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn sequence_search_still_finds_violations_that_need_longer_inputs() {
+    let source = r#"
+struct State { values: Seq<Int>, marked: Bool }
+impl State {
+    action init() -> State { State { values: [0, 1, 2, 3, 4], marked: false } }
+    action mark(self) -> State {
+        require self.values.len() >= 5;
+        require exists i in 0..self.values.len() { self.values[i] == 4 };
+        Self { ..self, marked: true }
+    }
+    fn kept(self) -> Bool { exists i in 0..self.values.len() { self.values[i] == 4 } }
+    fn unmarked(self) -> Bool { !self.marked }
+}
+model good {
+    init = State::init;
+    next = State::mark;
+    invariants = [State::kept];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::kept, State::unmarked]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::unmarked")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
