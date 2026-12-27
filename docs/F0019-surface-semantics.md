@@ -640,10 +640,12 @@ In a function returning `Option`, a top-level `let p = e?;`
 runs the remaining statements only for `Some` and returns `None` otherwise.
 The qualified constructor `Option::Some(x)` can infer its type from `x`.
 In a function returning `Option` or `Result`, the reader can also propagate
-`?` from the first operand of a call, unary or binary expression in a
+`?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method
 calls, field and tuple projections, and indexing. In `read(n)?.push(x)[i]`,
-only success evaluates `x` and `i`. It never moves a later operand ahead of an
+only success evaluates `x` and `i`. In `xs().push(read(n)?)`, the reader
+evaluates `xs()` before `read(n)`. Likewise, `f(a(), b()?)` evaluates `a()`
+before `b()`. It never moves a later operand ahead of an
 earlier one or out of a short-circuit branch. The generated match uses
 the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
