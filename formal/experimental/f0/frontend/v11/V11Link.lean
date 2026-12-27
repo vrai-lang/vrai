@@ -8,6 +8,7 @@ again and also accepts:
 
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
+- a one-state `fn` predicate with a named parameter and optional type annotations;
 - one name for a spec and a model of one file;
 - separate parameters on direct imports of the same leaf module;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
@@ -517,6 +518,14 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .closure ps b =>
     let (params,env) ← params w s ps
     return .closure params (← w.expr env b)
+  | .lambda .fn [.mk p@(.mk (.path ⟨[x], _⟩) _) t a] ret body =>
+    let t ← t.mapM (w.ty s)
+    let ret ← ret.mapM (w.ty s)
+    let env := match t with
+      | some ty => (typed s ty).bind x.text (hint ty)
+      | none => s.bind x.text
+    let body ← w.expr (env.expecting ((ret.map hint).getD .unknown)) body
+    return .lambda .fn [.mk p t a] ret body
   | .genericPath .. | .hole | .guardedMatch .. | .try_ _ | .within .. | .random .. | .lambda .. =>
     throw "unsupported expression"
 
