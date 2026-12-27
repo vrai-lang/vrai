@@ -464,6 +464,47 @@ class Proposer(unittest.TestCase):
 
 
 class Library(unittest.TestCase):
+    def test_changed_sources_build_a_new_library_but_cached_drift_still_refuses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, HOME=tmp):
+            check = runpy.run_path(str(HERE / "check.py"))
+            library = check["library"]
+            lean = Path(tmp) / "lean"
+            lean.write_text("compiler")
+            source = Path(tmp) / "Example.lean"
+
+            def build(compiler: Path, lib: Path) -> None:
+                # Only substitute compilation. Exercise publication and validation on disk.
+                (lib / source.name).write_bytes(source.read_bytes())
+                (lib / "Example.olean").write_bytes(compiler.read_bytes() + source.read_bytes())
+
+            library.__globals__.update(SOURCES={"Example": source}, build=build)
+            source.write_text("def exampleValue := 1\n")
+            first = library(lean)
+            source.write_text("def exampleValue := 2\n")
+            try:
+                second = library(lean)
+            except check["Refusal"] as error:
+                self.fail(f"the next check should rebuild after a source change: {error}")
+            self.assertEqual((second / source.name).read_bytes(), source.read_bytes())
+            self.assertEqual((first / source.name).read_text(), "def exampleValue := 1\n")
+            (second / "Example.olean").write_bytes(b"drift")
+            with self.assertRaisesRegex(check["Refusal"], "stale cache"):
+                library(lean)
+
+            # A source update between selecting the location and copying the
+            # inputs must not publish a library under the previous key.
+            def changed(compiler: Path, lib: Path) -> None:
+                source.write_text("def exampleValue := 4\n")
+                build(compiler, lib)
+
+            source.write_text("def exampleValue := 3\n")
+            library.__globals__["build"] = changed
+            with self.assertRaisesRegex(check["Refusal"], "source changed during build"):
+                library(lean)
+            source.write_text("def exampleValue := 3\n")
+            library.__globals__["build"] = build
+            self.assertEqual((library(lean) / source.name).read_bytes(), source.read_bytes())
+
     def test_concurrent_first_checks_use_only_a_matching_library(self) -> None:
         for same in (True, False):
             with (self.subTest(same_compiler=same), tempfile.TemporaryDirectory() as tmp,

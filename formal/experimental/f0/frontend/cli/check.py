@@ -315,11 +315,15 @@ def digest(file: Path) -> str:
     return sha256(file.read_bytes()).hexdigest()
 
 
+def source_digests() -> dict[str, str]:
+    return {name: digest(path) for name, path in SOURCES.items()}
+
+
 def inventory(lib: Path, lean: Path) -> dict:
     if lib.is_symlink() or any(p.is_symlink() for p in lib.rglob("*")):
         raise Refusal("stale cache")
     files = {str(p.relative_to(lib)): digest(p) for p in lib.rglob("*") if p.is_file()}
-    sources = {name: digest(path) for name, path in SOURCES.items()}
+    sources = source_digests()
     if set(files) != {name + ext for name in sources for ext in (".lean", ".olean")} or any(
             files[name + ".lean"] != value for name, value in sources.items()):
         raise Refusal("stale cache")
@@ -359,7 +363,11 @@ def setup() -> Iterator[None]:
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    cache = parent / sha256(str(HERE).encode()).hexdigest()
+    # A checkout update gets its own library. Existing checks may still be
+    # importing the previous version, so never replace it in place.
+    sources = source_digests()
+    key = json.dumps([str(HERE), sources], sort_keys=True).encode()
+    cache = parent / sha256(key).hexdigest()
     if not cache.exists():
         with setup(), tempfile.TemporaryDirectory(dir=parent) as tmp:
             stage = Path(tmp) / "build"
@@ -367,6 +375,8 @@ def library(lean: Path) -> Path:
             (lib / "Surface").mkdir(parents=True)
             build(lean, lib)
             seal = inventory(lib, lean)
+            if seal["sources"] != sources:
+                raise Refusal("source changed during build")
             (stage / "seal.json").write_text(json.dumps(seal))
             try:
                 stage.rename(cache)

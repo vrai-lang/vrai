@@ -381,12 +381,16 @@ was refuted before, although the ordinary check always refused that file.
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
 The first invocation builds the shared modules, up to four at a time, under
-`~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
-source and entire library inventory against the local unsigned manifest.
+`~/.cache/spock-source/`. The cache key includes the checkout path and the
+names and contents of the Lean library sources. After those sources change,
+the next check builds a separate library. Earlier versions remain available
+to running checks and to a checkout that returns to those sources.
+Each run compares the compiler, source and entire library inventory against
+the local unsigned manifest.
 If two checks build the library at once, both validate the first published
 copy against that same inventory before using it.
-Remove the affected checkout cache to rebuild after drift. This detects
-stale files assuming a trusted local account and manifest.
+A changed compiler or damaged cache entry still stops the check. Remove the
+affected entry to rebuild it. This assumes a trusted local account and manifest.
 
 Each job creates a fresh private directory. [Propose](Propose.lean) runs
 [Select](Select.lean), which is untrusted and picks one path:
