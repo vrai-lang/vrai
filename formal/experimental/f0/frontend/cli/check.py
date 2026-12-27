@@ -154,7 +154,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Fair\d*|Keep|Continuation(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Fair\d*|Keep|(?:Continuation|Ways|Product\d+)(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -1004,8 +1004,9 @@ def safe(plan: dict, proof: str, reached: str) -> str:
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
-    while (plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS and plan["states"] > 2 ** (depth + 2)
-           and depth < DEPTH):
+    while ((plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS
+            or (plan.get("layeredBehavior") and plan["states"] > 64 * 2 ** depth))
+           and plan["states"] > 2 ** (depth + 2) and depth < DEPTH):
         depth += 1
     # The safety sample does not measure replay of the products at each state.
     suffixes = plan.get("suffixes")
@@ -1092,12 +1093,14 @@ theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks
             join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                             f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if plan.get("layeredBehavior"):
-        # Share the way table, then replay every product along the same subtrees as safety.
-        for declarations, h, _, predicate in state_checks(plan).values():
+        # Share the way table, then replay each state check in its own subtree module.
+        for name, (declarations, h, _, predicate) in state_checks(plan).items():
             data += declarations
             for at in turns(depth):
-                parts[f"Part{at}"] += (f"theorem {h}_{at} : EachState {predicate} t{at} := "
-                                       f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
+                target = f"{name}At{at}" if depth else "Part"
+                parts[target] = parts.get(target, "") + (
+                    f"theorem {h}_{at} : EachState {predicate} t{at} := "
+                    f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
             join += "".join(f"theorem {h}_{at} : EachState {predicate} t{at} := EachState.node {h}_{at}0 "
                             f"(kernel_rfl% : {predicate} v{at} = true) {h}_{at}1\n" for at in inner)
     elif plan.get("continuation") or any(plan[kind] for kind in (

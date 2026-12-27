@@ -715,12 +715,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   if states.length > searchable then
     if holding.isEmpty && !keeping.any (!·.2.isEmpty) then
       return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
-    let proofs := if holding.isEmpty then [] else
-      let proof := F0.V11.Search.Linear.layeredProofs c states searchable
-      holding.filterMap fun j => do
-        let p ← proof j
-        guard (p.arcs.length ≤ arcs)
-        pure (j.at_, p.toJson)
+    let proofs := if holding.isEmpty then [] else layered c states holding
     let requests := match keeping with
       | some (f, rs) => quotientRequests f states rs
       | none => []
@@ -1087,27 +1082,22 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   if large && !responses then
     let rs := c.fair.judged.filter (word ·.refined.at_ == "holds")
     let requests := quotientRequests c.fair states rs
-    if !requests.isEmpty then
-      let some ms ← sample s states.toArray | return false
-      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
-      let s := claim (.holds [] (requests.map (·.1)))
-      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
-      return true
-    -- One state predicate under eventually needs only one temporal bit.
-    let holding := c.judged.filter fun j => word j.at_ == "holds" && match j.form with
-      | .eventually p => p.still
-      | _ => false
-    if holding.isEmpty then
+    let holding := c.judged.filter (word ·.at_ == "holds")
+    let proofs := if holding.isEmpty then [] else layered c.temporal states holding (byEnabled := true)
+    if proofs.isEmpty && requests.isEmpty then
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
-      return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks
-    let proofs := layered c.temporal states holding (byEnabled := true)
-    if proofs.isEmpty then
-      let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
-      return ← skipped (unread s.plan s.model s!"{noSearch states.length}, no layered proof selected" ks) c.asks
+      let why := if holding.isEmpty && rs.isEmpty then noSearch states.length
+        else if !holding.isEmpty && !rs.isEmpty then s!"{noSearch states.length}, no layered proof or fair quotient selected"
+        else if !holding.isEmpty then s!"{noSearch states.length}, no layered proof selected"
+        else s!"{noSearch states.length}, no fair quotient selected"
+      return ← skipped (unread s.plan s.model why ks) c.asks
     let some ms ← sample s states.toArray | return false
-    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
-    let s := claim (.holds (proofs.map (·.1)) [])
-    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms true
+    if !proofs.isEmpty then
+      write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+    if !requests.isEmpty then
+      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+    let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
+    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
     return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
