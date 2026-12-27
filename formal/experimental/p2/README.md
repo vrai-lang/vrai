@@ -7,7 +7,7 @@ P1 installed driver. The two Lean checks have distinct roles.
 * ScalarExtension reads receiver fields, local bindings, Boolean literals and
   checked integer literals through the prefix-independent B1 rules.
   Addition, subtraction, multiplication, division, remainder,
-  integer comparisons (`<`, `>`, `>=`, `<=`, `==`, `!=`),
+  integer comparisons (`<`, `>`, `>=`, `<=`, `!=`), same-type scalar equality,
   Boolean negation, short-circuit conjunction, disjunction and implication, and
   membership in two written integer literals compose over those operands.
   A scalar `if` consumes flat permission and charges both empty blocks.
