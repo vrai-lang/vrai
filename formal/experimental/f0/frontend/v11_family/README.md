@@ -253,6 +253,14 @@ network can make a line available. Checking in must still activate
 the same line. The `prove-cutoff` recipe rejects a copy that activates
 a different line.
 
+An invariant can require a key to stay in the union of two sets.
+When the key is unchanged, Lean can transfer positive membership if
+each possible member of either input set stays in at least one output
+set. It checks this implication separately for every membership bit.
+In [archives](controls/archives.spock) rotating editions swaps the
+sets while keeping the featured article available. The `prove-cutoff`
+recipe rejects featuring an article other than the one published.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of
