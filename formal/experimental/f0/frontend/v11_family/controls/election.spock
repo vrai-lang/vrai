@@ -1,0 +1,37 @@
+// The first worker to raise a flag wins. Other attempts leave the state alone.
+type Worker;
+
+struct State {
+    flags: Map<Worker, 0..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State { flags: {w -> 0 for w: Worker} }
+    }
+
+    action try_win(self, w: Worker) -> State {
+        if !exists q: Worker { self.flags[q] == 1 } {
+            Self { ..self, flags: self.flags.update(w, 1) }
+        } else {
+            self
+        }
+    }
+
+    action next(self) -> State {
+        any w: Worker { self.try_win(w) }
+    }
+
+    fn unique(self) -> Bool {
+        all i: Worker, j: Worker {
+            (self.flags[i] == 1 && self.flags[j] == 1) ==> i == j
+        }
+    }
+}
+
+model election {
+    type Worker = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::unique];
+}
