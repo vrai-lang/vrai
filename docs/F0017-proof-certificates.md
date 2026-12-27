@@ -176,6 +176,23 @@ theorem SafeCertC.leadsToFC (C : SafeCertC M) (Reg : Val → Prop) (enter …) (
 - In Lean these are the fields of `SafeCertC` and `RefCertC`: 1 is `init` and `global`; 2 is `step`; 3, 4 and 5 are `local_`; 6 is `sim`.
 - The VCs are encoded over mathematical `Int`. Where the bounds VCs hold, every checked result equals the mathematical one, so the encoded `next` is the checked `next` (rev 5 §4).
 
+### Set lengths and nested maps in Rust EPR [impl]
+
+For comparisons such as `s.len() <= LIMIT`, the in-process prover counts
+membership bits. The right operand must be an integer literal or an
+`Int` constant defined by a literal. The element
+type must have a concrete domain of at most 64 keys. This bound makes
+the length fit in a checked integer. The witness count for an abstract
+sort cannot justify that bound. Other sorts in the model may stay abstract.
+
+A read such as `self.rows[i][j]` requires both the outer map and every
+active row to be total initially and after every step. A missing path
+can require distinct witnesses for `i` and `j` even when both have the
+same sort. The prover counts a witness at each level and rechecks the
+remaining totality obligations whenever it drops a candidate. A partial
+row still allows an outer lookup. An unproved lookup goes to the external
+solver with the original obligations.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
@@ -389,11 +406,27 @@ Estimates are [guess] unless a measurement is cited.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
 - **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
+**Small finite quantifiers in Z3**
+
+For a single binder over a bounded integer type or a locally bound set of booleans or atoms, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. An integer type domain supplies its own bounds. For a set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms.
+
 **Checked collection sizes in the SMT encoder (PR #1079)**
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
+
+**Action evaluation during bounded symbolic checking**
+
+For a concrete model at one depth, the checker can ask whether any action branch has a missing choice or an evaluation fault. Each alternative conjoins that branch's auxiliary axioms with the negation of its definedness checks. The final action guard cannot excuse an earlier fault. Only an unsatisfiable query discharges the group. On a satisfiable or unknown answer the checker runs the individual queries in order to locate the first fault or report uncertainty. Abstract sorts retain the individual finite cross-checks.
+
+**Recursive calls in the experimental SMT encoding**
+
+Both routes can inline a helper whose outer conditional compares an exact integer parameter with a constant for equality. The initial count can come from constant arithmetic or the length of an identity comprehension over a concrete atom type. Direct recursive calls decrement the parameter by one, starting at most 16 above the base.
+
+For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness, choose a member unconditionally in the nonempty arm and remove that member before recurring. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
+
+Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
