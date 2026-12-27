@@ -2484,14 +2484,52 @@ private def sharedQuestion (w : Why) : Option Move := do
       questions := questions.push m
   often questions.toList 2
 
+/-- Select the same finite case wherever a proof asks about this cell.
+A mark can narrow a domain below a split, so this is only a candidate. -/
+private partial def selectCase (i choice : Nat) : Total → Total
+  | .leaf => .leaf
+  | .move m kids =>
+    if (match m with | .split k => i == k | _ => false) then kids[choice]?.getD (.move m kids)
+    else .move m (kids.map (selectCase i choice))
+  | .each ts => .each (ts.map (selectCase i choice))
+  | .flip t => .flip (selectCase i choice t)
+  | .call t => .call (selectCase i choice t)
+  | .let_ t => .let_ (selectCase i choice t)
+  | .match_ t => .match_ (selectCase i choice t)
+  | .cond c a b => .cond (selectCase i choice c) (selectCase i choice a) (selectCase i choice b)
+  | .know r c a => .know r (selectCase i choice c) (selectCase i choice a)
+
+/-- Recheck a restricted proof in the actual child context before using it.
+If a witness no longer applies, leave proof search to the ordinary writer. -/
+def reuseCase (j : Job) (f : Nat) (y : Ctx) (i choice : Nat) (t : Total) : Option Why := do
+  guard (!j.learns)
+  let w := Why.parts (selectCase i choice t)
+  -- Search again for a smaller proof before committing to more splits.
+  guard (Why.weight w ≤ j.piece)
+  -- Recompute arithmetic cases. The smaller domain can settle a
+  -- comparison or remove an enumeration of integer values.
+  guard ((Why.asks w).all fun
+    | .split k => match nth y.cube.doms k with
+      | some (.fin vs) => !vs.all isInt
+      | _ => false
+    | _ => false)
+  guard (w.check j.T [] y .model f true j.h.shape)
+  return w
+
 /-- An invariant of the model, in cases if the whole is too much for one theorem. -/
 partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let j ← job
-  let branch (m : Move) (ys : List Ctx) : Make (Case Own) := do
-    return Case.move m (← ys.mapM fun y => do
+  let branch (m : Move) (ys : List Ctx) (proof : Option Why := none) : Make (Case Own) := do
+    return Case.move m (← ys.zipIdx.mapM fun (y, k) => do
       match ← dead y with
       | some d => pure (.move d [])
-      | none => owningOne f y)
+      | none =>
+        let candidate := match m, proof with
+          | .split i, some (.parts t) => reuseCase j f y i k t
+          | _, _ => none
+        match candidate with
+        | some w => pure (.leaf (.inv w))
+        | none => owningOne f y)
   -- A predicate already proved at starts and preserved by the step needs no length cases.
   if let some i := x.hyps.findIdx? fun h => h.says j.T x.cube .model f true j.h.shape then
     return .leaf (.inv (.hyp i))
@@ -2513,7 +2551,7 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let some m := ((sharedQuestion w).orElse fun _ => often (Why.asks w)) | return .leaf (.inv w)
   let ys := m.cases j.T x
   if ys.length < 2 then return .leaf (.inv w)
-  branch m ys
+  branch m ys (some w)
 
 /-- What the state of the hint owes by itself, in the order of `duties`. -/
 def owning (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (List (Case Own)) := do
