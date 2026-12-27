@@ -14,8 +14,9 @@ def history_induction(exercise: Exercise) -> None:
     from test_corpus import corpus
 
     # Two independent choices give 16,384 starts, already above the state replay cap.
+    switch = "formal/experimental/f0/frontend/v11_past/controls/induction.spock"
     source = exercise.mutate(
-        "wide_history.spock", "formal/experimental/f0/frontend/v11_past/controls/induction.spock",
+        "wide_history.spock", switch,
         ("id: Int", "id: Int, shard: Int"),
         ("0..=1023);", "0..=127);\n        let shard = one_of(0..=127);"),
         ("id: id", "id: id, shard: shard"),
@@ -30,10 +31,16 @@ def history_induction(exercise: Exercise) -> None:
     assert exercise.stated[source, model] == "PastStatementV11.Claim"
     assert full["engine"] == "induction" and full["step_properties"]["names"] == [], full
     assert [(p["index"], p["asks"], p["open"]) for p in full["past"]["properties"]] == [
-        (i, "past", False) for i in range(4)]
+        (i, "past", False) for i in range(6)]
     broken = exercise.exported(source, "stutter_breaks", cwd=exercise.home)
     assert broken == {"large": True}, broken
     exercise.run(source, "stutter_breaks", "unverified", cwd=exercise.home, room=())
+
+    # A refusal alone does not establish a violation. Check the same switch with one ID
+    # and require a counterexample that uses two consecutive implicit stutters.
+    small = exercise.mutate("one_id.spock", switch, ("0..=1023", "0..=0"))
+    bad = exercise.run(small, "repeated_stutter_breaks", "refuted", cwd=exercise.home, room=())
+    assert [s["on"] for s in bad["past"]["lasso"]["states"]] == [False, True, True, True], bad
 
     # Even with matching provenance, a relabelled small finite proof disagrees with Spock's search.
     exercise.tampered("forged history induction",
