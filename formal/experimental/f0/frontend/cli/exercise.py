@@ -1836,6 +1836,16 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         check.prove(self.lean, self.lib, job, inputs)
         assert len(list(job.glob("Part*.olean"))) == 2
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        # Keep the start, but remove a state it can reach in the first subtree.
+        missing = job.with_name("map-missing-state")
+        shutil.copytree(job, missing, ignore=shutil.ignore_patterns("*.olean", "*.log", "audited.json"))
+        cert = json.loads((missing / "cert.json").read_bytes())
+        cert["states"].pop(1)
+        (missing / "cert.json").write_text(json.dumps(cert))
+        check.compile_module(self.lean, self.lib, missing, "Subject")
+        self.rejected("tree missing a successor", "Part0 failed", check.compile_module, self.lean, self.lib, missing, "Part0")
+        assert "(kernel)" in (missing / "Part0.log").read_text()
+        assert not (missing / "Part0.olean").exists()
         part = (job / "Part1.lean").read_text()
         cut = re.sub(r"theorem m1 .*\n", "", part)
         assert cut != part
