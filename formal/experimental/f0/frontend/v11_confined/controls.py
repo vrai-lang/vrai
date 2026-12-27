@@ -2,8 +2,8 @@
 
     python3 -B controls.py BUILD OUT LEAN DUMP
 
-BUILD, OUT, LEAN and DUMP are as for run.py. A rule of the meaning (V11Confined) or of the checker (V11ConfinedCert) is changed, and
-then that module, the ones above it and the theorems about the models are compiled in turn. One of them must no longer compile, and
+BUILD, OUT, LEAN and DUMP are as for run.py. Change one rule in V11Confined, V11ConfinedCert or V11ConfinedFast.
+Compile that module, the ones above it and the theorems about the models in turn. One of them must no longer compile, and
 the first declaration that fails must be the one that the rule is there for. This shows that the proofs notice the change, not that
 no other proof exists. V11ConfinedControls has the certificates that must not pass, and run.py compiles it.
 """
@@ -31,7 +31,7 @@ class Rule(NamedTuple):
     follows: tuple[tuple[str, str], ...] = ()  # proofs that only have to follow the new form, so that they are not what fails
 
 
-CERT, MEANING = "V11ConfinedCert", "V11Confined"
+CERT, MEANING, FAST = "V11ConfinedCert", "V11Confined", "V11ConfinedFast"
 RULES = [
     # Initial checks include the excluded starts.
     Rule("the check of the starts skips excluded ones", CERT, "| .initial p => c.base.starts.all fun v => said (j.now p v)",
@@ -93,11 +93,18 @@ RULES = [
          f"{CERT}.provesQ_sound"),
     Rule("a proof without ways", CERT, "closesQ c all p.ways &&", "true &&",
          f"{CERT}.provesQ_sound"),
-    Rule("a state may lack a way", CERT, "(all.every fun v => (ways.find v).isSome) &&",
-         "(all.every fun v => (ways.find v).isSome || true) &&",
+    Rule("the table accepts any supplied way", CERT, "all.every (Recurrence.route c ways)",
+         "all.every fun v => Recurrence.route c ways v || (ways.find v).isSome",
          f"{CERT}.closesQ_sound"),
+    # Option.all accepts a missing way. Keep the proof for a present way intact.
+    Rule("a state may lack a way", CERT, "(ways.find v).any (leadsQ c ways v)",
+         "(ways.find v).all (leadsQ c ways v)",
+         f"{CERT}.Recurrence.continuation",
+         (("Option.any_some", "Option.all_some"),)),
     Rule("a way that never arrives", CERT, "| some x => Nat.blt x.left n |", "| some x => Nat.blt x.left n || true |",
-         f"{CERT}.waysQ_sound"),
+         f"{CERT}.Recurrence.continuation"),
+    Rule("a suffix slice skips the fair continuation", FAST, "Recurrence.route c p.ways v", "true",
+         f"{FAST}.SuffixQ.checked"),
     Rule("a property holds where nothing goes on", MEANING, "  closed : ∀ v, c.context.Within v → c.Continues v\n", "",
          f"{MEANING}.unclosedQ"),
     # What is not split follows the behaviors, and what is not read is not judged.
