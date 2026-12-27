@@ -121,6 +121,12 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+TRAILING_INSTANCE = [
+    CLIENT_TRAIT, ("(Self, Sent)", "(Sent, Self)"), ("(Bag, Sent)", "(Sent, Bag)"),
+    ("(Bag { flight: self.flight | {to} }, Sent::Delivered)",
+     "(Sent::Delivered, Bag { flight: self.flight | {to} })"),
+    ("let (h, r)", "let (r, h)"),
+]
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -141,6 +147,13 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("trait instance returned second", "client", "m", TRAILING_INSTANCE, "safe 2", None),
+    ("trait instance returned second keeps the update", "client", "m", [
+        *TRAILING_INSTANCE, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("trait instance returned second is dropped", "client", "m", [
+        *TRAILING_INSTANCE, (CLIENT_RETURN.replace("(h, r)", "(r, h)"),
+                             "let (r, _) = self.net.send(1); (self, 0)")],
+     "refused pair: the instance that send returns is dropped", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),

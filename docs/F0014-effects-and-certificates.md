@@ -71,6 +71,11 @@ contribute no F0014 operations. A wrapper may hold a concrete implementation of 
 same plain trait. The reader requires each moved instance back in its original field
 and refuses unpinned expansion.
 
+A consuming action of a plain trait can return `(Self, data)` or
+`(data, Self)`. In a pair binding, the declared position of `Self` tells
+the reader which local owns the instance. The other component must be
+ordinary data. Effects still require the instance first.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.

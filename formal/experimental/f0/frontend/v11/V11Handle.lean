@@ -164,15 +164,22 @@ def plain? : TypeExpr → Option String
   | .mk (.path ⟨[x], _⟩ []) _ => some x.text
   | _ => none
 
+/-- A plain trait can return the instance after the data. Effects require it first. -/
+private def instanceLast (k : TraitKeyword) (m : TraitMethod) : Bool :=
+  match m.ret with
+  | .mk (.tuple [_, t]) _ => k == .trait && plain? t == some "Self"
+  | _ => false
+
 /-- An operation of an effect, by its declaration. Without `self` it makes an instance. -/
-def opOf (m : TraitMethod) : Check Op := do
+def opOf (k : TraitKeyword) (m : TraitMethod) : Check Op := do
   ensure (!m.isSpec && m.kind == .action) s!"effect operation {m.name.text} is no action"
   match m.selfParam, m.ret with
   | none, t => do
     ensure (plain? t == some "Self") s!"constructor {m.name.text} returns no Self"
     return ⟨m.name.text, true, false⟩
   | some s, .mk (.tuple [t, _]) _ => do
-    ensure (s.mode == .move && plain? t == some "Self") s!"operation {m.name.text} returns no Self"
+    ensure (s.mode == .move && (plain? t == some "Self" || instanceLast k m))
+      s!"operation {m.name.text} returns no Self"
     return ⟨m.name.text, false, true⟩
   | some s, t => do
     ensure (s.mode == .move && plain? t == some "Self") s!"operation {m.name.text} returns no Self"
@@ -188,7 +195,7 @@ def effectOf (t : TraitItem) : Check Effect := do
     if m.selfParam.any (·.mode == .borrow) then
       ensure (!m.isSpec || m.kind == .fn) s!"spec action {m.name.text}"
     else
-      let op ← opOf m
+      let op ← opOf t.keyword m
       if t.keyword == .effect then ops := op :: ops
   return ⟨t.name.text, ops.reverse⟩
 
@@ -249,7 +256,7 @@ def World.plainTrait? (w : World) (name : String) : Option TraitItem :=
 def World.op? (w : World) (effect op : String) : Option Op := do
   if let some t := w.plainTrait? effect then
     let m ← t.items.find? (·.name.text == op)
-    return ← (opOf m).toOption
+    return ← (opOf t.keyword m).toOption
   (← w.effects.find? (·.name == effect)).ops.find? (·.name == op)
 
 def World.handler? (w : World) (effect : String) : Option String :=
@@ -624,7 +631,10 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         -- it contributes no F0014 operation mark.
         let s := { s' with after := true }
         if op.pair then
-          let .mk (.tuple [p, q]) _ := p | throw s!"{m.text} returns two values"
+          let .mk (.tuple [a, b]) _ := p | throw s!"{m.text} returns two values"
+          let last := (w.plainTrait? effect).any fun t =>
+            t.items.any fun f => f.name.text == m.text && instanceLast t.keyword f
+          let (p, q) := if last then (b, a) else (a, b)
           let some x := name? p | throw s!"the instance that {m.text} returns is dropped"
           let some ys := irrefutable deep q | throw "a partial match after an operation"
           ensure (distinct (x :: ys)) "a name bound twice"
@@ -986,7 +996,7 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
       t.items.flatMap fun m => m.params.map ofParam ++
         if m.selfParam.any (·.mode == .borrow) then [.type m.ret]
         else match m.ret with
-          | .mk (.tuple [_, t]) _ => [.type t]
+          | .mk (.tuple [a, b]) _ => [.type (if instanceLast t.keyword m then a else b)]
           | _ => []
   | .struct s => do
     if s.name.text == w.owner || w.handlers.contains s.name.text then
