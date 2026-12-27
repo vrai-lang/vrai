@@ -601,14 +601,36 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
         (m := m) (sp := sp) step em test h).infer scope Φ
     · exact fun rel => singleQuant (ex := ex) step em test rel
 
-/-- Reserve a visit for negation before reading the quantifier. -/
+/-- A child can be a quantifier or a scalar, with one visit spent on the parent. -/
+private def operand : Reads := fun env e => (quantifiedAt 252 env e).or (do
+  let (v,q) ← Extension.read env [] true 127 e
+  guard (decide (q.height ≤ 255))
+  return (v,q))
+
+private theorem operandCompile {v} (fields : env.fields = cs.map Column.binder)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (hit : operand env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
+    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u 255 w t := by
+  rcases Option.or_eq_some_iff.mp hit with quant | ⟨_,scalar⟩
+  · exact quantifiedAtCompile fields h quant w safe
+  · simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at scalar
+    obtain ⟨⟨_,_⟩,lex,_,room,eq⟩ := scalar
+    cases eq
+    exact Extension.compile (mode := .method cs) fields h lex (of_decide_eq_true room) safe
+
+private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Shape.nat := by
+  unfold Machine.operandHint
+  split <;> first | decide | assumption
+
 def quantified : Reads := fun env e => match e with
   | .mk (.unary .not a) _ => Extension.negate (quantifiedAt 252 env a)
+  | .mk (.binary .or a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
   | _ => quantifiedAt 253 env e
 
 theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
   unfold quantified at hit
   split at hit
+  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact quantifiedAtDirect hit
 
@@ -631,6 +653,23 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     have read : Machine.visit 255 l true (Flat.names env.vars) none a = some t := em.read
     rw [Machine.visit]
     simp only [Mode.recv,beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,read] <;> rfl
+  next a b sp =>
+    simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+      Option.some.injEq] at hit
+    obtain ⟨⟨x,q⟩,hx,⟨y,r⟩,hy,_,kx,_,ky,eq⟩ := hit
+    cases eq
+    obtain ⟨ta,pa⟩ := operandCompile fields h hx _ (siblingSafe l b)
+    obtain ⟨tb,pb⟩ := operandCompile fields h hy _ (siblingSafe l a)
+    rw [eq_of_beq kx] at pa
+    rw [eq_of_beq ky] at pb
+    refine ⟨.disj ta tb,?_,
+      fun scope Φ => (Extension.shortCircuitResult (sp := sp) .or
+        (pa.uniform h) (pb.uniform h)).infer scope Φ,
+      fun rel => Extension.shortCircuitResult .or (pa.uniform rel) (pb.uniform rel)⟩
+    have ra := pa.read
+    have rb := pb.read
+    rw [Machine.visit]
+    simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
   · exact quantifiedAtCompile fields h hit w safe
 
 end B1.V1.Actions.Rules
