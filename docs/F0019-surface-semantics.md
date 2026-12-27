@@ -613,6 +613,10 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
+For `min()` and `max()` on integer sets, the experimental f0 reader follows
+Spock's result type. A set of naturals gives a `Nat`. A set of integers
+or range values gives an `Int`, including for subsequent method calls.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
