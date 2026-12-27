@@ -372,11 +372,18 @@ def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : Judged
 /-- Only the quotient enters the bounded search. Expand its node assignment for
     statewise replay, where the kernel recomputes the arcs at every concrete state.
     The arc list describes the quotient and cannot serve a one-piece checker. -/
-def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat) : JudgedT → Option Proof :=
+def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
+    (byEnabled : Bool := false) : JudgedT → Option Proof :=
   let setup := do
     let s ← spaceOf c states
     let (height, ways) ← layers c s
-    pure (s, height, ways)
+    -- For a family, different instances may be the only fair action enabled
+    -- in different states at one height. Combining their stutters can
+    -- manufacture a fair loop. The first edge from spaceOf is the stutter.
+    let labels := if byEnabled then
+      height.mapIdx fun i h => (h <<< (2 * c.fairness.clauses.length)) ||| s.next[i]![0]!.2
+      else height
+    pure (s, labels, ways)
   fun j => do
     let (s, height, ways) ← setup
     let q ← quotient s height j limit

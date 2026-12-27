@@ -75,7 +75,8 @@ def bounded : Kind := { states with
   sound := ``FastC.step_sound
   context := [mkConst `context] }
 
-def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
+private def Kind.writeTable (k : Kind) (path : String) (stop : String → Tree → Bool)
+    (piece : String → String → Name) : CommandElabM Unit := do
   let define (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .defnDecl { name := piece kind at_, levelParams := [], type, value,
                                         hints := .abbrev, safety := .safe }
@@ -89,7 +90,7 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
     | .node l v r => do pure (node (← whole l) ((← parts v).map (·.2)) (← whole r))
   let rec go (at_ : String) (t : Tree) : CommandElabM Unit := do
     let value ← match t with
-      | .node l v r => if t.count ≤ k.batch then whole t else do
+      | .node l v r => if stop at_ t then whole t else do
         go (at_ ++ "0") l
         go (at_ ++ "1") r
         for kind in k.names, (type, value) in ← parts v do define kind at_ type value
@@ -98,6 +99,16 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
       | .leaf => whole t
     define "t" at_ (mkConst k.tree) value
   go "" (build (← certificate path).states)
+
+def Kind.table (k : Kind) (path : String) : CommandElabM Unit :=
+  k.writeTable path (fun _ t => t.count ≤ k.batch) piece
+
+/-- Name the subtrees and intervening roots of a closure at the depth
+chosen by the driver. Read and build the certificate tree only once. -/
+elab "closureTable " path:str depth:num : command => do
+  let ns ← getCurrNamespace
+  states.writeTable path.getString (fun s _ => s.length ≥ depth.getNat)
+    (fun kind s => ns ++ .mkSimple (kind ++ s))
 
 /-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `grain` states. -/
 elab "table " path:str : command => states.table path.getString
