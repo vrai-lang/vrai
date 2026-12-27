@@ -945,14 +945,23 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
     parts: dict[str, str] = {}
     join = ""
 
-    def split(name: str, rows: str, test: str, d: int, path: str) -> str:
+    def split(name: str, rows: str, test: str, d: int, path: str, previous: int | None = None) -> str:
         if not d:
             part = name + "At" + path
             module = "Fair" + path
-            parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := kernel_rfl%\n"
+            proof = "kernel_rfl%"
+            if previous is not None:
+                # Only leads is independent of the request. Require equality of
+                # the entire map, since a step can point outside this piece.
+                proof = f"""by
+  first
+  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl]
+    exact Way{previous}At{path}
+  | exact kernel_rfl%"""
+            parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := {proof}\n"
             return part
-        left = split(name, f"{rows}.split.1", test, d - 1, path + "0")
-        right = split(name, f"{rows}.split.2", test, d - 1, path + "1")
+        left = split(name, f"{rows}.split.1", test, d - 1, path + "0", previous)
+        right = split(name, f"{rows}.split.2", test, d - 1, path + "1", previous)
         return f"(FairPieces.halves (xs := {rows}) (test := {test}) {left} {right})"
 
     # Split both whole-table lookups before reducing them. Each declaration
@@ -970,7 +979,8 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
   all_goals try unfold EachState
   all_goals as_aux_lemma => exact kernel_rfl%
 """
-        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
+        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2",
+                     depth, "", i - 1 if i else None)
         rows = f"(FairPieces.rows {p}.stations)"
         stations = split(f"Station{i}", rows, f"stationOk fairly entry{i}", depth, "")
         edges = split(f"Edge{i}", rows, f"FairPieces.edges fairly entry{i} {p}", depth, "")

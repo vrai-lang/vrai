@@ -4486,6 +4486,29 @@ theorem verified""").encode()
         assert check.inspect_job(self.lean, self.lib, job, inputs)["failure"] == {
             "fairnessFalse": dict(position=3, index=0, clause=1)}
 
+        # Both requests have the same paths. A different proof of the second
+        # request must also work, but the first cannot cover a broken second.
+        job, inputs = self.job("shared-ways", PROCS, "every", engine=self.exported(PROCS, "every"))
+        plan = json.loads((job / "plan.json").read_text())
+        write(job, "plan.json", dict(plan, fairPieces=True, ms=0))
+        fair = json.loads((job / "fair.json").read_text())
+        first, second = [fair["requests"][key]["proof"]["ways"] for key in plan["keeping"]]
+        assert first == second
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        steps = [way for _, way in second if isinstance(way, list)]
+        for way in steps:
+            way[0] += 1  # Still strictly decreasing towards each loop.
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        check.compile_module(self.lean, self.lib, job, "Fair")
+        steps[-1][0] = 0
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        (job / "Fair.olean").unlink()
+        self.rejected("invalid second path", "Fair failed", check.compile_module, self.lean, self.lib, job, "Fair")
+        assert "(kernel)" in (job / "Fair.log").read_text()
+
         # A request that holds, beside a property that does.
         job, inputs = proposed("kept", "asked", "whole")
         good = json.loads((job / "fair.json").read_text())
