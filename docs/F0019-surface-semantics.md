@@ -855,6 +855,14 @@ spec sets it" is stale) need `Model` and `Safe` extensions (F0018 cost table: 50
 Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
 
+For stateful models the experimental f0 v1.1 reader accepts a single path
+in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
+a list of one, following Rust's `Lowerer::list`. The usual owner and signature
+checks still apply. A hidden action must be reachable from `next`.
+Bare `invariant` and `step_property` expectations stay outside the claim
+like their named forms. A model may have implicit range invariants.
+It must list a step property before it can expect a step property failure.
+
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
