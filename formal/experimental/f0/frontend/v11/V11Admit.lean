@@ -428,9 +428,10 @@ private def validateSettings (items : List Item) (es : List ModelEntry) : Except
   -- range check. A bare step_property requires an explicit step predicate.
   let es := match es.filter (sets ["expect"]) with
     | [e@(.set _ value _)] =>
-      -- Rust also looks for a named invariant in the model's inductive list.
-      let listed := (SourceSem.setting es "inductive").any fun (v, _) =>
-        expectsListed "invariant" (listOf v) e
+      -- Rust checks membership in either list. Leave the predicate in place for
+      -- the loader, which accepts a named state parameter as well as self.
+      let listed := ["invariants", "inductive"].any fun key =>
+        (SourceSem.setting es key).any fun (v, _) => expectsListed "invariant" (listOf v) e
       let supported := (SourceSem.bare value).any fun word =>
         word.text == "invariant" || (word.text == "step_property" &&
           (SourceSem.setting es "step_properties").any fun (v, _) => !(listOf v).isEmpty)
