@@ -1029,11 +1029,12 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
             module = "Fair" + path
             proof = "kernel_rfl%"
             if previous is not None:
-                # Only leads is independent of the request. Require equality of
-                # the entire map, since a step can point outside this piece.
+                # A step can point outside this piece. Reuse the proof only
+                # when both the way map and the station map agree.
                 proof = f"""by
   first
-  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl]
+  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl,
+        show kept{previous + 1}.stations = kept{previous}.stations from rfl]
     exact Way{previous}At{path}
   | exact kernel_rfl%"""
             parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := {proof}\n"
@@ -1057,16 +1058,17 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
   all_goals try unfold EachState
   all_goals as_aux_lemma => exact kernel_rfl%
 """
-        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2",
+        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"FairPieces.way fairly {p}.ways {p}.stations",
                      depth, "", i - 1 if i else None)
         rows = f"(FairPieces.rows {p}.stations)"
         stations = split(f"Station{i}", rows, f"stationOk fairly entry{i}", depth, "")
         edges = split(f"Edge{i}", rows, f"FairPieces.edges fairly entry{i} {p}", depth, "")
-        join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
+        join += f"""theorem stations{i} : {KEEPS["Stations"].format(i=i)} := {stations}
+theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
-  exact ⟨(FairPieces.indexes present{i}).1, {ways}⟩
+  exact ⟨(FairPieces.indexes present{i}).1, FairPieces.ways (p := {p}) stations{i} {ways}⟩
 theorem checkedFair{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
-  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 {stations} images{i} kernel_rfl% {edges}
+  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 stations{i} images{i} kernel_rfl% {edges}
 """
     return parts, join
 
