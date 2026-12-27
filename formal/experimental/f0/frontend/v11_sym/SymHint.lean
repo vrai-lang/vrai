@@ -1009,8 +1009,10 @@ def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
 
 /-- What weights of the facts have to satisfy to show that there is no solution, where cells have marks: rows that
 end with their right-hand side, and how many columns there are before that. The marks of one cell count together,
-so each value of the cell gives a bound on what the weighted facts say there. -/
-def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
+so each value of the cell gives a bound on what the weighted facts say there.
+Build rows directly in the representation used by each solve. -/
+@[specialize] def system {α} (c : Cube) (facts : Array Atom) (zeros : Nat → α)
+    (put : α → Nat → Int → α) : Nat × List α :=
   let n := facts.size
   let cells := (facts.toList.flatMap fun f => f.ts.map (·.2)).eraseDups
   let coef := fun (f : Atom) (i : Nat) => ((f.ts.find? (·.2 == i)).map (·.1)).getD 0
@@ -1043,12 +1045,16 @@ def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
   let lines := groups.zipIdx.flatMap fun (vs, k) => vs.map fun v => (k, v)
   -- The weights, the bound of each group as a difference, and what each value leaves over.
   let width := n + 2 * g + lines.length
-  let weights := fun (v : Array Int) => v.zipIdx.foldl (fun r (a, i) => r.set! i a) (Array.replicate (width + 1) 0)
+  let zero := zeros (width + 1)
+  let weights := fun (v : Array Int) => v.zipIdx.foldl (fun r (a, i) => put r i a) zero
   let rows := free.map (fun i => weights (facts.map (coef · i))) ++
     lines.zipIdx.map (fun ((k, v), l) =>
-      ((weights v).set! (n + 2 * k) (-1)).set! (n + 2 * k + 1) 1 |>.set! (n + 2 * g + l) (-1))
-  let one := (List.range g).foldl (fun r k => (r.set! (n + 2 * k) 1).set! (n + 2 * k + 1) (-1)) (weights (facts.map (·.k)))
-  (width, rows ++ [one.set! width 1])
+      let r := put (weights v) (n + 2 * k) (-1)
+      let r := put r (n + 2 * k + 1) 1
+      put r (n + 2 * g + l) (-1))
+  let one := (List.range g).foldl (fun r k => put (put r (n + 2 * k) 1) (n + 2 * k + 1) (-1))
+    (weights (facts.map (·.k)))
+  (width, rows ++ [put one width 1])
 
 /-- Weights that show the facts to have no solution, where cells have marks. Floating point numbers say which facts
 it takes, and the weights of those are exact. A fact that a cell is above the least integer of the machine, or below
@@ -1056,19 +1062,15 @@ the greatest, is left out, and one that it is beyond them counts as a smaller bo
 def contradictionBy (c : Cube) : Option (List Nat) := do
   let facts := (c.facts.zipIdx.filterMap fun (f, i) => if f.k ≤ -2 ^ 32 then none else
     some ({ f with k := min f.k (2 ^ 20) }, i)).toArray
+  -- Each entry is written at most once, so zeros already have their
+  -- final value. No need to materialize or scan the integer padding.
   let (width, rows) := system c (facts.map (·.1))
-  -- Most coefficients, including the unused slack columns, are zero.
-  -- Start from the same packed zero row and write only the nonzero entries.
-  let zero := FloatArray.mk (Array.replicate (width + 1) (Float.ofInt 0))
-  let pack := fun (r : Array Int) => Id.run do
-    let mut out := zero
-    for h : i in [:r.size] do
-      let a := r[i]
-      if a != 0 then out := out.set! i (Float.ofInt a)
-    return out
-  let cols ← support width (rows.toArray.map pack)
+    (fun n => FloatArray.mk (Array.replicate n (Float.ofInt 0)))
+    (fun r i a => if a == 0 then r else r.set! i (Float.ofInt a))
+  let cols ← support width rows.toArray
   let used := (List.range facts.size).filter cols.contains |>.toArray.filterMap fun i => facts[i]?
   let (width, rows) := system c (used.map (·.1))
+    (fun n => Array.replicate n (0 : Int)) (fun r i a => r.set! i a)
   let y ← nonneg width (rows.toArray.map fun r => (r.extract 0 width).map fun (a : Int) => (a : Rat))
     (rows.toArray.map fun r => ((r[width]! : Int) : Rat))
   let ws := (y.toList.take used.size).zip (used.toList.map (·.2))
