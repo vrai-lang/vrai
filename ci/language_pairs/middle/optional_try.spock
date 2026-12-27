@@ -1,0 +1,20 @@
+fn read(n: Int) -> Option<Int> { if n < 2 { Some(n) } else { None } }
+fn twice(n: Int) -> Option<Int> { let value = read(n)?; Some(2 * value) }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // try-option
+    fn doubled(self) -> Bool { twice(self.n) == Some(2 * self.n) }
+}
+
+model doubled_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::doubled];
+}
+model doubled_bad { ..doubled_ok; next = State::jump; }

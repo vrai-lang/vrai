@@ -1,0 +1,17 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // method.seq.find
+    fn find_first(self) -> Bool { [1, self.n, 3].find(fn(x) { x >= 2 }) == Some(3) }
+}
+
+model find_first_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::find_first];
+}
+model find_first_bad { ..find_first_ok; next = State::jump; }

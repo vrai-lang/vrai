@@ -1,0 +1,17 @@
+// UseImports.Glob
+use ceiling::*;
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn safe(self) -> Bool { self.n <= LIMIT }
+}
+
+model glob_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model glob_bad { ..glob_ok; next = State::jump; }

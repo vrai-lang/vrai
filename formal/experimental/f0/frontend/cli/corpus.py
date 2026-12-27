@@ -176,6 +176,19 @@ def spec_rank(value: object) -> bool:
             return False
 
 
+def specialization(value: object) -> bool:
+    """Generic copies or idle declarations, or the callback-only suffix of Specialize.Gen.made."""
+    if lists(value, {"copies", "idle"}):
+        return bool(value["copies"] or value["idle"])
+    if not lists(value, {"copies", "idle", "generated"}) or value["copies"] or value["idle"]:
+        return False
+    names = value["generated"]
+    types = sum(isinstance(name, str) and name.startswith("Fn?") for name in names)
+    return types > 0 and names == ([f"Fn?{i}" for i in range(types)] +
+                                   [f"apply?{i}" for i in range(types)] +
+                                   [f"fold?{i}" for i in range(len(names) - 2 * types)])
+
+
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
     "conditional_recurrence": lambda v: isinstance(v, dict),
@@ -200,7 +213,7 @@ PARTS = {
     "progress": lambda v: isinstance(v, dict),
     "handlers": lambda v: isinstance(v, list) and bool(v)
     and all(isinstance(h, dict) and set(h) == {"effect", "handler", "position"} for h in v),
-    "generics": lambda v: lists(v, {"copies", "idle"}) and bool(v["copies"] or v["idle"]),
+    "generics": specialization,
     "imports": lambda v: lists(v, {"copies", "items", "origins"}) and bool(v["items"]),
     "symmetry": lambda v: isinstance(v, dict) and {"position", "type"} <= set(v) <= {"position", "type", "states"},
     "ranking": lambda v: isinstance(v, dict)

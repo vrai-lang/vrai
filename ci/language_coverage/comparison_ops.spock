@@ -1,0 +1,55 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn equal(self) -> Bool { (self.n == 2) == false }
+    fn distinct(self) -> Bool { self.n != 2 }
+    fn at_least(self) -> Bool { 1 >= self.n }
+    fn above(self) -> Bool { 2 > self.n }
+    fn at_most(self) -> Bool { self.n <= 1 }
+    fn below_two(self) -> Bool { self.n < 2 }
+}
+
+model equal_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::equal];
+}
+model equal_bad { ..equal_ok; next = State::jump; }
+
+model distinct_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::distinct];
+}
+model distinct_bad { ..distinct_ok; next = State::jump; }
+
+model at_least_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::at_least];
+}
+model at_least_bad { ..at_least_ok; next = State::jump; }
+
+model above_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::above];
+}
+model above_bad { ..above_ok; next = State::jump; }
+
+model at_most_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::at_most];
+}
+model at_most_bad { ..at_most_ok; next = State::jump; }
+
+model below_two_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::below_two];
+}
+model below_two_bad { ..below_two_ok; next = State::jump; }

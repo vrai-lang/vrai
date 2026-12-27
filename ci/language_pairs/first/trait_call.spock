@@ -1,0 +1,18 @@
+// TraitKeyword.Trait
+trait Lift { fn lift(self) -> Int; }
+impl Lift for Int { fn lift(self) -> Int { self + 1 } }
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn safe(self) -> Bool { self.n.lift() <= 2 }
+}
+
+model trait_call_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model trait_call_bad { ..trait_call_ok; next = State::jump; }

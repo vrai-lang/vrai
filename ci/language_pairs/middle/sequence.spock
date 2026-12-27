@@ -1,0 +1,57 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // Builtin.Slice
+    fn middle(self) -> Bool { [9, self.n, 8].slice(1, 2) == [self.n % 2] }
+
+    // Builtin.Tail
+    fn suffix(self) -> Bool { [9, self.n, 8].tail() == [self.n % 2, 8] }
+
+    // seq.is_empty
+    fn empty_suffix(self) -> Bool { [9, 8].slice(self.n, 2).is_empty() == false }
+
+    // seq.len
+    fn prefix_length(self) -> Bool { [9, 8].slice(0, self.n).len() < 2 }
+
+    // seq.update
+    fn protect_last(self) -> Bool { [0, 0, 0].update(self.n, 1)[2] == 0 }
+}
+
+model middle_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::middle];
+}
+model middle_bad { ..middle_ok; next = State::jump; }
+
+model suffix_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::suffix];
+}
+model suffix_bad { ..suffix_ok; next = State::jump; }
+
+model empty_suffix_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::empty_suffix];
+}
+model empty_suffix_bad { ..empty_suffix_ok; next = State::jump; }
+
+model prefix_length_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::prefix_length];
+}
+model prefix_length_bad { ..prefix_length_ok; next = State::jump; }
+
+model protect_last_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::protect_last];
+}
+model protect_last_bad { ..protect_last_ok; next = State::jump; }

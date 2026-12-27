@@ -311,9 +311,12 @@ jobs:
             .github/actions/f0-build \
             .github/workflows/f0-family.yml \
             .github/workflows/gate.yml
+          # The input scan follows SMT witness fixtures from src/. Keep the three lift fixtures excluded.
           check_suite spock-perf \
             spock/crates \
-            ':(exclude,glob)spock/crates/*/tests/**' \
+            ':(exclude,glob)spock/crates/*/tests/**/*.rs' \
+            ':(exclude)spock/crates/'{spock,spock_engine,spock_trace,spock_types}'/tests' \
+            ':(exclude)spock/crates/spock_smt/tests/fixtures/'{bakery__two_procs__N,fifo__three_messages__Q_LEN,token_ring__six__N}.spock \
             ':(exclude)spock/crates/spock/src/source_certificate.rs' \
             ':(exclude)spock/crates/spock/src/certified_strict.rs' \
             ':(exclude)spock/crates/spock/src/certified_strict' \

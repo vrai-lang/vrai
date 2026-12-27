@@ -991,6 +991,32 @@ def carried(part: str, failed: str | None) -> object:
     return [dict(AT, open=failed is not None and not failed.startswith("refinement"), standing="selected")]
 
 
+class ClosureEvidence(unittest.TestCase):
+    def setUp(self) -> None:
+        self.result = dict(status="verified-full", engine="finite", semantics="v1.1",
+                           receipt=dict(statement="ComposeStatementV11.Claim", request="4d" * 32),
+                           generics=dict(copies=[], idle=[]))
+
+    def test_closures_without_generic_functions_explain_composition(self) -> None:
+        bad = dict(status="refuted", states=2, failure=dict(predicateFalse=dict(slot=0)),
+                   scope=dict(omitted=[], constraints=[], pending=[]))
+        for verdict in ({}, bad):
+            for names in (["Fn?0", "apply?0"], ["Fn?0", "Fn?1", "apply?0", "apply?1", "fold?0"]):
+                with self.subTest(verdict=verdict, names=names):
+                    corpus["shaped"](self.result | verdict | dict(generics=dict(copies=[], idle=[], generated=names)))
+
+    def test_empty_or_inconsistent_specialization_is_not_evidence(self) -> None:
+        empty = self.result["generics"]
+        for part in (empty, dict(empty, generated=[]), dict(empty, generated=["apply?0"]),
+                     dict(empty, generated=["Fn?0", "apply?1"]), dict(empty, generated=["Fn?0", "apply?0", "fold?1"]),
+                     dict(empty, generated=["Fn?0", "apply?0"], idle=["unused"]),
+                     dict(empty, generated=[True]), dict(empty, generated=["Fn?0", "apply?0"], other=[])):
+            with self.subTest(part=part), self.assertRaises(AssertionError):
+                corpus["shaped"](dict(self.result, generics=part))
+        for part in (dict(empty, idle=["unused"]), dict(empty, copies=[dict(function="id", name="id<Int>")])):
+            corpus["shaped"](dict(self.result, generics=part))
+
+
 class ExpectationOmissions(unittest.TestCase):
     def setUp(self) -> None:
         self.reason = {"test-expectation": "ok"}

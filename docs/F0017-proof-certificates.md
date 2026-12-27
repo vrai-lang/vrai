@@ -385,7 +385,7 @@ Estimates are [guess] unless a measurement is cited.
 - [impl] Changes 1 to 4 and 6 of §6 are in `spock_smt/src/prove.rs` and `encode.rs`. Every obligation assumes the state constraints at `s_cur`. Consecution, in-model step properties and refinement assume the state and step constraints at `s_next`. Initiation is obligation 1. Obligation 4 and `SimOut` are separate obligations, labelled `... at a successor the constraints exclude` and `... at an initial state the constraints exclude`. The report names the constraints: a `note: assumed by spock prove` line, `assumed` in the JSON, and `assumed constraints: ...` in the verdict line.
 - [impl] Constraints are evaluated in declaration order and the first false one ends evaluation, as the engine does: constraint `k` owes its bounds and other evaluation VCs at `s'` only where constraints `0..k` hold. Step constraints are evaluated only where the state constraints hold.
 - [impl] **Deviation from §5 obligation 5.** A bounds VC is `operands in i64 ⇒ result in i64`, not `π ⇒ result in i64`. Every value the engine holds is an i64, so the hypothesis is sound, and without it a VC such as that of `x + 1` fails on a pre-state outside i64 that no invariant mentions. Scalar `Int`/`Nat` fields of `s_cur` (through structs) and unbound scalar constants are assumed in i64. Elements of maps, sets and sequences are not: a model must bound them by an invariant or a constraint.
-- [impl] The EPR fast path declines a model with constraints. Each constrained step obligation is first put without its constraint hypotheses for 1 s (`unsat` there proves it), then restarted under two other z3 seeds (1 s, 2 s) before the full timeout. The restarts answer z3's seed variance: one refinement VC of `six` took from 0.2 s to over 15 s across ten seeds.
+- [impl] The EPR fast path declines a model with constraints. With a timeout of at least 4 s, Z3 can first try a constrained step without its constraint hypotheses for 1 s. Only `unsat` transfers. It then tries the full query for 1 s per seed, using two seeds for timeouts below 8 s and four for longer timeouts. If those trials remain undecided, the full query gets the original timeout with both Z3 seeds set to zero. Each reset restores those seeds before the next task can reuse the solver. Shorter timeouts and other solvers skip these restarts. One refinement VC of `six` took from 0.2 s to over 15 s across ten seeds.
 - [measured] `ci/proof_certs.sh`, required passes:
 
   | model | N | obligations | wall, 5 runs |
@@ -411,6 +411,14 @@ Estimates are [guess] unless a measurement is cited.
 When a map groups a state’s records by one field over a small atom type and returns tuples of all remaining fields exactly once, each key and tuple determine a unique record. Z3 can test membership by looking up that record directly. This applies to a direct set field with just the key equality as its filter. Computed domains and other filters keep their evaluation checks.
 
 For a step that chooses a record, the prover can try the chosen record as an instance of a universal hypothesis and use step arguments and record fields as witnesses for positive existential goals. This weakens the premise and strengthens the goal. Only an unsatisfiable counterexample query proves the original obligation. Any other result leaves the full query to run. The existing restart budget and all separate evaluation obligations still apply.
+
+**Pointwise induction in experimental SMT**
+
+For a universal invariant that contains an existential, Z3 can try proving `P(s, x) ⇒ P(s', x)` for every `x` under the typed pre-state and the transition. Both predicates keep their own domain guards, so the check includes new members of a changing set. This attempt uses at most 500 ms and leaves all evaluation obligations in place. Only an unsatisfiable counterexample query proves preservation. A proof may need the precondition at a different member, so any other answer falls back to the usual induction queries.
+
+**Bounded symbolic transitions in Z3**
+
+When several alternatives construct a concrete state, the unrolling can use one successor equality per step. Each alternative must copy at least as many fields as it writes, and at least one must copy more. Each field selects its update by the same action tag that selects the guard and branch axioms. A branch that copies a field gets its previous value. Initialization, opaque successors, abstract models and counterexample triage keep the per-branch relation. All evaluation and property checks still run at their original depths.
 
 **Small finite quantifiers in Z3**
 
@@ -489,6 +497,14 @@ A deterministic recursive walk can start each call by reading a Boolean map at t
 Experimental SMT can expand a recursive traversal in a final successor expression through four levels of sequence concatenation, sequence push or set union. A push still evaluates the recursive prefix and the appended item. Nonrecursive helpers pass on the remaining depth. A cycle cannot be treated as a completed set just because its union has stabilized. The encoder must prove that every continuing path has reached the empty base arm at the boundary. This proof covers every pre-state admitted by the step queries, without assuming the invariant or constraints evaluate without error. Failure to establish that condition leaves the result unknown, including when the truncated sequence would happen to satisfy the property. Guards, enabledness checks and intermediate action results do not use this expansion.
 
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
+
+**Z3 sequence witnesses.**
+
+For a Z3 query using sequence sorts or operations, the prover checks a SAT witness against the assertions in the actual preamble (including constant definitions and bounds), assumptions and query body, including any negated goal. This applies even without a native search rewrite, including indirect calls in recursive functions and abstract sorts. Constant checks use the applicable prefix or the query with assumptions. The satisfiability of assumptions and the initial-state non-vacuity check also require confirmed SAT models. Each finite recheck and restored query must validate its own model. A rejected witness leaves the obligation unknown unless another witness validates. A later conflicting UNSAT cannot prove it.
+
+The evaluated conjunction must be true. When Z3 leaves an unevaluated expression, such as a quantified formula or a ground array read, a fresh session can establish its validity by refuting its negation with only the sort and datatype declarations. This session gets no premises from the query. A false value, a residual containing compressed sequence powers, malformed output or an inconclusive validity check cannot confirm the model. After rejecting a concrete induction witness, the prover may try the full step with a pre-state equal to a fixed initial expression. Only a confirmed SAT answer transfers from this restriction.
+
+Only concrete obligations that call integer sequence search directly qualify for the native retry and length sampling. A restricted length trial can only supply a validated counterexample. When a sequence search is undecided, the prover can ask for an explicit integer witness against a universal in the induction goal. A validated violation of the guarded instance refutes the universal. No proof follows from this trial.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 

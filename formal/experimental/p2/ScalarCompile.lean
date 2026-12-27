@@ -48,18 +48,21 @@ private theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
     show operandHint l (.mk (.set [b]) r) = none from rfl,lhs,rhs] <;> rfl
 
-private theorem visitMember {d : Nat} {l recv names w a ta i j p q r sp}
-    (safe : w ≠ some Shape.nat) (hint : Hint .int (Machine.hint l a))
-    (lhs : visit (d+2) l recv names none a = some ta) :
-    visit (d+3) l recv names w (.mk (.binary .in_ a (pair i j p q r)) sp) =
-      some (.member ta (pairTerm i j p q)) := by
-  have rhs : visit (d+2) l recv names (operandHint l a) (pair i j p q r) =
-      some (pairTerm i j p q) := by
+private theorem visitMember {k} {d : Nat} {l recv names w a ta b tb c tc r sp}
+    (safe : w ≠ some Shape.nat) (hint : Hint k (Machine.hint l a))
+    (lhs : visit (d+1) l recv names none a = some ta)
+    (first : visit d l recv names none b = some tb)
+    (second : visit d l recv names none c = some tc) :
+    visit (d+2) l recv names w (.mk (.binary .in_ a (.mk (.set [b,c]) r)) sp) =
+      some (.member ta (.insert tb (.singleton tc))) := by
+  have rhs : visit (d+1) l recv names (operandHint l a) (.mk (.set [b,c]) r) =
+      some (.insert tb (.singleton tc)) := by
     unfold operandHint
-    rcases hint with h | h <;> rw [h] <;> rfl
+    rcases hint with h | h <;> cases k <;> rw [h,visit] <;>
+      simp [shapeOf,Machine.element,first,second,Machine.nonemptySet]
   rw [visit]
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
-    show operandHint l (pair i j p q r) = none from rfl,lhs,rhs] <;> rfl
+    show operandHint l (.mk (.set [b,c]) r) = none from rfl,lhs,rhs] <;> rfl
 
 -- Subtraction is overloaded. The left operand has an integer hint or
 -- none, and a bare set literal cannot pass the scalar reader on the right.
@@ -164,20 +167,25 @@ private theorem derive
         obtain ⟨ta,ra,pa⟩ := ax (j+1) (by omega) none (by decide)
         obtain ⟨tb,rb,pb⟩ := right j (by omega) none (by decide)
         exact ⟨_,visitSingle nw pa.hint ra rb,singleResult pa pb⟩
-    · split at ok <;> try contradiction
-      simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
-        Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,_,kx,_,hi,_,hj,eq⟩ := ok
-      cases eq
-      have ax := ih n (by omega) hx
-      have kx := eq_of_beq kx
-      rw [kx] at ax
-      intro d hd w nw
-      simp only [pairSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
-        List.foldr_nil] at hd
-      obtain ⟨j,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
-      obtain ⟨ta,ra,pa⟩ := ax (j+2) (by omega) none (by decide)
-      exact ⟨_,visitMember nw pa.hint ra,memberResult pa hi hj⟩
+    · cases n with
+      | zero => contradiction
+      | succ i =>
+        simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+          Option.some.injEq] at ok
+        obtain ⟨⟨x,u⟩,hx,⟨y,v⟩,hy,⟨z,o⟩,hz,_,ky,_,kz,_,plain,eq⟩ := ok
+        cases eq
+        have ax := ih (i+1) (by omega) hx
+        have by' := ih i (by omega) hy
+        have cz := ih i (by omega) hz
+        rw [← eq_of_beq ky] at by'
+        rw [← eq_of_beq kz] at cz
+        intro d hd w nw
+        simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
+        obtain ⟨j,rfl⟩ : ∃ j, d = j+2 := ⟨d-2,by omega⟩
+        obtain ⟨ta,ra,pa⟩ := ax (j+1) (by omega) none (by decide)
+        obtain ⟨tb,rb,pb⟩ := by' j (by omega) none (by decide)
+        obtain ⟨tc,rc,pc⟩ := cz j (by omega) none (by decide)
+        exact ⟨_,visitMember nw pa.hint ra rb rc,memberResult pa pb pc (of_decide_eq_true plain)⟩
     · simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
       obtain ⟨_,hc,x,lex,z,cost,eq⟩ := ok
       cases eq

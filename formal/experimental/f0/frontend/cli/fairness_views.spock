@@ -1,0 +1,46 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        if self.n == 0 {
+            any { State { n: 1 }, State { n: 2 } }
+        } else { State { n: 0 } }
+    }
+    action alternate(self) -> State { State { n: if self.n == 0 { 1 } else { 0 } } }
+    fn visit() -> Temporal { eventually(fn(s: State) { s.n == 2 }) }
+    fn image(self) -> State { self }
+}
+
+// On 0, 1, 0, ... the edge to 2 is enabled intermittently but never taken.
+model visit {
+    init = State::init;
+    next = State::next;
+    properties = [State::visit];
+    fairness = [weakly_fair(State::next), strongly_fair(State::next, changes: fn(s: State) { s.n == 2 })];
+}
+model bypass {
+    ..visit;
+    fairness = [weakly_fair(State::next), strongly_fair(State::next, changes: fn(s: State) { s.n == 1 })];
+}
+
+// The loop still passes its own checks. Evaluating the view at 2 must block replay.
+model faulty {
+    ..visit;
+    fairness = [weakly_fair(State::next), strongly_fair(State::alternate, changes: fn(s: State) { 1 / (2 - s.n) })];
+}
+
+spec progress {
+    init = State::init;
+    next = State::next;
+    fairness = [strongly_fair(State::next, changes: fn(s: State) { s.n == 2 })];
+}
+model matches {
+    init = State::init;
+    next = State::next;
+    fairness = [strongly_fair(State::next, changes: fn(s: State) { s.n == 2 })];
+    refines = [progress via State::image];
+}
+model misses {
+    ..matches;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { s.n })];
+}

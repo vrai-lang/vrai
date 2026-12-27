@@ -1,0 +1,35 @@
+type Reversed<A, B> = (B, A);
+type Tagged<T> = Reversed<T, Bool>;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn reversed(self) -> Bool {
+        let pair: Reversed<Int, Bool> = (true, self.n);
+        pair.0 && pair.1 <= 1
+    }
+
+    fn tagged(self) -> Bool {
+        let a: Tagged<Int> = (true, self.n);
+        let b: Tagged<Bool> = (a.0, a.1 == 1);
+        self.n == 0 || (b.0 && b.1)
+    }
+}
+
+model reversed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reversed];
+}
+model reversed_bad { ..reversed_ok; next = State::jump; }
+
+model tagged_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::tagged];
+}
+model tagged_bad { ..tagged_ok; next = State::jump; }

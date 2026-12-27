@@ -1,0 +1,2 @@
+use limits;
+fn allows(n: Int) -> Bool { n <= limits::ceiling }

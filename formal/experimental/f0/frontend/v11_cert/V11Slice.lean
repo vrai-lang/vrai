@@ -155,8 +155,12 @@ def separator (at_ : String) : Option String :=
 private def isTrue (e : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) e (mkConst ``true)
 
 /-- `Eq.refl` for `e = true`. Whether it holds is left to the kernel's check of the theorem. -/
-private def reduces (e : Expr) : Expr :=
+def reduces (e : Expr) : Expr :=
   mkApp2 (mkConst ``id [0]) (isTrue e) (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true))
+
+def proveReduction (name : Name) (e : Expr) : CommandElabM Expr := do
+  liftCoreM <| addDecl <| .thmDecl { name, type := isTrue e, value := reduces e, levelParams := [] }
+  return mkConst name
 
 /-! A single transition may itself enumerate a large domain. Split runs before
 checking the constraints on their targets. All results below are suggestions:
@@ -288,21 +292,25 @@ def literal (name : Name) (action : Expr) (result : Run) : CommandElabM Result :
 
 def prog : Expr := mkApp (mkConst ``Program.prog) (mkApp (mkConst ``Context.base) (mkConst `context))
 
-/-- A range of alternatives can be checked without running its neighbours.
-The concatenation theorem binds both the input range and the output states. -/
-partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM Result := do
-  let action := mkApp2 (mkConst ``group) prog (toExpr xs)
-  if xs.length ≤ grain then return ← literal name action (group p xs)
+/-- Quote each alternative with its environment once, at the leaf. The parent
+uses the same concatenation for the group and the proof of its outputs. -/
+partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM (Expr × Result) := do
+  let action := mkApp (mkConst ``group) prog
+  if xs.length ≤ grain then
+    let args := toExpr xs
+    return (args, ← literal name (mkApp action args) (group p xs))
   let (ys, zs) := xs.splitAt (xs.length / 2)
-  let l ← blocks (name ++ `left) p ys
-  let r ← blocks (name ++ `right) p zs
-  save name action (l.states ++ r.states) <| mkAppN (mkConst ``Branch.append)
-    #[prog, toExpr ys, toExpr zs, toExpr l.states, toExpr r.states, l.proof, r.proof]
+  let (left, l) ← blocks (name ++ `left) p ys
+  let (right, r) ← blocks (name ++ `right) p zs
+  let args := mkApp3 (mkConst ``List.append [0]) (mkConst ``Action) left right
+  let proof := mkAppN (mkConst ``Branch.append)
+    #[prog, left, right, toExpr l.states, toExpr r.states, l.proof, r.proof]
+  return (args, ← save name (mkApp action args) (l.states ++ r.states) proof)
 
 partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result := do
   let action := mkApp2 (mkConst ``execute) prog (toExpr x)
   let some xs := fork p x.fuel x.env x.body | return ← literal name action (execute p x)
-  let parts ← if xs.length > grain then blocks (name ++ `choices) p xs else do
+  let (args, parts) ← if xs.length > grain then blocks (name ++ `choices) p xs else do
     let mut tail : List Action := []
     let mut r ← literal (name ++ `empty) (mkApp2 (mkConst ``group) prog (toExpr tail)) (.done [] false)
     for y in xs.reverse, i in [0:xs.length] do
@@ -312,15 +320,17 @@ partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result :
       tail := y :: tail
       r ← save ((name ++ `join).num i) (mkApp2 (mkConst ``group) prog (toExpr tail))
         (l.states ++ r.states) proof
-    pure r
-  let result := toExpr (some xs)
+    pure (toExpr xs, r)
+  let ty := toTypeExpr (List Action)
+  let result := mkApp2 (mkConst ``Option.some [0]) ty args
   let eq := mkApp2 (mkConst ``Eq.refl [1]) (toTypeExpr (Option (List Action))) result
   save name action parts.states <| mkApp6 (mkConst ``split_run)
-    prog (toExpr x) (toExpr xs) (toExpr parts.states) eq parts.proof
+    prog (toExpr x) args (toExpr parts.states) eq parts.proof
 
 end Branch
 
-def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none) : CommandElabM Unit := do
+def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none)
+    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none) : CommandElabM Unit := do
   let hints ← readHints path
   let context := k.context.toArray.push (mkConst (piece "t" ""))
   let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
@@ -342,6 +352,9 @@ def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := non
         let good := reduces (mkAppN (mkConst ``Branch.check) args)
         return ← prove "s" at_ (mkAppN (mkConst k.claim) here)
           (mkAppN (mkConst ``Branch.checked) (args ++ #[r.proof, good]))
+    if let some split := wide then
+      if ns.length > grain then
+        return ← prove "s" at_ (mkAppN (mkConst k.claim) here) (← split (piece "targets" at_) here ns)
     let args := here.push (toExpr ns)
     prove "s" at_ (mkAppN (mkConst k.claim) here) <|
       mkAppN (mkConst k.sound) (args.push (reduces (mkAppN (mkConst k.check) args)))

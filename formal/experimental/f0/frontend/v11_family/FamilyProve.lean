@@ -24,6 +24,9 @@ def shapeOf (env : Env) (d : Nat) : Nat → Ty → MetaM Sh
   | 0, _ => throwError "the state type is too deep"
   | n + 1, t => match t with
     | .bool => pure .bool
+    | .range lo hi => do
+      let _ ← ofM "range size" (size env depth t)
+      return .range lo hi
     | .data i => do
       if i == d then return .atom
       let rows ← ofM "constructors" (signature env i)
@@ -44,6 +47,7 @@ def shapeOf (env : Env) (d : Nat) : Nat → Ty → MetaM Sh
 mutual
 partial def quoteSh : Sh → Lean.Expr
   | .bool => mkConst ``Sh.bool
+  | .range lo hi => mkApp2 (mkConst ``Sh.range) (toExpr lo) (toExpr hi)
   | .atom => mkConst ``Sh.atom
   | .data rows => mkApp (mkConst ``Sh.data) <| listExpr (mkApp (mkConst ``List [0]) (mkConst ``Sh)) <|
       rows.map fun r => listExpr (mkConst ``Sh) (r.map quoteSh)
@@ -236,7 +240,6 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let (n, new) ← markedParts g m T
   let program := new.program
   if program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
-  if program.bounded then throwError "the state type has bounds, which are not covered"
   unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   -- The text, with the list of atoms left out.
   let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
@@ -246,6 +249,7 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     | .ok r => pure r
     | _ => throwError "state type"
   let shape ← shapeOf new.env d 32 typed.state
+  unless boundsCovered program shape do throwError "the cutoff shape does not establish the state bounds"
   let (S, P, K, init) := (quoteSh shape, mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
   let (next, invs, stuck) := (mkRawNatLit program.next, toExpr program.invariants, toExpr program.deadlock)
   let every (f : Lean.Expr → MetaM Lean.Expr) : MetaM Lean.Expr := withLocalDeclD `N (mkConst ``Nat) fun N => do
@@ -254,8 +258,9 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let list (field f : Name) (e : Lean.Expr) := every fun N => do
     mkEq (← mkAppM field #[← mkAppM ``Program.prog #[mkApp P N]]) (← mkAppM f #[N, e])
   let uniform ← mkAppM ``Uniform.mk #[← list ``Prog.funcs ``fills (toExpr fs), ← list ``Prog.acts ``fillAs (toExpr ts), ← part ``Program.next next,
-    ← part ``Program.invariants invs, ← part ``Program.bounded (mkConst ``Bool.false), ← part ``Program.deadlock stuck,
+    ← part ``Program.invariants invs, ← part ``Program.deadlock stuck,
     ← part ``Program.terminal (toExpr (none : Option Nat))]
+  let ranges ← every fun N => do mkEq (← mkAppM ``boundsCovered #[mkApp P N, S]) (mkConst ``Bool.true)
   let free ← every fun N => do mkEq (mkApp K N) (toExpr ([] : List Constraint))
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
   let width := Family.bound fs ts shape program.next new.init program.invariants program.deadlock
@@ -295,7 +300,7 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let (checked, _) ← (code.checked init b grown).run 0
   withCurrHeartbeats do
   let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, quoteReplay rows]) (toExpr (some b)))
-  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, quoteReplay rows, mkRawNatLit b, bounded, checked]
+  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, ranges, quoteReplay rows, mkRawNatLit b, bounded, checked]
   declare (ns ++ `safe) (← safeGoal P K init) safe true
   -- How it is proved. The kernel has just checked that `bound` gives this number.
   logInfo m!"cutoff-enumeration (bound={b})"

@@ -1,0 +1,15 @@
+// ExprKind.Float
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn safe(self) -> Bool { f32::from_int(self.n) < 1.5f32 }
+}
+
+model float_literal_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model float_literal_bad { ..float_literal_ok; next = State::jump; }

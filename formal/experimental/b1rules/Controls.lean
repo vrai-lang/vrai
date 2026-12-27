@@ -462,6 +462,314 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def quantNested : Graph := graph% "quantNested"
+def quantNestedCtx := ((ready quantNested "toggle").get (by decide +kernel)).1
+
+theorem quantNested_translates : Translates quantNested "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantNested "toggle").get (by decide +kernel)) (by rfl')
+theorem quantNested_masked : SourceSem.step quantNestedCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantNested_fault : SourceSem.step quantNestedCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantNe : Graph := graph% "quantNe"
+def quantNeCtx := ((ready quantNe "toggle").get (by decide +kernel)).1
+
+theorem quantNe_translates : Translates quantNe "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantNe "toggle").get (by decide +kernel)) (by rfl')
+theorem quantNe_masked : SourceSem.step quantNeCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantNe_fault : SourceSem.step quantNeCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantEq : Graph := graph% "quantEq"
+def quantEqCtx := ((ready quantEq "toggle").get (by decide +kernel)).1
+
+theorem quantEq_translates : Translates quantEq "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantEq "toggle").get (by decide +kernel)) (by rfl')
+theorem quantEq_masked : SourceSem.step quantEqCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantEq_fault : SourceSem.step quantEqCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantImplies : Graph := graph% "quantImplies"
+def quantImpliesCtx := ((ready quantImplies "toggle").get (by decide +kernel)).1
+
+theorem quantImplies_translates : Translates quantImplies "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantImplies "toggle").get (by decide +kernel)) (by rfl')
+theorem quantImplies_masked : SourceSem.step quantImpliesCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantImplies_fault : SourceSem.step quantImpliesCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantAnd : Graph := graph% "quantAnd"
+def quantAndCtx := ((ready quantAnd "toggle").get (by decide +kernel)).1
+
+theorem quantAnd_translates : Translates quantAnd "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantAnd "toggle").get (by decide +kernel)) (by rfl')
+theorem quantAnd_masked : SourceSem.step quantAndCtx (bit true) =
+    .done [bit false,bit false] false := by rfl'
+theorem quantAnd_fault : SourceSem.step quantAndCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantOr : Graph := graph% "quantOr"
+def quantOrCtx := ((ready quantOr "toggle").get (by decide +kernel)).1
+
+theorem quantOr_translates : Translates quantOr "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantOr "toggle").get (by decide +kernel)) (by rfl')
+theorem quantOr_masked : SourceSem.step quantOrCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantOr_fault : SourceSem.step quantOrCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantNot : Graph := graph% "quantNot"
+def quantNotCtx := ((ready quantNot "toggle").get (by decide +kernel)).1
+
+theorem quantNot_translates : Translates quantNot "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantNot "toggle").get (by decide +kernel)) (by rfl')
+theorem quantNot_masked : SourceSem.step quantNotCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantNot_fault : SourceSem.step quantNotCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantEndpoints : Graph := graph% "quantEndpoints"
+def quantEndpointsCtx := ((ready quantEndpoints "toggle").get (by decide +kernel)).1
+
+theorem quantEndpoints_translates : Translates quantEndpoints "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantEndpoints "toggle").get (by decide +kernel)) (by rfl')
+theorem quantEndpoints_masked : SourceSem.step quantEndpointsCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantEndpoints_fault : SourceSem.step quantEndpointsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantComputedInts : Graph := graph% "quantComputedInts"
+def quantComputedIntsCtx := ((ready quantComputedInts "toggle").get (by decide +kernel)).1
+
+theorem quantComputedInts_translates : Translates quantComputedInts "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantComputedInts "toggle").get (by decide +kernel)) (by rfl')
+theorem quantComputedInts_masked : SourceSem.step quantComputedIntsCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantComputedInts_fault : SourceSem.step quantComputedIntsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantComputedFlags : Graph := graph% "quantComputedFlags"
+def quantComputedFlagsCtx := ((ready quantComputedFlags "toggle").get (by decide +kernel)).1
+
+theorem quantComputedFlags_translates : Translates quantComputedFlags "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantComputedFlags "toggle").get (by decide +kernel)) (by rfl')
+theorem quantComputedFlags_masked : SourceSem.step quantComputedFlagsCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantComputedFlags_fault : SourceSem.step quantComputedFlagsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def computedIntMember : Graph := graph% "computedIntMember"
+def computedIntMemberCtx := ((ready computedIntMember "toggle").get (by decide +kernel)).1
+
+theorem computedIntMember_translates : Translates computedIntMember "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedIntMember "toggle").get (by decide +kernel)) (by rfl')
+theorem computedIntMember_masked : SourceSem.step computedIntMemberCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem computedIntMember_fault : SourceSem.step computedIntMemberCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def computedFlagMember : Graph := graph% "computedFlagMember"
+def computedFlagMemberCtx := ((ready computedFlagMember "toggle").get (by decide +kernel)).1
+
+theorem computedFlagMember_translates : Translates computedFlagMember "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedFlagMember "toggle").get (by decide +kernel)) (by rfl')
+theorem computedFlagMember_masked : SourceSem.step computedFlagMemberCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem computedFlagMember_fault : SourceSem.step computedFlagMemberCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantTyped : Graph := graph% "quantTyped"
+def quantTypedCtx := ((ready quantTyped "toggle").get (by decide +kernel)).1
+
+theorem quantTyped_translates : Translates quantTyped "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantTyped "toggle").get (by decide +kernel)) (by rfl')
+theorem quantTyped_masked : SourceSem.step quantTypedCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantTyped_fault : SourceSem.step quantTypedCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantRanges : Graph := graph% "quantRanges"
+def quantRangesCtx := ((ready quantRanges "toggle").get (by decide +kernel)).1
+
+theorem quantRanges_translates : Translates quantRanges "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantRanges "toggle").get (by decide +kernel)) (by rfl')
+theorem quantRanges_masked : SourceSem.step quantRangesCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantRanges_fault : SourceSem.step quantRangesCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantIntegers : Graph := graph% "quantIntegers"
+def quantIntegersCtx := ((ready quantIntegers "toggle").get (by decide +kernel)).1
+
+theorem quantIntegers_translates : Translates quantIntegers "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantIntegers "toggle").get (by decide +kernel)) (by rfl')
+theorem quantIntegers_masked : SourceSem.step quantIntegersCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantIntegers_fault : SourceSem.step quantIntegersCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def quantSingleton : Graph := graph% "quantSingleton"
+def quantSingletonCtx := ((ready quantSingleton "toggle").get (by decide +kernel)).1
+
+theorem quantSingleton_translates : Translates quantSingleton "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantSingleton "toggle").get (by decide +kernel)) (by rfl')
+theorem quantSingleton_masked : SourceSem.step quantSingletonCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantSingleton_fault : SourceSem.step quantSingletonCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def existsFlags : Graph := graph% "existsFlags"
+def existsFlagsCtx := ((ready existsFlags "toggle").get (by decide +kernel)).1
+
+theorem existsFlags_translates : Translates existsFlags "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce existsFlags "toggle").get (by decide +kernel)) (by rfl')
+theorem existsFlags_masked : SourceSem.step existsFlagsCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem existsFlags_fault : SourceSem.step existsFlagsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def allFlags : Graph := graph% "allFlags"
+def allFlagsCtx := ((ready allFlags "toggle").get (by decide +kernel)).1
+
+theorem allFlags_translates : Translates allFlags "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce allFlags "toggle").get (by decide +kernel)) (by rfl')
+theorem allFlags_masked : SourceSem.step allFlagsCtx (bit true) =
+    .done [bit false,bit false] false := by rfl'
+theorem allFlags_fault : SourceSem.step allFlagsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def flagMembership : Graph := graph% "flagMembership"
+def flagMembershipCtx := ((ready flagMembership "toggle").get (by decide +kernel)).1
+
+theorem flagMembership_translates : Translates flagMembership "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagMembership "toggle").get (by decide +kernel)) (by rfl')
+theorem flagMembership_masked : SourceSem.step flagMembershipCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem flagMembership_fault : SourceSem.step flagMembershipCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def computedFlags : Graph := graph% "computedFlags"
+def computedFlagsCtx := ((ready computedFlags "toggle").get (by decide +kernel)).1
+
+theorem computedFlags_translates : Translates computedFlags "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedFlags "toggle").get (by decide +kernel)) (by rfl')
+theorem computedFlags_masked : SourceSem.step computedFlagsCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem computedFlags_fault : SourceSem.step computedFlagsCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def computedPair : Graph := graph% "computedPair"
+def computedPairCtx := ((ready computedPair "toggle").get (by decide +kernel)).1
+
+theorem computedPair_translates : Translates computedPair "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedPair "toggle").get (by decide +kernel)) (by rfl')
+theorem computedPair_masked : SourceSem.step computedPairCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem computedPair_fault : SourceSem.step computedPairCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def computedRange : Graph := graph% "computedRange"
+def computedRangeCtx := ((ready computedRange "toggle").get (by decide +kernel)).1
+
+theorem computedRange_translates : Translates computedRange "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedRange "toggle").get (by decide +kernel)) (by rfl')
+theorem computedRange_masked : SourceSem.step computedRangeCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem computedRange_fault : SourceSem.step computedRangeCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def computedDraw : Graph := graph% "computedDraw"
+def computedDrawCtx := ((ready computedDraw "toggle").get (by decide +kernel)).1
+
+theorem computedDraw_translates : Translates computedDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem computedDraw_masked : SourceSem.step computedDrawCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem computedDraw_fault : SourceSem.step computedDrawCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
+def rangeArms : Graph := graph% "rangeArms"
+def rangeArmsCtx := ((ready rangeArms "toggle").get (by decide +kernel)).1
+
+theorem rangeArms_translates : Translates rangeArms "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce rangeArms "toggle").get (by decide +kernel)) (by rfl')
+theorem rangeArms_masked : SourceSem.step rangeArmsCtx (bit true) =
+    .done [bit false,bit false,bit true,bit true,bit true,bit false] false := by rfl'
+theorem rangeArms_fault : SourceSem.step rangeArmsCtx (bit false) =
+    .done [bit true,bit false,bit true,bit false,bit true] true := by rfl'
+
+def boundArms : Graph := graph% "boundArms"
+def boundArmsCtx := ((ready boundArms "toggle").get (by decide +kernel)).1
+
+theorem boundArms_translates : Translates boundArms "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce boundArms "toggle").get (by decide +kernel)) (by rfl')
+theorem boundArms_masked : SourceSem.step boundArmsCtx (bit true) =
+    .done [bit false,bit true,bit false,bit true,bit true,bit false] false := by rfl'
+theorem boundArms_fault : SourceSem.step boundArmsCtx (bit false) =
+    .done [bit true,bit false,bit false,bit true,bit true] true := by rfl'
+
+def exclusiveDraw : Graph := graph% "exclusiveDraw"
+def exclusiveDrawCtx := ((ready exclusiveDraw "toggle").get (by decide +kernel)).1
+
+theorem exclusiveDraw_translates : Translates exclusiveDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce exclusiveDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem exclusiveDraw_masked : SourceSem.step exclusiveDrawCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem exclusiveDraw_fault : SourceSem.step exclusiveDrawCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
+def exclusiveType : Graph := graph% "exclusiveType"
+def exclusiveTypeCtx := ((ready exclusiveType "toggle").get (by decide +kernel)).1
+
+theorem exclusiveType_translates : Translates exclusiveType "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce exclusiveType "toggle").get (by decide +kernel)) (by rfl')
+theorem exclusiveType_masked : SourceSem.step exclusiveTypeCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem exclusiveType_fault : SourceSem.step exclusiveTypeCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
+def typedDraw : Graph := graph% "typedDraw"
+def typedDrawCtx := ((ready typedDraw "toggle").get (by decide +kernel)).1
+
+theorem typedDraw_translates : Translates typedDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce typedDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem typedDraw_masked : SourceSem.step typedDrawCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem typedDraw_fault : SourceSem.step typedDrawCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
 def flagDraw : Graph := graph% "flagDraw"
 def flagDrawCtx := ((ready flagDraw "toggle").get (by decide +kernel)).1
 
@@ -473,6 +781,17 @@ theorem flagDraw_masked : SourceSem.step flagDrawCtx (bit true) =
 theorem flagDraw_fault : SourceSem.step flagDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def inclusiveDraw : Graph := graph% "inclusiveDraw"
+def inclusiveDrawCtx := ((ready inclusiveDraw "toggle").get (by decide +kernel)).1
+
+theorem inclusiveDraw_translates : Translates inclusiveDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce inclusiveDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem inclusiveDraw_masked : SourceSem.step inclusiveDrawCtx (bit true) =
+    .done [bit false,bit false,bit true,bit true,bit false] false := by rfl'
+theorem inclusiveDraw_fault : SourceSem.step inclusiveDrawCtx (bit false) =
+    .done [bit true,bit true,bit true,bit true] true := by rfl'
+
 def intChoice : Graph := graph% "intChoice"
 def intChoiceCtx := ((ready intChoice "toggle").get (by decide +kernel)).1
 
@@ -483,5 +802,17 @@ theorem intChoice_ordered : SourceSem.step intChoiceCtx (bit true) =
     .done [bit false,bit false,bit true,bit false] false := by rfl'
 theorem intChoice_fault : SourceSem.step intChoiceCtx (bit false) =
     .done [bit true,bit true,bit true] true := by rfl'
+
+theorem exclusiveMin_refused : accepted (graph% "exclusiveMin") "toggle" = false := by
+  decide +kernel
+
+def emptyDraw : Graph := graph% "emptyDraw"
+def emptyDrawCtx := ((ready emptyDraw "toggle").get (by decide +kernel)).1
+
+theorem emptyDraw_translates : Translates emptyDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce emptyDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem emptyDraw_skipped : SourceSem.step emptyDrawCtx (bit true) =
+    .done [bit false,bit false] false := by rfl'
 
 end B1.V1.Actions.Rules.Controls

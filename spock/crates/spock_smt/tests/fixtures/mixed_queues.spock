@@ -1,0 +1,27 @@
+type Peer;
+const FIRST: Peer;
+struct Item { peer: Peer, flag: Bool }
+struct State { mail: Map<Peer, Seq<Int>>, items: Set<Item>, bad: Bool }
+impl State {
+    action init() -> State {
+        State {
+            mail: { p -> [1, 2] for p: Peer },
+            items: { Item { peer: p, flag: p == FIRST } for p: Peer },
+            bad: false
+        }
+    }
+    action fail(self) -> State {
+        require self.mail[FIRST].len() >= 2;
+        require exists x in self.items, y in self.items { x.flag != y.flag };
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model both {
+    type Peer = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::fail;
+    invariants = [State::safe];
+    deadlock = false;
+}

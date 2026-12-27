@@ -217,18 +217,28 @@ private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : 
   unless dead.arcs.length == g.arcs.size do throw "inconsistent pending arcs"
   return (net.nodes.size, dead)
 
+/-- Check local duties on the original states, including raw starts and exits.
+Only the live duties need products, in their original order. -/
+private def liveDuties (c : ConfinedContext) (states : List V) (j : JudgedQ) :
+    Except String (List (Form Nat)) := do
+  unless j.duties.any (·.matter == .live) do throw "expected live duties"
+  let all := Thunk.mk fun _ => build states
+  let mut live := []
+  for duty in j.duties do
+    match duty with
+    | .live p => live := p :: live
+    | _ => unless c.owes j all.get duty do throw "unmet state or step duty"
+  return live.reverse
+
 /-- Charge all conjuncts and binder instances of one occurrence together.
 The full safety table and continuation witnesses are shared. -/
 def responsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
     Except String (List Dead) := do
-  unless j.duties.any (·.matter == .live) do throw "expected live duties"
+  let live ← liveDuties c states j
   let mut remaining := nodes
   let mut left := arcs
   let mut proofs := []
-  for duty in j.duties do
-    let .live p := duty | do
-      unless c.owes j (build states) duty do throw "unmet state or step duty"
-      continue
+  for p in live do
     let (count, dead) ← pendingQ c states j p remaining left
     remaining := remaining - count
     left := left - dead.arcs.length
@@ -240,16 +250,9 @@ quotient on admitted moves. Each instance pays for all its classes and
 product arcs. Only the kernel's concrete rows establish the result. -/
 def groupedResponsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
     Option (List Dead) := do
-  -- Check the whole occurrence before building the graph. The two response
-  -- spellings have identical Form.plain bodies, including the atom indices.
-  let replies ← j.duties.mapM fun
-    | .live (.leadsTo a b) | .live (.always (.implies a (.eventually b))) => do
-      guard (a.still && b.still)
-      pure (Form.leadsTo a b)
-    | .live (.always (.eventually b)) => do
-      guard b.still
-      pure (Form.always (.eventually b))
-    | _ => none
+  -- Check the whole occurrence before building the graph.
+  let replies ← (liveDuties c states j).toOption
+  guard (replies.all fun p => (Linear.responseGoal p).isSome)
   let space ← Linear.spaceOf c.strict states (onward c.context)
   let mut remaining := nodes
   let mut left := arcs
