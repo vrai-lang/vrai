@@ -1,0 +1,19 @@
+// Pattern.Atom
+type Color;
+const chosen: Color;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 2 } }
+    fn red_only(self) -> Bool {
+        self.n == 0 || match chosen { Color::red => true, _ => false }
+    }
+}
+model red_only_ok {
+    type Color = {red, blue};
+    const chosen = red;
+    init = State::init;
+    next = State::next;
+    invariants = [State::red_only];
+}
+model red_only_bad { ..red_only_ok; const chosen = blue; }

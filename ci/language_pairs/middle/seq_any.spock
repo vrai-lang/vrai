@@ -1,0 +1,17 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // method.seq.any
+    fn any_small(self) -> Bool { [3, self.n].any(fn(x) { x < 2 }) }
+}
+
+model any_small_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::any_small];
+}
+model any_small_bad { ..any_small_ok; next = State::jump; }
