@@ -1195,6 +1195,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
+    if not held and plan["holding"]:
+        table_cmd = "temporalTable"
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     if plan["maps"]:
         joins += OPENS

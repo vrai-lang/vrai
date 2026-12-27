@@ -130,6 +130,13 @@ elab "nodetable " i:num path:str key:str : command => do
   literal s!"empty{i.getNat}_" (mkConst ``Empty) (toExpr p.empty)
   literal s!"suffix{i.getNat}_" (mkConst ``Bool) (toExpr p.suffix)
 
+/-- Name subtrees down to single states so each temporal reduction can release
+its product and fair-path terms before the next state. Closure proofs can
+still check several states at once using the same named subtrees. -/
+elab "temporalTable " path:str : command => do
+  let k := { Fast.states with batch := 1 }
+  k.table path.getString
+
 /-- `eachslice w x good "01"` proves `w_01 : EachState good t_01`, and `x_` for the state that separates this slice
 from the next. -/
 elab "eachslice " h:ident r:ident good:ident path:str : command => do
