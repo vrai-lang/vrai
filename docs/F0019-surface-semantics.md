@@ -665,6 +665,11 @@ the reader infers its type arguments from the payload. For `map_err` this
 is the error type. For `filter` the predicate must also return `Bool`.
 The method applies the specialized function only on the matching arm.
 
+In a callback inside an `impl`, a `Self` record update and a local type
+annotation refer to the enclosing type. The experimental reader resolves
+them before callbacks with the same signature share a generated function.
+The receiver value in `..self` remains a capture.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
