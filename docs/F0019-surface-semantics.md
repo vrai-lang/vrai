@@ -574,12 +574,6 @@ and `Nat` coercions, which are structural over tuples, sets and maps and placed 
 boundaries (`lower/nat.rs:1-8`, `lower.rs:1543-1560`), so their position decides when an error is
 raised.
 
-The experimental f0 linker for [imports and effects](../formal/experimental/f0/frontend/v11/TASKS_IMPORTS.md)
-uses the declared type for a bare value in a model constant binding. As in Spock's
-`define_consts` and `path_expr`, an in-scope constant takes precedence. An otherwise
-unbound name can denote a constructor of the declared type, even through an alias
-to an imported type. This gives no other expression access to that constructor.
-
 Once a constructor resolves, the experimental f0 reader accepts its bare name
 as a value or match pattern exactly when it has no fields. The declarations
 `A`, `A()` and `A {}` all meet that test. A constructor with fields still
@@ -590,6 +584,12 @@ Two variants in the same file may share a name such as `On`. A qualified
 path or the expected field type selects the owner. Without either, the
 linker refuses the ambiguous name. Repeating it within one variant is
 still a duplicate declaration.
+
+The experimental f0 linker for [imports and effects](../formal/experimental/f0/frontend/v11/TASKS_IMPORTS.md)
+uses the declared type for a bare value in a model constant binding. As in Spock's
+`define_consts` and `path_expr`, an in-scope constant takes precedence. An otherwise
+unbound name can denote a constructor of the declared type, even through an alias
+to an imported type. This gives no other expression access to that constructor.
 
 The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
@@ -941,9 +941,9 @@ position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
 tries finite quantifier expansion independently for each open formula.
 
-When linking a spec, the experimental reader recognizes `when` cases and
-the `none` helper in `rankings`. It still resolves guard and action paths.
-Safety lists the ranking as omitted.
+When linking an imported spec, the experimental reader recognizes
+`when` cases and the absent helper `none` in `rankings`. It still
+resolves guard and action paths. Safety lists the ranking as omitted.
 
 The experimental f0 ranking reader accepts a single `ranking(...)`, a
 single property path and a single `weakly_fair(...)` with or without
@@ -951,11 +951,6 @@ the outer brackets on each setting. The proof still needs one weakly
 fair helper and one unguarded level. [The countdown exercise](../formal/experimental/f0/frontend/cli/exercises/ranking_settings.py)
 checks the same source positions in both spellings and a helper that
 stops before the goal.
-
-In a model with imports, the experimental linker also recognizes `when`
-and the absent helper `none` inside `rankings`. It still resolves the
-guard and helper paths. Safety can read these models while leaving the
-guarded ranking unproved.
 
 A function returning `Fairness` in that list asks for a proof. Only the
 model's `fairness` setting can restrict the behaviors under consideration.
