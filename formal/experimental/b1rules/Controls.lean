@@ -204,4 +204,18 @@ theorem unequalGuard_different : SourceSem.step unequalGuardCtx (row 2 3 true) =
 theorem unequalGuard_fault : SourceSem.step unequalGuardCtx (row 2 0 true) =
     .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
 
+-- Negation flips the comparison result but leaves a division fault intact.
+def negatedGuard : Graph := graph% "negatedGuard"
+def negatedGuardCtx := ((ready negatedGuard "calls").get (by decide +kernel)).1
+
+theorem negatedGuard_translates : Translates negatedGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce negatedGuard "calls").get (by decide +kernel)) (by rfl')
+theorem negatedGuard_enabled : SourceSem.step negatedGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem negatedGuard_disabled : SourceSem.step negatedGuardCtx (row 8 3 true) =
+    .done [row 9 3 true,row 9 3 true,row 8 3 false,row 9 3 true] false := by rfl'
+theorem negatedGuard_fault : SourceSem.step negatedGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
