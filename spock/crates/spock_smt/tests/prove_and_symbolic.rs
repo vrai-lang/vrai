@@ -48,6 +48,49 @@ fn proves_tcommit_directly() {
 }
 
 #[test]
+fn finite_image_union_proves_parallel_reachability_refinement() {
+    let program = load_spec("par_reach.spock", Some("mc"));
+    let report = prove(
+        &program,
+        &ProveOptions {
+            timeout: std::time::Duration::from_secs(2),
+            no_cache: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+}
+
+#[test]
+fn finite_image_union_checks_every_value_even_after_duplicates() {
+    let source = r#"
+type Slot = 1..=3;
+struct State { bins: Map<Slot, Set<Int>> }
+impl State {
+    action full() -> State { State { bins: {1 -> {4}, 2 -> {4}, 3 -> {7}} } }
+    action partial() -> State { State { bins: {1 -> {4}, 2 -> {4}} } }
+    action next(self) -> State { self }
+    fn no_seven(self) -> Bool { !(7 in {self.bins[i] for i: Slot}.flatten()) }
+}
+model full { init = State::full; next = State::next; invariants = [State::no_seven]; }
+model partial { init = State::partial; next = State::next; invariants = [State::no_seven]; }
+"#;
+    for (model, expected) in
+        [("full", ObligationKind::InitInductive), ("partial", ObligationKind::WellDefined)]
+    {
+        let program = load_inline(source, Some(model));
+        let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:#?}");
+        };
+        assert!(
+            failures.iter().any(|f| f.kind == expected && f.cti.post.is_some()),
+            "{model}: {failures:?}"
+        );
+    }
+}
+
+#[test]
 fn proves_simple_allocator_without_proof_script() {
     let program = load_spec("simple_allocator.spock", None);
     let report = prove(&program, &ProveOptions::default());

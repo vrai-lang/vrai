@@ -3578,6 +3578,31 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         res
     }
 
+    /// Evaluate every value of a small unfiltered type comprehension, keeping
+    /// the evaluation checks even when its consumer can avoid building the set.
+    fn finite_image(
+        &mut self,
+        local: LocalId,
+        ty: Ty,
+        value: &Expr,
+    ) -> Result<Option<Vec<String>>, EncodeError> {
+        let Some(elements) = self.enc.domain_type_elements(ty, 32) else {
+            return Ok(None);
+        };
+        let mut terms = Vec::with_capacity(elements.len());
+        for element in elements {
+            let prev = self.env.insert(local, element);
+            let term = self.expr(value);
+            if let Some(old) = prev {
+                self.env.insert(local, old);
+            } else {
+                self.env.remove(&local);
+            }
+            terms.push(term?);
+        }
+        Ok(Some(terms))
+    }
+
     fn expr_inner(&mut self, e: &Expr) -> Result<String, EncodeError> {
         match &e.kind {
             ExprKind::Bool(b) => Ok(b.to_string()),
@@ -4500,21 +4525,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 // and no filter (e.g. `{ d for d: Disk }`).
                 if let [(lid, Domain::Type(dty))] = binders.as_slice()
                     && filter.is_none()
-                    && let Some(elems) = self.enc.domain_type_elements(*dty, 32)
+                    && let Some(terms) = self.finite_image(*lid, *dty, value)?
                 {
                     let sort = self.enc.sort(e.ty);
                     let mut acc = format!("((as const {sort}) false)");
-                    for el_smt in elems {
-                        let prev = self.env.insert(*lid, el_smt);
-                        let val = self.expr(value)?;
-                        match prev {
-                            Some(old) => {
-                                self.env.insert(*lid, old);
-                            }
-                            None => {
-                                self.env.remove(lid);
-                            }
-                        }
+                    for val in terms {
                         acc = format!("(store {acc} {val} true)");
                     }
                     return Ok(acc);
@@ -5128,8 +5143,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(self.emit_array_lambda("Int", "Bool", &v, range.contains(&v)))
             }
             Builtin::UnionAll => {
-                let ss = self.expr(&args[0])?;
                 let Type::Set(et) = self.enc.p.tys[ret_ty.index()] else { unreachable!() };
+                // The union of a finite image is the union of its values. This
+                // avoids quantifying over arrays to select an intermediate set.
+                if !self.enc.standard_smt
+                    && let ExprKind::SetOf { binders, filter: None, value } = &args[0].kind
+                    && let [(local, Domain::Type(ty))] = binders.as_slice()
+                    && !matches!(value.kind, ExprKind::Local(id) if id == *local)
+                    && let Some(terms) = self.finite_image(*local, *ty, value)?
+                {
+                    let mut iter = terms.into_iter();
+                    let Some(mut union) = iter.next() else {
+                        return Ok(format!("((as const {}) false)", self.enc.sort(ret_ty)));
+                    };
+                    for term in iter {
+                        union = self.emit_set_binop(SetBinOp::Union, et, &union, &term);
+                    }
+                    return Ok(union);
+                }
+                let ss = self.expr(&args[0])?;
                 let es = self.enc.sort(et);
                 let set_sort = self.enc.sort(ret_ty);
                 let x = self.enc.fresh("x");
