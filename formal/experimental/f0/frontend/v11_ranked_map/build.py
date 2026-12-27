@@ -13,8 +13,8 @@ def build(out: Path, jobs: int) -> None:
     base["ROOTS"][:0] = [HERE, HERE.parent / "v11_within_rank",
                          *(check.HERE / d for d, _ in check.GROUPS)]
     lean = check.compiler()
-    writers = {"proposerankedmap": ("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap"), **check.WRITERS}
-    base["build"](out, lean, ["RankedMapInput", "SymRead", "RankAudit", *(m for m, _ in writers.values())], jobs)
+    writers = check.WRITERS
+    base["build"](out, lean, ["SpecRankAudit", "SymRead", *(m for m, _ in writers.values())], jobs)
     native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
     for name, (module, main) in writers.items():
         modules = sorted(base["closure"]([module]))

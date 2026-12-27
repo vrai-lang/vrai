@@ -356,12 +356,6 @@ def unsignedText (raw : String) : Bool × String := match raw.toList with
   | '-' :: cs => (true, String.ofList cs)
   | _ => (false, raw)
 
-def digits : List Char → Nat → Nat × List Char
-  | [], acc => (acc, [])
-  | c :: cs, acc =>
-    if c == '_' then digits cs acc
-    else if c.isDigit then digits cs (10 * acc + (c.toNat - '0'.toNat)) else (acc, c :: cs)
-
 /-- As in the bit-vector codec, a separator consumes the preceding digit
 and requires another digit before the suffix or another separator. -/
 private def fixedDigits : List Char → Nat → Bool → Option (Nat × List Char)
@@ -705,18 +699,33 @@ def integerLiteral : Expr → Bool
 
 def untyped (e : Expr) : Bool := integerLiteral e || needsContext depth e
 
-/-- `0.25` with no exponent or width. -/
-def decimal (raw : String) (s : Span) : M (Core × Ty) :=
-  let (whole, rest) := digits raw.toList 0
-  match rest with
-  | '.' :: frac =>
-    let (z, tail) := digits frac whole
-    let places := (frac.filter (· != '_')).length
-    if tail.isEmpty then match ratMk (Int.ofNat z) (Int.ofNat (10 ^ places)) with
-      | .ok v => pure (.lit v, .rat)
-      | _ => no "literal" s
-    else no "literal" s
-  | _ => no "literal" s
+/-- Spock removes trailing fractional zeros before checking the scale and
+the magnitude. Integer zeros still count towards the magnitude. -/
+private def trimFraction : Nat → Nat → Nat × Nat
+  | 0, n => (n, 0)
+  | k + 1, n => if Nat.beq (n % 10) 0 then trimFraction k (n / 10) else (n, k + 1)
+
+/-- Read a decimal in a Rational context exactly, without rounding through a float. -/
+def decimal (raw : String) (s : Span) : M (Core × Ty) := do
+  let (negative, body) := unsignedText raw
+  let some (whole, _, rest) := Ieee.someDigits body.toList 0 | no "literal" s
+  let some (n, places, rest) := (match rest with
+    | '.' :: cs => Ieee.someDigits cs whole
+    | _ => some (whole, 0, rest)) | no "literal" s
+  let some (exponent, []) := Ieee.exponent rest | no "literal" s
+  if Nat.beq places 0 && exponent.isNone then no "literal" s
+  let e := exponent.getD 0
+  let .ok _ := fit true 32 e | no "literal" s
+  if Nat.beq n 0 then return (.lit (.con 0 [.int 0, .int 1]), .rat)
+  let (n, places) := trimFraction places n
+  let scale := e - Int.ofNat places
+  -- Rational::parse_decimal forms the magnitude and power of ten in i128.
+  -- Check before exponentiating, even for a very large negative exponent.
+  unless Nat.ble scale.natAbs 38 do no "literal" s
+  let .ok _ := fit true 128 (Int.ofNat n) | no "literal" s
+  let num := (if negative then -Int.ofNat n else Int.ofNat n) * 10 ^ scale.toNat
+  let .ok v := ratMk num (10 ^ (-scale).toNat) | no "literal" s
+  return (.lit v, .rat)
 
 /-- A float literal, rounded once. A suffix says its type, then the expected type, else it is `f64`. A
 suffix that is not the expected type is a type mismatch where the literal is used. -/

@@ -176,7 +176,7 @@ def TemporalContext.suffixChecks (c : TemporalContext) (j : JudgedT) (v : V) :
     match f.plain with
     | .always body =>
       let x := c.forFormula j body
-      x.beginsAt ns body v && x.tight ns p v && c.suffixChecks j v fs ps
+      x.beginsAt ns body v && x.tightWith c ns p v && c.suffixChecks j v fs ps
     | _ => false
   | _, _ => false
 
@@ -199,7 +199,9 @@ theorem sat_suffixes {c : TemporalContext} {j : JudgedT} {fs ps σ}
           ((c.forFormula j body).beginsAt ns body v = true ∧ (c.forFormula j body).tight ns p v = true) ∧
           c.suffixChecks j v fs ps = true := by
         intro v r
-        simpa only [TemporalContext.suffixChecks, eq, Bool.and_eq_true] using checks v r
+        have h := checks v r
+        simp only [TemporalContext.suffixChecks, eq, Bool.and_eq_true] at h
+        exact h
       intro part mem
       rcases List.mem_cons.mp mem with rfl | mem
       · apply Form.plain_sat.mp

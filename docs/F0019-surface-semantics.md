@@ -688,6 +688,12 @@ zero for the empty string. Each recursive call drops one scalar. This
 keeps the existing SMT alphabet and does not require a byte sequence.
 A solver can still return unknown on symbolic strings.
 
+In a `Rational` context the experimental reader evaluates signed decimal
+literals and powers of ten exactly. It follows Spock's `parse_decimal` by
+trimming trailing fractional zeros before checking the scale. Zero needs
+no power of ten. A nonzero value must fit the intermediate integer format
+and reduce to a signed 64-bit numerator and positive 64-bit denominator.
+
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie
 rounds away from zero. Comparing the magnitude of the remainder with the

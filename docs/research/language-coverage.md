@@ -1,6 +1,6 @@
 # Language coverage of the experimental source checker
 
-**Provisional Boat diagnostics on 2026-12-27 at [`a58baa1e3`](https://github.com/vrai-lang/vrai/tree/a58baa1e3dfc605ce54526561072003eacdf6742).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
+**Provisional Boat diagnostics on 2026-12-27 at [`06737a07a`](https://github.com/vrai-lang/vrai/tree/06737a07a4bd55958775fc66b3e332a672809e39).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
 
 Checked / catalogued by set · Combinations 2/13 · Core 14/434 · Extensions 1/8.
 
@@ -10,12 +10,12 @@ Each checked cell requires both a complete proof and a checked counterexample to
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | Core | Actions | 1 / 21 | 0 | 0 | 0 | 0 | 20 | [step.change](#stepchange) (checked) |
 | Core | Declarations | 1 / 24 | 0 | 0 | 0 | 0 | 23 | [Item.Const](#itemconst) (checked) |
-| Core | Expressions | 2 / 48 | 0 | 0 | 0 | 0 | 46 | [ExprKind.BitVec](#exprkindbitvec) (checked), [ExprKind.If](#exprkindif) (checked) |
+| Core | Expressions | 2 / 48 | 0 | 0 | 0 | 0 | 46 | [ExprKind.If](#exprkindif) (checked), [ExprKind.Rational](#exprkindrational) (checked) |
 | Core | Imports | 1 / 8 | 0 | 0 | 0 | 0 | 7 | [UseImports.Path](#useimportspath) (checked) |
-| Core | Library | 1 / 106 | 0 | 0 | 0 | 0 | 105 | [option.present](#optionpresent) (checked) |
+| Core | Library | 2 / 106 | 0 | 0 | 0 | 0 | 104 | [RationalOp.Mul](#rationalopmul) (checked), [option.present](#optionpresent) (checked) |
 | Core | Numbers | 1 / 65 | 0 | 0 | 0 | 0 | 64 | [ArithMode.Wrapping](#arithmodewrapping) (checked) |
 | Core | Operators | 3 / 29 | 0 | 0 | 0 | 0 | 26 | [BinaryOp.Div](#binaryopdiv) (checked), [BinaryOp.Mul](#binaryopmul) (checked), [BinaryOp.Rem](#binaryoprem) (checked) |
-| Core | Patterns | 2 / 17 | 0 | 0 | 0 | 0 | 15 | [PatternKind.BitVec](#patternkindbitvec) (checked), [PatternKind.Int](#patternkindint) (checked) |
+| Core | Patterns | 1 / 17 | 0 | 0 | 0 | 0 | 16 | [PatternKind.Int](#patternkindint) (checked) |
 | Core | Settings | 0 / 37 | 1 | 0 | 0 | 0 | 36 | [constraint.edge](#constraintedge) (unsupported) |
 | Core | Temporal | 1 / 52 | 0 | 2 | 0 | 0 | 49 | [branch.recover](#branchrecover) (checked), [chance.retry](#chanceretry) (partial), [fair.property](#fairproperty) (partial) |
 | Core | Types | 1 / 27 | 0 | 0 | 0 | 0 | 26 | [Type.Tuple](#typetuple) (checked) |
@@ -30,7 +30,7 @@ No cleared reference yet. Comparison uses the provisional pilot of 2026-12-27 at
 Retired IDs none.
 Lost checked pairs none.
 
-- untested → checked (12) · ArithMode.Wrapping, BinaryOp.Div, BinaryOp.Mul, BinaryOp.Rem, ExprKind.BitVec, ExprKind.If, Item.Const, PatternKind.BitVec, PatternKind.Int, Type.Tuple, UseImports.Path, flag.experimental-struct-lets
+- untested → checked (12) · ArithMode.Wrapping, BinaryOp.Div, BinaryOp.Mul, BinaryOp.Rem, ExprKind.If, ExprKind.Rational, Item.Const, PatternKind.Int, RationalOp.Mul, Type.Tuple, UseImports.Path, flag.experimental-struct-lets
 
 ## Open requests by cause
 
@@ -51,7 +51,7 @@ All 599 extracted symbols mapped, 0 unclassified within the scan. 89 crosswalk e
 
 See the [method and exclusions](../../ci/language_coverage/README.md) and [compact evidence](../../ci/language_coverage/snapshot.json). The examples vary context with source declarations only. These checks give no credit for Pipeline, the fixed 294, blind or large instances, scale, every-size families or invariant discovery. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.
 
-Boat collection took 531.8 seconds after the Rust builds. Peak child RSS was 1243.1 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
+Boat collection took 426.2 seconds after the Rust builds. Peak child RSS was 1267.8 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
 
 ## Paired requests
 
@@ -189,28 +189,6 @@ Integer halves of 0 and 1 are zero. The half of 2 is one.
 | [`residue_ok`](../../ci/language_coverage/values.spock#L49) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`residue_bad`](../../ci/language_coverage/values.spock#L54) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
-### ExprKind.BitVec
-
-**checked**. ExprKind / BitVec (`State::offset`). Both duties answered.
-
-Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`offset_ok`](../../ci/language_coverage/fixed.spock#L18) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`offset_bad`](../../ci/language_coverage/fixed.spock#L23) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### PatternKind.BitVec
-
-**checked**. PatternKind / BitVec (`State::endpoints`). Both duties answered.
-
-The signed patterns match -128 and -127. At 2 the value -126 falls through.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`endpoints_ok`](../../ci/language_coverage/fixed.spock#L25) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`endpoints_bad`](../../ci/language_coverage/fixed.spock#L30) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
 ### PatternKind.Int
 
 **checked**. PatternKind / Int (`State::matched`). Both duties answered.
@@ -232,6 +210,28 @@ Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2.
 |---|---|---|---|
 | [`paired_ok`](../../ci/language_coverage/values.spock#L63) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`paired_bad`](../../ci/language_coverage/values.spock#L68) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### ExprKind.Rational
+
+**checked**. ExprKind / Rational (`State::discounted`). Both duties answered.
+
+Adding -0.5 to 0 and 1 gives at most one half. At 2 the sum is three halves.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`discounted_ok`](../../ci/language_coverage/decimal.spock#L19) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`discounted_bad`](../../ci/language_coverage/decimal.spock#L24) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### RationalOp.Mul
+
+**checked**. RationalOp / Mul (`State::scaled`). Both duties answered.
+
+The rate 1.25e-1 is exactly one eighth. Multiplying by 2 exceeds the bound.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`scaled_ok`](../../ci/language_coverage/decimal.spock#L26) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`scaled_bad`](../../ci/language_coverage/decimal.spock#L31) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
 ### ArithMode.Wrapping
 

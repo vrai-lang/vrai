@@ -166,7 +166,15 @@ struct Receipt {
     model: String,
     requested: Vec<String>,
     #[serde(skip)]
-    safety: usize,
+    base_safety: Vec<String>,
+    #[serde(skip)]
+    inductive: Vec<String>,
+    #[serde(skip)]
+    steps: Vec<String>,
+    #[serde(skip)]
+    inductive_checked: bool,
+    #[serde(skip)]
+    steps_checked: bool,
     constraints: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<String>,
@@ -211,9 +219,15 @@ impl Answer {
         if code == 0 {
             checked.extend(receipt.requested.iter());
         } else if matches!(self.outcome, Outcome::SafetyOnly) {
-            // Projected claims cover safety. The kernel reports excluded
-            // settings by occurrence rather than individual property names.
-            checked.extend(receipt.requested.iter().take(receipt.safety));
+            // Projected claims cover safety. Only include inductive predicates or
+            // step properties when the audited claim actually covered them.
+            checked.extend(receipt.base_safety.iter());
+            if receipt.inductive_checked {
+                checked.extend(receipt.inductive.iter());
+            }
+            if receipt.steps_checked {
+                checked.extend(receipt.steps.iter());
+            }
         }
         row["checked"] = json!(checked);
         row["proved_scope"] = json!((code == 0).then_some(receipt.proof.scope));
@@ -265,14 +279,12 @@ fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
         Engine::Induction => "induction",
         Engine::Finite => "finite",
     };
-    if let Some(steps) = reply.result.claimed().and_then(|c| c.steps) {
-        // The fixed runner already compared these with Model::names.
-        receipt.safety += steps.names.len();
-    }
     if let Some(scope) = reply.result.claimed().and_then(|c| c.scope) {
         proof.omissions.extend(scope.omitted.iter().map(|(k, i)| format!("{k}@{i}")));
         proof.omissions.extend(scope.pending.iter().map(|(i, _, _)| format!("refinement@{i}")));
     }
+    receipt.steps_checked = reply.result.claimed().and_then(|c| c.steps).is_some();
+    receipt.inductive_checked = !proof.omissions.iter().any(|s| s.starts_with("inductive@"));
     let mut result = reply.reported();
     if matches!(outcome, Outcome::Refuted)
         && let Some(trace) = trace
@@ -299,6 +311,7 @@ enum FamilyResult {
     Safe {
         method: String,
         omissions: Vec<String>,
+        inductive: Vec<String>,
         steps: Vec<String>,
         detail: String,
         cpu: f64,
@@ -327,42 +340,57 @@ fn family(
     digest: &str,
     axis: &Axis,
     receipt: &mut Receipt,
+    expected_inductive: &[&str],
     expected_steps: &[&str],
 ) -> Result<Answer> {
     let response = FamilyReply::read(bytes, digest, axis)?;
     receipt.request = Some(digest.into());
     let proof = &mut receipt.proof;
-    let (method, omissions, detail, cpu, peak, witness) = match response {
-        FamilyResult::Open { reason } => return Ok(Answer::open(reason)),
-        FamilyResult::Safe { method, omissions, steps, detail, cpu, peak } => {
-            if omissions.iter().any(|o| o.starts_with("step_properties@")) {
-                ensure!(steps.is_empty(), "omitted step also claimed");
-            } else {
-                ensure!(
-                    steps.len() == expected_steps.len()
-                        && steps
-                            .iter()
-                            .zip(expected_steps)
-                            .all(
-                                |(name, full)| name.rsplit("::").next() == full.rsplit("::").next()
-                            ),
-                    "family step properties drift"
-                );
-                receipt.safety += steps.len();
+    let (method, omissions, detail, cpu, peak, witness) =
+        match response {
+            FamilyResult::Open { reason } => return Ok(Answer::open(reason)),
+            FamilyResult::Safe { method, omissions, inductive, steps, detail, cpu, peak } => {
+                if omissions.iter().any(|o| o.starts_with("inductive@")) {
+                    ensure!(inductive.is_empty(), "omitted inductive also claimed");
+                } else {
+                    ensure!(
+                        inductive.len() == expected_inductive.len()
+                            && inductive
+                                .iter()
+                                .zip(expected_inductive)
+                                .all(|(name, full)| name.rsplit("::").next()
+                                    == full.rsplit("::").next()),
+                        "family inductive drift"
+                    );
+                    receipt.inductive_checked = true;
+                }
+                if omissions.iter().any(|o| o.starts_with("step_properties@")) {
+                    ensure!(steps.is_empty(), "omitted step also claimed");
+                } else {
+                    ensure!(
+                        steps.len() == expected_steps.len()
+                            && steps
+                                .iter()
+                                .zip(expected_steps)
+                                .all(|(name, full)| name.rsplit("::").next()
+                                    == full.rsplit("::").next()),
+                        "family step properties drift"
+                    );
+                    receipt.steps_checked = true;
+                }
+                (method, omissions, detail, cpu, peak, None)
             }
-            (method, omissions, detail, cpu, peak, None)
-        }
-        FamilyResult::Violation { method, omissions, detail, cpu, peak, witness } => {
-            ensure!(
-                axis.high.is_some()
-                    && method == "induction"
-                    && witness["trace"].as_array().is_some_and(|t| !t.is_empty())
-                    && !witness["failure"].is_null(),
-                "invalid family witness"
-            );
-            (method, omissions, detail, cpu, peak, Some(witness))
-        }
-    };
+            FamilyResult::Violation { method, omissions, detail, cpu, peak, witness } => {
+                ensure!(
+                    axis.high.is_some()
+                        && method == "induction"
+                        && witness["trace"].as_array().is_some_and(|t| !t.is_empty())
+                        && !witness["failure"].is_null(),
+                    "invalid family witness"
+                );
+                (method, omissions, detail, cpu, peak, Some(witness))
+            }
+        };
     proof.method = match method.as_str() {
         "symbolic-preservation" => "symbolic-preservation",
         "cutoff-enumeration" if axis.high.is_none() && detail.contains("bound=") => {
@@ -372,7 +400,7 @@ fn family(
         _ => anyhow::bail!("family method drift"),
     };
     proof.omissions.extend(omissions);
-    let incomplete = proof.omissions.iter().any(|s| !s.starts_with("inductive@"));
+    let incomplete = !proof.omissions.is_empty();
     let outcome = if witness.is_some() {
         Outcome::Refuted
     } else if incomplete {
@@ -428,7 +456,9 @@ fn kernel(
     }
     let request = json!({"graph":graph(input,&receipt.model)?,"model":receipt.model,"axis":axis});
     let (bytes, digest) = invoke(run, &request, "family.py")?;
-    family(&bytes, &digest, axis, receipt, &read.names())
+    let expected_inductive: Vec<&str> =
+        read.program.model.inductive.iter().map(|id| read.name(*id)).collect();
+    family(&bytes, &digest, axis, receipt, &expected_inductive, &read.names())
 }
 
 // Remove exactly the selected bindings from the inheritance chain in memory.
@@ -533,13 +563,23 @@ fn execute(
         return Ok(Answer::open("assumptions alone give no state proof"));
     }
     receipt.constraints = spock_report::smt_assumed(p);
-    receipt.requested.push("fault freedom".into());
+    receipt.base_safety.push("fault freedom".into());
     if p.model.deadlock {
-        receipt.requested.push("deadlock freedom".into());
+        receipt.base_safety.push("deadlock freedom".into());
     }
-    receipt.requested.extend(p.model.invariants.iter().map(|id| read.name(*id).to_owned()));
-    receipt.safety = receipt.requested.len();
-    receipt.requested.extend(read.names().into_iter().map(str::to_owned));
+    receipt.base_safety.extend(p.model.invariants.iter().map(|id| read.name(*id).to_owned()));
+    for &id in &p.model.inductive {
+        if !p.model.invariants.contains(&id) {
+            let name = read.name(id).to_owned();
+            if !receipt.inductive.contains(&name) {
+                receipt.inductive.push(name);
+            }
+        }
+    }
+    receipt.steps.extend(read.names().into_iter().map(str::to_owned));
+    receipt.requested.extend(receipt.base_safety.iter().cloned());
+    receipt.requested.extend(receipt.inductive.iter().cloned());
+    receipt.requested.extend(receipt.steps.iter().cloned());
     receipt.requested.extend(p.model.properties.iter().map(|v| v.name.clone()));
     receipt.requested.extend((0..p.model.fairness.len()).map(|i| format!("fairness@{i}")));
     receipt.requested.extend((0..p.model.refinements.len()).map(|i| format!("refinement@{i}")));
@@ -603,7 +643,11 @@ pub(crate) fn run(
         },
         model: suite.model.clone().unwrap_or_default(),
         requested: Vec::new(),
-        safety: 0,
+        base_safety: Vec::new(),
+        inductive: Vec::new(),
+        steps: Vec::new(),
+        inductive_checked: false,
+        steps_checked: false,
         constraints: Vec::new(),
         request: None,
     };
@@ -625,6 +669,7 @@ mod tests {
             result: FamilyResult::Safe {
                 method: "induction".into(),
                 omissions: vec![],
+                inductive: vec![],
                 steps: vec![],
                 detail: "safety".into(),
                 cpu: 0.1,
@@ -643,5 +688,108 @@ mod tests {
         ] {
             assert!(FamilyReply::read(&bytes, "requested", &other).is_err(), "{other:?}");
         }
+    }
+
+    #[test]
+    fn omitted_inductive_stays_incomplete_and_requires_matching_claim_when_covered() {
+        let axis = Axis { name: "Key".into(), low: 1, high: None, unset: false };
+        let make_receipt = || Receipt {
+            proof: ProofScope {
+                scope: Scope::Every,
+                backend: "kernel",
+                method: "none",
+                varying: Vec::new(),
+                fixed: BTreeMap::new(),
+                assumptions: Vec::new(),
+                omissions: Vec::new(),
+            },
+            model: "pair".into(),
+            requested: vec!["fault freedom".into(), "State::bad".into()],
+            base_safety: vec!["fault freedom".into()],
+            inductive: vec!["State::bad".into()],
+            steps: Vec::new(),
+            inductive_checked: false,
+            steps_checked: false,
+            constraints: Vec::new(),
+            request: None,
+        };
+        let omitted = FamilyReply {
+            request: "req".into(),
+            axis: Axis { name: "Key".into(), low: 1, high: None, unset: false },
+            result: FamilyResult::Safe {
+                method: "symbolic-preservation".into(),
+                omissions: vec!["inductive@3".into()],
+                inductive: vec![],
+                steps: vec![],
+                detail: "symbolic-preservation (control cases=1)".into(),
+                cpu: 0.1,
+                peak: 12.0,
+            },
+        };
+        let mut receipt = make_receipt();
+        let ans = family(
+            &serde_json::to_vec(&omitted).unwrap(),
+            "req",
+            &axis,
+            &mut receipt,
+            &["State::bad"],
+            &[],
+        )
+        .unwrap();
+        assert!(matches!(ans.outcome, Outcome::SafetyOnly));
+        assert!(!receipt.inductive_checked);
+        assert_eq!(receipt.proof.omissions, vec!["inductive@3"]);
+
+        let forged = FamilyReply {
+            request: "req".into(),
+            axis: Axis { name: "Key".into(), low: 1, high: None, unset: false },
+            result: FamilyResult::Safe {
+                method: "symbolic-preservation".into(),
+                omissions: vec![],
+                inductive: vec![],
+                steps: vec![],
+                detail: "symbolic-preservation (control cases=1)".into(),
+                cpu: 0.1,
+                peak: 12.0,
+            },
+        };
+        let mut receipt = make_receipt();
+        assert!(
+            family(
+                &serde_json::to_vec(&forged).unwrap(),
+                "req",
+                &axis,
+                &mut receipt,
+                &["State::bad"],
+                &[],
+            )
+            .is_err()
+        );
+
+        let covered = FamilyReply {
+            request: "req".into(),
+            axis: Axis { name: "Key".into(), low: 1, high: None, unset: false },
+            result: FamilyResult::Safe {
+                method: "symbolic-preservation".into(),
+                omissions: vec![],
+                inductive: vec!["bad".into()],
+                steps: vec![],
+                detail: "symbolic-preservation (control cases=1)".into(),
+                cpu: 0.1,
+                peak: 12.0,
+            },
+        };
+        let mut receipt = make_receipt();
+        let ans = family(
+            &serde_json::to_vec(&covered).unwrap(),
+            "req",
+            &axis,
+            &mut receipt,
+            &["State::bad"],
+            &[],
+        )
+        .unwrap();
+        assert!(matches!(ans.outcome, Outcome::Proved));
+        assert!(receipt.inductive_checked);
     }
 }

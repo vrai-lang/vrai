@@ -1,0 +1,31 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn discounted(self) -> Bool {
+        let debit: Rational = -0.5;
+        self.n.to_rational() + debit <= Rational::new(1, 2)
+    }
+
+    fn scaled(self) -> Bool {
+        let rate: Rational = 1.25e-1;
+        self.n.to_rational() * rate <= Rational::new(1, 8)
+    }
+}
+
+model discounted_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::discounted];
+}
+model discounted_bad { ..discounted_ok; next = State::jump; }
+
+model scaled_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::scaled];
+}
+model scaled_bad { ..scaled_ok; next = State::jump; }

@@ -100,6 +100,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
     ("branching",p.branching.isSome), ("forks",toJson forks), ("forked",p.branching.isSome && p.failure.isSome),
     ("chances",p.chances.isSome), ("odds",toJson odds), ("unlikely",p.chances.isSome && p.failure.isSome),
     ("confined",p.confined.isSome), ("within",toJson within),
+    ("responsePieces",!within.isEmpty && p.states > searchable),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
     ("fairPieces",!keeping.isEmpty && p.states > searchable),
     ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
@@ -637,6 +638,20 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
   | .refinement tr f => if c.selected.contains f.at_ then some ⟨s.model,f,tr⟩ else none
   | _ => none
 
+/-- A lower bound on the arcs of the one-piece product, before enumerating its truth vectors.
+    For a conjunction of recurrence and response properties, guess false for every inner
+    "always not q". Every outer body is then true at every state. Any constant choice for
+    the outer bits except all true gives a viable false start and carries along every step.
+    Each such choice therefore needs at least the stutter arc at every reachable state. -/
+private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
+  let parts := f.conjuncts
+  if parts.all (fun
+    | .always (.eventually q) => q.still
+    | .leadsTo p q => p.still && q.still
+    | _ => false) then
+    (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
+  else 0
+
 /-- The same bounded search for either reading of fairness. Only the statewise
     checker may use these proofs, since the arcs describe the quotient. -/
 private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
@@ -644,6 +659,9 @@ private def layered (c : TemporalContext) (states : List V) (holding : List F0.V
     List (Occurrence × Json) :=
   let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
   holding.filterMap fun j => do
+    -- Even a one-state quotient cannot fit an oversized conjunction.
+    -- Skip it before constructing truth vectors, without dropping siblings.
+    guard (requiredArcs j.form (Thunk.mk fun _ => 1) ≤ arcs)
     let p ← proof j
     guard (p.arcs.length ≤ arcs)
     pure (j.at_, p.toJson)
@@ -715,12 +733,7 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   if states.length > searchable then
     if holding.isEmpty && !keeping.any (!·.2.isEmpty) then
       return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
-    let proofs := if holding.isEmpty then [] else
-      let proof := F0.V11.Search.Linear.layeredProofs c states searchable
-      holding.filterMap fun j => do
-        let p ← proof j
-        guard (p.arcs.length ≤ arcs)
-        pure (j.at_, p.toJson)
+    let proofs := if holding.isEmpty then [] else layered c states holding
     let requests := match keeping with
       | some (f, rs) => quotientRequests f states rs
       | none => []
@@ -951,8 +964,24 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
   -- The way to a state or a step is found here, from all of the states, and so is a proof from few of them.
-  if states.isEmpty || failing.isEmpty && states.length > searchable then
-    return ← skipped (noSearch states.length) c.standings
+  if states.isEmpty then return ← skipped (noSearch states.length) c.standings
+  if failing.isEmpty && states.length > searchable then
+    let mut pending := []
+    let mut gaps : List String := []
+    for j in c.judged do
+      unless word j.at_ == "holds" do continue
+      match F0.V11.Search.responsesQ c states j searchable arcs with
+      | .ok ds => pending := (j.at_, ds) :: pending
+      | .error e => gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
+    if pending.isEmpty then
+      return ← skipped (String.intercalate ", " (noSearch states.length :: gaps.reverse)) c.standings
+    let some ways := F0.V11.Search.routesQ searchable arcs c states
+      | return ← skipped "no fair continuation found from every admitted state" c.standings
+    let some ms ← sample s states.toArray | return false
+    let kept := pending.reverse.map fun (k, ds) => (k, (F0.V11.KeptQ.mk ways ds).toJson)
+    write "confined.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
+    certify (claim (.holds (kept.map (·.1)))) ⟨model,none,ordered s states⟩ ms
+    return true
   let trails := F0.V11.Search.trails c.context
   for j in failing do
     if let some tr := F0.V11.Search.exitOf c trails j then
@@ -998,20 +1027,6 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
       unless n.commits model steps.context do refuse "unsupported source: a step that can take an operation back"
     return { s with maps := some (maps,xs.map (·.1)) }
   | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
-
-/-- A lower bound on the arcs of the one-piece product, before enumerating its truth vectors.
-    For a conjunction of recurrence and response properties, guess false for every inner
-    "always not q". Every outer body is then true at every state. Any constant choice for
-    the outer bits except all true gives a viable false start and carries along every step.
-    Each such choice therefore needs at least the stutter arc at every reachable state. -/
-private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
-  let parts := f.conjuncts
-  if parts.all (fun
-    | .always (.eventually q) => q.still
-    | .leadsTo p q => p.still && q.still
-    | _ => false) then
-    (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
-  else 0
 
 /-- Check each recurring duty from every state. The bound is for the sum
 over the original property, including all the instances of a binder. -/
@@ -1087,27 +1102,22 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   if large && !responses then
     let rs := c.fair.judged.filter (word ·.refined.at_ == "holds")
     let requests := quotientRequests c.fair states rs
-    if !requests.isEmpty then
-      let some ms ← sample s states.toArray | return false
-      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
-      let s := claim (.holds [] (requests.map (·.1)))
-      certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
-      return true
-    -- One state predicate under eventually needs only one temporal bit.
-    let holding := c.judged.filter fun j => word j.at_ == "holds" && match j.form with
-      | .eventually p => p.still
-      | _ => false
-    if holding.isEmpty then
+    let holding := c.judged.filter (word ·.at_ == "holds")
+    let proofs := if holding.isEmpty then [] else layered c.temporal states holding (byEnabled := true)
+    if proofs.isEmpty && requests.isEmpty then
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
-      return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks
-    let proofs := layered c.temporal states holding (byEnabled := true)
-    if proofs.isEmpty then
-      let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
-      return ← skipped (unread s.plan s.model s!"{noSearch states.length}, no layered proof selected" ks) c.asks
+      let why := if holding.isEmpty && rs.isEmpty then noSearch states.length
+        else if !holding.isEmpty && !rs.isEmpty then s!"{noSearch states.length}, no layered proof or fair quotient selected"
+        else if !holding.isEmpty then s!"{noSearch states.length}, no layered proof selected"
+        else s!"{noSearch states.length}, no fair quotient selected"
+      return ← skipped (unread s.plan s.model why ks) c.asks
     let some ms ← sample s states.toArray | return false
-    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
-    let s := claim (.holds (proofs.map (·.1)) [])
-    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms true
+    if !proofs.isEmpty then
+      write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+    if !requests.isEmpty then
+      write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
+    let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
+    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
     return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then

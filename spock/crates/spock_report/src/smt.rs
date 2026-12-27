@@ -41,6 +41,17 @@ pub fn smt_unchecked(program: &Program) -> Vec<String> {
     if program.model.deadlock {
         out.push("deadlock".to_owned());
     }
+    if !program.model.covers.is_empty() {
+        out.push("covers".to_owned());
+    }
+    if program.model.view.is_some() {
+        out.push("view".to_owned());
+    }
+    for (i, r) in program.model.refinements.iter().enumerate() {
+        if r.images.is_none() {
+            out.push(format!("refinement@{i}"));
+        }
+    }
     for prop in &program.model.properties {
         if !temporal_is_smt_safety(&prop.formula) {
             out.push(prop.name.clone());

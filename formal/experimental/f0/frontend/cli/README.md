@@ -488,9 +488,15 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
   12 processes at once. A search tree becomes up to 64 subtrees, four at a
-  time, because each needs more memory. `Slots` modules write the hints for the
-  slices and are not imported. No proof imports a search, the module that
-  writes hints or the reader of engine traces.
+  time, because each needs more memory. With suffix proofs each subtree
+  checks closure, step properties, refinement maps and temporal products
+  together. Products take the shared temporal context directly so the kernel
+  can reuse the successors and fairness marks for the same state and step.
+  `EachState.atIndex` extracts closure, steps and refinement.
+  `provesBehavior_of_each` extracts each suffix proof for the same tree.
+  `Slots` modules write the hints for the slices and are not imported.
+  No proof imports a search, the module that writes hints or the reader of
+  engine traces.
 * [Audit](Audit.lean) uses [Release](Release.lean) to re-read the inputs,
   restate the claim from them and check the theorem against it. It rebuilds
   the result packet, and excludes legacy imports, search and hint dependencies
@@ -559,12 +565,14 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
   finite evidence for a temporal replay. With expanded fairness the experimental selector can also use this
-  search for `eventually(P)` where `P` reads one state. It separates stutters by the enabled fairness instances
+  search for state-based temporal properties. It separates stutters by the enabled fairness instances
   so states that enable different actions cannot create an artificial fair loop.
-  Above the search threshold, a fair refinement certificate takes priority.
-  Only when no such certificate is selected does the expanded fairness route
-  try layered eventualities. It checks each occurrence separately and leaves
-  other obligations open. See the `temporal_quotient` and `layered_behavior` groups of `just exercise-some`.
+  Above the search threshold, the selector can prove layered properties and fair refinements
+  together. It checks each occurrence separately and leaves unsupported obligations open; if the
+  combined attempt fails or hits a resource limit, fallback retries fair refinements alone first and
+  then temporal properties alone before dropping both.
+  See the `temporal_quotient`, `layered_behavior` and `layered_behavior_temporal` groups of
+  `just exercise-some`.
 * For a larger closure with a fair refinement, the experimental selector looks
   for a path from every state to a fair stutter. For each target clause it
   groups states on steps that can avoid the clause. If the smaller graph
@@ -573,6 +581,15 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   each concrete marked edge in pieces and checks the proposed order under
   the existing fair refinement or behavior claim. A cycle in the smaller
   graph cannot refute the request. See `just exercise-some` group `fair_quotient`.
+* With expanded fairness the selector can also try a conjunction of `leads_to(P, Q)` responses with
+  state predicates. Before building a layered product, the selector skips a conjunction of
+  recurrence or response formulas if its minimum arc count on even one state exceeds the
+  proof budget. Other properties and fair refinements remain eligible. See `layered_budget`.
+  When changes can cycle, it groups states by atom values and stutter marks alone.
+  Each concrete state must have a path to a stutter where every fair action is disabled for this search
+  to supply a continuation. The product checks the entire property, including every quantified instance.
+  Other occurrences can remain open. See the `temporal_quotient`, `layered_behavior` and `cyclic_response`
+  groups of `just exercise-some`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.

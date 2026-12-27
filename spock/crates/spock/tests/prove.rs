@@ -982,3 +982,243 @@ model safe { ..open; const START = 1; }
     assert_eq!(safe["proved_scope"], "instance");
     assert_eq!(safe["checked"], safe["requested"]);
 }
+
+#[cfg(feature = "experimental-source-certificate")]
+#[test]
+fn smt_checks_refinement_images_exhaustive_enabled_and_invariant_well_definedness() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let refine_fault = write_spec(
+        &dir,
+        "refine_fault.spock",
+        r#"
+struct Abs { x: Int }
+impl Abs {
+    action init() -> Abs { Abs { x: 0 } }
+    action next(self) -> Abs { any { self, Abs { x: 1 / 0 } } }
+}
+spec high {
+    init = Abs::init;
+    next = Abs::next;
+}
+const N: Nat;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x == 0 }
+    fn as_abs(self) -> Abs { Abs { x: self.x } }
+}
+model m {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    refines = [high via State::as_abs];
+    deadlock = false;
+}
+"#,
+    );
+    let refine_init_fault = write_spec(
+        &dir,
+        "refine_init_fault.spock",
+        r#"
+struct Abs { x: Int }
+impl Abs {
+    action init() -> Abs { any { Abs { x: 0 }, Abs { x: 1 / 0 } } }
+    action next(self) -> Abs { self }
+}
+spec high {
+    init = Abs::init;
+    next = Abs::next;
+}
+const N: Nat;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x == 0 }
+    fn as_abs(self) -> Abs { Abs { x: self.x } }
+}
+model m {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    refines = [high via State::as_abs];
+    deadlock = false;
+}
+"#,
+    );
+    let sym_enabled_fault = write_spec(
+        &dir,
+        "sym_enabled_fault.spock",
+        r#"
+type A;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action act(self) -> State { any { self, State { x: 1 / 0 } } }
+    action next(self) -> State { self }
+    fn inv(self) -> Bool { enabled(self.act()) }
+}
+model m {
+    type A = {a1, a2};
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv];
+    symmetry = [A];
+    deadlock = false;
+}
+"#,
+    );
+    let same_smt_fault = write_spec(
+        &dir,
+        "same_smt_fault.spock",
+        r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn triv(self) -> Bool { true }
+    fn boom(self) -> Bool { let _ = 1 / 0; true }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    inductive = [State::triv];
+    invariants = [State::boom];
+    deadlock = false;
+}
+"#,
+    );
+    let refine_clean = write_spec(
+        &dir,
+        "refine_clean.spock",
+        r#"
+struct Abs { x: Int }
+impl Abs {
+    action init() -> Abs { Abs { x: 0 } }
+    action next(self) -> Abs { any { self, Abs { x: self.x } } }
+}
+spec high {
+    init = Abs::init;
+    next = Abs::next;
+}
+const N: Nat;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x == 0 }
+    fn as_abs(self) -> Abs { Abs { x: self.x } }
+}
+model m {
+    const N = 2;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    refines = [high via State::as_abs];
+    deadlock = false;
+}
+"#,
+    );
+
+    // Every faulting case must fail ordinary `spock check` (exit 150) and fail SMT proofs.
+    for (spec, vary) in [
+        (&refine_fault, Some("N")),
+        (&refine_init_fault, Some("N")),
+        (&sym_enabled_fault, None),
+        (&same_smt_fault, None),
+    ] {
+        let checked =
+            spock().args(["check", spec, "--model", "m", "--json", "--no-cache"]).output().unwrap();
+        assert_eq!(checked.status.code(), Some(150), "{spec}: {checked:?}");
+
+        let plain = spock()
+            .args(["prove", "--local", "--json", "--no-cache", spec, "--model", "m"])
+            .output()
+            .unwrap();
+        assert_ne!(plain.status.code(), Some(0), "plain prove false proof on {spec}: {plain:?}");
+
+        let symbolic = spock()
+            .args(["check", "--symbolic", "--depth", "2", spec, "--model", "m", "--json"])
+            .output()
+            .unwrap();
+        assert_ne!(
+            symbolic.status.code(),
+            Some(0),
+            "symbolic check false proof on {spec}: {symbolic:?}"
+        );
+
+        let fixed = spock()
+            .args([
+                "prove",
+                "--local",
+                "--json",
+                "--no-cache",
+                "--backend",
+                "smt",
+                spec,
+                "--model",
+                "m",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(fixed.status.code(), Some(15), "fixed smt on {spec}: {fixed:?}");
+        let row: Value = serde_json::from_slice(&fixed.stdout).unwrap();
+        assert_eq!(row["status"], "incomplete", "{spec}: {row}");
+        assert!(row["proved_scope"].is_null(), "{spec}: {row}");
+        assert!(row["result"]["failed"].as_u64().unwrap() > 0, "{spec}: {row}");
+
+        if let Some(axis) = vary {
+            let ranged = spock()
+                .args([
+                    "prove",
+                    "--local",
+                    "--json",
+                    "--no-cache",
+                    "--backend",
+                    "smt",
+                    "--vary",
+                    axis,
+                    spec,
+                    "--model",
+                    "m",
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(ranged.status.code(), Some(15), "vary smt on {spec}: {ranged:?}");
+            let row: Value = serde_json::from_slice(&ranged.stdout).unwrap();
+            assert_eq!(row["status"], "incomplete", "{spec}: {row}");
+            assert!(row["proved_scope"].is_null(), "{spec}: {row}");
+            assert!(row["result"]["failed"].as_u64().unwrap() > 0, "{spec}: {row}");
+        }
+    }
+
+    // Positive control: a fault-free refinement still proves with zero omissions on SMT.
+    for extra in [&[][..], &["--vary", "N"][..]] {
+        let ok = spock()
+            .args([
+                "prove",
+                "--local",
+                "--json",
+                "--no-cache",
+                "--backend",
+                "smt",
+                &refine_clean,
+                "--model",
+                "m",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(ok.status.code(), Some(0), "{extra:?}: {ok:?}");
+        let row: Value = serde_json::from_slice(&ok.stdout).unwrap();
+        assert_eq!(row["status"], "proved", "{row}");
+        assert!(row["omissions"].as_array().unwrap().is_empty(), "{row}");
+        assert!(row["checked"].as_array().unwrap().iter().any(|c| c == "refinement@0"), "{row}");
+    }
+}

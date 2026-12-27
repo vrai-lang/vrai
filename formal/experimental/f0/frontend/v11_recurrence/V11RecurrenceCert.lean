@@ -110,42 +110,6 @@ theorem recurrent {c : ConfinedContext} {r : Rule} (check : ∀ v, c.context.Wit
       exact False.elim (disjoint_sound (w := σ (m + 1)) sep fun j hj =>
         (tail m (Nat.le_trans (Nat.le_max_left _ _) ge) j hj).resolve_left step)
 
-/-- The check of closesQ, split by reachable state for kernel replay. -/
-def route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
-  (ways.find v).any (leadsQ c ways v)
-
-theorem continuation {c : ConfinedContext} {ways : Map Way}
-    (h : ∀ v, c.context.Within v → route c ways v = true)
-    (v : V) (hv : c.context.Within v) : c.Continues v := by
-  have atState : ∀ n v (x : Way), c.context.Within v → ways.find v = some x →
-      x.left = n → c.Continues v := by
-    intro n
-    induction n using Nat.strongRecOn with
-    | ind n ih =>
-      intro v x within found rank
-      have ok := h v within
-      simp only [route, found, Option.any_some] at ok
-      cases x with
-      | loop l =>
-        simp only [leadsQ, Bool.and_eq_true] at ok
-        obtain ⟨⟨stem, head⟩, fair⟩ := ok
-        obtain ⟨runs, fair⟩ := ConfinedContext.fairly_sound fair
-        refine ⟨l.run, ?_, runs, fair⟩
-        rw [Loop.run, List.isEmpty_iff.mp stem, ← same_iff.mp head]
-        simp [Loop.after]
-      | step m w =>
-        simp only [leadsQ, Bool.and_eq_true] at ok
-        obtain ⟨go, next⟩ := ok
-        have edge := mem_onward.mp (mem_iff.mp go)
-        split at next
-        · rename_i y ey
-          subst n
-          exact (ih y.left (Nat.blt_eq.mp next) w y (within.step edge.1 edge.2) ey rfl).before (.inr edge)
-        · cases next
-  cases found : ways.find v with
-  | none => have := h v hv; simp [route, found] at this
-  | some x => exact atState _ v x hv found rfl
-
 theorem checked {g m scope c k r all ways}
     (bound : BoundQ g m scope c) (read : readRule g m c k = some r)
     (free : c.refined.steps.properties = [] ∧ c.refined.refined = [])

@@ -38,8 +38,9 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
          *(f"{FRONTEND}/statement_v11/{name}" for name in (
              "p1.json", "p1_assume.json", "p1_behavior.json", "p1_branch.json", "p1_compose.json",
              "p1_confined.json", "p1_fair_refine.json", "p1_omission.json", "p1_orbit.json", "p1_past.json",
-             "p1_placed_behavior.json", "p1_prob.json", "p1_ranking.json", "p1_refine.json", "p1_step.json",
+             "p1_placed_behavior.json", "p1_prob.json", "p1_ranking.json", "p1_spec_rank.json", "p1_refine.json", "p1_step.json",
              "p1_temporal.json", "p1_inductive.json", "p1_hidden.json", "p1_progress.json", "p1_continuation.json")),
+         *(f"{FRONTEND}/v11_ranked_map/{name}.py" for name in ("spec_run", "ranked", "declared")),
          "ci/coverage_guard/observe.py",
          # The automatic proposer, and the parts of the proof engine's lanes that it runs. No table is among them.
          *(f"{FRONTEND}/v11_sym/auto/{name}.py" for name in ("propose", "policy", "syntax", "laws", "pairs", "guards",
@@ -54,6 +55,7 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
          "formal/experimental/f0/cache_build.py"}
 # Where the binary chooses what to ask for. Its tests are at the end.
 REQUESTS = "spock/crates/spock/src/source_certificate.rs"
+SELECTORS = (REQUESTS, "spock/crates/spock/src/source_certificate/spec_rank.rs")
 # Tables with a row for each model, for the tests of single lanes. No answer of the CLI may come from one.
 LANE_TABLES = [f"{FRONTEND}/{name}" for name in ("v11_cert/models.tsv", "v11_progress/targets.tsv", "v11_sym/targets.tsv")]
 # Where the models are that coverage is counted over, and how each is declared.
@@ -207,7 +209,7 @@ def known(code: dict[str, str], specs: dict[str, bytes]) -> list[str]:
         found += [f"{path}: the digest of {digests[x]}" for x in sorted(digests.keys() & written)]
         if len(quoted := sorted((models - WORDS.keys()) & set(CELLS.split(text)))) > 1:
             found.append(f"{path}: the models {', '.join(quoted)} (a word that is no model here needs a reason in WORDS)")
-        if path == REQUESTS and (more := re.findall(r"include(?:_str|_bytes)?!", text)):
+        if path in SELECTORS and (more := re.findall(r"include(?:_str|_bytes)?!", text)):
             found.append(f"{path}: {more[0]} brings in a file that is not looked at")
     return found
 
@@ -215,7 +217,7 @@ def known(code: dict[str, str], specs: dict[str, bytes]) -> list[str]:
 def route(allowed: set[str]) -> dict[str, str]:
     """The code that every request passes through."""
     code = {path: (ROOT / path).read_text() for path in allowed}
-    return code | {REQUESTS: (ROOT / REQUESTS).read_text().split("#[cfg(test)]\nmod ")[0]}
+    return code | {path: (ROOT / path).read_text().split("#[cfg(test)]\nmod ")[0] for path in SELECTORS}
 
 
 def specs() -> dict[str, bytes]:

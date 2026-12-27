@@ -43,6 +43,32 @@ class Routing(unittest.TestCase):
                                                induced=induced, searched=searched)
         return self.check["check"](REQUEST | request)
 
+    def test_spec_wrapper_limits_leave_the_ordinary_route_available(self) -> None:
+        full = said("verified-full", "induction")
+        for error in (MemoryError(), subprocess.TimeoutExpired("spec_run", 1)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as tmp:
+                log = Path(tmp) / "attempts"
+                with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                    self.check["check"].__globals__.update(writer=lambda *_: Path("/unused"),
+                                                           limited=mock.Mock(side_effect=error))
+                    self.assertEqual(self.route(full, said("verified-full"), spec_rank=True,
+                                                graph={"files": [], "inductive": []}), full)
+                self.assertIn(type(error).__name__, log.read_text())
+
+    def test_optimized_spec_controls_cannot_pass_on_unverified_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "spock"
+            stub.write_text("""#!/bin/sh
+echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_rank":{}}}'
+""")
+            stub.chmod(0o700)
+            for name in ("spec_command", "spec_controls"):
+                script = HERE.parent / "v11_ranked_map" / (name + ".py")
+                run = subprocess.run([sys.executable, "-B", script, stub], capture_output=True, text=True,
+                                     env=dict(os.environ, PYTHONOPTIMIZE="2"))
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("require assertions", run.stderr)
+
     def test_every_model_is_offered_to_the_proposer_and_a_full_proof_ends_there(self) -> None:
         full = said("verified-full", "induction")
         for engine in (None, {"certificate": {}}, {"large": True}):
@@ -62,6 +88,19 @@ class Routing(unittest.TestCase):
         # A word without a behavior shows no failure.
         self.asked.clear()
         self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
+
+    def test_unproved_response_slices_leave_the_safety_projection_available(self) -> None:
+        projection = said("verified-projected", "finite", "properties", "fairness")
+        search = self.check["searched"]
+        for failure in ["Confine0Data failed", "Confine1At010 failed", "Confine0 failed"]:
+            def attempt(lean, lib, request, *args, **kwargs):
+                if "temporal" in request["engine"]:
+                    return dict(status="unverified", reason=failure)
+                return projection
+
+            search.__globals__["attempt"] = attempt
+            engine = dict(temporal=dict(answers=["holds"]), certificate={})
+            self.assertEqual(search(Path("lean"), Path("lib"), REQUEST | dict(engine=engine)), projection)
 
     def test_history_proof_can_strengthen_a_projection_or_fall_back_to_it(self) -> None:
         engine = dict(large=True, history=True)
@@ -171,6 +210,69 @@ class Routing(unittest.TestCase):
         self.assertIn("conflicting evidence", found["reason"])
 
 
+class FiniteFallback(unittest.TestCase):
+    def run_searched(self, engine: dict, outcomes: dict[tuple[bool, bool], dict]) -> tuple[dict, list[tuple[bool, bool]]]:
+        check = runpy.run_path(str(HERE / "check.py"))
+        tried: list[tuple[bool, bool]] = []
+
+        def fake_attempt(lean: Path, lib: Path, req: dict, digest: str | None = None,
+                         plain: bool = False, routes: list[str] | None = None, **_: object) -> dict:
+            eng = req.get("engine") or {}
+            key = ("fair" in eng, "temporal" in eng)
+            tried.append(key)
+            return outcomes[key]
+
+        check["searched"].__globals__["attempt"] = fake_attempt
+        result = check["searched"](Path("lean"), Path("lib"), REQUEST | dict(engine=engine))
+        return result, tried
+
+    def test_fair_refinement_is_kept_when_layered_temporal_replay_fails(self) -> None:
+        engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
+        fair_kept = said("verified-projected", "finite", "properties", "fairness")
+        fair_kept["refinements"] = [dict(open=False)]
+        plain = said("verified-projected", "finite", "properties", "fairness", "refines")
+        for reason in ("Product0At0000 failed", "WaysAt0000 failed", "resource timeout", "resource limit"):
+            with self.subTest(reason=reason):
+                failed = dict(status="unverified", reason=reason, scope=None)
+                result, tried = self.run_searched(engine, {
+                    (True, True): failed,
+                    (True, False): fair_kept,
+                    (False, True): failed,
+                    (False, False): plain,
+                })
+                self.assertIs(result, fair_kept)
+                self.assertEqual(tried, [(True, True), (True, False)])
+
+    def test_temporal_property_is_kept_when_fair_refinement_fails(self) -> None:
+        engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
+        temporal_kept = said("verified-projected", "finite", "refines", "fairness")
+        plain = said("verified-projected", "finite", "properties", "fairness", "refines")
+        for reason in ("Fair0 failed", "Stations0 failed", "resource timeout", "resource limit"):
+            with self.subTest(reason=reason):
+                failed = dict(status="unverified", reason=reason, scope=None)
+                result, tried = self.run_searched(engine, {
+                    (True, True): failed,
+                    (True, False): failed,
+                    (False, True): temporal_kept,
+                    (False, False): plain,
+                })
+                self.assertIs(result, temporal_kept)
+                self.assertEqual(tried, [(True, True), (True, False), (False, True)])
+
+    def test_plain_safety_runs_only_after_both_fair_and_temporal_fail(self) -> None:
+        engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
+        failed = dict(status="unverified", reason="resource timeout", scope=None)
+        plain = said("verified-projected", "finite", "properties", "fairness", "refines")
+        result, tried = self.run_searched(engine, {
+            (True, True): failed,
+            (True, False): failed,
+            (False, True): failed,
+            (False, False): plain,
+        })
+        self.assertIs(result, plain)
+        self.assertEqual(tried, [(True, True), (True, False), (False, True), (False, False)])
+
+
 class AttemptReasons(unittest.TestCase):
     def line(self, result: dict, note: str | None = None, **request: object) -> dict:
         check = runpy.run_path(str(HERE / "check.py"))
@@ -234,6 +336,15 @@ class AttemptReasons(unittest.TestCase):
             self.assertEqual("product exceeds budget" in reason, entry["open"])
             self.assertIn("properties@0[1]", reason)
             self.assertNotIn("properties@0[0]", reason)
+
+    def test_pending_refinement_keeps_fairness_open_after_the_property_is_proved(self) -> None:
+        result = said("verified-projected", "finite", "fairness", "refines")
+        result["confined"] = dict(properties=[dict(position=2, index=0, standing={"selected": ["live"]}, open=False)])
+        result["scope"]["pending"] = [[1, ["target"], ["State", "view"]]]
+        reason = self.line(result)["reason"]
+        self.assertNotIn("no temporal proof", reason)
+        self.assertIn("fairness@0", reason)
+        self.assertIn("refines@1 pending for target via State::view", reason)
 
     def test_a_ranking_has_a_property_position_instead_of_a_list_of_open_properties(self) -> None:
         result = said("verified-projected", "induction", "rankings", "refines")
@@ -400,6 +511,104 @@ class Imports(unittest.TestCase):
                                capture_output=True, text=True)
         self.assertEqual(found.returncode, 0, found.stderr)
         self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
+
+
+class SymbolicBatching(unittest.TestCase):
+    def setUp(self) -> None:
+        self.check = runpy.run_path(str(HERE / "check.py"))
+
+    def test_pack_claims_respects_weight_and_count_caps(self) -> None:
+        pack_claims = self.check["pack_claims"]
+        cap = self.check["SYM_PART_NODES"]
+        claims = [(f"t{i}\n", cap // 2) for i in range(5)]
+        batches = pack_claims(claims)
+        self.assertEqual([len(b) for b in batches], [2, 2, 1])
+        many = [(f"t{i}\n", 1) for i in range(self.check["SYM_PART_CLAIMS"] + 3)]
+        self.assertEqual([len(b) for b in pack_claims(many)], [self.check["SYM_PART_CLAIMS"], 3])
+        # Split part proof failures remain classified as unproved.
+        self.assertTrue(self.check["unproved"]({"reason": "Part0a failed"}))
+        self.assertTrue(self.check["unproved"]({"reason": "Part12ab failed"}))
+
+    def test_symbolic_preserves_piece_ranges_while_batching_modules(self) -> None:
+        symbolic = self.check["symbolic"]
+        plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
+                    ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False)
+        cert = dict(
+            startFrames=[[1], [2]], startFrameParts=[(0, 1), (1, 2)],
+            start=[7], startSubs=[], startParts=[(0, (0, [(0, 0)]))],
+            step=[0, [[3], [4]], [7], [([0], [[1], [2]]), ([0], [[3], [4]])], [7], []],
+            frameParts=[(0, 1), (1, 2)],
+            ownParts=[(0, (0, [(0, 0)]))],
+            stepParts=[(0, (1, [(0, 1), (1, 2)])), (1, (2, [(0, 1), (1, 2)]))],
+            mapParts=[],
+        )
+        modules, part_claims = symbolic(plan, cert)
+        self.assertEqual(list(part_claims), ["Part0"])
+        part_text = modules["Part0"][1]
+        for expected in (
+            "stepRun context hint step 0 1 0 1 = true",
+            "stepRun context hint step 0 1 1 2 = true",
+            "stepRun context hint step 1 2 0 1 = true",
+            "stepRun context hint step 1 2 1 2 = true",
+        ):
+            self.assertIn(expected, part_text)
+
+    def test_batched_part_splits_on_resource_limit_and_rejects_proof_failure(self) -> None:
+        check = self.check
+        plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
+                    ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False)
+        cert = dict(
+            startFrames=[], startFrameParts=[],
+            start=[7], startSubs=[], startParts=[(0, (0, [(0, 0)]))],
+            step=[0, [], [7], [], [7], []],
+            frameParts=[], ownParts=[(0, (0, [(0, 0)]))], stepParts=[(0, (0, [(0, 0)]))],
+            mapParts=[],
+        )
+        # Verify splits a multi-theorem Part on resource limit and updates Verify.lean imports.
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            (job / "sym.json").write_text(json.dumps(cert))
+            inputs = {"engine.json": b'{"large": true}'}
+            seen: list[str] = []
+
+            def fake_compile(lean: Path, lib: Path, where: Path, name: str, budget=None) -> float:
+                seen.append(name)
+                if name == "Part0":
+                    raise check["Refusal"]("resource limit")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=fake_compile):
+                check["prove"](Path("lean"), Path(tmp), job, inputs)
+            self.assertIn("Part0a", seen)
+            self.assertIn("Part0b", seen)
+            self.assertNotIn("Part0.lean", inputs)
+            verify_text = (job / "Verify.lean").read_text()
+            self.assertIn("import Part0a", verify_text)
+            self.assertIn("import Part0b", verify_text)
+            self.assertNotIn("import Part0\n", verify_text)
+
+        # Negative control: a kernel proof failure on a batched Part must not split or retry.
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            (job / "sym.json").write_text(json.dumps(cert))
+            inputs = {"engine.json": b'{"large": true}'}
+            seen = []
+
+            def fail_proof(lean: Path, lib: Path, where: Path, name: str, budget=None) -> float:
+                seen.append(name)
+                if name == "Part0":
+                    raise check["Refusal"]("Part0 failed")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=fail_proof):
+                with self.assertRaisesRegex(check["Refusal"], "Part0 failed"):
+                    check["prove"](Path("lean"), Path(tmp), job, inputs)
+            self.assertNotIn("Part0a", seen)
+            self.assertNotIn("Part0b", seen)
 
 
 if __name__ == "__main__":

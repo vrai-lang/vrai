@@ -961,9 +961,12 @@ structure Product where
   values : Nat → V → Bool
   bodies : List Plain
 
+def Product.marksFor (x : Product) (f : Fairness) (v : V) (bs : List Bool) (w : V) : List Nat :=
+  let ks := f.clauses
+  fairMarks f v w 0 ks ++ bodyMarks (x.values · v) x.bodies bs (2 * ks.length) x.bodies
+
 def Product.marks (x : Product) (v : V) (bs : List Bool) (w : V) : List Nat :=
-  let ks := x.context.fairness.clauses
-  fairMarks x.context.fairness v w 0 ks ++ bodyMarks (x.values · v) x.bodies bs (2 * ks.length) x.bodies
+  x.marksFor x.context.fairness v bs w
 
 def Product.conds (x : Product) : List Cond :=
   let ks := x.context.fairness.clauses

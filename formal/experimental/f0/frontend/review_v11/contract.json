@@ -333,6 +333,39 @@
     "needs": []
    }
   },
+  "SpecRankStatementV11.Claim": {
+   "obligations": [
+    "F0.V11.Sym.covers",
+    "F0.V11.Sym.init_sound",
+    "F0.V11.Sym.check_sound",
+    "F0.V11.Sym.step_sound",
+    "F0.V11.Loads.AroundC",
+    "F0.V11.Loads.boundC",
+    "SpecRankStatementV11.claim",
+    "SpecRankStatementV11.inventory",
+    "InductiveStatementV11.expand",
+    "F0.V11.SpecRank.read",
+    "F0.V11.SpecRank.transfer",
+    "F0.V11.WithinRank.read",
+    "F0.V11.RankedMap.holds",
+    "F0.V11.Sym.RankedMap.spec",
+    "F0.V11.Sym.RankedMap.check_sound",
+    "F0.V11.Sym.RankedMap.goal_sound",
+    "F0.V11.Sym.MapCheck.holds",
+    "F0.V11.Sym.owes",
+    "F0.V11.Ranked.Owes.closed",
+    "F0.V11.Ranked.Owes.leads",
+    "F0.V11.Ranked.Owes.agrees"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "spec_rank"
+     ]
+    ]
+   }
+  },
   "StepStatementV11.Claim": {
    "obligations": [
     "StepStatementV11.claim",

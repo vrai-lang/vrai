@@ -41,6 +41,7 @@ impl State {
     fn image(self) -> Target { Target { done: self.left == 0 } }
     fn finish() -> Temporal { eventually(State::done) }
     fn stable() -> Temporal { eventually(always(State::done)) }
+    fn always_done() -> Temporal { always(State::done) }
 }
 model down {
     init = State::start;
@@ -55,9 +56,17 @@ model mixed {
     ..down;
     properties = [State::finish, State::stable];
 }
+model partial_mixed {
+    ..down;
+    properties = [State::finish, State::always_done];
+}
 model both {
     ..down;
     refines = [goal via State::image];
+}
+model both_partial {
+    ..both;
+    properties = [State::always_done];
 }
 model parked {
     ..down;
@@ -77,11 +86,19 @@ model parked {
     corpus["shaped"](proved)
     corpus["parity"]((source, "down"), proved)
 
-    # Success for one occurrence does not establish another, even with
-    # the same predicate and two affirmative answers from Spock.
+    # Both eventually and eventual stability hold together on the layered graph.
     mixed = exercise.sent(source, "mixed", cwd=exercise.home)
     assert mixed["engine"]["temporal"]["answers"] == ["holds", "holds"]
-    partial = exercise.finite(mixed)
+    full_mixed = exercise.finite(mixed)
+    assert full_mixed["status"] == "verified-full", full_mixed
+    assert [p["open"] for p in full_mixed["behavior"]["properties"]] == [False, False], full_mixed
+
+    # Success for one occurrence does not establish another, even with
+    # the same predicate and two affirmative answers from Spock.
+    partial_req = exercise.sent(source, "partial_mixed", cwd=exercise.home)
+    assert partial_req["engine"]["temporal"]["answers"] == ["holds", "fails"]
+    forged_mixed = dict(partial_req, engine=dict(partial_req["engine"], temporal=dict(answers=["holds", "holds"])))
+    partial = exercise.finite(forged_mixed)
     assert partial["status"] == "verified-projected", partial
     assert [p["open"] for p in partial["behavior"]["properties"]] == [False, True], partial
     assert "properties" in dict(partial["scope"]["omitted"]), partial
@@ -91,11 +108,22 @@ model parked {
     assert lied["status"] == "verified-projected", lied
     assert "properties" in dict(lied["scope"]["omitted"]), lied
 
-    # Both are provable separately. The fair request gets the first attempt.
+    # Both the fair request and the layered property prove together.
     both = exercise.sent(source, "both", cwd=exercise.home)
     assert both["engine"]["fair"] == ["holds"], both["engine"]
     assert both["engine"]["temporal"]["answers"] == ["holds"], both["engine"]
-    first = exercise.finite(both)
+    full_both = exercise.finite(both)
+    assert full_both["status"] == "verified-full", full_both
+    assert [r["open"] for r in full_both["refinements"]] == [False], full_both
+    assert [p["open"] for p in full_both["behavior"]["properties"]] == [False], full_both
+
+    # If the temporal property fails even with a forged answer, the fair request still proves.
+    both_partial = exercise.sent(source, "both_partial", cwd=exercise.home)
+    assert both_partial["engine"]["fair"] == ["holds"], both_partial["engine"]
+    assert both_partial["engine"]["temporal"]["answers"] == ["fails"], both_partial["engine"]
+    forged_both = dict(both_partial, engine=dict(
+        both_partial["engine"], temporal=dict(answers=["holds"]), fair=["holds"]))
+    first = exercise.finite(forged_both)
     assert first["status"] == "verified-projected", first
     assert [r["open"] for r in first["refinements"]] == [False], first
     assert [p["open"] for p in first["behavior"]["properties"]] == [True], first
