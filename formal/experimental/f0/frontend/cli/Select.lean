@@ -240,7 +240,8 @@ def startPieces (s : Subject) (cert : Certificate) : Option Json := do
 
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
-def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false) : IO Unit := do
+def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := false)
+    (suffixCandidates : List (Occurrence × Json) := []) : IO Unit := do
   let n := cert.states.length
   if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
@@ -250,8 +251,14 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole => finish (("layeredBehavior", toJson layeredBehavior) ::
-      (startPieces s cert).toList.map fun pieces => ("starts", pieces))
+  | .whole =>
+    -- The driver needs only the locations of suffix proofs to divide the work.
+    -- Keep the complete products and paths in temporal.json for the kernel.
+    let suffixKeys := suffixCandidates.filterMap fun (k, p) =>
+      if (p.getObjVal? "suffixes").isOk then some (F0.V11.occurrenceKey k) else none
+    let parts := (startPieces s cert).toList.map fun pieces => ("starts", pieces)
+    let parts := if s.behaving.isSome then ("suffixKeys", toJson suffixKeys) :: parts else parts
+    finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
@@ -1126,7 +1133,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     if !requests.isEmpty then
       write "fair.json" (forPlaces s "requests" (requests.map fun (k, p) => (k,[("proof",p)])))
     let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
-    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty)
+    certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms (!proofs.isEmpty) proofs
     return true
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
@@ -1217,6 +1224,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let s := claim (.holds (proofs.map (·.1)) (requests.map (·.1)))
   -- A search tree must be in order.
   certify s ⟨s.model,none,(states.toArray.qsort fun v w => v.cmp w == .lt).toList⟩ ms
+    (suffixCandidates := proofs)
   return true
 
 /-- A claim that covers the symmetry of the model, by one representative of each orbit. The states that they stand for
