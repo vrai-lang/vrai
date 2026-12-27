@@ -1,3 +1,4 @@
+import Lean.Meta.Tactic.Rewrite
 import FamilyBridge
 import FamilyEval
 import FamilyStatementV11
@@ -24,6 +25,9 @@ The program is found by running today's reader once, at a size that no other lis
 `atoms N` for its list of atoms. A wrong guess fails in the kernel, which compares it to the reader with the names as
 a variable.
 -/
+
+abstract_constant F0.V11.ctorNamed in F0.V11.readC as F0.V11.ByList
+abstract_constant F0.V11.ctorNamed in F0.V11.Wide.linkModel as F0.V11.ListLink
 
 namespace F0.V11.Family
 open Surface FamilyStatementV11 SourceStatementV11
@@ -206,14 +210,36 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
     | .set k e _ => if k.text == "inductive" then some e else none
     | _ => none
 
+/-- The kernel cannot reduce the string search in constructor lookup.
+Rewrite just that search to list membership and retain the proof that
+the lookup is unchanged for every environment, hint and name. -/
+noncomputable def listCtor : {f // ctorNamed = f} := by
+  refine ⟨?lookup, ?same⟩
+  case same =>
+    conv =>
+      lhs
+      unfold ctorNamed
+      simp only [String.contains_char_eq]
+
+theorem readC_by_list : readC = ByList.readC listCtor.val :=
+  ByList.readC.same.trans (congrArg ByList.readC listCtor.property)
+
+private theorem constants_by_list (n : Nat) (env : Env) (gs : List Given) :
+    constants n env gs = ByList.constants listCtor.val n env gs :=
+  congrArg (fun f => f n env gs)
+    (ByList.constants.same.trans (congrArg ByList.constants listCtor.property))
+
+private def constantFact (env gs : Lean.Expr) : MetaM Fact := do
+  Fact.of (← mkAppM ``constants_by_list #[← mkAppM ``List.length #[gs], env, gs])
+
 /-- Check a single renaming at the original size with the reader in the claim.
 The larger list used to find the program is not evidence of a name dependency. -/
-private def losesName (g : Graph) (m T x y : String) (atLink : Bool) : Bool :=
+private noncomputable def losesName (g : Graph) (m T x y : String) (atLink : Bool) : Bool :=
   match domains g m T with
   | [old] =>
     let ls := old.map fun a => if a.text == x then { a with text := y } else a
     old.any (·.text == x) && x != y && fresh g T ls &&
-      match readC (withAtoms g m T ls) m with
+      match ByList.readC listCtor.val (withAtoms g m T ls) m with
       | .error (.admission e) => atLink && e == unresolved ++ x
       | .error (.gap (.name z)) => !atLink && z == x
       | _ => false
@@ -517,7 +543,9 @@ private def constantProofs (g : Graph) (T : String) (old : Parts) (d : Nat) (row
       let target ← mkAppM ``nth #[← mkAppM ``Env.decls #[stage], mkRawNatLit d]
       let proof := mkAppN (mkConst ``domain_head) #[ls, stage, mkRawNatLit d, tE, names_, ← mkEqRefl target]
       facts := (← Fact.of proof) :: facts
-  let (_, consts) ← reduce facts (← mkAppM ``constants #[← mkAppM ``List.length #[gs], givenEnv, gs])
+  let same ← constantFact givenEnv gs
+  let (_, loaded) ← reduce facts same.right
+  let consts ← mkEqTrans same.proof loaded
   let defs := toExpr old.defs
   let index := mkRawNatLit d
   let resized ← mkAppM ``setRow #[← mkAppM ``List.replicate #[N, blankRow], defs, index]
@@ -541,6 +569,14 @@ private def both (e : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
 def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
   let some (a, _, r) := p.eq? | throwError "not an equation"
   pure (mkApp2 (mkConst ``id [0]) p (mkApp2 (mkConst ``Eq.refl [← getLevel a]) a r))
+
+private theorem listLink_eq : Wide.linkModel = ListLink.Wide.linkModel listCtor.val :=
+  ListLink.Wide.linkModel.same.trans (congrArg ListLink.Wide.linkModel listCtor.property)
+
+private def compiledProof (p : Lean.Expr) : MetaM Lean.Expr := do
+  let goal ← mkFreshExprMVar p
+  let r ← goal.mvarId!.rewrite p (mkConst ``listLink_eq)
+  mkEqMPR r.eqProof (← evaluated r.eNew)
 
 /-- For diagnostics only. Stop when the compiler actually asks to enumerate
 all subsets of the varying type. A field of this type or a binder in an
@@ -577,7 +613,7 @@ private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Ex
     let .forallE x t b _ := type | unreachable!
     let arg ← match known.lookup x with
       | some e => pure e
-      | none => evaluated t
+      | none => if thm == ``read_atoms && x == `compiled then compiledProof t else evaluated t
     proof := mkApp proof arg
     type := b.instantiate1 arg
   pure proof
@@ -807,7 +843,8 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
     let names ← withLocalDeclD `g (mkConst ``Given) fun g => do
       mkAppM ``List.map #[← mkLambdaFVars #[g] (← mkAppM ``Given.name #[g]), gs]
     let bare ← value "names" (← mkAppM ``unreserved #[← mkAppM ``envOf #[now[5]!, gs, ds], names])
-    let env ← value "constants" (← mkAppM ``constants #[← mkAppM ``List.length #[gs], bare, gs])
+    let resolved ← constantFact bare gs
+    let env ← value "constants" (if old.env.consts.isEmpty then resolved.left else resolved.right)
     let bindings ← constantProofs g T old d row graph ls labels names_ free gs bare env N
     let (P, K) := (mkApp program N, mkApp constraints N)
     let known := bindings ++ [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),

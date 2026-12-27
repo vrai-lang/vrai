@@ -457,7 +457,7 @@ def original : Graph := inputGraph% "{file}.json"
 def names : List Ident := (List.range {size}).map fun i => ⟨s!"atom{{i}}", default⟩
 example : fresh original "{kind}" names = true := rfl
 example : readC (withAtoms original "{model}" "{kind}" names) "{model}" =
-    .error (.stop (.assumptionFalse 0)) := rfl
+    .error (.stop (.assumptionFalse 0)) := by rw [readC_by_list]; rfl
 """)
         need(witness.code == 0, witness.log[:2000])
 
@@ -636,7 +636,7 @@ def aliased : Graph := inputGraph% "aliased.json"
 example : fresh aliased "Symbol" [⟨"raf", default⟩] = false := rfl
 example : fresh aliased "Symbol" [⟨"random_access_file", default⟩, ⟨"small", default⟩] = true := rfl
 def dependent : Graph := inputGraph% "dependent.json"
-example : (readC dependent "three").toOption.isSome = true := rfl
+example : (readC dependent "three").toOption.isSome = true := by rw [readC_by_list]; rfl
 example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
 example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
 """)
