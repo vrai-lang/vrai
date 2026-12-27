@@ -82,7 +82,7 @@ private theorem visitSub {d recv names w ta tb sp z}
   rcases hint with eq | eq <;> rw [eq] <;> simp only [shapeOf] <;>
     split <;> first | rfl | exact False.elim (notSet _ _ rfl)
 
-private theorem separate {g a b p q r sp} (l : Machine.Layout) (xs : List String)
+theorem separate {g a b p q r sp} (l : Machine.Layout) (xs : List String)
     (h : (computed g || computed a || computed b) = true) :
     Machine.shared l xs (Flat.branch g a b p q r sp) = false := by
   have no {e} (hit : computed e = true) : Machine.shared l xs e = false := by

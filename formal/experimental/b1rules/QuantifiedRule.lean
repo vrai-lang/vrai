@@ -640,6 +640,11 @@ private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Sha
 private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   let arg := operand (n+3) child env
   match e with
+  | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ => do
+    guard (Extension.computed g || Extension.computed a || Extension.computed b)
+    let x ← Extension.read env [] false 127 a
+    guard (decide (x.2.height ≤ n+3))
+    Extension.conditional (arg g) (some x) (scalarAt (n+3) env b)
   | .mk (.unary .not a) _ => Extension.negate (arg a)
   | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
     Extension.singleMembership (arg a) (operand (n+2) item env b)
@@ -664,11 +669,18 @@ private def nested : Nat → Reads × Reads
 
 def quantified := (nested 253).1
 
-theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
+theorem quantifiedDirect {v}
+    (arm : ∀ {g a b p q r sp x size}, Extension.read env [] false 127 a = some (x,size) →
+      Direct l (Flat.branch g a b p q r sp))
+    (hit : quantified env e = some (v,u)) : Direct l e := by
   change layer 252 (nested 252).1 (nested 252).2 env e = _ at hit
   unfold layer at hit
   dsimp only at hit
-  split at hit <;> first | exact ⟨rfl,rfl,fun _ _ => rfl⟩ | exact quantifiedAtDirect hit
+  split at hit <;> try exact ⟨rfl,rfl,fun _ _ => rfl⟩
+  · simp only [bind,Option.bind_eq_some_iff] at hit
+    obtain ⟨_,_,⟨x,size⟩,hx,_⟩ := hit
+    exact arm hx
+  · exact quantifiedAtDirect hit
 
 private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ) (n : Nat) :
@@ -686,6 +698,23 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     unfold layer at hit
     dsimp only at hit
     split at hit
+    next g a p b q r sp =>
+      simp only [Extension.conditional,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at hit
+      obtain ⟨_,sep,⟨x,size⟩,hx,_,room,⟨guarded,c⟩,hg,_,kg,_,same,⟨y,z⟩,hy,_,kind,eq⟩ := hit
+      cases same
+      cases eq
+      obtain ⟨tg,pg⟩ := operandCompile fields h ih hg none (by decide)
+      obtain ⟨ta,pa⟩ := Extension.compile (mode := .method cs) fields h hx (of_decide_eq_true room) safe
+      obtain ⟨tb,pb⟩ := scalarAtCompile fields h hy w safe
+      rw [eq_of_beq kg] at pg
+      rw [← eq_of_beq kind] at pb
+      refine ⟨.select tg ta tb,?_,
+        fun scope Φ => (Extension.conditionalResult (sp := sp) (p := p) (q := q) (r := r)
+          (pg.uniform h) (pa.uniform h) (pb.uniform h) hx).infer scope Φ,
+        fun rel => Extension.conditionalResult (pg.uniform rel) (pa.uniform rel) (pb.uniform rel) hx⟩
+      erw [Flat.branch_read safe pg.read pa.read pb.read]
+      simp [Flat.useInline,Extension.separate l _ sep]
     next a sp =>
       simp only [Extension.negate,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at hit

@@ -84,7 +84,8 @@ theorem coreDerives {e} (ok : core e = true) : Derives e := by
 -- At least one computed child keeps the producer on its select route.
 -- All-shared branches remain with the existing B1 reader.
 def computed : Expr → Bool
-  | .mk (.binary ..) _ | .mk (.unary .not _) _ | .mk (.field ..) _ => true
+  | .mk (.binary ..) _ | .mk (.unary .not _) _ | .mk (.field ..) _
+  | .mk (.quant ..) _ => true
   | _ => false
 
 def conditional (g a b : Option Reading) : Option Reading := do
