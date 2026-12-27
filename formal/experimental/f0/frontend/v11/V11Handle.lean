@@ -200,7 +200,7 @@ structure World where
   /-- A concrete implementation of exactly one plain trait can wrap another
   concrete implementation of the same trait. Neither is an effect slot. -/
   plainImpls : List (String × String)
-  /-- Every struct that implements an effect, also one that this model does not bind. -/
+  /-- Structs that implement the model's effects, including unselected handlers. -/
   handlers : List String
   /-- Those that implement one effect only. Their operations keep their names apart without it. -/
   single : List String
@@ -240,7 +240,7 @@ structure World where
   inhabited : TypeExpr → Bool
 
 /-- The names that nothing but the rules below may write. -/
-def World.secret (w : World) : List String := w.owner :: w.effects.map (·.name) ++ w.handlers
+def World.secret (w : World) : List String := w.owner :: w.traits.map (·.name.text) ++ w.handlers
 
 def World.slot? (w : World) (f : String) : Option Slot := w.slots.find? (·.field == f)
 def World.plainTrait? (w : World) (name : String) : Option TraitItem :=
@@ -1001,6 +1001,12 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
     | some p => do
       let some t := traits.find? (texts p == [·.name.text]) | throw "impl of no effect"
       conforms t i
+      if i.ty.text == w.owner then
+        -- A local effect implemented by the state but unused in this model.
+        -- Check the whole block as client code, including the extra constructor.
+        return ← checkAll (fun f =>
+          let context := if t.items.any (·.name.text == f.name.text) then { w with init := f.name.text } else w
+          context.client f) i.items
       if i.items.any (·.isSpec) then
         -- A public borrow can be called from a guard. It must not expose a spec
         -- method through its own body, even via another implementation method.
@@ -1063,6 +1069,22 @@ def isLocal (items : List Item) (r : Refinement) : Bool :=
 def traitsOf (items : List Item) : List TraitItem :=
   items.filterMap fun | .trait t => some t | _ => none
 
+/-- Local effects are lifted to interfaces before Rust checks the selected model.
+A state implementation of an unbound constructor interface supplies state methods,
+not a handler. A field of that interface still needs a binding. -/
+def modelTraits (items : List Item) (x : ModelItem) : List TraitItem := Id.run do
+  let traits := traitsOf items
+  let .ok (owner, _) := pathAt x.entries "init" | return traits
+  return traits.filter fun t =>
+    let targets := items.filterMap fun
+      | .impl i => if i.traitPath.any (texts · == [t.name.text]) then some i.ty.text else none
+      | _ => none
+    let bound := x.entries.any fun e => e.handler?.any fun (a, _) => a.text == t.name.text
+    let constructors := match effectOf t with
+      | .ok _ => !t.items.isEmpty && t.items.all (·.selfParam.isNone)
+      | .error _ => false
+    !(t.keyword == .effect && constructors && !bound && targets == [owner])
+
 /-- Use the same type and size readers as the binder, including the selected
 model's constants. An unresolved domain gives no permission to drop a result. -/
 private def inhabitedDomain (items : List Item) (es : List ModelEntry) (t : TypeExpr) : Bool := Id.run do
@@ -1073,15 +1095,16 @@ private def inhabitedDomain (items : List Item) (es : List ModelEntry) (t : Type
 
 /-- What the file declares, as this model reads it. -/
 def worldOf (items : List Item) (x : ModelItem) : Check World := do
-  let traits := traitsOf items
+  let traits := modelTraits items x
   ensure (!traits.isEmpty) "no effect"
   ensure (traits.all fun t => t.keyword == .effect || t.items.any (·.kind == .action)) "a trait that is no effect"
   let effects ← traits.mapM effectOf
   let structs := items.filterMap fun | .struct s => some s | _ => none
   let types := items.filterMap fun | .type t => some t.name.text | _ => none
-  ensure (distinct (effects.map (·.name) ++ structs.map (·.name.text) ++ types)) "a type declared twice"
+  ensure (distinct ((traitsOf items).map (·.name.text) ++ structs.map (·.name.text) ++ types)) "a type declared twice"
   let impls := items.filterMap fun
-    | .impl i => i.traitPath.map fun p => (texts p, i.ty.text)
+    | .impl i => i.traitPath.bind fun p =>
+      if traits.any (fun t => texts p == [t.name.text]) then some (texts p, i.ty.text) else none
     | _ => none
   let handlers := (impls.map (·.2)).eraseDups
   let single := handlers.filter fun h => Nat.beq (impls.countP (·.2 == h)) 1
@@ -1106,7 +1129,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let stateFields := state.fields.map (·.name.text)
   ensure (distinct stateFields) "a field declared twice"
   let methods := items.flatMap fun
-    | .impl i => if i.traitPath.isNone && i.ty.text == owner then i.items else []
+    | .impl i => if i.ty.text == owner then i.items else []
     | _ => []
   let actions := (methods.filter (·.kind == .action)).map (·.name.text)
   let hasPlain := slots.any fun s => traits.any fun t =>
@@ -1157,7 +1180,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
         | .refines rs _ => rs.flatMap fun r => texts r.map
         | _ => []
       !maps.contains name && nodes.all fun node => (references deep node).any fun ns => !ns.contains name
-    traits
+    traits := traitsOf items
     plainImpls := impls.filterMap fun
       | ([t], h) => if single.contains h && traits.any (fun x => x.name.text == t && x.keyword == .trait)
           then some (h, t) else none
@@ -1233,11 +1256,13 @@ def World.image (w : World) (m : String) : Item → Option Item
   | .const c => some (.const { c with ty := w.fieldType deep c.ty })
   | .struct s => some <| .struct <| if s.name.text == w.owner then
       { s with fields := s.fields.map fun f => { f with ty := w.fieldType deep f.ty } } else s
-  | .impl i => some <| .impl <| match i.traitPath with
-    | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
-        w.single.contains i.ty.text then
-        { i with traitPath := none } else i
-    | none => if i.ty.text == w.owner then { i with items := i.items.map w.body } else i
+  | .impl i => some <| .impl <|
+    if i.ty.text == w.owner then { i with traitPath := none, items := i.items.map w.body }
+    else match i.traitPath with
+      | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
+          w.single.contains i.ty.text then
+          { i with traitPath := none } else i
+      | none => i
   | .model x => some <| .model <| if x.name.text == m then
       { x with entries := x.entries.filter (!isBinding ·) } else x
   | x => some x
