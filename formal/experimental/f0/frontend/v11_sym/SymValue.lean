@@ -328,7 +328,7 @@ inductive Sx (α : Type) where
 /-- What the symbolic evaluator gives for an expression. -/
 abbrev Sr := Sx Sv
 
-def Sx.bind {α β} (r : Sx α) (k : α → Sx β) : Sx β :=
+@[inline] def Sx.bind {α β} (r : Sx α) (k : α → Sx β) : Sx β :=
   match r with
   | .ok a => k a
   | .fault => .fault
