@@ -357,7 +357,8 @@ Lean also checks the order of the members. It preserves the first
 decisive result, including an earlier fault or evaluation gap.
 A state can also store a worker directly in a record or enum field.
 Grouped checks reserve room for each stored reference in addition to
-the witnesses required for a bad step. A one-worker replay is available
+the witnesses required for a bad step. A map with fixed keys needs space
+for all its entries at once. A one-worker replay is available
 only when every state can be projected onto any one worker.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)

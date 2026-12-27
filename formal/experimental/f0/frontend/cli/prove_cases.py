@@ -354,6 +354,9 @@ model m {
             (stages.with_name("manifests.spock"), "manifests", "Crate", "2", "labeled",
              "require self.label[i] == self.declared[i];",
              "require exists j: Crate { self.label[j] == self.declared[j] };", 2),
+            (stages.with_name("duty.spock"), "duty", "Worker", "2", "trained_on_duty",
+             "require self.trained[i];", "require exists j: Worker { self.trained[j] };", 4,
+             "the grouped checks with stored atoms did not close"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

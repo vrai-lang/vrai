@@ -142,13 +142,20 @@ record fields, and takes the maximum across constructors. A vacant optional
 field needs no witness, but its type still reserves one place. The bound
 allows for all occupied places in addition to the witnesses of the step
 and the invariant. Lean proves the resulting view exists, including when
-several references name the same worker. The checker still requires a
-map or set to admit a view on any retained workers.
+several references name the same worker. A map with a fixed number of
+keys can store references in every entry. The checker multiplies the
+allowance per entry by the key count. Sets and maps keyed by the varying
+type still need to admit a view on any retained workers.
 
 In [captains](controls/captains.spock), the state stores an optional crew
 member. The bound is three for the acting worker, an invariant witness and
 the stored captain. The `prove-cutoff` recipe also rejects a copy where one
 person's training can qualify a different captain.
+
+In [duty](controls/duty.spock), two fixed posts can each hold a worker
+ID. The cutoff is four, allowing for both occupants, the worker signing
+on and the worker witnessing a violation. The same recipe rejects a
+copy that lets someone sign on using another worker's training.
 
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
