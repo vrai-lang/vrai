@@ -218,6 +218,7 @@ partial def kdOf : Sh → MetaM Kd
   | .bool => pure .bool
   | .atom => pure .name
   | .table s => return .map (← kdOf s)
+  | .covered _ => throwError "covered tables are only used for the cutoff deadlock proof"
   | .data rows => do
     if rows.all (·.isEmpty) then return .enum rows.length
     let [row] := rows | return .variant

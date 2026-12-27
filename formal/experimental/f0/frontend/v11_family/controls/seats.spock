@@ -1,0 +1,48 @@
+// A person may reserve an available seat or release their reservation.
+// If any seats are taken, some owner can release them.
+type Person;
+type Seat = | Desk | Booth
+
+struct State {
+    requested: Set<Seat>,
+    held: Map<Person, Set<Seat>>,
+}
+
+impl State {
+    fn free(self) -> Set<Seat> {
+        {Desk, Booth} - {self.held[p] for p: Person}.flatten()
+    }
+
+    action init() -> State {
+        State { requested: {Desk}, held: {p -> {} for p: Person} }
+    }
+
+    action next(self) -> State {
+        any p: Person {
+            any {
+                {
+                    require self.requested <= self.free();
+                    Self { ..self, held: self.held.update(p, self.requested) }
+                },
+                {
+                    require !self.held[p].is_empty();
+                    Self { ..self, held: self.held.update(p, {}) }
+                },
+            }
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all p: Person, q: Person {
+            p != q ==> (!(Desk in self.held[p] && Desk in self.held[q]) &&
+                        !(Booth in self.held[p] && Booth in self.held[q]))
+        }
+    }
+}
+
+model seats {
+    type Person = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+}

@@ -14,12 +14,24 @@ open SourceSem (Res)
 
 variable [Elems]
 
+/-- The union reads every row of one covered table. The record is bound
+outside the collection, and the key is exactly the collection variable. -/
+def coveredRead (Γ : List Sh) : Core → Bool
+  | .op .get [.op (.proj j) [.var (i+1)], .var 0] =>
+    match nth Γ i with
+    | some (.data [row]) => match nth row j with
+      | some (.covered _) => true
+      | _ => false
+    | _ => false
+  | _ => false
+
 /-- Does restriction preserve membership (`up`) or absence (`!up`)?
 The other direction can need a witness. -/
 def moves (fs : List Core) (s : Sh) : Nat → List Sh → Bool → Core → Bool
   | 0, _, _, _ => false
   | n + 1, Γ, up, e => match e with
-    | rowUnion b => !up && (Nat.ble 3 n && chk (n - 3) (.atom :: Γ) b (.set s))
+    | rowUnion b => (!up || (Nat.ble 6 n && coveredRead Γ b)) &&
+        (Nat.ble 3 n && chk (n - 3) (.atom :: Γ) b (.set s))
     | .op .diff [a, b] => chk n Γ a (.set s) && moves fs s n Γ (!up) b
     | .op .inter [a, b] => moves fs s n Γ up a && chk n Γ b (.set s)
     | .call f es => match infs (inf n Γ) es, nth fs f with
@@ -82,9 +94,44 @@ private theorem local_cases (h : Local N Γ env a f) :
     have h := h is vs W R
     cases eq : f is vs <;> rw [eq] at h <;> first | trivial | exact h.elim
 
+private theorem eval_row {p : Prog} {i t fields j m k} {f : Nat → V}
+    (e : nth env i = some (.con t fields)) (a : nth fields j = some (.list (tab N f)))
+    (h : m < N) (le : 3 ≤ k) :
+    eval p k (atomV m :: env) (fill N (.op .get [.op (.proj j) [.var (i+1)], .var 0])) = .ok (f m) := by
+  obtain ⟨k, rfl⟩ : ∃ r, k = r + 3 := ⟨k - 3, by omega⟩
+  have var : ∀ n j, eval p (n + 1) (atomV m :: env) (.var j) = evLocal (atomV m :: env) j :=
+    fun _ _ => rfl
+  have proj : eval p (k + 2) (atomV m :: env) (.op (.proj j) [.var (i+1)]) = .ok (.list (tab N f)) := by
+    change (evals (eval p (k+1) (atomV m :: env)) [.var (i+1)]).bind (apply (.proj j)) = _
+    simp only [evals, var, evLocal, nth, e, Res.bind, apply, opProj, a]
+  change (evals (eval p (k+2) (atomV m :: env)) [.op (.proj j) [.var (i+1)], .var 0]).bind (apply .get) = _
+  simp only [evals, proj, var, evLocal, nth, Res.bind, apply, opListWith, tab_from,
+    find_tab (Nat.zero_le m) (by omega : m < 0 + N)]
+  rfl
+
+private theorem kept_owner {p : Prog} {is vs k b} (W : Win N is) (R : RelAll N is Γ env vs)
+    (cov : coveredRead Γ b = true) (le : 3 ≤ k) :
+    let F := fun v => eval p k (v :: env) (fill N b)
+    ∀ i, i < N → ∀ x, Owns F i x → ∃ j ∈ is, Owns F j x := by
+  unfold coveredRead at cov
+  split at cov <;> try cases cov
+  split at cov <;> try cases cov
+  rename_i row dataEq
+  split at cov <;> try cases cov
+  rename_i _ a
+  obtain ⟨_, _, e, _, t, fields, _, rfl, rfl, r⟩ := relAll_nth R dataEq
+  obtain ⟨_, _, a, _, cover, f, g, rfl, rfl, _⟩ := relAll_nth (relAt_one r) a
+  dsimp only
+  rintro i hi x ⟨xs, eq, m⟩
+  have ex := (eval_row (p := p) e a hi le).symm.trans eq
+  obtain ⟨j, hj, ys, eq', m'⟩ := cover f rfl i hi xs (by injection ex) x m
+  exact ⟨j, hj, ys, (eval_row e a (W.small _ hj) le).trans (congrArg Res.ok eq'), m'⟩
+
 private theorem change_rows {F : V → Res V} {G : List Nat → List V → V → Res V} (o : s.whole = true)
-    (agree : ∀ is vs, Win N is → RelAll N is Γ env vs → RowsRel N is s F (G is vs)) :
-    Change N Γ env false (rowSets N F) (fun is vs => rowSets is.length (G is vs)) := by
+    (agree : ∀ is vs, Win N is → RelAll N is Γ env vs → RowsRel N is s F (G is vs))
+    (keep : up = true → ∀ is vs, Win N is → RelAll N is Γ env vs →
+      ∀ i, i < N → ∀ x, Owns F i x → ∃ j ∈ is, Owns F j x) :
+    Change N Γ env up (rowSets N F) (fun is vs => rowSets is.length (G is vs)) := by
   rcases rows_cases (N := N) (f := F) with ⟨xs, all⟩ | ⟨bad, i, hi, _, stop⟩
   · have sub : ∀ is vs, Win N is → RelAll N is Γ env vs →
         ∃ ys, rowSets is.length (G is vs) = .ok (.list ys) ∧ ∀ x, mem x xs = false → mem x ys = false := by
@@ -95,7 +142,15 @@ private theorem change_rows {F : V → Res V} {G : List Nat → List V → V →
       intro no m
       obtain ⟨i, h, hx⟩ := (own x).mp m
       exact no ((all.mem x).mpr ⟨_, W.small i h, hx⟩)
-    refine .ok xs all.eval sub fun x => ?_
+    refine .ok xs all.eval ?_ fun x => ?_
+    · cases up with
+      | false => exact sub
+      | true =>
+        intro is vs W R
+        obtain ⟨ys, e, own⟩ := all.view W o (agree _ _ W R)
+        refine ⟨ys, e, fun x m => ?_⟩
+        obtain ⟨i, hi, h⟩ := (all.mem x).mp (mem_iff.mp m)
+        exact mem_iff.mpr ((own x).mpr (keep rfl is vs W R i hi x h))
     cases hx : mem x xs with
     | false =>
       refine .always fun is vs W R => ?_
@@ -241,13 +296,17 @@ private theorem moves_change (T : Text P fs) (whole : s.whole = true) :
     unfold moves at h
     split at h
     · rename_i b
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-      obtain ⟨rfl, deep, chk⟩ := h
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨dir, deep, chk⟩ := h
       have := Nat.le_of_ble_eq_true deep
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 3 := ⟨k - 3, by omega⟩
       simp only [eval_rows]
-      exact change_rows whole fun is vs W R j i at_ =>
-        chk_rel W chk k (by omega) _ _ ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩
+      refine change_rows whole (fun is vs W R j i at_ =>
+        chk_rel W chk k (by omega) _ _ ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩) ?_
+      rintro rfl is vs W R
+      simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true] at dir
+      have := Nat.le_of_ble_eq_true dir.1
+      exact kept_owner W R dir.2 (by omega)
     · have h := Bool.and_eq_true_iff.mp h
       simp only [eval_binary]
       exact diff_change (local_of (P := P) whole h.1 le) (moves_change T whole h.2 k le env)
@@ -282,8 +341,8 @@ private theorem moves_change (T : Text P fs) (whole : s.whole = true) :
         cases r' <;> first | exact arg.elim | trivial
     · cases h
 
-private theorem vacuous {Q} (no : ∀ is vs, Win N is → RelAll N is Γ env vs → False) (v : Res V) :
-    Seen N Γ env (Wd.lim ⟨some 0, some 1, 1⟩ v) Q := by
+private theorem vacuous {Q} {cost : Nat} (no : ∀ is vs, Win N is → RelAll N is Γ env vs → False) (v : Res V) :
+    Seen N Γ env (Wd.lim ⟨some 0, some cost, 1⟩ v) Q := by
   cases v with
   | ok v =>
     cases v <;> first | exact .always fun is vs W R => (no is vs W R).elim | skip
@@ -291,14 +350,15 @@ private theorem vacuous {Q} (no : ∀ is vs, Win N is → RelAll N is Γ env vs 
     cases c <;> exact .always fun is vs W R => (no is vs W R).elim
   | _ => exact .always fun is vs W R => (no is vs W R).elim
 
-private theorem test_seen (l : Local N Γ env a f) (r : Change N Γ env true b g) :
-    Seen N Γ env (Wd.lim ⟨some 0, some 1, 1⟩ (binary .subset a b)) fun is vs =>
+private theorem test_seen {full : Bool} (l : Local N Γ env a f) (r : Change N Γ env true b g)
+    (back : full = true → Change N Γ env false b g) :
+    Seen N Γ env (Wd.lim ⟨some 0, some (if full then 0 else 1), 1⟩ (binary .subset a b)) fun is vs =>
       SameR (Rel N is .bool) (binary .subset a b) (binary .subset (f is vs) (g is vs)) := by
   rcases local_cases l with ⟨xs, rfl, localView⟩ | ⟨bad, err⟩ | no
   · cases r with
     | impossible no => exact vacuous no _
     | failed bad obs =>
-      have lim : Wd.lim ⟨some 0, some 1, 1⟩ (binary .subset (.ok (.list xs)) b) = some 1 := by
+      have lim : Wd.lim ⟨some 0, some (if full then 0 else 1), 1⟩ (binary .subset (.ok (.list xs)) b) = some 1 := by
         cases b <;> first | rfl | exact (bad _ rfl).elim
       rw [lim]
       refine obs.mono (.refl _) fun is vs W R law => ?_
@@ -307,7 +367,7 @@ private theorem test_seen (l : Local N Γ env a f) (r : Change N Γ env true b g
       exact law.bind fun _ _ h => h.elim
     | ok ys eq all one =>
       subst b
-      change Seen N Γ env (Wd.lim ⟨some 0, some 1, 1⟩ (.ok (.bool (xs.all (mem · ys))))) fun is vs =>
+      change Seen N Γ env (Wd.lim ⟨some 0, some (if full then 0 else 1), 1⟩ (.ok (.bool (xs.all (mem · ys))))) fun is vs =>
         SameR (Rel N is .bool) (.ok (.bool (xs.all (mem · ys)))) (binary .subset (f is vs) (g is vs))
       cases answer : xs.all (mem · ys) with
       | true =>
@@ -325,7 +385,21 @@ private theorem test_seen (l : Local N Γ env a f) (r : Change N Γ env true b g
           cases answer.symm.trans (List.all_eq_true.mpr h)
         obtain ⟨x, h⟩ := Classical.not_forall.mp bad
         obtain ⟨m, no⟩ := Classical.not_imp.mp h
-        refine (one x).mono (.refl _) fun is vs W R obs => ?_
+        have retain : Seen N Γ env (some (if full then 0 else 1)) fun is vs =>
+            ∃ zs, g is vs = .ok (.list zs) ∧ mem x zs = mem x ys := by
+          cases full with
+          | false => exact one x
+          | true =>
+            refine .always fun is vs W R => ?_
+            cases back rfl with
+            | failed e _ => exact (e _ rfl).elim
+            | impossible e => exact (e is vs W R).elim
+            | ok zs e absence _ =>
+              cases e
+              obtain ⟨ws, eq, miss⟩ := absence is vs W R
+              have h := Bool.eq_false_iff.mpr no
+              exact ⟨ws, eq, (miss x h).trans h.symm⟩
+        refine retain.mono (.refl _) fun is vs W R obs => ?_
         obtain ⟨xs', eqx, hx⟩ := localView is vs W R
         obtain ⟨ys', eqy, hy⟩ := obs
         rw [eqx, eqy]
@@ -335,7 +409,7 @@ private theorem test_seen (l : Local N Γ env a f) (r : Change N Γ env true b g
           have m' := mem_iff.mp ((hx x).trans (mem_iff.mpr m))
           exact no (hy.symm.trans (List.all_eq_true.mp h x m'))
         exact ⟨false, rfl, congrArg V.bool fail⟩
-  · have lim : Wd.lim ⟨some 0, some 1, 1⟩ (binary .subset a b) = some 1 := by
+  · have lim : Wd.lim ⟨some 0, some (if full then 0 else 1), 1⟩ (binary .subset a b) = some 1 := by
       cases a <;> first | rfl | exact (bad _ rfl).elim
     rw [lim]
     exact .always fun is vs W R => (err is vs W R).bind fun _ _ h => h.elim
@@ -343,12 +417,13 @@ private theorem test_seen (l : Local N Γ env a f) (r : Change N Γ env true b g
 
 theorem subset_seen (T : Text P fs) {n Γ a b} (whole : s.whole = true)
     (left : chk n Γ a (.set s) = true) (right : moves fs s n Γ true b = true) {k} (le : n ≤ k) (env) :
-    Seen N Γ env (Wd.lim ⟨some 0, some 1, 1⟩ (eval (P N) (k + 1) env (fill N (.op .subset [a, b]))))
+    Seen N Γ env (Wd.lim ⟨some 0, some (if moves fs s n Γ false b then 0 else 1), 1⟩ (eval (P N) (k + 1) env (fill N (.op .subset [a, b]))))
       fun is vs => SameR (Rel N is .bool)
         (eval (P N) (k + 1) env (fill N (.op .subset [a, b])))
         (eval (P is.length) (k + 1) vs (fill is.length (.op .subset [a, b]))) := by
   simp only [eval_binary]
   exact test_seen (local_of (P := P) whole left le) (moves_change T whole right k le env)
+    fun h => moves_change T whole h k le env
 
 end Availability
 end F0.V11.Family

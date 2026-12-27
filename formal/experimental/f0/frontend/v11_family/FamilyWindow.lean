@@ -106,7 +106,9 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       if chk (n + 1) Γ (.op .subset [a, b]) .bool then some ⟨some 0, some 0, 0⟩
       else match setHint (inf n Γ) a with
         | some (.set s) =>
-          if s.whole && (chk n Γ a (.set s) && moves fs s n Γ true b) then some ⟨some 0, some 1, 1⟩ else none
+          if s.whole && (chk n Γ a (.set s) && moves fs s n Γ true b) then
+            some ⟨some 0, some (if moves fs s n Γ false b then 0 else 1), 1⟩
+          else none
         | _ => none
     | e => if chk (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else none
 
