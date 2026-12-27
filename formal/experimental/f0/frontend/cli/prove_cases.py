@@ -179,6 +179,9 @@ model m {
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
              "require exists k: Job { k in self.issued };", 1),
+            (stages.with_name("delivery.spock"), "delivery", "Recipient", "2", "recorded", "self.deliver(r)",
+             "any other: Recipient { Self { ..self, notices: self.notices | "
+             "{Delivered { priority: true, to: other }}, done: self.done.update(r, 1) } }", 1),
             (stages.with_name("permission.spock"), "hall", "Door", "2", "authorized", "require d in self.permitted;",
              "require exists other: Door { other in self.permitted };", 1),
             (meeting, "council", "Desk", "3", "one_speaker",
