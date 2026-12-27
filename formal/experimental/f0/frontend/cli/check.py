@@ -841,7 +841,7 @@ def state_checks(plan: dict) -> dict[str, StateCheck]:
 def paths : Map Way := continuationWays%
 noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing paths
 """, "w", "x", "goes")}
-    if plan["behavior"] or not plan["holding"]:
+    if (plan["behavior"] and not plan.get("layeredBehavior")) or not plan["holding"]:
         return {}
     keys = [json.dumps(key) for key in plan["holding"]]
 
@@ -957,7 +957,9 @@ def behaved(plan: dict, older: str) -> str:
     for i in reversed(range(len(plan["keeping"]))):
         held = with_request(plan, i, f"requestB behavior_bound {held} safety.2 starts c")
     for i in reversed(range(len(plan["holding"]))):
-        held = f"(propertyB behavior_bound {held} starts c judged{i})"
+        checked = (f".rows suffix{i}_ placed{i} w_ j{i}_ begins{i}"
+                   if plan.get("layeredBehavior") else f".whole judged{i}")
+        held = f"(checkedPropertyB behavior_bound {held} starts c ({checked}))"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", held)
 
 
@@ -1001,8 +1003,9 @@ def safe(plan: dict, proof: str, reached: str) -> str:
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
-    while (plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS and plan["states"] > 2 ** (depth + 2)
-           and depth < DEPTH):
+    while ((plan["ms"] * KERNEL_RATE / 2 ** depth > PART_SECONDS
+            or (plan.get("layeredBehavior") and plan["states"] > 64 * 2 ** depth))
+           and plan["states"] > 2 ** (depth + 2) and depth < DEPTH):
         depth += 1
     # A model with constraints must also admit each state, and may exclude only sound ones.
     clean, node, check, good, first, proof, step_proof = (
@@ -1037,7 +1040,18 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan.get("continuation") or any(plan[kind] for kind in (
+    if plan.get("layeredBehavior"):
+        # Share the way table, then replay each state check in its own subtree module.
+        for name, (declarations, h, _, predicate) in state_checks(plan).items():
+            data += declarations
+            for at in turns(depth):
+                target = f"{name}At{at}" if depth else "Part"
+                parts[target] = parts.get(target, "") + (
+                    f"theorem {h}_{at} : EachState {predicate} t{at} := "
+                    f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
+            join += "".join(f"theorem {h}_{at} : EachState {predicate} t{at} := EachState.node {h}_{at}0 "
+                            f"(kernel_rfl% : {predicate} v{at} = true) {h}_{at}1\n" for at in inner)
+    elif plan.get("continuation") or any(plan[kind] for kind in (
             "temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")

@@ -1,5 +1,6 @@
 import V11Behavior
 import V11FairRefineCert
+import V11TemporalSplit
 
 /-!
 # Certificates for properties and fair requests under one fairness
@@ -159,6 +160,30 @@ theorem propertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (olde
   rcases List.mem_cons.mp mem with rfl | mem
   · exact provesB_sound (c := c.temporal) (reached_mem starts body) h
   · exact props i mem
+
+/-- A property can be checked in one piece or at every state of the concrete
+    closure. The latter reconstructs the arcs, including stutters, instead of
+    trusting the graph used to search for the proof. -/
+inductive PropertyCheck (c : TemporalContext) (k : Occurrence) (all : Tree) : Prop where
+  | whole {p} (passed : provesB c k all p = true)
+  | rows {j ways ns p} (suffix : Bool) (placed : c.at_ k = some j)
+      (on : EachState (c.goesOn ways) all)
+      (each : EachState (c.passes j ns p suffix) all)
+      (first : c.startsFor j ns suffix = true)
+
+theorem checkedPropertyB {g m scope c ps ks k all} (bound : BoundB g m scope c)
+    (older : SafeB g m scope ps ks) (starts : c.program.starts.all all.has = true)
+    (body : Clean c.program all all) (h : PropertyCheck c.temporal k all) :
+    SafeB g m scope (k :: ps) ks := by
+  cases h with
+  | whole passed => exact propertyB bound older starts body passed
+  | rows suffix placed on each first =>
+    obtain ⟨d, b, safe, props, goals⟩ := older
+    cases Except.ok.inj (bound.1.symm.trans b.1)
+    refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact judged_each suffix placed (reached_mem starts body) on each first
+    · exact props i mem
 
 /-- **One more fair request holds**, by the check of `V11FairRefineCert`. -/
 theorem requestB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
