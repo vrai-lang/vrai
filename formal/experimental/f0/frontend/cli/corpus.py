@@ -115,7 +115,11 @@ def statement(result: dict, name: str) -> str:
     whose = receipt.get("invariants")
     assert whose is None or result.get("engine") == "induction" and whose in ("proposed", "declared"), ("no receipt", result)
     assert ("continuation" in receipt) == ("continuation" in result), ("missing continuation", result)
-    assert set(receipt) - {"invariants", "continuation"} == {"request", "statement"}, ("no receipt", result)
+    if name == "RecurrenceStatementV11.Claim":
+        assert "conditional_recurrence" in receipt and receipt["conditional_recurrence"] == result.get("conditional_recurrence"), result
+    else:
+        assert "conditional_recurrence" not in receipt and "conditional_recurrence" not in result, result
+    assert set(receipt) - {"invariants", "continuation", "conditional_recurrence"} == {"request", "statement"}, ("no receipt", result)
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]
@@ -154,6 +158,7 @@ def spec_rank(value: object) -> bool:
 
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
+    "conditional_recurrence": lambda v: isinstance(v, dict),
     "continuation": lambda v: isinstance(v, list) and bool(v),
     "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
@@ -184,6 +189,7 @@ PARTS = {
 
 # `Statement.shape` in Report.lean: of each group a claim has one part at least, and beside those only the others.
 SHAPES = {
+    "RecurrenceStatementV11.Claim": ([["conditional_recurrence"], ["confined"]], []),
     "SourceStatementV11.Claim": ([], []),
     "StepStatementV11.Claim": ([["step_properties"]], []),
     "RefineStatementV11.Claim": ([["refinements"]], ["step_properties"]),
@@ -214,6 +220,15 @@ def parts(result: dict) -> None:
     groups, others = SHAPES[named]
     present = result.keys() & PARTS.keys()
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
+    if "conditional_recurrence" in present:
+        assert result["engine"] == "finite" and result["status"] in ("verified-full-constrained", "verified-projected"), result
+        assert not present & {"inductive", "hidden"}, result
+        proof = result["conditional_recurrence"]
+        assert isinstance(proof, dict) and set(proof) == {"condition", "premise", "position", "index"}, result
+        assert proof["condition"] == "each-guard-eventually-always" and proof["premise"] in ("unknown", "witnessed", "impossible"), result
+        assert count(proof["position"]) and count(proof["index"]), result
+        assert [e for e in result["confined"]["properties"] if not e["open"]] == [
+            dict(position=proof["position"], index=proof["index"], standing=dict(selected=["live"]), open=False)], result
     if "continuation" in present:
         assert named in {"SourceStatementV11.Claim", "StepStatementV11.Claim", "RefineStatementV11.Claim"}, result
         assert result["status"] in ("verified-full", "verified-projected"), result

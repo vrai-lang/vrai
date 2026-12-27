@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
-           "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
+           "FamilyWindow FamilyAct FamilyPoint FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
            "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
@@ -657,6 +657,21 @@ def map_controls(family: Family) -> None:
     print("checked guarded insertions and replayed a binding replacement at source size", flush=True)
 
 
+def published_controls(family: Family, model: str, kind: str) -> None:
+    # Prove the unchanged source, including deadlock freedom. One manager alone
+    # cannot exhibit mixed decisions, so dropping the guard tests the lift.
+    ran = family.proved("Published", family.safe("two_phase", model, kind) + stated("two_phase", model, kind, "true"),
+                        [f"two_phase.{p}" for p in READ + SAFE])
+    need(method(ran) == "cutoff-enumeration (bound=2)" and ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], ran)
+    print(f"safe     published two_phase, {method(ran)}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+    family.edited("early", (ROOT / "spock/specs/two_phase.spock").read_text(),
+                  [(VOTES, ""), ("{r1, r2, r3}", "{r1, r2}")])
+    family.refused("Early", family.safe("early", model, kind), "one-worker views do not suffice with 2 atoms")
+    breaks = family.read("early", model, kind) + f'family_breaks early "early.json" "{model}"\n'
+    ran = family.proved("EarlyTrace", breaks + "#check @early.broken\n", ["early.broken"])
+    need("Failure.predicateFalse 0" in ran.log, f"early: another outcome\n{ran.log[:2000]}")
+
+
 def main() -> None:
     need(len(sys.argv) in (5, 7), __doc__ or "")
     build, out, lean, dump = (Path(p).resolve() for p in sys.argv[1:5])
@@ -757,8 +772,7 @@ def main() -> None:
     ran = family.proved("StuckTrace", family.read("stuck", "three", kind) + 'family_breaks stuck "stuck.json" "three"\n'
                         "#check @stuck.broken\n", ["stuck.broken"])
     need("Failure.deadlock" in ran.log, f"stuck: another outcome\n{ran.log[:2000]}")
-    # As published, the invariant of two_phase is true but not inductive. With the author's invariants, a commit without all votes fails.
-    family.refused("Published", family.safe("two_phase", model, kind), "the invariants allow a state without a step, seen on 1 atom")
+    published_controls(family, model, kind)
     text = (HERE / "models/two_phase_inductive.spock").read_text()
     family.changed("unvoted", text, VOTES)
     family.refused("Unvoted", family.safe("unvoted", model, kind), "the invariants are not preserved by a step that involves 1 atom")

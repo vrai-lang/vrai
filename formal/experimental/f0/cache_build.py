@@ -126,6 +126,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
         ("frontend/v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
         ("frontend/v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
+        ("frontend/v11_recurrence", "V11Recurrence V11RecurrenceCert RecurrenceEvidence V11RecurrenceQuote"),
         ("frontend/v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch"),
         ("frontend/v11_within_rank", "WithinRank"),
         ("frontend/v11_ranked_map", "RankedMap SpecRank"),
@@ -133,7 +134,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
                                    "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
-                                   "ProgressStatementV11 SpecRankStatementV11 "
+                                   "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
                                    "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
     ),
     "v11-cert": (
@@ -148,6 +149,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (
+        ("frontend/v11_recurrence", "V11RecurrenceSearch"),
         ("frontend/v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
                                   "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
                                   "ProgressAudit"),
@@ -155,7 +157,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),
         ("frontend/v11_ranked_map", "RankedMapCert RankedMapInput SpecRankAudit ProposeRankedMap"),
-        ("frontend/cli", "ContinuationSym ContinuationHint Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
+        ("frontend/cli", "ContinuationSym ContinuationHint Report SymReport KeyRequest KeyEvidence Select Release RecurrenceDriver FairPieces"),
     ),
 }
 

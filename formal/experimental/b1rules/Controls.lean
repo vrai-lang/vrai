@@ -65,4 +65,22 @@ def none (c : SourceSem.Ctx) := (admit c).isNone && (compiled (base c.frame.stat
 theorem forward_refused : (frame (graph% "calls_forward")).any none = true := by decide +kernel
 theorem recursive_refused : (frame (graph% "calls_recursive")).any none = true := by decide +kernel
 
+-- A false left operand masks division by zero. A negative divisor tests
+-- truncation toward zero, which enables the fourth candidate.
+def division : Graph := graph% "division"
+def divisionCtx := ((ready division "calls").get (by decide +kernel)).1
+
+theorem division_admitted : accepted division "calls" = true := by decide +kernel
+theorem division_translates : Translates division "calls" :=
+  Rules.translates division_admitted (loads (by decide +kernel))
+    (c := (Machine.produce division "calls").get (by decide +kernel)) (by rfl')
+
+theorem division_fault : SourceSem.step divisionCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 1 0 true] true := by rfl'
+theorem division_masked : SourceSem.step divisionCtx (row 0 2 true) =
+    .done [row 1 2 true,row 1 2 true,row 0 2 false,row 1 2 true] false := by rfl'
+theorem division_truncates : SourceSem.step divisionCtx (row (-8) 0 true) =
+    .done [row (-7) 0 true,row (-7) 0 true,row (-8) 0 false,row (-8) 1 true,
+      row (-7) 0 true] false := by rfl'
+
 end B1.V1.Actions.Rules.Controls

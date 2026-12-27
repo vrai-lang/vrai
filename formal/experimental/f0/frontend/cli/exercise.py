@@ -1973,6 +1973,8 @@ print(json.dumps(result))
                 (ROUTES, "can_wait_forever", "verified-full", "BranchStatementV11.Claim"),
                 (COIN, "fair_coin", "verified-full", "ProbStatementV11.Claim"),
                 (CONFINED, "known", "verified-full-constrained", "ConfinedStatementV11.Claim"),
+                ("formal/experimental/f0/frontend/v11_recurrence/controls.spock", "finished",
+                 "verified-full-constrained", "RecurrenceStatementV11.Claim"),
                 (FAIRLY, "arrives", "verified-full", "FairRefineStatementV11.Claim"),
                 (MAIL, "hr", "verified-full", "ComposeStatementV11.Claim"),
                 (RING, "fifo", "verified-full", "ComposeStatementV11.ImportClaim"),
