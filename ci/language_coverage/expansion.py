@@ -17,6 +17,27 @@ EXERCISES = {
     "flag.experimental-struct-lets": ("destructure", "extracted", "A struct let reads the reachable field at 0, 1 and the failing 2."),
     "fair.visits": ("visits", "visits", "Weak fairness forces visits to 0 and 1. The jump cycle visits only 0 and 2."),
     "constrained.fair.visits": ("visits", "bounded", "The constraint excludes the jump to 2. The admitted toggle visits 1. The broken cycle alternates between 0 and -1."),
+    # Types
+    "Type.Bool": ("scalars", "boolean", "Only 1 is odd. At 2 the positive and odd flags differ."),
+    "Type.Int": ("scalars", "signed_delta", "The signed difference from 1 moves from negative to zero or to positive."),
+    "Type.Nat": ("scalars", "natural", "Doubling the natural stock yields 0 or 2 on the toggle and 4 after the jump."),
+    "Type.BitVec": ("scalars", "byte_order", "The unsigned byte reaches 127 on the toggle and crosses the high bit on the jump."),
+    "Type.Float": ("scalars", "rounded", "At 2^24 adding 1 rounds back to the even f32 value. Adding 2 reaches its successor."),
+    "Type.Rational": ("scalars", "thirds", "One third is below one half. Two thirds exceed it."),
+    "Type.Char": ("scalars", "letter", "The two accepted characters spell OK. The jump produces X."),
+    "Type.String": ("scalars", "header", "The first character of OK and ON is O. The jump reverses ON."),
+    "Type.Seq": ("containers", "first", "The first element falls from 1 to 0 or to -1. The second stays nonnegative."),
+    "Type.Set": ("containers", "members", "The toggle duplicates one member. The jump introduces a third."),
+    "Type.Map": ("containers", "lookup", "The false key holds the moving score. Only at 2 does it exceed the true key."),
+    "Option": ("containers", "optional", "None and Some(1) pass. The jump exposes the payload of Some(2)."),
+    "Result": ("containers", "response", "The toggle returns a retryable error after success. The jump returns a permanent error."),
+    "Payload.None": ("type_payloads", "empty_payload", "Idle and Busy pass. The jump reaches the distinct nullary constructor Failed."),
+    "Payload.Named": ("type_payloads", "named_payload", "Reading and limit are supplied in reverse declaration order. Only the jump exceeds the limit."),
+    "Payload.Positional": ("type_payloads", "positional_payload", "The first payload slot starts below the second. A jump puts it above."),
+    "TypeDef.Variant": ("type_payloads", "distinct", "The accepted variant values differ in tag. The jump preserves the second tag but changes its payload."),
+    "Type.Range": ("domains", "inclusive", "An inclusive range contains its upper endpoint 1 and excludes 2."),
+    "TypeExprKind.Range": ("domains", "exclusive", "The exclusive upper bound is a named constant. The jump lands exactly on it."),
+    "TypeExprKind.Tuple": ("domains", "mixed", "Destructuring the mixed pair gives an empty flag at 0 and a size of 1 or 2 otherwise."),
 }
 
 

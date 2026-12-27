@@ -1,0 +1,67 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn first(self) -> Bool {
+        let steps: Seq<Int> = [1 - self.n, self.n];
+        steps[0] >= 0
+    }
+
+    fn members(self) -> Bool {
+        let seen: Set<Int> = {0, 1, self.n};
+        seen.len() == 2
+    }
+
+    fn lookup(self) -> Bool {
+        let scores: Map<Bool, Int> = {false -> self.n, true -> 1};
+        scores[false] <= scores[true]
+    }
+
+    fn optional(self) -> Bool {
+        let value: Option<Int> = if self.n == 0 { None } else { Some(self.n) };
+        match value { None => true, Some(x) => x == 1 }
+    }
+
+    fn response(self) -> Bool {
+        let reply: Result<Int, Bool> = if self.n == 0 { Ok(0) } else { Err(self.n == 1) };
+        match reply { Ok(x) => x == 0, Err(retry) => retry }
+    }
+}
+
+model first_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::first];
+}
+model first_bad { ..first_ok; next = State::jump; }
+
+model members_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::members];
+}
+model members_bad { ..members_ok; next = State::jump; }
+
+model lookup_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::lookup];
+}
+model lookup_bad { ..lookup_ok; next = State::jump; }
+
+model optional_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::optional];
+}
+model optional_bad { ..optional_ok; next = State::jump; }
+
+model response_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::response];
+}
+model response_bad { ..response_ok; next = State::jump; }

@@ -1,0 +1,46 @@
+const LIMIT: Int = 2;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn inclusive(self) -> Bool {
+        let slots = {i for i: 0..=1};
+        self.n in slots
+    }
+
+    fn exclusive(self) -> Bool {
+        let slots = {i for i: 0..LIMIT};
+        self.n in slots
+    }
+
+    fn mixed(self) -> Bool {
+        let pair: (Bool, Int) = (self.n == 0, self.n);
+        let (empty, size) = pair;
+        empty || size == 1
+    }
+}
+
+model inclusive_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::inclusive];
+}
+model inclusive_bad { ..inclusive_ok; next = State::jump; }
+
+model exclusive_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::exclusive];
+}
+model exclusive_bad { ..exclusive_ok; next = State::jump; }
+
+model mixed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::mixed];
+}
+model mixed_bad { ..mixed_ok; next = State::jump; }

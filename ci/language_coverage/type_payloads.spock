@@ -1,0 +1,59 @@
+type Phase = | Idle | Busy | Failed
+type Event = | Reset | Sample { reading: Int, limit: Int }
+type View = | Unopened | Captured(Int, Int)
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn empty_payload(self) -> Bool {
+        let phase: Phase = if self.n == 0 { Idle } else if self.n == 1 { Busy } else { Failed };
+        match phase { Idle => true, Busy => true, Failed => false }
+    }
+
+    fn named_payload(self) -> Bool {
+        let event: Event = Sample { limit: 1, reading: self.n };
+        match event { Sample { reading: x, limit: y } => x <= y, Reset => false }
+    }
+
+    fn positional_payload(self) -> Bool {
+        let view: View = Captured(self.n, 1);
+        match view { Captured(x, y) => x <= y, Unopened => false }
+    }
+
+    fn distinct(self) -> Bool {
+        let view: View = if self.n == 0 { Unopened } else { Captured(self.n, 1) };
+        view == Unopened || view == Captured(1, 1)
+    }
+}
+
+model empty_payload_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::empty_payload];
+}
+model empty_payload_bad { ..empty_payload_ok; next = State::jump; }
+
+model named_payload_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::named_payload];
+}
+model named_payload_bad { ..named_payload_ok; next = State::jump; }
+
+model positional_payload_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::positional_payload];
+}
+model positional_payload_bad { ..positional_payload_ok; next = State::jump; }
+
+model distinct_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::distinct];
+}
+model distinct_bad { ..distinct_ok; next = State::jump; }
