@@ -476,6 +476,12 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   `Bound` uses that equality when it checks the table linked with the step
   predicates. Both reads of the initializer remain kernel checked. See the
   `step_binding` group of `just exercise-some`.
+  For a search tree, `closureTable` reads `cert.json` once and names each
+  subtree and intervening root at the chosen depth. `behaviorProofs` reads
+  `temporal.json` once for the suffix proofs. Consecutive properties can
+  share a literal for their fair paths only if the entire maps match.
+  Each proof still comes from its own source occurrence and has to pass
+  at every state. The `fair_response_quotient` group checks both bindings.
 * `Verify` holds the final theorem. `check.py` writes it for a replay, and
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most

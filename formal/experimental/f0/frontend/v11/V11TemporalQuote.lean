@@ -118,11 +118,13 @@ def fileJson (path : String) : IO Json := do
 def occurrenceKey (k : Occurrence) : String := s!"{k.position}.{k.index}"
 
 /-- What the file has of one kind for the property `key`, written as `position.index`. -/
-def entry {α} (path key kind : String) (read : Json → Except String α) : IO α := do
-  let j ← fileJson path
+def entryOf {α} (j : Json) (path key kind : String) (read : Json → Except String α) : IO α := do
   match j.getObjVal? "properties" >>= (·.getObjVal? key) >>= (·.getObjVal? kind) >>= read with
   | .ok a => pure a
   | .error e => throw (.userError s!"{path}, property {key}, {kind}: {e}")
+
+def entry {α} (path key kind : String) (read : Json → Except String α) : IO α := do
+  entryOf (← fileJson path) path key kind read
 
 elab "lasso% " path:str key:str : term => do
   return toExpr (← entry path.getString key.getString "lasso" Loop.ofJson)
