@@ -165,8 +165,9 @@ def plain? : TypeExpr → Option String
   | _ => none
 
 /-- An operation of an effect, by its declaration. Without `self` it makes an instance. -/
-def opOf (m : TraitMethod) : Check Op := do
-  ensure (!m.isSpec && m.kind == .action) s!"effect operation {m.name.text} is no action"
+def opOf (k : TraitKeyword) (m : TraitMethod) : Check Op := do
+  let move := k == .trait && m.selfParam.any (·.mode == .move)
+  ensure (!m.isSpec && (m.kind == .action || move)) s!"effect operation {m.name.text} is no action"
   match m.selfParam, m.ret with
   | none, t => do
     ensure (plain? t == some "Self") s!"constructor {m.name.text} returns no Self"
@@ -188,7 +189,7 @@ def effectOf (t : TraitItem) : Check Effect := do
     if m.selfParam.any (·.mode == .borrow) then
       ensure (!m.isSpec || m.kind == .fn) s!"spec action {m.name.text}"
     else
-      let op ← opOf m
+      let op ← opOf t.keyword m
       if t.keyword == .effect then ops := op :: ops
   return ⟨t.name.text, ops.reverse⟩
 
@@ -249,8 +250,11 @@ def World.plainTrait? (w : World) (name : String) : Option TraitItem :=
 def World.op? (w : World) (effect op : String) : Option Op := do
   if let some t := w.plainTrait? effect then
     let m ← t.items.find? (·.name.text == op)
-    return ← (opOf m).toOption
+    return ← (opOf t.keyword m).toOption
   (← w.effects.find? (·.name == effect)).ops.find? (·.name == op)
+
+private def World.traitFunction (w : World) (effect name : String) : Bool :=
+  (w.plainTrait? effect).any fun t => t.items.any fun m => m.name.text == name && m.kind == .fn
 
 def World.handler? (w : World) (effect : String) : Option String :=
   (w.bindings.find? (·.effect == effect)).map (·.handler)
@@ -417,7 +421,7 @@ def World.probe (w : World) (name : String) : Expr → Bool
   | .mk .selfValue _ => name != w.init && w.actions.contains name
   | .mk (.field (.mk .selfValue _) f) _ =>
     (w.slot? f.text).any fun slot =>
-      slot.key.isNone && (w.op? slot.effect name).any (!·.ctor)
+      slot.key.isNone && !w.traitFunction slot.effect name && (w.op? slot.effect name).any (!·.ctor)
   | _ => false
 
 def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
@@ -618,11 +622,11 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         ensure t.isNone "the type of an operation's result"
         let some op := w.op? effect m.text | throw s!"{effect} has no {m.text}"
         ensure (!op.ctor) s!"{m.text} is a constructor"
-        s.follow w m
+        -- A function moves the instance like an action, but only an action commits.
+        let function := w.traitFunction effect m.text
+        unless function do s.follow w m
         for .mk _ x in xs do s'.pure w "an argument" (.expr x)
-        -- Consuming a plain trait also commits the client, even though
-        -- it contributes no F0014 operation mark.
-        let s := { s' with after := true }
+        let s := if function then s' else { s' with after := true }
         if op.pair then
           let .mk (.tuple [p, q]) _ := p | throw s!"{m.text} returns two values"
           let some x := name? p | throw s!"the instance that {m.text} returns is dropped"

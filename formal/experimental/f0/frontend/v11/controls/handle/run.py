@@ -121,6 +121,10 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+SEND_FUNCTION = [
+    ("action send(self, to: Node) -> (Self, Sent)", "fn send(self, to: Node) -> (Self, Sent)"),
+    ("action send(self, to: Node) -> (Bag, Sent)", "fn send(self, to: Node) -> (Bag, Sent)"),
+]
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -141,6 +145,19 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("moving trait function gives back the instance", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION], "safe 2", None),
+    ("moving trait function changes the instance", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("moving trait function cannot reuse the field", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION,
+        ("let n = h.count();", "let (j, v) = self.net.send(0); let n = h.count();")],
+     "refused pair: the instance of net is used twice", None),
+    ("moving trait function allows a later guard", "client", "m", [
+        CLIENT_TRAIT, *SEND_FUNCTION, ("let n = h.count();", "require true; let n = h.count();")],
+     "safe 2", None),
+    ("moving function on an effect", "client", "m", SEND_FUNCTION,
+     "refused effect operation send is no action", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
