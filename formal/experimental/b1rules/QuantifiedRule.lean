@@ -665,6 +665,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .in_ a (.mk (.set [b,c]) _)) _ =>
     Extension.membership b c (arg a)
       (operand (n+2) item env b) (operand (n+2) item env c)
+  | .mk (.binary .sub a b) _ => Extension.binary .int .int (arg a) (arg b)
   | .mk (.binary .lt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .gt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .ge a b) _ => Extension.binary .int .flag (arg a) (arg b)
@@ -703,6 +704,27 @@ theorem quantifiedDirect {v}
     obtain ⟨_,_,_,ok,_⟩ := hit
     exact arm (independentArm ok).1
   · exact quantifiedAtDirect hit
+
+private theorem subtractCompile {a b v n w}
+    (fields : env.fields = cs.map Column.binder) (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (ih : Compiles cs ctx l env (n+3) (nested n).1)
+    (hit : Extension.binary .int .int (operand (n+3) (nested n).1 env a)
+      (operand (n+3) (nested n).1 env b) = some (v,u)) (safe : w ≠ some Machine.Shape.nat) :
+    ∃ t, Emitted (.method cs) ctx l env.vars (.mk (.binary .sub a b) sp) v.kind u (n+4) w t := by
+  simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+    Option.some.injEq] at hit
+  obtain ⟨⟨x,q⟩,hx,⟨y,r⟩,hy,_,kx,_,ky,eq⟩ := hit
+  cases eq
+  obtain ⟨ta,pa⟩ := operandCompile fields h ih hx _ (siblingSafe l b)
+  obtain ⟨tb,pb⟩ := operandCompile fields h ih hy _ (siblingSafe l a)
+  rw [eq_of_beq kx] at pa
+  rw [eq_of_beq ky] at pb
+  refine ⟨.sub ta tb,Extension.visitSub safe pa.read pb.read (pa.uniform h).hint ?_,
+    fun scope Φ => ((pa.uniform h).sub (pb.uniform h) sp).infer scope Φ,
+    fun rel => (pa.uniform rel).sub (pb.uniform rel) sp⟩
+  intro ys p eq
+  subst b
+  cases n <;> contradiction
 
 private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ) (n : Nat) :
@@ -779,6 +801,7 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
         fun rel => Extension.memberResult (pa.uniform rel) (pb.uniform rel) (pc.uniform rel)
           (of_decide_eq_true plain)⟩
       exact Extension.visitMember safe (pa.uniform h).hint pa.read pb.read pc.read
+    · exact subtractCompile fields h ih hit safe
     -- Strict less-than requests integers for both operands.
     next a b sp =>
       simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
