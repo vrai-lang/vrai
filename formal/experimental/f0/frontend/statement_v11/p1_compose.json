@@ -216,7 +216,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Handle.lean": {
    "group": "new",
-   "sha256": "b023e321065569f9410b05ba96548b381ca9722f210bcdb248ac314c6e6ae5cb"
+   "sha256": "09d6446f8a71cfc448f88f0cb4444a40cb9ab7211fcca8480ff6a1edb2f52ce5"
   },
   "formal/experimental/f0/frontend/v11/V11HandleCommit.lean": {
    "group": "new",

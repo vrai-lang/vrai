@@ -71,6 +71,12 @@ contribute no F0014 operations. A wrapper may hold a concrete implementation of 
 same plain trait. The reader requires each moved instance back in its original field
 and refuses unpinned expansion.
 
+A plain trait with actions can declare a constructor as a non-spec
+function with no receiver returning `Self`. During initialization the
+client may bind its result to a local or initialize a matching trait
+field directly. The arguments must be pure. Effect constructors still
+require actions, and a step cannot manufacture a new instance.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
