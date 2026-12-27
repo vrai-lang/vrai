@@ -635,6 +635,13 @@ the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
 once. Only `None` and `Err` evaluate the default, so a division by zero
 there faults only on those branches.
 
+For a map comprehension with a tuple binder, experimental f0 follows
+[Spock's map lowering](../spock/crates/spock_types/src/lower.rs).
+The key tuple lists the bound names in order. The reader forms the set
+of distinct keys before binding their components for the value expression.
+For example, two different inputs to `(x, _)` can contribute the same
+`x` to a key. The resulting map has one entry for that key.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives

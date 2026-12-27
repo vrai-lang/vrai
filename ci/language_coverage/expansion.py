@@ -84,6 +84,7 @@ EXERCISES = {
     "result.try-callback": ("callbacks", "fallible", "At 0 the callback propagates Err(7) before division. Dividing by 1 yields Ok(2), but dividing by 2 yields Ok(1)."),
     "PatternKind.Char": ("text_patterns", "letter", "The alternatives match a and lowercase lambda. The jump yields uppercase lambda."),
     "PatternKind.Str": ("text_patterns", "word", "The arms match the empty string and café. The jump drops the accent and falls through."),
+    "ExprKind.MapOf": ("tuple_map", "mapped", "At key (1, 3) the value is 1 or 2 on the toggle and 3 on the jump."),
 }
 
 
