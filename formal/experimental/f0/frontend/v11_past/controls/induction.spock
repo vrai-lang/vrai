@@ -19,6 +19,20 @@ impl State {
     fn held_only_if_lit() -> Temporal { always(weak_previously(historically(State::lit) ==> State::lit)) }
     fn since_if_lit() -> Temporal { always(weak_previously(State::lit ==> since(State::dark, State::lit))) }
     fn since_needs_either() -> Temporal { always(weak_previously(since(State::lit, State::lit) ==> State::lit)) }
+    // Only at the dark start can the weak and strong readings differ.
+    fn same_after_start() -> Temporal {
+        always(State::lit ==> (weak_previously(State::dark) ==> previously(State::dark)))
+    }
+    fn seen_two_back() -> Temporal {
+        always(previously(previously(State::lit)) ==> once(State::lit))
+    }
+    fn seen_three_back() -> Temporal {
+        always(previously(previously(previously(State::lit))) ==> once(State::lit))
+    }
+    // A real step toggles the switch. Only two consecutive stutters can leave it lit three times.
+    fn never_three_lit() -> Temporal {
+        always(State::lit ==> weak_previously(State::lit ==> weak_previously(State::dark)))
+    }
     // A stutter at the dark start has a predecessor, but no light yet.
     fn seen_already() -> Temporal { always(weak_previously(once(State::lit))) }
     fn before() -> Temporal { always(State::lit ==> previously(State::dark)) }
@@ -27,7 +41,8 @@ impl State {
 model switch_history {
     init = State::init;
     next = State::next;
-    properties = [State::seen, State::held, State::since_lit, State::changed];
+    properties = [State::seen, State::held, State::since_lit, State::changed,
+                  State::same_after_start, State::seen_two_back];
 }
 
 model stutter_breaks {
@@ -37,10 +52,16 @@ model stutter_breaks {
 
 model nested_history {
     ..switch_history;
-    properties = [State::seen_if_lit, State::held_only_if_lit, State::since_if_lit, State::since_needs_either];
+    properties = [State::seen_if_lit, State::held_only_if_lit, State::since_if_lit, State::since_needs_either,
+                  State::seen_three_back];
 }
 
 model dark_start {
     ..switch_history;
     properties = [State::seen_already];
+}
+
+model repeated_stutter_breaks {
+    ..switch_history;
+    properties = [State::never_three_lit];
 }
