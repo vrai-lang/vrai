@@ -20,9 +20,9 @@ several files say, with every name resolved where it was written.
 Nothing else changes: no expression is evaluated, and no span moves. `Flat` says for each declaration and each
 entry which file and which place it comes from, so an occurrence of the source is a file, a place and a span.
 
-- One struct may handle two effects. Then the model has one copy of the struct for each of them, with the `impl` of
-  that effect alone. So an operation is found by its effect, its handler and its name, and an instance of one
-  effect is never one of the other. The state of a handler has the same fields in each copy, and nothing outside a
+- One struct may handle two effects. Each gets its own copy. Effects with the same public operations can
+  use the same implementation, checked against each declaration. An instance of one effect is never one of
+  the other. The state of a handler has the same fields in each copy, and nothing outside a
   handler can tell the copies apart, because nothing outside may name one.
 
 A source with one file, no base and no such handler stays as it is, and so does one that the linkers read.
@@ -627,6 +627,14 @@ def Flat.sound (n : Flat) (g : Graph) (m : String) : Bool := match n.graph.files
       | _, _ => false
   | _ => false
 
+/-- Spock looks up an effect operation by handler and method name. Two effects
+can share a whole block when they declare the same operations. Only public
+names count here. `Handle.conforms` checks each signature on each copy. -/
+private def sameOps (ops : List (String × List String)) (a b : String) : Bool := Id.run do
+  let some xs := ops.lookup a | return false
+  let some ys := ops.lookup b | return false
+  return !xs.isEmpty && xs.length == ys.length && xs.all ys.contains
+
 /-- The walk over all files. -/
 def build (g : Graph) (m : String) : Check Flat := do
   ensure (!g.files.any (·.ast.items.any fun | .test _ | .interface _ => true | _ => false)) "a test or an interface"
@@ -667,6 +675,12 @@ def build (g : Graph) (m : String) : Check Flat := do
   let whole ← named.mapM fun x => do pure (x, ← merged g.entry named x (named.length + 1))
   let [(_, chosen)] := whole.filter (·.1.name.text == m) | throw "no such model"
   let copies := copiesOf (chosen.map (·.1))
+  let ops := all.flatMap fun (f, s) => f.ast.items.filterMap fun
+    | .trait t => do
+      guard (t.keyword == .effect)
+      let sym ← Link.pick s.unit.symbols .declaration t.name.text
+      return (nameOf g s.unit sym, t.items.map (·.name.text))
+    | _ => none
   let [selected] := models.filter (·.name.text == m) | throw "no such model"
   let (_, known) ← inherits selected
   -- The constants with a value, and what the imports give. Each is an entry at the end of every model, so the entries
@@ -738,10 +752,13 @@ def build (g : Graph) (m : String) : Check Flat := do
           let plain ← implItem s x
           let cs ← copied (target x.ty)
           match plain.traitPath with
-          -- An operation goes to the copy for its effect, and nowhere else.
-          | some p => match cs.find? fun (c, _) => texts p == [c.effect] with
-            | some (_, s) => do pure [.impl (← implItem s x)]
-            | none => pure [.impl plain]
+          | some ⟨[e], span⟩ =>
+            if !cs.any (fun (c, _) => c.effect == e.text) then pure [.impl plain] else do
+              let uses := cs.filter fun (c, _) => c.effect == e.text || sameOps ops e.text c.effect
+              uses.mapM fun (c, scope) => do
+                let body ← implItem scope x
+                pure (.impl { body with traitPath := some ⟨[{ e with text := c.effect }], span⟩ })
+          | some _ => pure [.impl plain]
           | none => do pure (.impl plain :: (← cs.mapM fun (_, s) => .impl <$> implItem s x))
         | .fn f => do pure [.fn (← function s false f)]
         | .spec x => do
