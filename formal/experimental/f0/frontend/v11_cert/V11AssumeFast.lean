@@ -307,15 +307,25 @@ private def rfl_ (t a : Expr) : Expr := mkApp2 (mkConst ``Eq.refl [1]) t a
 /-- `Eq.refl` at an equation. The kernel alone decides whether it holds. -/
 def byRfl (t a b : Expr) : Expr := mkApp2 (mkConst ``id [0]) (equal t a b) (rfl_ t a)
 
+/-- The name of the theorem for a leaf, beside the constant `context`. -/
+def leafName (context : Name) (id : Nat) : Name := context.getPrefix.str s!"leaf{id}"
+
 structure Around where
   /-- The program as a constant, and as a value to look bodies up in. -/
   prog : Expr
   value : Prog
-  /-- What stands for a leaf: its number and what it says. -/
-  leaf : Nat → Expr → Expr → Expr → CoreM Expr
+  context : Name
   /-- The leaves that are asked for. A part of a plan without any of them is left out, and then the term is no proof. -/
   first : Nat := 0
   last : Option Nat := none
+
+private def Around.leaf (a : Around) (id : Nat) (t lhs rhs : Expr)
+    (proof : Name → CoreM Expr := fun _ => pure (rfl_ t lhs)) : CoreM Expr := do
+  let name := leafName a.context id
+  if let some last := a.last then
+    if a.first ≤ id && id < last then
+      addDecl (.thmDecl { name, levelParams := [], type := equal t lhs rhs, value := ← proof name })
+  return mkConst name
 
 /-- Is a leaf of this part asked for? -/
 private def Around.wants (a : Around) (plan : Plan) : Bool := match a.last with
@@ -350,6 +360,22 @@ private def join (a b : Expr) : Expr :=
   mkApp6 (mkConst ``HAppend.hAppend [0, 0, 0]) tList tList tList
     (mkApp2 (mkConst ``instHAppendOfAppend [0]) tList (mkApp (mkConst ``List.instAppend [0]) tV)) a b
 private def joined (a b both : Expr) : Expr := byRfl tList (join a b) both
+
+/-- Give the first half of a batch its own reduction. The leaf still states the
+    equation for the whole list, including the exact join of the two parts. -/
+private def quantProof (side f now result : Expr) (xs : Array Expr) (name : Name) : CoreM Expr := do
+  let test := mkApp2 (mkConst ``quant) side f
+  if xs.size < 2 then return rfl_ (res tV) (mkApp test now)
+  let cut := xs.size / 2
+  let left := listOf (xs.extract 0 cut)
+  let right := listOf (xs.extract cut xs.size)
+  let part := name.str "first"
+  addDecl (.thmDecl {
+    name := part, levelParams := []
+    type := equal (res tV) (mkApp test left) result
+    value := rfl_ (res tV) (mkApp test left) })
+  return mkAppN (mkConst ``quant_more) #[side, f, left, right, now, result, mkConst part,
+    byRfl (res tV) (mkApp test right) result, joined left right now]
 
 mutual
 /-- A proof that `e` comes to the result of the plan. -/
@@ -486,8 +512,11 @@ partial def Around.quantifier (a : Around) (all : Bool) (k : Nat) (env : List V)
       match plan.result, plan with
       | some (.bool found), .leaf id _ =>
         if found == all then
-          let (now, later) := (listOf (xs.extract i (i + count)), from_ (i + count))
-          let this ← a.leaf id (res tV) (mkApp3 (mkConst ``quant) side f now) (resOf (some (.bool all)))
+          let part := xs.extract i (i + count)
+          let (now, later) := (listOf part, from_ (i + count))
+          let result := resOf (some (.bool all))
+          let this ← a.leaf id (res tV) (mkApp3 (mkConst ``quant) side f now) result
+            (quantProof side f now result part)
           return mkAppN (mkConst ``quant_more) #[side, f, now, later, from_ i, resOf r, this,
             ← go (i + count) (vs.drop count) rest, joined now later (from_ i)]
         return mkAppN (mkConst ``quant_stop) #[side, f, one, after, ← a.prove k (x :: env) b plan]
@@ -577,18 +606,11 @@ def Found.out (f : Found) : Except String AssumeOutcome :=
 def foundFile (path : String) : IO Found := do
   IO.ofExcept (Json.parse (← IO.FS.readFile path) >>= fromJson?)
 
-/-- The name of the theorem for a leaf, beside the constant `context`. -/
-def leafName (context : Name) (id : Nat) : Name := context.getPrefix.str s!"leaf{id}"
-
 private def progOf (context : Name) : Expr := mkApp (mkConst ``AssumeContext.prog) (mkConst context)
 
 /-- Theorems for the leaves from `first` up to and without `last`. `context` is the constant that holds `c`. -/
 def leaves (context : Name) (c : AssumeContext) (found : Found) (first last : Nat) : CoreM Unit := do
-  let leaf := fun id t lhs rhs => do
-    if first ≤ id && id < last then
-      addDecl (.thmDecl { name := leafName context id, levelParams := [], type := equal t lhs rhs, value := rfl_ t lhs })
-    return mkConst (leafName context id)
-  let a : Around := { prog := progOf context, value := c.prog, leaf, first, last := some last }
+  let a : Around := { prog := progOf context, value := c.prog, context, first, last := some last }
   for (x, plan) in c.assumptions.zip found.plans do
     discard <| a.prove budget [] (.call x.pred []) plan
 
@@ -602,7 +624,7 @@ def asserted (context : Name) (c : AssumeContext) (found : Found) (i : Nat) : Co
 /-- A proof of that equation from the theorems of the leaves. -/
 def answered (context : Name) (c : AssumeContext) (found : Found) (i : Nat) : CoreM Expr := do
   let (x, plan, says) ← asserted context c found i
-  let a : Around := { prog := progOf context, value := c.prog, leaf := fun id _ _ _ => return mkConst (leafName context id) }
+  let a : Around := { prog := progOf context, value := c.prog, context }
   return mkApp2 (mkConst ``id [0]) says (← a.prove budget [] (.call x.pred []) plan)
 
 end F0.V11.Piece

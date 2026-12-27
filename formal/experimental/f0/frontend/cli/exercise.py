@@ -4354,9 +4354,12 @@ theorem verified""").encode()
         (job / "assume.json").write_text(json.dumps(found))
         (job / "plan.json").write_text(json.dumps(dict(plan, outcome="checked")))
         self.unproved("a false assumption", job, inputs)
-        # A quantifier over both Booleans in pieces: with both of them, and without the last.
-        for name, values in [("whole", 2), ("short", 1)]:
-            job, inputs = self.job(f"assumed-{name}", MATHS, "seven_values")
+        # A single quantifier leaf over both Booleans. For the false body
+        # the first value passes and only the second refutes the equation.
+        false_last = self.mutate("false_last.spock", MATHS, ("(f ==> g) == (!f || g)", "!f"))
+        for name, values in [("whole", 2), ("short", 1), ("false-last", 2)]:
+            source, cwd = (false_last, home) if name == "false-last" else (MATHS, ROOT)
+            job, inputs = self.job(f"assumed-{name}", source, "seven_values", cwd)
             plan, found = (json.loads((job / f"{file}.json").read_text()) for file in ("plan", "assume"))
             assert all(set(entry) == {"leaf"} for entry in found["plans"]), found
             for entry in found["plans"][1:]:
@@ -4368,6 +4371,10 @@ theorem verified""").encode()
             (job / "plan.json").write_text(json.dumps(dict(plan, micros=[0, *plan["micros"]])))
             if values == 1:
                 self.unproved("a value that is left out", job, inputs)
+                continue
+            if name == "false-last":
+                self.rejected("false second value", "Leaf0 failed", check.prove, self.lean, self.lib, job, inputs)
+                assert "(kernel)" in (job / "Leaf0.log").read_text()
                 continue
             check.prove(self.lean, self.lib, job, inputs)
             assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "assumptions-checked"
