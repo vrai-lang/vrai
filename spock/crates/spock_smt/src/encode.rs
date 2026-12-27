@@ -7161,6 +7161,21 @@ fn expr_is_typeok_in(
                     )
                 )
         }
+        // Tuple binders lower to lets of component projections. Only
+        // transfer the binding's evidence when the value fits its declared
+        // type. Check the result against the surrounding expression too.
+        ExprKind::Let { local, value, body } => {
+            let mut inner = tok.clone();
+            if expr_is_typeok_in(p, const_ints, locals, value, tok)
+                && ty_within(p, const_ints, value.ty, locals[local.index()].ty)
+            {
+                inner.insert(*local);
+            } else {
+                inner.remove(local);
+            }
+            expr_is_typeok_in(p, const_ints, locals, body, &inner)
+                && ty_within(p, const_ints, body.ty, e.ty)
+        }
         ExprKind::Component(base, ci) => {
             expr_is_typeok_in(p, const_ints, locals, base, tok)
                 && matches!(
