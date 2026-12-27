@@ -602,15 +602,22 @@ class SymbolicBatching(unittest.TestCase):
             self.three_claims(job)
 
         for failure, reason in [(check["Refusal"]("Part0 failed"), "Part0 failed"),
-                                (check["Refusal"](check["OVERSPENT"]), check["OVERSPENT"]),
+                                ("before split half", check["OVERSPENT"]),
+                                ("before verification", check["OVERSPENT"]),
                                 (subprocess.TimeoutExpired("lean", 1), "resource timeout")]:
             def compile_module(lean, lib, job, name, **kwargs):
-                if name.startswith("Part0"):
+                if failure == "before split half" and name == "Part0":
+                    raise check["Refusal"]("resource limit")
+                if isinstance(failure, str):
+                    last = "Part0a" if failure == "before split half" else "Part0"
+                    if name == last:
+                        kwargs["charge"](check["ATTEMPT_SECONDS"] + 1)
+                elif name.startswith("Part0"):
                     raise failure
                 return 0.1
 
-            with self.subTest(reason=reason), mock.patch.dict(check["attempt"].__globals__, propose=propose,
-                                                             compile_module=compile_module):
+            with (self.subTest(failure=str(failure)),
+                  mock.patch.dict(check["attempt"].__globals__, HEAVY=1, propose=propose, compile_module=compile_module)):
                 result = check["attempt"](Path("lean"), HERE, REQUEST | dict(graph=graph, engine={"large": True}), digest="x")
                 self.assertEqual(result["status"], "unverified")
                 self.assertNotIn("receipt", result)
@@ -619,6 +626,11 @@ class SymbolicBatching(unittest.TestCase):
                 if isinstance(failure, subprocess.TimeoutExpired):
                     self.assertIn("Part0aa covers initialization", message)
                     self.assertNotIn("state checks", message)
+                elif failure == "before split half":
+                    self.assertIn("before Part0b (step)", message)
+                    self.assertNotIn("initialization", message)
+                elif failure == "before verification":
+                    self.assertIn("before Verify (final verification)", message)
                 else:
                     self.assertIn("Part0 covers initialization, state checks, step", message)
                 self.assertIn("model bag at sample.spock byte 120", message)

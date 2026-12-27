@@ -1754,15 +1754,17 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             with spent_lock:
                 spent += seconds
 
-        def check_budget() -> None:
+        def check_budget(name: str, claims: list[SymbolicClaim] | None = None) -> None:
             if budgeted:
                 with spent_lock:
                     over = spent > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS)
                 if over:
-                    raise Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error = Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error.replay_part = name, claims or []
+                    raise error
 
         def compile_checked(name: str) -> None:
-            check_budget()
+            check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
         def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
@@ -1781,7 +1783,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 (job / (name + ".lean")).unlink(missing_ok=True)
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
-                    check_budget()
+                    check_budget(sub_name, sub_claims)
                     with spent_lock:
                         emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
                     made.extend(compile_part(sub_name, sub_claims))
@@ -2466,7 +2468,12 @@ def replay_context(request: dict, error: BaseException) -> str:
               "own": "state checks", "step": "step", "judge": "step property initialization", "edge": "step properties",
               "restx": "rank state checks", "nearx": "rank non-increase", "helpx": "helper rank decrease"}
     kinds = dict.fromkeys(labels.get(c.family or c.name.rstrip("0123456789"), "refinement") for c in claims)
-    note = f", {name} covers {', '.join(kinds)}"
+    if str(error) in (OVERSPENT, PROPOSAL_OVERSPENT):
+        phases = {"Subject": "model setup", "Bound": "model binding", "Verify": "final verification"}
+        work = ", ".join(kinds) or phases.get(name, "proof replay")
+        note = f" before {name} ({work})"
+    else:
+        note = f", {name} covers {', '.join(kinds)}"
     try:
         graph, model = request["graph"], request["model"]
         file = next(f for f in graph["files"] if f["path"] == graph["entry"])
