@@ -56,6 +56,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .lt a b) _ | .mk (.binary .gt a b) _ => binary .int .flag (child a) (child b)
+    | .mk (.binary .ge a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
@@ -140,6 +141,15 @@ theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
 inductive Comparison (a b : Machine.Term) : BinaryOp → Machine.Term → Prop where
   | lt : Comparison a b .lt (.lt a b)
   | gt : Comparison a b .gt (.lt b a)
+  | ge : Comparison a b .ge (.negate (.lt a b))
+
+private theorem notLess (i j : Int) :
+    Related .flag (.ok (.bool (decide (j ≤ i)))) (.ok (.bool (!decide (i < j)))) := by
+  rw [show (!decide (i < j)) = decide (j ≤ i) by
+    by_cases h : i < j
+    · simp [h,show ¬ j ≤ i by omega]
+    · simp [h,show j ≤ i by omega]]
+  exact .ok (.flag _)
 
 theorem comparisonResult {op t} (rule : Comparison ta tb op t)
     (x : Result mode bs ctx l s ρ a .int u ta)
@@ -158,12 +168,16 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
       obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
       cases Option.some.inj ht
       cases Option.some.inj hw
-      first | exact ⟨.bool,rfl,⟨.lt p q⟩⟩ | exact ⟨.bool,rfl,⟨.lt q p⟩⟩
+      first
+      | exact ⟨.bool,rfl,⟨.lt p q⟩⟩
+      | exact ⟨.bool,rfl,⟨.lt q p⟩⟩
+      | exact ⟨.bool,rfl,⟨.negate (.lt p q)⟩⟩
     · intro xs n hn depth δ
       obtain ⟨m,rfl,ha,hb⟩ := room hn
       have ca := x.run xs m ha depth δ
       have cb := y.run xs m hb depth δ
       rw [SourceSem.eval,Machine.Term.evalIn]
+      try rw [Machine.Term.evalIn]
       simp only [SourceSem.support]
       generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
       generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
@@ -179,7 +193,11 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
           | fault => exact .fault
           | ok sb =>
             cases sb with
-            | int j => first | exact .ok (.flag (decide (i < j))) | exact .ok (.flag (decide (j < i)))
+            | int j =>
+              first
+              | exact .ok (.flag (decide (i < j)))
+              | exact .ok (.flag (decide (j < i)))
+              | exact notLess i j
 
 theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :
