@@ -241,9 +241,10 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
   | 0, _ => .error .fuel
   | n + 1, .mk k s => match k with
     | .path ⟨[x], _⟩ [] => do
+      -- As in Spock's ty_inner, a parameter hides every type of its name, also a built-in one.
+      if let some t := lookup x.text params then return t
       -- Spock reads an integer width before consulting local type declarations.
       if let some (sg, w) := fixedWidth x.text then return .bits sg w
-      if let some t := lookup x.text params then return t
       let name := if x.text == "Self" then env.owner else x.text
       match declAt env name, lookup name env.aliases with
       | some i, _ => pure (.data i)
@@ -285,9 +286,13 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
 
 def typeOf (env : Env) : Nat → TypeExpr → M Ty := resolveType env []
 
-/-- The struct or variant a type name denotes, through aliases. -/
+/-- The declaration that a name is, or `Self`. Spock follows no alias in front of the `{ .. }` of a struct, nor in front
+of the `::` of a function or an action. -/
+def declNamed (env : Env) (x : String) : Option Nat := declAt env (if x == "Self" then env.owner else x)
+
+/-- The struct or variant a type name denotes, through aliases, as in front of the `::` of a constructor. -/
 def named (env : Env) (x : String) : Option Nat :=
-  match lookup x env.aliases, declAt env (if x == "Self" then env.owner else x) with
+  match lookup x env.aliases, declNamed env x with
   | _, some i => some i
   | some t, none => match typeOf env depth t with | .ok (.data i) => some i | _ => none
   | none, none => none
@@ -297,6 +302,11 @@ def decl (env : Env) (i : Nat) : M Decl :=
 
 def fieldTypes (env : Env) (fs : List FieldDecl) : M (List (String × Ty)) :=
   fs.mapM fun f => do pure (f.name.text, ← typeOf env.declared depth f.ty)
+
+/-- The struct in front of `{ .. }`, in a literal or a pattern. -/
+def structNamed (env : Env) (p : Path) : Option Nat := match p.segments with
+  | [x] => declNamed env x.text
+  | _ => none
 
 /-- Constructor argument types, with names where the payload has them. -/
 def payload (env : Env) : Payload → M (List (String × Ty))
@@ -681,8 +691,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
       let .data d := t | no "pattern type" s
       let (j, decls) ← match ← decl env d, ctorPath env (some t) p with
         | .struct ds, _ =>
-          let own := match p.segments with | [x] => named env x.text | _ => none
-          if own == some d then pure (0, ds) else no "struct pattern" s
+          if structNamed env p == some d then pure (0, ds) else no "struct pattern" s
         | _, some (i, j, .named ds) =>
           if i == d then pure (j, ds) else no "constructor of another type" s
         | _, some _ => no "payload shape" s
@@ -731,8 +740,7 @@ def binding (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
     | .named p fs rest => do
       let .data d := t | no "pattern type" s
       let .struct decls ← decl env d | no "a pattern that binds no name" s
-      let [x] := p.segments | no "struct pattern" s
-      unless named env x.text == some d do no "struct pattern" s
+      unless structNamed env p == some d do no "struct pattern" s
       unless distinct (fs.map (·.1.text)) do no "repeated payload field" s
       for (x, _) in fs do
         unless decls.any (·.name.text == x.text) do no "unknown payload field" x.span
@@ -835,6 +843,98 @@ def floatMethod2 (w : Nat) : String → Option (Ieee.Op × Ty)
 def floatName : String → Option Nat
   | "f8" => some 8 | "f16" => some 16 | "f32" => some 32 | "f64" => some 64 | _ => none
 
+/-! ### What an expression holds as it is written -/
+
+namespace Bounds
+
+/-- A place that can hold a type. Patterns hold none. -/
+inductive Node where
+  | type (t : TypeExpr)
+  | expr (e : Expr)
+
+def ofArg : Arg → Node | .mk _ e => .expr e
+
+def ofBinder : Binder → Node
+  | .mk _ (.in_ e) _ => .expr e
+  | .mk _ (.type t) _ => .type t
+
+def ofStmt : Stmt → List Node
+  | .let_ _ t e _ => t.toList.map .type ++ [.expr e]
+  | .require e _ | .requireLet _ e _ => [.expr e]
+
+def ofBlock : Block → List Node
+  | .mk ss e _ => ss.flatMap ofStmt ++ [.expr e]
+
+def ofParam : Param → Node | .mk _ t _ => .type t
+
+/-- The types and expressions directly inside, one arm for each constructor, so that a new one cannot be passed over. -/
+def parts : Node → List Node
+  | .type (.mk k _) => match k with
+    | .path _ ts | .anyTrait _ ts | .tuple ts => ts.map .type
+    | .fnType ts t => ts.map .type ++ [.type t]
+    | .range a b _ => [.expr a, .expr b]
+  | .expr (.mk k _) => match k with
+    | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue | .hole => []
+    | .genericPath _ ts _ => ts.map .type
+    | .tuple xs | .set xs | .seq xs => xs.map .expr
+    | .setOf v bs f | .seqOf v bs f => .expr v :: bs.map ofBinder ++ f.toList.map .expr
+    | .map xs => xs.flatMap fun (a, b) => [.expr a, .expr b]
+    | .mapOf a b bs => .expr a :: .expr b :: bs.map ofBinder
+    | .struct _ ts fs base => ts.map .type ++ fs.filterMap (fun (_, e) => e.map .expr) ++ base.toList.map .expr
+    | .call f xs => .expr f :: xs.map ofArg
+    | .method r _ xs => .expr r :: xs.map ofArg
+    | .field e _ | .component e _ _ | .unary _ e | .try_ e => [.expr e]
+    | .index a b | .binary _ a b | .range a b _ => [.expr a, .expr b]
+    | .if_ c t e => .expr c :: ofBlock t ++ e.toList.map .expr
+    | .match_ e as => .expr e :: as.map fun | .mk _ b _ => .expr b
+    | .guardedMatch e as => .expr e :: as.flatMap fun | (.mk _ b _, g) => .expr b :: g.toList.map .expr
+    | .block b | .within _ b => ofBlock b
+    | .quant _ bs b | .any bs (.block b) => bs.map ofBinder ++ ofBlock b
+    | .any bs (.arms es) => bs.map ofBinder ++ es.map .expr
+    | .random _ e b => .expr e :: ofBlock b
+    | .closure ps e => ps.map ofParam ++ [.expr e]
+    | .lambda _ ps t e => ps.flatMap (fun | .mk _ t _ => t.toList.map .type) ++ t.toList.map .type ++ [.expr e]
+
+/-- Is `x` written as a value anywhere inside? A name bound again inside counts too. -/
+def uses (x : String) : Nat → Node → M Bool
+  | 0, _ => .error .fuel
+  | n + 1, e => do
+    let here := match e with
+      | .expr (.mk (.path ⟨[y], _⟩) _) | .expr (.mk (.genericPath ⟨[y], _⟩ _ _) _) => y.text == x
+      | .expr (.mk (.struct _ _ fs _) _) => fs.any fun (y, e) => e.isNone && bare y.text == x
+      | _ => false
+    if here then pure true else (parts e).anyM (uses x n)
+
+end Bounds
+
+/-- Spock refuses a binder whose domain uses a part of a tuple that an earlier binder takes apart. `names` are these
+parts. A later binder of the same name hides one. -/
+def apart : List String → List Binder → M Unit
+  | _, [] => pure ()
+  | names, .mk p d s :: rest => do
+    if let .in_ e := d then
+      if ← names.anyM (Bounds.uses · depth (.expr e)) then no "a domain that uses a part of a tuple" s
+    let own := patternNames depth p
+    let names := names.filter (!own.contains ·)
+    apart (match p with | .mk (.tuple _) _ => own ++ names | _ => names) rest
+
+/-- The integer literal that Spock's lowering makes of `e`. It folds nothing, so a constant or `2 - 1` is none, though
+its value here is known. A block without a `let` is what is in it. -/
+def writtenInt : Nat → Expr → M (Option Int)
+  | 0, _ => .error .fuel
+  | n + 1, .mk k _ => match k with
+    | .int z => pure (some z)
+    | .block (.mk [] e _) => writtenInt n e
+    | _ => pure none
+
+/-- `negative_literal` in Spock's lower/nat.rs: a negative literal, or a minus before a positive one. -/
+def writtenNegative : Nat → Expr → M Bool
+  | 0, _ => .error .fuel
+  | n + 1, .mk k s => match k with
+    | .unary .neg e => return (← writtenInt n e).any fun z => isNeg (-z)
+    | .block (.mk [] e _) => writtenNegative n e
+    | _ => return (← writtenInt (n + 1) (.mk k s)).any isNeg
+
 /-- `f32::nan()` and its like, with the types of the arguments. No source can declare a type with
 such a name. -/
 def floatMake (w : Nat) : String → Option (Ieee.Op × List Ty)
@@ -903,7 +1003,7 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     let target := match p.segments with
       | [m] => some ("", m)
       | [t, m] => do
-        let d ← named env t.text
+        let d ← declNamed env t.text
         let (owner, _) ← nth env.decls d
         some (owner, m)
       | _ => none
@@ -961,7 +1061,8 @@ def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
     pure (step :: steps, ls)
 
 def Rec.binders (r : Rec) (env : Env) (sequences : Bool) (ls : Locals) (bs : List Binder)
-    (hint : Option Ty := none) : M (List (Core × Option Pat) × Locals) :=
+    (hint : Option Ty := none) : M (List (Core × Option Pat) × Locals) := do
+  apart [] bs
   r.bindersOf env sequences false ls bs hint
 
 def nest (f : Core → Core → Core) (steps : List (Core × Option Pat)) (body : Core) : Core :=
@@ -1117,6 +1218,9 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       let (x, tx) ← r.inf ls (some (side want)) a
       let some t := unify depth (side want) tx | no "operand types" s
       let x ← coerce (side want) tx x s
+      -- `x` is now what is wanted, and Spock reads the other side against that. `unify` would widen a `Nat` to `Int`.
+      let partial_ := anyIn (fun | .never => true | _ => false) depth (side want)
+      let t := if want.hasNat && !partial_ then side want else t
       let y ← r.check ls (side t) b
       pure ((x, t), (y, t), t)
     | _, _ => r.pair ls a b s
@@ -1141,15 +1245,15 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
     | some o, _, .rat => return (mkOp (.ratArith o) [x, y], .rat)
     | some o, _, t => do
       unless t.integral do no "operator" s
-      -- Naturals stay natural under all of these but `-`.
-      let natural := fun (c : Core) (t : Ty) => match t, c with
-        | .nat, _ => true
-        | _, .lit (.int z) => !isNeg z
-        | _, _ => false
+      -- Naturals stay natural under all of these but `-`. As in Spock's arithmetic_ty, another operand is natural
+      -- only as it is written: `x` and `y` can hold the value of a constant or of arithmetic, which are an `Int`.
       let isNat := fun (t : Ty) => match t with | .nat => true | _ => false
-      let out := match o with
-        | .sub => Ty.int
-        | _ => if (isNat tx || isNat ty) && natural x tx && natural y ty then .nat else .int
+      let natural := fun (e : Expr) (t : Ty) => do
+        if isNat t then pure true else return (← writtenInt depth e).any (!isNeg ·)
+      let keeps := (match o with | .sub => false | _ => true) && (isNat tx || isNat ty)
+      let out ← if keeps then do
+          pure (if (← natural a tx) && (← natural b ty) then Ty.nat else .int)
+        else pure .int
       let o := match o with | .rem => Arith.intRem | o => o
       return (mkOp (.arith o true 64) [x, y], out)
     | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
@@ -1183,8 +1287,7 @@ def Rec.record (r : Rec) (ls : Locals) (d : Nat) (tag : Nat) (decls : List (Stri
 
 def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) (s : Span) : M (Core × Ty) := do
-  let own := match p.segments with | [x] => named env x.text | _ => none
-  if let some d := own then
+  if let some d := structNamed env p then
     if let .struct ds ← decl env d then return ← r.record ls d 0 (← fieldTypes env ds) fs base s
   match ctorPath env hint p, base with
   | some (d, j, .named ds), none => r.record ls d j (← fieldTypes env ds) fs none s
@@ -1305,7 +1408,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       | "new", [a, b] => return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
       | "from_int", [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
       | _, _ => no "call" s
-    if let some d := named env t then
+    if let some d := declNamed env t then
       if let some (owner, _) := nth env.decls d then
         if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
     if let some c := ctorPath env hint p then return ← construct c
@@ -1549,7 +1652,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
       if ls.any (·.1 == x) then no "callback" s
       named_ "" x
     | [t, x] => do
-      let some (owner, _) := (named env t).bind (nth env.decls) | no "callback" s
+      let some (owner, _) := (declNamed env t).bind (nth env.decls) | no "callback" s
       named_ owner x
     | _ => no "callback" s
   | _ => no "callback" s
@@ -1835,6 +1938,9 @@ def Rec.block (r : Rec) (env : Env) (hint : Option Ty) : Locals → List Stmt �
 
 def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M (Core × Ty)
   | .mk k s => do
+    -- As in Spock's reject_negative_nat, an error also where nothing evaluates it. Another negative value faults there.
+    if let some .nat := hint then
+      if ← writtenNegative depth (.mk k s) then no "a negative Nat" s
     let inner := match hint with | some (.set t) | some (.seq t) => some t | _ => none
     let branches := fun (e : Expr) (arms : List (Arm × Option Expr)) => do
       let (c, t) ← r.inf ls none e
@@ -2080,6 +2186,7 @@ def Rec.action (r : Rec) (env : Env) (ls : Locals) (state : Ty) : Expr → M Act
     | .match_ e arms => branches e (arms.map (·, none))
     | .guardedMatch e arms => branches e arms
     | .any bs body => do
+      apart [] bs
       let (steps, ls) ← r.bindersOf env false true ls bs none
       let a ← match body with
         | .arms as => do pure (Act.arms (← as.mapM (r.act ls state)))
@@ -2265,54 +2372,6 @@ reads only what the roots reach, and `linkModel` checks the bounds in the rest. 
 overflow, so it refuses the model too. A generic function has no bounds until a call makes a copy of it. -/
 
 namespace Bounds
-
-/-- A place that can hold a type. Patterns hold none. -/
-inductive Node where
-  | type (t : TypeExpr)
-  | expr (e : Expr)
-
-def ofArg : Arg → Node | .mk _ e => .expr e
-
-def ofBinder : Binder → Node
-  | .mk _ (.in_ e) _ => .expr e
-  | .mk _ (.type t) _ => .type t
-
-def ofStmt : Stmt → List Node
-  | .let_ _ t e _ => t.toList.map .type ++ [.expr e]
-  | .require e _ | .requireLet _ e _ => [.expr e]
-
-def ofBlock : Block → List Node
-  | .mk ss e _ => ss.flatMap ofStmt ++ [.expr e]
-
-def ofParam : Param → Node | .mk _ t _ => .type t
-
-/-- The types and expressions directly inside, one arm for each constructor, so that a new one cannot be passed over. -/
-def parts : Node → List Node
-  | .type (.mk k _) => match k with
-    | .path _ ts | .anyTrait _ ts | .tuple ts => ts.map .type
-    | .fnType ts t => ts.map .type ++ [.type t]
-    | .range a b _ => [.expr a, .expr b]
-  | .expr (.mk k _) => match k with
-    | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue | .hole => []
-    | .genericPath _ ts _ => ts.map .type
-    | .tuple xs | .set xs | .seq xs => xs.map .expr
-    | .setOf v bs f | .seqOf v bs f => .expr v :: bs.map ofBinder ++ f.toList.map .expr
-    | .map xs => xs.flatMap fun (a, b) => [.expr a, .expr b]
-    | .mapOf a b bs => .expr a :: .expr b :: bs.map ofBinder
-    | .struct _ ts fs base => ts.map .type ++ fs.filterMap (fun (_, e) => e.map .expr) ++ base.toList.map .expr
-    | .call f xs => .expr f :: xs.map ofArg
-    | .method r _ xs => .expr r :: xs.map ofArg
-    | .field e _ | .component e _ _ | .unary _ e | .try_ e => [.expr e]
-    | .index a b | .binary _ a b | .range a b _ => [.expr a, .expr b]
-    | .if_ c t e => .expr c :: ofBlock t ++ e.toList.map .expr
-    | .match_ e as => .expr e :: as.map fun | .mk _ b _ => .expr b
-    | .guardedMatch e as => .expr e :: as.flatMap fun | (.mk _ b _, g) => .expr b :: g.toList.map .expr
-    | .block b | .within _ b => ofBlock b
-    | .quant _ bs b | .any bs (.block b) => bs.map ofBinder ++ ofBlock b
-    | .any bs (.arms es) => bs.map ofBinder ++ es.map .expr
-    | .random _ e b => .expr e :: ofBlock b
-    | .closure ps e => ps.map ofParam ++ [.expr e]
-    | .lambda _ ps t e => ps.flatMap (fun | .mk _ t _ => t.toList.map .type) ++ t.toList.map .type ++ [.expr e]
 
 /-- Both ends of every range type in a node have a value. The range may be empty. -/
 def check (env : Env) : Nat → Node → M Unit
