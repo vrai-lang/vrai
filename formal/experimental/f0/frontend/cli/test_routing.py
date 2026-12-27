@@ -519,11 +519,12 @@ class SymbolicBatching(unittest.TestCase):
 
     def test_pack_claims_respects_weight_and_count_caps(self) -> None:
         pack_claims = self.check["pack_claims"]
+        claim = self.check["SymbolicClaim"]
         cap = self.check["SYM_PART_NODES"]
-        claims = [(f"t{i}\n", cap // 2) for i in range(5)]
+        claims = [claim("t", f"t{i}", "true", cap // 2) for i in range(5)]
         batches = pack_claims(claims)
         self.assertEqual([len(b) for b in batches], [2, 2, 1])
-        many = [(f"t{i}\n", 1) for i in range(self.check["SYM_PART_CLAIMS"] + 3)]
+        many = [claim("t", f"t{i}", "true", 1) for i in range(self.check["SYM_PART_CLAIMS"] + 3)]
         self.assertEqual([len(b) for b in pack_claims(many)], [self.check["SYM_PART_CLAIMS"], 3])
         # Split part proof failures remain classified as unproved.
         self.assertTrue(self.check["unproved"]({"reason": "Part0a failed"}))
@@ -546,6 +547,13 @@ class SymbolicBatching(unittest.TestCase):
         modules, part_claims = symbolic(plan, cert)
         self.assertEqual(list(part_claims), ["Part0"])
         part_text = modules["Part0"][1]
+        # Every slice still has its own equation and kernel proof, but neighbouring
+        # steps should no longer all start fresh kernel reductions.
+        reductions = [decl for decl in part_text.split("theorem ") if "kernel_rfl%" in decl]
+        self.assertEqual(part_text.count("kernel_rfl%"), 10)
+        self.assertLess(len(reductions), 10)
+        frames = [decl for decl in reductions if "decided " in decl]
+        self.assertEqual(len(frames), 4, "disjoint frames must release reductions independently")
         for expected in (
             "stepRun context hint step 0 1 0 1 = true",
             "stepRun context hint step 0 1 1 2 = true",
@@ -562,8 +570,9 @@ class SymbolicBatching(unittest.TestCase):
         cert = dict(
             startFrames=[], startFrameParts=[],
             start=[7], startSubs=[], startParts=[(0, (0, [(0, 0)]))],
-            step=[0, [], [7], [], [7], []],
-            frameParts=[], ownParts=[(0, (0, [(0, 0)]))], stepParts=[(0, (0, [(0, 0)]))],
+            step=[0, [], [7], [([0], [])] * 4, [7], []],
+            frameParts=[], ownParts=[(0, (0, [(0, 0)]))],
+            stepParts=[(i, (i + 1, [(0, 0)])) for i in range(4)],
             mapParts=[],
         )
         # Verify splits a multi-theorem Part on resource limit and updates Verify.lean imports.
@@ -585,6 +594,14 @@ class SymbolicBatching(unittest.TestCase):
             self.assertIn("Part0a", seen)
             self.assertIn("Part0b", seen)
             self.assertNotIn("Part0.lean", inputs)
+            # The split falls between step0 and step1. Each half must now prove
+            # its own equations without projecting a theorem in the discarded file.
+            for part, indices in (("Part0a", [0]), ("Part0b", [1, 2, 3])):
+                text = (job / f"{part}.lean").read_bytes()
+                self.assertEqual(inputs[f"{part}.lean"], text)
+                self.assertEqual(text.count(b"kernel_rfl%"), 3)
+                for i in indices:
+                    self.assertIn(f"theorem step{i} : stepRun context hint step {i} {i + 1} 0 0".encode(), text)
             verify_text = (job / "Verify.lean").read_text()
             self.assertIn("import Part0a", verify_text)
             self.assertIn("import Part0b", verify_text)

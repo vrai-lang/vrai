@@ -74,8 +74,9 @@ def rankEntry (owner : String) : Expr → Except String RankEntry
 
 /-- The action of `[weakly_fair(State::action)]`. A second condition is refused, since machine closure is about
 all of them, and so are a strong one and one with binders. -/
-def fairAction (owner : String) : Expr → Except String String
-  | .mk (.seq [.mk (.call (.mk (.path ⟨[w], _⟩) _) [.mk none a]) _]) _ => do
+def fairAction (owner : String) (value : Expr) : Except String String :=
+  match listOf value with
+  | [.mk (.call (.mk (.path ⟨[w], _⟩) _) [.mk none a]) _] => do
     unless w.text == "weakly_fair" do throw "fairness"
     let some h := own owner a | throw "fairness"
     return h
@@ -101,13 +102,13 @@ def ownerOf (p : Plan) (m : String) : Except String (List Item × String) := do
 def rankingsOf (p : Plan) (m : String) : Except String Rankings := do
   let (_, owner) ← ownerOf p m
   let some (f, i) ← leftOutK p "fairness" | throw "no fairness"
-  let some (.mk (.seq ps) _, j) ← leftOutK p "properties" | throw "no properties"
-  let some (.mk (.seq rs) _, k) ← leftOutK p "rankings" | throw "no rankings"
+  let some (ps, j) ← leftOutK p "properties" | throw "no properties"
+  let some (rs, k) ← leftOutK p "rankings" | throw "no rankings"
   let helper ← fairAction owner f
-  let listed ← ps.mapM fun e => match own owner e with
+  let listed ← (listOf ps).mapM fun e => match own owner e with
     | some x => pure x
     | none => throw "property path"
-  return ⟨i, helper, j, listed, k, ← rs.mapM (rankEntry owner)⟩
+  return ⟨i, helper, j, listed, k, ← (listOf rs).mapM (rankEntry owner)⟩
 
 /-- What one ranking is about, by the names of its methods. -/
 structure RankSource where
