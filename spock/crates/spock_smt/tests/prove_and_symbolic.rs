@@ -906,6 +906,85 @@ model missing { ..good; next = State::read; }
 }
 
 #[test]
+fn atom_short_circuit_exposes_nested_missing_map_key() {
+    let program = load_spec("acp_nb_wrong.spock", Some("two_participants"));
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_millis(500),
+        workers: 2,
+        no_cache: true,
+        ..Default::default()
+    };
+    let report = prove(&program, &opts);
+    // The induction hypothesis allows a dead participant with a partial
+    // forwarding table. The second nested guard reads a live peer's key.
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("{report:?}");
+    };
+    let action = "State::abort_on_timeout ";
+    assert!(
+        report
+            .unknowns
+            .iter()
+            .all(|u| u.kind != ObligationKind::WellDefined || !u.label.starts_with(action)),
+        "undecided timeout checks: {:?}",
+        report.unknowns
+    );
+    // Both the coordinator broadcast and the participant forwarding map
+    // can be partial. Their evaluation failures share a label.
+    let missing = failures
+        .iter()
+        .filter(|f| {
+            f.kind == ObligationKind::WellDefined
+                && f.label.starts_with(action)
+                && f.target == "the key isn't in the map"
+                && f.cti.pre.is_some()
+        })
+        .count();
+    assert_eq!(missing, 2, "{failures:?}");
+}
+
+#[test]
+fn atom_short_circuit_only_reads_keys_until_a_decision() {
+    let source = r#"
+type Key;
+const FIRST: Key;
+struct State { flag: Bool }
+impl State {
+    action init() -> State { State { flag: false } }
+    action stay(self) -> State { self }
+    fn early(self) -> Bool { exists k: Key { {FIRST -> true}[k] } }
+    fn missing(self) -> Bool { all k: Key { {FIRST -> true}[k] } }
+    fn wrong(self) -> Bool { all k: Key { {FIRST -> false}[k] } }
+}
+model early {
+    type Key = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::stay;
+    invariants = [State::early];
+    deadlock = false;
+}
+model missing { ..early; invariants = [State::missing]; }
+model wrong { ..early; invariants = [State::wrong]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let early = prove(&load_inline(source, Some("early")), &opts);
+    assert_eq!(early.outcome, ProveOutcome::Proved, "{early:?}");
+    for (model, kind) in
+        [("missing", ObligationKind::WellDefined), ("wrong", ObligationKind::InitInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:?}");
+        };
+        assert!(failures.iter().any(|f| f.kind == kind), "{model}: {failures:?}");
+        if model == "wrong" {
+            assert!(failures.iter().all(|f| f.kind != ObligationKind::WellDefined), "{failures:?}");
+        }
+    }
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
