@@ -415,6 +415,48 @@ model m {
 }
 
 #[test]
+fn sparse_relations_preserve_dense_and_missing_edge_counterexamples() {
+    let spec = r#"
+const IDS: Set<Int>;
+struct State { edges: Map<Int, Set<Int>>, bad: Bool }
+impl State {
+    action init() -> State { State { edges: { i -> IDS for i in IDS }, bad: false } }
+    action dense(self) -> State {
+        require all i in IDS { self.edges[i] == IDS };
+        Self { ..self, bad: true }
+    }
+    action absent(self) -> State {
+        require !(2 in self.edges[1]);
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model dense {
+    const IDS = 1..=4;
+    init = State::init;
+    next = State::dense;
+    invariants = [State::safe];
+    deadlock = false;
+}
+model absent { ..dense; next = State::absent; }
+"#;
+    for dump_smt in [false, true] {
+        let opts = ProveOptions { no_cache: true, dump_smt, ..Default::default() };
+        for model in ["dense", "absent"] {
+            let report = prove(&load_inline(spec, Some(model)), &opts);
+            assert!(
+                matches!(&report.outcome, ProveOutcome::Failed { failures }
+                    if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                        && f.label.contains("State::safe")
+                        && f.cti.pre.is_some() && f.cti.post.is_some()
+                        && f.smt.is_some() == dump_smt)),
+                "{model} {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn relation_maps_keep_evaluation_errors_and_two_state_violations() {
     let source = r#"
 const IDS: Set<Int>;

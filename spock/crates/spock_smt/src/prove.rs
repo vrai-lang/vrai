@@ -2402,6 +2402,53 @@ fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
     out.into_string()
 }
 
+fn try_sparse_early(task: &VcTask) -> bool {
+    !task.traversal_exit() && !task.body.contains("(spock_has_int ")
+}
+
+/// For small integer relations the full array search can run through
+/// every restart before a sparse state witnesses a violation. Try that
+/// state first, keeping all original assertions. A sample cannot prove
+/// anything or populate the proof cache. Keep sequence search on its
+/// normal path so its model checks still apply.
+fn sparse_counterexample(
+    enc: &Encoded<'_>,
+    assumptions: &str,
+    task: &VcTask,
+    options: &ProveOptions,
+    scope: &ObligationScope,
+) -> Option<VcResult> {
+    if !task.has_pre
+        || options.solver != Solver::Z3
+        || enc.has_abstract_model()
+        || !try_sparse_early(task)
+    {
+        return None;
+    }
+    let extra = sparse_relations(enc, task)?;
+    let mut trial = Session::start(options.solver, options.timeout, options.dump_smt).ok()?;
+    let limit = sample_timeout(options);
+    trial.send(&format!("(set-option :timeout {})\n", limit.as_millis())).ok()?;
+    trial.send(&enc.preamble).ok()?;
+    trial.send(assumptions).ok()?;
+    trial.send(&task.body).ok()?;
+    trial.send(&extra).ok()?;
+    let answer = trial.check_sat();
+    if !matches!(answer, Ok(CheckSat::Sat)) {
+        return None;
+    }
+    let checked = crosscheck_abstract_unsat(enc, &mut trial, assumptions, &task.body, answer, true);
+    Some(finish_task(enc, &mut trial, task, checked, scope))
+}
+
+fn sample_timeout(options: &ProveOptions) -> Duration {
+    if options.timeout.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+    }
+}
+
 fn run_task_fresh(
     enc: &Encoded<'_>,
     assumptions: &str,
@@ -2409,6 +2456,9 @@ fn run_task_fresh(
     options: &ProveOptions,
     scope: &ObligationScope,
 ) -> VcResult {
+    if let Some(result) = sparse_counterexample(enc, assumptions, task, options, scope) {
+        return result;
+    }
     let mut session = match Session::start(options.solver, options.timeout, options.dump_smt) {
         Ok(s) => s,
         Err(e) => return VcResult::Error(e),
@@ -2459,6 +2509,9 @@ fn run_task_pooled(
         && (fast_keys.iter().any(|&k| c.is_proved(k)) || body_key.is_some_and(|k| c.is_proved(k)))
     {
         return VcResult::Proved(ProofSource::Cache);
+    }
+    if let Some(result) = sparse_counterexample(enc, assumptions, task, options, scope) {
+        return result;
     }
     // Reuse one warm solver process per worker thread, resetting via `(reset)` before each VC
     // rather than `(push 1)`/`(pop 1)` so Z3 runs full non-incremental tactics and avoids its
@@ -2592,11 +2645,7 @@ fn check_restarting<'t>(
         && options.solver == Solver::Z3
         && !enc.has_abstract_model()
     {
-        let limit = if options.timeout.is_zero() {
-            Duration::from_secs(1)
-        } else {
-            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
-        };
+        let limit = sample_timeout(options);
         let restrict = |extra: String| format!("{}{extra}", task.body);
         let mut samples = Vec::new();
         if task.kind == ObligationKind::StepInductive {
@@ -2617,13 +2666,7 @@ fn check_restarting<'t>(
         if task.kind == ObligationKind::StepInductive {
             samples.push(single_pair_state(enc).map(restrict));
         }
-        if matches!(
-            task.kind,
-            ObligationKind::WellDefined
-                | ObligationKind::StepInductive
-                | ObligationKind::StepProperty
-        ) && !task.uncertain_order
-        {
+        if !try_sparse_early(task) {
             samples.push(sparse_relations(enc, task).map(restrict));
         }
         for query in samples.into_iter().flatten() {
@@ -3019,6 +3062,16 @@ fn relation_member(
 fn sparse_relations(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
     use spock_ir::{Builtin, ExprKind, Type, TypeDefKind};
 
+    if task.uncertain_order
+        || !matches!(
+            task.kind,
+            ObligationKind::StepInductive
+                | ObligationKind::WellDefined
+                | ObligationKind::StepProperty
+        )
+    {
+        return None;
+    }
     let p = enc.program;
     let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
     let keys = p.consts.iter().find_map(|c| {
