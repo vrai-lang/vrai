@@ -15,7 +15,7 @@ from history import comparison, gaps, snapshot
 from hosted import affected
 from report import render
 from run import digest
-from validate import ALL, evaluate, read_evidence
+from validate import ALL, evaluate, outcome, read_evidence
 
 
 class Controls(unittest.TestCase):
@@ -72,6 +72,40 @@ class Controls(unittest.TestCase):
         self.cases["option.present"][1]["answer"][1]["result"]["failure"] = "deadlock"
         with self.assertRaisesRegex(ValueError, "wrong failure"):
             evaluate(self.data)
+
+    def test_unfair_stuttering_refutation(self):
+        # Replay the measured refutation on the frozen pilot's request and Rust trace.
+        key = "fair.property"
+        case = self.cases[key][1]
+        case["answer"][0] = 1
+        result = case["answer"][1]["result"]
+        result["receipt"]["statement"] = "BehaviorStatementV11.Claim"
+        result["scope"]["omitted"] = []
+        target = dict(position=2, index=0)
+        loop = dict(back=None, states=[{"n": 0}])
+        result.update(status="refuted", states=1, failure=dict(propertyFalse=target),
+                      behavior=dict(request=result["receipt"]["request"], requests=[], views=[],
+                                    properties=[dict(target, open=False, standing="selected")],
+                                    fairness=[], vacant=[], lasso=loop))
+        attempt, = case["attempts"]
+        attempt.update(status="refuted", statement=result["receipt"]["statement"], reason="-", route="lasso")
+
+        def judge():
+            return outcome(key, case, *ALL[key][1], broken=True)
+
+        self.assertEqual(judge(), ("checked", ""))
+        for route in ("whole", "round"):
+            attempt["route"] = route
+            with self.subTest(route=route), self.assertRaisesRegex(ValueError, "audit mismatch"):
+                judge()
+        attempt["route"] = "lasso"
+        loop["states"] = [{"n": 1}]
+        with self.assertRaisesRegex(ValueError, "wrong counterexample loop"):
+            judge()
+        loop["states"] = [{"n": 0}]
+        case["stock"][1]["back_to"] = 1
+        with self.assertRaisesRegex(ValueError, "wrong Rust loop"):
+            judge()
 
     def test_omitted_target_claimed_as_success(self):
         result = self.cases["branch.recover"][0]["answer"][1]["result"]
