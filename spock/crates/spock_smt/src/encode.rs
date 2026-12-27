@@ -557,6 +557,31 @@ fn is_sequence_padding(fid: FnId, f: &spock_ir::Function) -> bool {
         }
 }
 
+// A lookup can stop on a matching component instead of testing for
+// exhaustion. Both projections read the same head, so an empty input
+// necessarily faults before entering either branch.
+fn head_search(fid: FnId, f: &spock_ir::Function) -> Option<LocalId> {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq, test, key) = &cond.kind else { return None };
+    let component = |e: &Expr| {
+        let ExprKind::Component(base, _) = &e.kind else { return None };
+        let ExprKind::Builtin(Builtin::Head, xs) = &base.kind else { return None };
+        let [s] = xs.as_slice() else { return None };
+        if let ExprKind::Local(l) = s.kind { Some(l) } else { None }
+    };
+    let seq = component(test)?;
+    let ExprKind::Local(k) = key.kind else { return None };
+    if f.params != 2 || component(then)? != seq || seq == k {
+        return None;
+    }
+    let ExprKind::Call(id, args) = &otherwise.kind else { return None };
+    let ExprKind::Builtin(Builtin::Tail, xs) = &args.get(seq.index())?.kind else { return None };
+    (*id == fid
+        && matches!(xs.as_slice(), [x] if matches!(x.kind, ExprKind::Local(l) if l == seq))
+        && matches!(args.get(k.index())?.kind, ExprKind::Local(l) if l == k))
+    .then_some(seq)
+}
+
 // Every self-call consumes the tail of the same nonempty parameter.
 // No other calls, binders with unordered iteration, or action expressions.
 fn is_sequence_fold(fid: FnId, f: &spock_ir::Function) -> bool {
@@ -1589,7 +1614,8 @@ impl<'p> Encoder<'p> {
             self.fn_defined.insert(fid);
             return Ok(());
         }
-        let fold = f.recursive && is_sequence_fold(fid, f);
+        let search = head_search(fid, f);
+        let fold = f.recursive && (search.is_some() || is_sequence_fold(fid, f));
         let definition = if f.recursive {
             if !fold && !is_sequence_padding(fid, f) {
                 return Ok(());
@@ -1639,13 +1665,24 @@ impl<'p> Encoder<'p> {
             }
         };
         let checks: Vec<_> = ctx.eval_checks.into_iter().map(|check| check.smt).collect();
+        let checks = smt_and(&checks);
+        let (body, checks) = if let Some(seq) = search {
+            // Make both definitions total. The out-of-bounds value is
+            // unspecified and cannot be used without failing fold_ok.
+            let empty = format!("(= (seq.len p_{}) 0)", seq.0);
+            (
+                format!("(ite {empty} (seq.nth (as seq.empty (Seq {ret_sort})) 0) {body})"),
+                format!("(ite {empty} false {checks})"),
+            )
+        } else {
+            (body, checks)
+        };
         writeln!(self.preamble, "({definition} fn_{} ({params}) {ret_sort} {body})", fid.0);
         if fold {
             writeln!(
                 self.preamble,
                 "(define-fun-rec fold_ok_{} ({params}) Bool {})",
-                fid.0,
-                smt_and(&checks)
+                fid.0, checks
             );
         } else {
             self.fn_defined.insert(fid);

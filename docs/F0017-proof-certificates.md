@@ -393,6 +393,8 @@ Estimates are [guess] unless a measurement is cited.
 
 For a two-argument helper returning a parameter or an empty sequence in the empty case, every recursive call must consume the tail of that same sequence. The SMT encoder emits the result and a separate recursive Boolean predicate for evaluation checks. Each step checks its local operations and the remaining fold under the original guards. A later successful step cannot cancel an earlier fault.
 
+A two-argument lookup can test a component of the head against a key, return a component of the same head on a match and otherwise search the tail for the same key. Both recursive definitions stop at the empty sequence. There the evaluation predicate is false because the first head read fails, so no default value can establish a successful lookup.
+
 **Sequence padding in experimental SMT**
 
 For a helper that returns its sequence once the length meets a target and otherwise appends one literal or constant and calls itself with the same target, the SMT encoder can emit a recursive definition. The positive shortfall drops by one per call. Argument evaluation stays checked. The body must need no additional evaluation obligations or axioms.
