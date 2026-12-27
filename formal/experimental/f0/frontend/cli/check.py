@@ -1612,8 +1612,8 @@ def orbits(plan: dict) -> dict[str, tuple[set[str], str]]:
         outcome=outcome, proof="violationO bound (hs := hops) kernel_rfl% kernel_rfl% kernel_rfl%"))}
 
 
-def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """The leaves in files that take about as long as each other, and the join of all that the outcome needs."""
+def assumptions(plan: dict) -> tuple[list[int], str]:
+    """The boundaries of similarly costly leaf ranges and the join of all that the outcome needs."""
     cuts, spent = [0], 0
     for i, micros in enumerate(plan["micros"]):
         if spent and spent + micros > LEAF_MICROS:
@@ -1621,8 +1621,6 @@ def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
             spent = 0
         spent += micros
     cuts.append(len(plan["micros"]))
-    modules = {f"Leaf{k}": ({"Subject"}, f"leaves% {first} {last}\n")
-               for k, (first, last) in enumerate(zip(cuts, cuts[1:]))}
     count, kind = plan["answers"], plan["outcome"]
     text = "".join(f"theorem answer{i} : comesTo% {i} := answered% {i}\n" for i in range(count))
     # Those before the last are true, whatever the outcome.
@@ -1631,11 +1629,10 @@ def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
         before = f"({before}.next (AssumeContext.atU_of rfl answer{i} rfl))"
     result = (f"checkedU same rfl {before}" if kind == "checked" else
               f"{'failsU' if kind == 'false' else 'faultsU'} same {before} (AssumeContext.atU_of rfl answer{count - 1} rfl)")
-    modules["Verify"] = (set(modules), f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
+    return cuts, f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
 theorem verified : AssumeStatementV11.Claim subject model assumptions% uncovered% assumeOutcome% :=
   AssumeStatementV11.claimU same kernel_rfl% result
-""")
-    return modules
+"""
 
 
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
@@ -1648,11 +1645,39 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     if plan["route"] == "assumptions":
         emit("Subject", (HERE / "AssumeSubject.lean").read_text())
-        modules = assumptions(plan)
-        for name, (needs, body) in modules.items():
-            emit(name, "".join(f"import {need}\n" for need in sorted(needs)) + wrap(body))
-        return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
-                        lambda name: compile_module(lean, lib, job, name), HEAVY)
+        compile_module(lean, lib, job, "Subject")
+        cuts, join = assumptions(plan)
+        # Each leaves% reads the whole plan and checks a separate kernel
+        # declaration per leaf. Share the import and plan across adjacent
+        # ranges, retaining at least one group per worker on larger plans.
+        count = len(cuts) - 1
+        width = min(4, max(1, count // HEAVY))
+        batches = {f"Leaf{i}": range(i, min(i + width, count)) for i in range(0, count, width)}
+        imports: set[str] = set()
+        lock = threading.Lock()
+
+        def leaves(group: range) -> None:
+            name = f"Leaf{group.start}"
+            with lock:
+                emit(name, "import Subject\n" + wrap(f"leaves% {cuts[group.start]} {cuts[group.stop]}\n"))
+                imports.add(name)
+            compile_module(lean, lib, job, name)
+
+        def batch(name: str) -> None:
+            group = batches[name]
+            try:
+                leaves(group)
+            except (subprocess.TimeoutExpired, Refusal) as error:
+                if len(group) == 1 or (isinstance(error, Refusal) and str(error) != "resource limit"):
+                    raise
+                # The first original range replaces the failed batch under the same name.
+                for i in group:
+                    leaves(range(i, i + 1))
+
+        schedule({name: set() for name in batches}, batch, HEAVY)
+        emit("Verify", "".join(f"import {name}\n" for name in sorted(imports)) + wrap(join))
+        compile_module(lean, lib, job, "Verify")
+        return
     subject = (HERE / "Subject.lean").read_text()
     if plan.get("responsePieces"):
         subject = "import V11ConfinedFast\n" + subject

@@ -4104,7 +4104,7 @@ theorem verified""").encode()
         # No rule shows this one, so the whole range would be listed. The limit of memory ends that, and there is no result.
         endless = home / "endless.spock"
         endless.write_text("fn halves() -> Bool { all n in 0..=1099511627776 { n / 2 <= n } }\n"
-                           "model endless { assumptions: [halves] }\n")
+                           "model endless { assumptions = [halves]; }\n")
         kept, check.JOB_MEMORY = check.JOB_MEMORY, 3000
         try:
             answer = self.finite(dict(graph=self.graph("endless.spock", home), model="endless", consent=False, limit=2000,

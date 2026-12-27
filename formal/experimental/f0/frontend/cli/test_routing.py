@@ -515,6 +515,38 @@ class Imports(unittest.TestCase):
         self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
+class AssumptionBatching(unittest.TestCase):
+    def test_join_covers_all_leaves_after_a_batch_exhausts_memory(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(dict(route="assumptions", answers=1, outcome="checked",
+                                                          micros=[check["LEAF_MICROS"]] * 9)))
+            inputs: dict[str, bytes] = {}
+            compiled: dict[str, range] = {}
+            exhausted = threading.Event()
+
+            def compile_leaf(lean: Path, lib: Path, where: Path, name: str) -> float:
+                if name.startswith("Leaf"):
+                    body = (where / f"{name}.lean").read_text()
+                    first, last = map(int, body.split("leaves% ")[1].splitlines()[0].split())
+                    if first == 0 and last > 1:
+                        exhausted.set()
+                        raise check["Refusal"]("resource limit")
+                    compiled[name] = range(first, last)
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=compile_leaf, HEAVY=2):
+                check["prove"](Path("lean"), job, job, inputs)
+            self.assertTrue(exhausted.is_set(), "no leaf batch reached the memory fallback")
+            self.assertLess(len(compiled), 9)
+            imports = [line.split()[1] for line in (job / "Verify.lean").read_text().splitlines() if line.startswith("import ")]
+            self.assertCountEqual(imports, compiled.keys())
+            self.assertCountEqual([i for name in imports for i in compiled[name]], range(9))
+            for name in imports:
+                self.assertEqual(inputs[f"{name}.lean"], (job / f"{name}.lean").read_bytes())
+
+
 class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
