@@ -1,0 +1,156 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn float_magnitude(self) -> Bool {
+        f32::from_int(2 * self.n - 1).abs() == 1.0f32
+    }
+    fn half_sum(self) -> Bool {
+        2048.0f16 + f16::from_int(self.n) == 2048.0f16
+    }
+    fn float_difference(self) -> Bool {
+        1.5f32 - f32::from_int(self.n) > 0.0f32
+    }
+    fn half_product(self) -> Bool {
+        let x = f16::from_int(self.n + 1);
+        (x * 32752.0f16).is_finite()
+    }
+    fn reciprocal(self) -> Bool {
+        let x = f32::from_int(2 - self.n);
+        1.0f32 / x <= 1.0f32
+    }
+    fn signed_residue(self) -> Bool {
+        f32::from_int(self.n - 5) % 3.0f32 < 0.0f32
+    }
+    fn float_negation(self) -> Bool {
+        let x = f32::from_int(self.n - 1);
+        -x >= 0.0f32
+    }
+    fn float_minimum(self) -> Bool {
+        let x = f32::from_int(1 - self.n);
+        x.min(-0.0f32).total_eq(-0.0f32)
+    }
+    fn float_maximum(self) -> Bool {
+        let x = -f32::from_int(1 - self.n);
+        x.max(0.0f32).total_eq(0.0f32)
+    }
+    fn float_ceiling(self) -> Bool {
+        let x = f32::from_int(self.n - 1) / 2.0f32;
+        x.ceil() == 0.0f32
+    }
+    fn float_floor(self) -> Bool {
+        let x = f32::from_int(self.n - 2) / 2.0f32;
+        x.floor() == -1.0f32
+    }
+    fn float_even(self) -> Bool {
+        let x = f32::from_int(self.n + 4) / 2.0f32;
+        x.round() == 2.0f32
+    }
+    fn float_truncate(self) -> Bool {
+        let x = f32::from_int(0 - self.n) / 2.0f32;
+        x.trunc() == 0.0f32
+    }
+    fn float_root(self) -> Bool {
+        f32::from_int(1 - self.n).sqrt().is_finite()
+    }
+}
+
+model float_magnitude_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_magnitude];
+}
+model float_magnitude_bad { ..float_magnitude_ok; next = State::jump; }
+
+model half_sum_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::half_sum];
+}
+model half_sum_bad { ..half_sum_ok; next = State::jump; }
+
+model float_difference_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_difference];
+}
+model float_difference_bad { ..float_difference_ok; next = State::jump; }
+
+model half_product_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::half_product];
+}
+model half_product_bad { ..half_product_ok; next = State::jump; }
+
+model reciprocal_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reciprocal];
+}
+model reciprocal_bad { ..reciprocal_ok; next = State::jump; }
+
+model signed_residue_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::signed_residue];
+}
+model signed_residue_bad { ..signed_residue_ok; next = State::jump; }
+
+model float_negation_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_negation];
+}
+model float_negation_bad { ..float_negation_ok; next = State::jump; }
+
+model float_minimum_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_minimum];
+}
+model float_minimum_bad { ..float_minimum_ok; next = State::jump; }
+
+model float_maximum_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_maximum];
+}
+model float_maximum_bad { ..float_maximum_ok; next = State::jump; }
+
+model float_ceiling_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_ceiling];
+}
+model float_ceiling_bad { ..float_ceiling_ok; next = State::jump; }
+
+model float_floor_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_floor];
+}
+model float_floor_bad { ..float_floor_ok; next = State::jump; }
+
+model float_even_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_even];
+}
+model float_even_bad { ..float_even_ok; next = State::jump; }
+
+model float_truncate_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_truncate];
+}
+model float_truncate_bad { ..float_truncate_ok; next = State::jump; }
+
+model float_root_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::float_root];
+}
+model float_root_bad { ..float_root_ok; next = State::jump; }
