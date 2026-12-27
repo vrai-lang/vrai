@@ -1,0 +1,44 @@
+// A withdrawal must also remove the corresponding grant. Grants can
+// be made only where a request and an approval coincide.
+type User;
+
+struct State {
+    requests: Set<User>,
+    approvals: Set<User>,
+    grants: Set<User>,
+}
+
+impl State {
+    action init() -> State {
+        State { requests: {}, approvals: {}, grants: {} }
+    }
+
+    action next(self) -> State {
+        any i: User {
+            any {
+                Self { ..self, requests: self.requests | {i} },
+                Self { ..self, approvals: self.approvals | {i} },
+                {
+                    require i in (self.requests & self.approvals);
+                    Self { ..self, grants: self.grants | {i} }
+                },
+                Self {
+                    ..self,
+                    approvals: self.approvals - {i},
+                    grants: self.grants - {i},
+                },
+            }
+        }
+    }
+
+    fn authorized(self) -> Bool {
+        all i: User { i in self.grants ==> i in self.approvals }
+    }
+}
+
+model access {
+    type User = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::authorized];
+}

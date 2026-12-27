@@ -1,0 +1,50 @@
+// A station can certify a batch only after it has accepted a palette
+// containing the base color. Palettes are fixed as stations vary.
+type Station;
+type Color = | Base | Accent
+
+struct State {
+    palette: Map<Station, Set<Color>>,
+    ready: Map<Station, Bool>,
+    done: Map<Station, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            palette: { i -> {} for i: Station },
+            ready: { i -> false for i: Station },
+            done: { i -> false for i: Station },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Station, colors: Set<Color> {
+            any {
+                {
+                    require Base in colors;
+                    Self {
+                        ..self,
+                        palette: self.palette.update(i, colors),
+                        ready: self.ready.update(i, true),
+                    }
+                },
+                {
+                    require self.ready[i];
+                    Self { ..self, done: self.done.update(i, true) }
+                },
+            }
+        }
+    }
+
+    fn certified(self) -> Bool {
+        all i: Station { self.done[i] ==> Base in self.palette[i] }
+    }
+}
+
+model batch {
+    type Station = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::certified];
+}

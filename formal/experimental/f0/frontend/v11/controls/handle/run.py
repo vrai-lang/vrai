@@ -205,6 +205,11 @@ SOURCES = [
         CLIENT_TRAIT, *FUNCTION_NEW, (CLIENT_STEP, "let net = Net::new(); State { ..self, net }")],
      "refused step: a constructor outside init", None),
     ("handler with local spec", "client", "m", BEHAVIOR, "safe 2", None),
+    ("constraint after local spec", "client", "m", [
+        *BEHAVIOR, ("spec = run;", "spec = run; constraints = [State::inv];")], "safe 2", None),
+    ("property after local spec", "client", "m", [
+        *BEHAVIOR, ("impl State {", "impl State { fn prop() -> Temporal { always(State::inv) }"),
+        ("spec = run;", "spec = run; properties = [State::prop];")], "safe 2", None),
     ("trait with local spec sees a bad step", "client", "m", [
         CLIENT_TRAIT, *BEHAVIOR, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
     ("local spec conflicts with a next setting", "client", "m", [

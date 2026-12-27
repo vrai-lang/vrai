@@ -1,6 +1,7 @@
 """How check.py chooses between the proof by induction and the finite route. Lean and the proposer are replaced by
 stubs that end as they can. `just judge-test`."""
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -70,6 +71,35 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
                                      env=dict(os.environ, PYTHONOPTIMIZE="2"))
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("require assertions", run.stderr)
+
+    def test_ranked_map_replay_imports_the_map_and_rank_proofs(self) -> None:
+        folder = HERE.parent / "v11_ranked_map"
+        with mock.patch.object(sys, "path", [str(folder), *sys.path]):
+            proof = runpy.run_path(str(folder / "ranked.py"))["proof"]
+
+        # One unsplit piece for each obligation of a single map and its ranking.
+        piece = [(0, (0, [(0, 0)]))]
+        track = [0, [7], []]
+        cert = dict(startFrames=[], startFrameParts=[], start=[7], startSubs=[], startParts=piece,
+                    step=[0, [], [7], [], [7], []], frameParts=[], ownParts=piece, stepParts=piece,
+                    map0=[0, [0, [], [], [7], [], [7], []], [7], [], [7], [], [7], []],
+                    mapParts=[[piece] * 5])
+        rank = dict(rank=[0, track, track, track], restParts=piece, nearParts=piece, helpParts=piece)
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "sym.json").write_text(json.dumps(cert))
+            (job / "rank.json").write_text(json.dumps(rank))
+            for spec, claim in ((True, "SpecRank.Proved"), (False, "RankedMap.Claim")):
+                with self.subTest(spec=spec):
+                    sources = proof(job, spec=spec)
+                    needs, verify = sources["Verify"]
+                    self.assertIn(claim, verify)
+                    parts = [name for name in needs if name.startswith("Part")]
+                    for name in parts:
+                        self.assertIn(f"import {name}\n", verify)
+                    imported = "".join(sources[name][1] for name in parts)
+                    self.assertIn("movedRun", imported)
+                    self.assertIn("helpRun", imported)
 
     def test_every_model_is_offered_to_the_proposer_and_a_full_proof_ends_there(self) -> None:
         full = said("verified-full", "induction")
@@ -266,6 +296,22 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         found = self.route(said("unverified"), said("verified-full"), violated=True)
         self.assertEqual(found["status"], "unverified")
         self.assertIn("conflicting evidence", found["reason"])
+
+
+class TemporalSlices(unittest.TestCase):
+    def test_share_transitions_with_one_product_and_keep_every_judgement(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],
+                    listedSteps=False, constrained=False, temporal=True, behavior=False,
+                    fair=False, past=False, branching=False, chances=False, confined=False,
+                    composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+        modules = check["slices"](plan, {})
+        # Two passes over four slices. The ways share one of those passes.
+        self.assertEqual(sum(body.count("eachslice ") for _, body in modules.values()), 8)
+        proof = modules["Verify"][1]
+        for i in range(2):
+            self.assertIn(f"w_ j{i}_ begins{i}", proof)
+            self.assertIn(f" judged{i})", proof)
 
 
 class FiniteFallback(unittest.TestCase):
@@ -541,16 +587,19 @@ class AttemptReasons(unittest.TestCase):
 
 
 class SymbolicRefusals(unittest.TestCase):
-    def refusal(self, detail: str, report: dict) -> str:
-        def setting(key: str, path: str, lo: int) -> dict:
+    def refusal(self, detail: str, report: dict, *, bare_override: bool = False) -> str:
+        def setting(key: str, path: str, lo: int, *, bare: bool = False) -> dict:
             span = dict(lo=lo, hi=lo + len(path))
             segments = [dict(text=name) for name in path.split("::")]
             expr = dict(kind=dict(Path=dict(segments=segments)), span=span)
-            return dict(Set=dict(key=dict(text=key), value=dict(kind=dict(Seq=[expr]))))
+            return dict(Set=dict(key=dict(text=key), value=expr if bare else dict(kind=dict(Seq=[expr]))))
 
         parent = dict(name=dict(text="base"), base=None, entries=[setting("constraints", "S::bound", 20)])
         model = dict(name=dict(text="bag"), base=dict(text="base"), span=dict(lo=50, hi=120),
                      entries=[setting("invariants", "S::safe", 90)])
+        if bare_override:
+            parent["entries"] = [setting("invariants", "S::always_ok", 20)]
+            model["entries"] = [setting("invariants", "S::breaks_step", 90, bare=True)]
         graph = dict(models=["base", "bag"], files=[dict(path="sample.spock", ast=dict(
             items=[dict(Model=parent), dict(Model=model)]))])
         check = runpy.run_path(str(HERE / "check.py"))
@@ -584,6 +633,13 @@ class SymbolicRefusals(unittest.TestCase):
         reason = self.refusal(detail, report)
         self.assertIn("start obligation", reason)
         self.assertIn("constraints[0] S::bound at sample.spock bytes 20..28", reason)
+
+    def test_bare_invariant_overrides_the_parent_list_in_a_step_refusal(self) -> None:
+        detail = "predicate 0 is lost: 0"
+        report = dict(phase="step", obligation=detail, refutes_model=False, lost=dict(invariant=0, clause=0))
+        reason = self.refusal(detail, report, bare_override=True)
+        self.assertIn("step obligation, invariants[0] S::breaks_step at sample.spock bytes 90..104, clause 0", reason)
+        self.assertNotIn("S::always_ok", reason)
 
     def test_a_different_or_unusable_writer_report_cannot_relabel_the_failure(self) -> None:
         detail = "predicate 7 is lost: 3: [6,[1,0]]"
@@ -662,6 +718,41 @@ class Proposer(unittest.TestCase):
 
 
 class Library(unittest.TestCase):
+    def test_writer_seal_covers_the_tail_without_allocating_the_whole_program(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            place = cache / "writer"
+            place.mkdir()
+            program = place / "symhint"
+            payload = b"x" * (8 << 20) + b"!"
+            program.write_bytes(payload)
+            (cache / "seal.json").write_bytes(b"{}")
+            seal = dict(library=sha256(b"{}").hexdigest(), program=sha256(payload).hexdigest())
+            (place / "seal.json").write_text(json.dumps(seal))
+
+            # Measure Python allocations in a fresh process, excluding imports and fixture setup.
+            script = """
+import check, sys, tracemalloc
+from pathlib import Path
+cache = Path(sys.argv[1])
+tracemalloc.start()
+check.writer(cache / "lean", cache / "lib")
+print(tracemalloc.get_traced_memory()[1])
+"""
+            peak = subprocess.check_output([sys.executable, "-B", "-c", script, tmp], cwd=HERE)
+            self.assertLess(int(peak), len(payload), "checking the seal allocated the entire writer")
+            with program.open("r+b") as f:
+                f.seek(-1, os.SEEK_END)
+                f.write(b"?")
+            with self.assertRaisesRegex(check["Refusal"], "stale cache"):
+                check["writer"](cache / "lean", cache / "lib")
+            other = program.rename(place / "other")
+            other.write_bytes(payload)
+            program.symlink_to(other)
+            with self.assertRaisesRegex(check["Refusal"], "stale cache"):
+                check["writer"](cache / "lean", cache / "lib")
+
     def test_changed_sources_build_a_new_library_but_cached_drift_still_refuses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, HOME=tmp):
             check = runpy.run_path(str(HERE / "check.py"))
@@ -754,6 +845,73 @@ class Imports(unittest.TestCase):
         self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
+class SlotBatching(unittest.TestCase):
+    def test_split_keeps_every_slice_and_step_in_the_final_imports(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=4, safe=True, composed=False, steps=True, listedSteps=True,
+                    maps=False, past=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False, forked=False, unlikely=False,
+                    forks=[], odds=[], holding=[], within=[], recalled=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            inputs: dict[str, bytes] = {}
+            refused = set()
+
+            def compile_part(lean: Path, lib: Path, where: Path, name: str, *, charge: None = None) -> float:
+                text = (where / f"{name}.lean").read_text()
+                if 'slots_0001.json' in text and text.count("heldslice") > 1:
+                    refused.add(name)
+                    raise check["Refusal"]("resource limit")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=compile_part, SMALL=2):
+                check["prove"](Path("lean"), job, job, inputs)
+            self.assertTrue(refused, "no multi-slice module reached the resource split")
+            imports = [line.split()[1] for line in inputs["Verify.lean"].decode().splitlines()
+                       if line.startswith("import Part")]
+            self.assertLess(len(imports), 16)
+            for name in refused:
+                self.assertNotIn(name, imports)
+                self.assertNotIn(f"{name}.lean", inputs)
+            bodies = "".join(inputs[f"{name}.lean"].decode() for name in imports)
+            for path in check["turns"](4):
+                self.assertEqual(bodies.count(f'slice "slots_{path}.json" "{path}"'), 1)
+                self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
+
+
+class AssumptionBatching(unittest.TestCase):
+    def test_join_covers_all_leaves_after_a_batch_exhausts_memory(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(dict(route="assumptions", answers=1, outcome="checked",
+                                                          micros=[check["LEAF_MICROS"]] * 9)))
+            inputs: dict[str, bytes] = {}
+            compiled: dict[str, range] = {}
+            exhausted = threading.Event()
+
+            def compile_leaf(lean: Path, lib: Path, where: Path, name: str) -> float:
+                if name.startswith("Leaf"):
+                    body = (where / f"{name}.lean").read_text()
+                    first, last = map(int, body.split("leaves% ")[1].splitlines()[0].split())
+                    if first == 0 and last > 1:
+                        exhausted.set()
+                        raise check["Refusal"]("resource limit")
+                    compiled[name] = range(first, last)
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=compile_leaf, HEAVY=2):
+                check["prove"](Path("lean"), job, job, inputs)
+            self.assertTrue(exhausted.is_set(), "no leaf batch reached the memory fallback")
+            self.assertLess(len(compiled), 9)
+            imports = [line.split()[1] for line in (job / "Verify.lean").read_text().splitlines() if line.startswith("import ")]
+            self.assertCountEqual(imports, compiled.keys())
+            self.assertCountEqual([i for name in imports for i in compiled[name]], range(9))
+            for name in imports:
+                self.assertEqual(inputs[f"{name}.lean"], (job / f"{name}.lean").read_bytes())
+
+
 class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
@@ -842,6 +1000,26 @@ class SymbolicBatching(unittest.TestCase):
         ):
             self.assertIn(expected, part_text)
 
+    def test_large_reduction_can_split_inside_a_padded_range(self) -> None:
+        plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
+                    ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False)
+        # All groups end at 20 for the join, but only the first two entries
+        # need checking here. A split in the padding would save no work.
+        large = [0] * (self.check["SYM_PART_NODES"] // 4)
+        cert = dict(
+            startFrames=[], startFrameParts=[], start=[7], startSubs=[],
+            startParts=[(0, (0, [(0, 0)]))],
+            step=[0, [], [7], [([0], [large, large]), ([0], [[1]] * 20)], [7], []],
+            frameParts=[], ownParts=[(0, (0, [(0, 0)]))],
+            stepParts=[(0, (1, [(0, 20)])), (1, (2, [(0, 20)]))], mapParts=[],
+        )
+        modules, _ = self.check["symbolic"](plan, cert)
+        text = "".join(body for name, (_, body) in modules.items() if name.startswith("Part"))
+        for interval in ("0 1 0 1", "0 1 1 20", "1 2 0 20"):
+            self.assertEqual(text.count(f"stepRun context hint step {interval} = true := kernel_rfl%"), 1)
+        self.assertIn("stepRun_groups (stepRun_parts step0 step1) step2", modules["Verify"][1])
+
     def three_claims(self, job: Path) -> None:
         plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
                     ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
@@ -856,6 +1034,34 @@ class SymbolicBatching(unittest.TestCase):
         )
         (job / "plan.json").write_text(json.dumps(plan))
         (job / "sym.json").write_text(json.dumps(cert))
+
+    def test_symbolic_build_releases_decoded_certificate_before_compiling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            self.three_claims(job)
+            path = job / "sym.json"
+            cert = json.loads(path.read_bytes())
+            # One range makes a small module even when there are many frames.
+            cert["startFrames"] = [[0]] * 65536
+            cert["startFrameParts"] = [[0, len(cert["startFrames"])]]
+            path.write_text(json.dumps(cert))
+            script = """
+from pathlib import Path
+import check, sys, tracemalloc
+
+job = Path(sys.argv[1])
+
+def compile_module(*args, **kwargs):
+    print(tracemalloc.get_traced_memory()[0])
+    return 0.0
+
+check.compile_module = compile_module
+tracemalloc.start()
+check.prove(Path("lean"), job / "lib", job, {"engine.json": b'{"large": true}'})
+"""
+            live = subprocess.check_output([sys.executable, "-B", "-c", script, tmp], cwd=HERE)
+            self.assertLess(max(map(int, live.splitlines())), path.stat().st_size,
+                            "decoded frames remained live during compilation")
 
     def test_symbolic_replay_reports_the_whole_failed_batch_and_its_model(self) -> None:
         check = self.check

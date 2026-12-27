@@ -99,12 +99,32 @@ def shaped(result: dict) -> None:
         if "engine_comparison" in result:
             assert result["engine_comparison"] == "not-compared", result
         assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states",
-                                 "engine_comparison"} | PARTS.keys()
+                                 "engine_comparison", "omissions"} | PARTS.keys()
         assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
         if "scope" in result:
             scope = result["scope"]
             assert isinstance(scope, dict) and set(scope) == {"omitted", "constraints", "pending"}, result
+        if "omissions" in result:
+            expectation_omission(result)
         parts(result)
+
+
+def expectation_omission(result: dict) -> None:
+    """The CLI checks the word against the source. Here the wrapper must explain exactly the listed expect."""
+    assert result["status"] in ("verified-projected", "refuted") and "conditional_recurrence" not in result, result
+    explanations = result["omissions"]
+    assert isinstance(explanations, list) and len(explanations) == 1, result
+    one = explanations[0]
+    assert isinstance(one, dict) and set(one) == {"setting", "reason"}, result
+    reason = one["reason"]
+    assert isinstance(reason, dict) and set(reason) == {"test-expectation"}, result
+    assert reason["test-expectation"] in ("ok", "deadlock", "empty_init"), result
+    setting = one["setting"]
+    assert isinstance(setting, list) and len(setting) == 2 and setting[0] == "expect" and count(setting[1]), result
+    omitted = result["scope"]["omitted"]
+    assert isinstance(omitted, list) and all(isinstance(s, list) and len(s) == 2 and isinstance(s[0], str)
+                                            and count(s[1]) for s in omitted), result
+    assert [s for s in omitted if s[0] == "expect" or s[1] == setting[1]] == [setting], result
 
 
 def statement(result: dict, name: str) -> str:
@@ -273,7 +293,7 @@ def count(value: object) -> bool:
 
 
 # How a claim with states can fail: what is named beside the way, if anything, and the part of the claim that has to
-# carry it. A state needs the trace alone. `fairnessFalse` is not here: no claim of a failing clause is accepted.
+# carry it. A state needs the trace alone. A clause needs its request and a loop.
 FAILURES = {
     "deadlock": (None, None),
     "stepFault": (None, None),
@@ -284,6 +304,7 @@ FAILURES = {
     "refinementStart": ({"position", "index"}, "refinements"),
     "refinementStep": ({"position", "index"}, "refinements"),
     "propertyFalse": ({"position", "index"}, "temporal"),
+    "fairnessFalse": ({"position", "index", "clause"}, "refinements"),
 }
 
 
@@ -326,6 +347,10 @@ def evidenced(result: dict) -> None:
         history(result)
     blocks = [result[n] for n in ("temporal", "past", "branching", "chances", "confined", "behavior") if n in result]
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
+    if "fair" in result and isinstance(result["fair"], dict):
+        assert not {"trace", "failing"} & result["fair"].keys(), result
+        if "lasso" in result["fair"]:
+            assert status == "refuted" and way(result.get("failure")) == "fairnessFalse", result
     if "temporal" in result:
         assert result["engine"] == "finite", ("temporal replay requires finite evidence", result)
     if "spec_rank" in result:
@@ -358,6 +383,9 @@ def evidenced(result: dict) -> None:
     elif part == "refinements":
         # `requests` holds the one that it names to its evidence.
         assert result.get(part), ("no requests", result)
+    if name == "fairnessFalse":
+        clause_refutation(result)
+        return
     if name != "propertyFalse":
         assert not evidence, ("a loop that fails nothing", result)
         return
@@ -377,6 +405,10 @@ def evidenced(result: dict) -> None:
         assert decided[0]["standing"]["selected"] != ["live"], ("a trace says nothing of a behavior", result)
         return
     assert trace is None, ("a trace within no constraints", result)
+    loop_shape(lasso, result)
+
+
+def loop_shape(lasso: object, result: dict) -> None:
     assert isinstance(lasso, dict) and set(lasso) == {"back", "states"}, ("no loop", result)
     assert lasso["back"] is None or count(lasso["back"]) and lasso["back"] < result["states"], ("no loop", result)
     assert isinstance(lasso["states"], list) and len(lasso["states"]) == result["states"], ("no loop", result)
@@ -575,15 +607,50 @@ def ranked(want: dict, result: dict) -> dict:
     return want
 
 
-def fair_evidence(result: dict) -> dict:
+def clause_refutation(result: dict) -> None:
+    """A replayed lasso decides one fair request and no property. The clause indexes expanded instances."""
+    at = result["failure"]["fairnessFalse"]
+    entries = result["refinements"]
+    assert isinstance(entries, list) and all(isinstance(e, dict) and
+        {"position", "index", "spec", "map", "open", "standing"} <= e.keys() for e in entries), result
+    block = fair_evidence(result, clause=True)
+    assert not {"temporal", "past", "branching", "chances", "confined"} & result.keys(), result
+    assert not {"failing", "trace"} & block.keys(), result
+    assert all(e["open"] for e in block.get("properties", [])), result
+    assert at["index"] < len(entries), result
+    pending = [[e["position"], e["spec"], e["map"]] for e in entries if e["open"]]
+    scope = result.get("scope")
+    assert isinstance(scope, dict) and scope.get("pending") == pending, result
+    assert [pos for name, pos in scope["omitted"] if name == "refines"] == ([at["position"]] if pending else []), result
+    for i, (entry, asked) in enumerate(zip(entries, block["requests"], strict=True)):
+        for item in (entry, asked):
+            assert count(item["index"]) and item["index"] == i, result
+            assert count(item["position"]) and item["position"] == at["position"], result
+            assert item["open"] is (i != at["index"]), result
+    assert entries[at["index"]]["standing"] == "fair", result
+    standing = block["requests"][at["index"]].get("standing")
+    assert isinstance(standing, dict) and set(standing) == {"selected"}, result
+    goals = standing["selected"]
+    assert isinstance(goals, list) and at["clause"] < len(goals), result
+    for goal in goals:
+        assert isinstance(goal, dict) and set(goal) == {"position", "index", "strong", "names", "values"}, result
+        assert count(goal["position"]) and count(goal["index"]) and type(goal["strong"]) is bool, result
+        assert isinstance(goal["names"], list) and isinstance(goal["values"], list), result
+        assert len(goal["names"]) == len(goal["values"]) and all(isinstance(n, str) and n for n in goal["names"]), result
+    loop = block.get("lasso")
+    loop_shape(loop, result)
+    # A final-state stutter is encoded by null, never by a back edge to the last state.
+    assert loop["back"] is None or loop["back"] + 1 < result["states"], result
+
+
+def fair_evidence(result: dict, *, clause: bool = False) -> dict:
     """The `fair` or `behavior` block of a result. It has to describe exactly the requests of the claim, in the types
     that the CLI prints, and to answer the same request as its properties."""
     assert "behavior" not in result or not {"fair", "temporal"} & result.keys(), ("two readings", result)
     evidence = result.get("behavior", result.get("fair"))
     assert isinstance(evidence, dict), ("no fair block", result)
     assert result["engine"] == "finite", ("a fair block without a replay", result)
-    # A loop shows that a clause fails, and no claim of that kind is accepted. One of a property is in `behavior` too.
-    assert "lasso" not in evidence or "behavior" in result and property_failure(result), ("a failing loop", result)
+    assert clause or "lasso" not in evidence or "behavior" in result and property_failure(result), ("a failing loop", result)
     request, owed = evidence.get("request"), evidence.get("requests")
     assert isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request), ("no request digest", result)
     assert "temporal" not in result or result["temporal"].get("request") == request, ("another request", result)
@@ -613,8 +680,7 @@ def fairly_shown(result: dict, at: int) -> bool:
 
 
 VERIFIED = ("verified-full", "verified-full-constrained", "verified-projected")
-# What a claim can say fails, apart from a request of `refines`. Not `fairnessFalse`: no claim of a failing clause is
-# accepted here.
+# Ledger parity remains separate from receipt shape. It does not count clause refutations.
 OTHER_FAILURES = ("deadlock", "stepFault", "predicateFault", "predicateFalse", "stepPropertyFalse",
                   "stepPropertyFault", "propertyFalse")
 

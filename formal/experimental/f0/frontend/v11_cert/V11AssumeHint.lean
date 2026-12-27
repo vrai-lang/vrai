@@ -69,12 +69,21 @@ partial def Setting.edge (s : Setting) (a : Int) (n : Nat) (env : List V) (b : C
   let mid := (good + bad) / 2
   if affineTrue s.prog a mid n env b then s.edge a n env b mid bad else s.edge a n env b good mid
 
+/-- A call with no operands measures exactly the expression we would
+time again on entering its body, even for a fault or a gap. -/
+theorem eval_nullary {p : Prog} {f : Nat} {b : Core} (h : nth p.funcs f = some b)
+    (k : Nat) (env : List V) : eval p (k + 1) env (.call f []) = eval p k [] b := by
+  simp only [eval, interp, evalStep, evCall, evals, Res.bind, h, frame]
+
 mutual
-/-- `known` is the result, if the engine has said so. -/
-partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known : Option V) : Planner Plan := do
+/-- `known` is the result, if the engine has said so. `measured` says the
+same evaluation has already required splitting. An indivisible expression
+still needs its value and time for the leaf. -/
+partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known : Option V)
+    (measured := false) : Planner Plan := do
   let k + 1 := n | fail "fuel"
   if let some plan ← s.past k env e then return plan
-  if known.isNone || !splits e then
+  if (known.isNone && !measured) || !splits e then
     let (r, us) ← timed fun _ => eval s.prog n env e
     match r with
     | .gap g => unless splits e && tooMany g do fail (gapText g)
@@ -109,7 +118,10 @@ partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known 
     let (plans, vs) ← s.operands k env es
     let some vs := vs | return .onward plans none
     let some b := nth s.prog.funcs f | fail "function"
-    return .onward plans (some (← s.go k (frame vs []) b known))
+    -- By eval_nullary the caller has already timed this body. With
+    -- operands the time includes their evaluation, so measure afresh.
+    let measuredBody := es.isEmpty && known.isNone
+    return .onward plans (some (← s.go k (frame vs []) b known measuredBody))
   | .all d b => s.quantifier true k env d b (known matches some (.bool true))
   | .exists_ d b => s.quantifier false k env d b false
   | .collect d b =>

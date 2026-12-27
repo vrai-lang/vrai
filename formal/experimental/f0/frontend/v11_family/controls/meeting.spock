@@ -1,0 +1,52 @@
+// A meeting starts after one desk is reserved. Only its occupant may speak.
+type Desk;
+
+struct State {
+    reserved: Set<Desk>,
+    meeting: Bool,
+    speaking: Set<Desk>,
+}
+
+impl State {
+    action init() -> State {
+        State { reserved: {}, meeting: false, speaking: {} }
+    }
+
+    action reserve(self) -> State {
+        require !exists other: Desk { other in self.reserved };
+        any d: Desk {
+            Self { ..self, reserved: self.reserved | {d} }
+        }
+    }
+
+    action begin(self) -> State {
+        require exists d: Desk { d in self.reserved };
+        Self { ..self, meeting: true }
+    }
+
+    action speak(self, d: Desk) -> State {
+        require self.meeting && d in self.reserved;
+        Self { ..self, speaking: self.speaking | {d} }
+    }
+
+    action next(self) -> State {
+        any {
+            self.reserve(),
+            self.begin(),
+            any d: Desk { self.speak(d) },
+        }
+    }
+
+    fn one_speaker(self) -> Bool {
+        all d: Desk, e: Desk {
+            (d in self.speaking && e in self.speaking) ==> d == e
+        }
+    }
+}
+
+model council {
+    type Desk = {north, east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_speaker];
+}
