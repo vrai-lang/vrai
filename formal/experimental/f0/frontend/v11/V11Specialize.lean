@@ -520,8 +520,8 @@ def learn (ps : List String) : Nat → TypeExpr → Ty → Found → Check Found
         match lookup x.text found with
         | none => .ok (replace x.text wide found)
         | some old =>
-          if sameTy depth old wide || fits depth t old then .ok found
-          else if fits depth old wide then .ok (replace x.text wide found)
+          if sameTy depth old wide || Ty.fits depth t old then .ok found
+          else if Ty.fits depth old wide then .ok (replace x.text wide found)
           else .error s!"type parameter {x.text} matched two types"
       | [a], .set t => if x.text == "Set" then learn ps n a t found else .ok found
       | [a], .seq t => if x.text == "Seq" then learn ps n a t found else .ok found
@@ -599,7 +599,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
-      need (h.all (meets t)) "the type of a closure parameter"
+      need (h.all (Ty.meets t)) "the type of a closure parameter"
       pure t
     | none, some t => pure t
     | none, none => throw "a closure parameter needs a type"
@@ -622,7 +622,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let inner ← (ps.zip ts).foldlM (fun ls ((p, _), t) => c'.pattern ls p t) inner
   let declared ← ret.mapM c.known
   if let (some t, some w) := (declared, want) then
-    need (fits depth t w) "the result type of a closure"
+    need (Ty.fits depth t w) "the result type of a closure"
   let body ← go c' inner (declared <|> want) body
   if used.contains "Self" then
     need (every (fun n => !(names n).contains "Self") deep (.expr body)) "unresolved Self in a closure"
@@ -664,7 +664,7 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
     let signature := fun (ts : List Ty) => do
       need (hints.all (·.length == ts.length))
         s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {ts.length}"
-      need (hints.all fun hs => (ts.zip hs).all fun (t, h) => meets t h) "the type of a callback parameter"
+      need (hints.all fun hs => (ts.zip hs).all fun (t, h) => Ty.meets t h) "the type of a callback parameter"
     let g ← get
     match lookup x.text ls with
     | some t => do

@@ -624,14 +624,6 @@ UNEVEN = [
         [1, 0],
         "choose has several matches",
     ),
-    (
-        "an atom named in the source",
-        NAMED,
-        "distinguished",
-        [{"k": 0, "a": [[atom(0)]]}, {"k": 0, "a": [[]]}],
-        [1, 0, 2],
-        "named atom",
-    ),
 ]
 
 
@@ -667,6 +659,29 @@ theorem root : (match path with
 """,
             ["F0.V11.lookO"],
         ),
+    ]
+
+
+def named(lab: Lab) -> list[Row]:
+    """A source cannot name an atom. If a program did, the evaluator would have no answer where that atom meets a
+    variable, unless the type has only one."""
+    name, model = "an atom named in the source", "distinguished"
+    d = lab.export(name, NAMED, NAMED.read_text())
+    found = lab.search(d, model, "V11OrbitSearch")
+    if (d / "orbit.json").exists() or "unknown name ada" not in found.get("refused", [""])[0]:
+        return [(name, "FAILED", str(found))]
+    head = f"import V11Cert\nimport V11OrbitRefuse\nimport CanonicalQuote\n{HEADER}\n"
+    silent = f"""def graph : Surface.Graph := inputGraph% "graph.json"
+theorem root : SilentO graph "{model}" := silentO_of_unread kernel_rfl%
+"""
+    gap = """theorem root :
+    (match eqO (.of 3) false [(.atom, .con 1 []), (.plain, .con 0 [])] with | .gap _ => true | _ => false) = true ∧
+    (match eqO (.of 1) false [(.atom, .con 0 []), (.plain, .con 0 [])] with
+      | .ok (_, .bool b) => b | _ => false) = true := ⟨kernel_rfl%, kernel_rfl%⟩
+"""
+    return [
+        lab.proved(name, d, "Control", head + silent, READS),
+        lab.proved(f"{name}: the evaluator has no answer", d, "Gap", head + gap, ["F0.V11.eqO"]),
     ]
 
 
@@ -869,6 +884,7 @@ def main() -> None:
         (cap, (lab, "one_more", 1001, 2001)),
         *((refused, (lab, c)) for c in REFUSED),
         *((uneven, (lab, s)) for s in UNEVEN),
+        (named, (lab,)),
         (undecided, (lab,)),
         (accepted, (lab,)),
         (claims, (lab,)),

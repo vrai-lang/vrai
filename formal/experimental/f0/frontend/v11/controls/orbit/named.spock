@@ -1,8 +1,7 @@
-// A constant of the model names one atom, so a renaming changes what the step means. A spec cannot name an
-// atom by itself. The reader accepts this, so here the checker has to notice.
+// The source names one atom, so a renaming would change what it means. A spec cannot name an atom, and the
+// v1.1 reader refuses this as the Rust engine does.
 
 type Person;
-const First: Person;
 
 struct State {
     seen: Set<Person>,
@@ -17,7 +16,7 @@ impl State {
     action enter(self) -> State {
         any p: Person {
             require !(p in self.seen);
-            require p == First || self.seen.is_empty();
+            require p == ada || self.seen.is_empty();
             Self { seen: self.seen | {p} }
         }
     }
@@ -29,7 +28,6 @@ impl State {
 
 model distinguished {
     type Person = {ada, bea, cy};
-    const First = ada;
     init = State::init;
     next = State::enter;
     invariants = [State::few];

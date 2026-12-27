@@ -148,31 +148,31 @@ def probe : Ty → Ty
   | t => t
 
 /-- `needs_coerce`: the value has to be rebuilt, or an integer checked. -/
-def rebuilt : Nat → Ty → Ty → Bool
+def Ty.rebuilt : Nat → Ty → Ty → Bool
   | 0, _, _ => true
   | n + 1, a, b => !sameTy depth a b && match a, b with
     | a, .nat => a.integral
     | .opt _, .opt _ => true
-    | .set a, .set b | .seq a, .seq b => rebuilt n a b
-    | .map k v, .map k' v' => rebuilt n k k' || rebuilt n v v'
-    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).any fun (a, b) => rebuilt n a b
+    | .set a, .set b | .seq a, .seq b => Ty.rebuilt n a b
+    | .map k v, .map k' v' => Ty.rebuilt n k k' || Ty.rebuilt n v v'
+    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).any fun (a, b) => Ty.rebuilt n a b
     | _, _ => false
 
 /-- `compatible`: a value of the first type goes where the second is expected. -/
-def fits : Nat → Ty → Ty → Bool
+def Ty.fits : Nat → Ty → Ty → Bool
   | 0, _, _ => false
   | n + 1, a, b => sameTy depth a b || match a, b with
     | .never, _ => true
-    | .opt a, .opt b | .set a, .set b => fits n a b
-    | .seq a, .seq b => fits n a b && !rebuilt n a b
-    | .map k v, .map k' v' => fits n k k' && !rebuilt n k k' && fits n v v'
-    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => fits n a b
+    | .opt a, .opt b | .set a, .set b => Ty.fits n a b
+    | .seq a, .seq b => Ty.fits n a b && !Ty.rebuilt n a b
+    | .map k v, .map k' v' => Ty.fits n k k' && !Ty.rebuilt n k k' && Ty.fits n v v'
+    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => Ty.fits n a b
     | a, b => a.integral && b.integral
 
 /-- A callback parameter and what the callback is applied to. Spock checks only that the declared type fits
 the actual one, and then converts the other way. It leaves the elements of a sequence and the keys of a map
 unchecked there, which no term of this core says. So both ways must fit, and the conversion is the usual one. -/
-def meets (declared actual : Ty) : Bool := fits depth declared actual && fits depth actual declared
+def Ty.meets (declared actual : Ty) : Bool := Ty.fits depth declared actual && Ty.fits depth actual declared
 
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
 declarations and aliases? Skip a name already being checked. Treat unread types as unordered. -/
@@ -937,9 +937,9 @@ def mapDomainHint (hint : Option Ty) (key : Expr) (bs : List Binder) : Option Ty
 /-- A map's domain read against the declared key type, as Spock's value_domain does with expr. The elements
 take the key type where the conversion rebuilds them. A negative literal never becomes a `Nat`. -/
 def domainAs (key elem : Ty) (c : Core) (s : Span) : M (Core × Ty) := do
-  unless fits depth elem key do no "type mismatch" s
+  unless Ty.fits depth elem key do no "type mismatch" s
   if elem matches .never then return (c, key)
-  if !rebuilt depth elem key then return (c, elem)
+  if !Ty.rebuilt depth elem key then return (c, elem)
   if !key.hasNat then return (c, key)
   let parts := match c with
     | .op .toSet [.list es] => es
@@ -1211,7 +1211,7 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
 
 /-- The local that a callback is applied to. No source can write this name. Spock reads the body of a
 callback as that of a function, so no atom of the model has a name there. -/
-def applied : String := "?applied"
+def callbackInput : String := "?applied"
 
 /-- The atom that a value given by the model names, as in Spock's path_expr: one of the expected type, or
 without an expected type the only one of that name. An expected type that is no domain has none. -/
@@ -1239,7 +1239,7 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
     -- A spec cannot name atoms, so elsewhere the name is a constructor or nothing.
-    if env.modelValue && !ls.any (·.1 == applied) then
+    if env.modelValue && !ls.any (·.1 == callbackInput) then
       if let some (d, j) := atomNamed env hint x.text then return (.lit (.con j []), .data d)
     if x.text == "None" then
       -- A source variant wins only when the expected type declares this constructor.
@@ -1537,10 +1537,10 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
   let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
-    let payload := Expr.mk (.path ⟨[⟨applied, s⟩], s⟩) s
+    let payload := Expr.mk (.path ⟨[⟨callbackInput, s⟩], s⟩) s
     let written_ := fun (t : Option TypeExpr) (actual : Ty) => do
       if let some t := t then
-        unless meets (← typeOf env depth t) actual do no "callback parameter type" s
+        unless Ty.meets (← typeOf env depth t) actual do no "callback parameter type" s
     match key, ps with
     | none, [(_, t)] => written_ t u
     | some k, [(_, a), (_, b)] => do written_ a k; written_ b u
@@ -1561,7 +1561,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     let body := match resultTy, body with
       | some ret, .mk (.block b) span => returnBlock env ret b span
       | _, _ => body
-    let (c, t) ← r.inf ((applied, input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
+    let (c, t) ← r.inf ((callbackInput, input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
@@ -1573,7 +1573,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     unless f.params.length == inputs.length do no "argument count" s
     let args ← (f.params.zip inputs).mapM fun (.mk _ t _, (actual, arg)) => do
       let t ← typeOf { env with owner } depth t
-      unless meets t actual do no "callback parameter type" s
+      unless Ty.meets t actual do no "callback parameter type" s
       coerce t actual arg s
     finish want (.call i args) (← result env owner f)
   match f with
