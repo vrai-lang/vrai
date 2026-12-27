@@ -197,6 +197,13 @@ flag lets each case establish its own successor while the assignment
 bits stay local to the third action. Each split still covers the entire
 domain, with all alternatives checked again on every child.
 
+When a local case needs another split after spending its allowance,
+the outer proof can return to the first finite input the action needs
+in the original group. In [records](controls/records.spock) this
+decides which pair of revisions matters. Each pair then needs checking
+only in the case that uses it. The `prove-cutoff` recipe rejects
+letting a different clerk sign.
+
 The independent check and the joint check share the search allowance
 across all sizes. Either must cover the whole size it proves.
 

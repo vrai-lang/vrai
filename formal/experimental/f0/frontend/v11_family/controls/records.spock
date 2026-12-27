@@ -1,0 +1,53 @@
+// Only the active pair of records needs to agree.
+type Clerk;
+type Revision = | Draft | Pending | Final | Superseded
+
+struct State {
+    backup: Bool,
+    primary: Revision,
+    mirror: Revision,
+    reserve: Revision,
+    replica: Revision,
+    processed: Set<Clerk>,
+    signed: Set<Clerk>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            backup: false, primary: Draft, mirror: Draft, reserve: Draft, replica: Draft,
+            processed: {}, signed: {},
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any r: Revision {
+                any {
+                    Self { ..self, primary: r },
+                    Self { ..self, mirror: r },
+                    Self { ..self, reserve: r },
+                    Self { ..self, replica: r },
+                }
+            },
+            Self { ..self, backup: !self.backup },
+            any i: Clerk, j: Clerk {
+                require i == j;
+                require (self.backup && self.reserve == self.replica)
+                    || (!self.backup && self.primary == self.mirror);
+                Self { ..self, processed: {i}, signed: {j} }
+            },
+        }
+    }
+
+    fn recorded(self) -> Bool {
+        all i: Clerk { i in self.signed ==> i in self.processed }
+    }
+}
+
+model records {
+    type Clerk = {owner, deputy};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}
