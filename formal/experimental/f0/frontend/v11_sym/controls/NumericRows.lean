@@ -4,6 +4,11 @@ open F0.V11 F0.V11.Sym F0.V11.Sym.Make CheckSkeleton
 
 def main (args : List String) : IO Unit := do
   let [dump] := args | throw (.userError "expected surface_ast_dump")
+  let values := [V.int (-9), .int (-5), .int (-13), .int (-9)]
+  unless overDomain 3 values == some (-15) && overDomain (-2) values == some 26 &&
+      overDomain 0 values == some 0 && (overDomain 0 []).isNone &&
+      overDomain 2 [.bool false, .bool true] == some 2 do
+    throw (.userError "wrong extremum for a signed coefficient or an empty domain")
   -- A missing bound differs from a negative one. Two marks on the same
   -- cell must take their maximum at a single possible value.
   let c : Cube := ⟨[.fin [.int 7, .int 2, .int 5], .fin [], .mark 0 [.int 7], .mark 0 [.int 5]], []⟩
