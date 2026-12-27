@@ -157,6 +157,25 @@ def fires(paths: dict[str, Path], model: str) -> str:
     return f"fires\trules::{model} after {run.guesses} guesses"
 
 
+def reader_messages(paths: dict[str, Path]) -> str:
+    """An unsupported formula, a missing progress rule and an unsupported fairness have different sites."""
+    for file, model, setting, text in (
+            ("fair_recovery", "fair", "properties@4[0]", "within(1)"),
+            ("fair_recovery", "unfair_parking", "properties@4[0]", "possibly_fair(State::parked)"),
+            ("token_ring", "six", "properties@6[0] part 0", "State::stab"),
+            ("hour_clock", "live", "properties@3[0]", "fn(s: State, next: State)"),
+            ("flash_with_mutex", "live", "fairness@5", "all n: Node {")):
+        entry = f"spock/specs/{file}.spock"
+        source = (auto["prove"]["ROOT"] / entry).read_bytes()
+        after = source.index(b"fairness =") if setting.startswith("fairness") else 0
+        offset = source.index(text.encode(), after)
+        _, row = attempt(paths, entry, model, f"reader_{file}")
+        need(row["outcome"] == "open" and row["blame"] == "reader", f"{model}: {row}")
+        need(setting in row["detail"] and f"{entry} byte {offset}" in row["detail"],
+             f"{model}: expected {setting} at {entry} byte {offset}, got {row['detail']}")
+    return "open\tfive reader refusals with their source locations"
+
+
 def unread(paths: dict[str, Path]) -> str:
     """A source that does not parse, and one that is not there, are open rows. So the requests after them still run."""
     bad = paths["out"] / "bad.spock"
@@ -288,7 +307,7 @@ def main() -> None:
         [lambda f=f: won(paths, f) for f in FAMILIES] + \
         [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
-        [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
+        [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: reader_messages(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process
         print("\n".join(pool.map(lambda job: job(), jobs)))
     print(len(jobs), "controls of the automatic ranks passed")

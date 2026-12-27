@@ -170,9 +170,10 @@ class Auto(Progress):
             if found[key]:
                 raise Open("reader", f"no route for {what}")
         if found["asked"] is None:
-            raise Open("reader", "a property or the fairness is not judged")
-        if any(d["later"] is None for d in found["asked"]["duties"]):
-            raise Open("reader", "a part of a property has no rule")
+            raise Open("reader", found.get("readerNote", "a property or the fairness is not judged"))
+        for duty in found["asked"]["duties"]:
+            if duty["later"] is None:
+                raise Open("reader", duty.get("readerNote", "a part of a property has no rule"))
         if found["steps"] is not None:
             # The claim covers every one of them, or it is not Full.
             self.row["options"] += f" edges={found['steps']}"
