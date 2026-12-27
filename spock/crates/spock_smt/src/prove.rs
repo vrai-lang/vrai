@@ -192,9 +192,8 @@ struct VcTask {
     /// Optional stronger queries (short-circuit-free and/or without `wd(Ind)(s_cur)` hypotheses)
     /// tried in order first; if any is `Unsat`, `body` is guaranteed `Unsat`.
     fast_bodies: Vec<String>,
-    /// `body` without its hypothesis that the constraints hold of the successor: a stronger
-    /// query, run first for one restart slice. `Unsat` proves the obligation; any other answer
-    /// says nothing, since a successor the constraints exclude owes less.
+    /// A stronger query with fewer hypotheses, tried for one restart slice.
+    /// Only `Unsat` proves the obligation. Any other answer needs the full query.
     relaxed: Option<String>,
     /// Assertions and declarations specific to this obligation (after `preamble` + assumptions).
     body: String,
@@ -967,7 +966,13 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     for fact in enc.scalar_i64_facts("s_cur") {
         writeln!(pre_block, "(assert {fact})");
     }
-    // `pre_block` without the constraints, for the `relaxed` queries.
+    // Field types often follow from just the typed state and the transition.
+    // Try that before introducing the model's quantified predicates. Keep
+    // abstract queries on their original finite cross-check path.
+    let type_pre = (enc.abstract_sorts.is_empty()
+        && (!enc.inductive.is_empty() || !enc.constraints.is_empty()))
+    .then(|| pre_block.clone());
+    // `pre_block` without the constraints, for the `relaxed` induction queries.
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
     for (i, ind) in enc.constraints.iter().chain(&enc.inductive).enumerate() {
@@ -1456,16 +1461,16 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                         statically_proved += 1;
                         continue;
                     }
-                    let mut body = Source::from(step_prefix.clone());
-                    writeln!(body, "(assert (not ({typeok_fn} (T_{state_def_id}_f{fi} s_next))))");
+                    let goal =
+                        format!("(assert (not ({typeok_fn} (T_{state_def_id}_f{fi} s_next))))\n");
                     tasks.push(VcTask {
                         kind: ObligationKind::StepType,
                         label: format!("{act_name} preserves State types"),
                         action: Some(b.action),
                         target: "State types".to_owned(),
                         fast_bodies: Vec::new(),
-                        relaxed: None,
-                        body: body.into_string(),
+                        relaxed: type_pre.as_ref().map(|pre| format!("{pre}{branch_str}{goal}")),
+                        body: format!("{step_prefix}{goal}"),
                         has_pre: true,
                         has_post: true,
                         step_args: b.args.clone(),
@@ -2615,6 +2620,44 @@ mod tests {
         assert_eq!(id.index(), 0);
         assert_eq!(id, end);
         assert_eq!(label, end_label);
+    }
+
+    #[test]
+    fn preserves_paxos_state_types_with_quantified_invariants() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(4),
+            workers: 3,
+            no_cache: true,
+            ..ProveOptions::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        // The other proof obligations are independent and can be expensive.
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|t| t.kind == ObligationKind::StepType);
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
     }
 
     #[test]
