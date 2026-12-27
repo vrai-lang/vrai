@@ -735,6 +735,11 @@ A source variant can declare constructors named `Some` and `None` beside an
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
 constructs an `Option`, as in Spock.
 
+A qualified constructor can name a variant declared as `type Self`.
+The experimental reader resolves `Self::Open` against that declaration.
+A return type of `Self` and a `Self { ... }` record literal still refer
+to the enclosing implementation.
+
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
