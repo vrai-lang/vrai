@@ -1241,29 +1241,48 @@ private def plainOperand : Expr → Bool
     | .path _ | .genericPath .. | .selfValue | .set [] | .seq [] | .map [] => true
     | _ => false
 
-/-- Bindings evaluated before the fallible operand, that operand, and the
-expression to resume with its payload. Each strict right descent has a
-distinct remaining depth, so its binding cannot hide an earlier one. -/
+/-- Restore the map entries after visiting keys and values in source order. -/
+private def mapEntries : List Expr → Option (List (Expr × Expr))
+  | [] => some []
+  | k :: v :: rest => (mapEntries rest).map ((k, v) :: ·)
+  | [_] => none
+
+/-- Find the first reachable question mark. Earlier eager operands are
+bound in source order. Their names include both the nesting depth and
+the position, so different operands never share a binding. -/
 private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Expr × Expr)
   | 0, _ => none
   | n + 1, .mk k s => do
     let follow := fun (a : Expr) (resume : Expr → ExprKind) => do
       let (before, e, inner) ← leadingTry id n a
       return (before, e, Expr.mk (resume inner) s)
-    let strictPair := fun (a b : Expr) (resume : Expr → Expr → ExprKind) => do
-      if let some step := follow a (fun x => resume x b) then return step
-      let (before, e, rhs) ← leadingTry id n b
-      if plainOperand a then return (before, e, Expr.mk (resume a rhs) s)
-      let span := SourceSem.exprSpan a
-      let path : Path := ⟨[⟨id ++ "." ++ toString n, span⟩], span⟩
-      let bind := Stmt.let_ (.mk (.path path) span) none a span
-      return (bind :: before, e, Expr.mk (resume (.mk (.path path) span) rhs) s)
+    let strict := fun (xs : List Expr) (resume : List Expr → Option ExprKind) => do
+      let (i, before, e, inner) ← xs.zipIdx.findSome? fun (x, i) =>
+        (leadingTry id n x).map fun step => (i, step)
+      let mut binds := []
+      let mut args := []
+      for (a, j) in (xs.take i).zipIdx do
+        if plainOperand a then
+          args := a :: args
+        else
+          let span := SourceSem.exprSpan a
+          let name := id ++ "." ++ toString n ++ "." ++ toString j
+          let path : Path := ⟨[⟨name, span⟩], span⟩
+          binds := Stmt.let_ (.mk (.path path) span) none a span :: binds
+          args := Expr.mk (.path path) span :: args
+      let result ← resume (args.reverse ++ inner :: xs.drop (i + 1))
+      return (binds.reverse ++ before, e, Expr.mk result s)
+    let strictPair := fun (a b : Expr) (resume : Expr → Expr → ExprKind) =>
+      strict [a, b] fun
+        | [x, y] => some (resume x y)
+        | _ => none
     match k with
     | .try_ e => return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
-    | .tuple (a :: rest) => follow a fun x => .tuple (x :: rest)
-    | .seq (a :: rest) => follow a fun x => .seq (x :: rest)
-    | .set (a :: rest) => follow a fun x => .set (x :: rest)
-    | .map ((key, value) :: rest) => follow key fun x => .map ((x, value) :: rest)
+    | .tuple xs => strict xs (some ∘ ExprKind.tuple)
+    | .seq xs => strict xs (some ∘ ExprKind.seq)
+    | .set xs => strict xs (some ∘ ExprKind.set)
+    | .map xs => strict (xs.flatMap fun (k, v) => [k, v]) fun ys =>
+        ExprKind.map <$> mapEntries ys
     | .range lo hi inclusive => strictPair lo hi fun x y => .range x y inclusive
     | .index a i => strictPair a i ExprKind.index
     | .binary op a b =>

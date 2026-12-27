@@ -308,6 +308,22 @@ fn calc(n: Int) -> Option<Int> { Some([8 / (n - 3), 1, 2][half(n)?]) }
     ("range try returns the error from the upper bound", HELP + """
 fn calc(n: Int) -> Result<Set<Int>, Int> { Ok((n - 1)..=low(n)?) }
 """, "calc(self.n) == (if self.n == 2 { Ok({1, 2}) } else { Err(self.n) })", SAFE, None),
+    ("later try keeps distinct tuple components", HELP + """
+fn calc(n: Int) -> Result<(Int, Int, Int), Int> { Ok((n + 1, n - 1, low(n)?)) }
+""", "calc(self.n) == (if self.n == 2 { Ok((3, 1, 2)) } else { Err(self.n) })", SAFE, None),
+    ("later try propagates from a set element", HELP + """
+fn calc(n: Int) -> Option<Set<Int>> { Some({n, half(n)?}) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("later try evaluates a sequence element before None", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([8 / (n - 3), half(n)?]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("later try skips a subsequent map entry on None", HELP + """
+fn calc(n: Int) -> Option<Map<Int, Int>> { Some({n -> half(n)?, 0 -> 8 / (n - 3)}) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some({self.n -> self.n / 2, 0 -> 8 / (self.n - 3)}) })",
+     SAFE, None),
+    ("later try checks the previous map value before a missing key", HELP + """
+fn calc(n: Int) -> Option<Map<Int, Int>> { Some({0 -> 8 / (n - 3), half(n)? -> n}) }
+""", "calc(self.n).is_some()", FAULT, None),
     ("literal try skips a map value on None", HELP + """
 fn calc(n: Int) -> Option<Map<Int, Int>> { Some({half(n)? -> 8 / (n - 3)}) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some({self.n / 2 -> 8 / (self.n - 3)}) })",
