@@ -1,0 +1,30 @@
+// Safety omits the ranking even when a case needs no helper.
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 1 } }
+    action tick(self) -> State { require self.n > 0; Self { n: self.n - 1 } }
+    fn left(self) -> Int { self.n }
+    fn done(self) -> Bool { self.n == 0 }
+    fn positive(self) -> Bool { self.n > 0 }
+    fn bounded(self) -> Bool { self.n >= 0 }
+    fn arrives() -> Temporal { eventually(State::done) }
+}
+
+spec ticking {
+    init = State::init;
+    next = State::tick;
+    fairness = [weakly_fair(State::tick)];
+}
+
+model countdown {
+    spec = ticking;
+    deadlock = false;
+    invariants = [State::bounded];
+    properties = [State::arrives];
+    rankings = [ranking(State::arrives,
+        when(State::done, [(0, none)]),
+        [(State::left, State::tick)])];
+}
+
+model reaches_zero { ..countdown; invariants = [State::positive]; }

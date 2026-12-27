@@ -6,6 +6,7 @@ import Integrated
 The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, `resolve` reads the graph
 again and also accepts:
 
+- guarded ranking cases and levels without a helper;
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
@@ -602,6 +603,12 @@ def setting (s : Scope) : ModelEntry → Check ModelEntry
     if ["init","next"].contains k.text then
       let .mk (.path p) loc := v | throw "expected action path"
       return .set k (.mk (.path (← path s p [.fn])) loc) pos
+    if k.text == "rankings" then
+      -- In ranking cases, when introduces a guard and none denotes a level
+      -- with no helper. Preserve these words while linking the actual paths.
+      let scope := ["when", "none"].foldl (fun env word =>
+        if (find s.visible word).isSome then env else env.bind word) s
+      return .set k (← walk.expr scope v) pos
     if k.text == "symmetry" then
       let .mk (.seq xs) loc := v | throw "expected symmetry list"
       let values ← xs.mapM fun

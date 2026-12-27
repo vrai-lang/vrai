@@ -873,6 +873,10 @@ position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
 tries finite quantifier expansion independently for each open formula.
 
+When linking a spec, the experimental reader recognizes `when` cases and
+the `none` helper in `rankings`. It still resolves guard and action paths.
+Safety lists the ranking as omitted.
+
 The experimental f0 ranking reader accepts a single `ranking(...)`, a
 single property path and a single `weakly_fair(...)` with or without
 the outer brackets on each setting. The proof still needs one weakly
