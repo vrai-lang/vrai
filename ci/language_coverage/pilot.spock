@@ -1,0 +1,65 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    action count(self) -> State { State { n: self.n + 1 } }
+    fn low(self) -> Bool { self.n <= 1 }
+    fn wider(self) -> Bool { self.n <= 2 }
+    fn present(self) -> Bool {
+        let o: Option<Int> = if self.n == 2 { None } else { Some(self.n) };
+        o.is_some()
+    }
+    fn unit(self, after: State) -> Bool { after.n == 1 - self.n }
+    fn schedule() -> Fairness { [weakly_fair(State::next)] }
+    fn moves() -> Temporal {
+        all i in 0..2 { always(eventually(fn(s: State, t: State) { s.n == i && t.n != i })) }
+    }
+}
+
+model option {
+    init = State::init;
+    next = State::next;
+    invariants = [State::present];
+}
+model absent { ..option; next = State::jump; }
+
+model step {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::unit];
+}
+model skip { ..step; next = State::jump; }
+
+model boundary {
+    init = State::init;
+    next = State::count;
+    constraints = [State::low];
+    invariants = [State::wider];
+}
+model beyond { ..boundary; constraints = [State::wider]; }
+
+model fair {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next)];
+    properties = [State::schedule];
+}
+model unfair {
+    init = State::init;
+    next = State::next;
+    properties = [State::schedule];
+}
+
+model moving {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next)];
+    properties = [State::moves];
+}
+model missing {
+    ..moving;
+    next = State::jump;
+    fairness = [weakly_fair(State::jump)];
+}

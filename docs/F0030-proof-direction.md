@@ -24,6 +24,8 @@ already proves safety for every positive count on Pipeline.
 
 * Only **f0** counts for [language support](F0019-surface-semantics.md).
   Require semantics and a checked route for the combination requested.
+  The [provisional language matrix](research/language-coverage.md) pairs
+  fixed examples with counterexamples and lists untested contexts.
   An unread test-only setting may be omitted by name and occurrence for
   a partial result only. Never use `expect` as evidence.
 * In the temporal lane, land branching properties first. Probability stays
