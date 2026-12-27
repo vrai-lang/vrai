@@ -181,15 +181,19 @@ the proof, leaving counterexamples to replay from an admitted start. -/
 private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : Form Nat)
     (nodes arcs : Nat) : Except String (Nat × Dead) := do
   let (trigger, goal, reply) ← match p with
-    | .leadsTo (.atom a) (.atom b) => pure (a, b, true)
-    | .always (.implies (.atom a) (.always (.atom b))) => pure (a, b, false)
-    | _ => throw "expected an atomic response or persistence"
+    | .leadsTo a b | .always (.implies a (.eventually b)) => do
+      unless a.still && b.still do throw "expected a response between state predicates"
+      pure (a.plain, b.plain, true)
+    | .always (.implies (.atom a) (.always (.atom b))) => pure (Plain.atom a, Plain.atom b, false)
+    | _ => throw "expected a response or atomic persistence"
   let .always f := p.plain | throw "expected an always suffix"
   let x := c.product (j.about p) f
+  -- Neither side needs a temporal guess. The only guess belongs to the suffix.
+  let holds := fun (q : Plain) v => q.value (x.values · v) [] []
   let mut g : PendingQ := {}
   for v in states do
     unless j.answered p v do throw "undefined suffix predicate"
-    if x.values trigger v && (!reply || !x.values goal v) then
+    if holds trigger v && (!reply || !holds goal v) then
       if g.todo.size ≥ nodes then throw "pending state budget"
       g := g.add v
   let mut i := 0
@@ -198,8 +202,8 @@ private def pendingQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : 
     for w in v :: onward c.context v do
       -- The stutter also checks the goal at the trigger itself.
       if reply then
-        if x.values goal w then continue
-      else unless x.values goal w do throw "persistence goal lost"
+        if holds goal w then continue
+      else unless holds goal w do throw "persistence goal lost"
       if g.arcs.size ≥ arcs then throw "pending arc budget"
       if !g.ids.contains w && g.todo.size ≥ nodes then throw "pending state budget"
       g := g.add w
