@@ -686,8 +686,11 @@ instead supply the function.
 The experimental f0 reader uses the receiver type when specializing
 generic calls passed to sequence `push` and `update`, or to map `update`.
 For example, appending `missing<T>() -> Option<T>` to a sequence of
-optional integers determines `T` as `Int`. The ordinary argument and
-storage checks still apply.
+optional integers determines `T` as `Int`. An index expression gets
+the map key type, or `Int` for a sequence or string. Map `contains_key`
+and `remove` use the same probe type as ordinary Spock, so probing a
+map keyed by `Nat` with a negative integer finds no entry. The ordinary
+argument and storage checks still apply.
 
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
