@@ -1124,6 +1124,34 @@ def sGather (c : Cube) (f : Cube → Sv → Sr) (t : Sv → Option (Bit × List 
   | [] => .ok []
   | x :: xs => (sRow c (fun d => f d x.2) (t x.2) x.1).bind fun a => (sGather c f t xs).bind fun b => .ok (a ++ b)
 
+/-- A definitely absent item contributes nothing, whatever the test says.
+Skip it before evaluating the comprehension's condition. -/
+private def gatherPresent (c : Cube) (f : Cube → Sv → Sr) (t : Sv → Option (Bit × List Sv)) :
+    List Item → Sx (List Item)
+  | [] => .ok []
+  | (.lit false, _) :: xs => gatherPresent c f t xs
+  | (g, s) :: xs => (sRow c (fun d => f d s) (t s) g).bind fun a =>
+    (gatherPresent c f t xs).bind fun b => .ok (a ++ b)
+
+@[csimp] theorem sGather_present : @sGather = @gatherPresent := by
+  funext c f t xs
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [sGather, ih]
+    obtain ⟨g, s⟩ := x
+    cases g with
+    | lit b =>
+      cases b with
+      | true => rfl
+      | false =>
+        have skip (q : Option (Bit × List Sv)) : sRow c (fun d => f d s) q (.lit false) = .ok [] := by
+          match q with
+          | none | some (_, _) => rfl
+        simp only [gatherPresent, skip]
+        cases gatherPresent c f t xs <;> rfl
+    | _ => rfl
+
 def sItems (c : Cube) (r : Sr) : Sx (List Item) :=
   r.bind fun s => match s.items c with
     | some xs => .ok xs
