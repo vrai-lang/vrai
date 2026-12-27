@@ -926,6 +926,57 @@ def carried(part: str, failed: str | None) -> object:
     return [dict(AT, open=failed is not None and not failed.startswith("refinement"), standing="selected")]
 
 
+class ExpectationOmissions(unittest.TestCase):
+    def setUp(self) -> None:
+        self.reason = {"test-expectation": "ok"}
+        self.one = dict(setting=["expect", 1], reason=self.reason)
+        self.scope = dict(omitted=[["expect", 1]], constraints=[], pending=[])
+        self.result = dict(status="verified-projected", semantics="v1.1", engine="finite",
+                           receipt=dict(request="4d" * 32, statement="SourceStatementV11.Claim"),
+                           scope=self.scope, omissions=[self.one])
+
+    def test_bare_expectations_explain_a_projection_or_refutation(self) -> None:
+        for word in ("empty_init", "ok", "deadlock"):
+            one = dict(self.one, reason={"test-expectation": word})
+            for outcome in ({}, dict(status="refuted", states=2, failure=dict(predicateFalse=dict(slot=0)))):
+                with self.subTest(word=word, outcome=outcome):
+                    corpus["shaped"](dict(self.result, **outcome, omissions=[one]))
+        # A named expectation has no reason. Other omitted settings need no explanation either.
+        corpus["shaped"]({k: v for k, v in self.result.items() if k != "omissions"})
+        corpus["shaped"](dict(self.result, scope=dict(self.scope, omitted=[["expect", 1], ["log", 2]])))
+
+    def test_only_one_exact_explanation_at_the_listed_position(self) -> None:
+        for bad in (None, [], [self.one, self.one], self.one, [{}], [dict(self.one, extra=True)],
+                    [dict(self.one, setting=["log", 1])], [dict(self.one, setting=["expect", True])],
+                    [dict(self.one, setting=["expect", 2])], [dict(self.one, reason={"test-expectation": "invariant"})],
+                    [dict(self.one, reason=dict(self.reason, extra=True))]):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                corpus["shaped"](dict(self.result, omissions=bad))
+        for omitted in ([], [["log", 1]], [["expect", True]], [["expect", 1], ["expect", 2]],
+                        [["expect", 1], ["log", 1]]):
+            with self.subTest(omitted=omitted), self.assertRaises(AssertionError):
+                corpus["shaped"](dict(self.result, scope=dict(self.scope, omitted=omitted)))
+
+    def test_explanation_cannot_replace_evidence_or_accompany_a_full_claim(self) -> None:
+        full = {k: v for k, v in self.result.items() if k != "scope"}
+        for bad in (dict(full, status="verified-full"), dict(self.result, status="verified-full-constrained"),
+                    dict(self.result, status="refuted", states=2), dict(self.result, signed=True),
+                    dict(Assumptions.CLAIM, omissions=[self.one])):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                corpus["shaped"](bad)
+
+    def test_conditional_recurrence_cannot_carry_the_wrapper(self) -> None:
+        proof = dict(condition="each-guard-eventually-always", premise="unknown", position=2, index=0)
+        receipt = dict(self.result["receipt"], statement="RecurrenceStatementV11.Claim", conditional_recurrence=proof)
+        entry = dict(position=2, index=0, open=False, standing=dict(selected=["live"]))
+        result = dict(self.result, receipt=receipt, conditional_recurrence=proof,
+                      confined=dict(request=receipt["request"], properties=[entry]))
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](result)
+        del result["omissions"]
+        corpus["shaped"](result)
+
+
 class Evidence(unittest.TestCase):
     """Which claims `parity` accepts of a model that the ledger has no outcome for, so nothing else judges it."""
 
