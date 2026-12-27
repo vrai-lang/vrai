@@ -100,4 +100,38 @@ theorem comparison_less : SourceSem.step comparisonCtx (row 4 4 true) =
 theorem comparison_fault : SourceSem.step comparisonCtx (row 1 0 true) =
     .done [row 2 0 true,row 2 0 true,row 1 0 false,row 2 0 true] true := by rfl'
 
+-- The left comparison alone can enable the branch without dividing.
+def disjunction : Graph := graph% "disjunction"
+def disjunctionCtx := ((ready disjunction "calls").get (by decide +kernel)).1
+
+theorem disjunction_admitted : accepted disjunction "calls" = true := by decide +kernel
+theorem disjunction_translates : Translates disjunction "calls" :=
+  Rules.translates disjunction_admitted (loads (by decide +kernel))
+    (c := (Machine.produce disjunction "calls").get (by decide +kernel)) (by rfl')
+
+theorem disjunction_masked : SourceSem.step disjunctionCtx (row 0 0 true) =
+    .done [row 1 0 true,row 1 0 true,row 0 0 false,row 0 1 true,row 1 0 true] false := by rfl'
+theorem disjunction_fault : SourceSem.step disjunctionCtx (row 0 1 true) =
+    .done [row 1 1 true,row 1 1 true,row 0 1 false,row 1 1 true] true := by rfl'
+theorem disjunction_right : SourceSem.step disjunctionCtx (row 8 2 true) =
+    .done [row 9 2 true,row 9 2 true,row 8 2 false,row 8 1 true,row 9 2 true] false := by rfl'
+theorem disjunction_disabled : SourceSem.step disjunctionCtx (row 7 2 true) =
+    .done [row 8 2 true,row 8 2 true,row 7 2 false,row 8 2 true] false := by rfl'
+
+-- Only Boolean state. The same guard masks a fault in one state and
+-- exposes it in the other, without losing the duplicate successor.
+def toggle : Graph := graph% "toggle"
+def toggleCtx := ((ready toggle "toggle").get (by decide +kernel)).1
+def toggleState (on : Bool) : State (columns toggleCtx.frame.state) :=
+  fun _ => (.bool on,.bool on)
+def bit (on : Bool) := record toggleCtx.frame.state.name.text (toggleState on)
+
+theorem toggle_translates : Translates toggle "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce toggle "toggle").get (by decide +kernel)) (by rfl')
+theorem toggle_masked : SourceSem.step toggleCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem toggle_fault : SourceSem.step toggleCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

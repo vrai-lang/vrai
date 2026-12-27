@@ -1,0 +1,30 @@
+// A Boolean state with a partial integer expression only in the guard.
+struct Toggle {
+    on: Bool,
+}
+
+impl Toggle {
+    action init() -> Toggle {
+        Toggle { on: true }
+    }
+
+    action flip(self) -> Toggle {
+        Self { ..self, on: !self.on }
+    }
+
+    action next(self) -> Toggle {
+        any {
+            self.flip(),
+            {
+                require self.on || 7 / 0 < 1;
+                Self { ..self, on: self.on }
+            },
+            self.flip(),
+        }
+    }
+}
+
+model toggle {
+    init = Toggle::init;
+    next = Toggle::next;
+}

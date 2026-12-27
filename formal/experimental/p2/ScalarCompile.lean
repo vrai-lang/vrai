@@ -98,7 +98,8 @@ private theorem derive
         first
         | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
         | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
-        | refine ⟨.conj ta tb,?_,andResult pa pb⟩
+        | refine ⟨.conj ta tb,?_,(shortCircuitResult pa pb).1⟩
+        | refine ⟨.disj ta tb,?_,(shortCircuitResult pa pb).2⟩
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
 

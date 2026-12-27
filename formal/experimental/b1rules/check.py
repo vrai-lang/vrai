@@ -65,6 +65,7 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("self.p != self.c", "self.p == self.c"),
     ),
     ("hour_clock", SPECS / "hour_clock.spock", None),
+    ("toggle", HERE / "toggle.spock", None),
     ("calls", HERE / "calls.spock", None),
     (
         "division",
@@ -75,6 +76,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         "comparison",
         HERE / "calls.spock",
         ("7 % self.a in {0, 1}", "7 / self.a < 7 % self.b"),
+    ),
+    (
+        "disjunction",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.b < 1 || 7 / self.a < 1"),
     ),
     (
         "calls_order",
