@@ -968,7 +968,8 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
             # Match the projection in Fast.Joint.step so the kernel can share
             # the transition. Fast.judged still requires judging.base.
             base = "mapped.steps.context.base" if plan["maps"] and plan["depth"] and name == "passes" else "judging.base"
-            return f"Fast.onSteps {base} (judging.{name}With {args})"
+            test = "Fast.passesWith judging" if name == "passes" else f"judging.{name}With"
+            return f"Fast.onSteps {base} ({test} {args})"
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))

@@ -3771,6 +3771,17 @@ theorem verified""").encode()
         self.rejected("a copy of holdsT_each", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
         assert "missing proof dependency F0.V11.holdsT_each" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
+        # A failed arc can only be ignored for an impossible target guess.
+        # Keep every start and deny every arc, including the viable ones.
+        proof["nodes"] = nodes
+        proof["empty"] = ["done"]
+        (job / "temporal.json").write_text(json.dumps(temporal))
+        check.compile_module(self.lean, self.lib, job, "Product0Data")
+        (job / "Part00.olean").unlink()
+        self.rejected("a viable arc denied", "Part00 failed",
+                      check.compile_module, self.lean, self.lib, job, "Part00")
+        assert "(kernel)" in (job / "Part00.log").read_text()
+
     def induction(self) -> None:
         """From the binary to the release: symbolic proofs in v1.1, from what the source says and nothing else."""
         run, home = self.run, self.home
