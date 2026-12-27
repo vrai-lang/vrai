@@ -430,3 +430,25 @@ model m { init = S::init; next = S::step; invariants = [S::ok]; }
         assert_eq!(symbolic_with(&p, s), SymbolicOutcome::Ok, "solver={s:?}");
     }
 }
+
+#[test]
+fn utf8_byte_length_counts_mixed_widths_and_the_empty_string() {
+    let src = r#"
+struct State { text: String }
+impl State {
+    action init() -> State { State { text: "" } }
+    action next(self) -> State { State { text: "aλ猫🌍" } }
+    fn valid(self) -> Bool {
+        if self.text == "" { self.text.byte_len() == 0 }
+        else { self.text.byte_len() == 10 }
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::valid]; }
+"#;
+    let good = load(src);
+    let bad = load(&src.replace("== 10", "== 4"));
+    assert!(matches!(check(&good, &Options::default()).outcome, Outcome::Ok));
+    assert!(matches!(check(&bad, &Options::default()).outcome, Outcome::InvariantViolated { .. }));
+    assert_eq!(prove_with(&good, Solver::Z3), ProveOutcome::Proved);
+    assert!(matches!(prove_with(&bad, Solver::Z3), ProveOutcome::Failed { .. }));
+}

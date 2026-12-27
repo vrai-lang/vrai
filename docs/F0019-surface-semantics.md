@@ -613,6 +613,12 @@ with no type arguments. A local closure captures its values when it is
 bound. Application uses the same generated variants and dispatch as
 generic callbacks. An escaping closure still gives no verdict.
 
+The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
+for `unwrap_or`. It checks the default against the payload type even when
+the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
+once. Only `None` and `Err` evaluate the default, so a division by zero
+there faults only on those branches.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
@@ -621,7 +627,9 @@ runs the remaining statements only for `Some` and returns `None` otherwise.
 The qualified constructor `Option::Some(x)` can infer its type from `x`.
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from the first operand of a call, unary or binary expression in a
-top-level binding or return. It never moves a later operand ahead of an
+top-level binding or return. It follows the receiver through method
+calls, field and tuple projections, and indexing. In `read(n)?.push(x)[i]`,
+only success evaluates `x` and `i`. It never moves a later operand ahead of an
 earlier one or out of a short-circuit branch. The generated match uses
 the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
@@ -657,6 +665,12 @@ comes first. The reader keeps strings out of sets and map keys, whose
 internal list order compares lengths first. Only the byte operations encode
 UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
 including surrogates.
+
+In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
+the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
+zero for the empty string. Each recursive call drops one scalar. This
+keeps the existing SMT alphabet and does not require a byte sequence.
+A solver can still return unknown on symbolic strings.
 
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie

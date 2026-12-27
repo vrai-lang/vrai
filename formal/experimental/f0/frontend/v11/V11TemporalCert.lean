@@ -540,9 +540,11 @@ def Way.left : Way → Nat
   | .loop _ => 0
   | .step n _ => n
 
-def leads (c : TemporalContext) (ways : Map Way) (v : V) : Way → Bool
+def leads (c : TemporalContext) (ways : Map Way) (v : V) (y : Way)
+    (steps : List V := legal.steps c.base v) : Bool :=
+  match y with
   | .loop l => l.stem.isEmpty && l.head.same v && c.fairly l
-  | .step n w => mem w (legal.steps c.base v) &&
+  | .step n w => mem w steps &&
     match ways.find w with | some x => Nat.blt x.left n | none => false
 
 /-- Every state of the set has a way, and every way leads to a fair loop. -/

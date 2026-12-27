@@ -13,6 +13,17 @@ def layered_behavior(exercise: Exercise) -> None:
 
     source = "layered_behavior.spock"
     exercise.place(source, """
+struct Target { done: Bool }
+impl Target {
+    action start() -> Target { Target { done: false } }
+    action finish(self) -> Target { require !self.done; Target { done: true } }
+}
+spec goal {
+    init = Target::start;
+    next = Target::finish;
+    fairness = [weakly_fair(Target::finish)];
+}
+
 struct State { left: Int, tag: Int }
 impl State {
     action start() -> State {
@@ -27,6 +38,7 @@ impl State {
         self.next()
     }
     fn done(self) -> Bool { self.left == 0 }
+    fn image(self) -> Target { Target { done: self.left == 0 } }
     fn finish() -> Temporal { eventually(State::done) }
     fn stable() -> Temporal { eventually(always(State::done)) }
 }
@@ -42,6 +54,10 @@ model down {
 model mixed {
     ..down;
     properties = [State::finish, State::stable];
+}
+model both {
+    ..down;
+    refines = [goal via State::image];
 }
 model parked {
     ..down;
@@ -74,3 +90,12 @@ model parked {
     lied = exercise.finite(dict(bad, engine=dict(bad["engine"], temporal=dict(answers=["holds"]))))
     assert lied["status"] == "verified-projected", lied
     assert "properties" in dict(lied["scope"]["omitted"]), lied
+
+    # Both are provable separately. The fair request gets the first attempt.
+    both = exercise.sent(source, "both", cwd=exercise.home)
+    assert both["engine"]["fair"] == ["holds"], both["engine"]
+    assert both["engine"]["temporal"]["answers"] == ["holds"], both["engine"]
+    first = exercise.finite(both)
+    assert first["status"] == "verified-projected", first
+    assert [r["open"] for r in first["refinements"]] == [False], first
+    assert [p["open"] for p in first["behavior"]["properties"]] == [True], first

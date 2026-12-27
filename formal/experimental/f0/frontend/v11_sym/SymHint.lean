@@ -1029,7 +1029,7 @@ inductive SourceTest where
   | full (h : Hyp)
 
 /-- Scoped to a single step search. The last `count` hypotheses are the source invariant.
-The same cube can come up in many predicates of a successor and in different action arms. -/
+The same cube can recur in different action arms and in the assertions on that source. -/
 structure SourceChecks where
   count : Nat
   tests : List SourceTest
@@ -1083,6 +1083,9 @@ structure Job where
 /-- Is this about the states that `init` gives? There a picked value is one new cell, however few there are to pick from,
 unless the proof then has to split that cell. -/
 def Job.opening (j : Job) : Bool := j.phase == "start" || j.phase == "table"
+
+/-- At the source, individual clauses can use comparisons forced by the hypotheses. -/
+def Job.learns (j : Job) : Bool := j.own > 0 && j.phase == "own"
 
 instance : Inhabited Own := ⟨.range (.leaf ())⟩
 instance {α} : Inhabited (Case α) := ⟨.move (.split 0) []⟩
@@ -1224,12 +1227,21 @@ partial def refute (left : IO.Ref Nat) (x : Ctx) : Make (Option (Case Empty)) :=
   let mut best : Option (Nat × Nat × Move × List (Ctx × Option Move)) := none
   for w in wants.reverse do
     let some m := moveOf w | continue
-    let kids ← (m.cases T x).mapM fun y => do pure (y, ← dead y)
-    let alive := (kids.filter (·.2.isNone)).length
-    let better := match best with
-      | none => true
-      | some (a, n, _) => alive < a || alive == a && kids.length > n
-    if better then best := some (alive, kids.length, m, kids)
+    let ys := m.cases T x
+    let width := ys.length
+    let mut kids := []
+    let mut alive := 0
+    for y in ys do
+      let d ← dead y
+      if d.isNone then
+        alive := alive + 1
+        -- More children can only increase this count. At a tie only
+        -- a wider split can replace the current choice.
+        if let some (a, n, _) := best then
+          if alive > a || alive == a && width ≤ n then break
+      kids := (y, d) :: kids
+    -- A losing split stopped before recording its last live child.
+    if kids.length == width then best := some (alive, width, m, kids.reverse)
     if alive == 0 then break
   let some (_, _, m, kids) := best | return none
   let mut out := []
@@ -1351,18 +1363,20 @@ part by part. -/
 partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : List Sv) (e : Core) :
     Make (Option Total) := do
   if let some m ← dead x then return some (.move m [])
-  let p := (← job).T tb
+  let j ← job
+  let p := j.T tb
   let leaf := fun (c : Cube) => (sev p c n env e).bind fun s =>
     if s.wanted c want then .ok true else if want.isNone then undecided c [s] else
       (s.truth c).bind fun _ => .ok false
   let quick := fun (k : Nat) => do pure ((← casesUpTo k leaf x).map Case.total)
-  -- Evaluate a binding once before making cases for its body. A flat case tree
-  -- would re-evaluate the binding at every leaf.
-  match e with
-  | .let_ .. => if let .ok true := leaf x.cube then return some .leaf
-  | _ => if let some t ← quick 24 then return some t
-  let j ← job
-  if j.own > 0 && j.phase == "own" && want.isSome then
+  -- The flat trial repeats bindings and tries to refute branches before
+  -- learning from the hypotheses. In either case start with the parts.
+  -- A failed decomposition still gets the ordinary case search below.
+  let learn := j.learns && want.isSome
+  if learn || (e matches .let_ ..) then
+    if let .ok true := leaf x.cube then return some .leaf
+  else if let some t ← quick 24 then return some t
+  if learn then
     let whole := match e with
       | .ite _ _ b => isLit false b && want == some true
       | .call .. | .let_ .. => true
@@ -1510,9 +1524,15 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
   -- the proof. Enter the unary call with the same argument and fuel as Total.check.
   if let some body@(.let_ ..) := nth (T tb).funcs f then
     if let some t ← total tb (some true) x (budget - 1) [s] body then return some (.parts (.call t))
+  -- For source assertions, let total use those hypotheses before trying
+  -- the whole call without them. Keep the flat trial as a fallback.
+  let parts := fun _ : Unit => total tb (some true) x budget [s] (.call f [.var 0])
+  if j.learns then
+    if let some t ← parts () then return some (.parts t)
+    return (← casesUpTo 200 ev x).map .case
   if let some t ← casesUpTo 200 ev x then return some (.case t)
   if j.log then (← IO.getStderr).putStrLn "  not in 200 cases"
-  return (← total tb (some true) x budget [s] (.call f [.var 0])).map .parts
+  return (← parts ()).map .parts
 
 /-! ## Weight
 
@@ -1950,6 +1970,16 @@ partial def _root_.F0.V11.Sym.Cert.splits {α} (i : Nat) : Cert (Case α) → Bo
   | .off | .hole _ => false
   | .done d => d.splits i
 
+/-- A guard lookahead stops at a choice. Avoid splitting on bindings and
+conditions just to find out that no path can reach another guard. Treat
+calls conservatively and check pending continuations at the call site. -/
+partial def mayGuard : Act → Bool
+  | .require .. | .call .. => true
+  | .let_ _ a => mayGuard a
+  | .ite _ a b | .bind a b => mayGuard a || mayGuard b
+  | .match_ _ _ arms => arms.any fun (_, _, a) => mayGuard a
+  | .ret .. | .any .. | .arms .. | .unused => false
+
 /-- Does the action, before it returns or branches, come to a guard that needs a certificate? The checker takes the
 certificate of a guard for the first guard that it meets, so those before that one need one too, though they hold. This follows
 the action as `acting` does and says nothing of a state, so what comes after that guard is not looked at twice. -/
@@ -2120,7 +2150,8 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .ok true =>
       let certified : Unit → Make (Cert (Case δ)) := fun _ =>
         .guard .leaf <$> acting (x.assume ⟨.model, k, env, e, true⟩) s k env a
-      if ← awaits x s k env a then return ← certified ()
+      if mayGuard a || s.any (fun (_, _, b) => mayGuard b) then
+        if ← awaits x s k env a then return ← certified ()
       let kid ← acting x s k env a
       if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
@@ -2255,9 +2286,13 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
             let some ts := termsAt ks t | continue
             let some m := termMap p c k env d ts | continue
             if let some ps ← go s k (m :: env) a then return some (.terms ts :: ps)
-          if !near.isEmpty && vs.length ^ ks.length > 64 then return none
-          let all := choices (ks.map fun _ => List.range vs.length)
-          for is in all do
+          -- Visit the product in the same order as choices, without building
+          -- every map before trying the first. The last key changes fastest.
+          let count := vs.length ^ ks.length
+          if count > mostMaps || (!near.isEmpty && count > 64) then return none
+          for i in [:count] do
+            if (← left.get) == 0 then return none
+            let (_, is) := ks.foldl (fun (n, is) _ => (n / vs.length, n % vs.length :: is)) (i, [])
             let some v := pickMap p c k env d is | continue
             if let some ps ← go s k (.val v :: env) a then return some (.map is :: ps)
           return none
@@ -3228,7 +3263,7 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
         guarded { second with checks := some checks }
           (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
-    let own ← guarded { second with phase := "own", missing } (owning x (some run))
+    let own ← guarded { second with phase := "own", checks := some checks, missing } (owning x (some run))
     let judging_ ← match judged with
       | none => pure none
       | some _ => do

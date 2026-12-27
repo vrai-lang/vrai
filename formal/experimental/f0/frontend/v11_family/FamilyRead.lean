@@ -129,11 +129,15 @@ def ofM {α} (what : String) : M α → MetaM α
 private def ofLoad {α} (what : String) : Load α → MetaM α
   | .ok a => pure a
   | .gap g => ofM what (.error g)
+  | .stop (.assumptionFalse i) => throwError "{what}: assumption {i} is false"
+  | .stop (.assumptionFault i) => throwError "{what}: assumption {i} faults"
   | .stop _ => throwError "{what}: the model does not start"
 
 def ofOption {α} (what : String) : Option α → MetaM α
   | some a => pure a
   | none => throwError "{what}: none"
+
+private def unresolved := "modules: unresolved name "
 
 /-- What the reader makes of a graph, up to the run of `init`. -/
 structure Parts where
@@ -151,10 +155,12 @@ structure Parts where
 
 /-- With `named`, that list stands for the declared invariants. -/
 def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
-    (onMissing : String → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
+    (onMissing : Refusal → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
   let (plan, filters) ← match prepare g m with
     | .ok r => pure r
-    | .error e => throwError "admission: {e}"
+    | .error e =>
+      onMissing (.admission e)
+      throwError "admission: {e}"
   let (_, all) ← ofM "items" (ofRes (SourceSem.entryItems plan.view.graph))
   let items := all.filter (!isTest ·)
   let model ← ofM "model" (ofRes (SourceSem.selectModel m items))
@@ -162,7 +168,7 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
     | some e => (entriesOf model).filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
     | none => entriesOf model
   let loaded := environment items es
-  if let .gap (.name x) := loaded then onMissing x
+  if let .gap (.name x) := loaded then onMissing (.gap (.name x))
   let (_, env) ← ofLoad "environment" loaded
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
@@ -194,13 +200,14 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
 
 /-- Check a single renaming at the original size with the reader in the claim.
 The larger list used to find the program is not evidence of a name dependency. -/
-private def losesName (g : Graph) (m T x y : String) : Bool :=
+private def losesName (g : Graph) (m T x y : String) (atLink : Bool) : Bool :=
   match domains g m T with
   | [old] =>
     let ls := old.map fun a => if a.text == x then { a with text := y } else a
     old.any (·.text == x) && x != y && fresh g T ls &&
       match readC (withAtoms g m T ls) m with
-      | .error (.gap (.name z)) => z == x
+      | .error (.admission e) => atLink && e == unresolved ++ x
+      | .error (.gap (.name z)) => !atLink && z == x
       | _ => false
   | _ => false
 
@@ -215,12 +222,24 @@ def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none)
   let n := widest g + 1
   let old := (domains g m T).flatten
   let names := freshNames g T old n
-  let explain (x : String) : MetaM Unit := do
+  let explain (failure : Refusal) : MetaM Unit := do
+    -- The marker error only proposes a name. Check the exact failure again
+    -- after changing that one atom at the original size.
+    let candidate := match failure with
+      | .admission e => if e.startsWith unresolved then some ((e.drop unresolved.length).toString, true) else none
+      | .gap (.name x) => some (x, false)
+      | _ => none
+    let some (x, atLink) := candidate | return
     let some y := names.head? | return
-    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]
+    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text, toExpr atLink]
     if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
-      throwError "environment: renaming {T} atom {x} to {y.text} at size {old.length} leaves a fixed binding with unknown name {x}"
-  pure (n, ← partsOf (withAtoms g m T names) m named explain)
+      let change := s!"renaming {T} atom {x} to {y.text} at size {old.length}"
+      if atLink then throwError "admission: {change} fails with {unresolved}{x}"
+      throwError "environment: {change} leaves a fixed binding with unknown name {x}"
+  try
+    pure (n, ← partsOf (withAtoms g m T names) m named explain)
+  catch e =>
+    throwError "resizing {T} to {names.length} atoms: {e.toMessageData}"
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
@@ -590,6 +609,92 @@ def graphAt (path : String) : MetaM Graph := do
   | .ok g => pure g
   | .error e => throwError "{path}: {e}"
 
+/-- Refer to the evaluator's entire result without quoting each initial state.
+The equation in `today_of` still requires a successful run and a nonempty list. -/
+private def initialValues : Run → List V
+  | .done vs _ => vs
+  | .gap _ => []
+
+private def started : Run → Bool
+  | .done (_ :: _) false => true
+  | _ => false
+
+private theorem started_iff {r : Run} :
+    started r = true ↔ ∃ v vs, r = .done (v :: vs) false := by
+  cases r with
+  | gap => simp [started]
+  | done vs fault => cases vs <;> cases fault <;> simp [started]
+
+private theorem start_eq {r : Run} (h : started r = true) :
+    r = .done (initialValues r) false := by
+  obtain ⟨_, _, rfl⟩ := started_iff.mp h
+  rfl
+
+private theorem start_some {r : Run} (h : started r = true) :
+    (initialValues r).isEmpty = false := by
+  obtain ⟨_, _, rfl⟩ := started_iff.mp h
+  rfl
+
+private theorem start_any {p k env d a xs}
+    (domain : elements (eval p k env d) = .ok xs) (ne : xs.isEmpty = false)
+    (each : ∀ v, started (run p k (v :: env) a) = true) :
+    started (run p (k+1) env (.any d a)) = true := by
+  change started (Run.after (elements (eval p k env d)) (runs fun v => run p k (v :: env) a)) = true
+  rw [domain, Run.after]
+  clear domain
+  induction xs with
+  | nil => cases ne
+  | cons x xs ih =>
+    obtain ⟨v, vs, e⟩ := started_iff.mp (each x)
+    rw [runs, e]
+    cases xs with
+    | nil => rfl
+    | cons y ys =>
+      obtain ⟨_, _, h⟩ := started_iff.mp (ih rfl)
+      rw [h]
+      rfl
+
+private theorem start_let {p k env e a v}
+    (bound : eval p k env e = .ok v) (body : started (run p k (v :: env) a) = true) :
+    started (run p (k+1) env (.let_ e a)) = true := by
+  change started (Run.after (eval p k env e) fun x => run p k (x :: env) a) = true
+  rw [bound]
+  exact body
+
+private theorem start_call {p : Prog} {i a} (atIndex : nth p.acts i = some a)
+    (body : started (run p (budget - 1) [] a) = true) :
+    started (run p budget [] (.call i [])) = true := by
+  change started (rnCall p (interp p (budget - 1)) [] i []) = true
+  simp only [rnCall, atIndex]
+  exact body
+
+/-- A uniform proof for every choice avoids reducing the Cartesian product.
+If a branch needs a particular choice, evaluate the enclosing run as before. -/
+private def startProof (p env : Lean.Expr) (fuel : Nat) (act : Act) : MetaM Lean.Expr := do
+  let direct := do
+    let r := mkApp4 (mkConst ``run) p (mkRawNatLit fuel) env (toExpr act)
+    let ok := mkApp (mkConst ``started) r
+    unless (← head ok).isConstOf ``Bool.true do throwError "init did not give a nonempty, fault-free start"
+    evaluated (← mkEq ok (mkConst ``Bool.true))
+  let k+1 := fuel | direct
+  let args := [(`p, p), (`env, env), (`k, mkRawNatLit k)]
+  let ev := fun e => mkApp4 (mkConst ``eval) p (mkRawNatLit k) env (toExpr (e : Core))
+  match act with
+  | .let_ e a =>
+    let v ← value "init binding" (ev e)
+    let body ← startProof p (← mkAppM ``List.cons #[v, env]) k a
+    fill ``start_let ((`e, toExpr e) :: (`a, toExpr a) :: (`v, v) :: (`body, body) :: args)
+  | .any d a =>
+    try
+      let xs ← value "init domain" (mkApp (mkConst ``elements) (ev d))
+      unless (← head xs).isAppOf ``List.cons do throwError "empty init domain"
+      let each ← withLocalDeclD `v (mkConst ``V) fun v => do
+        let body ← startProof p (← mkAppM ``List.cons #[v, env]) k a
+        mkLambdaFVars #[v] body
+      fill ``start_any ((`d, toExpr d) :: (`a, toExpr a) :: (`xs, xs) :: (`each, each) :: args)
+    catch _ => direct
+  | _ => direct
+
 /-- See the head of this file. -/
 elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM do
   let (m, T) := (model.getString, T.getString)
@@ -701,18 +806,20 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   -- Today's reader, at the size of the source.
   let [own] := domains g m T | throwError "atoms"
   let size := mkRawNatLit own.length
-  let vs ← match run old.program.prog budget [] (.call old.init []) with
-    | .done vs false => pure vs
-    | _ => throwError "the model does not start"
   let (P, K) := (mkApp program size, mkApp constraints size)
   let begin_ ← mkAppM ``run #[← mkAppM ``Program.prog #[P], mkConst ``budget, toExpr ([] : List V),
     mkApp2 (mkConst ``Act.call) start (toExpr ([] : List Core))]
+  let a ← ofOption "init" (nth old.program.prog.acts old.init)
+  let prog ← mkAppM ``Program.prog #[P]
+  let body ← startProof prog (toExpr ([] : List V)) (budget - 1) a
+  let ok ← fill ``start_call [(`p, prog), (`i, start), (`a, toExpr a), (`body, body)]
+  let vs := mkApp (mkConst ``initialValues) begin_
   let args : List (Name × Lean.Expr) := [(`g, graph), (`m, mE), (`T, tE), (`P, program), (`K, constraints), (`init, start),
-    (`old, toExpr own), (`vs, toExpr vs), (`v, mkConst (ns ++ `varies)), (`reads, mkConst (ns ++ `reads)),
-    (`start, ← evaluated (← mkEq begin_ (← mkAppM ``Run.done #[toExpr vs, mkConst ``Bool.false])))]
+    (`old, toExpr own), (`vs, vs), (`v, mkConst (ns ++ `varies)), (`reads, mkConst (ns ++ `reads)),
+    (`start, mkApp2 (mkConst ``start_eq) begin_ ok), (`some, mkApp2 (mkConst ``start_some) begin_ ok)]
   let proof ← fill ``today_of args
   let read ← mkAppM ``readC #[graph, mE]
-  let starts ← mkAppM ``compact #[toExpr vs]
+  let starts ← mkAppM ``compact #[vs]
   let base ← mkAppM ``startsWith #[P, starts]
   let context ← mkAppM ``Context.mk #[base, K]
   declare (ns ++ `today) (← mkEq read (← mkAppOptM ``Except.ok #[mkConst ``Refusal, none, context])) proof true

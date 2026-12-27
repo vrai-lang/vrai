@@ -249,7 +249,7 @@ theorem result : {statement(request, outcome)} :=
 theorem result : {statement(request, outcome)} :=
   loss_claim {shared} lost
 """
-    return HEADER + f"""number_read r "graph.json" "{request.model}" "{request.constant}"
+    return HEADER + f"""number_read r "graph.json" "{request.model}" "{request.constant}" {request.lo} {request.hi}
 theorem domain : domainOk {request.lo} {request.hi} = true := kernel_rfl%
 theorem shaped : r.lifted.shaped = true := kernel_rfl%
 theorem covers : r.lifted.base.scope = r.coverage := kernel_rfl%
@@ -410,7 +410,13 @@ def controls(lab: Lab) -> None:
     padded = Request(paths, "padded", "SIZE", 0, 1)
     missing = Request(paths, "missing", "SIZE", 0, TOP)
     wide["a start at both ends but none at 1"] = missing
-    for name, request in (("selected", selected), ("padded", padded)):
+    maps = HERE / "map_values.spock"
+    bounded = Request(maps, "bounded", "LIMIT", 0, 3)
+    missed = Request(maps, "missed", "LIMIT", 0, 3)
+    wide["the first map passes but another map fails"] = missed
+    over = Request(maps, "bounded", "LIMIT", 0, TOP)
+    wide["the map product exceeds the set budget"] = over
+    for name, request in (("selected", selected), ("padded", padded), ("bounded", bounded)):
         result = lab.attempt(name, request)
         need(result.outcome == "safe" and result.omitted == "-", f"{request}: {result.outcome} {result.omitted}\n{result.said}")
         print(f"safe     {request}", flush=True)
@@ -444,6 +450,8 @@ def controls(lab: Lab) -> None:
     for what, name, request in requests:
         result = lab.attempt(name, request)
         need(result.outcome == "open", f"{what}: {result.outcome}")
+        if request == over:
+            need("exceed the map set budget" in result.said, result.said)
         print(f"refused  {what}: {' '.join(result.said.split('init requires:')[-1].split())[:400]}", flush=True)
 
     half_open_controls(lab)
@@ -460,10 +468,13 @@ def controls(lab: Lab) -> None:
         need(lab.attempt(name.name, request).outcome != "open", f"{request}: open")
     good["selected"] = lab.out / "selected"
     good["padded"] = lab.out / "padded"
+    good["bounded"] = lab.out / "bounded"
+    doubled = changed(lab, "Doubled", bounded, "m[1]", "m[1] + m[1]")
     held = changed(lab, "HeldAgain", WHOLE, "require self.held > 0;\n", "\n")
     cases = [("a certificate of another source", "steps", "safe", held, "safe"),
              ("a certificate of another model", "steps", "safe", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "safe"),
              ("a missing interior start", "starts", "safe", missing, "selected"),
+             ("a doubled map value", "starts", "safe", doubled, "bounded"),
              ("an uncovered upper endpoint", "starts", "safe", Request(paths, "padded", "SIZE", 0, 2), "padded"),
              ("a capacity of 0 as well", "starts", "safe", Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP), "tickets"),
              ("a loss at 0 as well", "lost", "violation", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "loss"),
@@ -488,6 +499,27 @@ def controls(lab: Lab) -> None:
         need(run.code == 1 and first is not None and int(first[1]) == line and "(kernel)" in first[2],
              f"{what}: expected the kernel to refuse {theorem}\n{run.log[:3000]}")
         print(f"refused  {what}: the kernel, at {theorem}", flush=True)
+
+
+def recursive_starts(lab: Lab) -> None:
+    """The argument can reach 2 from zero with step one, but skips it with step three."""
+    old = "impl State {\n    action init() -> State { State { free: STOCK, held: 0 } }"
+    for step in (1, 3):
+        new = f"""fn offsets(n: Int) -> Set<Int> {{
+    if n == 2 {{ {{0}} }} else {{ let rest = offsets(n + {step}); rest }}
+}}
+impl State {{
+    action init() -> State {{
+        any k in offsets(STOCK) {{ State {{ free: STOCK, held: k }} }}
+    }}"""
+        name = f"Recursive{step}"
+        request = changed(lab, name, Request(STOCK, "conserved", "STOCK", 0, 0), old, new)
+        result = lab.attempt(name, request)
+        if step == 1:
+            need(result.outcome == "safe", f"reachable base: {result.said[:400]}")
+        else:
+            need(result.outcome == "open" and "cannot reach base 2" in result.said,
+                 f"skipped base: {result.said[:400]}")
 
 
 def half_open_controls(lab: Lab) -> None:
@@ -544,6 +576,7 @@ def main() -> None:
                 print(result.said)
     if alone:
         raise SystemExit(result.outcome == "open")
+    recursive_starts(lab)
     controls(lab)
 
 

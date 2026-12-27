@@ -21,6 +21,26 @@ its size and the cost, or as `open` with the reason. The two methods are those o
 - `cutoff-enumeration (bound=k)`: Lean proves that the states of up to `k` elements suffice for every size, computes `k` from the
   source, and goes through them.
 
+## Symbolic sets
+
+For a record containing one set of atoms, `FamilySet` can use a declared invariant
+of the form `self.field.len() <= bound`. The set starts empty. A step chooses
+an arbitrary atom and branches on membership and available space. It may keep
+or clear the set, add the chosen atom while there is space, or remove it.
+The bound limits the contents of the set. It places no limit on the atom count.
+
+The proposal comes from the compiled actions. The kernel checks equality with
+the actual initial run, invariant evaluation and entire transition at variable
+size. In particular, a comparison with a different threshold cannot justify
+an insertion. The proof checks every enabled alternative for preservation.
+For deadlock freedom it uses a member when the set is nonempty and any atom
+when it is empty and the bound is positive.
+
+The CLI recipe `prove-sets` checks an entry and exit protocol and a cache with
+a reset action. It also compares two broken protocols against Spock. Several
+sets with related cardinalities and choices over powersets remain outside
+this rule.
+
 ## The claim
 
 `FamilyStatementV11.FamilyClaim g m T scope constraints pending deadlock` stands beside `SourceStatementV11.Claim` and changes
@@ -71,8 +91,20 @@ the varying type for a second match. Fresh names cannot match that atom. A choic
 element can use constructor zero because the domain is nonempty. The rest of the domain stays symbolic.
 A constant that actually counts the elements cannot reuse the original count.
 
+For `p.today`, the list of starts is taken directly from the run of `init`. For an `any` over a nonempty
+domain, `FamilyRead` can prove once for an arbitrary choice that the body returns a nonempty list
+without a fault. Induction over the domain then covers every branch, even for nested choices whose
+product would be too large to write out. If the proof needs particular values (for example, a guard
+filters some choices), the kernel evaluates the enclosing choice. Both paths must establish the same
+successful run, including its full list of starts.
+
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
+
+Both safety methods read a tuple as a product with one constructor, just as the compiler does.
+Its components keep their order and must each have a supported shape. For example,
+[`controls/tuple.spock`](controls/tuple.spock) relates a map entry in `flags.0` to the Boolean in
+`flags.1`. The symbolic and cutoff proofs both check this invariant for every positive node count.
 
 ## The proof by cutoff
 

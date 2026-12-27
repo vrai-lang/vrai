@@ -58,17 +58,33 @@ theorem assumed_sound {l : Lifted} {lo hi n p} (ok : l.assumed lo hi = true) (sh
 
 /-! ## The starts -/
 
+/-- On a singleton interval the input is also a known value. This lets the
+ordinary map rule read a range even when it was bound by a preceding let. -/
+def startDomain (lo hi : Int) : Cube :=
+  if lo = hi then { domain lo hi with doms := [.fin [.int lo]] } else domain lo hi
+
+theorem start_valid {T : Tables} {lo hi n : Int} (low : lo ≤ n) (high : n ≤ hi) :
+    (Ctx.mk (startDomain lo hi) []).Valid T fun _ => .int n := by
+  unfold startDomain
+  split
+  · have eq : n = lo := by omega
+    refine ⟨⟨fun i d e => ?_, (domain_sat low high).2⟩, fun _ m => by cases m⟩
+    cases i with
+    | zero => cases e; exact List.mem_singleton.mpr (congrArg V.int eq)
+    | succ => cases e
+  · exact domain_valid low high
+
 /-- Every state that `init` gives, paired with the number, is in the invariant. -/
 def startRun (l : Lifted) (h : Hint) (lo hi : Int) (frames : List Frame) (cert : Cert Landing) (subs : Subs Landing) : Bool :=
   let c := l.wrapped
   let T := tables c.base.prog h
-  check T (Sym.lands c h frames) (filled T (Sym.lands c h frames) subs 0 subs.length 0 (longest subs)) deep ⟨domain lo hi, []⟩ []
+  check T (Sym.lands c h frames) (filled T (Sym.lands c h frames) subs 0 subs.length 0 (longest subs)) deep ⟨startDomain lo hi, []⟩ []
     budget [.cell 0] (.call l.start [.var 0]) cert
 
 /-- And one path through `init` reaches a state, whatever the number is. -/
 def startCheck (l : Lifted) (h : Hint) (lo hi : Int) (frames : List Frame) (cert : Cert Landing) (subs : Subs Landing)
     (pick : List Pick) : Bool :=
-  (follow l.wrapped.base.prog (domain lo hi) deep [] budget [.cell 0] (.call l.start [.var 0]) pick).isSome &&
+  (follow l.wrapped.base.prog (startDomain lo hi) deep [] budget [.cell 0] (.call l.start [.var 0]) pick).isSome &&
     (decided (tables l.wrapped.base.prog h) frames 0 frames.length && (frames.all (Frame.placed h) &&
       startRun l h lo hi frames cert subs))
 
@@ -117,7 +133,7 @@ theorem begins_at {l : Lifted} {h : Hint} {lo hi frames cert subs pick} (shaped 
     exact shaped.2.1
   simp only [startCheck, Bool.and_eq_true] at starts
   obtain ⟨path, all, within, cover⟩ := starts
-  have valid := domain_valid (T := tables l.wrapped.base.prog h) low high
+  have valid := start_valid (T := tables l.wrapped.base.prog h) low high
   obtain ⟨raw, ran, each⟩ := filled_sound (Q := Enters l.wrapped (h.Inv (tables l.wrapped.base.prog h)) none)
     (Sym.lands_sound (fun _ => Context.lets_none) (framed_all all within)) valid cover
   obtain ⟨vs, ran', rfl⟩ := begins_drops drops none_ ran

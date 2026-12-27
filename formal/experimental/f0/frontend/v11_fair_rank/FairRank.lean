@@ -138,7 +138,7 @@ theorem sound {g m scope c all p} (bound : BoundF g m scope c) (free : c.base.st
     exact ⟨_, Refined.seen_of this.1.1.2, Fairness.answered_iff.mp this.1.2⟩
   · have here := on v r
     cases look : p.ways.find v with
-    | none => simp [TemporalContext.goesOn, look] at here
+    | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, look] at here
     | some y => exact goes_on_sound on _ v y r look (Nat.le_refl _)
   · refine keepsAlong (fun n => check _ (behaves_reached b n)) (fun n => ?_) fair follows
     rcases b.2 n with stays | goes

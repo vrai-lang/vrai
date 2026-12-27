@@ -161,9 +161,10 @@ by initialization and each branch. It handles records, tuples, options,
 results, sets, sequences and maps, including their keys. The cases must
 close under all steps within the proof budget. A container whose length
 depends on the open domain can still block this method.
-Range checking can erase fields that guards still read. Each case retains
-concrete Booleans and nullary constructors in those positions, including
-map entries, so guards can follow a phase change or a flag update.
+Range checking can erase fields that guards and pattern matches still read.
+Each case retains concrete Booleans and constructor tags in those positions,
+including inside map entries. For example, a match can distinguish `None`
+from `Some(item)` while the item itself stays symbolic.
 It copies the remaining fields independently from an arbitrary state,
 leaving the domain size symbolic. A start or successor must equal the case
 reconstructed from its own fields, so a write outside the range cannot
@@ -284,8 +285,11 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    For finite property binders, expand the source domains and retain the
-   original property position. A positive claim needs every conjunct. A
-   counterexample must replay the loop under the same expanded fairness.
+   original property position. A positive claim needs every conjunct. For
+   one-state recurrence and response, the experimental behavior checker can
+   check the body of each outer `always` from every reachable state. All
+   conjuncts share the property's arc budget and the full source fairness.
+   A counterexample must replay the loop under the same expanded fairness.
    The experimental CLI exercises both in the `bound_properties` group of
    `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
    separates reader gaps from missing certificates.

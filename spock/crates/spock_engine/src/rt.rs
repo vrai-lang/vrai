@@ -135,7 +135,13 @@ pub(crate) struct Heap<'s> {
     pub store: &'s Store,
     writer: StoreWriter<'s>,
     scratch: Vec<Word>,
+    /// Search workers repeat the same updates across many concrete states. Each
+    /// entry holds [map, key, value, result] in this heap's store. Empty elsewhere.
+    puts: Box<[[Word; 4]]>,
 }
+
+// 32 KiB per search worker. An empty entry's ABSENT cannot be a map.
+const PUT_SLOTS: usize = 1024;
 
 /// Where `key` is among `items`, sorted by key, if the guess is right: as far from the first
 /// key as its distance from it. Maps and sets over a range, an atom type or an enumeration
@@ -236,12 +242,17 @@ enum Position {
 
 impl<'s> Heap<'s> {
     pub fn new(writer: StoreWriter<'s>) -> Heap<'s> {
-        Heap { store: writer.store(), writer, scratch: Vec::new() }
+        Self::reuse(writer, Vec::new())
     }
 
     /// [`Heap::new`], with the scratch buffer of an earlier heap: [`Heap::scratch`].
     pub fn reuse(writer: StoreWriter<'s>, scratch: Vec<Word>) -> Heap<'s> {
-        Heap { store: writer.store(), writer, scratch }
+        Heap { store: writer.store(), writer, scratch, puts: Box::default() }
+    }
+
+    pub fn for_search(writer: StoreWriter<'s>) -> Heap<'s> {
+        let puts = vec![[Word::ABSENT; 4]; PUT_SLOTS].into_boxed_slice();
+        Heap { puts, ..Self::new(writer) }
     }
 
     /// The heap's scratch buffer, for [`Heap::reuse`]; its writer goes, and the next one on
@@ -989,7 +1000,25 @@ impl<'s> Heap<'s> {
     }
 
     /// `m` with `k` mapped to `v`, added if it isn't a key.
+    #[inline]
     pub fn put(&mut self, m: Word, k: Word, v: Word) -> Word {
+        if self.puts.is_empty() {
+            return self.put_uncached(m, k, v);
+        }
+        // Fibonacci hashing selects a slot. Only exact equality of all three
+        // interned words permits reuse, including for compound keys and values.
+        let hash = m.raw() ^ k.raw().rotate_left(4) ^ v.raw().rotate_left(9);
+        let i = (hash.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - PUT_SLOTS.ilog2())) as usize;
+        let [map, key, value, result] = self.puts[i];
+        if map == m && key == k && value == v {
+            return result;
+        }
+        let result = self.put_uncached(m, k, v);
+        self.puts[i] = [m, k, v, result];
+        result
+    }
+
+    fn put_uncached(&mut self, m: Word, k: Word, v: Word) -> Word {
         let store = self.store;
         let words = store.words(m);
         let found = self.find(m, k);
@@ -1484,6 +1513,29 @@ mod tests {
 
     fn int(n: i32) -> Word {
         Word::int(n)
+    }
+
+    #[test]
+    fn repeated_map_updates_survive_collisions_and_preserve_the_input() {
+        let store = Store::new(8, 1);
+        let mut heap = Heap::for_search(store.writer(0));
+        let a = heap.map(&mut [(int(0), int(7))]).unwrap();
+        let b = heap.map(&mut [(int(0), int(8))]).unwrap();
+        // (0, 0) and (32, 1) select the same slot: replacement vs insertion.
+        for _ in 0..2 {
+            for (map, original) in [(a, 7), (b, 8)] {
+                for (k, v) in [(0, 0), (32, 1), (32, 2), (0, original)] {
+                    let expected = if k == 0 {
+                        heap.map(&mut [(int(0), int(v))]).unwrap()
+                    } else {
+                        heap.map(&mut [(int(0), int(original)), (int(k), int(v))]).unwrap()
+                    };
+                    assert_eq!(heap.put(map, int(k), int(v)), expected);
+                    assert_eq!(heap.put(map, int(k), int(v)), expected);
+                    assert_eq!(heap.get(map, int(0)).unwrap(), int(original));
+                }
+            }
+        }
     }
 
     #[test]

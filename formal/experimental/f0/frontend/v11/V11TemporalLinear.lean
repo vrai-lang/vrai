@@ -127,6 +127,25 @@ def short : List Nat → List Nat
   | a :: b :: rest => if a == b then short (b :: rest) else a :: short (b :: rest)
   | xs => xs
 
+/-- Extend the given fair loops backwards along concrete steps. Fail if a
+    state has no path to any of the supplied loops. -/
+def towards (states : Array V) (back : Array (Array Nat)) (seeds : Array (Option Way))
+    (heads : Array Nat) : Option (Map Way) := do
+  let mut ways := seeds
+  let mut queue := heads
+  let mut far := Array.replicate states.size 0
+  let mut at_ := 0
+  while at_ < queue.size do
+    let w := queue[at_]!
+    at_ := at_ + 1
+    for v in back[w]! do
+      if ways[v]!.isNone then
+        far := far.set! v (far[w]! + 1)
+        ways := ways.set! v (some (.step (far[w]! + 1) states[w]!))
+        queue := queue.push v
+  let found ← (states.toList.zip ways.toList).mapM fun (v, y) => y.map (v, ·)
+  pure (treeOf found)
+
 /-- A way for every state: a fair loop in each component that none leaves, and shortest paths to those. -/
 def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
   let cs := fairConds 0 c.fairness.clauses
@@ -145,18 +164,7 @@ def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
   let mut back : Array (Array Nat) := .replicate n #[]
   for v in [0:n] do
     for (w, _) in s.next[v]! do back := back.modify w (·.push v)
-  let mut far := Array.replicate n 0
-  let mut at_ := 0
-  while at_ < queue.size do
-    let w := queue[at_]!
-    at_ := at_ + 1
-    for v in back[w]! do
-      if ways[v]!.isNone then
-        far := far.set! v (far[w]! + 1)
-        ways := ways.set! v (some (.step (far[w]! + 1) s.states[w]!))
-        queue := queue.push v
-  let found ← (s.states.toList.zip ways.toList).mapM fun (v, y) => y.map (v, ·)
-  pure (treeOf found)
+  towards s.states back ways queue
 
 /-- A proof for a property that holds, with its arcs in the order in which the kernel computes them. None if there is
     none here, whatever the reason: `Search.judge` says which. -/
