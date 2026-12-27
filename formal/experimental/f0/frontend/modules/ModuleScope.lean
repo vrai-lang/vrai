@@ -271,6 +271,12 @@ def Scope.symbol (s : Scope) (p : Path) : Check (Symbol × Ident × List Ident) 
   let some sym := items.find? (·.key == id.text) | throw ("unresolved name " ++ id.text)
   return (sym, { id with text := sym.target }, tail)
 
+/-- An alias gives its type's constructors and none of its functions. A linker replaces the alias by the
+type, and then `Hue::Red(1)` reads as a call of a function `Color::Red` if there is one. Such a
+constructor is refused. One of an imported file has another name than every function. -/
+def Scope.throughAlias (s : Scope) (owner : String) (c : Symbol) : Check Unit :=
+  require (!s.members.contains (owner, c.target)) ("ambiguous member " ++ c.key)
+
 def Scope.path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
   let (sym, id, tail) ← s.symbol p
   match tail with
@@ -284,6 +290,8 @@ def Scope.path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
     let some c := s.types.constructors.find? fun x =>
       x.owner == some owner && x.key == m.text | throw ("unresolved member " ++ m.text)
     require (kinds.contains .ctor) "wrong constructor"
+    -- Only here can a function have been meant: without an alias it was found above.
+    if kinds.contains .fn then s.throughAlias owner c
     return ⟨[{ id with text := owner }, { m with text := c.target }], p.span⟩
   | _ => throw "invisible qualified name"
 

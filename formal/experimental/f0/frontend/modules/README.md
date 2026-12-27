@@ -63,6 +63,10 @@ pattern. The linkers refuse these uses, which they do not translate:
 * An import that renames a declaration to or from `Some` or `None`.
 * A constructor name that an import gives to a function, a constant or a type.
 
+An alias of a type gives access to its constructors and not to its functions. The
+linkers put the type in place of the alias, so `Hue::Red(1)` is refused if the
+type has both a constructor and a function `Red` (`Scope.throughAlias`).
+
 A callee follows `Scope.calling`. Spock calls a local only if it is a function,
 so in `fn h(g: Int) -> Int { g(g) }` the callee is the file's own function `g`.
 In an imported file, a callee that is a local of unknown type is refused, and so

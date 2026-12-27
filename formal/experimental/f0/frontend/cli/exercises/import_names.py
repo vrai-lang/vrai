@@ -27,6 +27,8 @@ CALLED = """fn g(x: Int) -> Int { 1 }
 fn h(g: Int) -> Int { g(g) }
 """
 OWN = "use lib;\nfn g(x: Int) -> Int { 2 }\n"
+HUE = "type Color = | Red(Int) | Blue\ntype Hue = Color;\nimpl Color { fn Red(n: Int) -> Bool { true } }\n"
+SAME = "fn alike() -> Bool { Hue::Red(1) == Hue::Red(2) }\n"
 SHORT = "type Letter = | low | high\ntype Box = | Full { low: Letter }\n"
 
 # The last component has a letter for each route: read, or refused.
@@ -85,6 +87,20 @@ fn held() -> Reply { Nothing }
     "option_to": (({"a": COLOR}, """use a::{Color, Red as None};
 fn held() -> Color { None }
 """, ["held() == Color::Red"]), "nnn"),
+    # The constructor and the function of an imported file keep different names.
+    "alias_in_module": (({"a": HUE + SAME + "fn made() -> Bool { Color::Red(1) }\n"}, "use a;\n",
+                         ["!a::alike()", "a::made()", "a::Hue::Red(1) != a::Hue::Red(2)"]), "yyy"),
+    "alias_same_file": (({"a": COLOR}, "use a;\n" + HUE + SAME, ["!alike()"]), "nnn"),
+    # No pattern is a function. Two linkers read no pattern through an alias if it has a payload.
+    "alias_pattern": (({"a": COLOR}, "use a;\n" + HUE + """fn got(c: Color) -> Int {
+    match c { Hue::Red(n) => n, _ => 0 }
+}
+fn made() -> Bool { Color::Red(1) }
+""", ["got(Hue::Blue) == 0", "made()"]), "nny"),
+    "alias_plain": (({"a": COLOR}, """use a::{Color};
+type Hue = Color;
+fn blue(c: Color) -> Bool { match c { Hue::Blue => true, _ => false } }
+""", ["Hue::Blue == Color::Blue", "blue(Hue::Blue)", "!blue(Hue::Red)"]), "yyy"),
     # A local that is no function does not hide the callee. The third linker knows no types of locals.
     "callee": (({"lib": CALLED}, OWN + "fn h(g: Int) -> Int { g(g) }\n", ["lib::h(5) == 1", "h(5) == 2"]), "yyn"),
     # Then the argument has the type of the constructor's payload, so `Red` is not the entry's.
@@ -114,8 +130,72 @@ fn g(x: Int) -> Int { 2 }
 fn call() -> Int { lib::use_it(fn(x) { x + 4 }) }
 """, ["call() == 7"]), "nnn"),
 }
-# Ordinary Spock finds no function `g` in the file of the call.
-MISSING = ({"lib": "fn h(g: Int) -> Int { g(g) }\n"}, OWN, ["lib::h(5) == 2"])
+# Ordinary Spock finds no function `g` in the file of the call, and none of a type through its alias.
+MISSING: dict[str, Case] = {
+    "callee_missing": ({"lib": "fn h(g: Int) -> Int { g(g) }\n"}, OWN, ["lib::h(5) == 2"]),
+    "alias_function": ({"a": COLOR}, """use a;
+type Tint = | Dark | Light
+type Shade = Tint;
+impl Tint { fn made(n: Int) -> Bool { true } }
+""", ["Shade::made(1)"]),
+}
+# An alias has the constructors of its type and not the functions, also if both have one name.
+HUES = """type Color = | Red(Int) | Blue
+ALIAS
+impl Color {
+    fn Red(n: Int) -> Bool { true }
+}
+struct Door { ok: Bool }
+impl Door {
+    action init() -> Door { Door { ok: true } }
+    action next(self) -> Door { Door { ok: MADE::Red(1) == MADE::Red(2) } }
+    fn shut(self) -> Bool { self.ok }
+}
+model m { init = Door::init; next = Door::next; invariants = [Door::shut]; }
+"""
+STEP = """struct State { ok: Bool }
+impl State {
+    action init() -> State { State { ok: true } }
+    action next(self) -> State { NEXT }
+    fn ok(self) -> Bool { self.ok }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"""
+HELD = """struct State { a: Answer }
+impl State {
+    action init() -> State { State { a: Some(1) } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { true }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; }
+"""
+ANSWER = "type Answer = | Some | None\n"
+PAID = "type Answer = | Some(Int) | Other\nimpl Answer {\n    fn is_some(self) -> Bool { false }\n}\n"
+ASKED = STEP.replace("NEXT", "State { ok: !Some(1).is_some() }")
+
+
+def loose(made: str) -> str:
+    return STEP.replace("NEXT", f"let x = {made}; State {{ ok: x == {made} }}")
+
+
+# Sources from the review of PR 1617: a file `replies`, the entry, what ordinary Spock says, and Lean's verdict.
+REVIEWED = {
+    "alias": (ANSWER, "use replies;\n" + HUES.replace("ALIAS", "type Hue = Color;").replace("MADE", "Hue"),
+              "invariant", "unverified"),
+    "self_alias": (ANSWER, "use replies;\n" + HUES.replace("ALIAS", "type Self = Color;").replace("MADE", "Self"),
+                   "invariant", "unverified"),
+    "alias_of_alias": (ANSWER, "use replies;\n" + HUES.replace("ALIAS", "type Hue = Color;\ntype Shade = Hue;")
+                       .replace("MADE", "Shade"), "invariant", "unverified"),
+    "some_item": (PAID, "use replies::{Answer, Some};\n" + ASKED, "invariant", "refuted"),
+    "some_glob": (PAID, "use replies::*;\n" + ASKED, "invariant", "refuted"),
+    "some_held": (PAID, "use replies::{Answer, Some};\n" + HELD, "refused", "unverified"),
+    "renamed_some": ("type Answer = | Some(Int) | None\n", "use replies::{Answer, Some as Sure};\n" + loose("Sure(1)"),
+                     "refused", "unverified"),
+    "renamed_none": ("type Answer = | Some | None(Int)\n", "use replies::{Answer, None as Absent};\n"
+                     + loose("Absent(1)"), "refused", "unverified"),
+    "renamed_record": ("type Answer = | Some { x: Int } | None\n", "use replies::{Answer, Some as Sure};\n"
+                       + loose("Sure { x: 1 }"), "refused", "unverified"),
+}
 GUARD = """use a::{Color, Red as red, Blue};
 struct State { c: Color }
 impl State {
@@ -160,11 +240,14 @@ def import_names(exercise: Exercise) -> None:
             source = both.place(f"{name}_{route}", files, entry(before, predicates, route))
             both.expect(f"{name}/{route}", source, "holds", "ok", "verified-full" if read == "y" else "unverified")
             both.expect(f"{name}/{route}", source, "fails", "invariant", "refuted" if read == "y" else "unverified")
-    files, before, predicates = MISSING
-    for route in ROUTES:
-        source = both.place(f"callee_missing_{route}", files, entry(before, predicates, route))
-        both.expect(f"callee_missing/{route}", source, "holds", "refused", "unverified")
+    for name, (files, before, predicates) in MISSING.items():
+        for route in ROUTES:
+            source = both.place(f"{name}_{route}", files, entry(before, predicates, route))
+            both.expect(f"{name}/{route}", source, "holds", "refused", "unverified")
     for route, (more, _) in ROUTES.items():
+        for name, (replies, text, kind, status) in REVIEWED.items():
+            source = both.place(f"reviewed_{name}_{route}", {"replies": replies}, text + more)
+            both.expect(f"reviewed_{name}/{route}", source, "m", kind, status)
         source = both.place(f"guard_{route}", {"a": COLOR}, GUARD + more)
         both.expect(f"guard/{route}", source, "stuck", "deadlock", "refuted")
         source = both.place(f"bound_{route}", {"a": COLOR}, BOUND + more)
@@ -174,7 +257,7 @@ def import_names(exercise: Exercise) -> None:
     both.expect("effect", source, "holds", "ok", "verified-full")
     both.expect("effect", source, "fails", "invariant", "refuted")
 
-    for name in ("renamed", "lowercase", "short_struct", "short_variant", "callee"):
+    for name in ("renamed", "lowercase", "short_struct", "short_variant", "callee", "alias_same_file"):
         (files, before, predicates), _ = CASES[name]
         both.late(name, files, before, "(" + " && ".join(predicates) + ")")
     both.finish()

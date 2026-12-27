@@ -44,9 +44,11 @@ A bare name that an import renames now means the declared name, as
 [imported names](../modules/README.md#imported-names) says. Before, the linker
 looked for a constructor with the written name. It could find another one, or
 none, and then a pattern took every value. A local that is not a function no
-longer hides the function of that name from a call.
+longer hides the function of that name from a call. An alias in front of a
+constructor no longer leads to a function of the same name.
 
-* Two source pins changed, [ModuleWalk.lean](../modules/ModuleWalk.lean) and
+* Three source pins changed, [ModuleScope.lean](../modules/ModuleScope.lean),
+  [ModuleWalk.lean](../modules/ModuleWalk.lean) and
   [ModuleResolve.lean](../modules/ModuleResolve.lean). The D1 inventory hash
   and the constant counts follow from them.
 * The seven printed statements, their imports and the axioms did not change.

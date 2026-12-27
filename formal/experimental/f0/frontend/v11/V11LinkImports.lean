@@ -129,12 +129,15 @@ def Env.owner (s : Env) : Nat → String → String
     | none => x
 
 /-- What stands behind the name of a type or an effect: an operation or a method, which keeps its name, or a
-constructor of the type. -/
-def Env.member (s : Env) (target : String) (m : Ident) : Check Ident := do
+constructor of the type. An alias has only the constructors, see `F0.Modules.Scope.throughAlias`. `calls` says
+that a function could stand here. -/
+def Env.member (s : Env) (target : String) (m : Ident) (calls : Bool) : Check Ident := do
   let owner := s.owner (s.aliases.length + 1) target
-  if s.members.contains (owner, m.text) then return m
+  if owner == target && s.members.contains (owner, m.text) then return m
   let some c := s.ctors.find? (fun c => c.owner == some owner && c.key == m.text)
     | throw ("unresolved member " ++ m.text)
+  -- The scope is that of a stub, which has no members.
+  ensure (!calls || owner == target || !s.members.contains (owner, c.target)) ("ambiguous member " ++ m.text)
   return { m with text := ← s.flat c.target }
 
 def Env.isTrait (s : Env) (target : String) : Bool := s.traits.contains target
@@ -149,7 +152,7 @@ def Env.path (s : Env) (ok : Symbol → Bool) (p : Path) : Check Path := do
     return ⟨[x], p.span⟩
   | [m] => do
     ensure (sym.kind == .ty) "invalid owner"
-    return ⟨[x, ← s.member sym.target m], p.span⟩
+    return ⟨[x, ← s.member sym.target m (ok { sym with kind := .fn })], p.span⟩
   | _ => throw "invisible qualified name"
 
 /-- Whether a type name stays as written because it is built in. The linked file reads it among the
@@ -212,7 +215,7 @@ def Env.value (s : Env) (p : Path) : Check Path := do
   | [x, m] =>
     if x.text == "Self" then
       let some owner := s.receiver | throw "unbound Self"
-      return { p with segments := [x, ← s.member owner m] }
+      return { p with segments := [x, ← s.member owner m true] }
     if s.params.contains x.text then return p
     if ← s.keepsOwner x.text then return p
   | _ => pure ()

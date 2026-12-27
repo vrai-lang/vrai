@@ -232,6 +232,7 @@ def path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
     let some c := s.types.constructors.find? fun x =>
       x.owner == some owner && x.key == m.text | throw ("unresolved member " ++ m.text)
     require (kinds.contains .ctor) "wrong constructor"
+    if kinds.contains .fn then s.throughAlias owner c
     return ⟨[{ id with text := owner }, { m with text := c.target }], p.span⟩
   | _ => throw "invisible qualified name"
 

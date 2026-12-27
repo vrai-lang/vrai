@@ -3,7 +3,7 @@
     "Inspect.lean": "28ab32df22089340b5c7c56ba2dd5e14d515e5b2097217568fcc6b3b9298025d",
     "Refusals.lean": "49494ff66263cea755f3ddf83faa2209a96d4474d920f08eef6efa9a6c2f4e38",
     "b0-legacy.list": "f73a7f1e1642e2d0300533dbe37b4469339402eb72f3a699c947ce07ffb9237c",
-    "d1/inventory.txt": "a396c1974d4cf66acacfea1746ebd1db64fbe05e20e8655a616a993001f99496",
+    "d1/inventory.txt": "a1e7a58369532ea218c4be67f7112f4040e668906ee22ccdff0d62f8212d857a",
     "imports.json": "9bd98e5e40acc22ce025b0a2e35d7eba7f5ab426c3e4cd62e20342452c089d76",
     "profile.conf": "c5512d934a7822d7b752bdf5d90560679f589d6d41c24144fa29353041cc637a",
     "statement.modules": "caceb1b61f92caa3c14b1fdc745d8206088355b1b956f32ad14151a443895c96",
@@ -11,7 +11,7 @@
   },
   "counts": {
     "axiom": 1,
-    "const": 2133,
+    "const": 2134,
     "exempt": 903,
     "import": 4961,
     "module": 26,
@@ -42,7 +42,7 @@
     "formal/experimental/f0/frontend/loading/LoadingStart.lean": "e00cc1a90e5bf875254dc43d89c321fc376f010d457b567a63cb9f3668fd03ea",
     "formal/experimental/f0/frontend/models/ModelCompose.lean": "d227945b910e8b647e8eb8cd8af14b0fd072b9f61af488c65871abde94d607d1",
     "formal/experimental/f0/frontend/modules/ModuleResolve.lean": "0c2d592fb52d14a07cc7021b02f55d80a78a3901c397c41c75e7ddafdf136a02",
-    "formal/experimental/f0/frontend/modules/ModuleScope.lean": "74534c45bb3c51484c186099e5a232886b3bc497d6b4e39dd60c667e0f14d80a",
+    "formal/experimental/f0/frontend/modules/ModuleScope.lean": "a6ae036d2270a5d75324ad9afed77a02e5346f2752410e1a381c08266e665aad",
     "formal/experimental/f0/frontend/modules/ModuleWalk.lean": "86fc7dcf6cf95272969c4240a89d1fade7dc9aa17e44701a673c49bb4155ceee",
     "formal/experimental/f0/frontend/semantics/CanonicalEval.lean": "c1df1e506a059e8686317785d50c56571fb29300bd27aa1e586c806662276655",
     "formal/experimental/f0/frontend/semantics/ExpandedMatch.lean": "6b36abe693b0289c2ae2dec957effae7691916bd0a358078dbab6991d8ea48f0",
@@ -63,7 +63,7 @@
     [
       "SourceDraft.Claim",
       [
-        5558,
+        5559,
         [
           707,
           [
@@ -77,7 +77,7 @@
     [
       "SourceDraft.byInduction",
       [
-        5610,
+        5611,
         [
           710,
           [
@@ -91,7 +91,7 @@
     [
       "SourceDraft.byClosure",
       [
-        5714,
+        5715,
         [
           710,
           [
@@ -105,7 +105,7 @@
     [
       "SourceDraft.byViolation",
       [
-        5719,
+        5720,
         [
           710,
           [
@@ -119,7 +119,7 @@
     [
       "SourceDraft.fromCanonical",
       [
-        5607,
+        5608,
         [
           710,
           [
@@ -133,7 +133,7 @@
     [
       "SourceDraft.recover_full",
       [
-        5563,
+        5564,
         [
           707,
           [
@@ -147,7 +147,7 @@
     [
       "SourceDraft.refuse_constraints",
       [
-        5559,
+        5560,
         [
           707,
           [
