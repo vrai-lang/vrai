@@ -194,11 +194,14 @@ def givenOf (j : Json) (key : String) (default : Option Core := none) : Except S
   | .error _, some e => .ok (.body e)
   | _, _ => .error s!"the proposal has no {key}"
 
-/-- Inline predicates occupy property-local slots. Only named predicates have places in the source program. -/
-def premiseOf (env : Env) (p : Form Nat) : Option (Form Nat) := do
+/-- A proposed region and each inline predicate take just the state in variable 0.
+Copy the body from this property's table. Its slot can mean something else in another
+property or in the hint. Named calls still go through the source linker. -/
+def premiseOf (env : Env) (j : JudgedT) (p : Form Nat) : Option Core := do
   let given ← (← dutyOf p).given
-  guard (given.atoms.all (· < env.funcs.length))
-  return given
+  guard (given.atoms.all (· < j.table.funcs.length))
+  return F0.V11.Progress.coreWith (fun a =>
+    if a < env.funcs.length then .call a [.var 0] else (nth j.table.funcs a).getD .unused) given
 
 def proposalOf (env : Env) (js : List JudgedT) (text : String) : Except String (List Proposed) := do
   let ms ← (← (← Json.parse text).getObjVal? "measures").getArr?
@@ -209,8 +212,8 @@ def proposalOf (env : Env) (js : List JudgedT) (text : String) : Except String (
       | .ok (.bool true) => do
         let some j := nth js n | throw "unknown property"
         let some p := nth j.form.conjuncts k | throw "unknown part"
-        let some given := premiseOf env p | throw "no named premise"
-        pure (Given.body (coreAt 0 given))
+        let some region := premiseOf env j p | throw "no premise"
+        pure (Given.body region)
       | _ => givenOf m "region" (some (.lit (.bool true)))
     pure ⟨n, k, region, ← givenOf m "rank", ← givenOf m "helper",
       (m.getObjVal? "immediate" >>= Json.getBool?).toOption.getD false⟩
@@ -223,11 +226,12 @@ def relinked (g : Graph) (m : String) (q : Prog) (source : Env) (proposed : List
   let terms := proposed.flatMap fun p => [p.region, p.rank, p.helper]
   let names := terms.filterMap fun | .named s => some s | _ => none
   let calls := terms.flatMap fun | .body e => coreCalls budget e | _ => []
-  for (_, n) in calls do
-    let some a := nth source.funcs n | throw (.userError "unknown source predicate")
-    let some b := nth env.funcs n | throw (.userError "missing predicate in the hint")
+  for (act, n) in calls do
+    let table := fun (e : Env) => if act then e.acts else e.funcs
+    let some a := nth (table source) n | throw (.userError "unknown source call")
+    let some b := nth (table env) n | throw (.userError "missing call in the hint")
     unless a.owner == b.owner && a.item.name.text == b.item.name.text do
-      throw (.userError "a premise predicate moved in the hint")
+      throw (.userError "a premise call moved in the hint")
   let places ← names.mapM fun s => do
     let (o, f) := match s.splitOn "::" with | [o, f] => (o, f) | _ => ("", s)
     match callable env.funcs o f with
@@ -270,7 +274,7 @@ def request (graph model out : String) : IO Unit := do
     | none => Json.null
     | some (f, js) => .mkObj [("clauses", .arr (f.clauses.map fun l => Json.bool l.strong).toArray),
         ("duties", .arr (js.zipIdx.flatMap fun (j, n) => j.form.conjuncts.zipIdx.map fun (p, k) =>
-          Json.mkObj [("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env p).isSome),
+          Json.mkObj [("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env j p).isSome),
             ("later", match dutyOf p with
             | some d => .bool d.later
             | none => .null)]).toArray)]
