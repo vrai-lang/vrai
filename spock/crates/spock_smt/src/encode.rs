@@ -95,6 +95,8 @@ pub struct Branch {
     pub eval_checks: Vec<EvalCheck>,
     /// Conjunction of all path guards (`require`, domain membership, pattern matches).
     pub guard: String,
+    /// One whole conjunct of guard that checks a sequence used by next.
+    pub sequence_guard: Option<String>,
     /// SMT expression for the resulting state.
     pub next: String,
     /// Direct per-field SMT expressions for the resulting `State` struct when `next` is a
@@ -1964,6 +1966,7 @@ impl<'p> Encoder<'p> {
                 choose_defined: st.choose_defined.clone(),
                 eval_checks: st.eval_checks.clone(),
                 guard: smt_and(&st.guards),
+                sequence_guard: None,
                 next: "true".to_owned(),
                 next_fields: None,
             });
@@ -2011,6 +2014,22 @@ impl<'p> Encoder<'p> {
                     choose_defined,
                     eval_checks,
                     guard: smt_and(&st.guards),
+                    // An inlined helper binds its arguments with a let. The
+                    // text match only selects a premise to try in isolation.
+                    // Always retain the original, complete positive conjunct.
+                    sequence_guard: st
+                        .guards
+                        .iter()
+                        .rev()
+                        .find(|g| {
+                            g.starts_with("(let ")
+                                && st.skolems.iter().any(|s| {
+                                    s.ret.starts_with("(Seq ")
+                                        && next.contains(&s.name)
+                                        && g.contains(&s.name)
+                                })
+                        })
+                        .cloned(),
                     next,
                     next_fields,
                 });

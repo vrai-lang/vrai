@@ -56,6 +56,63 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn a_guard_on_one_sequence_element_does_not_establish_another() {
+    let source = r#"
+fn contains(xs: Seq<Int>, v: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == v }
+}
+struct State { items: Seq<Int> }
+impl State {
+    action init() -> State { State { items: [0] } }
+    action keep(self) -> State {
+        let candidate = self.items.push(1);
+        require contains(candidate, 0);
+        Self { items: candidate }
+    }
+    action replace(self) -> State {
+        let candidate = [0, 1];
+        require contains(candidate, 1);
+        Self { items: candidate }
+    }
+    action drop(self) -> State {
+        let candidate = [1];
+        require contains(candidate, 1);
+        Self { items: candidate }
+    }
+    action invalid(self) -> State {
+        let candidate = self.items.push(1);
+        require contains(candidate, 0);
+        require candidate[candidate.len()] == 0;
+        Self { items: candidate }
+    }
+    fn keeps_zero(self) -> Bool { contains(self.items, 0) }
+}
+model good { init = State::init; next = State::keep; invariants = [State::keeps_zero]; deadlock = false; }
+model fallback { ..good; next = State::replace; }
+model wrong { ..good; next = State::drop; }
+model index { ..good; next = State::invalid; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    // For replacement the guard alone is insufficient. The full query
+    // knows the actual sequence and must still prove the invariant.
+    for model in ["good", "fallback"] {
+        let good = prove(&load_inline(source, Some(model)), &opts);
+        assert_eq!(good.outcome, ProveOutcome::Proved, "{model}: {good:?}");
+    }
+    for (model, kind) in
+        [("wrong", ObligationKind::StepInductive), ("index", ObligationKind::WellDefined)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.cti.pre.is_some()
+                    && (kind != ObligationKind::StepInductive || f.cti.post.is_some()))),
+            "{model}: {report:?}"
+        );
+    }
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());

@@ -1634,7 +1634,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                 label: format!("{act_name} preserves {}", ind.name),
                 action: Some(b.action),
                 target: ind.name.clone(),
-                fast_bodies: Vec::new(),
+                fast_bodies: sequence_guard_query(enc, b, &post_smt, &sk).into_iter().collect(),
                 relaxed,
                 body: body.into_string(),
                 has_pre: true,
@@ -2053,6 +2053,32 @@ fn collect_reads(sexp: &Sexp, prefix: &str, num_fields: usize, mask: &mut u64) -
             items.iter().all(|child| collect_reads(child, prefix, num_fields, mask))
         }
     }
+}
+
+/// A step can check a property of a candidate sequence before storing
+/// it. Try proving the postcondition from that guard and the exact state
+/// update alone. Dropping the computation of the candidate leaves it
+/// arbitrary. Only UNSAT transfers, via the usual fast-body path.
+fn sequence_guard_query(
+    enc: &Encoded<'_>,
+    b: &Branch,
+    goal: &str,
+    post: &[Skolem],
+) -> Option<String> {
+    let guard = b.sequence_guard.as_ref()?;
+    if enc.has_abstract_model() || !goal.starts_with("(let ") {
+        return None;
+    }
+    let mut out = Source::default();
+    writeln!(out, "(declare-const s_cur {})", enc.state_sort);
+    for sk in b.skolems.iter().chain(post) {
+        sk.declare(&mut out);
+    }
+    writeln!(out, "(assert {guard})");
+    writeln!(out, "(declare-const s_next {})", enc.state_sort);
+    writeln!(out, "(assert {})", enc.branch_state_eq("s_next", &b.next, b.next_fields.as_deref()));
+    writeln!(out, "(assert (not {goal}))");
+    Some(out.into_string())
 }
 
 fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
@@ -2689,6 +2715,47 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn guarded_sequence_assignments_preserve_the_checked_predicate() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/ddmin.spock");
+        let source = std::fs::read_to_string(path).expect("read DDMin");
+        let program = spock_types::load_all(path, &source, Some("ddmin_monotone")).expect("DDMin");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1250),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label.ends_with("_hit preserves ConcreteState::sound#2")
+                && task.kind == ObligationKind::StepInductive
+        });
+        assert_eq!(tasks.len(), 2);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
     }
 
     #[test]
