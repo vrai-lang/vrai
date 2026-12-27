@@ -81,6 +81,7 @@
       "B1.V1.Actions.Rules.unique"
     ],
     "RangeRule": [
+      "B1.V1.Actions.Rules.inclusiveChoice",
       "B1.V1.Actions.Rules.bindAll",
       "B1.V1.Actions.Rules.domainChoice",
       "B1.V1.Actions.Rules.intervalEvidence",
@@ -121,6 +122,7 @@
       "B1.V1.Actions.Rules.written"
     ],
     "ActionReader": [
+      "B1.V1.Actions.Rules.endpointReads",
       "B1.V1.Actions.Rules.Method.agrees",
       "B1.V1.Actions.Rules.Method.read",
       "B1.V1.Actions.Rules.Method.runs",
@@ -338,6 +340,9 @@
       "B1.V1.Actions.Rules.Controls.computedDraw_fault",
       "B1.V1.Actions.Rules.Controls.computedDraw_masked",
       "B1.V1.Actions.Rules.Controls.computedDraw_translates",
+      "B1.V1.Actions.Rules.Controls.computedRange_fault",
+      "B1.V1.Actions.Rules.Controls.computedRange_masked",
+      "B1.V1.Actions.Rules.Controls.computedRange_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

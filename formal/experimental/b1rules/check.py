@@ -149,6 +149,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "computedRange",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in (1 - 1)..=(1 / (if self.on { 1 } else { 0 })) { Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

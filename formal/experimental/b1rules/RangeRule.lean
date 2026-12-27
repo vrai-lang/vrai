@@ -184,6 +184,69 @@ theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k sp} {a b : Int}
     simp only [bind,SourceSem.Res.bind,bound]
     cases source <;> exact runAll (intervalValues a (lastValue b inc)) one
 
+def inclusiveBinder (x : Ident) (p q r k : Span) (a b : Expr) : Binder :=
+  .mk (.mk (.path ⟨[x],p⟩) q) (.in_ (.mk (.range a b true) r)) k
+
+/-- Both endpoints run in the original environment, before any iteration. -/
+theorem inclusiveChoice {x : Ident} {p q r k sp a b u v ta tb}
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
+    (lo : Emitted (.method cs) ctx l env.vars a .int u 255 (some .int) ta)
+    (hi : Emitted (.method cs) ctx l env.vars b .int v 255 (some .int) tb)
+    (body : BoundBody cs ctx hs d (push l x.text (some .int))
+      (⟨x.text,x.span,.int⟩ :: env.vars) fuel source) :
+    Walks cs ctx hs l env.vars (d+1) (max (max (2*u.expanded) (2*v.expanded) + 1) fuel + 1)
+      (.mk (.any [inclusiveBinder x p q r k a b] source) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.range ta tb) code,?_,?_,?_⟩
+  · refine readIteration (t := .range ta tb) ?_ hit
+    have values : Machine.expression l true (Flat.names env.vars) none
+        (.mk (.range a b true) r) = some (.range ta tb) := by
+      rw [Machine.expression,Machine.visit]
+      have low : Machine.visit 255 l true (Flat.names env.vars) (some .int) a = some ta := lo.read
+      have high : Machine.visit 255 l true (Flat.names env.vars) (some .int) b = some tb := hi.read
+      simp [low,high,Machine.interval]
+    have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
+    simp [inclusiveBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
+      Machine.hint,Machine.element,push] <;> rfl
+  · intro Γ scope
+    obtain ⟨sl,hl,left,_⟩ := lo.infer scope Machine.Signatures.empty
+    obtain ⟨sr,hr,right,_⟩ := hi.infer scope Machine.Signatures.empty
+    cases Option.some.inj (show some Machine.Shape.int = some sl from hl)
+    cases Option.some.inj (show some Machine.Shape.int = some sr from hr)
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
+    exact ⟨.over _ (.range left right) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+2 := ⟨n-2,by omega⟩
+    have one (z : Int) := go (rel.enter step (.int z) .int (.inr rfl) []) (n+1) (by omega) depth
+    have left := (lo.uniform rel).run [] n (by omega) depth (fun _ => none)
+    have right := (hi.uniform rel).run [] n (by omega) depth (fun _ => none)
+    change Related _ _ (ta.evalIn depth (fun _ => none) ρ) at left
+    change Related _ _ (tb.evalIn depth (fun _ => none) ρ) at right
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run]
+    simp only [inclusiveBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+      SourceSem.domain,SourceSem.domainTyWith,Machine.Term.eval,Machine.Term.evalIn]
+    generalize SourceSem.eval n ctx s a = la, ta.evalIn depth (fun _ => none) ρ = ma at left ⊢
+    generalize SourceSem.eval n ctx s b = lb, tb.evalIn depth (fun _ => none) ρ = mb at right ⊢
+    cases left with
+    | fault => exact ⟨[],by simp,rfl,rfl⟩
+    | ok lower =>
+      cases right with
+      | fault => cases lower; exact ⟨[],by simp,rfl,rfl⟩
+      | ok upper =>
+        cases lower with
+        | int i =>
+          cases upper with
+          | int j =>
+            have asc : SourceSem.ascending i j true =
+                (intervalValues i j).map SourceSem.Val.int := by
+              simp [SourceSem.ascending,intervalValues,Function.comp_def]
+            have bound := bindAll (intervalValues i j) s x.text (some .int)
+            simp only [bind,SourceSem.Res.bind,asc,pure,bound,intervalOrder]
+            cases source <;> exact runAll (intervalValues i j) one
+
 def typedBinder (x : Ident) (p q r i j k : Span) (a b : Int) (inc : Bool) : Binder :=
   .mk (.mk (.path ⟨[x],p⟩) q) (.type (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r)) k
 
