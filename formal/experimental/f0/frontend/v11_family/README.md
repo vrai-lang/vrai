@@ -226,8 +226,8 @@ readings before filtering. Only the initial reading survives replay.
 An invariant can need fewer witnesses than a transition. A failure of any
 clause survives in a view containing its witnesses, so Lean checks the clauses
 directly up to their maximum witness count, with a minimum of one worker.
-It still checks starts, successor closure, faults and requested deadlock
-freedom through the full cutoff. In `controls/relay.spock`, certification is
+In that case it checks starts, successor closure, faults and requested
+deadlock freedom through the full cutoff. In `controls/relay.spock`, certification is
 a shared Boolean. One channel suffices to see its value. A send names two
 channels and a failed successor filter may need one more. The CLI recipe
 `prove-cutoff` also checks a copy that uses the receiver's test result in
@@ -656,8 +656,12 @@ elements stays the same.
 
 In `controls/access.spock` a grant needs a request and an approval for
 the same user. Withdrawal removes that user from approvals and grants.
-The CLI recipe `prove-cutoff` checks this and a copy where the approval
-can belong to someone else.
+Adding or removing just the acting user leaves all retained memberships
+unchanged when that user is omitted. Lean checks that the left operand
+is the original field and the singleton names the actor. One user
+therefore suffices. The CLI recipe `prove-cutoff` also tries using
+another user's approval, changing the source field and intersecting
+instead of subtracting. Each breaks the invariant at two users.
 
 ### Testing sets of fixed values
 
