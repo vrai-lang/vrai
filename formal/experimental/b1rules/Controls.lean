@@ -451,4 +451,15 @@ theorem sameFlag_translates : Translates sameFlag "toggle" :=
 theorem sameFlag_once : SourceSem.step sameFlagCtx (bit true) =
     .done [bit false,bit true,bit false] false := by rfl'
 
+def intDraw : Graph := graph% "intDraw"
+def intDrawCtx := ((ready intDraw "toggle").get (by decide +kernel)).1
+
+theorem intDraw_translates : Translates intDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce intDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

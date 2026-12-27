@@ -67,6 +67,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
     ("hour_clock", SPECS / "hour_clock.spock", None),
     ("toggle", HERE / "toggle.spock", None),
     (
+        "intDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any divisor in {0} { require self.on || 7 / divisor < 1; self }",
+        ),
+    ),
+    (
         "sameFlag",
         HERE / "toggle.spock",
         ("Self { ..self, on: self.on }", "any chosen in {true, true} { Self { ..self, on: chosen } }"),
