@@ -463,7 +463,8 @@ fn prove_smt_body(
 
     // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
+    let Plan { tasks, statically_proved, required } =
+        build_tasks(&enc, &proved_dom_fns, scope, options);
     let retained = failures.len();
     let total = retained + required + statically_proved;
     progress.planned(ObligationPlan { statically_proved, queued: retained + tasks.len() });
@@ -929,7 +930,12 @@ enum Scope {
     Full,
 }
 
-fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Plan {
+fn build_tasks(
+    enc: &Encoded<'_>,
+    proved_dom_fns: &[String],
+    scope: Scope,
+    options: &ProveOptions,
+) -> Plan {
     let mut tasks = Vec::new();
     let mut statically_proved = 0usize;
     let state_def_id = enc.program.state.0 as usize;
@@ -967,6 +973,16 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     for fact in enc.scalar_i64_facts("s_cur") {
         writeln!(pre_block, "(assert {fact})");
     }
+    // Save the typed pre-state before adding constraints and induction hypotheses.
+    // Bound this extra attempt. Session::reset restores the ordinary query timeout.
+    let eval_pre = (options.solver == Solver::Z3
+        && !options.timeout.is_zero()
+        && enc.abstract_sorts.is_empty()
+        && (!enc.inductive.is_empty() || !enc.constraints.is_empty()))
+    .then(|| {
+        let ms = options.timeout.as_millis().clamp(1, 500);
+        format!("(set-option :timeout {ms})\n{pre_block}")
+    });
     // `pre_block` without the constraints, for the `relaxed` queries.
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
@@ -1372,6 +1388,21 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     //    inductive conjunct, and step_properties, statically pruning obligations untouched by the
     //    branch's write set.
     let has_pre_wd = !pre_wd_asserts.is_empty();
+    // An evaluation can follow from just the typed state and local hypotheses.
+    // Drop the pre-state predicates from the stronger query only, leaving the
+    // entire suffix (transition, definitions and any step restrictions) intact.
+    // A SAT result here cannot refute a check that relies on those predicates.
+    let eval_bodies = |no_wd: &str, full: &str, ev: &EvalCheck| {
+        let mut bodies =
+            wd_fast_bodies(has_pre_wd.then_some(no_wd), full, &ev.smt, ev.simple_smt.as_deref());
+        if let Some(pre) = &eval_pre
+            && let Some(step) = no_wd.strip_prefix(pre_block.as_str())
+        {
+            let goal = ev.simple_smt.as_ref().unwrap_or(&ev.smt);
+            bodies.insert(0, format!("{pre}{step}(assert (not {goal}))\n"));
+        }
+        bodies
+    };
     for b in &enc.next_branches {
         let act_name = &enc.program.actions[b.action.index()].name;
         let writes = written_fields(&b.next, state_def_id, num_fields);
@@ -1425,12 +1456,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(eval_prefix_no_wd.as_str()),
-                    &eval_prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&eval_prefix_no_wd, &eval_prefix, ev);
                 let mut body = eval_prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -1602,12 +1628,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(prefix.as_str()),
-                    &wd_prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&prefix, &wd_prefix, ev);
                 let mut body = wd_prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -1785,12 +1806,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                 statically_proved += 1;
                 continue;
             }
-            let fast_bodies = wd_fast_bodies(
-                has_pre_wd.then_some(prefix_no_wd.as_str()),
-                &prefix,
-                &ev.smt,
-                ev.simple_smt.as_deref(),
-            );
+            let fast_bodies = eval_bodies(&prefix_no_wd, &prefix, ev);
             let mut body = prefix.clone();
             writeln!(body, "(assert (not {}))", ev.smt);
             tasks.push(VcTask {
@@ -1856,12 +1872,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(prefix_no_wd.as_str()),
-                    &prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&prefix_no_wd, &prefix, ev);
                 let mut body = prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -1929,12 +1940,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = wd_fast_bodies(
-                    has_pre_wd.then_some(prefix_no_wd.as_str()),
-                    &prefix,
-                    &ev.smt,
-                    ev.simple_smt.as_deref(),
-                );
+                let fast_bodies = eval_bodies(&prefix_no_wd, &prefix, ev);
                 let mut body = prefix.clone();
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
@@ -2568,6 +2574,44 @@ mod tests {
     use super::*;
     use crate::ProveEvent;
 
+    #[test]
+    fn proves_quantified_post_evaluation_in_paxos() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
+        let source = std::fs::read_to_string(path).expect("read Paxos");
+        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1600),
+            workers: 3,
+            no_cache: true,
+            ..ProveOptions::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        // The other proof obligations are independent and can be expensive.
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|t| t.kind == ObligationKind::WellDefined && t.has_pre && t.has_post);
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            assert!(
+                matches!(result, VcResult::Proved(_)),
+                "{}: {:?}",
+                task.label,
+                result.progress_outcome()
+            );
+        }
+    }
+
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn empty_init_progress_survives_worker_pool_failure() {
@@ -2632,7 +2676,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let options = ProveOptions { workers: 1, no_cache: true, ..ProveOptions::default() };
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
-        let Plan { mut tasks, .. } = build_tasks(&enc, &[], Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &[], Scope::Full, &options);
         assert!(!tasks.is_empty());
         // A query naming an undeclared constant: z3 answers it with an error, not a verdict.
         tasks.insert(

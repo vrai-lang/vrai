@@ -1872,6 +1872,34 @@ model fine { const DZ = 1; const CH = 0; const OV = 0; const KM = 1; init = Stat
 }
 
 #[test]
+fn quantified_post_evaluation_keeps_overflow_and_false_properties() {
+    let source = r#"
+struct State { values: Set<Int> }
+impl State {
+    action init() -> State { State { values: {1} } }
+    action step(self) -> State {
+        Self { values: self.values | {9223372036854775807} }
+    }
+    fn fits(self) -> Bool { all v in self.values { v + 1 > v } }
+    fn bounded(self) -> Bool { all v in self.values { v + 0 < 100 } }
+}
+model overflow { init = State::init; next = State::step; invariants = [State::fits]; deadlock = false; }
+model wrong { ..overflow; invariants = [State::bounded]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    for (model, kind) in
+        [("overflow", ObligationKind::WellDefined), ("wrong", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind && f.label.contains("State::step"))),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn audit12_const_errors_short_circuit_runtime_errors_and_seq_update() {
     // 1. P2-J rest: duplicate map key, checked remainder, slice out of range.
     let p2j = r#"
