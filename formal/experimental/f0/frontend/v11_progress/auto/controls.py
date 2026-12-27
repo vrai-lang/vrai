@@ -69,6 +69,10 @@ def broken(paths: dict[str, Path], file: str, model: str) -> str:
     label = f"{file}::{model}"
     run, record = attempt(paths, f"{PLACE}/{file}.spock", model, file)
     need(record["outcome"] == "open" and record["blame"] == BROKEN[model], f"{label}: {record}")
+    # Each broken model inherits the property from holds.
+    start = (HERE / f"controls/{file}.spock").read_bytes().index(b"properties = [") + len(b"properties = [")
+    expected = f"properties[0] part 0 at {PLACE}/{file}.spock byte {start}"
+    need(expected in record["detail"], f"{label}: expected {expected}, got {record['detail']}")
     return f"no proof\t{label}, {record['guesses']} guesses, {record['blame']}; {fixed['disproved'](run, label)}"
 
 
