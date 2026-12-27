@@ -212,11 +212,11 @@ structure Drift where
 
 def lit (raw : String) : Nat := match literal none raw with | .ok (_, b) => b | .error _ => 0
 
-def Drift.init : Drift := ⟨.con 0 [.int 0, .int 1], lit "0.0f32", lit "16.0f16", 0⟩
+def Drift.init : Drift := ⟨ratValue 0 1, lit "0.0f32", lit "16.0f16", 0⟩
 
 def tenth (v : V) : V :=
   match v with
-  | .con 0 [.int n, .int d] => match ratArith .add n d 1 10 with | .ok v => v | _ => .bool false
+  | .con _ [.int n, .int d] => match ratArith .add n d 1 10 with | .ok v => v | _ => .bool false
   | _ => .bool false
 
 def Drift.both (s : Drift) : Drift where
@@ -234,7 +234,7 @@ def run (next : Drift → Drift) : Nat → Drift → List Drift
   | 0, s => [s]
   | n + 1, s => s :: run next n (next s)
 
-def Drift.rationalOne (s : Drift) : Bool := s.steps != 10 || s.rational.same (.con 0 [.int 1, .int 1])
+def Drift.rationalOne (s : Drift) : Bool := s.steps != 10 || s.rational.same (ratValue 1 1)
 def Drift.sumOne (s : Drift) : Bool := s.steps != 10 || eq .f32 s.sum (lit "1.0f32")
 def Drift.gainFinite (s : Drift) : Bool := !isNaN .f16 s.gain && !isInf .f16 s.gain
 

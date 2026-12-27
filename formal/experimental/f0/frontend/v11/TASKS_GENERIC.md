@@ -116,12 +116,14 @@ Rust accepts these, and they have no verdict here. The controls hold one of each
 - A closure stored in a sequence or returned by a generic function (controls). A local can hold
   a literal or the result of a direct call to a non-generic free function returning a closure literal.
 - A function type as a type argument (control).
-- Generic functions as values, such as `map_seq(xs, id)` (control), and generic methods (control), actions and types.
+- Generic functions used outside a call or a callback, and generic methods (control), actions and types.
 - The specializer handles function values for sequence `map` and `fold`, and for `all` and `any` on
   sequences and sets. The elaborator also applies literals and named functions directly for set
   `map`, sequence `find`, and `filter`, `flat_map` and `count` on both. On maps it applies
   `map_values` to each value and `filter`, `all` and `any` to keys paired with their values.
-- A type parameter with the name of a type (control), or as the domain of a quantifier. `Self` in a closure.
+- A type parameter with the name of a type (control), or as the domain of a quantifier. A lifted closure
+  can use `Self` for record literals and local type annotations. An unresolved `Self`, for example in a
+  pattern in its body, still gives no verdict.
 - A generic function and another function with one name (control).
 - One name twice in the pattern of a `let` or a binder, or in the parameters of a closure (controls). Rust takes the
   last one, and a pattern over a plain parameter.

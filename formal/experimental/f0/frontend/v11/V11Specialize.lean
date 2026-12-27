@@ -247,8 +247,10 @@ def quote (env : Env) : Nat → Ty → Check TypeExpr
     | .bool => pure (app s "Bool" [])
     | .int => pure (app s "Int" [])
     | .nat => pure (app s "Nat" [])
-    | .rat => pure (app s "Rational" [])
-    | .char => pure (app s "Char" [])
+    -- A generated annotation would resolve to the record on the second read.
+    | .rat => if env.ownRational then throw "shadowed Rational type" else pure (app s "Rational" [])
+    -- The generated annotation would resolve to the alias on the second read.
+    | .char => if env.ownChar then throw "shadowed Char type" else pure (app s "Char" [])
     | .text => pure (app s "String" [])
     | .bits sg w => pure (app s ((if sg then "i" else "u") ++ toString w) [])
     | .float w => pure (app s ("f" ++ toString w) [])
@@ -556,6 +558,27 @@ def learn (ps : List String) : Nat → TypeExpr → Ty → Found → Check Found
       else .ok found
     | _, _ => .ok found
 
+/-- Calls and named callbacks use the same copies and inference checks. -/
+def Free.inferred (w : Free) (f : FnItem) (found : Found) (s : Span) : T FnItem := do
+  let x := f.name.text
+  let ts ← f.typeParams.mapM fun p => match lookup p.text found with
+    | some t => do
+      need (!anyIn (fun | .never => true | _ => false) depth t) s!"cannot infer type parameter {p.text} for {x}"
+      pure t
+    | none => throw s!"cannot infer type parameter {p.text} for {x}"
+  instantiate w f ts s
+
+/-- Infer a named callback from the argument types and any expected return
+type, as in Spock's `instantiate_generic_fn_as_value`. -/
+def Free.callbackCopy (w : Free) (f : FnItem) (ts : List Ty) (want : Option Ty) (s : Span) : T FnItem := do
+  need (f.params.length == ts.length) "callback arity"
+  let ps := f.typeParams.map (·.text)
+  let found ← (f.params.zip ts).foldlM (fun found (.mk _ t _, u) => learn ps depth t u found) []
+  let found ← match want with
+    | some t => learn ps depth f.ret t found
+    | none => pure found
+  w.inferred f found s
+
 /-- Every type parameter inside is known. -/
 def settled (ps : List String) (found : Found) (t : TypeExpr) : Bool :=
   (allNames deep (.type t)).all fun x => !ps.contains x || (lookup x found).isSome
@@ -597,7 +620,6 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   if let some hs := hints then
     need (hs.length == ps.length) s!"expected a function of {hs.length} parameters, found {ps.length}"
   let used := allNames deep (.expr body)
-  need (!used.contains "Self") "Self in a closure"
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
@@ -615,19 +637,32 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   -- Inside, the state is an ordinary local.
   let inside := fun (x : String) => if x == "self" then selfName else x
   let inner : Locals := held.map fun (x, t) => (inside x, t)
-  let c' := { c with owner := "" }
+  -- The generated apply function has no impl. Resolve Self while walking
+  -- this arm, before combining callbacks from different owners.
+  let c' ← if used.contains "Self" then do
+      need (!c.owner.isEmpty) "Self outside an impl"
+      pure { c with subst := ("Self", app s c.owner []) :: c.subst }
+    else pure { c with owner := "" }
   let inner ← (ps.zip ts).foldlM (fun ls ((p, _), t) => c'.pattern ls p t) inner
   let declared ← ret.mapM c.known
   if let (some t, some w) := (declared, want) then
     need (fits depth t w) "the result type of a closure"
   let body ← go c' inner (declared <|> want) body
+  if used.contains "Self" then
+    need (every (fun n => !(names n).contains "Self") deep (.expr body)) "unresolved Self in a closure"
+  -- Lower ? while this is still one callback's body. The generated apply
+  -- function dispatches on a match, outside the callback's return scope.
+  let env ← c'.env
+  let body := match declared <|> want, body with
+    | some t, .mk (.block b) span => returnBlock env t b span
+    | _, _ => body
   let r ← match want <|> declared with
     | some r => pure r
     | none => c'.infer inner none body
   -- The apply function returns r. Check a different declared type inside this arm,
   -- so even an intermediate Nat result of an Int fold has to be nonnegative.
   let body := if declared.any (fun t => !sameTy depth t r) then
-      block s [.let_ (bind s "result?") (ret.map c.type) body s] (var s "result?")
+      block s [.let_ (bind s "result?") (ret.map c'.type) body s] (var s "result?")
     else body
   let k ← intern s ts r
   let j := ((nth (← get).fnTypes k).map (·.sites.length)).getD 0
@@ -659,19 +694,24 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
       arity (((nth g.fnTypes k).map (·.params.length)).getD 0)
       return (.mk (.path ⟨[x], a⟩) s, k)
     | none => do
-      need (c.free.generic? x.text).isNone "a generic function as a value"
-      let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
+      let f ← match c.free.generic? x.text with
+        | some f => do
+          let some ts := hints | throw "a generic callback needs parameter types"
+          c.free.callbackCopy f ts want s
+        | none => do
+          let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
+          pure f
       need (!f.isSpec) "a spec function as a value"
       arity f.params.length
       let top := { c with owner := "", subst := [] }
       let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
       let some t := nth (← get).fnTypes k | throw "an unknown type of function"
-      match t.sites.find? (·.function == some x.text) with
+      match t.sites.find? (·.function == some f.name.text) with
       | some site => return (var s site.ctor, k)
       | none => do
         let ctor := closureName k t.sites.length
-        register s k { ctor, held := [], function := some x.text
-                       arm := call s x.text ((List.range f.params.length).map fun i => var s (paramName i)) }
+        register s k { ctor, held := [], function := some f.name.text
+                       arm := call s f.name.text ((List.range f.params.length).map fun i => var s (paramName i)) }
         return (var s ctor, k)
   | _ => throw "a callback that is no closure and no function"
 
@@ -747,12 +787,7 @@ def Ctx.generic (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : FnItem
     -- A closure learns the types of its parameters from the other arguments.
     let (rows, found) ← c.pass go ls ps (!literal ·) rows found
     let (rows, found) ← c.pass go ls ps literal rows found
-    let ts ← ps.mapM fun p => match lookup p found with
-      | some t => do
-        need (!anyIn (fun | .never => true | _ => false) depth t) s!"cannot infer type parameter {p} for {x}"
-        pure t
-      | none => throw s!"cannot infer type parameter {p} for {x}"
-    let item ← instantiate c.free f ts s
+    let item ← c.free.inferred f found s
     let es ← (rows.zip item.params).mapM fun ((_, _, done), p) => do
       let some (e, k) := done | throw "an argument that no pass read"
       if let some k := k then
@@ -878,40 +913,57 @@ def body (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Block → T Bloc
 
 /-- A copy of a function does not enumerate its type parameter: a range and `Int` differ there, and inference may
 choose either. -/
-def binder (go : Go) (c : Ctx) (ls : Locals) : Binder → T (Binder × Locals)
+def binder (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Binder → T (Binder × Locals)
   | .mk p d s => do
     let d ← match d with
-      | .in_ e => Domain.in_ <$> go c ls none e
+      | .in_ e => Domain.in_ <$> go c ls hint e
       | .type t => do
         need ((allNames deep (.type t)).all fun x => (lookup x c.subst).isNone) "a type parameter as a domain"
         pure (.type t)
     let env ← c.env
-    let (_, ls) ← lift "binder" ((elaborator elabFuel env).binders env true ls [.mk p d s])
+    let (_, ls) ← lift "binder" ((elaborator elabFuel env).binders env true ls [.mk p d s] hint)
     return (.mk p d s, ls)
 
-def binders (go : Go) (c : Ctx) : Locals → List Binder → T (List Binder × Locals)
-  | ls, [] => pure ([], ls)
-  | ls, b :: bs => do
-    let (b, ls) ← binder go c ls b
-    let (bs, ls) ← binders go c ls bs
+def binders (go : Go) (c : Ctx) (ls : Locals) (bs : List Binder) (hint : Option Ty := none) :
+    T (List Binder × Locals) :=
+  match bs with
+  | [] => pure ([], ls)
+  | b :: bs => do
+    let (b, ls) ← binder go c ls hint b
+    let (bs, ls) ← binders go c ls bs none
     return (b :: bs, ls)
 
 /-! ### Expressions -/
 
-/-- What the parameters of a declared function want. It only helps inference, so a type that has no reading says
-nothing. -/
-def Ctx.wants (c : Ctx) (p : Path) : T (List (Option Ty)) := do
+/-- Align the declared parameters with the written argument list. Dot syntax
+already supplies the receiver. A qualified call writes it as argument zero. -/
+private def parameterTypes (env : Env) (owner : String) (f : FnItem) (dot : Bool) : List (Option Ty) :=
+  let ts := f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
+  match dot, f.selfParam with
+  | true, none => ts.drop 1
+  | false, some _ => (declAt env owner).map Ty.data :: ts
+  | _, _ => ts
+
+/-- Expected parameter types for a function or positional constructor.
+As in Rec.call, a declared function takes precedence over a constructor. -/
+def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := do
   let env ← c.env
-  let read := fun (owner : String) (f : FnItem) =>
-    f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
+  let constructor := fun (p : Path) =>
+    match ctorPath env hint p with
+    | some (_, _, .positional ts) => ts.map fun t => (typeOf env depth t).toOption
+    | some _ => []
+    | none => match texts p, hint with
+      | ["Some"], some (.opt t) | ["Ok"], some (.res t _) | ["Err"], some (.res _ t) => [some t]
+      | _, _ => []
+  let read := fun (owner : String) (f : FnItem) => parameterTypes env owner f (dot := false)
   return match p.segments with
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
-      | none => []
+      | none => constructor p
     | [t, x] => match (named env t.text).bind (nth env.decls) with
       | some (owner, _) => match callable (env.funcs ++ env.acts) owner x.text with
         | some (_, f) => read owner f
-        | none => []
+        | none => constructor p
       | none => []
     | _ => []
 
@@ -946,12 +998,12 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
       if let some item := c.free.higher? x.text then
         need (!returnsCallback item) "a closure escapes"
         return ← c.generic go ls hint item (some []) args s
-      return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
+      return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩ hint) args)) s
   | .mk (.genericPath ⟨[x], _⟩ ts none) _ => do
     need (lookup x.text ls).isNone "type arguments of a local"
     let some item := c.free.generic? x.text | throw "type arguments of no generic function"
     c.generic go ls hint item (some ts) args s
-  | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p) args)) s
+  | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p hint) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
 /-- Walk the body of a callback applied in place. Map predicates take
@@ -964,6 +1016,10 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
       let body := F0.V11.Specialize.call s (applyName k) (e :: ns.map (var s))
       let ps := ns.map fun y => Surface.ClosureParam.mk (bind s y) none s
       return .mk label (.mk (.lambda .fn ps none body) s)
+    if (lookup x.text ls).isNone then
+      if let some f := c.free.generic? x.text then
+        let item ← c.free.callbackCopy f ts none s
+        return .mk label (var s item.name.text)
     return .mk label (← go c ls none e)
   | .mk x (.mk (.closure ps body) s) => do
     need (ps.length == ts.length) "callback arity"
@@ -977,13 +1033,33 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
     return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
+/-- Resolve a generic name only in a callback position. The payload fixes
+the input type. Only Option.filter also supplies a result type. -/
+private def Ctx.payloadCallback? (c : Ctx) (ls : Locals) (r : Expr) (m : String) (args : List Arg) :
+    T (Option Arg) := do
+  let [.mk none (.mk (.path ⟨[x], _⟩) s)] := args | return none
+  if (lookup x.text ls).isSome then return none
+  let some f := c.free.generic? x.text | return none
+  let input := match ← c.infer ls none r, m with
+    | .opt u, "map" | .opt u, "and_then" | .opt u, "filter"
+    | .res u _, "map" | .res u _, "and_then" | .res _ u, "map_err" => some u
+    | _, _ => none
+  let some input := input | return none
+  let want := if m == "filter" then some Ty.bool else none
+  let item ← c.free.callbackCopy f [input] want s
+  return some (.mk none (var s item.name.text))
+
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
+  if let some arg ← c.payloadCallback? ls r m.text args then
+    return .mk (.method r m [arg]) s
   -- A local function is already a closure variant. Let the receiver decide
   -- whether it is applied here before treating the argument as an escape.
   let g ← get
   let hasCallback := args.any fun
-    | .mk _ (.mk (.path ⟨[x], _⟩) _) => ((lookup x.text ls).bind (fnAt g)).isSome
+    | .mk _ (.mk (.path ⟨[x], _⟩) _) => match lookup x.text ls with
+      | some t => (fnAt g t).isSome
+      | none => (c.free.generic? x.text).isSome
     | .mk _ e => literal e
   if hofs.contains m.text || hasCallback then
     match ← c.infer ls none r with
@@ -1005,7 +1081,20 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | .res u e =>
       return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
-  return .mk (.method r m (← c.args go ls [] args)) s
+  -- Specialize nested calls from the receiver's declared parameters or
+  -- the element and key types of a collection write.
+  let wants ← if args.all (fun a => every c.free.unnamed deep (ofArg a)) then pure [] else do
+    let env ← c.env
+    match (elaborator elabFuel env).inf ls none r, m.text with
+    | .ok (_, .seq t), "push" => pure [some t]
+    | .ok (_, .seq t), "update" => pure [some Ty.int, some t]
+    | .ok (_, .map k v), "update" => pure [some k, some v]
+    | .ok (_, .data d), _ =>
+      let some (owner, _) := nth env.decls d | pure []
+      let some (_, f) := callable (env.funcs ++ env.acts) owner m.text | pure []
+      pure (parameterTypes env owner f (dot := true))
+    | _, _ => pure []
+  return .mk (.method r m (← c.args go ls wants args)) s
 
 def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :
     T (Expr × List (Arm × Option Expr)) := do
@@ -1048,9 +1137,14 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
         ExprKind.map <$> xs.mapM fun (x, y) => do pure (← go c ls a x, ← go c ls b y)
       | .mapOf a b bs => do
         let t := match hint with | some (.map _ t) => some t | _ => none
-        let (bs, ls) ← binders go c ls bs
+        let (bs, ls) ← binders go c ls bs (mapDomainHint hint a bs)
         pure (.mapOf (← go c ls none a) (← go c ls t b) bs)
       | .struct p ts fs base => do
+        let p := match p.segments, ts with
+          | [x], [] =>
+            if x.text == "Self" && !c.owner.isEmpty && (lookup "Self" c.subst).isSome
+            then path x.span c.owner else p
+          | _, _ => p
         let want ← c.fieldWants p
         let fs ← fs.mapM fun (x, e) => match e with
           | some e => do pure (x, some (← go c ls (lookup x.text want) e))

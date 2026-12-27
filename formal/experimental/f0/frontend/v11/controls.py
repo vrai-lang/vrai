@@ -4,7 +4,8 @@
 
 OUT must not exist yet. A source control changes one place in a model that the same run proves
 or loads unchanged. It passes only if the search writes no certificate and the kernel proves
-that the changed source has no verdict. A certificate control changes a certificate that the
+that the changed source has no verdict. For edits that became legal, require an audited safety
+proof at the exact expected scope. A certificate control changes a certificate that the
 same run accepts, and passes only if the kernel proves that the check returns false, or if Lean
 rejects the file with the expected message.
 """
@@ -97,8 +98,11 @@ SOURCES = [
     ("unknown name", VALID, "chosen", "let k = one_of(self.fresh());", "let kk = one_of(self.fresh());", "k"),
     ("two functions of one name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn owner(t: Task) -> Bool {", "ambiguous declaration"),
-    ("question mark inside an expression", VALID, "early",
-     "let k = holder(t)?;\n    Ok({k})", "Ok({holder(t)?})", "expression"),
+    ("an Option question mark in a Result set literal", VALID, "early",
+     "let k = holder(t)?;\n    Ok({k})", "Ok({owner(t)?})", "unknown constructor"),
+    ("a set literal propagating the wrong error type", VALID, "early",
+     "Result<Set<Key>, Int> {\n    let k = holder(t)?;\n    Ok({k})",
+     "Result<Set<Key>, Bool> {\n    Ok({holder(t)?})", "pattern type"),
     ("question mark on another error type", VALID, "early",
      "fn holders(t: Task) -> Result<Set<Key>, Int>", "fn holders(t: Task) -> Result<Set<Key>, Bool>",
      "pattern type"),
@@ -106,19 +110,6 @@ SOURCES = [
      "let k = holder(t)?;\n    Ok({k})", "match holder(t) { Ok(k) => Ok({k}) }", "match is not exhaustive"),
     ("a function with a built-in name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
      "fn one_of(t: Task) -> Bool {", "reserved name"),
-    ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
-     "struct Box { r: Rational }", "unordered element"),
-    ("a set of structs that hold a string", TYPES, "elements", "struct Box { r: Int }",
-     "struct Box { r: String }", "unordered element"),
-    ("a set of structs that hold a rational deeper", TYPES, "elements", "struct Crate { box: Box }",
-     "struct Crate { box: Frac }", "unordered element"),
-    ("a table keyed by a variant that holds a rational", TYPES, "elements", "Low(Int)",
-     "Low(Rational)", "unordered element"),
-    ("a set literal of rational structs", TYPES, "literals", "[Frac { r: Rational::new(1, 2) }]",
-     "{Frac { r: Rational::new(1, 2) }}", "unordered element"),
-    ("a table literal with rational keys", TYPES, "literals",
-     "{ 1 -> Frac { r: Rational::new(1, 2) } }", "{ Frac { r: Rational::new(1, 2) } -> 1 }",
-     "unordered element"),
     ("a variant value in an integer field", CONTROLS / "width_variant.spock", "increases",
      "n: 254u8", "n: u8::Start", "type mismatch"),
     ("one_of annotated with another type", TYPES, "choice", "let x: Int = one_of({1, 2});",
@@ -149,9 +140,6 @@ SOURCES = [
      "self.other == labels::Pc::Cs", "self.other == Cs", "modules: ambiguous name Cs"),
     ("a shared constructor compared with a method result", SHARED, "untracked",
      "self.get() != labels::Pc::Out", "self.get() != Cs", "modules: ambiguous constructor Cs"),
-    ("a shared constructor compared with a call", SHARED, "untracked",
-     "copy(self.other) != labels::Pc::Out", "copy(self.other) != Cs",
-     "modules: ambiguous constructor Cs"),
     ("barriers: one grouped pc missing", SPECS / "barriers.spock", "six",
      "A6 | A7 | A8 | A9 | A10 => B1", "A6 | A8 | A9 | A10 => B1", "match is not exhaustive"),
     ("barriers: last group missing", SPECS / "barriers.spock", "six",
@@ -203,7 +191,6 @@ SOURCES += [
     ("a constraint with a parameter", C, "good", "fn small(self) -> Bool", "fn small(self, y: Int) -> Bool",
      "method signature"),
     ("a constraint without rules", C, "good", "self.x <= 2", "self.x ^ 2 == 0", "operator"),
-    body("strings are elements", 'self.tag.len() != 3', 'self.tag in {"a"}', "lengths_bad", "unordered element"),
     body("a character is a string", "mark: 'a'", 'mark: "a"', "lengths", "type mismatch"),
     body("a float of eight bits", "self.heat < 3.0", "self.heat < 3.0f8", "heats_bad", "operand types"),
     body("a literal of another width", "self.heat < 3.0", "self.heat < 3.0f64", "heats_bad", "operand types"),
@@ -284,7 +271,8 @@ SOURCES += [
     omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
     omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
     omitted("a list instead of a log decoder", "log = [];", "unknown: log"),
-    omitted("a setting that only simulation reads", "inputs = [];", "unknown: inputs"),
+    omitted("a misspelled inputs setting", "input = [];", "unknown: input"),
+    omitted("two inputs settings", "inputs = []; inputs = [];", "models: F0.Models.Error.duplicateEntry"),
     ("a step property that is no property", CONTROLS / "omitted.spock", "empties", "step_properties = [];",
      "step_properties = [3];", "invalid or unsupported: step_properties"),
     ("a declared predicate missing from both invariant lists", CONTROLS / "expect_inductive.spock", "delivery",
@@ -313,34 +301,32 @@ SOURCES += [
     own_ok("an own Ok with the payload of another", "known", "reply: Some(Ok)", "reply: Some(Ok(3))",
            "constructor arguments"),
     own_ok("a match without the own Ok", "answered", "        Ok => true,\n", "", "match is not exhaustive"),
+    own_char("an alias value compared with a character", SMALL, "self.word[i] != 'a'", "operand types"),
+    own_char("a builtin constructor through an alias", SMALL, "Char::from_code(97) == None", "reserved name"),
     ("a bare Some for a source variant", CONTROLS / "option_names.spock", "paired",
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
      "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
-    own_char("a character beside an own Char", SMALL, "self.word[i] != 'a'", "reserved name"),
-    own_char("a string beside an own Char", SMALL, '"ab".len() == 2', "reserved name"),
-    own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "reserved name"),
+    own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "missing field"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
     own_char("an own alias Rational", "type Char = 0..SIZE;",
              "type Char = 0..SIZE;\ntype Rational = 0..SIZE;", "reserved name"),
     own_char("an own variant type Rational", "type Char = 0..SIZE;",
              "type Char = 0..SIZE;\ntype Rational = | Half | Whole;", "reserved name"),
-    own_rational("a built-in rational beside an own Rational", "Rational::new(1, 2) == Rational::new(1, 2)",
-                 "reserved name"),
-    own_rational("an Int made rational beside an own Rational", "Rational::from_int(1) == Rational::from_int(1)",
-                 "reserved name"),
-    own_rational("to_rational beside an own Rational", "self.sum.num.to_rational() == self.sum.num.to_rational()",
-                 "reserved name"),
-    own_rational("a decimal beside an own Rational", "0.5 == 0.5", "reserved name"),
-    own_rational("a decimal for an own Rational", "State { sum: 0.5, seen: {HALF} }", "reserved name",
+    own_rational("a decimal for an own Rational", "State { sum: 0.5, seen: {HALF} }", "type mismatch",
                  "State { sum: HALF, seen: {HALF} }"),
-    own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "reserved name"),
+    own_rational("no builtin constructor through the record", "Rational::new(1, 2) == HALF", "call"),
+    own_rational("no builtin from_int through the record", "Rational::from_int(1) == HALF", "call"),
+    own_rational("a built-in rational beside an own Rational", "Rational::new(1, 2) == Rational::new(1, 2)", "call"),
+    own_rational("an Int made rational beside an own Rational",
+                 "Rational::from_int(1) == Rational::from_int(1)", "call"),
+    own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "call"),
+    own_rational("an own Rational that holds a string",
+                 'den: Int,\n    name: String,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2, name: "a" };',
+                 "missing field", "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
     own_rational("rounding an own Rational", "self.sum.floor() == 0", "method"),
     own_rational("ordering an own Rational", "HALF <= self.sum", "operator"),
-    own_rational("an own Rational that holds a string", 'den: Int,\n    name: String,\n}\n\n'
-                 'const HALF: Rational = Rational { num: 1, den: 2, name: "a" };', "unordered element",
-                 "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
     ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
      "graph identity"),
     ("a model with assumptions only", CONTROLS / "driven.spock", "steady",
@@ -510,7 +496,7 @@ SOURCES += [
            "modules: unresolved name White"),
     nested("one argument too many", ONE, "note: One(White, Black), last", BLACK),
     nested("an argument under a qualified constructor", ONE, "note: Note::One(Black), last", BLACK),
-    aside("an argument of a function", "fn more() -> Bool { same(Black) == parts::Color::White }", BLACK),
+    aside("an extra argument of a function", "fn more() -> Bool { same(Black, Black) == parts::Color::White }", BLACK),
     aside("an argument under a local with the name of a constructor",
           "fn more(One: Int) -> Note { One(Black) }", BLACK),
     # The elements of a set or a list, and the set operators.
@@ -572,12 +558,45 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
+# Former refusals. Check both the reachable states and the scope of the resulting proof.
+SAFE_EDITS = [
+    ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
+     "type Result = | Fine\ntype Signal =", 5, ".full"),
+    ("a decimal beside an own Rational", CONTROLS / "own_rational.spock", "halves", HALVES, "0.5 == 0.5", 3, ".full"),
+    ("to_rational beside an own Rational", CONTROLS / "own_rational.spock", "halves", HALVES,
+     "self.sum.num.to_rational() == self.sum.num.to_rational()", 3, ".full"),
+    ("an argument of a function", CONTROLS / "nested.spock", "steady", "fn dark() ->",
+     "fn same(c: parts::Color) -> parts::Color { c }\nfn more() -> Bool { same(Black) == parts::Color::White }\n"
+     "fn dark() ->", 17, ".full"),
+    ("a string beside an own Char", CONTROLS / "own_char.spock", "words", SMALL, '"ab".len() == 2', 13, ".full"),
+    ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
+     "struct Box { r: Rational }", 1, ".full"),
+    ("a set of structs that hold a string", TYPES, "elements", "struct Box { r: Int }",
+     "struct Box { r: String }", 1, ".full"),
+    ("a set of structs that hold a rational deeper", TYPES, "elements", "struct Crate { box: Box }",
+     "struct Crate { box: Frac }", 1, ".full"),
+    ("a table keyed by a variant that holds a rational", TYPES, "elements", "Low(Int)",
+     "Low(Rational)", 1, ".full"),
+    ("a set literal of rational structs", TYPES, "literals", "[Frac { r: Rational::new(1, 2) }]",
+     "{Frac { r: Rational::new(1, 2) }}", 1, ".full"),
+    ("a table literal with rational keys", TYPES, "literals",
+     "{ 1 -> Frac { r: Rational::new(1, 2) } }", "{ Frac { r: Rational::new(1, 2) } -> 1 }",
+     1, ".full"),
+    ("question mark inside an expression", VALID, "early",
+     "let k = holder(t)?;\n    Ok({k})", "Ok({holder(t)?})", 15, ".full"),
+    ("a setting that only simulation reads", CONTROLS / "omitted.spock", "empties",
+     EMPTIES, f"{EMPTIES}\n    inputs = [];", 4,
+     '(.projected [("inputs", 1), ("inductive", 5), ("step_properties", 6), '
+     '("properties", 7), ("fairness", 8), ("symmetry", 9)] [])'),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
-                 *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined")),
+                 *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
+                                           "words_set")),
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
@@ -596,6 +615,11 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("named_step", "frozen", "violation", ["false", 0]),
         ("runtime", "leaves_range", "violation", ["false", 0]),
         *(("probes", m, "violation", ["fault", 0]) for m in ("in1", "ck", "rem1")),
+        ("shared", "copied", "violation", ["false", 1]),
+        ("shared", "untracked", "violation", ["false", 1],
+         ("a shared constructor compared with a call", "copy(self.other) != labels::Pc::Out", "copy(self.other) != Cs")),
+        ("texts", "lengths_bad", "violation", ["false", 0],
+         ("strings are elements", "self.tag.len() != 3", 'self.tag in {"a"}')),
         ("qualified_self", "stays_shut", "violation", ["false", 0]),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
@@ -789,13 +813,41 @@ def base(source: Path, model: str) -> tuple[str, str, str]:
     return name, "ok" if good else "FAILED", kind
 
 
-def runtime_control(spec: tuple) -> tuple[str, str, str]:
+def safe_edit(name: str, source: Path, model: str, old: str, new: str, states: int, scope: str) -> tuple[str, str, str]:
+    d = OUT / safe_name(name)
+    text = source.read_text()
+    if text.count(old) != 1:
+        return name, "BROKEN", f"{text.count(old)} matches"
+    graph(d, source, text.replace(old, new))
+    found = search(d, model)
+    if found.rpartition("\n")[2].split("\t")[:2] != ["safe", str(states)]:
+        return name, "FAILED", found
+    code, out = lean(d, "Control", loaded(model) + f"""
+def t : Tree := tree% "cert.json"
+theorem root : SafeC graph model {scope} :=
+  safeC_of_safe (safe (p := context.base) (all := t) ⟨kernel_rfl%, kernel_rfl%⟩ kernel_rfl%
+    (kernel_rfl% : clean context.base t t = true))
+""")
+    if code:
+        return name, "FAILED", out[:300]
+    if not audit(d, "root"):
+        return name, "FAILED", "safety proof audit failed"
+    return name, "ok", f"safe, {states} states, {scope}"
+
+
+def runtime_control(file: str, model: str, kind: str, detail: str | list,
+                    edit: tuple[str, str, str] | None = None) -> tuple[str, str, str]:
     """A model that loads, and whose start is a gap or whose run meets a fault."""
-    file, model, kind, detail = spec
     name = f"{file}: {model}"
     source = CONTROLS / f"{file}.spock"
+    src = source.read_text()
+    if edit is not None:
+        name, old, new = edit
+        if src.count(old) != 1:
+            return name, "BROKEN", f"{src.count(old)} matches"
+        src = src.replace(old, new)
     d = OUT / safe_name(name)
-    graph(d, source, source.read_text())
+    graph(d, source, src)
     said = search(d, model)
     found = said.splitlines()[-1].split("\t")
     text = loaded(model)
@@ -1119,8 +1171,9 @@ def main() -> None:
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
-        runs = [pool.submit(runtime_control, s) for s in RUNS]
-        rows = [f.result() for f in bases + sources + runs + witnesses]
+        edits = [pool.submit(safe_edit, *s) for s in SAFE_EDITS]
+        runs = [pool.submit(runtime_control, *s) for s in RUNS]
+        rows = [f.result() for f in bases + sources + edits + runs + witnesses]
         rows += [row for f in proved for row in f.result()] + certificate.result() + meaning.result()
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
