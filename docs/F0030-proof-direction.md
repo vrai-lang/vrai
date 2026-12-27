@@ -177,7 +177,9 @@ hide an earlier failure.
 For a [map indexed by a fixed enumeration](../formal/experimental/f0/frontend/v11_family/README.md#maps-indexed-by-a-fixed-enumeration),
 a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
-constructor in both views.
+constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
+when each fixed key leads to a value whose equality survives restriction
+in both directions.
 
 For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
 the cutoff can include witnesses from every visited element. Lean checks
