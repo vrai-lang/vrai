@@ -2361,3 +2361,39 @@ fn compound_set_emptiness_still_requires_a_size_bound() {
     assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
     assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
 }
+
+#[test]
+fn indexed_record_sets_check_presence_and_length_before_emptiness() {
+    let check = |messages: &str, key: i64, expected: bool| {
+        let source = format!(
+            r#"
+            struct Msg {{ n: Int }}
+            struct State {{ queues: Map<Int, Set<Msg>> }}
+            impl State {{
+                action init() -> State {{ State {{ queues: {{0 -> {messages}}} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.queues[{key}].is_empty() == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let one = "{Msg { n: 1 }}";
+    for (rows, empty) in [("{}", true), (one, false)] {
+        assert_eq!(check(rows, 0, empty), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(one, 0, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check(one, 1, true);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    let huge = "{ Msg { n: i } for i in 0..=9223372036854775806 } | {Msg { n: -1 }}";
+    let (pr, sym) = check(huge, 0, false);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}

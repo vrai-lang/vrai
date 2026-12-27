@@ -5829,16 +5829,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         < I64_CARD_CAP
                 {
                     Bound::TypeOk
-                } else if matches!(coll.kind, ExprKind::Field(..))
+                } else if matches!(self.enc.p.tys[coll.ty.index()], Type::Set(_))
                     // Preserve the refusal for abstract sorts. They do not
                     // have a fixed domain across model instantiations.
                     && !self.enc.p.types.iter().any(|t| matches!(t.kind, TypeDefKind::Abstract))
-                    && matches!(self.enc.p.tys[coll.ty.index()], Type::Set(_))
-                    && matches!(
-                        self.enc.p.tys[k.index()],
-                        Type::Seq(_) | Type::Tuple(_) | Type::Set(_)
-                    )
                     && matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty)
+                    && match (&coll.kind, &self.enc.p.tys[k.index()]) {
+                        (ExprKind::Field(..), Type::Seq(_) | Type::Tuple(_) | Type::Set(_)) => true,
+                        (ExprKind::Index(..), Type::Def(id)) =>
+                            matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Struct(_)),
+                        _ => false,
+                    }
                 {
                     Bound::Injection(k)
                 } else {
