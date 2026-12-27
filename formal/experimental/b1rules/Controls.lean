@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def quantDomainRange : Graph := graph% "quantDomainRange"
+def quantDomainRangeCtx := ((ready quantDomainRange "toggle").get (by decide +kernel)).1
+
+theorem quantDomainRange_translates : Translates quantDomainRange "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantDomainRange "toggle").get (by decide +kernel)) (by rfl')
+theorem quantDomainRange_masked : SourceSem.step quantDomainRangeCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantDomainRange_fault : SourceSem.step quantDomainRangeCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def quantDomainPair : Graph := graph% "quantDomainPair"
 def quantDomainPairCtx := ((ready quantDomainPair "toggle").get (by decide +kernel)).1
 

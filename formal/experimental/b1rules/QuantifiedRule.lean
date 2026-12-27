@@ -403,8 +403,8 @@ def quantifiedAt (fuel : Nat) (test element : Reads) : Reads := fun env e => mat
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.range a b true) _)) _] (.mk [] body _)) _ => do
     guard (quant == .all || quant == .exists_)
-    let (v₁,q₁) ← Extension.read env [] true 127 a
-    let (v₂,q₂) ← Extension.read env [] true 127 b
+    let (v₁,q₁) ← element env a
+    let (v₂,q₂) ← element env b
     guard (v₁.kind == .int)
     guard (v₂.kind == .int)
     guard (decide (q₁.height ≤ (fuel+1)))
@@ -514,16 +514,14 @@ private theorem quantifiedAtCompile {v test element} (body : UnderBinder cs ctx 
 
   next quant x p q a b r k e m sp _ =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-    obtain ⟨_,allowed,⟨v₁,q₁⟩,ha,⟨v₂,q₂⟩,hb,_,ka,_,kb,_,fa,_,fb,bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
+    obtain ⟨_,allowed,⟨v₁,q₁⟩,ha,⟨v₂,q₂⟩,hb,_,ka,_,kb,_,_,_,_,bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
     obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
       cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
     cases eq
     cases (step_eq step).1
     obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
-    obtain ⟨ta,lo⟩ := Extension.compile (mode := .method cs) fields h ha
-      (of_decide_eq_true fa) (w := some .int) (by decide)
-    obtain ⟨tb,hi⟩ := Extension.compile (mode := .method cs) fields h hb
-      (of_decide_eq_true fb) (w := some .int) (by decide)
+    obtain ⟨ta,lo⟩ := domain ha (some .int) (by decide)
+    obtain ⟨tb,hi⟩ := domain hb (some .int) (by decide)
     rw [eq_of_beq ka] at lo
     rw [eq_of_beq kb] at hi
     have seed := h.enter step (.int 0) .int (.inr rfl) []
