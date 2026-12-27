@@ -103,6 +103,8 @@ class Continuation(unittest.TestCase):
     def bind(self, files: list[str], root: Path = corpus["ROOT"]) -> None:
         sources = [[name, sha256((root / name).read_bytes()).hexdigest()] for name in files]
         evidence = [self.receipt["request"], self.receipt["statement"], self.key[1], sources, self.clauses]
+        if "invariants" in self.receipt:
+            evidence.append(self.receipt["invariants"])
         digest = sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         self.receipt["continuation"] = dict(files=files, digest=digest)
 
@@ -141,6 +143,19 @@ class Continuation(unittest.TestCase):
             corpus["parity"](self.key, self.result, dict(self.row, exclusions="fairness@3"))
         with self.assertRaises(AssertionError):
             corpus["parity"](self.key, dict(self.result, engine="induction"), self.row)
+
+    def test_induction_binds_the_proof_route(self) -> None:
+        self.result["engine"] = "induction"
+        self.receipt["invariants"] = "declared"
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, self.row)
+        self.bind([self.key[0]])
+        corpus["parity"](self.key, self.result, self.row)
+        self.receipt["invariants"] = "proposed"
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, self.row)
+        self.bind([self.key[0]])
+        corpus["parity"](self.key, self.result, self.row)
 
     def test_changed_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

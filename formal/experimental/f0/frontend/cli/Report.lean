@@ -874,7 +874,20 @@ def standalone (scope : Scope) : IO (Option (List F0.V11.Instance × F0.V11.Temp
   if (← expanded).isSome || (← hiddenRoles scope).isSome then return none
   return ContinuationStatementV11.read (← source) (← model)
 
+/-- The induction proof needs neither a list of starts nor a reachability tree.
+It currently covers standalone state claims on the original graph. -/
+def symbolicFairness (scope : Scope) : IO (Option (List F0.V11.Instance × F0.V11.Fairness)) := do
+  unless scope.omitted.any (·.1 == "fairness") do return none
+  let .ordinary ← form | return none
+  if (← expanded).isSome || (← hiddenRoles scope).isSome then return none
+  let g ← source
+  let m ← model
+  unless F0.V11.stepFree g m && F0.V11.refineFree g m do return none
+  return ContinuationStatementV11.declaration g m
+
 def continuation (scope : Scope) : IO (Option (List F0.V11.Instance)) := do
+  if ← System.FilePath.pathExists "continuation.symbolic" then
+    return (← symbolicFairness scope).map Prod.fst
   unless ← System.FilePath.pathExists "continuation.json" do return none
   return (← standalone scope).map Prod.fst
 

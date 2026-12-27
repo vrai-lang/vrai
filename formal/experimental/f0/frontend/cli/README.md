@@ -65,11 +65,16 @@ The check cannot establish whether a given system log matches a run. A role list
 that cannot be checked stays omitted or the check stops.
 
 The experimental [standalone fairness claim](../statement_v11/ContinuationStatementV11.lean)
-applies to a finite safety closure with no temporal question or fair refinement.
+applies when no temporal question or fair refinement uses the declaration.
+Lean can check a finite safety closure or use symbolic induction for an
+unconstrained state claim on the original graph. For induction, Lean checks
+each action on the proved state shape and each change against `next`, then
+uses a fair scheduler to construct a continuation.
 The `continuation` field lists the checked fairness instances in source order.
 The driver records the graph's file paths and a digest under `receipt.continuation`.
 The corpus check recomputes it from the request digest, statement, selected model,
-paths and file contents, and those instances. Like the other receipts it is unsigned.
+paths and file contents, those instances and, for induction, the invariant
+source. Like the other receipts it is unsigned.
 For every reachable state, Lean checks that the actions are defined and that
 some legal continuation satisfies all instances together. This does not imply
 that every execution is fair. Without this evidence the safety proof keeps

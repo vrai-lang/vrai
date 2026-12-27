@@ -113,17 +113,24 @@ can miss a reachable branch with no fair future.
 
 Only this evidence removes the fairness occurrence. Every other omission
 remains, and only an empty omission list permits a full result. The finite
-checker reuses the safety closure. A missing witness, a faulty action, an
-empty clause expansion or safety induction alone leaves fairness open.
-The safety verdict stands in each case. The claim establishes consistency
-of the declarations and makes no termination guarantee. The CLI
-`exercise-some` group `continuation` checks the distinction.
+checker reuses the safety closure. For an unconstrained state claim on the
+original graph, [symbolic replay](../formal/experimental/f0/frontend/cli/ContinuationSym.lean)
+can instead use the state shape proved by induction. It checks that every
+fair action is defined and every change it can make is a step of `next`.
+The scheduler serves the first enabled clause and moves it to the back of
+the queue. This gives one fair continuation even for strong fairness.
+
+A missing witness, a faulty action, an empty clause expansion or safety
+induction alone leaves fairness open. The safety verdict stands in each
+case. The claim establishes consistency of the declarations and makes no
+termination guarantee. The CLI `exercise-some` groups `continuation` and
+`symbolic_continuation` check the distinction.
 
 The experimental CLI binds the ordered clause instances to the request,
 statement, model and contents of the entry and each import in the checked
-graph. The corpus check recomputes that digest before removing the exact
-fairness occurrence. This catches stale or swapped evidence in saved
-results. Receipts remain unsigned and rely on the audited checker run.
+graph. For induction it also binds the invariant source. The corpus check
+recomputes that digest before removing the exact fairness occurrence. This
+catches stale or swapped evidence in saved results. Receipts remain unsigned and rely on the audited checker run.
 
 ## Proof scope (approved 26 December 2026)
 

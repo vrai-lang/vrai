@@ -463,6 +463,8 @@ def induct (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filter
   let scope := match asked with
     | some os => Report.scopeOf plan filters os none
     | none => Report.scope plan filters listing.isSome
+  if (← IO.FS.readFile "plain") != "yes" && (← Report.symbolicFairness scope).isSome then
+    write "continuation.symbolic" (toJson true)
   settle scope
   symbolic scope listing asked model
 
@@ -1276,8 +1278,9 @@ def propose : IO Unit := do
   let words := judging && !rewritten && (said found).isSome
   let fair := judging && !rewritten && some' (saidFairly found)
   let bounded := hint.isNull && !filters.isEmpty && !rewritten && (said found).isSome
+  let proposed := (found.getObjVal? "induction").isOk
   -- A symmetry comes first: no other claim covers it, and this one leaves out nothing else that they cover.
-  if hint.isNull && !rewritten && (← IO.FS.readFile "plain") != "yes" then
+  if !proposed && hint.isNull && !rewritten && (← IO.FS.readFile "plain") != "yes" then
     -- If this takes too long, `check.py` asks again without it.
     if (F0.V11.leftOut plan "symmetry") matches .ok (some _) then write "orbit.begun" (toJson true)
     if let some o := Report.orbits g model plan then
@@ -1295,7 +1298,8 @@ def propose : IO Unit := do
   | _, _ =>
     let scope ← least g model plan filters sets (words || bounded) fair
     -- The final settle still requires consent unless a continuation was found.
-    unless scope.omitted.map Prod.fst == ["fairness"] && (← Report.standalone scope).isSome do
+    unless scope.omitted.map Prod.fst == ["fairness"] &&
+        ((← Report.symbolicFairness scope).isSome || (← Report.standalone scope).isSome) do
       settle scope
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
@@ -1305,7 +1309,6 @@ def propose : IO Unit := do
   -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
   -- goes before it, as everywhere. A supplied lasso can witness this even without a state set.
   -- A job for a proposal of the proposer is one too, whatever the size, and has no word on anything else.
-  let proposed := (found.getObjVal? "induction").isOk
   let past := hint.isNull && !rewritten && Report.eligible plan filters && (proposed || (found.getObjVal? "large").isOk)
   -- Such a job replays nothing. The finite route is another job.
   if proposed && !past then refuse "no rule for a proof by induction"

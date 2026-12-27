@@ -1,7 +1,7 @@
 import BehaviorStatementV11
 
 /-!
-# Standalone fairness on a finite closure
+# Standalone fairness from every reachable state
 
 The safety claim is unchanged. In the absence of temporal queries and fair
 requests, account for the declaration by checking the actions and a common
@@ -11,18 +11,24 @@ namespace ContinuationStatementV11
 open Surface F0.V11
 open SourceDraft (Setting Scope)
 
-def read (g : Graph) (m : String) : Option (List Instance × TemporalContext) := do
+/-- Read the clauses without running init. Symbolic certificates bind the
+same state context through the induction proof. -/
+def declaration (g : Graph) (m : String) : Option (List Instance × Fairness) := do
   let .ok (plan, []) := prepare g m | none
   let .ok [] := queries plan | none
   let .ok none := leftOut plan "symmetry" | none
   let .ok (some setting) := leftOut plan "fairness" | none
-  let .ok c := readR g m .finite | none
-  guard (c.standings.all fun x => x.2 ≠ .fair)
   let .ok (env, defs, owner) := scene plan m | none
   let state ← declAt env owner
   let .ok x := readingOf env defs state (some setting) | none
   guard (!x.expansion.instances.isEmpty && x.expansion.vacant.isEmpty)
-  return (x.expansion.instances, ⟨c, x.expansion.fairness, [], []⟩)
+  return (x.expansion.instances, x.expansion.fairness)
+
+def read (g : Graph) (m : String) : Option (List Instance × TemporalContext) := do
+  let (instances, f) ← declaration g m
+  let .ok c := readR g m .finite | none
+  guard (c.standings.all fun x => x.2 ≠ .fair)
+  return (instances, ⟨c, f, [], []⟩)
 
 def remaining (instances : List Instance) (omitted : List Setting) : Option (List Setting) := do
   let first ← instances.head?
