@@ -39,6 +39,42 @@ def main(binary: Path, group: str = "") -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    if group in ("", "recurrence"):
+        source = Path(__file__).resolve().parents[1] / "v11_recurrence/controls.spock"
+        for model, premise in (("finished", "witnessed"), ("separate", "impossible"),
+                               ("implicit_idle", "unknown"), ("siblings", "unknown")):
+            partial = model == "siblings"
+            row = prove(source, model, exit_code=15 if partial else 0)
+            result = row["result"]
+            proof = row.get("conditional_recurrence")
+            need(proof == result["conditional_recurrence"] == result["receipt"]["conditional_recurrence"], row)
+            need(row["request"] == result["receipt"]["request"] == result["confined"]["request"], row)
+            need(result["receipt"]["statement"] == "RecurrenceStatementV11.Claim", row)
+            need(proof["condition"] == "each-guard-eventually-always" and proof["premise"] == premise, row)
+            closed = [(e["position"], e["index"]) for e in result["confined"]["properties"] if not e["open"]]
+            need(closed == [(proof["position"], proof["index"])] and proof["index"] == 0, row)
+            if partial:
+                need(row["status"] == "incomplete" and result["confined"]["properties"][1]["open"], row)
+                need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+            else:
+                need(result["status"] == "verified-full-constrained" and not row["omissions"], row)
+
+        # The human headline must qualify the proof even if the user never reads the JSON below it.
+        text = subprocess.run([binary, "prove", source, "--model", "separate", "--local", "--backend", "kernel"],
+                              capture_output=True, text=True, check=True).stdout.splitlines()[0]
+        need("constrained implication" in text and "each binding" in text and "impossible" in text, text)
+
+        for model in ("common", "stutter", "raw", "blocked", "trapped", "bad_goal", "malformed_guard"):
+            row = prove(source, model, exit_code=15)
+            need(row["status"] == "incomplete" and "conditional_recurrence" not in row, row)
+            result = row["result"]
+            # The fallback certifies safety. Neither the property nor fairness is settled.
+            need(result["status"] == "verified-projected", row)
+            need("conditional_recurrence" not in result and "conditional_recurrence" not in result["receipt"], row)
+            need({item.split("@")[0] for item in row["omissions"]} == {"properties", "fairness"}, row)
+        if group:
+            return
+
     if group in ("", "counterexamples"):
         for filename, model, position in (("retry_delivery", "scheduler_can_refuse", 3),
                                           ("recovery_routes", "recovery_not_inevitable", 2)):
