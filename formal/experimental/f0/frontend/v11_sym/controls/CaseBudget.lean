@@ -70,11 +70,31 @@ private def splitBeforeBinding (j : Job) : IO Unit := do
   unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
     throw (.userError "guard after a split binding did not replay")
 
+-- Three enabled values all lead to the same return. The guard still has
+-- to be defined on the fourth, even though it has no successor there.
+private def sharedGuard (j : Job) : IO Unit := do
+  let domain := Dom.fin [.int 0, .int 1, .int 2, .int 3]
+  let x : Ctx := ⟨⟨[domain], []⟩, []⟩
+  let env := [Sv.cell 0]
+  let enabled := Core.op .mem [.var 0, .lit (.list [.int 0, .int 1, .int 2])]
+  let a := Act.require enabled (.ret yes)
+  let t ← (acting entering x [] budget env a).run j
+  let accepts := check j.T (lands j.c j.h []) noHoles deep x [] budget env
+  unless accepts a t do throw (.userError "shared guard did not replay")
+  if t.splits 0 then throw (.userError "each enabled value repeated the same continuation")
+  let broken := Core.ite enabled yes (.op .head [.list []])
+  if accepts (.require broken (.ret yes)) t then throw (.userError "ignored a fault in the guard")
+  let value := Core.op .eq [.var 0, .lit (.int 0)]
+  let different := Act.require enabled (.ret value)
+  let u ← (acting entering x [] budget env different).run j
+  unless accepts different u do throw (.userError "lost a value-dependent continuation")
+
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
   let j ← Probe.jobOf c h {} {} "step"
+  sharedGuard j
   splitBeforeBinding j
   clauses c
   alternatives j

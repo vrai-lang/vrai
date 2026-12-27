@@ -2097,7 +2097,17 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
-/-- Restore a start proof's frames and diagnostic when choosing another certificate. -/
+/-- Can this tail reach its return without deciding the guard's cell?
+Only look through further guards that already hold. -/
+private def directReturn (p : Prog) (c : Cube) (env : List Sv) : Nat → Act → Bool
+  | n + 1, .ret e => (sev p c n env e matches .ok _)
+  | n + 1, .require e a =>
+    match (sev p c n env e).bind (Sv.truth c) with
+    | .ok true => directReturn p c env n a
+    | _ => false
+  | _, _ => false
+
+/-- Restore frames and the diagnostic when choosing another certificate. -/
 private def saveStart : Make (IO Unit) := do
   let j ← job
   let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
@@ -2169,7 +2179,25 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
     | .fault => closed s!"a guard faults in the {j.phase} obligation"
-    | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
+    | .need w =>
+      unless ← count (← IO.mkRef j.guards) truth x do return ← apart ()
+      -- A finite guard can admit several values with the same return.
+      -- Prove the guard total separately and try the return once under
+      -- its hypothesis. The ordinary split is still available if the
+      -- landing needs that cell or the shared proof fails.
+      if let .split i := w then
+        if j.phase == "step" && s.isEmpty && directReturn (T .model) x.cube env k a then
+          let enabled := ((Move.split i).cases T x).countP fun y => truth y.cube matches .ok true
+          if enabled > 1 then
+            let reset ← saveStart
+            let divided ← IO.mkRef none
+            let shared ← try
+              some <$> withReader (fun j : Job => { j with divided }) (apart ())
+            catch _ => pure none
+            if let some t := shared then
+              if !t.splits i then return t
+            reset
+      branch w "guard"
   | .let_ e a =>
     let r := ev e
     if let .need (.ask _) := r then
