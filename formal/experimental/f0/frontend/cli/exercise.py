@@ -3466,6 +3466,40 @@ print(json.dumps(result))
             assert (plan["branching"], plan["forked"]) == found, (name, plan)
         print("the engine's word on branching time gives no credit", flush=True)
 
+    def loop_steps(self) -> None:
+        """A fair stutter can be repeated. It cannot jump back to the initial state."""
+        source = self.mutate("visits.spock", PRISONER, ("eventually(fn(s: State) { s.announced })",
+                             "all p: Prisoner { always(eventually(fn(s: State) { p in s.has_visited })) }"))
+        job, inputs = self.job("long-loop", source, "three", self.home,
+                               engine=self.exported(source, "three", cwd=self.home))
+        path = job / "temporal.json"
+        temporal = json.loads(path.read_bytes())
+        ways = temporal["properties"]["5.0"]["proof"]["ways"]
+        loop = ways[-1][1]
+        assert len(loop["states"]) == 1
+        loop["states"] *= 2 * check.LOOP_STEPS + 1
+        loop["back"] = 0
+        path.write_text(json.dumps(temporal))
+        # The mutation happened after planning. Exercise the long-loop split
+        # with the new estimate, then corrupt the last step at the same size.
+        plan = json.loads((job / "plan.json").read_bytes())
+        plan["loopSizes"].append([len(ways) - 1, len(loop["states"])])
+        (job / "plan.json").write_text(json.dumps(plan))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        loop["states"][-1] = ways[0][0]
+        path.write_text(json.dumps(temporal))
+        (job / "Verify.olean").unlink()
+        try:
+            check.prove(self.lean, self.lib, job, inputs)
+        except check.Refusal as error:
+            failed = str(error).removesuffix(" failed")
+            assert failed.startswith("Part") and "(kernel)" in (job / f"{failed}.log").read_text(), failed
+            print("invalid last loop step rejected:", error, flush=True)
+        else:
+            raise AssertionError("invalid last loop step accepted")
+        assert not (job / "Verify.olean").exists()
+
     def temporal_suffixes(self) -> None:
         """A large product can fit when its outer always is checked at every reachable state."""
         for source, model, position, count in [
@@ -4870,7 +4904,8 @@ theorem verified""").encode()
                   exercise.constrained_sets, exercise.cap, exercise.large_closure, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
-                  exercise.temporal_boundary, exercise.temporal_slices, exercise.temporal_suffixes, exercise.past, exercise.past_receipts,
+                  exercise.temporal_boundary, exercise.temporal_slices, exercise.loop_steps, exercise.temporal_suffixes,
+                  exercise.past, exercise.past_receipts,
                   exercise.branching, exercise.branching_receipts, exercise.branching_boundary,
                   exercise.chances, exercise.chances_receipts, exercise.chances_boundary,
                   exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,

@@ -252,12 +252,19 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
   | .whole =>
-    -- The driver needs only the locations of suffix proofs to divide the work.
-    -- Keep the complete products and paths in temporal.json for the kernel.
-    let suffixKeys := suffixCandidates.filterMap fun (k, p) =>
-      if (p.getObjVal? "suffixes").isOk then some (F0.V11.occurrenceKey k) else none
+    -- Only hints for dividing replay. Keep the products and actual paths in temporal.json.
+    let suffixes := suffixCandidates.filter fun (_, p) => (p.getObjVal? "suffixes").isOk
+    let suffixKeys := suffixes.map fun (k, _) => F0.V11.occurrenceKey k
+    let loopSizes := suffixes.flatMap fun (_, p) =>
+      let ways := ((p.getObjVal? "ways").bind Json.getArr?).toOption.getD #[]
+      ways.toList.zipIdx.filterMap fun (row, i) => do
+        let loop ← (row.getArrVal? 1).toOption
+        let states ← ((loop.getObjVal? "states").bind Json.getArr?).toOption
+        guard (states.size > 1)
+        return (i, states.size)
     let parts := (startPieces s cert).toList.map fun pieces => ("starts", pieces)
-    let parts := if s.behaving.isSome then ("suffixKeys", toJson suffixKeys) :: parts else parts
+    let parts := if s.behaving.isSome then
+      ("suffixKeys", toJson suffixKeys) :: ("loopSizes", toJson loopSizes) :: parts else parts
     finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>

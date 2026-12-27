@@ -214,6 +214,61 @@ def BehaviorProof.checkAt (c : TemporalContext) (k : Occurrence) (p : BehaviorPr
   | .suffixes ways ps, some j => c.answered j v && c.goesOn ways v && c.suffixChecks j v j.form.conjuncts ps
   | _, _ => false
 
+/-- A single way can contain hundreds of transitions. Expose just those
+steps for separate reductions, including the one back to the head. -/
+def BehaviorProof.loopSteps (p : BehaviorProof) (v : V) : List (V × V) :=
+  match p with
+  | .suffixes ways _ => match ways.find v with
+    | some (.loop l) => l.steps.states
+    | _ => []
+  | _ => []
+
+def BehaviorProof.restAt (c : TemporalContext) (k : Occurrence) (p : BehaviorProof) (v : V) : Bool :=
+  match p, c.at_ k with
+  | .suffixes ways ps, some j => match ways.find v with
+    | some (.loop l) => c.answered j v && (l.stem.isEmpty && l.head.same v &&
+        c.fairness.clauses.all (c.fairness.kept l)) && c.suffixChecks j v j.form.conjuncts ps
+    | _ => checkAt c k p v
+  | _, _ => false
+
+theorem BehaviorProof.of_steps {c k p v}
+    (steps : (loopSteps p v).all (fun e => c.base.goes e.1 e.2) = true)
+    (rest : restAt c k p v = true) : checkAt c k p v = true := by
+  cases p with
+  | products => exact rest
+  | suffixes ways ps =>
+    cases h : c.at_ k with
+    | none => simp [restAt, h] at rest
+    | some j =>
+      cases w : ways.find v with
+      | none => simpa only [restAt, h, w] using rest
+      | some y =>
+        cases y with
+        | step => simpa only [restAt, h, w] using rest
+        | loop l =>
+          simp only [loopSteps, w] at steps
+          simpa only [restAt, checkAt, h, TemporalContext.goesOn, TemporalContext.goesOnWith,
+            w, leads, TemporalContext.fairly, steps, Bool.true_and] using rest
+
+/-- Split the same interval for every property so equal paths can still
+share reductions. The rightmost piece always checks the entire remainder. -/
+theorem BehaviorProof.both {ps : List (Occurrence × BehaviorProof)}
+    {rows : Occurrence × BehaviorProof → List (V × V)} {test : V × V → Bool} (n : Nat)
+    (l : ps.all (fun p => ((rows p).take n).all test) = true)
+    (r : ps.all (fun p => ((rows p).drop n).all test) = true) :
+    ps.all (fun p => (rows p).all test) = true := by
+  refine List.all_eq_true.mpr fun p hp => ?_
+  rw [← List.take_append_drop n (rows p), List.all_append]
+  exact Bool.and_eq_true_iff.mpr ⟨List.all_eq_true.mp l p hp, List.all_eq_true.mp r p hp⟩
+
+theorem BehaviorProof.together (c : TemporalContext) (first : List (V → Bool))
+    (ps : List (Occurrence × BehaviorProof)) (v : V)
+    (rest : (first ++ ps.map (fun p => restAt c p.1 p.2)).all (· v) = true)
+    (steps : ps.all (fun p => (loopSteps p.2 v).all (fun e => c.base.goes e.1 e.2)) = true) :
+    (first ++ ps.map (fun p => checkAt c p.1 p.2)).all (· v) = true := by
+  simp only [List.all_append, Bool.and_eq_true, List.all_map, List.all_eq_true, Function.comp_apply] at *
+  exact ⟨rest.1, fun p hp => of_steps (List.all_eq_true.mpr (steps p hp)) (rest.2 p hp)⟩
+
 def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : BehaviorProof → Bool
   | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
