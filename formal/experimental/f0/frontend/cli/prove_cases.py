@@ -38,11 +38,14 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
+        tickets = stages.with_name("tickets.spock")
         for source, model, axis, anchor, invariant, guard, weakened in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", ""),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
              "require exists k: Job { k in self.issued };"),
+            (tickets, "tickets", "Ticket", "2", "opened_first", "any t in self.opened {",
+             "any t: Ticket { require exists u: Ticket { u in self.opened };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -64,6 +67,16 @@ def main(binary: Path, group: str = "") -> None:
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            choice = "any t in self.opened {"
+            blocked.write_text(tickets.read_text().replace(choice, choice + " require false;"))
+            run = subprocess.run([binary, "check", blocked, "--model", "tickets", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+            refused = prove(blocked, "tickets", "Ticket", exit_code=15)
+            need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 

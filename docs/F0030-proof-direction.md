@@ -161,6 +161,11 @@ For `voucher_life_cycle::three_vouchers`, the acting voucher and a witness
 to a failed invariant suffice. Lean checks fault freedom and the published
 `consistent` invariant for all positive counts, with deadlock checking off.
 
+An action can also [choose a worker from a set](../formal/experimental/f0/frontend/v11_family/README.md#choosing-a-worker-from-a-set).
+Each retained worker must have the same membership on both sides.
+Keeping a chosen worker preserves a branch. In the other direction,
+a deadlock must leave every choice on the smaller view disabled.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

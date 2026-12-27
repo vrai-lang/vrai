@@ -1,0 +1,37 @@
+// An open ticket may be processed. Once all tickets are open,
+// only the choice over the set of open tickets can make progress.
+type Ticket;
+
+struct State {
+    opened: Set<Ticket>,
+    processed: Map<Ticket, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { opened: {}, processed: { t -> false for t: Ticket } }
+    }
+
+    action next(self) -> State {
+        any {
+            any t: Ticket {
+                require !(t in self.opened);
+                Self { ..self, opened: self.opened | {t} }
+            },
+            any t in self.opened {
+                Self { ..self, processed: self.processed.update(t, true) }
+            },
+        }
+    }
+
+    fn opened_first(self) -> Bool {
+        all t: Ticket { self.processed[t] ==> t in self.opened }
+    }
+}
+
+model tickets {
+    type Ticket = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::opened_first];
+}

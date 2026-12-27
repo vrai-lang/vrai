@@ -153,6 +153,24 @@ The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
 
+### Choosing a worker from a set
+
+An action `any t in self.opened` can choose only workers in that set.
+The domain expression must give a set of the varying type on related
+states, with the same membership for each worker kept in the view.
+A fault or gap in the domain must also survive restriction.
+
+To show a step or a failure, keep the chosen worker and the witnesses
+for its branch. To show a deadlock, go the other way. Every choice
+available on the view was also available in the full state, and its
+body must stay idle without keeping any extra workers. The empty set
+offers no choices. This argument uses membership, so enumeration order
+does not matter.
+
+The CLI recipe `prove-cutoff` checks tickets that can be processed
+only once opened. Allowing any open ticket to authorize a different
+one violates the invariant at two tickets.
+
 ### Counting the members of an atom set
 
 For a set of the varying type, restriction keeps a subset of the old
