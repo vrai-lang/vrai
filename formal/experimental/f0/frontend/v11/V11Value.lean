@@ -212,6 +212,16 @@ def toSet : List V → List V
   | [] => []
   | v :: vs => insert v (toSet vs)
 
+/-- Use the same right-to-left insertions without a stack frame per input. -/
+private def toSetTR (vs : List V) : List V := vs.foldr insert []
+
+@[csimp] private theorem toSet_eq_toSetTR : toSet = toSetTR := by
+  funext vs
+  unfold toSetTR
+  induction vs with
+  | nil => rfl
+  | cons v vs ih => rw [toSet, List.foldr_cons, ih]
+
 def Ascending : List V → Prop
   | [] => True
   | v :: vs => (∀ w ∈ vs, V.cmp v w = .lt) ∧ Ascending vs

@@ -9,3 +9,7 @@ readers old new out lean dump:
 # Put each old limit back in turn, and require that the models of ../limits.spock notice. `build` has V11Search.
 mutations build out lean dump:
     python3 -B mutate.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# A large set comprehension and a fault in its last element. The build needs V11Search.
+comprehension build lean dump:
+    "{{dump}}" comprehension.spock | LEAN_PATH="{{build}}/lib" "{{lean}}" -s65536 --run Starts.lean 131073
