@@ -376,6 +376,63 @@ model m {
 }
 
 #[test]
+fn empty_sequence_prestate_exposes_partial_operations() {
+    let program = load_spec("history_read_index.spock", Some("flat"));
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_millis(1600),
+        no_cache: true,
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected unsafe evaluation, got {report:#?}");
+    };
+    for operation in ["head of an empty sequence", "tail of an empty sequence"] {
+        assert!(
+            failures.iter().any(|f| {
+                f.kind == ObligationKind::WellDefined
+                    && f.target == operation
+                    && f.cti.pre.as_ref().is_some_and(|s| {
+                        s.fields
+                            .iter()
+                            .any(|v| matches!(v, spock_ir::Value::Seq(xs) if xs.is_empty()))
+                    })
+            }),
+            "{operation}: {report:#?}"
+        );
+    }
+}
+
+#[test]
+fn empty_sequence_case_keeps_nonempty_element_and_invariant_checks() {
+    let source = r#"
+struct State { xs: Seq<0..=2> }
+impl State {
+    action init() -> State { State { xs: [] } }
+    action invalid(self) -> State { Self { xs: [1, 9] } }
+    action fill(self) -> State { Self { xs: [1, 2] } }
+    fn empty(self) -> Bool { self.xs.is_empty() }
+}
+model invalid { init = State::init; next = State::invalid; deadlock = false; }
+model good { ..invalid; next = State::fill; }
+model wrong { ..good; invariants = [State::empty]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in
+        [("invalid", ObligationKind::StepType), ("wrong", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn rejects_out_of_range_intermediate_expressions_in_prove() {
     let spec = r#"
 struct State { s: Set<0..=3>, m: Map<0..=3, Int> }

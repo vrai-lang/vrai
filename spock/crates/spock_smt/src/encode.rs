@@ -1290,11 +1290,18 @@ impl<'p> Encoder<'p> {
                 if !self.ty_needs_typeok(*e) {
                     "true".to_owned()
                 } else {
-                    format!(
+                    let bounded = format!(
                         "(forall ((__i Int)) (=> (and (<= 0 __i) (< __i (seq.len {var}))) \
                          (typeok_{} (seq.nth {var} __i))))",
                         e.0
-                    )
+                    );
+                    if self.standard_smt {
+                        bounded
+                    } else {
+                        // No valid index exists in the empty sequence. Make this case
+                        // explicit so Z3 can exhibit it without instantiating the bound.
+                        format!("(or (= {var} (as seq.empty {})) {bounded})", self.sort(ty))
+                    }
                 }
             }
             Type::Map(k, v) => {
