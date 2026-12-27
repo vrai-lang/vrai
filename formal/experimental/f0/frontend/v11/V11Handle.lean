@@ -232,7 +232,7 @@ structure World where
   observers : List String
   /-- Actions that no setting or function of this model can reach. -/
   unused : List String
-  /-- Outside declarations whose types no model or spec can reach. -/
+  /-- Unreached outside declarations and uncalled inherent methods on handlers. -/
   dormant : List String
   /-- Whether a named choice domain is known to contain a value in this model. -/
   inhabited : TypeExpr → Bool
@@ -905,6 +905,10 @@ def dormantOf (items : List Item) (owner : String) (handlers : List String) : Li
       for f in i.items do
         if i.traitPath.isSome || i.ty.text == owner || handlers.contains i.ty.text then
           roots := ofFn f ++ roots
+          -- Keep the body as a root even when nothing calls the method.
+          -- A name reached through another handler or a helper is not dormant.
+          if i.traitPath.isNone && handlers.contains i.ty.text then
+            pending := (f.name.text, []) :: pending
         else
           pending := (f.name.text, .type (.mk (.path ⟨[i.ty], i.span⟩ []) i.span) :: ofFn f) :: pending
     | .fn f => pending := (f.name.text, ofFn f) :: pending
@@ -1018,10 +1022,15 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
         ensure (i.typeParams.isEmpty && i.tyArgs.isEmpty) s!"generic impl {w.owner}"
         checkAll w.client i.items
       else do
-        ensure ((w.plainImpls.lookup i.ty.text).isNone && !w.bindings.any fun b =>
+        let restricted := (w.plainImpls.lookup i.ty.text).isSome || w.bindings.any fun b =>
           b.handler == i.ty.text && w.traits.any fun t =>
-            t.name.text == b.effect && (t.keyword == .trait || t.items.any (·.isSpec)))
-          s!"inherent methods beside a trait or spec read on {i.ty.text}"
+            t.name.text == b.effect && (t.keyword == .trait || t.items.any (·.isSpec))
+        if restricted then
+          ensure (i.items.all fun f =>
+            f.kind == .fn && !f.isSpec && f.selfParam.any (·.mode == .borrow) &&
+            w.dormant.contains f.name.text &&
+            w.traits.all fun t => t.items.all (·.name.text != f.name.text))
+            s!"inherent methods beside a trait or spec read on {i.ty.text}"
         if w.handlers.contains i.ty.text then
           clean i.ty.text (w.inside i.ty.text) (i.items.flatMap ofFn)
         else

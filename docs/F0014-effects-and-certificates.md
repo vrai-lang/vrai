@@ -75,6 +75,12 @@ For both effects and plain traits, a declared `&self` read borrows the current i
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
 
+A handler with a plain trait or spec read can also declare an unused
+inherent `fn(&self)`. The experimental reader still checks its body.
+It refuses the method if a trait declares the same name, the reference
+walk reaches that name, or the walk is incomplete. The trait slot
+exposes only declared operations.
+
 A client action in experimental f0 can bind the state returned by another
 action, alone or paired with data. Binding the whole state moves every
 instance to the new name. Earlier names can still supply data fields. Only
