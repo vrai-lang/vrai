@@ -2485,3 +2485,40 @@ fn recursive_sequence_traversal_requires_the_exit_on_every_step() {
     assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
     assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
 }
+
+#[test]
+fn recursive_frontier_requires_an_empty_exit_even_through_a_helper() {
+    let check = |edges: &str, expected: &str| {
+        let source = format!(
+            r#"
+            type Node = 1..=5;
+            fn visit(edges: Set<(Node,Node)>, todo: Set<Node>) -> Set<Node> {{
+                if todo.is_empty() {{ {{}} }} else {{
+                    let more = {{ v for v: Node if exists u in todo {{ (u,v) in edges }} }};
+                    more | visit(edges, more)
+                }}
+            }}
+            fn reach(edges: Set<(Node,Node)>) -> Set<Node> {{ visit(edges, {{1}}) }}
+            struct State {{ ok: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ ok: true }} }}
+                action next(self) -> State {{ Self {{ ..self, ok: reach({edges}) == {expected} }} }}
+                fn valid(self) -> Bool {{ self.ok }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::valid]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 2, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let acyclic = "{(1,2),(1,3),(2,4)}";
+    assert_eq!(check(acyclic, "{2,3,4}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(acyclic, "{2,3}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{(1,2),(2,1)}", "{1,2}");
+    assert!(matches!(pr, ProveOutcome::Unknown { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Unknown { .. }), "{sym:?}");
+}

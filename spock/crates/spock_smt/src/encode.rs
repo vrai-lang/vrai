@@ -3896,13 +3896,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     && self.eval_mode == EvalCheckMode::Checked
                     && !self.scope.iter().any(|s| matches!(s, ScopeFrame::Bound(..)))
                     && let ExprKind::If { cond, then, otherwise } = &callee.body.kind
-                    && matches!(&then.kind, ExprKind::Seq(xs) if xs.is_empty())
                 {
                     let mut step = otherwise.as_ref();
                     while let ExprKind::Let { body, .. } = &step.kind {
                         step = body;
                     }
-                    if matches!(step.kind, ExprKind::Binary(BinOp::Concat, ..)) {
+                    if matches!((&then.kind, &step.kind),
+                        (ExprKind::Seq(xs), ExprKind::Binary(BinOp::Concat, ..))
+                        | (ExprKind::Set(xs), ExprKind::Binary(BinOp::Union, ..)) if xs.is_empty())
+                    {
                         self.enc.recursive_calls_left -= 1;
                         return self.inline_call_with(*fid, args, |inner, body| {
                             if let Some(rest) = left.checked_sub(1) {
@@ -6548,7 +6550,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             enc: self.enc,
             locals: &f.locals,
             countdown: None,
-            traversal_left: None,
+            // This helper is nonrecursive. A traversal below it shares
+            // the caller's remaining budget and guarded exit checks.
+            traversal_left: self.traversal_left,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
