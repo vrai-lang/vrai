@@ -108,7 +108,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
     smallest of the trees at a depth has `(states + 1) / 2 ^ depth - 1` states. It is split only
-    if that is more than a grain, because `table` names nothing below one. -/
+    if that is more than a grain. The table can split the proofs further inside each file. -/
 partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
   let seconds := ms.toFloat * rate
   let each := max 2.5 (min 8 (seconds / 48))
@@ -972,7 +972,10 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
       unless word j.at_ == "holds" do continue
       match F0.V11.Search.responsesQ c states j searchable arcs with
       | .ok ds => pending := (j.at_, ds) :: pending
-      | .error e => gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
+      | .error e =>
+        if let some ds := F0.V11.Search.groupedResponsesQ c states j searchable arcs then
+          pending := (j.at_, ds) :: pending
+        else gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
     if pending.isEmpty then
       return ← skipped (String.intercalate ", " (noSearch states.length :: gaps.reverse)) c.standings
     let some ways := F0.V11.Search.routesQ searchable arcs c states
@@ -998,7 +1001,13 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     match F0.V11.Search.judgeQ c trails states ways j with
     | .holds p =>
       let size := (p.dead.map (·.arcs.length)).sum
-      if size ≤ arcs then kept := kept ++ [(j.at_,p.toJson)]
+      -- A small table can still have many edges per state. Keep the
+      -- concrete continuation and replace only an oversized reply product.
+      let fits :=
+        if size ≤ arcs then some p.dead
+        else if word j.at_ == "holds" then F0.V11.Search.groupedResponsesQ c states j searchable arcs
+        else none
+      if let some ds := fits then kept := kept ++ [(j.at_, (F0.V11.KeptQ.mk p.ways ds).toJson)]
       else gaps := s!"{at_}: constrained temporal certificate has {size} arcs, limit {arcs}" :: gaps
     | .broken tr => return ← certifyWithin (claim (.broken j.at_ tr))
     | .refuted l => return ← certifyWithin (claim (.refuted j.at_ l))
@@ -1250,10 +1259,11 @@ def assume (c : F0.V11.AssumeContext) : IO Unit := do
 def propose : IO Unit := do
   if let some (read, _) ← Report.expanded then write "graph.json" (Surface.encGraph read)
   let model ← Report.model
-  let form ← match Report.formOf (← Report.source) model with
+  let source ← Report.source
+  let form ← match Report.formOf source model with
     | .ok form => pure form
     | .error (.admission why) => refuse s!"unsupported source: {why}"
-    | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
+    | .error why => refuse s!"unsupported source: {F0.V11.Search.describeIn source why}"
   if let .assumptions c := form then return ← assume c
   -- The proof is about another graph than the source. Its claim covers the steps and every request, or there is none.
   let rewritten := (← Report.composed).isSome
@@ -1336,10 +1346,11 @@ def propose : IO Unit := do
     if let .ok (q :: qs) := F0.V11.queries plan then
       let why := unread plan model "no temporal answer supplied for replay" ((q :: qs).map (·.at_)) false
       selectionNote why ([] : List (Occurrence × F0.V11.AskedT))
+  let describe := if rewritten then F0.V11.Search.describe else F0.V11.Search.describeIn g
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
-      let why := F0.V11.Search.describe why
+      let why := describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
   let states : Subject := { graph := g, model, plan, filters, context := c, steps := none }
   -- A claim that leaves the step properties out, and says so. It leaves every request open too, because a
@@ -1352,6 +1363,6 @@ def propose : IO Unit := do
     replay states limit hint found untried narrower
   else match F0.V11.readS g model with
     | .ok s => replay (← subject g model plan filters s) limit hint found untried narrower
-    | .error why => narrower (F0.V11.Search.describe why)
+    | .error why => narrower (describe why)
 
 end Select

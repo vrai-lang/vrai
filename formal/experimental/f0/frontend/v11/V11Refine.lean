@@ -185,7 +185,7 @@ def scene (plan : Plan) (m : String) : Load (Env × Defs × String) := do
     (← listAt es "assumptions").mapM fun e => match SourceSem.bare e with
       | some f => functionNamed env "" f.text
       | none => throw (.frame "assumption name")
-  let linked ← Load.of (link env (asms.map (false, ·)))
+  let linked ← Load.of (linkModel env (asms.map (false, ·)))
   assumptions { linked with defs } 0 asms
   return (env, defs, o.text)
 

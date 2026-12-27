@@ -109,7 +109,7 @@ def loadA (all : List Item) (es : List ModelEntry) (q : Asked) : Load AssumeCont
   let defs ← Load.of (defsOf env)
   constBounds defs gs env.consts
   let as ← Load.of (bindFrom env q.position 0 q.names)
-  let linked ← Load.of (link env (rootsA as))
+  let linked ← Load.of (linkModel env (rootsA as))
   return ⟨{ linked with defs }, as, q.expect⟩
 
 /-- The entry point for models that check only their assumptions. It links and composes as `prepare` does, and
@@ -476,7 +476,7 @@ theorem readA_reads {g m c} (h : readA g m = .ok c) : ∃ q env, ReadsA g m c q 
   obtain ⟨linked', table, h⟩ := Load.bind_ok h
   cases h
   exact ⟨q, env, ⟨linked, flat, items, es, found, asked, ofRes_ok items', gs, scope⟩, Load.of_ok named,
-    ⟨defs, linked', Load.of_ok types, Load.of_ok table, rfl⟩, rfl⟩
+    ⟨defs, linked', Load.of_ok types, linkModel_link (Load.of_ok table), rfl⟩, rfl⟩
 
 theorem bindFrom_ok {env i} : ∀ {k xs as}, bindFrom env i k xs = .ok as → as.map (·.name) = xs ∧
     as.map (·.at_) = (List.range' k xs.length).map (⟨i, ·⟩) ∧ ∀ a ∈ as, functionNamed env "" a.name = .ok a.pred
@@ -834,8 +834,9 @@ theorem readC_init {g m d} (h : readC g m = .ok d) : ∃ linked flat items es k 
         exact ⟨same ▸ (List.mem_filter.mp hi).1, name⟩
       · cases eq
     · cases eq
-  exact ⟨linked, flat, items', es, k, v, s, found, name,
-    among f (by simp [one]) model inside.1 inside.2 _ (List.mem_filter.mp mem).1⟩
+  obtain ⟨original, before⟩ := StateRoot.source_setting mem
+  exact ⟨linked, flat, items', es, k, original, s, found, name,
+    among f (by simp [one]) model inside.1 inside.2 _ (List.mem_filter.mp before).1⟩
 
 theorem forM_mem {α} {f : α → Except String Unit} : ∀ {xs : List α}, xs.forM f = .ok () → ∀ x ∈ xs, f x = .ok ()
   | [], _, _, h => by cases h

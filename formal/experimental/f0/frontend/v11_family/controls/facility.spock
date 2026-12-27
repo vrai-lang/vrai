@@ -1,0 +1,38 @@
+// The facility must stay open while anyone is inside.
+type Worker;
+type Room = | Hall | Lab
+
+struct State {
+    inside: Map<Worker, Set<Room>>,
+    open: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { inside: {w -> {} for w: Worker}, open: true }
+    }
+
+    action enter(self, w: Worker) -> State {
+        require self.open;
+        Self { ..self, inside: self.inside.update(w, {Hall}) }
+    }
+
+    action leave(self, w: Worker) -> State {
+        Self { ..self, inside: self.inside.update(w, {}) }
+    }
+
+    action next(self) -> State {
+        any w: Worker { self.enter(w), self.leave(w) }
+    }
+
+    fn occupied(self) -> Bool {
+        all w: Worker { !self.inside[w].is_empty() ==> self.open }
+    }
+}
+
+model facility {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::occupied];
+}

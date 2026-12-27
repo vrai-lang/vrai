@@ -218,6 +218,16 @@ def stateType (g : Graph) (m : String) : Except String (Env × Ty) := do
   let some d := declAt env owner.text | throw "state"
   pure (env, .data d)
 
+/-- Skeleton names follow fields from the root state. Keep the original path for
+nested cells and point to the declaration of the field that contains them. -/
+private def fieldFailure (g : Graph) (env : Env) (t : Ty) (reason : String) : Option String := do
+  let [file] := g.files | none
+  let .data d := t | none
+  let (owner, .struct fields) ← env.decls[d]? | none
+  let rest ← reason.dropPrefix? "no skeleton for s."
+  let field ← fields.find? (fun f => f.name.text == (rest.takeWhile fun c => c != '.' && c != '[').toString)
+  return s!"{reason}, field {owner}.{field.name.text} at {file.path} byte {field.span.lo}"
+
 /-- Candidate values by field position for types that cannot be listed.
 The shape is still an invariant to prove at every start and successor. -/
 abbrev Domains := List (List Nat × List V)
@@ -325,7 +335,28 @@ def membershipKeys (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
     return rows.flatMap fun row => cols.map fun col => V.con 0 (row ++ col)
   constantMembers env cap e
 
+/-- In an invariant like `all r { all k { k in self.sent[r] ... } }`, a
+single row gets a separate obligation per member. A subset test likewise
+checks each member of its left operand against the right. A field path
+ends in 0 for the value of a map. -/
+private partial def memberReads (state : Nat) : Core → List (List Nat)
+  | .op .mem [.var k, .op .get [.op (.proj f) [.var s], .var r]] =>
+    if s == state && k < r && r < s then [[f, 0]] else []
+  | .op .subset [.op .get [.op (.proj f) [.var s], .var r], rhs] =>
+    let rest := memberReads state rhs
+    if s == state && r < s then [f, 0] :: rest else rest
+  | .ite a b c => memberReads state a ++ memberReads state b ++ memberReads state c
+  | .all a b | .exists_ a b | .let_ a b => memberReads state a ++ memberReads (state + 1) b
+  | .op _ args | .call _ args => args.flatMap (memberReads state)
+  | _ => []
+
+def memberRows (p : Program) : List (List Nat) :=
+  p.invariants.flatMap fun f => match nth p.prog.funcs f with
+    | some e => memberReads 0 e
+    | none => []
+
 structure Skeleton where
+  byMember : List (List Nat) := []
   observed : Domains := []
   doms : Array Dom := #[]
   facts : Array Atom := #[]
@@ -586,14 +617,13 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     if let some (a, b) := wideRange cap e then return ← slots cap (slotCell (.range a b))
     let rows := rowFields env cap e true
     if let some fields := boundedRows rows then return ← slots cap (rowSlot fields)
-    match valuesOf env cap t, membershipKeys env cap e with
-    | none, some us => do
-      membership us
-    | none, none => do
-      if let some fields := rows then return ← slots cap (rowSlot fields)
-      let some us := candidate | throw s!"no skeleton for {name}"
-      membership us
-    | some _, _ => flat ()
+    -- A map update often changes one member of one row. Keep that bit
+    -- independent even when the whole row fits in a powerset cell.
+    if !(← get).byMember.contains path && (valuesOf env cap t).isSome then return ← flat ()
+    if let some us := membershipKeys env cap e then return ← membership us
+    if let some fields := rows then return ← slots cap (rowSlot fields)
+    let some us := candidate | throw s!"no skeleton for {name}"
+    membership us
   | .seq e, _ => do
     fix e
     -- A single word describes all its prefixes. This does not allocate any slots.
@@ -798,7 +828,9 @@ def declaredFacts (h : Hint) : Hint := Id.run do
 structure Row where
   k : Int
   ts : List (Int × Nat)
-  weights : List Nat
+  /-- Only a positive constant row needs its derivation. Share the
+  weights of a parent used more than once in that derivation. -/
+  weights : Thunk (List Nat)
 
 def Row.join (p q : Row) (i : Nat) : Option Row := do
   let coef := fun (r : Row) => (r.ts.find? (·.2 == i)).map (·.1)
@@ -809,17 +841,41 @@ def Row.join (p q : Row) (i : Nat) : Option Row := do
   let g := Nat.gcd m n
   let (m, n) := (m / g, n / g)
   let s := (Atom.scale m ⟨p.k, p.ts⟩).add (Atom.scale n ⟨q.k, q.ts⟩)
-  some ⟨s.k, s.ts, List.zipWith (fun x y => m * x + n * y) p.weights q.weights⟩
+  let (left, right) := (p.weights, q.weights)
+  some ⟨s.k, s.ts, ⟨fun _ => List.zipWith (fun x y => m * x + n * y) left.get right.get⟩⟩
+
+/-- For a large system, index bounds by the entire ordered term list.
+Keep the original position on ties. A stronger bound takes a new position,
+so reversing the surviving rows preserves the elimination order. -/
+private def indexedRows (rows : List Row) : List Row := Id.run do
+  let mut best : Std.HashMap (List (Int × Nat)) (Int × Nat) := {}
+  let mut kept : Array (Option Row) := #[]
+  for r in rows do
+    if r.ts.isEmpty then continue
+    if let some (k, i) := best[r.ts]? then
+      if k ≥ r.k then continue
+      kept := kept.setIfInBounds i none
+    best := best.insert r.ts (r.k, kept.size)
+    kept := kept.push (some r)
+  return kept.foldl (fun rs r => match r with | some x => x :: rs | none => rs) []
 
 /-- Fourier and Motzkin's elimination. The bounds of a finite cell need no weight, because
 `Cube.refutes` takes them into account. -/
 partial def eliminate (rows : List Row) : Option (List Nat) :=
   match rows.find? fun r => r.ts.isEmpty && r.k > 0 with
-  | some r => some r.weights
+  | some r => some r.weights.get
   | none =>
-    let rows := (rows.filter (!·.ts.isEmpty)).foldl (init := ([] : List Row)) fun kept r =>
-      if kept.any fun s => sameTerms s.ts r.ts && s.k ≥ r.k then kept
-      else r :: kept.filter fun s => !(sameTerms s.ts r.ts && s.k ≤ r.k)
+    -- Keep one row per term list, preserving the first witness on ties.
+    -- A new term list can share the whole tail. Only a stronger bound
+    -- needs to remove the old row before moving to the front.
+    -- A short list costs less to scan than to index. Both paths keep every winning row.
+    let rows := if rows.length > 64 then indexedRows rows else
+      rows.foldl (init := ([] : List Row)) fun kept r =>
+        if r.ts.isEmpty then kept else
+        let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
+        match kept.find? matchesRow with
+        | none => r :: kept
+        | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
     -- and keep first occurrence order, which breaks ties between equal costs.
     let (cells, counts) := Id.run do
@@ -862,7 +918,7 @@ partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Opti
       let best := (List.range m).foldl (init := (none : Option (Rat × Nat × Nat))) fun best (i : Nat) =>
         let a : Rat := (rows[i]!)[j]!
         if a ≤ 0 then best else
-        let q : Rat := rhs[i]! / a
+        let q : Rat := if rhs[i]! == 0 then 0 else rhs[i]! / a
         match best with
         | some (p, b, _) => if q < p || q == p && basis[i]! < b then some (q, basis[i]!, i) else best
         | none => some (q, basis[i]!, i)
@@ -870,13 +926,18 @@ partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Opti
       | none => none
       | some (q, _, i) =>
         let a := (rows[i]!)[j]!
-        let pivot := (rows[i]!).map (· / a)
+        let pivot := (rows[i]!).map fun x => if x == 0 then x else x / a
         let less := fun (f : Rat) (r : Array Rat) => if f == 0 then r else r.mapIdx fun k x =>
           let p := pivot[k]!
           if p == 0 then x else x - f * p
         let rows' := rows.mapIdx fun k r => if k == i then pivot else less r[j]! r
+        let cost' := less cost[j]! cost
+        let basis' := basis.set! i j
+        -- A zero ratio changes the basis and costs, but the pivot's
+        -- right-hand side is already zero and every multiple stays zero.
+        if q == 0 then go rows' rhs cost' total basis' else
         let rhs' := rhs.mapIdx fun k b => if k == i then q else b - (rows[k]!)[j]! * q
-        go rows' rhs' (less cost[j]! cost) (total - cost[j]! * q) (basis.set! i j)
+        go rows' rhs' cost' (total - cost[j]! * q) basis'
   go rows rhs cost (rhs.foldl (· + ·) 0) ((List.range m).toArray.map (n + ·))
 
 /-- The columns that such numbers use, found with floating point numbers. Each row ends with its right-hand side. -/
@@ -943,8 +1004,11 @@ def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
   let marked := (marks.map (·.2.1)).eraseDups.filterMap fun j => match nth c.doms j with
     | some (.fin us) =>
       let own := marks.filter (·.2.1 == j)
-      some (us.map fun u => facts.map fun f =>
-        own.foldl (fun (s : Int) (i, _, vs) => if F0.V11.mem u vs then s + coef f i else s) 0)
+      -- Membership depends on the cell value alone. One value can
+      -- activate several marks, each with its own coefficient per fact.
+      some (us.map fun u =>
+        let active := own.filterMap fun (i, _, vs) => if F0.V11.mem u vs then some i else none
+        facts.map fun f => active.foldl (fun s i => s + coef f i) 0)
     | _ => none
   let groups := (plain ++ marked).map (·.eraseDups)
   let g := groups.length
@@ -965,7 +1029,16 @@ def contradictionBy (c : Cube) : Option (List Nat) := do
   let facts := (c.facts.zipIdx.filterMap fun (f, i) => if f.k ≤ -2 ^ 32 then none else
     some ({ f with k := min f.k (2 ^ 20) }, i)).toArray
   let (width, rows) := system c (facts.map (·.1))
-  let cols ← support width (rows.toArray.map fun r => FloatArray.mk (r.map Float.ofInt))
+  -- Most coefficients, including the unused slack columns, are zero.
+  -- Start from the same packed zero row and write only the nonzero entries.
+  let zero := FloatArray.mk (Array.replicate (width + 1) (Float.ofInt 0))
+  let pack := fun (r : Array Int) => Id.run do
+    let mut out := zero
+    for h : i in [:r.size] do
+      let a := r[i]
+      if a != 0 then out := out.set! i (Float.ofInt a)
+    return out
+  let cols ← support width (rows.toArray.map pack)
   let used := (List.range facts.size).filter cols.contains |>.toArray.filterMap fun i => facts[i]?
   let (width, rows) := system c (used.map (·.1))
   let y ← nonneg width (rows.toArray.map fun r => (r.extract 0 width).map fun (a : Int) => (a : Rat))
@@ -993,9 +1066,9 @@ def contradiction (c : Cube) : Option (List Nat) :=
       | some (.fin [v]) => (k + a * num v, keep)
       | _ => (k, (a, j) :: keep)
     if ts.isEmpty && k ≤ 0 then none else
-      some (Row.mk k ts ((List.range n).map fun j => if i == j then 1 else 0))
+      some (Row.mk k ts ⟨fun _ => (List.range n).map fun j => if i == j then 1 else 0⟩)
   let cells := (rows.flatMap fun f => f.ts.map (·.2)).eraseDups
-  let zero := List.replicate n 0
+  let zero : Thunk (List Nat) := ⟨fun _ => List.replicate n 0⟩
   let finite := cells.flatMap fun i => match nth c.doms i with
     | some (.fin vs) => [(overDomain 1 vs).map fun h => Row.mk (-h) [(1, i)] zero,
         (overDomain (-1) vs).map fun h => Row.mk (-h) [(-1, i)] zero].filterMap id
@@ -1028,12 +1101,21 @@ inductive SourceTest where
   | guarded (i : Nat) (v : V) (h : Hyp)
   | full (h : Hyp)
 
+/-- Reuse the hash across lookup, insertion and table growth. Equality
+still compares the entire cube, including the order of its facts. -/
+structure SourceKey where
+  code : UInt64
+  cube : Cube
+  deriving BEq
+
+instance : Hashable SourceKey := ⟨(·.code)⟩
+
 /-- Scoped to a single step search. The last `count` hypotheses are the source invariant.
 The same cube can recur in different action arms and in the assertions on that source. -/
 structure SourceChecks where
   count : Nat
   tests : List SourceTest
-  saved : IO.Ref (Std.HashMap Cube (Option Move))
+  saved : IO.Ref (Std.HashMap SourceKey (Option Move))
 
 structure Job where
   checks : Option SourceChecks := none
@@ -1200,12 +1282,13 @@ def dead (x : Ctx) : Make (Option Move) := do
   let some checks := j.checks | return disproved x.cube x.hyps (Hyp.refuted j.T x.cube)
   let n := x.hyps.length - checks.count
   if let some i := (x.hyps.take n).findIdx? (Hyp.refuted j.T x.cube) then return some (.vacuous i)
-  let d ← match (← checks.saved.get)[x.cube]? with
+  let key : SourceKey := ⟨hash x.cube, x.cube⟩
+  let d ← match (← checks.saved.get)[key]? with
     | some d => pure d
     | none => do
       let d := disproved x.cube checks.tests (SourceTest.refuted j.T x.cube)
       -- Bound storage by the existing case budget. Eviction only repeats work.
-      checks.saved.modify fun old => if old.size ≥ j.limit then {} else old.insert x.cube d
+      checks.saved.modify fun old => if old.size ≥ j.limit then {} else old.insert key d
       pure d
   match d with
   | some (.vacuous i) => return some (.vacuous (i + n))
@@ -1369,18 +1452,19 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     if s.wanted c want then .ok true else if want.isNone then undecided c [s] else
       (s.truth c).bind fun _ => .ok false
   let quick := fun (k : Nat) => do pure ((← casesUpTo k leaf x).map Case.total)
-  -- The flat trial repeats bindings and tries to refute branches before
-  -- learning from the hypotheses. In either case start with the parts.
-  -- A failed decomposition still gets the ordinary case search below.
+  -- A flat trial across independent conjuncts or rows builds their
+  -- Cartesian product. Open the call and try the parts first when
+  -- reassembling a source assertion. Keep the flat fallback below.
   let learn := j.learns && want.isSome
-  if learn || (e matches .let_ ..) then
+  let whole := match e with
+    | .ite _ _ b => isLit false b && want == some true
+    | .call .. | .let_ .. => true
+    | _ => false
+  let separate := j.phase == "own" && want == some true && (whole || (e matches .all ..))
+  if learn || separate || (e matches .let_ ..) then
     if let .ok true := leaf x.cube then return some .leaf
   else if let some t ← quick 24 then return some t
   if learn then
-    let whole := match e with
-      | .ite _ _ b => isLit false b && want == some true
-      | .call .. | .let_ .. => true
-      | _ => false
     unless whole do
       if let some t ← casesUpTo j.own leaf x (learn := true) then return some t.total
   let k + 1 := n | return none
@@ -1388,10 +1472,19 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
   let branch := fun (w : Want) => do
     let some m ← moveFor w | return none
     let mut out := []
-    for y in m.cases (← job).T x do
+    let ys := m.cases j.T x
+    -- Try present elements first. Otherwise an early tag can stay absent
+    -- while we enumerate every ordering of later symbolic payloads.
+    -- The proof must still follow the original order of the move's cases.
+    let presentFirst := match e, m with
+      | .all .., .split i => match nth x.cube.doms i with
+        | some (.fin [.bool false, .bool true]) => true
+        | _ => false
+      | _, _ => false
+    for y in (if presentFirst then ys.reverse else ys) do
       let some t ← total tb want y n env e | return none
       out := t :: out
-    return some (.move m out.reverse)
+    return some (.move m (if presentFirst then out else out.reverse))
   let under := fun (c : Core) (b : Bool) => x.assume ⟨tb, k, env, c, b⟩
   let parts ← match e with
     | .op .not [a] => pure ((← total tb (want.map (!·)) x k env a).map .flip)
@@ -1524,10 +1617,9 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
   -- the proof. Enter the unary call with the same argument and fuel as Total.check.
   if let some body@(.let_ ..) := nth (T tb).funcs f then
     if let some t ← total tb (some true) x (budget - 1) [s] body then return some (.parts (.call t))
-  -- For source assertions, let total use those hypotheses before trying
-  -- the whole call without them. Keep the flat trial as a fallback.
+  -- Give source assertions the same decomposition before the larger flat trial.
   let parts := fun _ : Unit => total tb (some true) x budget [s] (.call f [.var 0])
-  if j.learns then
+  if j.phase == "own" then
     if let some t ← parts () then return some (.parts t)
     return (← casesUpTo 200 ev x).map .case
   if let some t ← casesUpTo 200 ev x then return some (.case t)
@@ -1645,24 +1737,23 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     let put := fun (σ : Array (Option Sv)) (g : Bit) (s : Sv) => match g with
       | .cell i => σ.set! i (some s)
       | .lit _ | .any _ => σ
+    let fixedKeys := xs.all (· matches .val _)
     if sameSlots c (c.same sameDepth) pat s then
       -- Keep the selectors and the payload cells together. Reading the
       -- concrete list here would split every unchanged collection on length.
       let σ := gs.foldl (fun σ g => put σ g g.sv) σ
       xs.foldl (init := .ok σ) fun r x => r.bind fun σ => fitting c x x σ
-    else if xs.all fun | .val _ => true | _ => false then match s.setOf c with
-      | some (hs, ws) =>
-        -- A key outside a proposed universe must be absent, even if all
-        -- the keys that do have bits could be fitted successfully.
-        let keys := xs.filterMap fun | .val u => some u | _ => none
-        match (hs.zip ws).find? (fun (h, w) => match h with
-          | .any _ => true
-          | .lit false => false
-          | _ => !F0.V11.mem w keys) with
-        | some (.lit true, _) => .fault
-        | some (h, _) => Bit.ask c h
-        | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
-      | none => undecided c [s]
+    else if let some (hs, ws) := (if fixedKeys then s.setOf c else none) then
+      -- A key outside a proposed universe must be absent, even if all
+      -- the keys that do have bits could be fitted successfully.
+      let keys := xs.filterMap fun | .val u => some u | _ => none
+      match (hs.zip ws).find? (fun (h, w) => match h with
+        | .any _ => true
+        | .lit false => false
+        | _ => !F0.V11.mem w keys) with
+      | some (.lit true, _) => .fault
+      | some (h, _) => Bit.ask c h
+      | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
     else if let some width := queueWidth xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
@@ -1677,7 +1768,10 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
             match slots[i * width + tag]? with
             | some (g, x) => fitting c x y (put σ g (bool true))
             | none => .fault
-    else if keyedEntries xs then match s.elems c with
+    -- A returned set can have a known order but symbolic fields. Match
+    -- those entries against the fixed keys in order, asking for bounds
+    -- through the same equality check as any other literal pattern.
+    else if fixedKeys || keyedEntries xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
         -- Only a matching row consumes an entry. Every entry must fit, and the
@@ -1949,14 +2043,18 @@ partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (prior : Sv) (l
   let (.move m kids, .ret e, k + 1) := (l, a, n) | return .done l
   let ys := m.cases j.T x
   if ys.length != kids.length then return .done l
-  .move m <$> (ys.zip kids).mapM fun (y, kid) => do
-    if let some d ← dead y then return .move d []
-    let .ok s := sev (j.T .model) y.cube k env e | stop "result" y
-    -- The child already covers this context for the original term. Only
-    -- recheck its subtree if evaluating the return produced a different term.
-    if s == prior then return ← lifted y n env a s kid
-    let kid ← if ← g.holds y s kid then pure kid else g.land y s
-    lifted y n env a s kid
+  let mut out : Array (Cert (Case δ)) := #[]
+  for y in ys, kid in kids do
+    if let some d ← dead y then
+      out := out.push (.move d [])
+      continue
+    -- Moving a split before the return can make a symbolic comparison
+    -- undecidable. Keep the original proof with the split after the return.
+    let .ok s := sev (j.T .model) y.cube k env e | return .done l
+    let kid ← if s == prior then pure kid
+      else if ← g.holds y s kid then pure kid else g.land y s
+    out := out.push (← lifted y n env a s kid)
+  return .move m out.toList
 
 partial def _root_.F0.V11.Sym.Case.splits {α} (i : Nat) : Case α → Bool
   | .leaf _ => false
@@ -2028,10 +2126,10 @@ partial def stays (T : Tables) (truth : Cube → Sx Bool) (x : Ctx) : Cert (Case
   | .guard .. => false
   | _ => match truth x.cube with | .ok b => b | _ => false
 
-/-- Replay takes leading moves before evaluating a binding. A split can turn a cell
+/-- Replay takes leading moves before evaluating an action input. A split can turn a cell
 in a linear form into a constant, so a guard decided by a fact about the old form
-may now need its own proof. Rebuild only where replay binds a different term. -/
-partial def rebind (T : Tables) (eval : Cube → Sr) (prior : Sv)
+may now need its own proof. Rebuild where replay no longer gets the same input. -/
+partial def rebind {α : Type} [BEq α] (T : Tables) (eval : Cube → Sx α) (prior : α)
     (again : Ctx → Make (Cert (Case δ))) (x : Ctx) (t : Cert (Case δ)) : Make (Cert (Case δ)) := do
   match t with
   | .move m kids =>
@@ -2097,7 +2195,17 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
-/-- Restore a start proof's frames and diagnostic when choosing another certificate. -/
+/-- Can this tail reach its return without deciding the guard's cell?
+Only look through further guards that already hold. -/
+private def directReturn (p : Prog) (c : Cube) (env : List Sv) : Nat → Act → Bool
+  | n + 1, .ret e => (sev p c n env e matches .ok _)
+  | n + 1, .require e a =>
+    match (sev p c n env e).bind (Sv.truth c) with
+    | .ok true => directReturn p c env n a
+    | _ => false
+  | _, _ => false
+
+/-- Restore frames and the diagnostic when choosing another certificate. -/
 private def saveStart : Make (IO Unit) := do
   let j ← job
   let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
@@ -2105,6 +2213,16 @@ private def saveStart : Make (IO Unit) := do
     j.frames.set frames
     j.known.set known
     j.failed.set failed
+
+/-- A binding such as a union may ask for an old membership bit only
+because the new set is still symbolic. Prefer the fresh cell when each
+choice decides the binding without asking about the old state. -/
+private def choiceFirst (p : Prog) (y : Ctx) (cell : Nat) (args : List Sv) (vs : List V)
+    (fuel : Nat) (a : Act) : Bool := Id.run do
+  let (m + 1, .let_ e _) := (fuel, a) | return false
+  let bind := fun c => sev p c m args e
+  let .need (.split i) := bind y.cube | return false
+  return i < cell && vs.all (fun v => bind (y.cube.fix cell v) matches .ok _)
 
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     (saved : Option (Cube → Sr) := none) : Make (Cert (Case δ)) := do
@@ -2145,10 +2263,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .ok a => go a
     | .fault => closed s!"{what} faults"
     | .need w => branch w what
+  -- The checker consumes no certificate node for these actions. Re-evaluate
+  -- their inputs after any moves that the continuation puts at the front.
+  let resume := fun {α : Type} [BEq α] (eval : Cube → Sx α) (v : α) (go : Make (Cert (Case δ))) => do
+    let kid ← go
+    let .move .. := kid | return kid
+    rebind T eval v (fun y => acting y s n env a) x kid
+  let term := fun (e : Core) (c : Cube) => sev (T .model) c k env e
   match a with
-  | .ret _ => on result "result" fun v => match s with
+  | .ret e => on result "result" fun v => match s with
     | [] => do lifted g x n env a v (← g.land x v)
-    | (m, env', b) :: s => acting x s m (v :: env') b
+    | (m, env', b) :: s => resume (term e) v (acting x s m (v :: env') b)
   | .require e a =>
     let truth := fun (c : Cube) => (sev (T .model) c k env e).bind (Sv.truth c)
     let apart : Unit → Make (Cert (Case δ)) := fun _ => do
@@ -2169,7 +2294,25 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
     | .fault => closed s!"a guard faults in the {j.phase} obligation"
-    | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
+    | .need w =>
+      unless ← count (← IO.mkRef j.guards) truth x do return ← apart ()
+      -- A finite guard can admit several values with the same return.
+      -- Prove the guard total separately and try the return once under
+      -- its hypothesis. The ordinary split is still available if the
+      -- landing needs that cell or the shared proof fails.
+      if let .split i := w then
+        if j.phase == "step" && s.isEmpty && directReturn (T .model) x.cube env k a then
+          let enabled := ((Move.split i).cases T x).countP fun y => truth y.cube matches .ok true
+          if enabled > 1 then
+            let reset ← saveStart
+            let divided ← IO.mkRef none
+            let shared ← try
+              some <$> withReader (fun j : Job => { j with divided }) (apart ())
+            catch _ => pure none
+            if let some t := shared then
+              if !t.splits i then return t
+            reset
+      branch w "guard"
   | .let_ e a =>
     let r := ev e
     if let .need (.ask _) := r then
@@ -2178,11 +2321,10 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
           match ← dead y with
           | some d => pure (.move d [])
           | none => acting y s k (v :: env) a
-    on r "binding" fun v => do
-      let kid ← acting x s k (v :: env) a
-      let .move .. := kid | return kid
-      rebind T (fun c => sev (T .model) c k env e) v (fun y => acting y s n env (.let_ e a)) x kid
-  | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) "condition" fun b' => acting x s k env (if b' then a else b)
+    on r "binding" fun v => resume (term e) v (acting x s k (v :: env) a)
+  | .ite e a b =>
+    let test := fun c => (term e c).bind (Sv.truth c)
+    on (test x.cube) "condition" fun choice => resume test choice (acting x s k env (if choice then a else b))
   | .any d a =>
     if j.sets && x.cube.doms.isEmpty && x.hyps.isEmpty && isSet d then
       if let some found := cover (T .model) deep x.cube [] k env d then
@@ -2212,7 +2354,18 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
         let cell := x.cube.doms.length
-        let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
+        let whole : Make (Cert (Case δ)) := do
+          let y := x.add [.fin vs]
+          let args := Sv.cell cell :: env
+          if j.phase == "step" && vs.length > 1 && choiceFirst (T .model) y cell args vs k a then
+            let reset ← saveStart
+            let divided ← IO.mkRef none
+            try
+              let kids ← withReader (fun j : Job => { j with divided }) do
+                ((Move.split cell).cases T y).mapM fun z => acting z s k args a
+              return .fresh (.move (.split cell) kids)
+            catch _ => reset
+          .fresh <$> acting y s k args a
         let listed := .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
         -- Keep a single finite cell when possible: general replay understands
         -- that certificate. Only replace a split on this choice itself.
@@ -2238,13 +2391,21 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
   | .call f args => on (sEvals ev args) "arguments" fun vs => match nth (T .model).acts f with
-    | some b => into s!"action {f}" (acting x s k (sFrame vs []) b)
+    | some b =>
+      let go := into s!"action {f}" (acting x s k (sFrame vs []) b)
+      if args.all (fun e => e matches .var _ | .lit _) then go else
+        resume (fun c => sEvals (sev (T .model) c k env) args) vs go
     | none => stop "no such action" x
   | .bind a b => acting x ((k, env, b) :: s) k env a
   | .match_ part e arms => on (ev e) "scrutinee" fun v => do
-    on (sSelect x.cube (sev (T .model) x.cube k) v env arms) "pattern" (fun r => match r with
-      | some (env', b) => acting x s k env' b
-      | none => if part then pure .off else stop "no arm" x)
+    -- Compare the selected arm as well as its bound variables.
+    let indexed := arms.zipIdx.map fun ((p, guard, _), i) => (p, guard, i)
+    let select := fun c v => sSelect c (sev (T .model) c k) v env indexed
+    on (select x.cube v) "pattern" fun r => match r with
+      | some (env', i) => match nth arms i with
+        | some (_, _, b) => resume (fun c => (term e c).bind (select c)) r (acting x s k env' b)
+        | none => stop "no arm" x
+      | none => if part then pure .off else stop "no arm" x
   | .unused => stop "unused" x
 end
 
@@ -2500,14 +2661,52 @@ private def sharedQuestion (w : Why) : Option Move := do
       questions := questions.push m
   often questions.toList 2
 
+/-- Select the same finite case wherever a proof asks about this cell.
+A mark can narrow a domain below a split, so this is only a candidate. -/
+private partial def selectCase (i choice : Nat) : Total → Total
+  | .leaf => .leaf
+  | .move m kids =>
+    if (match m with | .split k => i == k | _ => false) then kids[choice]?.getD (.move m kids)
+    else .move m (kids.map (selectCase i choice))
+  | .each ts => .each (ts.map (selectCase i choice))
+  | .flip t => .flip (selectCase i choice t)
+  | .call t => .call (selectCase i choice t)
+  | .let_ t => .let_ (selectCase i choice t)
+  | .match_ t => .match_ (selectCase i choice t)
+  | .cond c a b => .cond (selectCase i choice c) (selectCase i choice a) (selectCase i choice b)
+  | .know r c a => .know r (selectCase i choice c) (selectCase i choice a)
+
+/-- Recheck a restricted proof in the actual child context before using it.
+If a witness no longer applies, leave proof search to the ordinary writer. -/
+def reuseCase (j : Job) (f : Nat) (y : Ctx) (i choice : Nat) (t : Total) : Option Why := do
+  guard (!j.learns)
+  let w := Why.parts (selectCase i choice t)
+  -- Search again for a smaller proof before committing to more splits.
+  guard (Why.weight w ≤ j.piece)
+  -- Recompute arithmetic cases. The smaller domain can settle a
+  -- comparison or remove an enumeration of integer values.
+  guard ((Why.asks w).all fun
+    | .split k => match nth y.cube.doms k with
+      | some (.fin vs) => !vs.all isInt
+      | _ => false
+    | _ => false)
+  guard (w.check j.T [] y .model f true j.h.shape)
+  return w
+
 /-- An invariant of the model, in cases if the whole is too much for one theorem. -/
 partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let j ← job
-  let branch (m : Move) (ys : List Ctx) : Make (Case Own) := do
-    return Case.move m (← ys.mapM fun y => do
+  let branch (m : Move) (ys : List Ctx) (proof : Option Why := none) : Make (Case Own) := do
+    return Case.move m (← ys.zipIdx.mapM fun (y, k) => do
       match ← dead y with
       | some d => pure (.move d [])
-      | none => owningOne f y)
+      | none =>
+        let candidate := match m, proof with
+          | .split i, some (.parts t) => reuseCase j f y i k t
+          | _, _ => none
+        match candidate with
+        | some w => pure (.leaf (.inv w))
+        | none => owningOne f y)
   -- A predicate already proved at starts and preserved by the step needs no length cases.
   if let some i := x.hyps.findIdx? fun h => h.says j.T x.cube .model f true j.h.shape then
     return .leaf (.inv (.hyp i))
@@ -2529,7 +2728,7 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let some m := ((sharedQuestion w).orElse fun _ => often (Why.asks w)) | return .leaf (.inv w)
   let ys := m.cases j.T x
   if ys.length < 2 then return .leaf (.inv w)
-  branch m ys
+  branch m ys (some w)
 
 /-- What the state of the hint owes by itself, in the order of `duties`. -/
 def owning (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (List (Case Own)) := do
@@ -3038,10 +3237,21 @@ def withSources (h : Hint) (labels : List String) (fs : List Nat) : Hint × List
   ({ h with preds := h.preds ++ fs.map fun f => (Table.model, f) },
    labels ++ fs.map fun f => s!"{f}: whole declaration")
 
+private partial def hasTaggedQueue : Sv → Bool
+  | .pick _ xs => (queueWidth xs).isSome || xs.any hasTaggedQueue
+  | .con _ xs | .list xs => xs.any hasTaggedQueue
+  | _ => false
+
 def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
   | .ok c => pure { c with base := { c.base with starts := [] } }
   | .error (.admission w) => throw (.userError s!"admission: {w}")
+  | .error (.gap (.construct what span)) =>
+    -- A construct span carries no file identity when there are imports.
+    let site := match g.files with
+      | [file] => s!"{file.path} bytes {span.lo}..{span.hi}"
+      | _ => s!"bytes {span.lo}..{span.hi}"
+    throw (.userError s!"the model {m} does not load: {what} at {site}")
   | .error _ => throw (.userError "the model does not load")
 
 def Options.read (o : Options) (text : String) : Except String Options := do
@@ -3205,6 +3415,35 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
     pure rs
   | some _, .error e => throw (.userError e)
 
+/-- Locate the action selected by the original model, before names are rewritten. A spec
+reference locates the selection in the entry file, even when its actions live elsewhere. -/
+private def actionSite (g : Graph) (model key : String) : Option String := do
+  let file ← g.files.find? (·.path == g.entry)
+  let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+  let selected ← models.find? (·.name.text == model)
+  let entries ← (F0.Modules.inherited models selected models.length).toOption
+  if let some (.mk (.path p) _, span) := SourceSem.setting entries key then
+    let name := String.intercalate "::" (p.segments.map (·.text))
+    return s!"{key} = {name} at {file.path} byte {span.lo}"
+  let .spec p span ← entries.find? (· matches .spec ..) | none
+  let name := String.intercalate "::" (p.segments.map (·.text))
+  return s!"{key} from spec {name} at {file.path} byte {span.lo}"
+
+/-- Only annotate the exception that corresponds to this branch. A lost predicate has
+its own location in the hint and the report remains the input to the proposer. -/
+private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.Error) : Option String := do
+  let .userError msg := e | none
+  let phase ← (branch.getObjValAs? String "phase").toOption
+  let what ← (branch.getObjValAs? String "obligation").toOption
+  guard (msg.startsWith (what ++ "\n") && (branch.getObjVal? "predicate").toOption == some .null)
+  let (label, key) ← match phase with
+    | "start" => some ("start", "init")
+    | "step" => some ("step", "next")
+    | "own" => if what == "a deadlock" then some ("successor", "next") else none
+    | _ => none
+  let site ← actionSite g model key
+  return s!"{what} in the {label} obligation, {site}{msg.drop what.length}"
+
 private def writeAttempt (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json)))
     (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
@@ -3213,13 +3452,25 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single, observed := opts.observed } with
+  let (env, t) ← IO.ofExcept (stateType g model)
+  let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
+  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
     | .ok r => pure r
-    | .error e => throw (.userError e)
+    | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
   let h := adjust h
   let sources := fun () => splitSources c.base q.base h places
-  let (h, labels) := if retry.isNone then withSources h labels (sources ()) else (h, labels)
+  -- Reassembling a quantifier over a tagged sequence can require sorting
+  -- every permutation of its symbolic payloads. Try the existing whole
+  -- declarations first there, with the split-only proof as the fallback.
+  let preferred := if hasTaggedQueue shape then sources () else []
+  let wholeFirst := !preferred.isEmpty
+  if wholeFirst then
+    if let some again := retry then again.set true
+  let (h, labels) := match retry, wholeFirst with
+    | some _, true => withSources h labels preferred
+    | none, false => withSources h labels (sources ())
+    | _, _ => (h, labels)
   let missing : Nat → IO Unit := fun f => do
     if let some again := retry then
       if (sources ()).contains f then again.set true
@@ -3238,12 +3489,35 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
            guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
-  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
+  -- A killed process cannot write a failure report. Flush each announcement before the
+  -- work it describes. The model itself is the location for obligations with no single action.
+  let site : Option (String → String) := do
+    let file ← g.files.find? (·.path == g.entry)
+    let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+    let selected ← models.find? (·.name.text == model)
+    let es := (F0.Modules.inherited models selected models.length).toOption.getD []
+    return fun phase =>
+      let (label, key) := match phase with
+        | "start" => ("start", "init")
+        | "step" => ("step", "next")
+        | "own" => ("state checks", "")
+        | "edges" => ("step properties", "step_properties")
+        | "table" => ("step property initialization", "step_properties")
+        | _ => (s!"refinement ({phase})", "")
+      let span := ((SourceSem.setting es key).map (·.2)).getD selected.span
+      s!"{label} for {model} at {file.path} byte {span.lo}"
+  let announce := fun (phase : String) => do
+    if let some where_ := site then
+      let stdout ← IO.getStdout
+      stdout.putStrLn s!"obligation\t{where_ phase}"
+      stdout.flush
+  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try announce j.phase *> m.run j catch e => do
     if let some again := retry then
       if ← again.get then throw e
     if let some (branch, x) ← failed.get then
       if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
+      if let some msg := actionFailure g model branch e then throw (.userError msg)
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
   let placed ← requestsOf g model opts

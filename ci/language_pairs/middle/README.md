@@ -4,7 +4,9 @@ These are the middle 45 unfilled rows of the [catalog](../../language_coverage/c
 at `b56e66fbb1` (rows 46 through 90 after removing exclusions and registered pairs).
 [Pairs](pairs.tsv) lists the ID, source file stem and model prefix in catalog order.
 The fixtures exercise the experimental source checker under the same flags as
-the matrix. They are outside the snapshot and make no coverage or proof claim.
+the matrix. This suite is outside the snapshot and makes no coverage or proof claim.
+The [matrix](../../language_coverage/expansion.py) measures ten of the sequence and
+range fixtures by itself. The operators have their own fixtures there.
 
 Run `just probe` here on a Linux proof runner, or select IDs, for example
 `just probe BinaryOp.Subset method.seq.find`. Only the source and model go to

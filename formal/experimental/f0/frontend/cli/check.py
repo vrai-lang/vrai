@@ -5,6 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import errno
 import fcntl
+from functools import partial
 from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
@@ -19,11 +20,11 @@ import sys
 import tempfile
 import threading
 from time import monotonic, sleep
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, TypeVar
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[1]))
-from cache_build import CacheError, header_imports  # noqa: E402
+from cache_build import CacheError, header_imports, sha256_file  # noqa: E402
 
 SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
@@ -296,7 +297,10 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
         if hasattr(error, "process_cost"):
             record(error.process_cost)
         if isinstance(error, MemoryError):
-            raise Refusal("resource limit") from error
+            refusal = Refusal("resource limit")
+            refusal.module = name
+            raise refusal from error
+        error.module = name
         raise
     record(cost)
     if code:
@@ -304,22 +308,29 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
             detail = log.read(8192)
         if any(s in detail for s in (b"heartbeats", b"out of memory", b"excessive memory consumption",
                                      b"recursion depth", b"stack overflow")):
-            raise Refusal("resource limit")
+            refusal = Refusal("resource limit")
+            refusal.module = name
+            raise refusal
         raise Refusal(f"{name} failed")
     return cost["cpu_s"]
 
 
 def digest(file: Path) -> str:
-    if file.is_symlink() or not file.is_file():
-        raise Refusal("stale cache")
-    return sha256(file.read_bytes()).hexdigest()
+    try:
+        return sha256_file(file)
+    except CacheError as error:
+        raise Refusal("stale cache") from error
+
+
+def source_digests() -> dict[str, str]:
+    return {name: digest(path) for name, path in SOURCES.items()}
 
 
 def inventory(lib: Path, lean: Path) -> dict:
     if lib.is_symlink() or any(p.is_symlink() for p in lib.rglob("*")):
         raise Refusal("stale cache")
     files = {str(p.relative_to(lib)): digest(p) for p in lib.rglob("*") if p.is_file()}
-    sources = {name: digest(path) for name, path in SOURCES.items()}
+    sources = source_digests()
     if set(files) != {name + ext for name in sources for ext in (".lean", ".olean")} or any(
             files[name + ".lean"] != value for name, value in sources.items()):
         raise Refusal("stale cache")
@@ -359,7 +370,11 @@ def setup() -> Iterator[None]:
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    cache = parent / sha256(str(HERE).encode()).hexdigest()
+    # A checkout update gets its own library. Existing checks may still be
+    # importing the previous version, so never replace it in place.
+    sources = source_digests()
+    key = json.dumps([str(HERE), sources], sort_keys=True).encode()
+    cache = parent / sha256(key).hexdigest()
     if not cache.exists():
         with setup(), tempfile.TemporaryDirectory(dir=parent) as tmp:
             stage = Path(tmp) / "build"
@@ -367,6 +382,8 @@ def library(lean: Path) -> Path:
             (lib / "Surface").mkdir(parents=True)
             build(lean, lib)
             seal = inventory(lib, lean)
+            if seal["sources"] != sources:
+                raise Refusal("source changed during build")
             (stage / "seal.json").write_text(json.dumps(seal))
             try:
                 stage.rename(cache)
@@ -466,8 +483,13 @@ def declarations(graph: dict, model: str) -> dict[str, list]:
     at = models.pop(model, None)
     while at is not None:
         for key, value in ((x["Set"]["key"]["text"], x["Set"]["value"]) for x in at["entries"] if "Set" in x):
-            if key in ("constraints", "invariants", "inductive") and "Seq" in value["kind"]:
-                stated.setdefault(key, value["kind"]["Seq"])
+            if key in ("constraints", "invariants", "inductive") and key not in stated:
+                kind = value["kind"]
+                # Even an unreadable override hides the inherited setting.
+                if "Seq" in kind:
+                    stated[key] = kind["Seq"]
+                else:
+                    stated[key] = [value] if "Path" in kind else []
         if at["base"] is None:
             break
         at = models.pop(at["base"]["text"], None)
@@ -518,6 +540,42 @@ class Proposed(NamedTuple):
     large: bool = False
 
 
+def lost_predicate(job: Path, reason: str, original: dict, model: str, hint: Fixture) -> str:
+    """Explain a failed writer's split predicate only when it maps back to a source expression.
+    SymHint.report indexes the writer's invariants, which can include constraints or generated clauses.
+    """
+    prefix = "no symbolic certificate: "
+    if not reason.startswith(prefix + "predicate "):
+        return reason
+    report = job / "symhint/sym.json.failure"
+    try:
+        if report.is_symlink() or not report.is_file() or report.stat().st_size > 1 << 20:
+            return reason
+        branch = json.loads(report.read_bytes())
+        obligation, _, context = reason.removeprefix(prefix).partition("\n")
+        if branch["refutes_model"] is not False or branch["obligation"] != obligation:
+            return reason
+        if branch["phase"] not in ("start", "step"):
+            return reason
+        lost = branch["lost"]
+        index, clause = lost["invariant"], lost["clause"]
+        if any(type(n) is not int or n < 0 for n in (index, clause)):
+            return reason
+        expr = declarations(hint.graph, hint.model)["invariants"][index]
+        for key, entries in declarations(original, model).items():
+            for i, source in enumerate(entries):
+                if source != expr:
+                    continue
+                path = "::".join(x["text"] for x in source["kind"]["Path"]["segments"])
+                span = source["span"]
+                where = f"{original['files'][0]['path']} bytes {span['lo']}..{span['hi']}"
+                return (f"{prefix}{obligation.partition(':')[0]} in the {branch['phase']} obligation, "
+                        f"{key}[{i}] {path} at {where}, clause {clause}" + ("\n" + context if context else ""))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
+        pass  # An incomplete diagnosis cannot replace the original refusal.
+    return reason
+
+
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
     """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
     another writer makes a second certificate from that one."""
@@ -549,29 +607,50 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     source = ["graph.json", model, "hint_graph.json", hint.model]
     if declared:
         source.insert(0, "declared")
-    written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    try:
+        written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    except Refusal as error:
+        if fixture is not None:
+            raise
+        raise Refusal(lost_predicate(job, str(error), original, model, hint)) from error
     if plan["rank"] is not None:
         copies["sym.json"] = (job / "sym.json").read_bytes()
         written(lean, lib, job, "rankhint", [*source, "sym.json", str(plan["rank"]), "rank.json", *settings], copies,
                 "rank.json")
 
 
+def last_obligation(log: Path) -> str:
+    """A killed writer can leave a partial line, or no log at all."""
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 8192))
+            tail = stream.read(8192)
+    except OSError:
+        return ""
+    for line in reversed(tail.split(b"\n")[:-1]):
+        label, _, site = line.partition(b"\t")
+        if label == b"obligation" and site.strip():
+            return ", last reported obligation: " + site.decode(errors="replace")[:400]
+    return ""
+
+
 def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copies: dict[str, bytes], out: str) -> None:
-    """Run one writer. What it leaves is evidence for the kernel, and nothing else of it is read."""
+    """Run one writer. Only a certificate goes to the kernel. A failure report can inform the message."""
     program, place = writer(lean, lib, named), job / named
     place.mkdir()
     for name, data in copies.items():
         (place / name).write_bytes(data)
+    log = job / (named + ".log")
     try:
-        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, job / (named + ".log"), place,
+        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, log, place,
                              dict(os.environ), WRITER_MEMORY)
     except subprocess.TimeoutExpired as error:
-        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds") from error
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds{last_obligation(log)}") from error
     except MemoryError as error:
-        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB") from error
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB{last_obligation(log)}") from error
     spend(job, named, cost)
     if code:
-        said = (job / (named + ".log")).read_text(errors="replace").strip()
+        said = log.read_text(errors="replace").strip()
         raise Refusal(f"no symbolic certificate: {said.rpartition('uncaught exception: ')[2][:8192]}")
     found = place / out
     if found.is_symlink() or not found.is_file():
@@ -634,6 +713,12 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
 # fair run of the product of this one breaks it.
 WAYS = """waytable "temporal.json" {key}
 statecheck goes := {predicate}
+"""
+PAIRED_SLOTS = """noncomputable def checks : List (V → Bool) := [goes, passes0]
+statecheck paired := fun v => checks.all (· v)
+"""
+PAIRED_PROOFS = """theorem w_ : EachState goes t_ := EachState.atIndex checks 0 kernel_rfl% both_
+theorem j0_ : EachState passes0 t_ := EachState.atIndex checks 1 kernel_rfl% both_
 """
 # The starts can fill the closure. Give each half a separate kernel declaration
 # so reduction of the first half need not stay in memory for the second.
@@ -884,10 +969,16 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
-    checks = {"Ways": StateCheck(ways, "w", "x", "goes")}
+    checks = {} if plan["route"] == "slots" else {"Ways": StateCheck(ways, "w", "x", "goes")}
     for i, key in enumerate(keys):
         test = predicate("passes", f"asked{i} nodes{i}_ empty{i}_ suffix{i}_")
-        checks[f"Product{i}"] = StateCheck(PRODUCT.format(i=i, key=key, predicate=test), f"j{i}", f"k{i}", f"passes{i}")
+        product = PRODUCT.format(i=i, key=key, predicate=test)
+        if i == 0 and plan["route"] == "slots":
+            # Both tests reduce the same transition. Pair the ways with just
+            # one product so the reduction never retains several node tables.
+            checks["Product0"] = StateCheck(product + ways + PAIRED_SLOTS, "both", "mid", "paired")
+        else:
+            checks[f"Product{i}"] = StateCheck(product, f"j{i}", f"k{i}", f"passes{i}")
     return checks
 
 
@@ -928,41 +1019,61 @@ def keepings(plan: dict) -> dict[str, str]:
 
 
 def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
-    """Check the same lists in pieces. The last piece includes the entire remaining tail."""
+    """Check the full lists in pieces, splitting the maps before flattening them."""
     parts: dict[str, str] = {}
     join = ""
-    width = (plan["states"] + 2**depth - 1) // 2**depth
 
-    def split(name: str, rows: str, test: str, d: int, path: str) -> str:
+    def split(name: str, rows: str, test: str, d: int, path: str, previous: int | None = None) -> str:
         if not d:
             part = name + "At" + path
             module = "Fair" + path
-            parts[module] = parts.get(module, "") + f"theorem {part} : ({rows}).all ({test}) = true := kernel_rfl%\n"
+            proof = "kernel_rfl%"
+            if previous is not None:
+                # Only leads is independent of the request. Require equality of
+                # the entire map, since a step can point outside this piece.
+                proof = f"""by
+  first
+  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl]
+    exact Way{previous}At{path}
+  | exact kernel_rfl%"""
+            parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := {proof}\n"
             return part
-        n = width * 2**(d - 1)
-        left = split(name, f"({rows}).take {n}", test, d - 1, path + "0")
-        right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1")
-        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {n} {left} {right})"
+        left = split(name, f"{rows}.split.1", test, d - 1, path + "0", previous)
+        right = split(name, f"{rows}.split.2", test, d - 1, path + "1", previous)
+        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {left} {right})"
 
+    # Split both whole-table lookups before reducing them. Each declaration
+    # releases its subtree's reductions, including those for the way index
+    # that previously stayed live while Verify joined the fair request.
+    piece = "?_"
+    for _ in range(min(depth, 5)):
+        piece = f"(EachState.node {piece} ?_ {piece})"
     for i in range(len(plan["keeping"])):
-        for name in ("Here", "Covers", "Images"):
+        for name in ("Here", "Images"):
             parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
         p = f"kept{i}"
-        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
-        stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
-        edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
+        parts[f"Covers{i}"] = f"""theorem present{i} : EachState (FairPieces.indexed {p}) t := by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%
+"""
+        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2",
+                     depth, "", i - 1 if i else None)
+        rows = f"(FairPieces.rows {p}.stations)"
+        stations = split(f"Station{i}", rows, f"stationOk fairly entry{i}", depth, "")
+        edges = split(f"Edge{i}", rows, f"FairPieces.edges fairly entry{i} {p}", depth, "")
         join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
-  exact ⟨kernel_rfl%, {ways}⟩
-theorem checked{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
-  FairPieces.proves (p := {p}) here{i} closed{i} covers{i} {stations} images{i} kernel_rfl% {edges}
+  exact ⟨(FairPieces.indexes present{i}).1, {ways}⟩
+theorem checkedFair{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
+  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 {stations} images{i} kernel_rfl% {edges}
 """
     return parts, join
 
 
 def with_request(plan: dict, i: int, step: str) -> str:
     if plan.get("fairPieces"):
-        return f"(Exists.elim checked{i} (fun _ proof => {step} proof))"
+        return f"(Exists.elim checkedFair{i} (fun _ proof => {step} proof))"
     checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
     return f"({step} (provesF_of {checks}))"
 
@@ -1032,6 +1143,20 @@ def safe(plan: dict, proof: str, reached: str) -> str:
     return claimed(plan, ".holds holding%", proof)
 
 
+def each_state(tree: str, predicate: str, rows: int, batch: int) -> str:
+    """Release each kernel reduction before checking the next group of states."""
+    if rows <= batch:
+        return f"(kernel_rfl% : {tree}.every {predicate} = true)"
+    piece = "?_"
+    while rows > batch:
+        piece = f"(EachState.node {piece} ?_ {piece})"
+        rows //= 2
+    return f"""by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%"""
+
+
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
@@ -1074,17 +1199,8 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
         # Each reduction retains the products of every conjunct for every
         # state it visits. Keep at most a node and its two children together
         # so parallel parts can release those reductions between declarations.
-        piece = "?_"
-        rows = plan["states"] >> depth
-        while rows > 3:
-            piece = f"(EachState.node {piece} ?_ {piece})"
-            rows //= 2
-        leaf = f"""by
-  refine {piece}
-  all_goals try unfold EachState
-  all_goals as_aux_lemma => exact kernel_rfl%"""
         for at in turns(depth):
-            check_rows = leaf if piece != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
+            check_rows = each_state(f"t{at}", "passes", plan["states"] >> depth, 3)
             parts[f"Part{at}"] += f"theorem j_{at} : EachState passes t{at} := {check_rows}\n"
         for at in inner:
             right = (at + "1").ljust(depth, "0")
@@ -1101,26 +1217,39 @@ theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks
     checks {n + 3} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
     else:
-        parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
-                 for at in turns(depth)}
+        # Include the requests whose specs state a fairness when the claim is about one.
+        of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
+        parts = {}
+        if plan["maps"] and not plan["constrained"]:
+            # Use one projection of the program so checkRow and goodR share Program.look.
+            data += f"noncomputable def together := checkRow {of}.steps t (goodR {of} t)\n"
+            for at in turns(depth):
+                rows = each_state(f"t{at}", "together", plan["states"] >> depth, 16)
+                parts[f"Part{at}"] = f"""theorem rows{at} : EachState together t{at} := {rows}
+theorem checked{at} : Clean context.base t t{at} ∧ Held stepped t{at} ∧ Refines {of} t t{at} :=
+  checkedRows (s := {of}.steps) (passes := goodR {of} t) rows{at}
+theorem c{at} : Clean context.base t t{at} := checked{at}.1
+theorem h{at} : Held stepped t{at} := checked{at}.2.1
+theorem m{at} : Refines {of} t t{at} := checked{at}.2.2
+"""
+        else:
+            for at in turns(depth):
+                part = f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
+                if plan["steps"]:
+                    part += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
+                if plan["maps"]:
+                    part += (f"theorem m{at} : Refines {of} t t{at} := "
+                             f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
+                parts[f"Part{at}"] = part
         join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
                        f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
         if plan["steps"]:
-            # The same subtrees once more, for the steps out of their states.
             proof = step_proof
-            for at in turns(depth):
-                parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
             join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
                             f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
         if plan["maps"]:
-            # And once more, for the requests at their states and on their raw steps.
             proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
-            # Those whose specs state a fairness are among them if the claim is about one.
-            of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
             data += OPENS.replace("mapped", of)
-            for at in turns(depth):
-                parts[f"Part{at}"] += (f"theorem m{at} : Refines {of} t t{at} := "
-                                       f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
             join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                             f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if plan.get("layeredBehavior"):
@@ -1181,8 +1310,8 @@ def after_initial(plan: dict, bound: str) -> str:
     return bound.replace("kernel_rfl%", proof, 1)
 
 
-def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """A closure whose successors have known slots: modules by name, with what each one needs."""
+def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
+    """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
                                   ("table", "slice", "Fast", "program"))
@@ -1198,8 +1327,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     if plan["maps"]:
         joins += OPENS
-        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.2.2" if held else
-                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.2.2")
+        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.refines" if held else
+                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.refines")
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
@@ -1208,9 +1337,10 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     body = "c_.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
     separate = state_checks(plan)
-    if plan["route"] == "slots" and "Ways" in separate:
+    if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
-        temporal = "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body) for i in range(len(plan["holding"])))
+        temporal = PAIRED_PROOFS + "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body)
+                                           for i in range(len(plan["holding"])))
     else:
         temporal = joined(plan, reached)
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
@@ -1228,10 +1358,20 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         table += INITIAL
         bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
+    # Share one import of the table across up to four slices from the same slot writer.
+    # Keep at least four parts on small tables and never combine constrained slices.
+    width = min(4, max(1, len(paths) // max(4, count)))
+    parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
-        for at in paths[a:b]:
-            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
+        for start in range(a, b, width):
+            part = f"Part{paths[start]}"
+            parts.add(part)
+            commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
+                        for at in paths[start:min(start + width, b)]]
+            modules[part] = ({"Subject", f"Slots{i}"}, "".join(commands))
+            if len(commands) > 1:
+                batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
     for name, body in judges.items():
@@ -1243,7 +1383,7 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
             modules[name] = (set(checks), body)
         else:
             modules[name] = ({"Subject"}, body)
-    modules["Verify"] = ({"Bound", *judges} | {f"Part{at}" for at in paths}, proof)
+    modules["Verify"] = ({"Bound", *judges, *parts}, proof)
     return modules
 
 
@@ -1292,6 +1432,9 @@ def neighbours(lemma: str, names: list[str]) -> str:
 # Bound the work in each Lean module independently of how its equations share reductions.
 SYM_PART_NODES = 12_000
 SYM_PART_CLAIMS = 12
+# The kernel retains reductions until the declaration ends. Aim for several
+# independent declarations in a large module, even when the writer cut coarsely.
+SYM_REDUCTION_NODES = SYM_PART_NODES // 4
 
 
 def cert_nodes(term: object) -> int:
@@ -1397,6 +1540,27 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> SymbolicParts:
     return symbolic_parts(plan, cert, rank, asking)
 
 
+def reduction_ranges(groups: list, p: int, q: int, top_weight: int) -> Iterator[tuple[int, int, int]]:
+    """Split only between actual parts. Keep the writer's endpoints, including empty tails."""
+    # Each group also checks its own top and the list containing its selected parts.
+    fixed = sum(cert_nodes(top) + 1 for top, _ in groups) or top_weight
+    # One interval applies to every group. Charge each column across all groups
+    # without walking the padding out to the longest group in the certificate.
+    sizes: list[int] = []
+    for _, subs in groups:
+        for i, sub in enumerate(subs[p:q]):
+            if i == len(sizes):
+                sizes.append(0)
+            sizes[i] += cert_nodes(sub)
+    start, weight = p, 0
+    for i, size in enumerate(sizes, p):
+        if weight and weight + size > SYM_REDUCTION_NODES:
+            yield start, i, fixed + weight
+            start, weight = i, 0
+        weight += size
+    yield start, q, fixed + weight
+
+
 def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> SymbolicParts:
     """Generate the proof pieces. The surrounding proof binds the requests to its source reading."""
     mapping = plan["maps"] and not plan["past"]
@@ -1408,30 +1572,31 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
 """ + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
     pending: list[SymbolicClaim] = []
 
-    def theorems(name: str, claims: list[str], weights: list[int], *, share: bool) -> list[str]:
-        for i, (claim, weight) in enumerate(zip(claims, weights, strict=True)):
-            pending.append(SymbolicClaim(name if share else None, f"{name}{i}", claim, weight))
-        return [f"{name}{i}" for i in range(len(claims))]
+    def theorem(name: str, claim: str, weight: int, family: str | None = None) -> str:
+        pending.append(SymbolicClaim(family, name, claim, weight))
+        return name
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
-        weights = [cert_nodes(terms[a:b]) for a, b in ranges]
         # Disjoint frame checks have no common run to share. Release each reduction separately.
-        tests = [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges]
-        names = theorems(name, tests, weights, share=False)
+        names = [theorem(f"{name}{i}", f"decided (tables context.base.prog hint) {of} {a:d} {b:d}",
+                         cert_nodes(terms[a:b])) for i, (a, b) in enumerate(ranges)]
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
         """Ranges of groups, each with ranges of parts."""
         top_weight = cert_nodes(top)
-        weights = [
-            (sum(cert_nodes(groups[g][0]) + cert_nodes(groups[g][1][p:q]) for g in range(a, min(b, len(groups))))
-             or top_weight)
-            for a, (b, parts) in ranges for p, q in parts
-        ]
-        names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
-                                     for a, (b, parts) in ranges for p, q in parts], weights, share=True))
-        return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
-                                            for _, (_, parts) in ranges])
+        joins, i = [], 0
+        for a, (b, parts) in ranges:
+            names = []
+            for p, q in parts:
+                for lo, hi, weight in reduction_ranges(groups[a:b], p, q, top_weight):
+                    test = f"{run} {args} {a:d} {b:d} {lo:d} {hi:d}"
+                    # Pairing the subdivisions would retain the same large reduction cache.
+                    family = name if (lo, hi) == (p, q) else None
+                    names.append(theorem(f"{name}{i}", test, weight, family))
+                    i += 1
+            joins.append(neighbours(f"{run}_parts", names))
+        return neighbours(f"{run}_groups", joins)
 
     _, step_frames, step_top, step_subs, own_top, own_subs = cert["step"]
     begun = (frames("startframe", "startFrames", cert["startFrames"], cert["startFrameParts"]),
@@ -1612,8 +1777,8 @@ def orbits(plan: dict) -> dict[str, tuple[set[str], str]]:
         outcome=outcome, proof="violationO bound (hs := hops) kernel_rfl% kernel_rfl% kernel_rfl%"))}
 
 
-def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """The leaves in files that take about as long as each other, and the join of all that the outcome needs."""
+def assumptions(plan: dict) -> tuple[list[int], str]:
+    """The boundaries of similarly costly leaf ranges and the join of all that the outcome needs."""
     cuts, spent = [0], 0
     for i, micros in enumerate(plan["micros"]):
         if spent and spent + micros > LEAF_MICROS:
@@ -1621,8 +1786,6 @@ def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
             spent = 0
         spent += micros
     cuts.append(len(plan["micros"]))
-    modules = {f"Leaf{k}": ({"Subject"}, f"leaves% {first} {last}\n")
-               for k, (first, last) in enumerate(zip(cuts, cuts[1:]))}
     count, kind = plan["answers"], plan["outcome"]
     text = "".join(f"theorem answer{i} : comesTo% {i} := answered% {i}\n" for i in range(count))
     # Those before the last are true, whatever the outcome.
@@ -1631,11 +1794,13 @@ def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
         before = f"({before}.next (AssumeContext.atU_of rfl answer{i} rfl))"
     result = (f"checkedU same rfl {before}" if kind == "checked" else
               f"{'failsU' if kind == 'false' else 'faultsU'} same {before} (AssumeContext.atU_of rfl answer{count - 1} rfl)")
-    modules["Verify"] = (set(modules), f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
+    return cuts, f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
 theorem verified : AssumeStatementV11.Claim subject model assumptions% uncovered% assumeOutcome% :=
   AssumeStatementV11.claimU same kernel_rfl% result
-""")
-    return modules
+"""
+
+
+Piece = TypeVar("Piece")
 
 
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
@@ -1648,11 +1813,39 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     if plan["route"] == "assumptions":
         emit("Subject", (HERE / "AssumeSubject.lean").read_text())
-        modules = assumptions(plan)
-        for name, (needs, body) in modules.items():
-            emit(name, "".join(f"import {need}\n" for need in sorted(needs)) + wrap(body))
-        return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
-                        lambda name: compile_module(lean, lib, job, name), HEAVY)
+        compile_module(lean, lib, job, "Subject")
+        cuts, join = assumptions(plan)
+        # Each leaves% reads the whole plan and checks a separate kernel
+        # declaration per leaf. Share the import and plan across adjacent
+        # ranges, retaining at least one group per worker on larger plans.
+        count = len(cuts) - 1
+        width = min(4, max(1, count // HEAVY))
+        batches = {f"Leaf{i}": range(i, min(i + width, count)) for i in range(0, count, width)}
+        imports: set[str] = set()
+        lock = threading.Lock()
+
+        def leaves(group: range) -> None:
+            name = f"Leaf{group.start}"
+            with lock:
+                emit(name, "import Subject\n" + wrap(f"leaves% {cuts[group.start]} {cuts[group.stop]}\n"))
+                imports.add(name)
+            compile_module(lean, lib, job, name)
+
+        def batch(name: str) -> None:
+            group = batches[name]
+            try:
+                leaves(group)
+            except (subprocess.TimeoutExpired, Refusal) as error:
+                if len(group) == 1 or (isinstance(error, Refusal) and str(error) != "resource limit"):
+                    raise
+                # The first original range replaces the failed batch under the same name.
+                for i in group:
+                    leaves(range(i, i + 1))
+
+        schedule({name: set() for name in batches}, batch, HEAVY)
+        emit("Verify", "".join(f"import {name}\n" for name in sorted(imports)) + wrap(join))
+        compile_module(lean, lib, job, "Verify")
+        return
     subject = (HERE / "Subject.lean").read_text()
     if plan.get("responsePieces"):
         subject = "import V11ConfinedFast\n" + subject
@@ -1680,6 +1873,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["route"] != "whole" or split_start:
         opened, workers = "", SMALL
         part_claims: dict[str, list[SymbolicClaim]] = {}
+        slot_batches: dict[str, list[str]] = {}
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
             evidence = json.loads(inputs["key.json"])["proof"]
@@ -1711,12 +1905,14 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 """
             elif plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
+            # Lean reads the files itself. Release the decoded trees before starting any compiler processes.
+            del cert, rank
             subject = subject.replace(SYM_HINT, hint)
             # Batched symbolic modules retain more Lean heap across theorems than single-piece modules,
             # so halve concurrency to stay well below the process-group memory limit.
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", max(1, HEAVY // 2)
         else:
-            modules = (slices(plan) if plan["route"].startswith("slots") else
+            modules = (slices(plan, slot_batches) if plan["route"].startswith("slots") else
                        edge(plan) if plan["route"] == "edge" else
                        failed_map(plan) if plan["route"] == "map" else
                        failed_property(plan) if plan["route"] == "lasso" else
@@ -1733,11 +1929,12 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
+        batched = bool(part_claims or slot_batches)
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
                 continue
-            if name == "Verify" and part_claims:
+            if name == "Verify" and batched:
                 continue
             # The first module holds the inputs. The others import what they need of the rest.
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
@@ -1754,23 +1951,27 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             with spent_lock:
                 spent += seconds
 
-        def check_budget() -> None:
+        def check_budget(name: str, claims: list[SymbolicClaim] | None = None) -> None:
             if budgeted:
                 with spent_lock:
                     over = spent > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS)
                 if over:
-                    raise Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error = Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error.replay_part = name, claims or []
+                    raise error
 
         def compile_checked(name: str) -> None:
-            check_budget()
+            check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
-        def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
+        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str]) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
             except (subprocess.TimeoutExpired, Refusal) as error:
                 if len(claims) <= 1 or (isinstance(error, Refusal) and str(error) != "resource limit"):
+                    # Preserve the original exception for retry decisions. Only the final message uses the batch.
+                    error.replay_part = name, claims
                     raise
                 mid = len(claims) // 2
                 halves = [(f"{name}a", claims[:mid]), (f"{name}b", claims[mid:])]
@@ -1779,19 +1980,20 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 (job / (name + ".lean")).unlink(missing_ok=True)
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
-                    check_budget()
+                    check_budget(sub_name, sub_claims)
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
-                    made.extend(compile_part(sub_name, sub_claims))
+                        emit(sub_name, "import Subject\n" + wrap(opened + render(sub_claims)))
+                    made.extend(compile_part(sub_name, sub_claims, render))
                 return made
 
         def compiled(name: str) -> None:
-            if name in part_claims:
-                parts = compile_part(name, part_claims[name])
+            if name in part_claims or name in slot_batches:
+                parts = (compile_part(name, part_claims[name], render_claims) if name in part_claims else
+                         compile_part(name, slot_batches[name], "".join))
                 with spent_lock:
                     resolved_parts[name] = parts
                 return
-            if name == "Verify" and part_claims:
+            if name == "Verify" and batched:
                 needs, body = modules["Verify"]
                 final_needs = [dep for need in sorted(needs) for dep in resolved_parts.get(need, [need])]
                 head = "".join(f"import {dep}\n" for dep in final_needs)
@@ -2066,6 +2268,25 @@ def proposable(request: dict) -> bool:
     return "trace" not in found and not (isinstance(words, dict) and "lasso" in words)
 
 
+def proposal_reason(request: dict, receipt: dict) -> str:
+    """The last reported obligation is context. A later stop can have a different cause."""
+    reason = f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"
+    if receipt["outcome"] == "open":
+        try:
+            graph, model = request["graph"], request["model"]
+            file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+            selected = next(i["Model"] for i in file["ast"]["items"]
+                            if "Model" in i and i["Model"]["name"]["text"] == model)
+            if f" at {file['path']} byte" not in reason:
+                reason += f" for model {model} at {file['path']} byte {selected['span']['lo']}"
+        except (KeyError, TypeError, StopIteration):
+            pass
+        last = receipt.get("last_failed")
+        if isinstance(last, str) and last and last != "-" and last not in reason:
+            reason += f", last reported obligation: {last}"
+    return reason[:600]
+
+
 def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Proposed | None, str, str, dict]:
     """What the proposer makes of the request: a proposal or none, its outcome, why there is none, and what it cost.
     Whatever goes wrong here leaves the request to the finite route."""
@@ -2090,8 +2311,7 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
             cost = dict(cpu_s=max(cost["cpu_s"], float(receipt.get("discovery_cpu_s", 0))),
                         peak_mb=max(cost["peak_mb"], float(receipt.get("peak_mb", 0))))
             if receipt["outcome"] != "proposed":
-                return (None, receipt["outcome"],
-                        f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"[:600], cost)
+                return None, receipt["outcome"], proposal_reason(request, receipt), cost
             found = json.loads((job / "proposal/proposal.json").read_bytes())
             if "keyReplay" in found:
                 proof = found["keyReplay"]
@@ -2269,10 +2489,15 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     if wanted["constrained"] is not False:
         return previous
-    scope = previous.get("scope")
-    if scope and (scope["pending"] or scope["constraints"]
-                  or not {"properties", "fairness"} <= {key for key, _ in scope["omitted"]}):
+    # A progress receipt cannot carry either declaration, even if the
+    # previous proof covered it. The selector must close every omission.
+    if "inductive" in previous or "hidden" in previous:
         return previous
+    if scope := previous.get("scope"):
+        omitted = {key for key, _ in scope["omitted"]}
+        temporal = {"properties", "fairness"}
+        if scope["pending"] or scope["constraints"] or not temporal <= omitted <= temporal | {"step_properties"}:
+            return previous
     if previous["status"] == "unverified" and not previous["reason"].startswith(
             ("limit: state count", "projection consent required", "no symbolic proof")):
         return previous
@@ -2355,7 +2580,7 @@ def declared_spec(lean: Path, lib: Path, request: dict, digest: str) -> dict | N
 
 def check(request: dict, digest: str | None = None) -> dict:
     """Replay violations first. Past the finite cap, check an explicit induction argument
-    before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
+    before asking for a proposal. Try complete property evidence before safety induction."""
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
@@ -2376,14 +2601,39 @@ def check(request: dict, digest: str | None = None) -> dict:
     if conditional := recurrence(lean, lib, request, digest):
         return conditional
 
-    # Here the engine exceeded the state cap with no other evidence to replay.
-    # Give the author's induction argument its existing attempt before discovery
-    # can spend the whole run on a different proof. Never retry a failed attempt.
     other = None
-    if found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
+    # For some failed properties and fair refinements the engine sends a closure
+    # without a loop. Try to reconstruct the counterexample before induction.
+    # Only a checked refutation settles it. Reuse any other result below.
+    if isinstance(found, dict) and "certificate" in found and (
+            "fails" in found.get("temporal", {}).get("answers", []) or "fails" in found.get("fair", [])):
+        other = ordinary()
+        if other["status"] == "refuted":
+            return other
+
+    # Above the cap only history induction can cover the past properties.
+    # Otherwise give a declared argument its attempt before discovery.
+    if found == {"large": True, "history": True}:
+        other = ordinary()
+        if other["status"] in ("verified-full", "refuted"):
+            return other
+    elif found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
         other = ordinary()
         if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
             return other
+    # Safety induction leaves temporal duties open. When the engine has
+    # positive answers and a closure, let Lean try the whole request first.
+    if isinstance(found, dict) and "certificate" in found:
+        answers = found.get("temporal", {}).get("answers", []) + found.get("fair", [])
+        if answers and all(word == "holds" for word in answers):
+            other = ordinary()
+            if other["status"] in ("verified-full", "verified-full-constrained", "refuted"):
+                return other
+    # Select loads the same source before reading any proposal. A module
+    # resolution failure cannot be repaired by a different certificate.
+    if (other is not None and other["status"] == "unverified"
+            and other["reason"].startswith("unsupported source: modules: ")):
+        return hinting(other, request)
     try:
         induction, violated = induced(lean, lib, request, digest)
     except STOPPED as error:
@@ -2409,16 +2659,49 @@ def check(request: dict, digest: str | None = None) -> dict:
     return hinting(result, request)
 
 
+def resource_note(job: Path, request: dict, error: BaseException) -> str:
+    """Use the failing compiler's own module. Other workers may have finished later."""
+    module = getattr(error, "module", None)
+    if not module:
+        return ""
+    phase = {"Propose": "proposal", "Subject": "model setup", "Bound": "model binding",
+             "Audit": "proof audit", "Verify": "verification"}.get(module, "proof replay")
+    if module.startswith("Slots"):
+        phase = "successor slot construction"
+    if module.startswith("Part"):
+        try:
+            plan = json.loads((job / "plan.json").read_bytes())
+            if plan["route"] in ("slots", "slotsC") or (plan["route"] == "whole" and plan["safe"]):
+                phase = "closure replay"
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+    note = f" during {phase} ({module})"
+    try:
+        graph, model = request["graph"], request["model"]
+        file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+        selected = next(i["Model"] for i in file["ast"]["items"] if "Model" in i and i["Model"]["name"]["text"] == model)
+        return f"{note} for model {model} at {file['path']} byte {selected['span']['lo']}"
+    except (KeyError, TypeError, StopIteration):
+        return note
+
+
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
+    """Retry on the original reasons. Only report the final attempt's note to the caller."""
+    notes: list[str] = []
+    result = finite_attempts(partial(attempt, lean, lib, notes=notes), request, digest)
+    return dict(result, reason=result["reason"] + notes[-1]) if notes else result
+
+
+def finite_attempts(run: Callable[..., dict], request: dict, digest: str | None) -> dict:
     """The finite route: what the engine proposes, or else a search."""
     routes: list[str] = []
-    result = attempt(lean, lib, request, digest, routes=routes)
+    result = run(request, digest, routes=routes)
     # Continuation evidence accompanies the closure, so its route is still whole or slots.
     optional = routes[-1:] == ["orbit"] or "continuation" in routes
     plain = optional and unproved(result, ("resource timeout", "resource limit"))
     if plain:
         # The safety proof can still succeed with the setting left open.
-        result = attempt(lean, lib, request, digest, plain)
+        result = run(request, digest, plain)
     found = request.get("engine")
     retryable = ("resource timeout", "resource limit")
     for words in ("chances", "branching", "past"):
@@ -2427,7 +2710,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
             # A claim that leaves branching time open, then the past and deadlines, may still have a proof.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
-            result = attempt(lean, lib, request, digest, plain)
+            result = run(request, digest, plain)
     if request.get("hint") is None and isinstance(found, dict) and unproved(result, retryable):
         if found.get("fair") is not None and found.get("temporal") is not None:
             # Keep a provable fair refinement first, then a provable temporal property, before dropping both.
@@ -2435,7 +2718,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
                 if not unproved(result, retryable):
                     break
                 reduced = {k: v for k, v in found.items() if k not in omit}
-                result = attempt(lean, lib, dict(request, engine=reduced), digest, plain)
+                result = run(dict(request, engine=reduced), digest, plain)
                 if not unproved(result, retryable) or omit == ("fair", "temporal"):
                     found = reduced
                     request = dict(request, engine=found)
@@ -2444,21 +2727,48 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
                 if found.get(words) is not None and unproved(result, retryable):
                     found = {k: v for k, v in found.items() if k != words}
                     request = dict(request, engine=found)
-                    result = attempt(lean, lib, request, digest, plain)
+                    result = run(request, digest, plain)
     # The engine already established that a history job has too many states for finite replay.
     if found == {"large": True, "history": True}:
         return result
     # What the engine proposed is only a shortcut. Without a proof Lean searches as if there were none.
     if request.get("hint") is None and request.get("engine") is not None and unproved(result):
-        return attempt(lean, lib, dict(request, engine=None), digest, plain)
+        return run(dict(request, engine=None), digest, plain)
     return result
 
 
-def ended(job: Path, reason: str) -> str:
+def replay_context(request: dict, error: BaseException) -> str:
+    """A batch failure identifies the obligations in that batch, never which one failed."""
+    part = getattr(error, "replay_part", None)
+    if not part:
+        return ""
+    name, claims = part
+    labels = {"first": "initialization", "startframe": "initialization frames", "frame": "step frames",
+              "own": "state checks", "step": "step", "judge": "step property initialization", "edge": "step properties",
+              "restx": "rank state checks", "nearx": "rank non-increase", "helpx": "helper rank decrease"}
+    kinds = dict.fromkeys(labels.get(c.family or c.name.rstrip("0123456789"), "refinement") for c in claims)
+    if str(error) in (OVERSPENT, PROPOSAL_OVERSPENT):
+        phases = {"Subject": "model setup", "Bound": "model binding", "Verify": "final verification"}
+        work = ", ".join(kinds) or phases.get(name, "proof replay")
+        note = f" before {name} ({work})"
+    else:
+        note = f", {name} covers {', '.join(kinds)}"
+    try:
+        graph, model = request["graph"], request["model"]
+        file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+        selected = next(i["Model"] for i in file["ast"]["items"] if "Model" in i and i["Model"]["name"]["text"] == model)
+        return f"{note} for model {model} at {file['path']} byte {selected['span']['lo']}"
+    except (KeyError, TypeError, StopIteration):
+        return note
+
+
+def ended(job: Path, reason: str, request: dict, error: BaseException) -> str:
     """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
     asking again: there is one attempt by induction and no more."""
     lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT, PROPOSAL_OVERSPENT)
-    return f"no symbolic proof: {reason}" if lost and any((job / name).exists() for name in ("sym.json", "key.json")) else reason
+    if lost and any((job / name).exists() for name in ("sym.json", "key.json")):
+        return f"no symbolic proof: {reason}{replay_context(request, error)}"
+    return reason
 
 
 def logged(line: Callable[[], dict]) -> None:
@@ -2488,12 +2798,43 @@ def selection_note(job: Path, properties: list[dict]) -> tuple[str, list[dict]] 
         return None
 
 
+def setting_sources(request: dict) -> dict[str, dict]:
+    """Best-effort locations for messages only. A replacement keeps its inherited slot but has its own span."""
+    files = request["graph"]["files"]
+    if not files:
+        return {}
+    models = {item["Model"]["name"]["text"]: item["Model"] for item in files[0]["ast"]["items"] if "Model" in item}
+    sources = {}
+    model = request["model"]
+    while current := models.pop(model, None):
+        for entry in current["entries"]:
+            if "Set" in entry:
+                sources.setdefault(entry["Set"]["key"]["text"], entry["Set"])
+            elif "Refines" in entry:
+                sources.setdefault("refines", entry["Refines"])
+        # A new spec clears inherited fairness. Point to the spec selection if it supplies fairness.
+        if spec := next((e["Spec"] for e in current["entries"] if "Spec" in e), None):
+            sources.setdefault("fairness", spec)
+        if not current["base"]:
+            break
+        model = current["base"]["text"]
+    return sources
+
+
+def source_place(request: dict, source: dict) -> str:
+    if span := source.get("span"):
+        return f" at {request['graph']['files'][0]['path']} bytes {span['lo']}..{span['hi']}"
+    return ""
+
+
 def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
     """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
     if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
         return result.get("reason", "-")
     scope = result["scope"]
-    left = ", ".join(f"{name}@{position}" for name, position in scope["omitted"])
+    sources = setting_sources(request)
+    left = ", ".join(f"{name}@{position}" + source_place(request, sources.get(name, {}))
+                     for name, position in scope["omitted"])
     names = {name for name, _ in scope["omitted"]}
     details: list[str] = []
     engine = request.get("engine")
@@ -2529,6 +2870,16 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
         details.append(f"properties@{entry['position']}[{entry['index']}] open ({standing})")
     for position, target, mapping in scope["pending"]:
         details.append(f"refines@{position} pending for {'::'.join(target)} via {'::'.join(mapping)}")
+    if "symmetry" in names:
+        types = sources.get("symmetry", {}).get("value", {}).get("kind", {}).get("Seq")
+        if types is not None and len(types) != 1:
+            details.append(f"orbit replay requires one symmetric type, got {len(types)}")
+        elif result.get("refinements") or scope["pending"]:
+            details.append("orbit replay does not cover refinements")
+        elif result.get("step_properties"):
+            details.append("orbit replay does not cover step properties")
+        else:
+            details.append("no proof of symmetry under atom renaming")
     if "inductive" in names:
         details.append("the proof does not certify the declared predicates as inductive")
     if "expect" in names:
@@ -2562,13 +2913,15 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
 
 
 def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, plain: bool = False,
-            routes: list[str] | None = None, proposed: Proposed | None = None) -> dict:
+            routes: list[str] | None = None, proposed: Proposed | None = None,
+            notes: list[str] | None = None) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest, plain)
         # A signal can unwind the job before either a result or a refusal reaches us.
         # Only the log in finally sees this value. The interruption still propagates.
         result = dict(status="unverified", reason="attempt interrupted before a result")
+        note = ""
         try:
             try:
                 propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None,
@@ -2583,19 +2936,27 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             prove(lean, lib, job, inputs)
             result = inspect_job(lean, lib, job, inputs)
             return result
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             scope = scope_at(job) if (job / "scope.json").exists() else None
-            result = dict(status="unverified", reason=ended(job, "resource timeout"), scope=scope)
+            result = dict(status="unverified", reason=ended(job, "resource timeout", request, error), scope=scope)
+            if notes is not None and result["reason"] == "resource timeout":
+                note = resource_note(job, request, error)
             return result
         except Refusal as error:
-            reason = ended(job, (job / "refusal").read_text() if (job / "refusal").exists() else str(error))
+            raw = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
+            reason = ended(job, raw, request, error)
             if request.get("hint") is not None and UNPROVED.fullmatch(reason):
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None
             result = dict(status="unverified", reason=reason, scope=scope)
+            if notes is not None and reason == "resource limit":
+                note = resource_note(job, request, error)
             return result
         finally:
-            logged(lambda: attempt_line(job, request, inputs, result, proposed))
+            if notes is not None:
+                notes[:] = [note] if note else []
+            shown = dict(result, reason=result["reason"] + note) if note else result
+            logged(lambda: attempt_line(job, request, inputs, shown, proposed))
 
 
 # The processes of a job by what they are for. All others replay the proof.

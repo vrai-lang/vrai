@@ -1,0 +1,35 @@
+// CarrierPath.Keyed
+effect Counter {
+    action new() -> Self;
+    action set(self, n: Int) -> Self;
+    spec fn ready(&self) -> Bool;
+}
+struct Meter { #value: Int }
+impl Counter for Meter {
+    action new() -> Meter { Meter { #value: 0 } }
+    action set(self, n: Int) -> Meter { Meter { #value: n } }
+    spec fn ready(&self) -> Bool { self.#value == 1 }
+}
+
+const CAP: Int;
+struct State { n: Int, #counter: Map<Bool, any Counter> }
+impl State {
+    action init() -> State {
+        let c = Counter::new();
+        State { n: 0, #counter: { k -> c for k: Bool } }
+    }
+    action next(self) -> State {
+        let n = if self.n < CAP { self.n + 1 } else { 0 };
+        let key = true;
+        let c = self.#counter[key].set(n);
+        State { n, #counter: self.#counter.update(key, c) }
+    }
+}
+model keyed_ok {
+    type Counter = Meter;
+    const CAP = 1;
+    init = State::init;
+    next = State::next;
+    covers = [Counter::ready];
+}
+model keyed_bad { ..keyed_ok; const CAP = 0; }

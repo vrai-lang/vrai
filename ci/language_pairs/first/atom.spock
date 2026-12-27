@@ -1,0 +1,24 @@
+// ExprKind.Atom
+type Node;
+const START: Node;
+const OTHER: Node;
+const BLOCKED: Node;
+
+struct State { n: Node }
+impl State {
+    action init() -> State { State { n: START } }
+    action toggle(self) -> State { State { n: OTHER } }
+    action jump(self) -> State { State { n: BLOCKED } }
+    fn safe(self) -> Bool { self.n != BLOCKED }
+}
+
+model atom_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+    type Node = {a, b, c};
+    const START = a;
+    const OTHER = b;
+    const BLOCKED = c;
+}
+model atom_bad { ..atom_ok; next = State::jump; }

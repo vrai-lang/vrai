@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from cases import HERE
+from expansion import PAIRS
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
 from hosted import affected
@@ -105,6 +106,7 @@ class Refresh(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copytree(HERE, root / HERE)
+            shutil.copytree(PAIRS, root / PAIRS)
             for line in (HERE / "sources.sha256").read_text().splitlines():
                 source = Path(line.split()[1])
                 (root / source).parent.mkdir(parents=True, exist_ok=True)
@@ -138,6 +140,7 @@ class Refresh(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copytree(HERE, root / HERE)
+            shutil.copytree(PAIRS, root / PAIRS)
             (root / "spock").symlink_to(Path("spock").resolve())
             (root / "formal").symlink_to(Path("formal").resolve())
             bound = HERE / "bounds.spock"
@@ -166,6 +169,19 @@ class Refresh(unittest.TestCase):
         self.assertEqual(affected([str(HERE / "visits.spock")]), ["fair.visits", "constrained.fair.visits"])
         self.assertEqual(affected([str(HERE / "run.py")]), list(ALL))
         self.assertEqual(affected(["spock/examples/retry_delivery.spock", str(HERE / "README.md")]), [])
+
+    def test_transitive_and_shared_imports_select_their_consumers(self):
+        self.assertEqual(affected([str(HERE / "bridge.spock")]), ["transitive-import"])
+        self.assertCountEqual(affected([str(HERE / "limits.spock")]), [
+            "Item.Use", "UseImports.Glob", "UseImports.List", "renamed-module", "transitive-import",
+        ])
+
+    def test_a_borrowed_fixture_selects_its_pairs_only(self):
+        self.assertEqual(affected([str(PAIRS / "first/head.spock")]), ["Builtin.Head"])
+        self.assertCountEqual(affected([str(PAIRS / "middle/sequence.spock")]), [
+            "Builtin.Slice", "Builtin.Tail", "seq.is_empty", "seq.len", "seq.update",
+        ])
+        self.assertEqual(affected([str(PAIRS / "first/probe.py"), str(PAIRS / "last/paths.spock")]), [])
 
     def test_retired_ids_are_not_regressions(self):
         delta = comparison({"a": "checked", "b": "checked", "c": "partial"},

@@ -1,0 +1,46 @@
+// A sealed panel cannot have a live switch.
+type Switch;
+type Inspector;
+
+struct State {
+    live: Map<Switch, Bool>,
+    sealed: Map<Inspector, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            live: { k -> false for k: Switch },
+            sealed: { i -> false for i: Inspector },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any k: Switch {
+                require all i: Inspector { !self.sealed[i] };
+                Self { ..self, live: self.live.update(k, true) }
+            },
+            {
+                require self.live != { k -> false for k: Switch };
+                Self { ..self, live: { k -> false for k: Switch } }
+            },
+            any i: Inspector {
+                require self.live == { k -> false for k: Switch };
+                Self { ..self, sealed: self.sealed.update(i, true) }
+            },
+        }
+    }
+
+    fn isolated(self) -> Bool {
+        all i: Inspector { self.sealed[i] ==> self.live == { k -> false for k: Switch } }
+    }
+}
+
+model panel {
+    type Switch = {left, right};
+    type Inspector = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::isolated];
+}

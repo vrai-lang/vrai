@@ -15,7 +15,7 @@ def text_patterns(exercise: Exercise) -> None:
         exercise.run(source, name + "_ok", "verified-full", room=())
         exercise.run(source, name + "_bad", "refuted", room=())
 
-    # A character is represented by an integer and a string by a list.
+    # A scalar code or a sequence of codes is not a text literal.
     # Neither representation licenses a match across source types.
     for name, before, after in (
         ("letter", "match symbol", "match 97"),

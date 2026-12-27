@@ -157,9 +157,33 @@ theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
 The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
-For `voucher_life_cycle::three_vouchers`, the acting voucher and a witness
-to a failed invariant suffice. Lean checks fault freedom and the published
+For `voucher_life_cycle::three_vouchers`, [updates by one worker](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries)
+leave every other voucher’s view unchanged. One voucher suffices to
+witness a failed invariant. Lean checks fault freedom and the published
 `consistent` invariant for all positive counts, with deadlock checking off.
+The `prove-cutoff` recipe also checks a shared write that breaks this
+argument and exposes an invariant violation at two workers.
+
+An action can also [choose a worker from a set](../formal/experimental/f0/frontend/v11_family/README.md#choosing-a-worker-from-a-set).
+Each retained worker must have the same membership on both sides.
+Keeping a chosen worker preserves a branch. In the other direction,
+a deadlock must leave every choice on the smaller view disabled.
+
+For [quantifiers over sets of workers](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-set-of-workers),
+the cutoff proof preserves the first member that stops evaluation.
+The kernel checks order as well as membership so a later answer cannot
+hide an earlier failure.
+
+For a [map indexed by a fixed enumeration](../formal/experimental/f0/frontend/v11_family/README.md#maps-indexed-by-a-fixed-enumeration),
+a cutoff view retains all keys and restricts their values. Lean checks
+that the map is total and that each lookup or update uses the same
+constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
+when each fixed key leads to a value whose equality survives restriction
+in both directions.
+
+For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
+the cutoff can include witnesses from every visited element. Lean checks
+the short-circuit order and that the same literals occur in every view.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
@@ -200,7 +224,45 @@ can use the execution graph of one worker to restrict the small states it checks
 Lean verifies that the views cover all starts, stay closed under every step,
 and satisfy the original duties in combination. For the published `two_phase`,
 the bound is two and the original three-manager claim follows by specialization.
+The invariant check needs only enough workers to witness a failed clause.
+The kernel still checks transitions through the full bound, including any
+additional workers needed to witness a violation of successor closure.
+A choice from a fixed literal domain can use the same value in every view
+when Lean checks that each value is preserved by restriction. A deadlock
+then needs evidence for every alternative, including every fixed subset
+when the choice ranges over a fixed powerset.
+Set intersection and difference preserve membership at each retained
+element, so both can occur in guards and updates on this route.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
+It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
+over a fixed tool type as the number of workshops varies.
+
+The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
+keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
+`--vary Value` covers fault freedom and the declared `inv` at all positive
+sizes. The `live` model still has temporal and fairness settings outside
+this safety proof. The CLI recipe `prove-sets` exercises both requests.
+
+For [sets of fixed values](../formal/experimental/f0/frontend/v11_family/README.md#testing-sets-of-fixed-values),
+the experimental checker can prove that restricting the workers preserves
+emptiness and subset tests. The `prove-cutoff` recipe checks that one
+terminal cannot use a badge issued only at another.
+
+When each worker contributes a local set of fixed values, the experimental
+[union check](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-from-every-worker)
+keeps one owner to witness nonemptiness or the first failing worker to
+witness a fault or gap. The `prove-cutoff` recipe tests a lock that waits
+for every bin to be empty.
+
+The experimental [availability check](../formal/experimental/f0/frontend/v11_family/README.md#checking-availability)
+can keep an owner to witness why a local request fails a subset test.
+The `prove-cutoff` recipe tests exclusive allocation and a copy that
+ignores existing owners.
+
+For [deadlock freedom](../formal/experimental/f0/frontend/v11_family/README.md#when-every-choice-is-disabled),
+the experimental checker can preserve every worker's view of availability
+by keeping one owner of each value in a fixed resource domain. The
+`prove-cutoff` recipe also tests a copy with no way to release a seat.
 
 For experimental requests, syntax errors exit 2. Invalid input, checker
 errors or evidence mismatch exit 150. A reachable violation with a witness

@@ -1,0 +1,27 @@
+// The annotation selects an integer. The constructor qualifier names a variant.
+type u8 = | Start | Stop
+type i16 = | Low | High
+struct Counter { n: u8, delta: i16 }
+
+impl Counter {
+    action start() -> Counter { Counter { n: 254u8, delta: -1i16 } }
+    action step(self) -> Counter {
+        let command = match Start { u8::Start => i16::High, _ => Low };
+        if self.n < 255u8 && command == High {
+            Counter { ..self, n: self.n + 1u8 }
+        } else { self }
+    }
+    fn valid(self) -> Bool { self.n >= 254u8 && self.delta < 0i16 }
+    fn unchanged(self) -> Bool { self.n == 254u8 }
+}
+
+model increases {
+    init = Counter::start;
+    next = Counter::step;
+    invariants = [Counter::valid];
+}
+
+model stuck {
+    ..increases;
+    invariants = [Counter::unchanged];
+}

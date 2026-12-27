@@ -541,7 +541,7 @@ theorem loadWith_acts {plan m extra p is} (h : loadWith plan m extra = .ok (p, i
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   split at h <;> try contradiction
   cases h
-  exact ⟨env, owner, _, linked, read, Load.of_ok table, rfl⟩
+  exact ⟨env, owner, _, linked, read, linkModel_link (Load.of_ok table), rfl⟩
 
 /-- **Each part of the ranking is what the source names**, read in the environment of the model, and the helper
 runs on the table on which `next` runs. -/

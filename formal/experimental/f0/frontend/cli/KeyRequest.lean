@@ -29,7 +29,7 @@ def candidate (g : Surface.Graph) (m : String) : Option Json := do
 def main (args : List String) : IO UInt32 := do
   let ["read", graph, model, most, out] := args | Request.main args
   let g ← graphFile graph
-  let info ← Probe.orThrow (Request.read g model most.toNat!)
+  let info ← Probe.orThrow ((Request.read g model most.toNat!).mapError (F0.V11.Search.admissionText g model))
   let info := match candidate g model with
     | some proof => info.mergeObj (.mkObj [("keyReplay", proof)])
     | none => info

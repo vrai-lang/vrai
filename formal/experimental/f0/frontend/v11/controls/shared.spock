@@ -20,6 +20,7 @@ impl State {
     fn chosen(self) -> Bool { match self.other { Cs => false, Out => true } }
     fn method(self) -> Bool { self.get() != labels::Pc::Out }
     fn call(self) -> Bool { copy(self.other) != labels::Pc::Out }
+    fn copied(self) -> Bool { copy(self.other) != Cs }
     fn bound(self) -> Bool { all Cs in {self.other} { Cs == labels::Pc::Out } }
 }
 
@@ -27,4 +28,5 @@ model differs { init = State::start; next = State::stay; invariants = [State::di
 model holds { init = State::start; next = State::stay; invariants = [State::holds]; }
 model chosen { init = State::start; next = State::stay; invariants = [State::chosen]; }
 model untracked { init = State::start; next = State::stay; invariants = [State::method, State::call]; }
+model copied { init = State::start; next = State::stay; invariants = [State::method, State::copied]; }
 model binder { init = State::start; next = State::stay; invariants = [State::bound]; }

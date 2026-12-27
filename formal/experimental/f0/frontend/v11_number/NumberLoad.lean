@@ -74,8 +74,8 @@ def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given �
       if g.name == x then match t with
         | .int => pure (.int, .ok (.int n))
         | .nat => pure (.nat, .ok (.int n))
-        | t => pure (t, ← closed env t g.value)
-      else pure (t, ← closed env t g.value)
+        | t => pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
+      else pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
     match step with
     | .ok (t, .ok v) =>
       constPassK x n { env with
@@ -88,7 +88,7 @@ def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given �
     | .error w => .gap w
 
 def constantsK (x : String) (n : Int) : Nat → Env → List Given → Load Env
-  | _, env, [] => pure env
+  | _, env, [] => pure (withBoundCalls env)
   | 0, _, g :: _ => .gap (.name g.name)
   | k + 1, env, gs => do
     let (env, rest) ← constPassK x n env gs []
@@ -120,10 +120,10 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
         if g.name == x then match t with
           | .int => pure (.int, .ok (.int n))
           | .nat => pure (.nat, .ok (.int n))
-          | t => pure (t, ← closed env t g.value)
-        else pure (t, ← closed env t g.value) : M (Ty × Res V)) = (do
+          | t => pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
+        else pure (t, ← closed { env with modelValue := g.fromModel } t g.value) : M (Ty × Res V)) = (do
         let t ← typeOf env depth g.type
-        pure (t, ← closed env t g.value)) := by
+        pure (t, ← closed { env with modelValue := g.fromModel } t g.value)) := by
       cases typeOf env depth g.type with
       | error => rfl
       | ok t =>
@@ -142,7 +142,7 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
     rw [step]
     generalize (do
         let t ← typeOf env depth g.type
-        pure (t, ← closed env t g.value) : M (Ty × Res V)) = r
+        pure (t, ← closed { env with modelValue := g.fromModel } t g.value) : M (Ty × Res V)) = r
     dsimp only
     cases r with
     | error w => cases w with
@@ -211,14 +211,8 @@ theorem gives_one {x n s} {g : Given} {before after : List Given} (value : g.val
 /-- The text of `loadWith` between the table of constructors and the assumptions. -/
 def front (plan : Loading.Plan) (extra : List (FilterKind × String)) (es : List ModelEntry) (env : Env) (defs : Defs) :
     Load (Program × Nat × List Nat × List Nat) := do
-  let action := fun (key : String) => Load.of <| do
-    let some (e, _) := SourceSem.setting es key | throw (.frame key)
-    let some (o, a) := SourceSem.pair e | throw (.frame key)
-    let some (i, f) := callable env.acts o.text a.text | throw (.name a.text)
-    unless f.params.isEmpty do throw (.frame "action signature")
-    pure (o.text, i, f.selfParam.isSome)
-  let (owner, init, false) ← action "init" | .gap (.frame "init signature")
-  let (owner', next, true) ← action "next" | .gap (.frame "next signature")
+  let (owner, init, false) ← stateAction env es "init" | .gap (.frame "init signature")
+  let (owner', next, true) ← stateAction env es "next" | .gap (.frame "next signature")
   if owner != owner' then .gap (.frame "init and next owners") else
   let some d := declAt env owner | .gap (.name owner)
   let .struct _ ← Load.of (decl env d) | .gap (.frame "state type")
@@ -254,7 +248,7 @@ def front (plan : Loading.Plan) (extra : List (FilterKind × String)) (es : List
     | _ => throw (.frame "refinement map")
   let more ← Load.of (extra.mapM fun (kind, name) => predicateNamed env owner name kind)
   let linked ← Load.of <|
-    link env ([(true, init), (true, next)] ++
+    linkModel env ([(true, init), (true, next)] ++
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   pure ({
       scope := coverageOf plan, prog := { linked with defs }, next, invariants := invs

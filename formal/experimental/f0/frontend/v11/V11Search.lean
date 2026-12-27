@@ -93,6 +93,32 @@ def describe : Refusal → String
   | .stop .initFault => "stop: init faults"
   | .stop .emptyStart => "stop: no initial state"
 
+/-- The module reader visits files and declarations in graph order. The model reader sees only
+the selected model with its overrides applied. Recover the source location for the diagnostic
+without changing the refusal on which the proof and the other readers rely. -/
+private def admissionSite (g : Surface.Graph) (model why : String) : Option String := do
+  if why == "modules: unsupported declaration" then
+    return ← g.files.findSome? fun file => file.ast.items.findSome? fun item => do
+      let (kind, name, span) ← match item with
+        | .trait t => some ((if t.keyword == .effect then "effect" else "trait"), t.name, t.span)
+        | .interface i => some ("interface", i.name, i.span)
+        | .test t => some ("test", t.name, t.span)
+        | _ => none
+      return s!"{kind} {name.text} at {file.path} byte {span.lo}"
+  guard (why == "unresolved model entry" || why == "modules: unsupported binding")
+  let file ← g.files.find? (·.path == g.entry)
+  let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+  let selected ← models.find? (·.name.text == model)
+  let entries ← (F0.Modules.inherited models selected models.length).toOption
+  let .type p _ _ span ← entries.find? (· matches .type ..) | none
+  let name := String.intercalate "::" (p.segments.map (·.text))
+  return s!"type binding {name} at {file.path} byte {span.lo}"
+
+def admissionText (g : Surface.Graph) (model why : String) : String :=
+  match admissionSite g model why with
+  | some site => s!"{why}: {site}"
+  | none => why
+
 /-- The spelling of the census ledger, so that the runner can compare the two. -/
 def scopeText : F0.Canonical.Coverage → String
   | .full => "-"
@@ -100,6 +126,23 @@ def scopeText : F0.Canonical.Coverage → String
     let path := fun (p : List String) => String.intercalate "::" p
     String.intercalate "," (excluded.map (fun (k, i) => s!"{k}@{i}") ++
       pending.map fun (i, a, b) => s!"refines@{i}:{path a}:{path b}")
+
+/-- In a single file a byte span also identifies its enclosing function. For a
+graph with imports a bare span cannot tell us which file to point at. -/
+def gapIn (g : Surface.Graph) (gap : Gap) : String := Id.run do
+  let .construct reason span := gap | return gapText gap
+  let [file] := g.files | return gapText gap
+  let contains := fun (f : Surface.FnItem) => f.span.lo <= span.lo && span.hi <= f.span.hi
+  let owner := file.ast.items.findSome? fun
+    | .fn f => if contains f then some f.name.text else none
+    | .impl i => (i.items.find? contains).map fun f => s!"{i.ty.text}::{f.name.text}"
+    | _ => none
+  let context := (owner.map fun name => s!" in {name}").getD ""
+  return s!"{reason}{context} at {file.path} bytes {span.lo}..{span.hi}"
+
+def describeIn (g : Surface.Graph) : Refusal → String
+  | .gap why => s!"gap: {gapIn g why}"
+  | other => describe other
 
 /-- Check the engine's trace as a proof would. The failure is ours: the engine's is not read. -/
 def follow (c : Context) (tr : List V) : Found :=
@@ -120,9 +163,11 @@ def main (args : List String) : IO UInt32 := do
     | [g, m, l, w] => pure (g, m, l, some w)
     | _ => throw (.userError "usage: graph model limit [witness]")
   let g ← graphFile graph
+  let describe := describeIn g
   let limit := limit.toNat!
   let c ← match readC g model with
     | .ok c => pure c
+    | .error (.admission why) => IO.println s!"refused\tadmission: {admissionText g model why}"; return 1
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   let p := c.base
   let at_ := c.constraints.map fun k => s!"{k.source.setting.1}@{k.source.setting.2}"
@@ -147,7 +192,7 @@ def main (args : List String) : IO UInt32 := do
     write ⟨model, some f, tr⟩
     IO.println s!"violation\t{tr.length}\t{(← IO.monoMsNow) - begin_}"; return 0
   | .hidden tr => IO.println s!"hidden\t{tr.length}"; return 1
-  | .gap g _ => IO.println s!"gap\t{gapText g}"; return 1
+  | .gap why _ => IO.println s!"gap\t{gapIn g why}"; return 1
   | .large n => IO.println s!"large\t{n}"; return 1
 
 end F0.V11.Search

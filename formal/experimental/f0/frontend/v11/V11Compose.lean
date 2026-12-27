@@ -144,7 +144,7 @@ def Normal.kept (n : Normal) (size : Nat) : List Nat := match n.handled with
   | none => List.range size
 
 def Normal.position (n : Normal) (j : Nat) : Option Nat := match n.handled with
-  | some h => h.kept[j]?
+  | some h => (h.retained j).bind (h.kept[·]?)
   | none => some j
 
 /-- A setting by its key and place. It has to be a setting of that key in the model that is read. -/
@@ -155,7 +155,7 @@ def Normal.setting (n : Normal) (s : String × Nat) : Option (String × Nat) := 
 /-- A request keeps its place in the list. Its setting has to be a list of requests that has this place. -/
 def Normal.request (n : Normal) (k : Occurrence) : Option Occurrence := match n.handled with
   | none => some k
-  | some h => match h.entries[k.position]?, h.kept[k.position]? with
+  | some h => (h.retained k.position).bind fun j => match h.entries[j]?, h.kept[j]? with
     | some (.refines rs _), some i => if Nat.blt k.index rs.length then some ⟨i, k.index⟩ else none
     | _, _ => none
 
@@ -379,7 +379,16 @@ theorem position_inj {g m n} (h : compose g m = .ok n) {j j' i} (a : n.position 
   | none => exact (Option.some.inj a).trans (Option.some.inj b).symm
   | some h' =>
     obtain ⟨_, _, _, k⟩ := Handle.normalizes_iff.mp second.2
-    exact ordered_once (Handle.settings k).2.2.2.2 b a
+    simp only [Normal.position, Option.bind_eq_some_iff] at a b
+    obtain ⟨t, ha, a⟩ := a
+    obtain ⟨u, hb, b⟩ := b
+    have same := ordered_once (Handle.settings k).2.2.2.2 b a
+    simp only [Handle.Normal.retained] at ha hb
+    split at ha <;> try contradiction
+    split at hb <;> try contradiction
+    cases ha
+    cases hb
+    split at same <;> split at same <;> omega
 
 theorem request_position {n : Normal} {k k'} (h : n.request k = some k') :
     n.position k.position = some k'.position ∧ k'.index = k.index := by
@@ -390,10 +399,11 @@ theorem request_position {n : Normal} {k k'} (h : n.request k = some k') :
     exact ⟨rfl, rfl⟩
   | some h' =>
     simp only [Normal.request] at h
+    obtain ⟨j, index, h⟩ := Option.bind_eq_some_iff.mp h
     split at h <;> try contradiction
     rename_i place
     split at h <;> cases h
-    exact ⟨place, rfl⟩
+    exact ⟨Option.bind_eq_some_iff.mpr ⟨j, index, place⟩, rfl⟩
 
 /-- Two requests stay two, also if they are written alike. -/
 theorem request_inj {g m n} (h : compose g m = .ok n) {a b k}
@@ -540,12 +550,13 @@ theorem request_source {g m n f x qs} (h : compose g m = .ok n) (one : Selected 
     obtain ⟨j, lt, rfl⟩ := List.getElem_of_mem mq
     have place := places j _ (List.getElem?_eq_getElem lt)
     simp only [Normal.request, place] at at_
+    obtain ⟨t, _, at_⟩ := Option.bind_eq_some_iff.mp at_
     split at at_ <;> try contradiction
     rename_i rs span i' e position
     split at at_ <;> cases at_
     have same : rs = ws := (written_entry there alone written).2 rs span (entries ▸ List.mem_of_getElem? e)
     refine ⟨rs, span, ?_, ?_⟩
-    · have := each i
+    · have := each t
       rw [e, position] at this
       exact this.symm
     · rw [same, ← names, List.getElem?_map, List.getElem?_eq_getElem lt]

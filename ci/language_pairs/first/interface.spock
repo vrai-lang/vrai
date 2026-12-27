@@ -1,0 +1,32 @@
+// Item.Interface
+effect Cell {
+    action new() -> Self;
+    action increment(self, x: Int) -> (Self, Int);
+}
+struct Store { last: Int }
+impl Cell for Store {
+    action new() -> Self { Store { last: 0 } }
+    action increment(self, x: Int) -> (Self, Int) { (Store { last: x }, x + 1) }
+}
+
+struct State { cell: any Cell, result: Int }
+impl State {
+    action init() -> State {
+        let cell = Cell::new();
+        State { cell, result: 0 }
+    }
+    action next(self) -> State {
+        let (cell, result) = self.cell.increment(INPUT);
+        State { ..self, cell: cell, result: result }
+    }
+    fn safe(self) -> Bool { self.result <= 2 }
+}
+const INPUT: Int;
+model interface_ok {
+    type Cell = Store;
+    const INPUT = 1;
+    init = State::init;
+    next = State::next;
+    invariants = [State::safe];
+}
+model interface_bad { ..interface_ok; const INPUT = 2; }

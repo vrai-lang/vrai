@@ -3171,11 +3171,7 @@ model partial { ..missing; type Node = {a, b}; }
 
     #[test]
     fn epr_declines_folds_even_when_smt_can_expand_a_finite_sum() {
-        for (goal, finite_sum) in [
-            ("(sum n: Node { self.x }) >= 0", true),
-            ("(sum n in {1, 2} { self.x }) >= 0", true),
-            ("[n for n in [1, 2]].len() == 2", false),
-        ] {
+        let fold = |goal: &str| {
             let spec = format!(
                 r#"
 type Node = 0..3;
@@ -3191,16 +3187,20 @@ model m {{ init = S::init; next = S::next; invariants = [S::ok]; }}
             let p = load_inline(&spec, Some("m"));
             assert!(!all_map_indices_proved_total(&p, &[]), "{goal}");
             assert_eq!(try_prove(&p, true), EprStatus::Fallback);
-            let result = crate::encode::encode_for(&p, crate::Solver::Z3);
-            if finite_sum {
-                let enc = result.unwrap();
-                assert!(
-                    enc.invariants[0].eval_checks.iter().any(|c| c.reason == "integer overflow")
-                );
-            } else {
-                assert!(result.err().expect("decline fold").message.contains("sum"));
-            }
+            p
+        };
+        for goal in ["(sum n: Node { self.x }) >= 0", "(sum n in {1, 2} { self.x }) >= 0"] {
+            let p = fold(goal);
+            let enc = crate::encode::encode_for(&p, crate::Solver::Z3).unwrap();
+            assert!(enc.invariants[0].eval_checks.iter().any(|c| c.reason == "integer overflow"));
         }
+        // The SMT encoder expands a sequence literal, but still declines
+        // a comprehension beyond its expansion budget. EPR declines both.
+        let literal = fold("[n for n in [1, 2]].len() == 2");
+        crate::encode::encode_for(&literal, crate::Solver::Z3).expect("bounded sequence");
+        let large = fold("[n for n in 0..=4096].len() == 4097");
+        let result = crate::encode::encode_for(&large, crate::Solver::Z3);
+        assert!(result.err().expect("decline fold").message.contains("sum"));
     }
 
     #[test]

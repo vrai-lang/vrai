@@ -205,7 +205,7 @@ theorem ensure_bind {β} {b why} {f : Unit → Check β} {c} (h : (ensure b why 
 
 /-- What `worldOf` says of the bindings. -/
 theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
-    bindingsOf x.entries = .ok w.bindings ∧ (traitsOf items).mapM effectOf = .ok w.effects ∧
+    bindingsOf x.entries = .ok w.bindings ∧ (modelTraits items x).mapM effectOf = .ok w.effects ∧
       distinct (w.bindings.map (·.effect)) = true ∧ distinct (w.bindings.map (·.handler)) = true ∧
       (∀ e ∈ w.effects, ∃ b ∈ w.bindings, b.effect = e.name) ∧ w.bindings ≠ [] := by
   unfold worldOf at h
@@ -215,6 +215,7 @@ theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
   obtain ⟨_, h⟩ := ensure_bind h
   obtain ⟨_, h⟩ := ensure_bind h
   obtain ⟨_, h⟩ := ensure_bind h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_ok h
   obtain ⟨_, h⟩ := ensure_bind h
   obtain ⟨bs, bindings, h⟩ := bind_ok h
   obtain ⟨once, h⟩ := ensure_bind h
@@ -238,7 +239,7 @@ theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
   refine ⟨bindings, effects, once, own, every, ?_⟩
   intro none
   subst none
-  cases t : traitsOf items with
+  cases t : modelTraits items x with
   | nil => rw [t] at some_; cases some_
   | cons d ds =>
     obtain ⟨e, m, _⟩ := (mapM_mem effects).1 d (by rw [t]; exact List.mem_cons_self)
@@ -320,17 +321,17 @@ theorem declared {g m n f x w} (h : Normalizes g m n f x w) :
 
 /-- The operations of a handler are those of the source, body and all. The block only stops being about an
 effect. -/
-theorem handler_kept {w : World} {m} {i : ImplItem} (h : i.traitPath.isSome = true) :
+theorem handler_kept {w : World} {m} {i : ImplItem} (handler : i.ty.text ≠ w.owner) :
     ∃ t, w.image m (.impl i) = some (.impl { i with traitPath := t }) := by
-  unfold World.image
-  dsimp only
+  simp only [World.image, beq_iff_eq, ite_eq_right handler]
   split
-  · split
-    · exact ⟨_, rfl⟩
-    · exact ⟨_, rfl⟩
-  · rename_i none
-    rw [none] at h
-    cases h
+  · split <;> exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
+/-- A state implementation always goes through the client substitution. -/
+theorem client_image {w : World} {m} {i : ImplItem} (client : i.ty.text = w.owner) :
+    w.image m (.impl i) = some (.impl { i with traitPath := none, items := i.items.map w.body }) := by
+  simp [World.image, client]
 
 /-- Outside the state, implementations and selected model, only a constant's
 type can change. Its initializer is kept verbatim. -/
@@ -538,7 +539,7 @@ theorem loadWith_table {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   split at h <;> try contradiction
   cases h
-  exact ⟨_, linked, Load.of_ok table, rfl⟩
+  exact ⟨_, linked, linkModel_link (Load.of_ok table), rfl⟩
 
 /-- **The table runs the source.** An action of the program at the place of a callable is what that callable
 compiles to, or no step reaches it. With `operations_named` that says which bodies are the operations. -/
@@ -550,9 +551,15 @@ theorem compiled_act {plan m extra p is} (h : loadWith plan m extra = .ok (p, is
 
 /-! ## The places of the settings -/
 
+/-- `behaviorOf` admits at most one local spec, with just init and next. The linker
+splices both in its place. The extra slot has no entry of its own in the model. -/
+def Normal.retained (n : Normal) (j : Nat) : Option Nat :=
+  let p := n.entries.findIdx fun | .spec .. => true | _ => false
+  if j = p + 1 then none else some (if p < j then j - 1 else j)
+
 /-- A setting of the normal model, by its key and place, at the place that it has in the source. -/
 def Normal.locate (n : Normal) : String × Nat → Option (String × Nat)
-  | (k, j) => match n.entries[j]?, n.kept[j]? with
+  | (k, j) => (n.retained j).bind fun t => match n.entries[t]?, n.kept[t]? with
     | some (.set k' _ _), some i => if k'.text == k then some (k, i) else none
     | _, _ => none
 
@@ -568,17 +575,18 @@ def Normal.limits (n : Normal) (c : Context) : Option (List (String × Nat)) :=
 
 /-- A place that `locate` gives has the setting of that key in the source. -/
 theorem located {g m n f x w} (h : Normalizes g m n f x w) {s k i} (at_ : n.locate s = some (k, i)) :
-    k = s.1 ∧ n.kept[s.2]? = some i ∧ ∃ key v span, x.entries[i]? = some (.set key v span) ∧ key.text = k := by
+    k = s.1 ∧ (n.retained s.2).bind (n.kept[·]?) = some i ∧
+      ∃ key v span, x.entries[i]? = some (.set key v span) ∧ key.text = k := by
   obtain ⟨k', j⟩ := s
   unfold Normal.locate at at_
-  dsimp only at at_
+  obtain ⟨t, index, at_⟩ := Option.bind_eq_some_iff.mp at_
   split at at_ <;> try contradiction
   rename_i key v span i' e place
   split at at_ <;> try contradiction
   rename_i same
   cases at_
-  refine ⟨rfl, place, key, v, span, ?_, eq_of_beq same⟩
-  rw [(settings h).2.2.2.1 j, place] at e
+  refine ⟨rfl, Option.bind_eq_some_iff.mpr ⟨t, index, place⟩, key, v, span, ?_, eq_of_beq same⟩
+  rw [(settings h).2.2.2.1 t, place] at e
   exact e
 
 /-- What a claim leaves out is a setting of the source at that place, and a claim that leaves nothing out is

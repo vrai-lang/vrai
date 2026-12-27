@@ -1,0 +1,43 @@
+// Each employee must collect every clearance before entering.
+type Employee;
+type Code;
+
+struct State {
+    certs: Map<Employee, Set<Code>>,
+    inside: Map<Employee, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            certs: { i -> {} for i: Employee },
+            inside: { i -> false for i: Employee },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Employee {
+            any {
+                any c: Code {
+                    Self { ..self, certs: self.certs.update(i, self.certs[i] | {c}) }
+                },
+                {
+                    require !(exists c: Code { !(c in self.certs[i]) });
+                    Self { ..self, inside: self.inside.update(i, true) }
+                },
+            }
+        }
+    }
+
+    fn cleared(self) -> Bool {
+        all i: Employee { self.inside[i] ==> all c: Code { c in self.certs[i] } }
+    }
+}
+
+model clearances {
+    type Code = {entry, lab};
+    type Employee = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::cleared];
+}

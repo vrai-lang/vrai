@@ -134,7 +134,29 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     found = model.diagnosis("none.json", [])
     need(done.returncode != 0 and found is not None, f"{name}: no diagnosis: {done.stdout[-200:]}{done.stderr[-200:]}")
     need((found["phase"], found["obligation"]) == (phase, "a cell leaves its domain"), f"{name}: {found['phase']}: {found['obligation']}")
+    key = "init" if phase == "start" else "next"
+    source = (prove["ROOT"] / row["entry"]).read_bytes()
+    offset = source.index(f"{key} = ".encode(), source.index(f"model {name} ".encode()))
+    setting = source[offset:source.index(b";", offset)].decode()
+    expected = f"{phase} obligation, {setting} at {row['entry']} byte {offset}"
+    need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
+
+
+def load_gap(paths: dict[str, Path]) -> str:
+    """A refusal before the first state still has a construct and a source range."""
+    entry = "spock/examples/generic_pipeline.spock"
+    name = "calibrated_batch"
+    model = prove["Model"](dict(entry=entry, model=name, exclusions="-", constraints="-", states="-"), paths)
+    model.graph("graph.json")
+    done = subprocess.run([paths["writer"], "graph.json", name, "graph.json", name, "none.json"],
+                          cwd=model.dir, capture_output=True, text=True, timeout=SOON)
+    call = b"map_seq(self.readings, fn(v) { clamp_reading(v * g, 10) })"
+    start = (prove["ROOT"] / entry).read_bytes().index(call)
+    expected = f"generic function at {entry} bytes {start}..{start + len(call)}"
+    need(done.returncode != 0 and not (model.dir / "none.json").exists(), f"{name}: expected no certificate")
+    need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
+    return f"open\t{expected}"
 
 
 def counters(paths: dict[str, Path]) -> str:
@@ -162,6 +184,19 @@ def slot_values(paths: dict[str, Path]) -> str:
     found = refused(broken, "graph.json", "overflow", [])
     need((found["phase"], found["obligation"]) == ("step", "result faults"), f"overflowing payload: {found}")
     return "slot values\tbounded payload proved, overflow refused"
+
+
+def set_records(paths: dict[str, Path]) -> str:
+    """A symbolic field may select a member, but it may not fill a gap in the domain."""
+    row = dict(entry=str((HERE / "controls/set_records.spock").relative_to(prove["ROOT"])), adds="-", model="send",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"symbolic record: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "invalid"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "invalid", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"unexpected record: {found}")
+    return "set records\tsymbolic member proved, missing key refused"
 
 
 def sequence_frame(paths: dict[str, Path]) -> str:
@@ -203,6 +238,24 @@ def split_assertion(paths: dict[str, Path]) -> str:
         found = refused(model, "graph.json", name, [])
         need(found["phase"] == "step", f"{name}: {found}")
     return "split assertion\tboth parts preserved, empty history and absent payload refused"
+
+
+def assertion_retry(paths: dict[str, Path], name: str, options: str, expected: list[str]) -> str:
+    """Check which attempt used the whole declaration and where the other stopped."""
+    row = dict(entry=str((HERE / "controls/assertion_retry.spock").relative_to(prove["ROOT"])), adds="-",
+               model=name, exclusions="-", constraints="-", states="-", hint="-", options=options, each="8")
+    model = prove["Model"](row, paths)
+    record = model.attempt()
+    need(record["outcome"] == "safe", f"{name}: {record['detail']}")
+    markers = []
+    for line in (model.dir / "hint.log").read_text().splitlines():
+        if line.startswith("label ") and line.endswith(": whole declaration"):
+            markers.append("whole")
+        elif line.startswith(("start\t", "step\t")):
+            markers.append(line.split("\t", 1)[0])
+    need(markers == expected, f"{name}: expected {expected}, got {markers}")
+    need(not (model.dir / "cert.json.failure").exists(), f"{name}: stale failure after retry")
+    return f"{name}\tsecond attempt proved, no stale failure"
 
 
 def switches(paths: dict[str, Path]) -> str:
@@ -277,6 +330,21 @@ def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     return f"open\t{row['model']} with a commit that waits for nobody: {record['detail']}"
 
 
+def state_field(paths: dict[str, Path]) -> str:
+    """The writer can stop on a field before there is a branch to diagnose."""
+    entry = "spock/specs/btree.spock"
+    model = prove["Model"](dict(entry=entry, model="mc", exclusions="-", constraints="-", states="-"), paths)
+    model.graph("graph.json")
+    done = subprocess.run([paths["writer"], "graph.json", "mc", "graph.json", "mc", "none.json",
+                           "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
+                          cwd=model.dir, capture_output=True, text=True, timeout=SOON)
+    offset = (prove["ROOT"] / entry).read_bytes().index(b"args: Args")
+    expected = f"no skeleton for s.args, field State.args at {entry} byte {offset}"
+    need(done.returncode != 0 and not (model.dir / "none.json").exists(), "btree: expected no certificate")
+    need(expected in done.stderr, f"btree: expected {expected}, got {done.stderr[:300]}")
+    return f"open\t{expected}"
+
+
 def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:], strict=True)}
@@ -286,13 +354,21 @@ def main() -> None:
     with ThreadPoolExecutor(limited(4)) as pool:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
+    lines.append(load_gap(paths))
     lines.append(counters(paths))
     lines.append(slot_values(paths))
+    lines.append(set_records(paths))
     lines.append(sequence_frame(paths))
     lines.append(split_assertion(paths))
+    lines.append(assertion_retry(paths, "retry_whole", "log=1", ["start", "step", "whole", "start", "step"]))
+    # Bound the step search so only the split proof fits. Allow the state check
+    # to enumerate the queue when reassembling the source declaration.
+    lines.append(assertion_retry(paths, "retry_split", "log=1 seq=4 limit=200 own=1000",
+                                 ["whole", "start", "start", "step"]))
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))
+    lines.append(state_field(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")

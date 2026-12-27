@@ -181,7 +181,7 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
   let (program, init, more, asms) ← ofLoad "functions" <|
-    assemble (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
+    assemble (linkModel env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
       plan (filters.map fun f => (f.kind, f.name)) es env defs
   let () ← ofLoad "functions" (assumptions program.prog 0 asms)
   pure { plan, filters, all, model, env, rows, defs, program, init, more, asms }
@@ -468,9 +468,9 @@ private theorem fixed_position {g : Graph} {T : String} {ls : List Surface.Ident
     simp [position, ne, ih (fun z hz => out z (List.mem_cons_of_mem _ hz))]
 
 /-- After the first i successful bindings, including any deferred by an earlier pass. -/
-private def prefixEnv (bare env : Env) (i : Nat) : Env :=
+private def prefixEnv (bare env : Env) (i : Nat) (fromModel : Bool) : Env :=
   let done := env.consts.take i
-  { bare with consts := done, waiting := bare.waiting.filter fun x => !done.any (·.1 == x) }
+  { bare with modelValue := fromModel, consts := done, waiting := bare.waiting.filter fun x => !done.any (·.1 == x) }
 
 /-- A positive domain has a known first element. Keep the tail symbolic. -/
 private theorem domain_head {ls : List Surface.Ident} (env : Env) (d : Nat) (T : String)
@@ -510,10 +510,13 @@ private def constantProofs (g : Graph) (T : String) (old : Parts) (d : Nat) (row
         facts := (← Fact.of proof) :: facts
   let givenEnv ← mkAppM ``reenv #[tE, labels, bare]
   for i in [:old.env.consts.length] do
-    let stage := mkApp3 (mkConst ``prefixEnv) givenEnv env (mkRawNatLit i)
-    let target ← mkAppM ``nth #[← mkAppM ``Env.decls #[stage], mkRawNatLit d]
-    let proof := mkAppN (mkConst ``domain_head) #[ls, stage, mkRawNatLit d, tE, names_, ← mkEqRefl target]
-    facts := (← Fact.of proof) :: facts
+    -- constPass sets modelValue for the current binding, independently of the
+    -- completed prefix. The same domain theorem holds in both environments.
+    for fromModel in [false, true] do
+      let stage := mkApp4 (mkConst ``prefixEnv) givenEnv env (mkRawNatLit i) (toExpr fromModel)
+      let target ← mkAppM ``nth #[← mkAppM ``Env.decls #[stage], mkRawNatLit d]
+      let proof := mkAppN (mkConst ``domain_head) #[ls, stage, mkRawNatLit d, tE, names_, ← mkEqRefl target]
+      facts := (← Fact.of proof) :: facts
   let (_, consts) ← reduce facts (← mkAppM ``constants #[← mkAppM ``List.length #[gs], givenEnv, gs])
   let defs := toExpr old.defs
   let index := mkRawNatLit d

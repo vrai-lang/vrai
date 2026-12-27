@@ -1,0 +1,2 @@
+type Item;
+fn size() -> Int { {x for x: Item}.len() }

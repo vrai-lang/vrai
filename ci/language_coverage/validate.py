@@ -9,7 +9,7 @@ import sys
 
 from cases import BIN, CASES, CLI, DUMPS, FLAGS, HERE
 from inventory import require
-from expansion import EXERCISES, additions, files
+from expansion import EXERCISES, PREDICATE, additions, files
 from run import digest
 
 
@@ -48,6 +48,7 @@ HISTORY = {name for stem, name, _ in EXERCISES.values() if stem == "history_pair
 TEMPORAL = ("via_helper", "via_closure", "via_result", "free_goal", "inline_goal")
 FAIR_EXIT = ("weak_exit", "strong_exit")
 for key, (stem, name, _) in EXERCISES.items():
+    name = PREDICATE.get(key, name)
     if stem in ("linear", *TEMPORAL, *FAIR_EXIT):
         TARGET[key] = ("property", name, 3)
         continue
@@ -70,7 +71,8 @@ NEGATIVE_PREFIX = {
 }
 
 
-for _, name, _ in EXERCISES.values():
+for key, (_, name, _) in EXERCISES.items():
+    name = PREDICATE.get(key, name)
     NEGATIVE_PREFIX[name] = [{"n": 0}, {"n": 2}]
 NEGATIVE_PREFIX["starts"] = [{"n": 1}]
 # Rust reports the trigger for a missed deadline. The checked trace

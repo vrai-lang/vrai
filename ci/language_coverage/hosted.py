@@ -9,15 +9,17 @@ import sys
 import time
 
 from cases import BIN, DUMPS, HERE
-from expansion import files
+from expansion import PAIRS, files
 from inventory import inventory, require
 from run import digest
 from validate import ALL, evaluate, unique
 
 
 def affected(changed):
-    touched = {p for p in changed if p.startswith(str(HERE) + "/")}
     graph = {key: {p for entry, _ in pair for p in files(entry)} for key, pair in ALL.items()}
+    # Of the diagnostic suites only the registered fixtures count. Their probes and notes have no consumer here.
+    borrowed = {p for paths in graph.values() for p in paths if p.startswith(str(PAIRS) + "/")}
+    touched = {p for p in changed if p.startswith(str(HERE) + "/") or p in borrowed}
     # A collector, validator or policy edit can affect every request.
     # Evidence, prose and the fast checks alone have no runtime consumers.
     offline = {"sources.sha256", "catalog.tsv", "version.txt", "README.md", "test_matrix.py",
@@ -33,7 +35,7 @@ def selection():
     base = os.environ["BASE"]
     require(len(base) == 40 and set(base) <= set("0123456789abcdef"), "missing base commit")
     changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z",
-                                       base, "HEAD", "--", str(HERE)]).decode().split("\0")
+                                       base, "HEAD", "--", str(HERE), str(PAIRS)]).decode().split("\0")
     return affected(changed)
 
 

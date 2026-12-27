@@ -1,8 +1,8 @@
 # Language coverage of the experimental source checker
 
-**Provisional Boat diagnostics on 2026-12-27 at [`37f326c71`](https://github.com/vrai-lang/vrai/tree/37f326c71534ba1ef0a45021b34b3185dcc8d783).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
+**Provisional Boat diagnostics on 2026-12-27 at [`9653740ef`](https://github.com/vrai-lang/vrai/tree/9653740eff948bacc56314271e3bb88ab26f2e72).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
 
-Checked / catalogued by set · Combinations 4/13 · Core 311/434 · Extensions 1/8.
+Checked / catalogued by set · Combinations 4/13 · Core 360/434 · Extensions 1/8.
 
 Each checked cell requires both a complete proof and a checked counterexample to the same duty. Counts describe fixed examples only. Each link below opens the pair and its first blocker.
 
@@ -10,11 +10,11 @@ Each checked cell requires both a complete proof and a checked counterexample to
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | Core | Actions | 20 / 21 | 0 | 0 | 0 | 0 | 1 | [AnyBody.Arms](#anybodyarms) (checked), [AnyBody.Block](#anybodyblock) (checked), [ExprKind.Random](#exprkindrandom) (checked), [Step.Any](#stepany) (checked), [Step.Bind](#stepbind) (checked), [Step.If](#stepif) (checked), [Step.Match](#stepmatch) (checked), [Step.OneOf](#steponeof) (checked), [Step.Stop](#stepstop) (checked), [Step.Yield](#stepyield) (checked), [Stmt.Let](#stmtlet) (checked), [Stmt.Require](#stmtrequire) (checked), [Stmt.RequireLet](#stmtrequirelet) (checked), [any.bound](#anybound) (checked), [any.nonliteral](#anynonliteral) (checked), [free-action-call](#free-action-call) (checked), [guard.implies](#guardimplies) (checked), [guard.or](#guardor) (checked), [guarded-require](#guarded-require) (checked), [step.change](#stepchange) (checked) |
 | Core | Declarations | 14 / 24 | 0 | 0 | 0 | 0 | 10 | [ClosureStyle.Fn](#closurestylefn) (checked), [FnKind.Action](#fnkindaction) (checked), [FnKind.Fn](#fnkindfn) (checked), [Item.Const](#itemconst) (checked), [Item.Impl](#itemimpl) (checked), [Item.Model](#itemmodel) (checked), [Item.Spec](#itemspec) (checked), [Item.Struct](#itemstruct) (checked), [Item.Type](#itemtype) (checked), [SelfMode.Borrow](#selfmodeborrow) (checked), [SelfMode.Move](#selfmodemove) (checked), [derived-field](#derived-field) (checked), [primitive-impl](#primitive-impl) (checked), [recursive-variant](#recursive-variant) (checked) |
-| Core | Expressions | 41 / 48 | 0 | 0 | 0 | 0 | 7 | [Domain.In](#domainin) (checked), [Domain.Seq](#domainseq) (checked), [Domain.Type](#domaintype) (checked), [ExprKind.BitVec](#exprkindbitvec) (checked), [ExprKind.Block](#exprkindblock) (checked), [ExprKind.Bool](#exprkindbool) (checked), [ExprKind.Call](#exprkindcall) (checked), [ExprKind.Char](#exprkindchar) (checked), [ExprKind.Closure](#exprkindclosure) (checked), [ExprKind.Component](#exprkindcomponent) (checked), [ExprKind.Const](#exprkindconst) (checked), [ExprKind.Ctor](#exprkindctor) (checked), [ExprKind.Enabled](#exprkindenabled) (checked), [ExprKind.Field](#exprkindfield) (checked), [ExprKind.If](#exprkindif) (checked), [ExprKind.Index](#exprkindindex) (checked), [ExprKind.Local](#exprkindlocal) (checked), [ExprKind.Map](#exprkindmap) (checked), [ExprKind.MapOf](#exprkindmapof) (checked), [ExprKind.Match](#exprkindmatch) (checked), [ExprKind.Method](#exprkindmethod) (checked), [ExprKind.Path](#exprkindpath) (checked), [ExprKind.Rational](#exprkindrational) (checked), [ExprKind.SelfValue](#exprkindselfvalue) (checked), [ExprKind.Seq](#exprkindseq) (checked), [ExprKind.SeqOf](#exprkindseqof) (checked), [ExprKind.Set](#exprkindset) (checked), [ExprKind.SetOf](#exprkindsetof) (checked), [ExprKind.Str](#exprkindstr) (checked), [ExprKind.Struct](#exprkindstruct) (checked), [ExprKind.Try](#exprkindtry) (checked), [ExprKind.Tuple](#exprkindtuple) (checked), [PathStep.Field](#pathstepfield) (checked), [PathStep.Index](#pathstepindex) (checked), [Quant.All](#quantall) (checked), [Quant.Choose](#quantchoose) (checked), [Quant.Exists](#quantexists) (checked), [Quant.Sum](#quantsum) (checked), [filtered-comprehension](#filtered-comprehension) (checked), [shorthand](#shorthand) (checked), [spread](#spread) (checked) |
-| Core | Imports | 1 / 8 | 0 | 0 | 0 | 0 | 7 | [UseImports.Path](#useimportspath) (checked) |
-| Core | Library | 87 / 106 | 0 | 0 | 0 | 0 | 19 | [Builtin.HasKey](#builtinhaskey) (checked), [Builtin.Keys](#builtinkeys) (checked), [Builtin.Max](#builtinmax) (checked), [Builtin.Min](#builtinmin) (checked), [Builtin.Remove](#builtinremove) (checked), [Builtin.Subsets](#builtinsubsets) (checked), [Builtin.UnionAll](#builtinunionall) (checked), [RationalOp.Abs](#rationalopabs) (checked), [RationalOp.Add](#rationalopadd) (checked), [RationalOp.Ceil](#rationalopceil) (checked), [RationalOp.Den](#rationalopden) (checked), [RationalOp.Div](#rationalopdiv) (checked), [RationalOp.Floor](#rationalopfloor) (checked), [RationalOp.FromInt](#rationalopfromint) (checked), [RationalOp.Ge](#rationalopge) (checked), [RationalOp.Gt](#rationalopgt) (checked), [RationalOp.IsInt](#rationalopisint) (checked), [RationalOp.Le](#rationalople) (checked), [RationalOp.Lt](#rationaloplt) (checked), [RationalOp.Mul](#rationalopmul) (checked), [RationalOp.Neg](#rationalopneg) (checked), [RationalOp.New](#rationalopnew) (checked), [RationalOp.Num](#rationalopnum) (checked), [RationalOp.Round](#rationalopround) (checked), [RationalOp.Sub](#rationalopsub) (checked), [RationalOp.Trunc](#rationaloptrunc) (checked), [TextOp.CharCode](#textopcharcode) (checked), [TextOp.CharFromCode](#textopcharfromcode) (checked), [TextOp.CharIsAscii](#textopcharisascii) (checked), [TextOp.CharLenUtf8](#textopcharlenutf8) (checked), [TextOp.CharToString](#textopchartostring) (checked), [TextOp.Ge](#textopge) (checked), [TextOp.Gt](#textopgt) (checked), [TextOp.Le](#textople) (checked), [TextOp.Lt](#textoplt) (checked), [TextOp.StrByteLen](#textopstrbytelen) (checked), [TextOp.StrBytes](#textopstrbytes) (checked), [TextOp.StrChars](#textopstrchars) (checked), [TextOp.StrConcat](#textopstrconcat) (checked), [TextOp.StrContains](#textopstrcontains) (checked), [TextOp.StrEndsWith](#textopstrendswith) (checked), [TextOp.StrFromChars](#textopstrfromchars) (checked), [TextOp.StrIndex](#textopstrindex) (checked), [TextOp.StrLen](#textopstrlen) (checked), [TextOp.StrSlice](#textopstrslice) (checked), [TextOp.StrStartsWith](#textopstrstartswith) (checked), [int.to_nat](#intto_nat) (checked), [int.to_rational](#intto_rational) (checked), [map.is_empty](#mapis_empty) (checked), [map.len](#maplen) (checked), [map.update](#mapupdate) (checked), [method.map.all](#methodmapall) (checked), [method.map.any](#methodmapany) (checked), [method.map.filter](#methodmapfilter) (checked), [method.map.map_values](#methodmapmap_values) (checked), [method.option.and_then](#methodoptionand_then) (checked), [method.option.filter](#methodoptionfilter) (checked), [method.option.is_none](#methodoptionis_none) (checked), [method.option.map](#methodoptionmap) (checked), [method.option.unwrap_or](#methodoptionunwrap_or) (checked), [method.result.and_then](#methodresultand_then) (checked), [method.result.is_err](#methodresultis_err) (checked), [method.result.is_ok](#methodresultis_ok) (checked), [method.result.map](#methodresultmap) (checked), [method.result.map_err](#methodresultmap_err) (checked), [method.result.unwrap_or](#methodresultunwrap_or) (checked), [method.set.all](#methodsetall) (checked), [method.set.any](#methodsetany) (checked), [method.set.closure](#methodsetclosure) (checked), [method.set.count](#methodsetcount) (checked), [method.set.domain](#methodsetdomain) (checked), [method.set.filter](#methodsetfilter) (checked), [method.set.flat_map](#methodsetflat_map) (checked), [method.set.join](#methodsetjoin) (checked), [method.set.map](#methodsetmap) (checked), [method.set.range](#methodsetrange) (checked), [method.set.rclosure](#methodsetrclosure) (checked), [method.set.reachable](#methodsetreachable) (checked), [method.set.transpose](#methodsettranspose) (checked), [nat.to_rational](#natto_rational) (checked), [option-qualified-some](#option-qualified-some) (checked), [option.present](#optionpresent) (checked), [range.to_nat](#rangeto_nat) (checked), [range.to_rational](#rangeto_rational) (checked), [set.is_empty](#setis_empty) (checked), [set.len](#setlen) (checked), [string.is_empty](#stringis_empty) (checked) |
+| Core | Expressions | 42 / 48 | 0 | 0 | 0 | 0 | 6 | [Domain.In](#domainin) (checked), [Domain.Seq](#domainseq) (checked), [Domain.Type](#domaintype) (checked), [ExprKind.BitVec](#exprkindbitvec) (checked), [ExprKind.Block](#exprkindblock) (checked), [ExprKind.Bool](#exprkindbool) (checked), [ExprKind.Call](#exprkindcall) (checked), [ExprKind.Char](#exprkindchar) (checked), [ExprKind.Closure](#exprkindclosure) (checked), [ExprKind.Component](#exprkindcomponent) (checked), [ExprKind.Const](#exprkindconst) (checked), [ExprKind.Ctor](#exprkindctor) (checked), [ExprKind.Enabled](#exprkindenabled) (checked), [ExprKind.Field](#exprkindfield) (checked), [ExprKind.Float](#exprkindfloat) (checked), [ExprKind.If](#exprkindif) (checked), [ExprKind.Index](#exprkindindex) (checked), [ExprKind.Local](#exprkindlocal) (checked), [ExprKind.Map](#exprkindmap) (checked), [ExprKind.MapOf](#exprkindmapof) (checked), [ExprKind.Match](#exprkindmatch) (checked), [ExprKind.Method](#exprkindmethod) (checked), [ExprKind.Path](#exprkindpath) (checked), [ExprKind.Rational](#exprkindrational) (checked), [ExprKind.SelfValue](#exprkindselfvalue) (checked), [ExprKind.Seq](#exprkindseq) (checked), [ExprKind.SeqOf](#exprkindseqof) (checked), [ExprKind.Set](#exprkindset) (checked), [ExprKind.SetOf](#exprkindsetof) (checked), [ExprKind.Str](#exprkindstr) (checked), [ExprKind.Struct](#exprkindstruct) (checked), [ExprKind.Try](#exprkindtry) (checked), [ExprKind.Tuple](#exprkindtuple) (checked), [PathStep.Field](#pathstepfield) (checked), [PathStep.Index](#pathstepindex) (checked), [Quant.All](#quantall) (checked), [Quant.Choose](#quantchoose) (checked), [Quant.Exists](#quantexists) (checked), [Quant.Sum](#quantsum) (checked), [filtered-comprehension](#filtered-comprehension) (checked), [shorthand](#shorthand) (checked), [spread](#spread) (checked) |
+| Core | Imports | 8 / 8 | 0 | 0 | 0 | 0 | 0 | [Given.Const](#givenconst) (checked), [Given.Type](#giventype) (checked), [Item.Use](#itemuse) (checked), [UseImports.Glob](#useimportsglob) (checked), [UseImports.List](#useimportslist) (checked), [UseImports.Path](#useimportspath) (checked), [renamed-module](#renamed-module) (checked), [transitive-import](#transitive-import) (checked) |
+| Core | Library | 102 / 106 | 0 | 0 | 0 | 0 | 4 | [Builtin.Elements](#builtinelements) (checked), [Builtin.HasKey](#builtinhaskey) (checked), [Builtin.Head](#builtinhead) (checked), [Builtin.Keys](#builtinkeys) (checked), [Builtin.Maps](#builtinmaps) (checked), [Builtin.Max](#builtinmax) (checked), [Builtin.Min](#builtinmin) (checked), [Builtin.Push](#builtinpush) (checked), [Builtin.RangeSet](#builtinrangeset) (checked), [Builtin.RangeSetExcl](#builtinrangesetexcl) (checked), [Builtin.Remove](#builtinremove) (checked), [Builtin.Slice](#builtinslice) (checked), [Builtin.Subsets](#builtinsubsets) (checked), [Builtin.Tail](#builtintail) (checked), [Builtin.UnionAll](#builtinunionall) (checked), [RationalOp.Abs](#rationalopabs) (checked), [RationalOp.Add](#rationalopadd) (checked), [RationalOp.Ceil](#rationalopceil) (checked), [RationalOp.Den](#rationalopden) (checked), [RationalOp.Div](#rationalopdiv) (checked), [RationalOp.Floor](#rationalopfloor) (checked), [RationalOp.FromInt](#rationalopfromint) (checked), [RationalOp.Ge](#rationalopge) (checked), [RationalOp.Gt](#rationalopgt) (checked), [RationalOp.IsInt](#rationalopisint) (checked), [RationalOp.Le](#rationalople) (checked), [RationalOp.Lt](#rationaloplt) (checked), [RationalOp.Mul](#rationalopmul) (checked), [RationalOp.Neg](#rationalopneg) (checked), [RationalOp.New](#rationalopnew) (checked), [RationalOp.Num](#rationalopnum) (checked), [RationalOp.Round](#rationalopround) (checked), [RationalOp.Sub](#rationalopsub) (checked), [RationalOp.Trunc](#rationaloptrunc) (checked), [TextOp.CharCode](#textopcharcode) (checked), [TextOp.CharFromCode](#textopcharfromcode) (checked), [TextOp.CharIsAscii](#textopcharisascii) (checked), [TextOp.CharLenUtf8](#textopcharlenutf8) (checked), [TextOp.CharToString](#textopchartostring) (checked), [TextOp.Ge](#textopge) (checked), [TextOp.Gt](#textopgt) (checked), [TextOp.Le](#textople) (checked), [TextOp.Lt](#textoplt) (checked), [TextOp.StrByteLen](#textopstrbytelen) (checked), [TextOp.StrBytes](#textopstrbytes) (checked), [TextOp.StrChars](#textopstrchars) (checked), [TextOp.StrConcat](#textopstrconcat) (checked), [TextOp.StrContains](#textopstrcontains) (checked), [TextOp.StrEndsWith](#textopstrendswith) (checked), [TextOp.StrFromChars](#textopstrfromchars) (checked), [TextOp.StrIndex](#textopstrindex) (checked), [TextOp.StrLen](#textopstrlen) (checked), [TextOp.StrSlice](#textopstrslice) (checked), [TextOp.StrStartsWith](#textopstrstartswith) (checked), [int.to_nat](#intto_nat) (checked), [int.to_rational](#intto_rational) (checked), [map.is_empty](#mapis_empty) (checked), [map.len](#maplen) (checked), [map.update](#mapupdate) (checked), [method.map.all](#methodmapall) (checked), [method.map.any](#methodmapany) (checked), [method.map.filter](#methodmapfilter) (checked), [method.map.map_values](#methodmapmap_values) (checked), [method.option.and_then](#methodoptionand_then) (checked), [method.option.filter](#methodoptionfilter) (checked), [method.option.is_none](#methodoptionis_none) (checked), [method.option.map](#methodoptionmap) (checked), [method.option.unwrap_or](#methodoptionunwrap_or) (checked), [method.result.and_then](#methodresultand_then) (checked), [method.result.is_err](#methodresultis_err) (checked), [method.result.is_ok](#methodresultis_ok) (checked), [method.result.map](#methodresultmap) (checked), [method.result.map_err](#methodresultmap_err) (checked), [method.result.unwrap_or](#methodresultunwrap_or) (checked), [method.seq.count](#methodseqcount) (checked), [method.seq.filter](#methodseqfilter) (checked), [method.seq.find](#methodseqfind) (checked), [method.seq.flat_map](#methodseqflat_map) (checked), [method.set.all](#methodsetall) (checked), [method.set.any](#methodsetany) (checked), [method.set.closure](#methodsetclosure) (checked), [method.set.count](#methodsetcount) (checked), [method.set.domain](#methodsetdomain) (checked), [method.set.filter](#methodsetfilter) (checked), [method.set.flat_map](#methodsetflat_map) (checked), [method.set.join](#methodsetjoin) (checked), [method.set.map](#methodsetmap) (checked), [method.set.range](#methodsetrange) (checked), [method.set.rclosure](#methodsetrclosure) (checked), [method.set.reachable](#methodsetreachable) (checked), [method.set.transpose](#methodsettranspose) (checked), [nat.to_rational](#natto_rational) (checked), [option-qualified-some](#option-qualified-some) (checked), [option.present](#optionpresent) (checked), [range.to_nat](#rangeto_nat) (checked), [range.to_rational](#rangeto_rational) (checked), [seq.is_empty](#seqis_empty) (checked), [seq.len](#seqlen) (checked), [seq.update](#sequpdate) (checked), [set.is_empty](#setis_empty) (checked), [set.len](#setlen) (checked), [string.is_empty](#stringis_empty) (checked) |
 | Core | Numbers | 65 / 65 | 0 | 0 | 0 | 0 | 0 | [ArithMode.Checked](#arithmodechecked) (checked), [ArithMode.Saturating](#arithmodesaturating) (checked), [ArithMode.Wrapping](#arithmodewrapping) (checked), [ArithOp.Add](#arithopadd) (checked), [ArithOp.Mul](#arithopmul) (checked), [ArithOp.Sub](#arithopsub) (checked), [BitOp.And](#bitopand) (checked), [BitOp.Or](#bitopor) (checked), [BitOp.Shl](#bitopshl) (checked), [BitOp.Shr](#bitopshr) (checked), [BitOp.WrappingShl](#bitopwrappingshl) (checked), [BitOp.WrappingShr](#bitopwrappingshr) (checked), [BitOp.Xor](#bitopxor) (checked), [BvOp.Cast](#bvopcast) (checked), [BvOp.Ge](#bvopge) (checked), [BvOp.Gt](#bvopgt) (checked), [BvOp.Le](#bvople) (checked), [BvOp.Lt](#bvoplt) (checked), [BvOp.Neg](#bvopneg) (checked), [BvOp.Not](#bvopnot) (checked), [BvOp.ToInt](#bvoptoint) (checked), [DivRemOp.Div](#divremopdiv) (checked), [DivRemOp.Rem](#divremoprem) (checked), [FloatOp.Abs](#floatopabs) (checked), [FloatOp.Add](#floatopadd) (checked), [FloatOp.Cast](#floatopcast) (checked), [FloatOp.Ceil](#floatopceil) (checked), [FloatOp.Div](#floatopdiv) (checked), [FloatOp.Eq](#floatopeq) (checked), [FloatOp.Floor](#floatopfloor) (checked), [FloatOp.FromBits](#floatopfrombits) (checked), [FloatOp.FromInt](#floatopfromint) (checked), [FloatOp.Ge](#floatopge) (checked), [FloatOp.Gt](#floatopgt) (checked), [FloatOp.Inf](#floatopinf) (checked), [FloatOp.IsFinite](#floatopisfinite) (checked), [FloatOp.IsInfinite](#floatopisinfinite) (checked), [FloatOp.IsNan](#floatopisnan) (checked), [FloatOp.Le](#floatople) (checked), [FloatOp.Lt](#floatoplt) (checked), [FloatOp.Max](#floatopmax) (checked), [FloatOp.Min](#floatopmin) (checked), [FloatOp.Mul](#floatopmul) (checked), [FloatOp.Nan](#floatopnan) (checked), [FloatOp.Ne](#floatopne) (checked), [FloatOp.Neg](#floatopneg) (checked), [FloatOp.NegInf](#floatopneginf) (checked), [FloatOp.Rem](#floatoprem) (checked), [FloatOp.Round](#floatopround) (checked), [FloatOp.Sqrt](#floatopsqrt) (checked), [FloatOp.Sub](#floatopsub) (checked), [FloatOp.ToBits](#floatoptobits) (checked), [FloatOp.ToInt](#floatoptoint) (checked), [FloatOp.TotalEq](#floatoptotaleq) (checked), [FloatOp.Trunc](#floatoptrunc) (checked), [FloatType.F16](#floattypef16) (checked), [FloatType.F32](#floattypef32) (checked), [FloatType.F64](#floattypef64) (checked), [FloatType.F8](#floattypef8) (checked), [IntWidth.W16](#intwidthw16) (checked), [IntWidth.W32](#intwidthw32) (checked), [IntWidth.W64](#intwidthw64) (checked), [IntWidth.W8](#intwidthw8) (checked), [Signedness.Signed](#signednesssigned) (checked), [Signedness.Unsigned](#signednessunsigned) (checked) |
-| Core | Operators | 3 / 29 | 0 | 0 | 0 | 0 | 26 | [BinaryOp.Div](#binaryopdiv) (checked), [BinaryOp.Mul](#binaryopmul) (checked), [BinaryOp.Rem](#binaryoprem) (checked) |
+| Core | Operators | 29 / 29 | 0 | 0 | 0 | 0 | 0 | [BinaryOp.Add](#binaryopadd) (checked), [BinaryOp.And](#binaryopand) (checked), [BinaryOp.Concat](#binaryopconcat) (checked), [BinaryOp.Diff](#binaryopdiff) (checked), [BinaryOp.Div](#binaryopdiv) (checked), [BinaryOp.Eq](#binaryopeq) (checked), [BinaryOp.Ge](#binaryopge) (checked), [BinaryOp.Gt](#binaryopgt) (checked), [BinaryOp.Implies](#binaryopimplies) (checked), [BinaryOp.In](#binaryopin) (checked), [BinaryOp.Intersect](#binaryopintersect) (checked), [BinaryOp.Le](#binaryople) (checked), [BinaryOp.Lt](#binaryoplt) (checked), [BinaryOp.Mul](#binaryopmul) (checked), [BinaryOp.Ne](#binaryopne) (checked), [BinaryOp.Or](#binaryopor) (checked), [BinaryOp.Rem](#binaryoprem) (checked), [BinaryOp.Shl](#binaryopshl) (checked), [BinaryOp.Shr](#binaryopshr) (checked), [BinaryOp.Sub](#binaryopsub) (checked), [BinaryOp.Subset](#binaryopsubset) (checked), [BinaryOp.Union](#binaryopunion) (checked), [BinaryOp.Xor](#binaryopxor) (checked), [UnaryOp.Neg](#unaryopneg) (checked), [UnaryOp.Not](#unaryopnot) (checked), [inferred-bitvec-set](#inferred-bitvec-set) (checked), [int-min-literal](#int-min-literal) (checked), [try-in-expression](#try-in-expression) (checked), [try-option](#try-option) (checked) |
 | Core | Patterns | 16 / 17 | 0 | 0 | 0 | 0 | 1 | [Pattern.Bind](#patternbind) (checked), [Pattern.Ctor](#patternctor) (checked), [Pattern.Rational](#patternrational) (checked), [Pattern.Struct](#patternstruct) (checked), [PatternKind.BitVec](#patternkindbitvec) (checked), [PatternKind.Bool](#patternkindbool) (checked), [PatternKind.Char](#patternkindchar) (checked), [PatternKind.Float](#patternkindfloat) (checked), [PatternKind.Int](#patternkindint) (checked), [PatternKind.Named](#patternkindnamed) (checked), [PatternKind.Or](#patternkindor) (checked), [PatternKind.Path](#patternkindpath) (checked), [PatternKind.Positional](#patternkindpositional) (checked), [PatternKind.Str](#patternkindstr) (checked), [PatternKind.Tuple](#patternkindtuple) (checked), [PatternKind.Wild](#patternkindwild) (checked) |
 | Core | Settings | 9 / 37 | 1 | 0 | 0 | 0 | 27 | [ModelEntry.Const](#modelentryconst) (checked), [ModelEntry.Spec](#modelentryspec) (checked), [constraint.edge](#constraintedge) (unsupported), [fairness.weak](#fairnessweak) (checked), [model.extension](#modelextension) (checked), [setting.deadlock](#settingdeadlock) (checked), [setting.init](#settinginit) (checked), [setting.invariants](#settinginvariants) (checked), [setting.next](#settingnext) (checked), [setting.terminal](#settingterminal) (checked) |
 | Core | Temporal | 32 / 52 | 0 | 1 | 0 | 0 | 19 | [PastFormula.And](#pastformulaand) (checked), [PastFormula.Historically](#pastformulahistorically) (checked), [PastFormula.Implies](#pastformulaimplies) (checked), [PastFormula.Not](#pastformulanot) (checked), [PastFormula.Once](#pastformulaonce) (checked), [PastFormula.Or](#pastformulaor) (checked), [PastFormula.PrevDistinct](#pastformulaprevdistinct) (checked), [PastFormula.Previously](#pastformulapreviously) (checked), [PastFormula.Since](#pastformulasince) (checked), [PastFormula.State](#pastformulastate) (checked), [PastFormula.WeakPreviously](#pastformulaweakpreviously) (checked), [Temporal.All](#temporalall) (checked), [Temporal.Always](#temporalalways) (checked), [Temporal.And](#temporaland) (checked), [Temporal.Any](#temporalany) (checked), [Temporal.Eventually](#temporaleventually) (checked), [Temporal.Implies](#temporalimplies) (checked), [Temporal.LeadsTo](#temporalleadsto) (checked), [Temporal.Not](#temporalnot) (checked), [Temporal.Or](#temporalor) (checked), [Temporal.State](#temporalstate) (checked), [bounded.leads_to](#boundedleads_to) (checked), [branch.recover](#branchrecover) (checked), [chance.retry](#chanceretry) (partial), [fair.property](#fairproperty) (checked), [fairness.strong-formula](#fairnessstrong-formula) (checked), [fairness.weak-formula](#fairnessweak-formula) (checked), [helper.qualified](#helperqualified) (checked), [predicate.closure](#predicateclosure) (checked), [predicate.explicit-return](#predicateexplicit-return) (checked), [property.free](#propertyfree) (checked), [property.inline](#propertyinline) (checked), [within.deadline](#withindeadline) (checked) |
@@ -26,12 +26,12 @@ Each checked cell requires both a complete proof and a checked counterexample to
 
 No cleared reference yet. Comparison uses the provisional pilot of 2026-12-27 at `2687d745a`. Both observations are historical. Neither establishes coverage of a later head.
 
-142 unchanged. Added IDs constrained.fair.visits, fair.visits.
+93 unchanged. Added IDs constrained.fair.visits, fair.visits.
 Retired IDs none.
 Lost checked pairs none.
 
 - partial → checked (1) · fair.property
-- untested → checked (310) · AnyBody.Arms, AnyBody.Block, ArithMode.Checked, ArithMode.Saturating, ArithMode.Wrapping, ArithOp.Add, ArithOp.Mul, ArithOp.Sub, BinaryOp.Div, BinaryOp.Mul, BinaryOp.Rem, BitOp.And, BitOp.Or, BitOp.Shl, BitOp.Shr, BitOp.WrappingShl, BitOp.WrappingShr, BitOp.Xor, Builtin.HasKey, Builtin.Keys, Builtin.Max, Builtin.Min, Builtin.Remove, Builtin.Subsets, Builtin.UnionAll, BvOp.Cast, BvOp.Ge, BvOp.Gt, BvOp.Le, BvOp.Lt, BvOp.Neg, BvOp.Not, BvOp.ToInt, ClosureStyle.Fn, DivRemOp.Div, DivRemOp.Rem, Domain.In, Domain.Seq, Domain.Type, ExprKind.BitVec, ExprKind.Block, ExprKind.Bool, ExprKind.Call, ExprKind.Char, ExprKind.Closure, ExprKind.Component, ExprKind.Const, ExprKind.Ctor, ExprKind.Enabled, ExprKind.Field, ExprKind.If, ExprKind.Index, ExprKind.Local, ExprKind.Map, ExprKind.MapOf, ExprKind.Match, ExprKind.Method, ExprKind.Path, ExprKind.Random, ExprKind.Rational, ExprKind.SelfValue, ExprKind.Seq, ExprKind.SeqOf, ExprKind.Set, ExprKind.SetOf, ExprKind.Str, ExprKind.Struct, ExprKind.Try, ExprKind.Tuple, FloatOp.Abs, FloatOp.Add, FloatOp.Cast, FloatOp.Ceil, FloatOp.Div, FloatOp.Eq, FloatOp.Floor, FloatOp.FromBits, FloatOp.FromInt, FloatOp.Ge, FloatOp.Gt, FloatOp.Inf, FloatOp.IsFinite, FloatOp.IsInfinite, FloatOp.IsNan, FloatOp.Le, FloatOp.Lt, FloatOp.Max, FloatOp.Min, FloatOp.Mul, FloatOp.Nan, FloatOp.Ne, FloatOp.Neg, FloatOp.NegInf, FloatOp.Rem, FloatOp.Round, FloatOp.Sqrt, FloatOp.Sub, FloatOp.ToBits, FloatOp.ToInt, FloatOp.TotalEq, FloatOp.Trunc, FloatType.F16, FloatType.F32, FloatType.F64, FloatType.F8, FnKind.Action, FnKind.Fn, IntWidth.W16, IntWidth.W32, IntWidth.W64, IntWidth.W8, Item.Const, Item.Impl, Item.Model, Item.Spec, Item.Struct, Item.Type, ModelEntry.Const, ModelEntry.Spec, Option, PastFormula.And, PastFormula.Historically, PastFormula.Implies, PastFormula.Not, PastFormula.Once, PastFormula.Or, PastFormula.PrevDistinct, PastFormula.Previously, PastFormula.Since, PastFormula.State, PastFormula.WeakPreviously, PathStep.Field, PathStep.Index, Pattern.Bind, Pattern.Ctor, Pattern.Rational, Pattern.Struct, PatternKind.BitVec, PatternKind.Bool, PatternKind.Char, PatternKind.Float, PatternKind.Int, PatternKind.Named, PatternKind.Or, PatternKind.Path, PatternKind.Positional, PatternKind.Str, PatternKind.Tuple, PatternKind.Wild, Payload.Named, Payload.None, Payload.Positional, Quant.All, Quant.Choose, Quant.Exists, Quant.Sum, RationalOp.Abs, RationalOp.Add, RationalOp.Ceil, RationalOp.Den, RationalOp.Div, RationalOp.Floor, RationalOp.FromInt, RationalOp.Ge, RationalOp.Gt, RationalOp.IsInt, RationalOp.Le, RationalOp.Lt, RationalOp.Mul, RationalOp.Neg, RationalOp.New, RationalOp.Num, RationalOp.Round, RationalOp.Sub, RationalOp.Trunc, Result, SelfMode.Borrow, SelfMode.Move, Signedness.Signed, Signedness.Unsigned, Step.Any, Step.Bind, Step.If, Step.Match, Step.OneOf, Step.Stop, Step.Yield, Stmt.Let, Stmt.Require, Stmt.RequireLet, Temporal.All, Temporal.Always, Temporal.And, Temporal.Any, Temporal.Eventually, Temporal.Implies, Temporal.LeadsTo, Temporal.Not, Temporal.Or, Temporal.State, TextOp.CharCode, TextOp.CharFromCode, TextOp.CharIsAscii, TextOp.CharLenUtf8, TextOp.CharToString, TextOp.Ge, TextOp.Gt, TextOp.Le, TextOp.Lt, TextOp.StrByteLen, TextOp.StrBytes, TextOp.StrChars, TextOp.StrConcat, TextOp.StrContains, TextOp.StrEndsWith, TextOp.StrFromChars, TextOp.StrIndex, TextOp.StrLen, TextOp.StrSlice, TextOp.StrStartsWith, Type.BitVec, Type.Bool, Type.Char, Type.Float, Type.Int, Type.Map, Type.Nat, Type.Range, Type.Rational, Type.Seq, Type.Set, Type.String, Type.Tuple, TypeDef.Alias, TypeDef.Variant, TypeExprKind.Path, TypeExprKind.Range, TypeExprKind.Tuple, UseImports.Path, any.bound, any.nonliteral, bounded.leads_to, derived-field, fairness.strong-formula, fairness.weak, fairness.weak-formula, filtered-comprehension, flag.experimental-struct-lets, free-action-call, guard.implies, guard.or, guarded-require, helper.qualified, int.to_nat, int.to_rational, map.is_empty, map.len, map.update, method.map.all, method.map.any, method.map.filter, method.map.map_values, method.option.and_then, method.option.filter, method.option.is_none, method.option.map, method.option.unwrap_or, method.result.and_then, method.result.is_err, method.result.is_ok, method.result.map, method.result.map_err, method.result.unwrap_or, method.set.all, method.set.any, method.set.closure, method.set.count, method.set.domain, method.set.filter, method.set.flat_map, method.set.join, method.set.map, method.set.range, method.set.rclosure, method.set.reachable, method.set.transpose, model.extension, nat.to_rational, option-qualified-some, option.try-callback, predicate.closure, predicate.explicit-return, primitive-impl, property.free, property.inline, range.to_nat, range.to_rational, recursive-variant, result.try-callback, set.is_empty, set.len, setting.deadlock, setting.init, setting.invariants, setting.next, setting.terminal, shorthand, spread, string.is_empty, within.deadline
+- untested → checked (359) · AnyBody.Arms, AnyBody.Block, ArithMode.Checked, ArithMode.Saturating, ArithMode.Wrapping, ArithOp.Add, ArithOp.Mul, ArithOp.Sub, BinaryOp.Add, BinaryOp.And, BinaryOp.Concat, BinaryOp.Diff, BinaryOp.Div, BinaryOp.Eq, BinaryOp.Ge, BinaryOp.Gt, BinaryOp.Implies, BinaryOp.In, BinaryOp.Intersect, BinaryOp.Le, BinaryOp.Lt, BinaryOp.Mul, BinaryOp.Ne, BinaryOp.Or, BinaryOp.Rem, BinaryOp.Shl, BinaryOp.Shr, BinaryOp.Sub, BinaryOp.Subset, BinaryOp.Union, BinaryOp.Xor, BitOp.And, BitOp.Or, BitOp.Shl, BitOp.Shr, BitOp.WrappingShl, BitOp.WrappingShr, BitOp.Xor, Builtin.Elements, Builtin.HasKey, Builtin.Head, Builtin.Keys, Builtin.Maps, Builtin.Max, Builtin.Min, Builtin.Push, Builtin.RangeSet, Builtin.RangeSetExcl, Builtin.Remove, Builtin.Slice, Builtin.Subsets, Builtin.Tail, Builtin.UnionAll, BvOp.Cast, BvOp.Ge, BvOp.Gt, BvOp.Le, BvOp.Lt, BvOp.Neg, BvOp.Not, BvOp.ToInt, ClosureStyle.Fn, DivRemOp.Div, DivRemOp.Rem, Domain.In, Domain.Seq, Domain.Type, ExprKind.BitVec, ExprKind.Block, ExprKind.Bool, ExprKind.Call, ExprKind.Char, ExprKind.Closure, ExprKind.Component, ExprKind.Const, ExprKind.Ctor, ExprKind.Enabled, ExprKind.Field, ExprKind.Float, ExprKind.If, ExprKind.Index, ExprKind.Local, ExprKind.Map, ExprKind.MapOf, ExprKind.Match, ExprKind.Method, ExprKind.Path, ExprKind.Random, ExprKind.Rational, ExprKind.SelfValue, ExprKind.Seq, ExprKind.SeqOf, ExprKind.Set, ExprKind.SetOf, ExprKind.Str, ExprKind.Struct, ExprKind.Try, ExprKind.Tuple, FloatOp.Abs, FloatOp.Add, FloatOp.Cast, FloatOp.Ceil, FloatOp.Div, FloatOp.Eq, FloatOp.Floor, FloatOp.FromBits, FloatOp.FromInt, FloatOp.Ge, FloatOp.Gt, FloatOp.Inf, FloatOp.IsFinite, FloatOp.IsInfinite, FloatOp.IsNan, FloatOp.Le, FloatOp.Lt, FloatOp.Max, FloatOp.Min, FloatOp.Mul, FloatOp.Nan, FloatOp.Ne, FloatOp.Neg, FloatOp.NegInf, FloatOp.Rem, FloatOp.Round, FloatOp.Sqrt, FloatOp.Sub, FloatOp.ToBits, FloatOp.ToInt, FloatOp.TotalEq, FloatOp.Trunc, FloatType.F16, FloatType.F32, FloatType.F64, FloatType.F8, FnKind.Action, FnKind.Fn, Given.Const, Given.Type, IntWidth.W16, IntWidth.W32, IntWidth.W64, IntWidth.W8, Item.Const, Item.Impl, Item.Model, Item.Spec, Item.Struct, Item.Type, Item.Use, ModelEntry.Const, ModelEntry.Spec, Option, PastFormula.And, PastFormula.Historically, PastFormula.Implies, PastFormula.Not, PastFormula.Once, PastFormula.Or, PastFormula.PrevDistinct, PastFormula.Previously, PastFormula.Since, PastFormula.State, PastFormula.WeakPreviously, PathStep.Field, PathStep.Index, Pattern.Bind, Pattern.Ctor, Pattern.Rational, Pattern.Struct, PatternKind.BitVec, PatternKind.Bool, PatternKind.Char, PatternKind.Float, PatternKind.Int, PatternKind.Named, PatternKind.Or, PatternKind.Path, PatternKind.Positional, PatternKind.Str, PatternKind.Tuple, PatternKind.Wild, Payload.Named, Payload.None, Payload.Positional, Quant.All, Quant.Choose, Quant.Exists, Quant.Sum, RationalOp.Abs, RationalOp.Add, RationalOp.Ceil, RationalOp.Den, RationalOp.Div, RationalOp.Floor, RationalOp.FromInt, RationalOp.Ge, RationalOp.Gt, RationalOp.IsInt, RationalOp.Le, RationalOp.Lt, RationalOp.Mul, RationalOp.Neg, RationalOp.New, RationalOp.Num, RationalOp.Round, RationalOp.Sub, RationalOp.Trunc, Result, SelfMode.Borrow, SelfMode.Move, Signedness.Signed, Signedness.Unsigned, Step.Any, Step.Bind, Step.If, Step.Match, Step.OneOf, Step.Stop, Step.Yield, Stmt.Let, Stmt.Require, Stmt.RequireLet, Temporal.All, Temporal.Always, Temporal.And, Temporal.Any, Temporal.Eventually, Temporal.Implies, Temporal.LeadsTo, Temporal.Not, Temporal.Or, Temporal.State, TextOp.CharCode, TextOp.CharFromCode, TextOp.CharIsAscii, TextOp.CharLenUtf8, TextOp.CharToString, TextOp.Ge, TextOp.Gt, TextOp.Le, TextOp.Lt, TextOp.StrByteLen, TextOp.StrBytes, TextOp.StrChars, TextOp.StrConcat, TextOp.StrContains, TextOp.StrEndsWith, TextOp.StrFromChars, TextOp.StrIndex, TextOp.StrLen, TextOp.StrSlice, TextOp.StrStartsWith, Type.BitVec, Type.Bool, Type.Char, Type.Float, Type.Int, Type.Map, Type.Nat, Type.Range, Type.Rational, Type.Seq, Type.Set, Type.String, Type.Tuple, TypeDef.Alias, TypeDef.Variant, TypeExprKind.Path, TypeExprKind.Range, TypeExprKind.Tuple, UnaryOp.Neg, UnaryOp.Not, UseImports.Glob, UseImports.List, UseImports.Path, any.bound, any.nonliteral, bounded.leads_to, derived-field, fairness.strong-formula, fairness.weak, fairness.weak-formula, filtered-comprehension, flag.experimental-struct-lets, free-action-call, guard.implies, guard.or, guarded-require, helper.qualified, inferred-bitvec-set, int-min-literal, int.to_nat, int.to_rational, map.is_empty, map.len, map.update, method.map.all, method.map.any, method.map.filter, method.map.map_values, method.option.and_then, method.option.filter, method.option.is_none, method.option.map, method.option.unwrap_or, method.result.and_then, method.result.is_err, method.result.is_ok, method.result.map, method.result.map_err, method.result.unwrap_or, method.seq.count, method.seq.filter, method.seq.find, method.seq.flat_map, method.set.all, method.set.any, method.set.closure, method.set.count, method.set.domain, method.set.filter, method.set.flat_map, method.set.join, method.set.map, method.set.range, method.set.rclosure, method.set.reachable, method.set.transpose, model.extension, nat.to_rational, option-qualified-some, option.try-callback, predicate.closure, predicate.explicit-return, primitive-impl, property.free, property.inline, range.to_nat, range.to_rational, recursive-variant, renamed-module, result.try-callback, seq.is_empty, seq.len, seq.update, set.is_empty, set.len, setting.deadlock, setting.init, setting.invariants, setting.next, setting.terminal, shorthand, spread, string.is_empty, transitive-import, try-in-expression, try-option, within.deadline
 
 ## Open requests by cause
 
@@ -51,7 +51,7 @@ All 599 extracted symbols mapped, 0 unclassified within the scan. 89 crosswalk e
 
 See the [method and exclusions](../../ci/language_coverage/README.md) and [compact evidence](../../ci/language_coverage/snapshot.json). The examples vary context with source declarations only. These checks give no credit for Pipeline, the fixed 294, blind or large instances, scale, every-size families or invariant discovery. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.
 
-Boat collection took 2684.2 seconds after the Rust builds. Peak child RSS was 1250.1 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
+Boat collection took 2712.1 seconds after the Rust builds. Peak child RSS was 1287.6 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
 
 ## Paired requests
 
@@ -395,7 +395,7 @@ Only the jump adds source 2.
 
 | Source | Rust default / experimental | Ordinary | f0 |
 |---|---|---|---|
-| [`sources_ok`](../../ci/language_coverage/relations.spock#L44) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`sources_ok`](../../ci/language_coverage/relations.spock#L44) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`sources_bad`](../../ci/language_coverage/relations.spock#L49) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
 ### method.set.join
@@ -417,7 +417,7 @@ The destinations stay in bounds until 2 appears.
 
 | Source | Rust default / experimental | Ordinary | f0 |
 |---|---|---|---|
-| [`destinations_ok`](../../ci/language_coverage/relations.spock#L58) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`destinations_ok`](../../ci/language_coverage/relations.spock#L58) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`destinations_bad`](../../ci/language_coverage/relations.spock#L63) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
 ### method.set.rclosure
@@ -826,6 +826,369 @@ Integer halves of 0 and 1 are zero. The half of 2 is one.
 |---|---|---|---|
 | [`residue_ok`](../../ci/language_coverage/values.spock#L49) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`residue_bad`](../../ci/language_coverage/values.spock#L54) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Add
+
+**checked**. BinaryOp / Add (`State::incremented`). Both duties answered.
+
+Adding one gives 1 or 2 on the toggle and 3 after the jump.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`incremented_ok`](../../ci/language_coverage/integer_ops.spock#L13) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`incremented_bad`](../../ci/language_coverage/integer_ops.spock#L18) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Sub
+
+**checked**. BinaryOp / Sub (`State::remaining`). Both duties answered.
+
+The remaining allowance goes negative only at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`remaining_ok`](../../ci/language_coverage/integer_ops.spock#L20) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`remaining_bad`](../../ci/language_coverage/integer_ops.spock#L25) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### UnaryOp.Neg
+
+**checked**. UnaryOp / Neg (`State::negated`). Both duties answered.
+
+Negation takes 2 below the lower bound of -1.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`negated_ok`](../../ci/language_coverage/integer_ops.spock#L27) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`negated_bad`](../../ci/language_coverage/integer_ops.spock#L32) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### int-min-literal
+
+**checked**. int min literal (`State::minimum`). Both duties answered.
+
+The minimum Int has room for one increment before crossing the bound.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`minimum_ok`](../../ci/language_coverage/integer_ops.spock#L34) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`minimum_bad`](../../ci/language_coverage/integer_ops.spock#L39) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Eq
+
+**checked**. BinaryOp / Eq (`State::equal`). Both duties answered.
+
+Only 2 equals the forbidden value.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`equal_ok`](../../ci/language_coverage/comparison_ops.spock#L15) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`equal_bad`](../../ci/language_coverage/comparison_ops.spock#L20) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Ne
+
+**checked**. BinaryOp / Ne (`State::distinct`). Both duties answered.
+
+Only the jump reaches the excluded value.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`distinct_ok`](../../ci/language_coverage/comparison_ops.spock#L22) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`distinct_bad`](../../ci/language_coverage/comparison_ops.spock#L27) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Ge
+
+**checked**. BinaryOp / Ge (`State::at_least`). Both duties answered.
+
+The ceiling equals the toggle maximum and lies below 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`at_least_ok`](../../ci/language_coverage/comparison_ops.spock#L29) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`at_least_bad`](../../ci/language_coverage/comparison_ops.spock#L34) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Gt
+
+**checked**. BinaryOp / Gt (`State::above`). Both duties answered.
+
+The ceiling of 2 is greater than 0 and 1 but equals the jump destination.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`above_ok`](../../ci/language_coverage/comparison_ops.spock#L36) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`above_bad`](../../ci/language_coverage/comparison_ops.spock#L41) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Le
+
+**checked**. BinaryOp / Le (`State::at_most`). Both duties answered.
+
+The inclusive upper bound admits 1 and excludes 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`at_most_ok`](../../ci/language_coverage/comparison_ops.spock#L43) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`at_most_bad`](../../ci/language_coverage/comparison_ops.spock#L48) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Lt
+
+**checked**. BinaryOp / Lt (`State::below_two`). Both duties answered.
+
+The strict upper bound excludes 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`below_two_ok`](../../ci/language_coverage/comparison_ops.spock#L50) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`below_two_bad`](../../ci/language_coverage/comparison_ops.spock#L55) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.And
+
+**checked**. BinaryOp / And (`State::both`). Both duties answered.
+
+At 0 the left test fails, at 1 the right fails and at 2 both hold.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`both_ok`](../../ci/language_coverage/boolean_ops.spock#L13) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`both_bad`](../../ci/language_coverage/boolean_ops.spock#L18) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Or
+
+**checked**. BinaryOp / Or (`State::either`). Both duties answered.
+
+Each toggle state satisfies a different arm. Neither holds at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`either_ok`](../../ci/language_coverage/boolean_ops.spock#L20) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`either_bad`](../../ci/language_coverage/boolean_ops.spock#L25) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Implies
+
+**checked**. BinaryOp / Implies (`State::implied`). Both duties answered.
+
+The antecedent holds at 1 and 2. Only 1 satisfies the consequent.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`implied_ok`](../../ci/language_coverage/boolean_ops.spock#L27) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`implied_bad`](../../ci/language_coverage/boolean_ops.spock#L32) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### UnaryOp.Not
+
+**checked**. UnaryOp / Not (`State::excluded`). Both duties answered.
+
+Negation excludes the jump destination.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`excluded_ok`](../../ci/language_coverage/boolean_ops.spock#L34) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`excluded_bad`](../../ci/language_coverage/boolean_ops.spock#L39) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Concat
+
+**checked**. BinaryOp / Concat (`State::joined`). Both duties answered.
+
+The appended element at index one exceeds the bound only at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`joined_ok`](../../ci/language_coverage/set_and_seq_ops.spock#L15) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`joined_bad`](../../ci/language_coverage/set_and_seq_ops.spock#L20) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Diff
+
+**checked**. BinaryOp / Diff (`State::difference`). Both duties answered.
+
+Removing the reached number preserves 2 until the jump.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`difference_ok`](../../ci/language_coverage/set_and_seq_ops.spock#L22) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`difference_bad`](../../ci/language_coverage/set_and_seq_ops.spock#L27) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Intersect
+
+**checked**. BinaryOp / Intersect (`State::intersection`). Both duties answered.
+
+Only the singleton containing 2 has empty intersection.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`intersection_ok`](../../ci/language_coverage/set_and_seq_ops.spock#L29) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`intersection_bad`](../../ci/language_coverage/set_and_seq_ops.spock#L34) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Union
+
+**checked**. BinaryOp / Union (`State::united`). Both duties answered.
+
+Union adds a new element only at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`united_ok`](../../ci/language_coverage/set_and_seq_ops.spock#L36) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`united_bad`](../../ci/language_coverage/set_and_seq_ops.spock#L41) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Subset
+
+**checked**. BinaryOp / Subset (`State::included`). Both duties answered.
+
+The left set is first a proper subset, then equal. At 2 it has an extra element.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`included_ok`](../../ci/language_coverage/set_and_seq_ops.spock#L43) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`included_bad`](../../ci/language_coverage/set_and_seq_ops.spock#L48) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.In
+
+**checked**. BinaryOp / In (`State::member`). Both duties answered.
+
+Both toggle states are members. The jump destination is absent.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`member_ok`](../../ci/language_coverage/set_and_seq_ops.spock#L50) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`member_bad`](../../ci/language_coverage/set_and_seq_ops.spock#L55) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Xor
+
+**checked**. BinaryOp / Xor (`State::flipped`). Both duties answered.
+
+Flipping the low bit swaps 0 and 1 but turns 2 into 3.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`flipped_ok`](../../ci/language_coverage/bit_ops.spock#L13) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`flipped_bad`](../../ci/language_coverage/bit_ops.spock#L18) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Shl
+
+**checked**. BinaryOp / Shl (`State::shift_left`). Both duties answered.
+
+The shifted toggle values are 0 and 2. The jump yields 4.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`shift_left_ok`](../../ci/language_coverage/bit_ops.spock#L20) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`shift_left_bad`](../../ci/language_coverage/bit_ops.spock#L25) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### BinaryOp.Shr
+
+**checked**. BinaryOp / Shr (`State::shift_right`). Both duties answered.
+
+Shifting right clears 1 but leaves 2 shifted to 1.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`shift_right_ok`](../../ci/language_coverage/bit_ops.spock#L27) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`shift_right_bad`](../../ci/language_coverage/bit_ops.spock#L32) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### inferred-bitvec-set
+
+**checked**. inferred bitvec set (`State::inferred`). Both duties answered.
+
+The probe fixes the width of both unsuffixed members. The set excludes 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`inferred_ok`](../../ci/language_coverage/bit_ops.spock#L34) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`inferred_bad`](../../ci/language_coverage/bit_ops.spock#L39) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### try-in-expression
+
+**checked**. try in expression (`State::propagated`). Both duties answered.
+
+The addition receives both successful payloads. At 2 the error returns before addition.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`propagated_ok`](../../ci/language_coverage/try_ops.spock#L17) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`propagated_bad`](../../ci/language_coverage/try_ops.spock#L22) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### try-option
+
+**checked**. try option (`State::optional`). Both duties answered.
+
+Both toggle values flow through the binding. At 2 the function returns None.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`optional_ok`](../../ci/language_coverage/try_ops.spock#L24) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`optional_bad`](../../ci/language_coverage/try_ops.spock#L29) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Given.Const
+
+**checked**. Given / Const (`State::configured`). Both duties answered.
+
+The supplied constant sets the imported upper bound to 1.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`configured_ok`](../../ci/language_coverage/given_const.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`configured_bad`](../../ci/language_coverage/given_const.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Given.Type
+
+**checked**. Given / Type (`State::typed`). Both duties answered.
+
+The supplied type lets the imported identity carry each reached integer into the comparison.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`typed_ok`](../../ci/language_coverage/given_type.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`typed_bad`](../../ci/language_coverage/given_type.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Item.Use
+
+**checked**. Item / Use (`State::selected`). Both duties answered.
+
+The imported item supplies the only ceiling in scope. It excludes 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`selected_ok`](../../ci/language_coverage/single.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`selected_bad`](../../ci/language_coverage/single.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### UseImports.Glob
+
+**checked**. UseImports / Glob (`State::opened`). Both duties answered.
+
+The wildcard brings the ceiling into scope. Only 2 exceeds it.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`opened_ok`](../../ci/language_coverage/glob.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`opened_bad`](../../ci/language_coverage/glob.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### UseImports.List
+
+**checked**. UseImports / List (`State::listed_bound`). Both duties answered.
+
+The explicit list binds the ceiling to top. Only 2 exceeds it.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`listed_bound_ok`](../../ci/language_coverage/listed.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`listed_bound_bad`](../../ci/language_coverage/listed.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### renamed-module
+
+**checked**. renamed module (`State::qualified`). Both duties answered.
+
+The bound is reached through the module alias. It excludes 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`qualified_ok`](../../ci/language_coverage/renamed.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`qualified_bad`](../../ci/language_coverage/renamed.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### transitive-import
+
+**checked**. transitive import (`State::indirect_bound`). Both duties answered.
+
+The predicate in the first import reads the ceiling from the second import. Only 2 exceeds it.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`indirect_bound_ok`](../../ci/language_coverage/indirect.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`indirect_bound_bad`](../../ci/language_coverage/indirect.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
 ### ExprKind.BitVec
 
@@ -3565,3 +3928,179 @@ The exit disables itself permanently after a change. Weak fairness suffices here
 |---|---|---|---|
 | [`strong_exit_ok`](../../ci/language_coverage/strong_exit.spock#L9) | yes / yes | ok | verified-full · finite [`BehaviorStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/BehaviorStatementV11.lean) |
 | [`strong_exit_bad`](../../ci/language_coverage/strong_exit.spock#L15) | yes / yes | property | refuted · finite [`BehaviorStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/BehaviorStatementV11.lean) |
+
+### Builtin.RangeSetExcl
+
+**checked**. Builtin / RangeSetExcl (`State::below_end`). Both duties answered.
+
+The excluded end is 2, so the range holds 0 and 1 only.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`below_end_ok`](../../ci/language_pairs/middle/half_open.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`below_end_bad`](../../ci/language_pairs/middle/half_open.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.Slice
+
+**checked**. Seq.slice (`State::middle`). Both duties answered.
+
+The slice keeps the element at index one. Reducing it modulo two changes only 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`middle_ok`](../../ci/language_pairs/middle/sequence.spock#L24) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`middle_bad`](../../ci/language_pairs/middle/sequence.spock#L29) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.Tail
+
+**checked**. Seq.tail (`State::suffix`). Both duties answered.
+
+The tail starts with the reached number. It equals its residue at 0 and 1, not at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`suffix_ok`](../../ci/language_pairs/middle/sequence.spock#L31) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`suffix_bad`](../../ci/language_pairs/middle/sequence.spock#L36) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### method.seq.count
+
+**checked**. seq.count (`State::count_small`). Both duties answered.
+
+The reached number occurs twice and counts below 2 only. At 2 the count is zero.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`count_small_ok`](../../ci/language_pairs/middle/seq_count.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`count_small_bad`](../../ci/language_pairs/middle/seq_count.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### method.seq.filter
+
+**checked**. seq.filter (`State::filter_large`). Both duties answered.
+
+The filter keeps 3 alone until the reached number is 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`filter_large_ok`](../../ci/language_pairs/middle/seq_filter.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`filter_large_bad`](../../ci/language_pairs/middle/seq_filter.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### method.seq.find
+
+**checked**. seq.find (`State::find_first`). Both duties answered.
+
+The first match is 3 on the toggle. At 2 an earlier element matches.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`find_first_ok`](../../ci/language_pairs/middle/seq_find.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`find_first_bad`](../../ci/language_pairs/middle/seq_find.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### method.seq.flat_map
+
+**checked**. seq.flat_map (`State::repeat_each`). Both duties answered.
+
+Each element is repeated in order. The last one equals its residue except at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`repeat_each_ok`](../../ci/language_pairs/middle/seq_flat_map.spock#L12) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`repeat_each_bad`](../../ci/language_pairs/middle/seq_flat_map.spock#L17) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### seq.is_empty
+
+**checked**. Seq.is_empty (`State::empty_suffix`). Both duties answered.
+
+The suffix from index 2 is empty. From 0 and 1 it is not.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`empty_suffix_ok`](../../ci/language_pairs/middle/sequence.spock#L38) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`empty_suffix_bad`](../../ci/language_pairs/middle/sequence.spock#L43) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### seq.len
+
+**checked**. Seq.len (`State::prefix_length`). Both duties answered.
+
+The prefix has as many elements as the reached number. The bound is 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`prefix_length_ok`](../../ci/language_pairs/middle/sequence.spock#L45) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`prefix_length_bad`](../../ci/language_pairs/middle/sequence.spock#L50) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### seq.update
+
+**checked**. Seq.update (`State::protect_last`). Both duties answered.
+
+Each index is in bounds. Only index 2 changes the protected element.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`protect_last_ok`](../../ci/language_pairs/middle/sequence.spock#L52) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`protect_last_bad`](../../ci/language_pairs/middle/sequence.spock#L57) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### ExprKind.Float
+
+**checked**. ExprKind / Float (`State::safe`). Both duties answered.
+
+The literal 1.5 lies between 1 and 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`float_literal_ok`](../../ci/language_pairs/first/float_literal.spock#L10) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`float_literal_bad`](../../ci/language_pairs/first/float_literal.spock#L15) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.Elements
+
+**checked**. Seq.elements (`State::safe`). Both duties answered.
+
+The set of the elements gains a third member only at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`elements_ok`](../../ci/language_pairs/first/elements.spock#L10) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`elements_bad`](../../ci/language_pairs/first/elements.spock#L15) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.Head
+
+**checked**. Seq.head (`State::safe`). Both duties answered.
+
+The head is the reached number. The second element is always 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`head_ok`](../../ci/language_pairs/first/head.spock#L10) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`head_bad`](../../ci/language_pairs/first/head.spock#L15) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.Maps
+
+**checked**. Builtin / Maps (`State::safe`). Both duties answered.
+
+The space holds the maps with value 0 or 1. The map with value 2 is outside.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`map_space_ok`](../../ci/language_pairs/first/map_space.spock#L10) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`map_space_bad`](../../ci/language_pairs/first/map_space.spock#L15) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.Push
+
+**checked**. Seq.push (`State::safe`). Both duties answered.
+
+The pushed element has index one and passes the bound only at 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`push_ok`](../../ci/language_pairs/first/push.spock#L10) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`push_bad`](../../ci/language_pairs/first/push.spock#L15) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### Builtin.RangeSet
+
+**checked**. Builtin / RangeSet (`State::safe`). Both duties answered.
+
+The included end is 1. The range excludes 2.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`inclusive_ok`](../../ci/language_pairs/first/inclusive.spock#L10) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`inclusive_bad`](../../ci/language_pairs/first/inclusive.spock#L15) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |

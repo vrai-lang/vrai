@@ -1,0 +1,19 @@
+struct Switch { n: Int }
+struct Other { n: Int }
+
+impl Switch {
+    action start() -> Switch { Switch { n: 0 } }
+    action flip(previous: Switch) -> Switch { Switch { n: 1 - previous.n } }
+    fn bit(self) -> Bool { self.n == 0 || self.n == 1 }
+    fn off(self) -> Bool { self.n == 0 }
+}
+
+spec change { init = Switch::start; next = Switch::flip; }
+model changes {
+    spec = change;
+    invariants = [Switch::bit];
+}
+model frozen {
+    ..changes;
+    invariants = [Switch::off];
+}

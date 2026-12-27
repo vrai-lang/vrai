@@ -164,19 +164,36 @@ def plain? : TypeExpr → Option String
   | .mk (.path ⟨[x], _⟩ []) _ => some x.text
   | _ => none
 
+/-- A plain trait can return the instance after the data. Effects require it first. -/
+private def instanceLast (k : TraitKeyword) (m : TraitMethod) : Bool :=
+  match m.ret with
+  | .mk (.tuple [_, t]) _ => k == .trait && plain? t == some "Self"
+  | _ => false
+
 /-- An operation of an effect, by its declaration. Without `self` it makes an instance. -/
-def opOf (m : TraitMethod) : Check Op := do
-  ensure (!m.isSpec && m.kind == .action) s!"effect operation {m.name.text} is no action"
+def opOf (k : TraitKeyword) (m : TraitMethod) : Check Op := do
+  let move := k == .trait && m.selfParam.any (·.mode == .move)
+  ensure (!m.isSpec && (m.kind == .action || move)) s!"effect operation {m.name.text} is no action"
   match m.selfParam, m.ret with
   | none, t => do
     ensure (plain? t == some "Self") s!"constructor {m.name.text} returns no Self"
     return ⟨m.name.text, true, false⟩
   | some s, .mk (.tuple [t, _]) _ => do
-    ensure (s.mode == .move && plain? t == some "Self") s!"operation {m.name.text} returns no Self"
+    ensure (s.mode == .move && (plain? t == some "Self" || instanceLast k m))
+      s!"operation {m.name.text} returns no Self"
     return ⟨m.name.text, false, true⟩
   | some s, t => do
     ensure (s.mode == .move && plain? t == some "Self") s!"operation {m.name.text} returns no Self"
     return ⟨m.name.text, false, false⟩
+
+/-- A plain trait can make a fresh instance with a function. Effects require actions. -/
+def functionCtor (m : TraitMethod) : Bool :=
+  m.kind == .fn && !m.isSpec && m.selfParam.isNone && plain? m.ret == some "Self"
+
+/-- A spec function of a plain trait can observe the value directly.
+The client walk still rejects every spec read in an action. -/
+def isRead (t : TraitItem) (m : TraitMethod) : Bool :=
+  m.selfParam.any fun r => r.mode == .borrow || (t.keyword == .trait && m.isSpec && m.kind == .fn)
 
 def effectOf (t : TraitItem) : Check Effect := do
   ensure t.typeParams.isEmpty s!"generic effect {t.name.text}"
@@ -185,10 +202,11 @@ def effectOf (t : TraitItem) : Check Effect := do
   -- Reads do not commit. A plain trait has move rules but no operation marks.
   let mut ops := []
   for m in t.items do
-    if m.selfParam.any (·.mode == .borrow) then
+    if t.keyword == .trait && functionCtor m then continue
+    if isRead t m then
       ensure (!m.isSpec || m.kind == .fn) s!"spec action {m.name.text}"
     else
-      let op ← opOf m
+      let op ← opOf t.keyword m
       if t.keyword == .effect then ops := op :: ops
   return ⟨t.name.text, ops.reverse⟩
 
@@ -200,7 +218,9 @@ structure World where
   /-- A concrete implementation of exactly one plain trait can wrap another
   concrete implementation of the same trait. Neither is an effect slot. -/
   plainImpls : List (String × String)
-  /-- Every struct that implements an effect, also one that this model does not bind. -/
+  /-- Unselected effect implementations paired with the concrete handler in use. -/
+  unselected : List (String × String)
+  /-- Structs that implement the model's effects, including unselected handlers. -/
   handlers : List String
   /-- Those that implement one effect only. Their operations keep their names apart without it. -/
   single : List String
@@ -208,6 +228,8 @@ structure World where
   /-- The struct of the state, and the action that makes the first one. -/
   owner : String
   init : String
+  /-- The local spec supplying only this model's init and next paths. -/
+  behavior : Option String
   /-- State fields in declaration order, including data between slots. -/
   stateFields : List String
   slots : List Slot
@@ -232,13 +254,13 @@ structure World where
   observers : List String
   /-- Actions that no setting or function of this model can reach. -/
   unused : List String
-  /-- Outside declarations whose types no model or spec can reach. -/
+  /-- Unreached outside declarations and uncalled inherent methods on handlers. -/
   dormant : List String
   /-- Whether a named choice domain is known to contain a value in this model. -/
   inhabited : TypeExpr → Bool
 
 /-- The names that nothing but the rules below may write. -/
-def World.secret (w : World) : List String := w.owner :: w.effects.map (·.name) ++ w.handlers
+def World.secret (w : World) : List String := w.owner :: w.traits.map (·.name.text) ++ w.handlers
 
 def World.slot? (w : World) (f : String) : Option Slot := w.slots.find? (·.field == f)
 def World.plainTrait? (w : World) (name : String) : Option TraitItem :=
@@ -247,8 +269,12 @@ def World.plainTrait? (w : World) (name : String) : Option TraitItem :=
 def World.op? (w : World) (effect op : String) : Option Op := do
   if let some t := w.plainTrait? effect then
     let m ← t.items.find? (·.name.text == op)
-    return ← (opOf m).toOption
+    if functionCtor m then return ⟨m.name.text, true, false⟩
+    return ← (opOf t.keyword m).toOption
   (← w.effects.find? (·.name == effect)).ops.find? (·.name == op)
+
+private def World.traitFunction (w : World) (effect name : String) : Bool :=
+  (w.plainTrait? effect).any fun t => t.items.any fun m => m.name.text == name && m.kind == .fn
 
 def World.handler? (w : World) (effect : String) : Option String :=
   (w.bindings.find? (·.effect == effect)).map (·.handler)
@@ -257,11 +283,12 @@ def World.handler? (w : World) (effect : String) : Option String :=
 def World.outside (w : World) (x : Node) : Bool := (names x).all (!w.secret.contains ·)
 
 /-- Plain implementations of the same trait may use each other as concrete
-values. An effect handler can only name itself. -/
+values. Only an unselected effect implementation may wrap the selected one.
+The reverse direction would let a client reach a second implementation. -/
 def World.peer (w : World) (own other : String) : Bool :=
   match w.plainImpls.lookup own with
   | some t => w.plainImpls.lookup other == some t
-  | none => false
+  | none => w.unselected.lookup own == some other
 
 def World.inside (w : World) (own : String) (x : Node) : Bool :=
   (names x).all fun y => y == own || !w.secret.contains y || w.peer own y
@@ -392,9 +419,9 @@ def Walk.current (s : Walk) : Expr → Bool
   | .mk (.path ⟨[x], _⟩) _ => !s.returned && s.states.head? == some x.text
   | _ => false
 
-/-- Only the current instance can be borrowed. After a move it is the returned
+/-- Only the current instance can be read. After a move it is the returned
 local, never the original field or an earlier local. -/
-def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option TraitMethod := do
+def Walk.readMethod? (w : World) (s : Walk) (r : Expr) (name : String) : Option TraitMethod := do
   let effect ← match r with
     | .mk (.field base f) _ => do
       guard (s.current base)
@@ -406,7 +433,7 @@ def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option Trai
       pure h.effect
     | _ => none
   let t ← w.traits.find? (·.name.text == effect)
-  t.items.find? fun m => m.name.text == name && m.selfParam.any (·.mode == .borrow)
+  t.items.find? fun m => m.name.text == name && isRead t m
 
 /-- An observer may probe a state action or a declared operation on an unkeyed
 instance. The ordinary evaluator tests for a successor and leaves a fault open.
@@ -415,7 +442,7 @@ def World.probe (w : World) (name : String) : Expr → Bool
   | .mk .selfValue _ => name != w.init && w.actions.contains name
   | .mk (.field (.mk .selfValue _) f) _ =>
     (w.slot? f.text).any fun slot =>
-      slot.key.isNone && (w.op? slot.effect name).any (!·.ctor)
+      slot.key.isNone && !w.traitFunction slot.effect name && (w.op? slot.effect name).any (!·.ctor)
   | _ => false
 
 def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
@@ -439,7 +466,7 @@ def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
       w.pure s.hidden x && ((s.current r && s.taken.isEmpty) ||
         (traitsLive && w.dataOnly m.text)) && (parts x).all descend
     | .expr (.mk (.method r m args) _) =>
-      match s.borrow? w r m.text with
+      match s.readMethod? w r m.text with
       | some method =>
         method.kind == .fn && (observer || !method.isSpec) && args.all (descend ∘ ofArg)
       | none => w.pure s.hidden x && (parts x).all descend
@@ -522,6 +549,28 @@ def Walk.receiver (w : World) (s : Walk) : Expr → Check (Option (String × Opt
       return some (slot.effect, some home, { s with taken := home :: s.taken })
   | _ => return none
 
+/-- A conditional can move one plain trait instance when every arm takes the same
+slot or its current local. Check each arm from the incoming state, then keep one
+move. No arm binds a local or runs statements before returning its receiver. -/
+def Walk.movingReceiver (w : World) (s : Walk) (r : Expr) :
+    Check (Option (String × Option Home × Walk)) := do
+  let (test, choices) ← match r with
+    | .mk (.if_ c (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
+      Pure.pure (c, [a, b])
+    | .mk (.match_ e arms) _ =>
+      if arms.all (fun | .mk p _ _ => (written deep p).isEmpty) then
+        Pure.pure (e, arms.map fun | .mk _ b _ => b)
+      else return none
+    | _ => return ← s.receiver w r
+  let a :: rest := choices | return none
+  let some (effect, some (field, none), moved) ← s.receiver w a | return none
+  if (w.plainTrait? effect).isNone then return none
+  s.pure w "a receiver condition" (.expr test)
+  for b in rest do
+    let some (other, home, _) ← s.receiver w b | return none
+    if other != effect || home != some (field, none) then return none
+  return some (effect, some (field, none), moved)
+
 /-- The effect of `I::new(..)`. -/
 def World.maker? (w : World) : Expr → Option (String × Ident × List Arg)
   | .mk (.call (.mk (.path ⟨[i, c], _⟩) _) xs) _ =>
@@ -569,6 +618,28 @@ def Walk.followCall (w : World) (s : Walk) : Expr → Check Unit
     if w.implActions.contains m.text then s.follow w m else .ok ()
   | _ => .ok ()
 
+/-- Tuple destructuring evaluates the values before binding any of the names.
+In particular, a swap must read both old locals and move each exactly once. -/
+def Walk.unpack (w : World) (s : Walk) (ys : List String) (ps : List Pattern) (xs : List Expr) :
+    Check Walk := do
+  ensure (ps.length == xs.length) "tuple arity"
+  ensure (distinct ys) "a name bound twice"
+  let mut cur := s
+  let mut moved : List Held := []
+  for p in ps, e in xs do
+    if let some x := local? e then
+      if s.hidden.contains x then
+        let (h, next) ← cur.use x
+        ensure (w.plainTrait? h.effect).isSome "a value reads a handler, a state or an action"
+        let some y := name? p | throw s!"the instance of {x} is dropped"
+        moved := { h with name := y } :: moved
+        cur := next
+        continue
+    cur.followCall w e
+    cur.pure w "a value" (.expr e)
+  let bound ← ys.foldlM Walk.bind cur
+  return { bound with held := moved ++ bound.held }
+
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
   | .require c _ => do
     ensure (!s.after) "a guard after an operation"
@@ -603,7 +674,7 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
           ensure (distinct ys) "a name bound twice"
           return ← ys.foldlM Walk.bind (← s.moveState p)
         return ← s.moveState p
-      if let some read := s.borrow? w r m.text then
+      if let some read := s.readMethod? w r m.text then
         let some ys := irrefutable deep p | throw "a let with a partial pattern"
         if let some t := t then s.pure w "a type" (.type t)
         ensure (!read.isSpec) "a spec read in an action"
@@ -612,17 +683,20 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         -- progress if a previous operation has already run.
         for .mk _ x in xs do s.pure w "an argument" (.expr x)
         return ← ys.foldlM Walk.bind s
-      if let some (effect, home, s') ← s.receiver w r then
+      if let some (effect, home, s') ← s.movingReceiver w r then
         ensure t.isNone "the type of an operation's result"
         let some op := w.op? effect m.text | throw s!"{effect} has no {m.text}"
         ensure (!op.ctor) s!"{m.text} is a constructor"
-        s.follow w m
+        -- A function moves the instance like an action, but only an action commits.
+        let function := w.traitFunction effect m.text
+        unless function do s.follow w m
         for .mk _ x in xs do s'.pure w "an argument" (.expr x)
-        -- Consuming a plain trait also commits the client, even though
-        -- it contributes no F0014 operation mark.
-        let s := { s' with after := true }
+        let s := if function then s' else { s' with after := true }
         if op.pair then
-          let .mk (.tuple [p, q]) _ := p | throw s!"{m.text} returns two values"
+          let .mk (.tuple [a, b]) _ := p | throw s!"{m.text} returns two values"
+          let last := (w.plainTrait? effect).any fun t =>
+            t.items.any fun f => f.name.text == m.text && instanceLast t.keyword f
+          let (p, q) := if last then (b, a) else (a, b)
           let some x := name? p | throw s!"the instance that {m.text} returns is dropped"
           let some ys := irrefutable deep q | throw "a partial match after an operation"
           ensure (distinct (x :: ys)) "a name bound twice"
@@ -643,6 +717,9 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         return ← s.hold { h with name := y }
     let some ys := irrefutable deep p | throw "a let with a partial pattern"
     if let some t := t then s.pure w "a type" (.type t)
+    if let (none, .mk (.tuple ps) _, .mk (.tuple xs) _) := (t, p, e) then
+      if xs.any (fun x => (local? x).any s.hidden.contains) then
+        return ← s.unpack w ys ps xs
     match e with
     | .mk (.call (.mk (.path ⟨[f], _⟩) _) xs) _ =>
       if f.text == "one_of" then
@@ -658,8 +735,13 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
       s.pure w "a value" (.expr e)
     ys.foldlM Walk.bind s
 
-/-- Put an instance back into its slot. -/
-def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
+/-- Unkeyed fields of the same plain trait can exchange instances. An
+effect or a keyed slot retains its original identity. -/
+private def World.exchange (w : World) (src dst : Slot) : Bool :=
+  src.key.isNone && dst.key.isNone && src.effect == dst.effect && (w.plainTrait? src.effect).isSome
+
+/-- Place an instance held by a local in a field of the result. -/
+def Walk.give (w : World) (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
   let put := fun (x : String) (key : Option String) => do
     let (h, s) ← s.use x
     ensure (h.effect == slot.effect) s!"{x} is no instance of {slot.effect}"
@@ -669,7 +751,8 @@ def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
   | none, _ => do
     let some x := local? value | throw s!"{slot.field} takes an instance"
     let some h := s.held.find? (·.name == x) | throw s!"{x} holds no instance"
-    if h.home.isNone && h.effect == slot.effect then return (← s.use x).2
+    let exchange := h.home.any fun (f, k) => k.isNone && (w.slot? f).any (w.exchange · slot)
+    if (h.home.isNone || exchange) && h.effect == slot.effect then return (← s.use x).2
     put x none
   | some _, .mk (.method (.mk (.field base f) _) u [.mk _ k, .mk _ h]) _ => do
     ensure (s.current base) "a stale state"
@@ -684,19 +767,21 @@ def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
     return s
   | _, _ => throw s!"{slot.field} takes an instance"
 
-/-- The state that a step gives. Every instance that is out goes back, and the others stay. -/
+/-- Every instance must reach the result exactly once, including fields carried by the base. -/
 def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeExpr)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Check Unit := do
   ensure (ts.isEmpty && (texts p == ["Self"] || texts p == [w.owner])) "a step gives a state"
   ensure (distinct (fs.map (·.1.text))) "a field given twice"
-  ensure (match base with
-    | none => init
-    | some r => !init && s.current r) "a step changes self, and init does not"
+  match base with
+  | some r => ensure (!init && s.current r) "a step changes self, and init does not"
+  | none =>
+    ensure (fs.length == w.stateFields.length) "a state literal needs every field"
+    for (f, _) in fs do
+      ensure (w.stateFields.contains f.text) s!"unknown state field {f.text}"
   -- Spock checks plain trait moves on the lowered expression. A full
   -- literal is positional there, but an update retains written order.
   -- The effect-only source walk checks the fields as written.
   let fields ← if base.isNone && w.slots.any (fun slot => (w.plainTrait? slot.effect).isSome) then do
-      ensure (fs.length == w.stateFields.length) "a state literal needs every field"
       w.stateFields.mapM fun name => do
         let some field := fs.find? (·.1.text == name) | throw s!"missing field {name}"
         return field
@@ -706,11 +791,18 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
     | some slot =>
-      if let .mk (.field r src) _ := value then
-        ensure (!init && s.current r && src.text == slot.field) s!"{slot.field} takes an instance"
-        ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
-        s := s.moveTrait w slot
-      else s ← s.give slot value
+      if let some (effect, c, xs) := w.maker? value then
+        let some t := w.plainTrait? effect | throw s!"{slot.field} takes an instance"
+        ensure (init && slot.key.isNone && slot.effect == effect &&
+          t.items.any fun m => m.name.text == c.text && functionCtor m) s!"{slot.field} takes an instance"
+        for .mk _ x in xs do s.pure w "an argument" (.expr x)
+      else if let .mk (.field r src) _ := value then
+        let some source := w.slot? src.text | throw s!"{slot.field} takes an instance"
+        ensure (!init && s.current r && (src.text == slot.field || w.exchange source slot))
+          s!"{slot.field} takes an instance"
+        ensure (!s.taken.any (·.1 == src.text)) s!"{src.text} keeps a stale instance"
+        s := s.moveTrait w source
+      else s ← s.give w slot value
     | none => s.pure w "a field" (.expr value)
   for slot in w.slots do
     unless fs.any (·.1.text == slot.field) do
@@ -905,6 +997,10 @@ def dormantOf (items : List Item) (owner : String) (handlers : List String) : Li
       for f in i.items do
         if i.traitPath.isSome || i.ty.text == owner || handlers.contains i.ty.text then
           roots := ofFn f ++ roots
+          -- Keep the body as a root even when nothing calls the method.
+          -- A name reached through another handler or a helper is not dormant.
+          if i.traitPath.isNone && handlers.contains i.ty.text then
+            pending := (f.name.text, []) :: pending
         else
           pending := (f.name.text, .type (.mk (.path ⟨[i.ty], i.span⟩ []) i.span) :: ofFn f) :: pending
     | .fn f => pending := (f.name.text, ofFn f) :: pending
@@ -972,6 +1068,7 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
   | .use _ => throw "effects with imports"
   -- The state of a spec, its actions and its functions are declarations like any other.
   | .spec s => do
+    if w.behavior == some s.name.text then return
     ensure (s.entries.all fun | .set .. | .const .. | .atoms .. => true | _ => false) s!"a binding in {s.name.text}"
     clean s!"spec {s.name.text}" w.outside <| s.entries.flatMap fun
       | .set _ e _ | .const _ e _ => [.expr e]
@@ -982,9 +1079,9 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
   | .type t => unless w.dormant.contains t.name.text do clean t.name.text w.outside (ofType t)
   | .trait t => clean t.name.text (fun x => w.outside x && !(names x).contains "Self") <|
       t.items.flatMap fun m => m.params.map ofParam ++
-        if m.selfParam.any (·.mode == .borrow) then [.type m.ret]
+        if isRead t m then [.type m.ret]
         else match m.ret with
-          | .mk (.tuple [_, t]) _ => [.type t]
+          | .mk (.tuple [a, b]) _ => [.type (if instanceLast t.keyword m then a else b)]
           | _ => []
   | .struct s => do
     if s.name.text == w.owner || w.handlers.contains s.name.text then
@@ -999,6 +1096,12 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
     | some p => do
       let some t := traits.find? (texts p == [·.name.text]) | throw "impl of no effect"
       conforms t i
+      if i.ty.text == w.owner then
+        -- A local effect implemented by the state but unused in this model.
+        -- Check the whole block as client code, including the extra constructor.
+        return ← checkAll (fun f =>
+          let context := if t.items.any (·.name.text == f.name.text) then { w with init := f.name.text } else w
+          context.client f) i.items
       if i.items.any (·.isSpec) then
         -- A public borrow can be called from a guard. It must not expose a spec
         -- method through its own body, even via another implementation method.
@@ -1012,10 +1115,15 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
         ensure (i.typeParams.isEmpty && i.tyArgs.isEmpty) s!"generic impl {w.owner}"
         checkAll w.client i.items
       else do
-        ensure ((w.plainImpls.lookup i.ty.text).isNone && !w.bindings.any fun b =>
+        let restricted := (w.plainImpls.lookup i.ty.text).isSome || w.bindings.any fun b =>
           b.handler == i.ty.text && w.traits.any fun t =>
-            t.name.text == b.effect && (t.keyword == .trait || t.items.any (·.isSpec)))
-          s!"inherent methods beside a trait or spec read on {i.ty.text}"
+            t.name.text == b.effect && (t.keyword == .trait || t.items.any (·.isSpec))
+        if restricted then
+          ensure (i.items.all fun f =>
+            f.kind == .fn && !f.isSpec && f.selfParam.any (·.mode == .borrow) &&
+            w.dormant.contains f.name.text &&
+            w.traits.all fun t => t.items.all (·.name.text != f.name.text))
+            s!"inherent methods beside a trait or spec read on {i.ty.text}"
         if w.handlers.contains i.ty.text then
           clean i.ty.text (w.inside i.ty.text) (i.items.flatMap ofFn)
         else
@@ -1061,6 +1169,22 @@ def isLocal (items : List Item) (r : Refinement) : Bool :=
 def traitsOf (items : List Item) : List TraitItem :=
   items.filterMap fun | .trait t => some t | _ => none
 
+/-- Local effects are lifted to interfaces before Rust checks the selected model.
+A state implementation of an unbound constructor interface supplies state methods,
+not a handler. A field of that interface still needs a binding. -/
+def modelTraits (items : List Item) (x : ModelItem) : List TraitItem := Id.run do
+  let traits := traitsOf items
+  let .ok (owner, _) := pathAt x.entries "init" | return traits
+  return traits.filter fun t =>
+    let targets := items.filterMap fun
+      | .impl i => if i.traitPath.any (texts · == [t.name.text]) then some i.ty.text else none
+      | _ => none
+    let bound := x.entries.any fun e => e.handler?.any fun (a, _) => a.text == t.name.text
+    let constructors := match effectOf t with
+      | .ok _ => !t.items.isEmpty && t.items.all (·.selfParam.isNone)
+      | .error _ => false
+    !(t.keyword == .effect && constructors && !bound && targets == [owner])
+
 /-- Use the same type and size readers as the binder, including the selected
 model's constants. An unresolved domain gives no permission to drop a result. -/
 private def inhabitedDomain (items : List Item) (es : List ModelEntry) (t : TypeExpr) : Bool := Id.run do
@@ -1069,23 +1193,44 @@ private def inhabitedDomain (items : List Item) (es : List ModelEntry) (t : Type
   let .ok n := size env depth ty | return false
   return n != 0
 
+/-- Use the same two endpoints for the action walk as the linker. Keep the spec
+reference in the model, with its original position. Refinement specs and specs
+with further settings do not get this exception to handler isolation. -/
+def behaviorOf (items : List Item) (es : List ModelEntry) : Check (Option String × List ModelEntry) := do
+  let refs := es.filterMap fun | .spec p _ => some (texts p) | _ => none
+  if refs.isEmpty then return (none, es)
+  let [[name]] := refs | throw "a spec of another file"
+  ensure (es.all fun
+    | .set k _ _ => !["init", "next", "fairness"].contains k.text
+    | .refines .. => false
+    | _ => true) "conflicting spec"
+  let [s] := items.filterMap (fun
+    | .spec s => if s.name.text == name then some s else none
+    | _ => none) | throw "a spec of another file"
+  ensure (s.entries.length == 2 && s.entries.all fun
+    | .set k _ _ => k.text == "init" || k.text == "next"
+    | _ => false) "expected init and next in spec"
+  return (some name, es ++ s.entries)
+
 /-- What the file declares, as this model reads it. -/
 def worldOf (items : List Item) (x : ModelItem) : Check World := do
-  let traits := traitsOf items
+  let traits := modelTraits items x
   ensure (!traits.isEmpty) "no effect"
   ensure (traits.all fun t => t.keyword == .effect || t.items.any (·.kind == .action)) "a trait that is no effect"
   let effects ← traits.mapM effectOf
   let structs := items.filterMap fun | .struct s => some s | _ => none
   let types := items.filterMap fun | .type t => some t.name.text | _ => none
-  ensure (distinct (effects.map (·.name) ++ structs.map (·.name.text) ++ types)) "a type declared twice"
+  ensure (distinct ((traitsOf items).map (·.name.text) ++ structs.map (·.name.text) ++ types)) "a type declared twice"
   let impls := items.filterMap fun
-    | .impl i => i.traitPath.map fun p => (texts p, i.ty.text)
+    | .impl i => i.traitPath.bind fun p =>
+      if traits.any (fun t => texts p == [t.name.text]) then some (texts p, i.ty.text) else none
     | _ => none
   let handlers := (impls.map (·.2)).eraseDups
   let single := handlers.filter fun h => Nat.beq (impls.countP (·.2 == h)) 1
   ensure (handlers.all fun h => structs.any (·.name.text == h)) "a handler that is no struct"
   ensure x.base.isNone "a model with a base"
-  ensure (x.entries.all fun | .spec .. => false | .refines rs _ => rs.all (isLocal items) | _ => true)
+  let (behavior, settings) ← behaviorOf items x.entries
+  ensure (x.entries.all fun | .refines rs _ => rs.all (isLocal items) | _ => true)
     "a spec of another file"
   let bindings ← bindingsOf x.entries
   ensure (distinct (bindings.map (·.effect))) "an effect bound twice"
@@ -1093,8 +1238,8 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   ensure (effects.all fun e => bindings.any (·.effect == e.name)) "an effect is not bound"
   ensure (bindings.all fun b => effects.any (·.name == b.effect)) "a binding of no effect"
   ensure (bindings.all fun b => Nat.beq (impls.countP (· == ([b.effect], b.handler))) 1) "a binding to no handler"
-  let (owner, init) ← pathAt x.entries "init"
-  let (owner', next) ← pathAt x.entries "next"
+  let (owner, init) ← pathAt settings "init"
+  let (owner', next) ← pathAt settings "next"
   ensure (owner == owner' && init != next) "init and next"
   let some state := structs.find? (·.name.text == owner) | throw "the state is no struct"
   ensure (!handlers.contains owner) "the state is a handler"
@@ -1104,7 +1249,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let stateFields := state.fields.map (·.name.text)
   ensure (distinct stateFields) "a field declared twice"
   let methods := items.flatMap fun
-    | .impl i => if i.traitPath.isNone && i.ty.text == owner then i.items else []
+    | .impl i => if i.ty.text == owner then i.items else []
     | _ => []
   let actions := (methods.filter (·.kind == .action)).map (·.name.text)
   let hasPlain := slots.any fun s => traits.any fun t =>
@@ -1123,7 +1268,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let inhabited := inhabitedDomain items x.entries
   let steps := stepsOf owner items
   return {
-    effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
+    effects, handlers, single, bindings, owner, init, behavior, stateFields, slots, actions, steps
     freeActions, implActions := implActions.map (·.name.text)
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
@@ -1144,20 +1289,36 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
       allActions.any (·.name.text == name) && allActions.all fun f =>
         outside.contains f.name.text || every (noStop inhabited) deep (.expr (.mk (.block f.body) f.span))
     unreferenced := fun name =>
-      let nodes := methods.flatMap ofFn ++ x.entries.flatMap fun
+      let nodes := methods.flatMap ofFn ++ settings.flatMap fun
         | .set _ e _ | .const _ e _ => [Node.expr e]
         | _ => []
       let maps := x.entries.flatMap fun
         | .refines rs _ => rs.flatMap fun r => texts r.map
         | _ => []
       !maps.contains name && nodes.all fun node => (references deep node).any fun ns => !ns.contains name
-    traits
+    traits := traitsOf items
     plainImpls := impls.filterMap fun
       | ([t], h) => if single.contains h && traits.any (fun x => x.name.text == t && x.keyword == .trait)
           then some (h, t) else none
       | _ => none
+    unselected := impls.filterMap fun
+      | ([t], h) => do
+        guard (single.contains h && traits.any fun x => x.name.text == t && x.keyword == .effect)
+        let b ← bindings.find? (·.effect == t)
+        guard (h != b.handler && single.contains b.handler)
+        -- Rust's file-local carrier check recognizes concrete bindings anywhere in
+        -- the file. A module imported as a unit has no client binding in that file.
+        -- Import.nameOf qualifies each declaration there with the module path.
+        let moduleOf := fun (x : String) => x.toList.reverse.dropWhile (· != ':')
+        let path := moduleOf t
+        let imported := !path.isEmpty && moduleOf h == path && moduleOf b.handler == path
+        guard (imported || items.any fun
+          | .model m => m.entries.any fun e => e.handler?.any fun (i, y) => i.text == t && y.text == h
+          | _ => false)
+        return (h, b.handler)
+      | _ => none
     observers := observersOf methods (actions ++ steps)
-    unused := unusedActions methods x.entries
+    unused := unusedActions methods settings
     dormant := dormantOf items owner handlers
     inhabited }
 
@@ -1207,6 +1368,10 @@ def World.tail (w : World) : Nat → Expr → Expr
     let block := fun
       | Block.mk ss e a => Block.mk (ss.flatMap w.stmt) (w.tail n e) a
     .mk (match k with
+      | .struct p ts fs none =>
+        -- finish admitted a call in a slot only for a plain trait function in init.
+        .struct p ts (fs.map fun (f, v) =>
+          (f, if (w.slot? f.text).isSome then v.map w.maker else v)) none
       | .block b => .block (block b)
       | .if_ c t e => .if_ c (block t) (e.map (w.tail n))
       | .match_ e as => .match_ e (as.map fun | .mk p b a => .mk p (w.tail n b) a)
@@ -1227,11 +1392,13 @@ def World.image (w : World) (m : String) : Item → Option Item
   | .const c => some (.const { c with ty := w.fieldType deep c.ty })
   | .struct s => some <| .struct <| if s.name.text == w.owner then
       { s with fields := s.fields.map fun f => { f with ty := w.fieldType deep f.ty } } else s
-  | .impl i => some <| .impl <| match i.traitPath with
-    | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
-        w.single.contains i.ty.text then
-        { i with traitPath := none } else i
-    | none => if i.ty.text == w.owner then { i with items := i.items.map w.body } else i
+  | .impl i => some <| .impl <|
+    if i.ty.text == w.owner then { i with traitPath := none, items := i.items.map w.body }
+    else match i.traitPath with
+      | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
+          w.single.contains i.ty.text then
+          { i with traitPath := none } else i
+      | none => i
   | .model x => some <| .model <| if x.name.text == m then
       { x with entries := x.entries.filter (!isBinding ·) } else x
   | x => some x

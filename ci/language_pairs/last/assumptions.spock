@@ -1,0 +1,17 @@
+const N: Int;
+fn positive() -> Bool { N > 0 }
+model alone_ok { const N = 1; assumptions = [positive]; }
+model alone_bad { ..alone_ok; const N = 0; }
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: N } }
+    action next(self) -> State { State { n: 1 - self.n } }
+}
+model admitted_ok {
+    const N = 1;
+    assumptions = [positive];
+    init = State::init;
+    next = State::next;
+}
+model admitted_bad { ..admitted_ok; const N = 0; }
