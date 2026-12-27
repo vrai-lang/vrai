@@ -613,6 +613,14 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
+When a model selects a generic state such as `Ring::<Node>::init`,
+the experimental f0 reader binds the named arguments to the struct and
+its single unconstrained inherent impl by position. The scoped linker
+resolves fields, signatures and local annotations under those bindings.
+A [control](../formal/experimental/f0/frontend/cli/generic_state.spock)
+changes just the next action. Mixing arguments across the endpoints or
+the invariant gives no verdict.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is

@@ -1,0 +1,17 @@
+type Key;
+struct Pair<T> { left: T, right: T }
+
+impl<A> Pair<A> {
+    action init() -> Self { any k: A { Pair { left: k, right: k } } }
+    action keep(self) -> Self { self }
+    action change(self) -> Self { any k: A { Self { ..self, right: k } } }
+    fn equal(self) -> Bool { self.left == self.right }
+}
+
+model same {
+    type Key = {one, two};
+    init = Pair::<Key>::init;
+    next = Pair::<Key>::keep;
+    invariants = [Pair::<Key>::equal];
+}
+model different { ..same; next = Pair::<Key>::change; }
