@@ -51,8 +51,27 @@ pub(crate) fn init_trivially_nonempty(program: &Program) -> bool {
         return false;
     }
     let restricted = crate::encode::typeok_flags(program);
-    if program.state_fields().iter().any(|field| restricted[field.ty.index()]) {
-        return false;
+    for (i, field) in program.state_fields().iter().enumerate() {
+        if !restricted[field.ty.index()] {
+            continue;
+        }
+        let init = &program.actions[program.model.init.index()].body;
+        let Step::Yield(Expr { kind: ExprKind::Struct(id, fields), .. }) = init else {
+            return false;
+        };
+        if *id != program.state {
+            return false;
+        }
+        let Some(value) = fields.get(i) else { return false };
+        match (&program.tys[field.ty.index()], &value.kind) {
+            (Type::Range { .. }, ExprKind::Int(n))
+                if small_interval(program, field.ty).is_some_and(|r| r.contains(n)) => {}
+            (Type::Map(k, v), ExprKind::MapOf { domain, .. })
+                if matches!(domain.as_ref(), Domain::Type(d) if k == d)
+                    && small_interval(program, *k).is_some()
+                    && !restricted[v.index()] => {}
+            _ => return false,
+        }
     }
     // IR totality follows action calls, requires a total alternative in
     // `any`, rejects possibly empty domains and checks both sides of every
@@ -269,7 +288,20 @@ fn expr_has_index(e: &Expr) -> bool {
 /// a verified `State` parameter's proved-total field (`self.<fi>`), never an arbitrary
 /// `State`-typed value (such as `State { ..self, m: {} }` or a helper's return value).
 fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize]) -> bool {
-    fn is_state_param(e: &Expr, state_params: &FxHashSet<LocalId>) -> bool {
+    // A trusted local is either an original state or a member of the one
+    // integer key domain. The two cannot alias in well-typed IR. Passing a
+    // local forwards its origin, even if a parameter annotation narrows it.
+    fn valid_key(program: &Program, key: &Expr, trusted: &FxHashSet<LocalId>) -> bool {
+        !matches!(program.tys[key.ty.index()], Type::Int | Type::Range { .. })
+            || is_trusted_local(key, trusted)
+    }
+    fn bind_domain(program: &Program, trusted: &mut FxHashSet<LocalId>, lid: LocalId, d: &Domain) {
+        trusted.remove(&lid);
+        if matches!(d, Domain::Type(t) if matches!(program.tys[t.index()], Type::Range { .. })) {
+            trusted.insert(lid);
+        }
+    }
+    fn is_trusted_local(e: &Expr, state_params: &FxHashSet<LocalId>) -> bool {
         matches!(&e.kind, ExprKind::Local(lid) if state_params.contains(lid))
     }
     fn is_proved_state_field(
@@ -280,7 +312,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
         matches!(
             &m.kind,
             ExprKind::Field(base, fi)
-                if is_state_param(base, state_params) && proved.contains(&(*fi as usize))
+                if is_trusted_local(base, state_params) && proved.contains(&(*fi as usize))
         )
     }
     fn pat_locals(pat: &spock_ir::Pattern, out: &mut Vec<LocalId>) {
@@ -335,6 +367,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                 let map_ok = !matches!(program.tys[m.ty.index()], Type::Map(_, _))
                     || is_proved_state_field(m, proved, state_params);
                 map_ok
+                    && valid_key(program, k, state_params)
                     && expr_ok(program, m, proved, state_params, depth)
                     && expr_ok(program, k, proved, state_params, depth)
             }
@@ -349,7 +382,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                 let callee = &program.fns[fid.index()];
                 let mut callee_params = FxHashSet::default();
                 for (i, a) in xs.iter().enumerate() {
-                    if is_state_param(a, state_params) {
+                    if is_trusted_local(a, state_params) {
                         callee_params.insert(LocalId(i as u32));
                     }
                 }
@@ -366,7 +399,8 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
             ExprKind::Map(pairs) => {
                 map_keys_statically_distinct(pairs)
                     && pairs.iter().all(|(k, v)| {
-                        expr_ok(program, k, proved, state_params, depth)
+                        valid_key(program, k, state_params)
+                            && expr_ok(program, k, proved, state_params, depth)
                             && expr_ok(program, v, proved, state_params, depth)
                     })
             }
@@ -397,13 +431,14 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                                         || match path.first() {
                                             Some(PathStep::Field(fi))
                                                 if pi == 1
-                                                    && is_state_param(base, state_params) =>
+                                                    && is_trusted_local(base, state_params) =>
                                             {
                                                 proved.contains(&(*fi as usize))
                                             }
                                             _ => false,
                                         };
                                     nested_map_ok
+                                        && valid_key(program, k, state_params)
                                         && expr_ok(program, k, proved, state_params, depth)
                                 }
                                 PathStep::Field(_) | PathStep::Component(_) => true,
@@ -415,7 +450,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     return false;
                 }
                 let mut inner = state_params.clone();
-                if is_state_param(value, state_params) {
+                if is_trusted_local(value, state_params) {
                     inner.insert(*local);
                 } else {
                     inner.remove(local);
@@ -430,7 +465,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     {
                         return false;
                     }
-                    inner.remove(lid);
+                    bind_domain(program, &mut inner, *lid, d);
                 }
                 expr_ok(program, body, proved, &inner, depth)
             }
@@ -452,7 +487,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     {
                         return false;
                     }
-                    inner.remove(lid);
+                    bind_domain(program, &mut inner, *lid, d);
                 }
                 filter.as_ref().is_none_or(|f| expr_ok(program, f, proved, &inner, depth))
                     && expr_ok(program, value, proved, &inner, depth)
@@ -464,7 +499,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     return false;
                 }
                 let mut inner = state_params.clone();
-                inner.remove(local);
+                bind_domain(program, &mut inner, *local, domain);
                 expr_ok(program, value, proved, &inner, depth)
             }
             ExprKind::Enabled(..) => false,
@@ -489,7 +524,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     return false;
                 }
                 let mut inner = state_params.clone();
-                if is_state_param(value, state_params) {
+                if is_trusted_local(value, state_params) {
                     inner.insert(*local);
                 } else {
                     inner.remove(local);
@@ -503,7 +538,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                     return false;
                 }
                 let mut inner = state_params.clone();
-                inner.remove(local);
+                bind_domain(program, &mut inner, *local, domain);
                 step_ok(program, then, proved, &inner, depth)
             }
             Step::Any(steps) => {
@@ -533,7 +568,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
                 let callee = &program.actions[action.index()];
                 let mut callee_params = FxHashSet::default();
                 for (i, a) in args.iter().enumerate() {
-                    if is_state_param(a, state_params) {
+                    if is_trusted_local(a, state_params) {
                         callee_params.insert(LocalId(i as u32));
                     }
                 }
@@ -670,12 +705,19 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         return false;
     }
     for (i, f) in program.state_fields().iter().enumerate() {
+        if matches!(program.tys[f.ty.index()], Type::Range { .. }) && inductive.is_empty() {
+            return false;
+        }
         if matches!(program.tys[f.ty.index()], Type::Int) && declared_values(i, inductive).is_none()
         {
             return false;
         }
     }
+    let restricted = crate::encode::typeok_flags(program);
     for c in &program.consts {
+        if restricted[c.ty.index()] {
+            return false;
+        }
         if is_pure_int_literal_const(program, c) {
             continue;
         }
@@ -713,6 +755,24 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         && step_in_epr(program, &program.actions[program.model.next.index()].body)
 }
 
+fn small_interval(program: &Program, ty: Ty) -> Option<std::ops::RangeInclusive<i64>> {
+    let Type::Range { lo, hi } = program.tys[ty.index()] else { return None };
+    let bound = |c: ConstId| match program.consts[c.index()].value.as_ref()?.kind {
+        ExprKind::Int(n) => Some(n),
+        _ => None,
+    };
+    let (a, b) = (bound(lo)?, bound(hi)?);
+    (a <= b && b.checked_sub(a)? < MAX_KEYS as i64).then_some(a..=b)
+}
+
+// Range annotations are compatible with Int. Keep just one integer map
+// domain so a forwarded key always means the same interval across aliases.
+fn integer_key_domain(program: &Program, ty: Ty) -> bool {
+    small_interval(program, ty).is_some() && program.tys.iter().all(|t| {
+        !matches!(t, Type::Map(k, _) if *k != ty && matches!(program.tys[k.index()], Type::Range { .. }))
+    })
+}
+
 /// Checks whether `ty` is in EPR. When `forbid_abstract` is true (inside a `Map` codomain),
 /// `TypeDefKind::Abstract` is rejected to prevent uninterpreted functions producing abstract
 /// elements (guaranteeing a finite Herbrand universe).
@@ -736,7 +796,8 @@ fn ty_in_epr(
         Type::Tuple(tys) => tys.iter().all(|&t| ty_in_epr(program, t, forbid_abstract, visiting)),
         Type::Set(et) => key_ty_in_epr(program, *et, visiting),
         Type::Map(kt, vt) => {
-            key_ty_in_epr(program, *kt, visiting) && ty_in_epr(program, *vt, true, visiting)
+            (key_ty_in_epr(program, *kt, visiting) || integer_key_domain(program, *kt))
+                && ty_in_epr(program, *vt, true, visiting)
         }
         Type::Def(tid) => {
             if !visiting.insert(*tid) {
@@ -746,7 +807,9 @@ fn ty_in_epr(
                 TypeDefKind::Atoms(names) => !names.is_empty(),
                 TypeDefKind::Abstract => !forbid_abstract,
                 TypeDefKind::Struct(fields) => fields.iter().all(|f| {
-                    (*tid == program.state && matches!(program.tys[f.ty.index()], Type::Int))
+                    (*tid == program.state
+                        && (matches!(program.tys[f.ty.index()], Type::Int)
+                            || small_interval(program, f.ty).is_some()))
                         || ty_in_epr(program, f.ty, forbid_abstract, visiting)
                 }),
                 TypeDefKind::Variant(ctors) => {
@@ -877,7 +940,10 @@ fn step_in_epr(program: &Program, step: &Step) -> bool {
 fn domain_in_epr(program: &Program, dom: &Domain) -> bool {
     match dom {
         Domain::Seq(_) => false,
-        Domain::Type(ty) => ty_in_epr(program, *ty, false, &mut FxHashSet::default()),
+        Domain::Type(ty) => {
+            ty_in_epr(program, *ty, false, &mut FxHashSet::default())
+                || integer_key_domain(program, *ty)
+        }
         Domain::Set(e) => expr_in_epr(program, e),
     }
 }
@@ -901,6 +967,10 @@ fn pattern_in_epr(p: &Pattern) -> bool {
 fn expr_in_epr(program: &Program, e: &Expr) -> bool {
     if let Some((x, _)) = literal_membership(e) {
         return expr_in_epr(program, x);
+    }
+    if matches!(program.tys[e.ty.index()], Type::Range { .. }) {
+        return matches!(e.kind, ExprKind::Local(_) | ExprKind::Int(_))
+            || matches!(&e.kind, ExprKind::Field(base, _) if expr_in_epr(program, base));
     }
     if matches!(program.tys[e.ty.index()], Type::Int) {
         return match &e.kind {
@@ -1098,7 +1168,7 @@ fn expand_step(
 /// Adds ground occurrences of each `Abstract` sort inside `ty` to `bounds`.
 fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Int | Type::Set(_) | Type::Map(_, _) => true,
+        Type::Bool | Type::Int | Type::Range { .. } | Type::Set(_) | Type::Map(_, _) => true,
         Type::Tuple(tys) => tys.iter().all(|&t| add_ty_bounds(program, t, bounds)),
         Type::Def(tid) => match &program.types[tid.index()].kind {
             TypeDefKind::Abstract => {
@@ -1166,7 +1236,7 @@ fn count_consts_bounds(program: &Program, bounds: &mut FxHashMap<TypeId, usize>)
 /// field allows arbitrary later inspection under universal quantifiers.
 fn ty_has_extensional_abstract(program: &Program, ty: Ty) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Int => false,
+        Type::Bool | Type::Int | Type::Range { .. } => false,
         Type::Set(et) => ty_contains_abstract(program, *et),
         Type::Map(kt, vt) => {
             ty_contains_abstract(program, *kt) || ty_has_extensional_abstract(program, *vt)
@@ -1258,7 +1328,7 @@ fn add_extensional_witness_bounds(
     bounds: &mut FxHashMap<TypeId, usize>,
 ) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Int => true,
+        Type::Bool | Type::Int | Type::Range { .. } => true,
         Type::Set(et) => {
             if ty_contains_abstract(program, *et) {
                 if under_univ {
@@ -1857,6 +1927,12 @@ impl<'a> EprCtx<'a> {
                 GroundKey { val: Val::Bool(self.lit_false), active: self.lit_true },
                 GroundKey { val: Val::Bool(self.lit_true), active: self.lit_true },
             ],
+            Type::Range { .. } => small_interval(self.p, ty)?
+                .map(|n| GroundKey {
+                    val: Val::Int(vec![(n, self.lit_true)]),
+                    active: self.lit_true,
+                })
+                .collect(),
             Type::Tuple(tys) => {
                 let parts: Vec<Vec<GroundKey>> =
                     tys.iter().map(|&t| self.ground_keys(t)).collect::<Option<_>>()?;
@@ -1980,6 +2056,12 @@ impl<'a> EprCtx<'a> {
     fn fresh_val(&mut self, ty: Ty) -> Option<Val> {
         match &self.p.tys[ty.index()] {
             Type::Bool => Some(Val::Bool(Lit::pos(self.cnf.fresh()))),
+            Type::Range { .. } => {
+                let values = small_interval(self.p, ty)?;
+                let bits: Vec<_> = values.clone().map(|_| Lit::pos(self.cnf.fresh())).collect();
+                self.exactly_one(&bits);
+                Some(Val::Int(values.zip(bits).collect()))
+            }
             Type::Tuple(tys) => {
                 let vs: Vec<Val> = tys.iter().map(|&t| self.fresh_val(t)).collect::<Option<_>>()?;
                 Some(Val::Tuple(vs))
@@ -2777,7 +2859,18 @@ impl<'a> EprCtx<'a> {
                 }
             }
         }
-        self.eval(&b.yield_expr, &env)
+        let state = self.eval(&b.yield_expr, &env)?;
+        let Val::Struct(_, fields) = &state else { return None };
+        for (f, v) in self.p.state_fields().iter().zip(fields) {
+            if matches!(self.p.tys[f.ty.index()], Type::Range { .. }) {
+                let interval = small_interval(self.p, f.ty)?;
+                let Val::Int(alts) = v else { return None };
+                if alts.iter().any(|(n, _)| !interval.contains(n)) {
+                    return None;
+                }
+            }
+        }
+        Some(state)
     }
 
     fn assert_assumptions(&mut self) -> Option<()> {
@@ -3424,5 +3517,26 @@ model false_goal { ..safe; inductive = [State::binary]; invariants = [State::zer
             let p = coi.as_ref().map_or(&p, |c| &c.program);
             assert!(matches!(try_prove(p, true), EprStatus::Proved { .. }), "{model}");
         }
+    }
+
+    #[test]
+    fn range_keys_must_come_from_the_enumerated_interval() {
+        let src = include_str!("../../../specs/lock.spock");
+        let load = |s: &str| load_inline(s, Some("two_procs"));
+        let broken = load(&src.replace("require self.lock == 1;", ""));
+        let report = spock_engine::check(&broken, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        assert_eq!(try_prove(&broken, true), EprStatus::Fallback);
+        // The formal parameter is still annotated Proc, but its argument is
+        // not a member of the map domain. Totality on Proc is insufficient.
+        let outside = load(&src.replace("self.step(p)", "self.step(3)"));
+        let report = spock_engine::check(&outside, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::Error { .. }));
+        assert_eq!(try_prove(&outside, true), EprStatus::Fallback);
+        let escaped = load(&src.replace("lock: 0, pc:", "lock: 4, pc:"));
+        assert_eq!(try_prove(&escaped, true), EprStatus::Fallback);
+        let p = load(src);
+        assert!(init_trivially_nonempty(&p));
+        assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }));
     }
 }
