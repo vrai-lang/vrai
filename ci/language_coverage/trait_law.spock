@@ -1,0 +1,27 @@
+trait Cap {
+    fn cap(self) -> Int;
+    law unchanged(x: Self) { x.cap() == x }
+}
+
+impl Cap for Int {
+    fn cap(self) -> Int { if self <= 1 { self } else { 1 } }
+}
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn fixed(self) -> Bool {
+        self.n.__law_unchanged()
+    }
+}
+
+model fixed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::fixed];
+}
+model fixed_bad { ..fixed_ok; next = State::jump; }
