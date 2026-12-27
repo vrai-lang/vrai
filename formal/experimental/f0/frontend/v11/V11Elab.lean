@@ -1507,6 +1507,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none, none => no "relation" s
   | .set u, "min", [] => if u.integral then one .min u else no "method" s
   | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .seq u, "map", [f] => do
+    let (body, elem) ← r.callback env ls u none f
+    pure (.collect c (.list [body]), .seq elem)
   | .set u, "map", [f] => do
     let (body, elem) ← r.callback env ls u none f
     pure (.op .toSet [.collect c (.list [body])], ← setOf env elem s)
@@ -1529,9 +1532,10 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let xs := Core.collect c (.list [.con 1 [.var 0]])
     let test := Core.match_ (.var 0) [(.con 1 [.bind], none, body), (.con 0 [], none, .lit (.bool true))]
     pure (.choose (.op .concat [xs, .list [.con 0 []]]) test, .opt u)
+  | .seq u, "all", [f] | .seq u, "any", [f]
   | .set u, "all", [f] | .set u, "any", [f] => do
-    -- Assumptions without states bypass closure specialization. Bind each element
-    -- at local 0, as for a payload. Spock can fuse a closure over a comprehension
+    -- Qualified callbacks and assumptions can bypass specialization. Bind each
+    -- element at local 0. Spock can fuse a closure over a comprehension
     -- into the original domain, whose order can differ from the materialized set.
     if let .op .toSet [.collect ..] := c then
       unless (match f with | .mk (.path _) _ => true | _ => false) do no "fused set predicate" s
