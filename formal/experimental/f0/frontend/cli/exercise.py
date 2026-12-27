@@ -1234,7 +1234,7 @@ run_cmd do
         """A model that sets `step_properties` gets a claim that names them, or an omission that says so."""
         run = self.run
         assert run(SEATS, "first_booking_wins", "verified-full") == dict(
-            status="verified-full", engine="finite", semantics="v1.1", step_properties=SEATS_KEPT)
+            status="verified-full", engine="induction", semantics="v1.1", step_properties=SEATS_KEPT)
         assert run(BARRIER, "six", "verified-full")["step_properties"] == dict(position=3, names=["barrier_property"])
         # Consent comes before any load, and a job that runs out of time still names its scope. This model has
         # so many starts that Lean needs a minute to load them.
