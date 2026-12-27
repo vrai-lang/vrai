@@ -613,6 +613,12 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
 
+Experimental f0 reads a top-level constant initialized by a `fn` literal
+with simple parameter names as a free function for direct calls. The
+declared function type supplies omitted annotations. Explicit parameter
+and result types must agree with it. The body sees the declaration's
+scope, including other constants.
+
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
