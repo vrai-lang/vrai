@@ -171,6 +171,69 @@ class Routing(unittest.TestCase):
         self.assertIn("conflicting evidence", found["reason"])
 
 
+class FiniteFallback(unittest.TestCase):
+    def run_searched(self, engine: dict, outcomes: dict[tuple[bool, bool], dict]) -> tuple[dict, list[tuple[bool, bool]]]:
+        check = runpy.run_path(str(HERE / "check.py"))
+        tried: list[tuple[bool, bool]] = []
+
+        def fake_attempt(lean: Path, lib: Path, req: dict, digest: str | None = None,
+                         plain: bool = False, routes: list[str] | None = None, **_: object) -> dict:
+            eng = req.get("engine") or {}
+            key = ("fair" in eng, "temporal" in eng)
+            tried.append(key)
+            return outcomes[key]
+
+        check["searched"].__globals__["attempt"] = fake_attempt
+        result = check["searched"](Path("lean"), Path("lib"), REQUEST | dict(engine=engine))
+        return result, tried
+
+    def test_fair_refinement_is_kept_when_layered_temporal_replay_fails(self) -> None:
+        engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
+        fair_kept = said("verified-projected", "finite", "properties", "fairness")
+        fair_kept["refinements"] = [dict(open=False)]
+        plain = said("verified-projected", "finite", "properties", "fairness", "refines")
+        for reason in ("Product0At0000 failed", "WaysAt0000 failed", "resource timeout", "resource limit"):
+            with self.subTest(reason=reason):
+                failed = dict(status="unverified", reason=reason, scope=None)
+                result, tried = self.run_searched(engine, {
+                    (True, True): failed,
+                    (True, False): fair_kept,
+                    (False, True): failed,
+                    (False, False): plain,
+                })
+                self.assertIs(result, fair_kept)
+                self.assertEqual(tried, [(True, True), (True, False)])
+
+    def test_temporal_property_is_kept_when_fair_refinement_fails(self) -> None:
+        engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
+        temporal_kept = said("verified-projected", "finite", "refines", "fairness")
+        plain = said("verified-projected", "finite", "properties", "fairness", "refines")
+        for reason in ("Fair0 failed", "Stations0 failed", "resource timeout", "resource limit"):
+            with self.subTest(reason=reason):
+                failed = dict(status="unverified", reason=reason, scope=None)
+                result, tried = self.run_searched(engine, {
+                    (True, True): failed,
+                    (True, False): failed,
+                    (False, True): temporal_kept,
+                    (False, False): plain,
+                })
+                self.assertIs(result, temporal_kept)
+                self.assertEqual(tried, [(True, True), (True, False), (False, True)])
+
+    def test_plain_safety_runs_only_after_both_fair_and_temporal_fail(self) -> None:
+        engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
+        failed = dict(status="unverified", reason="resource timeout", scope=None)
+        plain = said("verified-projected", "finite", "properties", "fairness", "refines")
+        result, tried = self.run_searched(engine, {
+            (True, True): failed,
+            (True, False): failed,
+            (False, True): failed,
+            (False, False): plain,
+        })
+        self.assertIs(result, plain)
+        self.assertEqual(tried, [(True, True), (True, False), (False, True), (False, False)])
+
+
 class AttemptReasons(unittest.TestCase):
     def line(self, result: dict, note: str | None = None, **request: object) -> dict:
         check = runpy.run_path(str(HERE / "check.py"))

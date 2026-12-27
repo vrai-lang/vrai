@@ -565,10 +565,12 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
   finite evidence for a temporal replay. With expanded fairness the experimental selector can also use this
-  search for `eventually(P)` where `P` reads one state. It separates stutters by the enabled fairness instances
+  search for state-based temporal properties. It separates stutters by the enabled fairness instances
   so states that enable different actions cannot create an artificial fair loop.
   Above the search threshold, the selector can prove layered properties and fair refinements
-  together. It checks each occurrence separately and leaves unsupported obligations open.
+  together. It checks each occurrence separately and leaves unsupported obligations open; if the
+  combined attempt fails or hits a resource limit, fallback retries fair refinements alone first and
+  then temporal properties alone before dropping both.
   See the `temporal_quotient`, `layered_behavior` and `layered_behavior_temporal` groups of
   `just exercise-some`.
 * For a larger closure with a fair refinement, the experimental selector looks
