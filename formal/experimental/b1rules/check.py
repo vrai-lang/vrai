@@ -153,6 +153,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("7 % self.a in {0, 1}", "(7 / self.a > 1) == self.on"),
     ),
     (
+        "flagNe",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "(7 / self.a > 1) != self.on"),
+    ),
+    (
         "calls_order",
         HERE / "calls.spock",
         (CALLS, "any { self.flip(), self.bump(), self.bump() }"),

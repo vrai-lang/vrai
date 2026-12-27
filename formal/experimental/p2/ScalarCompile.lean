@@ -84,20 +84,7 @@ private theorem derive
     try dsimp only at ok
     split at ok
     -- Handle special forms first, then the binary operators together.
-    rotate_right 5
-    · simp only [equality,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
-        Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := ok
-      cases eq
-      have ax := ih n (by omega) hx
-      have right := ih n (by omega) hy
-      rw [← eq_of_beq kind] at right
-      intro d hd w nw
-      obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
-        children ax right hd (hint := operandHint l) (safeHint l)
-      refine ⟨.eq ta tb,?_,equalityResult pa pb⟩
-      rw [visit]
-      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+    rotate_right 4
     · split at ok <;> try contradiction
       next cond =>
         have sep := (Bool.and_eq_true_iff.mp cond).2
@@ -154,6 +141,23 @@ private theorem derive
       cases eq
       exact (coreDerives hc fields lex cost seed).2
     all_goals
+      try
+        simp only [equality,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+          Option.some.injEq] at ok
+        obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := ok
+        cases eq
+        have ax := ih n (by omega) hx
+        have right := ih n (by omega) hy
+        rw [← eq_of_beq kind] at right
+        intro d hd w nw
+        obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
+          children ax right hd (hint := operandHint l) (safeHint l)
+        first
+        | refine ⟨.eq ta tb,?_,(equalityResult pa pb).1⟩
+        | refine ⟨.negate (.eq ta tb),?_,(equalityResult pa pb).2⟩
+        rw [visit]
+        simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+    all_goals
       simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
       obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
       cases eq
@@ -176,7 +180,6 @@ private theorem derive
         | refine ⟨.lt tb ta,?_,comparisonResult .gt pa pb⟩
         | refine ⟨.negate (.lt ta tb),?_,comparisonResult .ge pa pb⟩
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
-        | refine ⟨.negate (.eq ta tb),?_,comparisonResult .ne pa pb⟩
         | refine ⟨.add ta tb,?_,pa.add pb _⟩
         | exact ⟨.sub ta tb,visitSub nw ra rb pa.hint hy,pa.sub pb _⟩
         | refine ⟨.times ta tb,?_,arithmeticResult .mul pa pb⟩
