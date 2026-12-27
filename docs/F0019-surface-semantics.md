@@ -857,8 +857,10 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
-A `log` path selects a decoder for trace checking. Source safety uses `next`
-and records the decoder as an omission.
+A `log` path selects a decoder for trace checking. `inputs` lists the actions a test
+supplies and `environment` lists hidden actions taken by the environment.
+Experimental source safety follows all of `next` and records each of these
+settings as an omission, even when a role list is empty.
 
 The experimental behavior reader first expands each property independently.
 If the older reader judges no property or cannot read the fairness setting,

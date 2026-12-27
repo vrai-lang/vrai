@@ -1,0 +1,36 @@
+// A test sends a request. The environment can deliver it without a log entry.
+struct State { sent: Bool, delivered: Bool }
+
+impl State {
+    action init() -> State { State { sent: false, delivered: false } }
+    action send(self) -> State { State { ..self, sent: true } }
+    action deliver(self) -> State {
+        require self.sent;
+        State { ..self, delivered: true }
+    }
+    action next(self) -> State { any { self.send(), self.deliver() } }
+    fn ordered(self) -> Bool { !self.delivered || self.sent }
+    fn pending(self) -> Bool { !self.delivered }
+}
+
+model sender {
+    init = State::init;
+    next = State::next;
+    inputs = [State::send];
+    invariants = [State::ordered];
+}
+
+model network {
+    ..sender;
+    hidden = [State::deliver];
+    environment = [State::deliver];
+}
+
+model no_driver {
+    init = State::init;
+    next = State::next;
+    inputs = [];
+    environment = [];
+}
+
+model broken { ..network; invariants = [State::pending]; }
