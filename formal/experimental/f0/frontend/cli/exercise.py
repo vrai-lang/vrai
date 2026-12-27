@@ -1970,6 +1970,24 @@ model counter {
                       self.lean, self.lib, valid, "Part0")
         assert "(kernel)" in (valid / "Part0.log").read_text()
 
+        # When even one command is expensive, both the middle row and
+        # the original separator still have to pass the step checks.
+        split, inputs = self.job("split-targets", "targets.spock", "counter", self.home)
+        (split / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
+        check.prove(self.lean, self.lib, split, inputs)
+        assert check.inspect_job(self.lean, self.lib, split, inputs)["status"] == "verified-full"
+        slots = split / "slots_0.json"
+        original = slots.read_bytes()
+        for name, module in (("middle", "Part0a"), ("separator", "Part0b")):
+            hints = json.loads(original)
+            row = hints["slots"][hints["count"] // 2] if name == "middle" else hints["after"]
+            row.pop()
+            slots.write_text(json.dumps(hints))
+            (split / f"{module}.olean").unlink()
+            self.rejected(f"missing {name} target", f"{module} failed", check.compile_module,
+                          self.lean, self.lib, split, module)
+            assert "(kernel)" in (split / f"{module}.log").read_text()
+
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
         job, inputs = self.job("step-slices", BARRIER, "six")

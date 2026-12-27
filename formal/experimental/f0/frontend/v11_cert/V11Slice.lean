@@ -333,8 +333,18 @@ partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result :
 end Branch
 
 def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none)
-    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none) : CommandElabM Unit := do
+    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none)
+    (child : Option Bool := none) : CommandElabM Unit := do
   let hints ← readHints path
+  -- The left child also checks the parent row. The right child keeps
+  -- the original separator, including the absence of one at the end.
+  let (at_, hints) ← match child with
+    | none => pure (at_, hints)
+    | some right => do
+      unless hints.count == hints.slots.length do throwError "wrong number of slots"
+      let (l, mid :: r) := hints.slots.splitAt (hints.count / 2) | throwError "no row to split"
+      if right then pure (at_ ++ "1", Hints.mk r.length r hints.after)
+      else pure (at_ ++ "0", Hints.mk l.length l (some mid))
   let context := k.context.toArray.push (mkConst (piece "t" ""))
   let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .thmDecl { name := piece kind at_, levelParams := [], type, value }
