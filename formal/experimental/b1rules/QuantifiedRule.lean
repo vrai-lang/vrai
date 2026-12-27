@@ -626,6 +626,7 @@ def quantified : Reads := fun env e => match e with
   | .mk (.unary .not a) _ => Extension.negate (quantifiedAt 252 env a)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
+  | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
   | .mk (.binary .eq a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
   | .mk (.binary .implies a b) _ => Extension.binary .flag .flag (operand env a) (operand env b)
   | _ => quantifiedAt 253 env e
@@ -633,6 +634,7 @@ def quantified : Reads := fun env e => match e with
 theorem quantifiedDirect {v} (hit : quantified env e = some (v,u)) : Direct l e := by
   unfold quantified at hit
   split at hit
+  · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact ⟨rfl,rfl,fun _ _ => rfl⟩
   · exact ⟨rfl,rfl,fun _ _ => rfl⟩
@@ -679,6 +681,9 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
       fun scope Φ => (Extension.shortCircuitResult (sp := sp) .and
         (pa.uniform h) (pb.uniform h)).infer scope Φ,
       fun rel => Extension.shortCircuitResult .and (pa.uniform rel) (pb.uniform rel)⟩
+    | refine ⟨.negate (.eq ta tb),?_,
+      fun scope Φ => ((Extension.equalityResult (sp := sp) (pa.uniform h) (pb.uniform h)).2).infer scope Φ,
+      fun rel => (Extension.equalityResult (pa.uniform rel) (pb.uniform rel)).2⟩
     | refine ⟨.implies ta tb,?_,
       fun scope Φ => (Extension.shortCircuitResult (sp := sp) .implies
         (pa.uniform h) (pb.uniform h)).infer scope Φ,
