@@ -137,7 +137,7 @@ theorem sufficient {P : Nat → Program} {S : Sh} {invs : List Nat} {init b extr
     (room : slots S = some extra)
     (starts : ((List.range b).all fun k => startsWell (P (k + 1)) (retain P S invs .invariants (k + 1)) init) = true)
     (small : grouped P S (b + extra) = true) :
-    Sufficient P S (retain P S invs .invariants) limit init b := by
+    Sufficient P S (retain P S invs .invariants) false limit init b := by
   refine ⟨fun h => (saved room h).1, starts, ?_⟩
   intro m localFilter N v pos one fits good js valid size
   obtain ⟨ids, len, lt, see⟩ := (saved room fits).2

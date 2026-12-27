@@ -1,0 +1,50 @@
+// A worker needs every signature on one nonempty roster.
+type Worker;
+type Desk;
+const ROSTERS: Set<Set<Desk>>;
+
+struct State {
+    signed: Map<Desk, Set<Worker>>,
+    present: Set<Worker>,
+}
+
+impl State {
+    action init() -> State {
+        State { signed: {d -> {} for d: Desk}, present: {} }
+    }
+
+    fn complete(self, group: Set<Desk>, i: Worker) -> Bool {
+        exists d in group { i in self.signed[d] }
+            && all d in group { i in self.signed[d] }
+    }
+
+    action next(self) -> State {
+        any i: Worker {
+            any {
+                any d: Desk {
+                    Self { ..self, signed: self.signed.update(d, self.signed[d] | {i}) }
+                },
+                any j: Worker {
+                    require i == j;
+                    require exists group in ROSTERS { self.complete(group, i) };
+                    Self { ..self, present: self.present | {j} }
+                },
+            }
+        }
+    }
+
+    fn ready(self) -> Bool {
+        all i: Worker {
+            i in self.present ==> exists group in ROSTERS { self.complete(group, i) }
+        }
+    }
+}
+
+model rosters {
+    type Worker = {first, second};
+    type Desk = {north, south};
+    const ROSTERS = {{}, {north, south}};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ready];
+}

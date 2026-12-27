@@ -54,6 +54,7 @@ partial def quoteSh : Sh → Lean.Expr
   | .set s => mkApp (mkConst ``Sh.set) (quoteSh s)
   | .table s => mkApp (mkConst ``Sh.table) (quoteSh s)
   | .covered s => mkApp (mkConst ``Sh.covered) (quoteSh s)
+  | .ordered cap s => mkApp2 (mkConst ``Sh.ordered) (mkRawNatLit cap) (quoteSh s)
   | .keyed m s => mkApp2 (mkConst ``Sh.keyed) (mkRawNatLit m) (quoteSh s)
 partial def listExpr (t : Lean.Expr) (es : List Lean.Expr) : Lean.Expr :=
   es.foldr (fun e l => mkApp3 (mkConst ``List.cons [0]) t e l) (mkApp (mkConst ``List.nil [0]) t)
@@ -114,14 +115,14 @@ private def peerTree (entries : Array (V × Nat × Nat)) (start : Nat) : Nat →
 termination_by n => n
 decreasing_by all_goals omega
 
-/-- Project the three-worker replay. A pair can be observed while a third
-worker acts, even when that pair cannot occur in a two-worker execution. -/
-private def pairViews (S : Sh) (states : List V) : Peers := Id.run do
-  let samples := states.map fun s => (List.range 3).map fun i => point i S s
+/-- Index the individual views of a replay. On a larger replay, also
+record which pairs can be observed while another worker acts. -/
+private def indexViews (S : Sh) (k : Nat) (states : List V) (key : V → V := id) : Peers := Id.run do
+  let samples := states.map fun s => (List.range k).map fun i => key (point i S s)
   let mut bits : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for x in xs do
-      unless bits.contains x do bits := bits.insert x (1 <<< bits.size)
+      unless bits.contains x do bits := bits.insert x (if k == 1 then 1 else 1 <<< bits.size)
   let mut masks : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for (x, i) in xs.zipIdx do
@@ -136,14 +137,16 @@ private def quotePeers : Peers → Lean.Expr
 
 private def quoteReplay : Replay → Lean.Expr
   | .invariants => mkConst ``Replay.invariants
-  | .workers xs => mkApp (mkConst ``Replay.workers) (toExpr xs)
+  | .workers rows => mkApp (mkConst ``Replay.workers) (quotePeers rows)
   | .pairs rows => mkApp (mkConst ``Replay.pairs) (quotePeers rows)
+  | .split workers tables => mkApp2 (mkConst ``Replay.split) (quotePeers workers) (quotePeers tables)
 
 /-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/
 structure Model where
   at_ : Nat → Program
   S : Sh
   keep : FilterAt
+  rows : Replay
   P : Lean.Expr
   SE : Lean.Expr
   keepE : Lean.Expr
@@ -167,7 +170,7 @@ def someAtoms (k : Nat) : MessageData := if k == 1 then m!"1 atom" else m!"{k} a
 
 /-- Why there is no proof with up to `b` atoms, if so. The fewest atoms come first. -/
 def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.run do
-  let mut level := pool m.S m.keep 0
+  let mut level := pool m.S m.keep m.rows 0
   for k in List.range b do
     let count := k + 1
     let p := m.at_ count
@@ -321,12 +324,39 @@ def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) 
   for (.node w .., part) in (grown.zip parts).reverse do
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, part, all]
     tail := w :: tail
-  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, zero]) (toExpr tail))
+  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, quoteReplay m.rows, zero]) (toExpr tail))
   let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
   let starts ← m.startProof init bE
-  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, limit, toExpr tail, bE, e, all]
-  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, limit, init, bE, whole, starts, steps]
-  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, limit, init, bE]) value
+  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, toExpr tail, bE, e, all]
+  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, init, bE, whole, starts, steps]
+  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, init, bE]) value
+
+/-- Compare the size of a state product with the existing replay search
+budget before building any lists. This only orders proof attempts. -/
+private def replayBudget : Nat := 10000
+
+private def cap (n : Nat) : Nat := min n (replayBudget + 1)
+
+private def power (n m : Nat) : Nat :=
+  cap (n ^ min (replayBudget.log2 + 1) m)
+
+mutual
+private def valueCount (k : Nat) : Sh → Nat
+  | .bool => 2
+  | .range a b => cap (b + 1 - a).toNat
+  | .atom => k
+  | .ordered .. | .covered .. => 0
+  | .table s => power (valueCount k s) k
+  | .keyed m s => power (valueCount k s) m
+  | .set s => power 2 (valueCount k s)
+  | .data rows => rowCount k rows
+private def rowCount (k : Nat) : List (List Sh) → Nat
+  | [] => 0
+  | r :: rs => cap (fieldCount k r + rowCount k rs)
+private def fieldCount (k : Nat) : List Sh → Nat
+  | [] => 1
+  | s :: ss => cap (valueCount k s * fieldCount k ss)
+end
 
 /-- See the head of this file. -/
 elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM do
@@ -363,13 +393,13 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     | no "no fixed number of atoms decides a step"
   let at_ (k : Nat) : Program := { program with prog := { program.prog with funcs := fills k fs, acts := fillAs k ts } }
   let candidate (rows : Replay) : Model :=
-    { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
+    { at_, S := shape, rows, keep := retain at_ shape program.invariants rows, P, SE := S,
       limit := invariantLimit fs shape program.invariants,
       keepE := mkAppN (mkConst ``retain) #[P, S, invs, quoteReplay rows], part := ns ++ `part }
   let replay (k : Nat) : Option (List V) := do
     let p := at_ k
     let .done starts false := run p.prog budget [] (.call new.init []) | none
-    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | none
+    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ replayBudget | none
     return states
   let code := candidate .invariants
   let some extra := Cells.slots shape | no "the state has no fixed bound on stored atoms"
@@ -378,26 +408,56 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     pure (.invariants, b, proof)
   else do
     unless shape.whole do no "the grouped checks with stored atoms did not close"
-    let (rows, b, code) ← match code.fails new.init b with
-      | none => pure (.invariants, b, code)
-      | some (_, why) => do
-        -- Try the one-worker execution graph. Only the values enter the proof.
-        -- Lean still checks all starts, all combinations and all successors.
-        let some states := replay 1 | no why
-        let rows := Replay.workers (states.map (point 0 shape))
-        let some b := width rows | no why
-        let retry := candidate rows
-        if let some (count, _) := retry.fails new.init b then
-          let reason := m!"{why}. The one-worker views do not suffice with {someAtoms count}"
-          let some samples := replay 3 | no reason
-          let pairs := Replay.pairs (pairViews shape samples)
-          let some limit := width pairs | no reason
-          let paired := candidate pairs
-          if let some (k, _) := paired.fails new.init limit then
-            no m!"{reason}. The pair views do not suffice with {someAtoms k}"
-          pure (pairs, limit, paired)
-        else pure (rows, b, retry)
-    let grown := (pool shape code.keep 0).map (code.grown b 0)
+    -- Attach the same replay diagnostics whichever check ran first.
+    let replayProof (_ : Unit) : Except (MessageData → MessageData) (Replay × Nat × Model) := do
+      -- Try the one-worker execution graph. Only the values enter the proof.
+      -- Lean still checks all starts, all combinations and all successors.
+      let some states := replay 1 | throw id
+      let rows := Replay.workers (indexViews shape 1 states)
+      let some b := width rows | throw id
+      let retry := candidate rows
+      if let some (count, _) := retry.fails new.init b then
+        let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+        let some samples := replay 3 | throw reason
+        let peers := indexViews shape 3 samples
+        let pairs := Replay.pairs peers
+        let some limit := width pairs | throw reason
+        -- A worker can observe an action by a different worker. Try the
+        -- individual views from this same replay if they save a witness.
+        if b < limit then
+          let singles := Replay.workers peers
+          let projected := candidate singles
+          if (projected.fails new.init b).isNone then return (singles, b, projected)
+          -- Separating shared fields from worker pairs admits more states.
+          -- Try this only when it reduces the bound. Keep full pairs as fallback.
+          let split := Replay.split peers (indexViews shape 3 samples (tableKey shape))
+          if let some smaller := width split then
+            if smaller < limit then
+              let separate := candidate split
+              if (separate.fails new.init smaller).isNone then return (split, smaller, separate)
+        let paired := candidate pairs
+        if let some (k, _) := paired.fails new.init limit then
+          throw fun why => m!"{reason why}. The pair views do not suffice with {someAtoms k}"
+        pure (pairs, limit, paired)
+      else pure (rows, b, retry)
+    let direct (_ : Unit) : Except MessageData (Replay × Nat × Model) := do
+      if let some (_, why) := code.fails new.init b then throw why
+      return (.invariants, b, code)
+    -- Even a small shared product can grow sharply when adding the first
+    -- pair of workers. Count only sizes that the direct check would visit.
+    let preferReplay := valueCount 0 shape > replayBudget || valueCount (min b 2) shape > replayBudget
+    let attempt : Except MessageData (Replay × Nat × Model) := if preferReplay then
+        match replayProof () with
+        | .ok a => .ok a
+        | .error explain => (direct ()).mapError explain
+      else
+        match direct () with
+        | .ok a => .ok a
+        | .error why => (replayProof ()).mapError (· why)
+    let (rows, b, code) ← match attempt with
+      | .ok a => pure a
+      | .error why => no why
+    let grown := (pool shape code.keep rows 0).map (code.grown b 0)
     let (checked, _) ← (code.checked init b grown).run 0
     pure (rows, b, ← mkAppM ``Checked.sufficient #[checked])
   withCurrHeartbeats do

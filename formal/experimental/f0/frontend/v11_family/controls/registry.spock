@@ -1,0 +1,44 @@
+// One action seals all channels once every worker has checked in.
+// Publishing a channel requires the complete seal.
+type Worker;
+type Channel;
+
+struct State {
+    ready: Set<Worker>,
+    sealed: Map<Channel, Bool>,
+    published: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { ready: {}, sealed: {c -> false for c: Channel}, published: false }
+    }
+
+    action next(self) -> State {
+        any {
+            any w: Worker {
+                Self { ..self, ready: self.ready | {w} }
+            },
+            {
+                require self.ready == {w for w: Worker};
+                Self { ..self, sealed: {c -> true for c: Channel} }
+            },
+            {
+                require all c: Channel { self.sealed[c] };
+                Self { ..self, published: true }
+            },
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all w: Worker { self.published ==> w in self.ready }
+    }
+}
+
+model registry {
+    type Worker = {east, west};
+    type Channel = {a, b, c, d, e, f, g, h, i, j, k, l, m};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

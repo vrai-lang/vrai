@@ -1,0 +1,41 @@
+// A slot can be signed again by its owner.
+type Worker;
+type Slot = 0..=1;
+
+struct State {
+    signatures: Set<(Slot, Worker)>,
+}
+
+impl State {
+    action init() -> State {
+        State { signatures: {} }
+    }
+
+    action next(self) -> State {
+        any i: Worker {
+            any {
+                any k: Slot {
+                    Self { ..self, signatures: self.signatures - {(k, i)} }
+                },
+                any k: Slot {
+                    require (all t in self.signatures { t.0 != k })
+                        || exists t in self.signatures { t.0 == k && t.1 == i };
+                    Self { ..self, signatures: self.signatures | {(k, i)} }
+                },
+            }
+        }
+    }
+
+    fn unique(self) -> Bool {
+        all k: Slot, i: Worker, j: Worker {
+            (k, i) in self.signatures && (k, j) in self.signatures ==> i == j
+        }
+    }
+}
+
+model tags {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::unique];
+}

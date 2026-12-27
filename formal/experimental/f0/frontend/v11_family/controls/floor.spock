@@ -1,0 +1,59 @@
+// During a session only the nominee can speak. The chair can allow
+// everyone to speak after adjournment.
+type Candidate;
+type Role = | Waiting | Nominated | Speaking
+type Session = | Closed | Open | Adjourned
+const DISCUSSION: Bool;
+
+struct State {
+    roles: Map<Candidate, Role>,
+    session: Session,
+}
+
+impl State {
+    action init() -> State {
+        State { roles: {c -> Waiting for c: Candidate}, session: Closed }
+    }
+
+    action next(self) -> State {
+        any {
+            any c: Candidate {
+                if all d: Candidate { self.roles[d] == Waiting } {
+                    Self { ..self, roles: self.roles.update(c, Nominated) }
+                } else { self }
+            },
+            {
+                require self.session == Closed && exists c: Candidate { self.roles[c] == Nominated };
+                Self { ..self, session: Open }
+            },
+            any c: Candidate {
+                require (self.session == Open && self.roles[c] == Nominated)
+                    || (self.session == Adjourned && DISCUSSION);
+                Self { ..self, roles: self.roles.update(c, Speaking) }
+            },
+            { require self.session == Open; Self { ..self, session: Adjourned } },
+        }
+    }
+
+    fn one_speaker(self) -> Bool {
+        all c: Candidate, d: Candidate {
+            (self.session == Open && self.roles[c] == Speaking && self.roles[d] == Speaking) ==> c == d
+        }
+    }
+}
+
+model floor {
+    type Candidate = {east, west};
+    const DISCUSSION = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_speaker];
+}
+
+model discussion {
+    type Candidate = {east, west};
+    const DISCUSSION = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_speaker];
+}

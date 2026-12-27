@@ -1,0 +1,48 @@
+// A worker may see a session opened by a different worker.
+// The closing vote requires every participant, even those arriving late.
+type Worker;
+
+struct State {
+    arrived: Set<Worker>,
+    opened: Bool,
+    closed: Bool,
+    published: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { arrived: {}, opened: false, closed: false, published: false }
+    }
+
+    action next(self) -> State {
+        any {
+            any w: Worker {
+                Self { ..self, arrived: self.arrived | {w} }
+            },
+            {
+                require !self.arrived.is_empty();
+                Self { ..self, opened: true }
+            },
+            {
+                require self.opened;
+                require self.arrived == {w for w: Worker};
+                Self { ..self, closed: true }
+            },
+            {
+                require self.closed;
+                Self { ..self, published: true }
+            },
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all w: Worker { self.published ==> w in self.arrived }
+    }
+}
+
+model assembly {
+    type Worker = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

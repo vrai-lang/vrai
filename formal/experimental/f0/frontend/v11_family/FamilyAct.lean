@@ -252,6 +252,16 @@ variable {P : Nat → Prog} {fs : List Core} {ts : List Act} {S : Sh} {N : Nat}
 
 theorem runAt {p : Prog} {n env a} : run p (n + 1) env a = runStep p (interp p n) env a := rfl
 
+theorem run_filled_call {f b} (ta : ∀ n, (P n).acts = fillAs n ts) (src : nth ts f = some b)
+    (k : Nat) (es : List Core) (M : Nat) (env : List V) :
+    run (P M) (k+1) env (fillA M (.call f es)) =
+      Run.after (evals (eval (P M) k env) (fills M es)) fun vs => run (P M) k vs.reverse (fillA M b) := by
+  simp only [fillA, runAt, runStep, rnCall, ta, nth_fillAs src]
+  congr 1
+  funext vs
+  rw [frame_eq, List.append_nil]
+  rfl
+
 def ShowsA (P : Nat → Prog) (N : Nat) (S : Sh) (Γ : List Sh) (n : Nat) (a : Act) (w : Wa) : Prop :=
   ∀ k, n ≤ k → ∀ env e, Has (run (P N) k env (fillA N a)) e → Seen N Γ env (some (w.lim e)) fun is env' =>
     Shown N is S (run (P is.length) k env' (fillA is.length a)) e
@@ -510,14 +520,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i b e2
       obtain ⟨ss, e1, call⟩ := withArgs_spec h
-      have step : ∀ M e, run (P M) (k + 1) e (fillA M (.call f es)) =
-          Run.after (evals (eval (P M) k e) (fills M es)) fun vs => run (P M) k vs.reverse (fillA M b) := fun M e => by
-        simp only [fillA, runAt, runStep, rnCall, TA, nth_fillAs e2]
-        congr 1
-        funext vs
-        rw [frame_eq, List.append_nil]
-        rfl
-      simp only [step] at H ⊢
+      simp only [run_filled_call TA e2 k es] at H ⊢
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
         args_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) W le R e1
       generalize evals (eval (P N) k env) (fills N es) = r at args H
@@ -827,14 +830,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       split at h <;> try cases h
       rename_i b e2
       obtain ⟨ss, e1, call⟩ := withArgs_spec h
-      have step : ∀ M e, run (P M) (k + 1) e (fillA M (.call f es)) =
-          Run.after (evals (eval (P M) k e) (fills M es)) fun vs => run (P M) k vs.reverse (fillA M b) := fun M e => by
-        simp only [fillA, runAt, runStep, rnCall, TA, nth_fillAs e2]
-        congr 1
-        funext vs
-        rw [frame_eq, List.append_nil]
-        rfl
-      simp only [step] at H ⊢
+      simp only [run_filled_call TA e2 k es] at H ⊢
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
         args_rel (p := P N) (q := P is.length) (T.funcs _) (T.funcs _) W le R e1
       generalize evals (eval (P N) k env) (fills N es) = r at args H

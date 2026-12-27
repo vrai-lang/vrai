@@ -175,10 +175,58 @@ witness a failed invariant. Lean checks fault freedom and the published
 The `prove-cutoff` recipe also checks a shared write that breaks this
 argument and exposes an invariant violation at two workers.
 
+When checking combinations of worker views from a finite replay, Lean
+can recover the initial shared fields from any retained worker's view.
+It checks all starts, the authored invariants and closure under steps
+even when the replay is incomplete. The `prove-cutoff` recipe tests
+this on a registry that publishes after all workers have checked in.
+The command also estimates how much the product grows with the first
+two workers. On the station control this puts replay first even though
+the state has no shared fields. The direct check remains a fallback.
+The checker can also project individual views from the three-worker
+replay. It uses the smaller cutoff only if Lean proves that every
+combination it admits satisfies the same checks. Lean also checks that
+a tree lookup can accept a worker's view only if that view occurs in
+the tree. This holds regardless of how the proposer ordered the tree.
+
+Lean checks the effect of each alternative separately. When a worker
+[updates only its own entries](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries),
+a branch that returns the input state cannot break successor closure.
+The election control in `prove-cutoff` checks both the saving and a
+broken return that changes the winner. The nomination variant checks
+the board before choosing a worker. Lean keeps the witnesses for all
+successful guards before applying the same rule to the choice.
+
+For published
+[`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
+managers update their own entries, while a transaction manager can
+write shared fields. The checker keeps all fields in individual views
+and pairs just the resource managers' map entries. Lean verifies that
+each transaction manager copies both maps unchanged. The `floor` and
+`discussion` controls check when these pairs suffice and when the
+session field must stay in the pair. With `--vary RM` the cutoff of
+two for `two_phase_btm` covers fault
+freedom, deadlock freedom and the declared `State::consistency` for
+every positive size. The [deadlock check](../formal/experimental/f0/frontend/v11_family/README.md#repeated-guards)
+needs only two managers because the decision guards test for a
+committed manager with opposite signs. The command remains incomplete
+for `fairness@6`.
+The `prove-cutoff` recipe checks this and a copy that permits conflicting
+decisions.
+
 An action can also [choose a worker from a set](../formal/experimental/f0/frontend/v11_family/README.md#choosing-a-worker-from-a-set).
 Each retained worker must have the same membership on both sides.
 Keeping a chosen worker preserves a branch. In the other direction,
 a deadlock must leave every choice on the smaller view disabled.
+
+For [equality of fixed sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-fixed-sets),
+Lean checks that the sets are in the evaluator's order and that the
+view preserves all members. This works also for entries of a worker map.
+
+For [equality of worker sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-worker-sets),
+a difference needs only one worker, including when one set is
+the entire population. The proof uses the checked order of both
+sets to turn agreement on membership into equality of lists.
 
 For [quantifiers over sets of workers](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-set-of-workers),
 the cutoff proof preserves the first member that stops evaluation.
@@ -319,14 +367,53 @@ The experimental cutoff checker can keep [fixed integer ranges](../formal/experi
 in each worker's state. Lean checks that the integer cases cover all
 writes and that each case passes the declared bounds at every worker
 count. The `prove-cutoff` recipe rejects writes past either endpoint,
-even when the authored invariant would allow them.
+even when the authored invariant would allow them. For [sets of tuples](../formal/experimental/f0/frontend/v11_family/README.md#sets-of-tuples-with-bounds)
+it checks every member, including those that disappear in a smaller view.
+A value from a narrower integer interval also fits a wider one if both
+endpoint checks pass. The choice of values stays unchanged. Order
+comparisons also work across different intervals because views
+preserve both integers.
+
+The cutoff proof can [quantify up to a stored integer](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-up-to-a-stored-integer).
+It charges for the longest possible interval but checks the actual
+ordered list of values, including the empty list. A bounded endpoint
+can include addition and subtraction. The source evaluator still
+reports overflow at each operation. A local integer's interval can
+also shrink in a branch whose guard excludes one endpoint.
+
+A [group selected from a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#iterating-over-a-group-from-a-fixed-choice)
+can pass through a call and supply the domain of another quantifier.
+The proof keeps its exact order so early failures remain visible.
+For [stored sets of tuples](../formal/experimental/f0/frontend/v11_family/README.md#testing-members-of-a-stored-set),
+Lean instead checks that each test returns a Boolean before it uses
+one deciding member as a witness.
+For a [fixed list](../formal/experimental/f0/frontend/v11_family/README.md#stopping-early-on-a-fixed-list),
+a deciding test suffices even when earlier answers can change,
+provided Lean checks that every test in the view returns a Boolean.
+The same argument covers [a computed range or ordered group](../formal/experimental/f0/frontend/v11_family/README.md#stopping-early-on-a-computed-list)
+when both views see the same list. A [range inside a test](../formal/experimental/f0/frontend/v11_family/README.md#a-range-inside-an-earlier-test)
+requires both endpoints to succeed, including the overflow check
+at each intermediate addition or subtraction. For a [fault inside the loop](../formal/experimental/f0/frontend/v11_family/README.md#the-witness-for-a-fault-inside-a-loop),
+keeping the witnesses for that test would require the fault to
+agree with a Boolean in the view, a contradiction. Evaluating the
+domain can still fail.
+
+For [short-circuit tests](../formal/experimental/f0/frontend/v11_family/README.md#short-circuit-tests),
+one true operand witnesses a true disjunction. One false operand
+witnesses a false conjunction. Both rules require a Boolean result
+for the left operand in every related view. A fault there still
+takes precedence over the right operand.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. For a computed
 set such as a union, Lean first checks that evaluating the expression
 on a view preserves exactly the retained members. In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive
-sizes. The `live` model still has temporal and fairness settings outside
+sizes. Two values suffice. A successful guard certifies that the
+input field is empty. Writing just the chosen value there leaves
+every view omitting that value unchanged. The checker must verify
+the field index and the identity of the worker in the singleton.
+The `live` model still has temporal and fairness settings outside
 this safety proof. The CLI recipe `prove-sets` exercises both requests.
 
 For [sets of fixed values](../formal/experimental/f0/frontend/v11_family/README.md#testing-sets-of-fixed-values),
