@@ -3655,8 +3655,9 @@ print(json.dumps(result))
             self.recompiled(f"product missing its {side} start", job, "Product0Data",
                             '"temporal.json"', '"missing.json"', "mismatch")
         self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
-        self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
-        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
+        self.recompiled("a property without its ways", job, "Verify", "checks 0 kernel_rfl% both_",
+                        "checks 1 kernel_rfl% both_", "mismatch")
+        self.recompiled("a property without one of its slices", job, "Product0", "import Product0At11\n", "", "both_11")
         self.recompiled("partial closure for temporal checks", job, "Verify", "c_.1 w_ j0_", "c_0.1 w_ j0_", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_.1)",

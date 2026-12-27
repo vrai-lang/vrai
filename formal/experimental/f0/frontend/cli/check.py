@@ -621,6 +621,12 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
 WAYS = """waytable "temporal.json" {key}
 statecheck goes := {predicate}
 """
+PAIRED_SLOTS = """noncomputable def checks : List (V → Bool) := [goes, passes0]
+statecheck paired := fun v => checks.all (· v)
+"""
+PAIRED_PROOFS = """theorem w_ : EachState goes t_ := EachState.atIndex checks 0 kernel_rfl% both_
+theorem j0_ : EachState passes0 t_ := EachState.atIndex checks 1 kernel_rfl% both_
+"""
 # The starts can fill the closure. Give each half a separate kernel declaration
 # so reduction of the first half need not stay in memory for the second.
 PRODUCT = """nodetable {i} "temporal.json" {key}
@@ -870,10 +876,16 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
-    checks = {"Ways": StateCheck(ways, "w", "x", "goes")}
+    checks = {} if plan["route"] == "slots" else {"Ways": StateCheck(ways, "w", "x", "goes")}
     for i, key in enumerate(keys):
         test = predicate("passes", f"asked{i} nodes{i}_ empty{i}_ suffix{i}_")
-        checks[f"Product{i}"] = StateCheck(PRODUCT.format(i=i, key=key, predicate=test), f"j{i}", f"k{i}", f"passes{i}")
+        product = PRODUCT.format(i=i, key=key, predicate=test)
+        if i == 0 and plan["route"] == "slots":
+            # Both tests reduce the same transition. Pair the ways with just
+            # one product so the reduction never retains several node tables.
+            checks["Product0"] = StateCheck(product + ways + PAIRED_SLOTS, "both", "mid", "paired")
+        else:
+            checks[f"Product{i}"] = StateCheck(product, f"j{i}", f"k{i}", f"passes{i}")
     return checks
 
 
@@ -1194,9 +1206,10 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     body = "c_.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
     separate = state_checks(plan)
-    if plan["route"] == "slots" and "Ways" in separate:
+    if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
-        temporal = "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body) for i in range(len(plan["holding"])))
+        temporal = PAIRED_PROOFS + "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body)
+                                           for i in range(len(plan["holding"])))
     else:
         temporal = joined(plan, reached)
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +

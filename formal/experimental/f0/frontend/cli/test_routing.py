@@ -210,6 +210,22 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         self.assertIn("conflicting evidence", found["reason"])
 
 
+class TemporalSlices(unittest.TestCase):
+    def test_share_transitions_with_one_product_and_keep_every_judgement(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],
+                    listedSteps=False, constrained=False, temporal=True, behavior=False,
+                    fair=False, past=False, branching=False, chances=False, confined=False,
+                    composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+        modules = check["slices"](plan)
+        # Two passes over four slices. The ways share one of those passes.
+        self.assertEqual(sum(body.count("eachslice ") for _, body in modules.values()), 8)
+        proof = modules["Verify"][1]
+        for i in range(2):
+            self.assertIn(f"w_ j{i}_ begins{i}", proof)
+            self.assertIn(f" judged{i})", proof)
+
+
 class FiniteFallback(unittest.TestCase):
     def run_searched(self, engine: dict, outcomes: dict[tuple[bool, bool], dict]) -> tuple[dict, list[tuple[bool, bool]]]:
         check = runpy.run_path(str(HERE / "check.py"))
