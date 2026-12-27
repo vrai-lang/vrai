@@ -184,10 +184,19 @@ needs its own declaration. The prover checks the initial and successor
 values against the original conjuncts without clipping the results.
 An invariant outside the induction hypothesis cannot restrict the choices.
 
-Final field writes may add, subtract or take the remainder by a literal.
+Another finite domain follows from three direct conjuncts. Given
+`x >= 0`, `y >= 0` and `x + y == k` for two integer fields and a fixed
+integer from 0 through 63, each field ranges over `0..=k`. The prover
+asserts all three original conjuncts on these alternatives and checks
+them again at initiation and after each step. Either lower bound alone
+is insufficient.
+
+Final field writes may add, subtract or take the remainder of finite
+integer alternatives. Equal results combine their selection conditions.
 The prover checks each intermediate operation for every alternative and
 falls back on a failed checked operation, even on an infeasible alternative.
-Guards cannot use these operations.
+Guards may compare integers but cannot use these operations. More than
+4096 operand pairs or 128 distinct results per operation trigger fallback.
 
 ### Checked division and remainder in #319 [impl]
 

@@ -615,8 +615,7 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
 }
 
 /// True for a pure `Int`-literal constant (e.g., range bounds from an unused sibling trait impl
-/// in the same file). It can never fail evaluation or violate a range type, and if the active
-/// model ever references it, `expr_in_epr` rejects the reference's `Type::Int`.
+/// in the same file). It can never fail evaluation or violate a range type.
 fn is_pure_int_literal_const(program: &Program, c: &spock_ir::Const) -> bool {
     matches!(program.tys[c.ty.index()], Type::Int)
         && matches!(&c.value, Some(Expr { kind: ExprKind::Int(_), .. }))
@@ -670,7 +669,8 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         return false;
     }
     for (i, f) in program.state_fields().iter().enumerate() {
-        if matches!(program.tys[f.ty.index()], Type::Int) && declared_values(i, inductive).is_none()
+        if matches!(program.tys[f.ty.index()], Type::Int)
+            && declared_values(program, i, inductive).is_none()
         {
             return false;
         }
@@ -695,12 +695,12 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         }
     }
     for &(_, _, e) in inductive {
-        if !expr_in_epr(program, e) {
+        if !predicate_in_epr(program, e) {
             return false;
         }
     }
     for &inv in &program.model.invariants {
-        if !expr_in_epr(program, &program.fns[inv.index()].body) {
+        if !predicate_in_epr(program, &program.fns[inv.index()].body) {
             return false;
         }
     }
@@ -812,21 +812,71 @@ fn literal_membership(e: &Expr) -> Option<(&Expr, &[Expr])> {
     .then_some((x, values))
 }
 
+fn int_literal(program: &Program, e: &Expr) -> Option<i64> {
+    let value = match e.kind {
+        ExprKind::Const(id) => program.consts[id.index()].value.as_ref()?,
+        _ => e,
+    };
+    let ExprKind::Int(n) = value.kind else { return None };
+    matches!(program.tys[e.ty.index()], Type::Int).then_some(n)
+}
+
+fn self_field(e: &Expr) -> Option<usize> {
+    let ExprKind::Field(base, i) = &e.kind else { return None };
+    matches!(base.kind, ExprKind::Local(LocalId(0))).then_some(*i as usize)
+}
+
+fn fixed_sum(program: &Program, e: &Expr) -> Option<(usize, usize, i64)> {
+    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &e.kind else { return None };
+    let ExprKind::Binary(BinOp::Add, x, y) = &lhs.kind else { return None };
+    Some((self_field(x)?, self_field(y)?, int_literal(program, rhs)?))
+}
+
+// Check sums only in predicates evaluated on the whole state. Like arithmetic
+// on writes, these are checked even when the branch guard is unsatisfiable.
+fn predicate_in_epr(program: &Program, e: &Expr) -> bool {
+    if let ExprKind::Binary(BinOp::And, a, b) = &e.kind {
+        return predicate_in_epr(program, a) && predicate_in_epr(program, b);
+    }
+    fixed_sum(program, e).is_some() || expr_in_epr(program, e)
+}
+
 /// Only direct conjuncts of the supplied induction hypothesis constrain a
 /// pre-state. A goal, disjunction or test on an intermediate state cannot.
-fn declared_values<'a>(field: usize, inductive: &[(&str, FnId, &'a Expr)]) -> Option<&'a [Expr]> {
+fn declared_values(
+    program: &Program,
+    field: usize,
+    inductive: &[(&str, FnId, &Expr)],
+) -> Option<Vec<i64>> {
+    let nonnegative = |i| {
+        inductive.iter().any(|(_, _, e)| {
+            matches!(&e.kind, ExprKind::Binary(BinOp::Ge, x, zero)
+            if self_field(x) == Some(i) && int_literal(program, zero) == Some(0))
+        })
+    };
     inductive.iter().find_map(|(_, _, e)| {
-        let (x, values) = literal_membership(e)?;
-        let ExprKind::Field(base, i) = &x.kind else { return None };
-        (*i as usize == field && matches!(base.kind, ExprKind::Local(LocalId(0)))).then_some(values)
+        if let Some((x, values)) = literal_membership(e) {
+            if self_field(x)? != field {
+                return None;
+            }
+            return values.iter().map(|v| int_literal(program, v)).collect();
+        }
+        // x + y = k alone does not bound either integer. With both lower
+        // bounds, every defined satisfying valuation is in [0,k]².
+        let (a, b, k) = fixed_sum(program, e)?;
+        ((field == a || field == b)
+            && (0..MAX_KEYS as i64).contains(&k)
+            && nonnegative(a)
+            && nonnegative(b))
+        .then(|| (0..=k).collect())
     })
 }
 
-/// Only final state writes may use checked arithmetic. A guard can fail
+/// Only final action writes may use checked arithmetic. A guard can fail
 /// before reaching a yield, so the branch expansion cannot check it there.
 fn output_field(program: &Program, e: &Expr) -> bool {
     if let ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Rem, lhs, rhs) = &e.kind
-        && matches!(rhs.kind, ExprKind::Int(_))
+        && expr_in_epr(program, rhs)
         && matches!(program.tys[e.ty.index()], Type::Int)
     {
         return output_field(program, lhs);
@@ -904,7 +954,13 @@ fn expr_in_epr(program: &Program, e: &Expr) -> bool {
     }
     if matches!(program.tys[e.ty.index()], Type::Int) {
         return match &e.kind {
-            ExprKind::Int(_) => true,
+            ExprKind::Int(_) | ExprKind::Local(_) => true,
+            ExprKind::Const(_) => int_literal(program, e).is_some(),
+            ExprKind::If { cond, then, otherwise } => {
+                expr_in_epr(program, cond)
+                    && expr_in_epr(program, then)
+                    && expr_in_epr(program, otherwise)
+            }
             ExprKind::Field(base, _) => expr_in_epr(program, base),
             _ => false,
         };
@@ -936,6 +992,10 @@ fn expr_in_epr(program: &Program, e: &Expr) -> bool {
                     | BinOp::Implies
                     | BinOp::Eq
                     | BinOp::Ne
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge
                     | BinOp::Union
                     | BinOp::Intersect
                     | BinOp::Diff
@@ -2066,15 +2126,10 @@ impl<'a> EprCtx<'a> {
         let mut fields = Vec::new();
         for (i, f) in self.p.state_fields().iter().enumerate() {
             if matches!(self.p.tys[f.ty.index()], Type::Int) {
-                let choices = declared_values(i, inductive)?;
+                let choices = declared_values(self.p, i, inductive)?;
                 let bits: Vec<_> = choices.iter().map(|_| Lit::pos(self.cnf.fresh())).collect();
                 self.exactly_one(&bits);
-                let mut values = Vec::new();
-                for (value, bit) in choices.iter().zip(bits) {
-                    let ExprKind::Int(n) = value.kind else { return None };
-                    values.push((n, bit));
-                }
-                fields.push(Val::Int(values));
+                fields.push(Val::Int(choices.into_iter().zip(bits).collect()));
             } else {
                 fields.push(self.fresh_val(f.ty)?);
             }
@@ -2232,19 +2287,32 @@ impl<'a> EprCtx<'a> {
             return Some(Val::Bool(self.or_all(&hits)));
         }
         match &e.kind {
-            ExprKind::Int(n) => Some(Val::Int(vec![(*n, self.lit_true)])),
+            ExprKind::Int(_) | ExprKind::Const(_)
+                if matches!(self.p.tys[e.ty.index()], Type::Int) =>
+            {
+                Some(Val::Int(vec![(int_literal(self.p, e)?, self.lit_true)]))
+            }
             ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Rem), lhs, rhs) => {
-                let ExprKind::Int(k) = rhs.kind else { return None };
-                let Val::Int(mut values) = self.eval(lhs, env)? else { return None };
-                for (n, _) in &mut values {
-                    *n = match op {
-                        BinOp::Add => n.checked_add(k)?,
-                        BinOp::Sub => n.checked_sub(k)?,
-                        BinOp::Rem => n.checked_rem(k)?,
-                        _ => return None,
-                    };
+                let Val::Int(xs) = self.eval(lhs, env)? else { return None };
+                let Val::Int(ys) = self.eval(rhs, env)? else { return None };
+                if xs.len().checked_mul(ys.len())? > MAX_KEYS * MAX_KEYS {
+                    return None;
                 }
-                Some(Val::Int(values))
+                let mut values = FxHashMap::default();
+                for (n, a) in xs {
+                    for &(k, b) in &ys {
+                        let result = match op {
+                            BinOp::Add => n.checked_add(k)?,
+                            BinOp::Sub => n.checked_sub(k)?,
+                            BinOp::Rem => n.checked_rem(k)?,
+                            _ => return None,
+                        };
+                        let bit = self.and_all(&[a, b]);
+                        let active = values.entry(result).or_insert(self.lit_false);
+                        *active = self.or_all(&[*active, bit]);
+                    }
+                }
+                (values.len() <= MAX_KEYS * 2).then(|| Val::Int(values.into_iter().collect()))
             }
             ExprKind::Bool(b) => Some(Val::Bool(if *b { self.lit_true } else { self.lit_false })),
             ExprKind::Atom(tid, idx) => {
@@ -2296,6 +2364,24 @@ impl<'a> EprCtx<'a> {
                     }
                     BinOp::Eq => Some(Val::Bool(self.eq(&va, &vb)?)),
                     BinOp::Ne => Some(Val::Bool(self.eq(&va, &vb)?.not())),
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        let (Val::Int(xs), Val::Int(ys)) = (va, vb) else { return None };
+                        let mut hits = Vec::new();
+                        for (x, a) in xs {
+                            for &(y, b) in &ys {
+                                if match op {
+                                    BinOp::Lt => x < y,
+                                    BinOp::Le => x <= y,
+                                    BinOp::Gt => x > y,
+                                    BinOp::Ge => x >= y,
+                                    _ => return None,
+                                } {
+                                    hits.push(self.and_all(&[a, b]));
+                                }
+                            }
+                        }
+                        Some(Val::Bool(self.or_all(&hits)))
+                    }
                     BinOp::Union => {
                         let (Val::Set { elem_ty, bits: ba }, Val::Set { bits: bb, .. }) = (va, vb)
                         else {
@@ -3424,5 +3510,22 @@ model false_goal { ..safe; inductive = [State::binary]; invariants = [State::zer
             let p = coi.as_ref().map_or(&p, |c| &c.program);
             assert!(matches!(try_prove(p, true), EprStatus::Proved { .. }), "{model}");
         }
+    }
+
+    #[test]
+    fn a_fixed_sum_needs_both_nonnegative_conjuncts() {
+        let src = include_str!("../../../examples/stock_ledger.spock");
+        let lost = load_inline(src, Some("lost_unit"));
+        let report = spock_engine::check(&lost, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        assert_eq!(try_prove(&lost, true), EprStatus::Fallback);
+        for bound in ["self.free >= 0", "self.held >= 0"] {
+            let missing = src.replace(bound, "true");
+            let p = load_inline(&missing, Some("conserved"));
+            assert_eq!(try_prove(&p, true), EprStatus::Fallback, "{bound}");
+        }
+        let p = load_inline(src, Some("conserved"));
+        assert!(init_trivially_nonempty(&p));
+        assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }));
     }
 }
