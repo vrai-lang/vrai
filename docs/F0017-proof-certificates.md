@@ -393,6 +393,10 @@ Estimates are [guess] unless a measurement is cited.
 
 For a single binder over a bounded integer type or a locally bound set of booleans or atoms, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. An integer type domain supplies its own bounds. For a set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms.
 
+**Sequence folds in experimental SMT**
+
+For a two-argument helper returning a parameter or an empty sequence in the empty case, every recursive call must consume the tail of that same sequence. The SMT encoder emits the result and a separate recursive Boolean predicate for evaluation checks. Each step checks its local operations and the remaining fold under the original guards. A later successful step cannot cancel an earlier fault.
+
 **Sequence padding in experimental SMT**
 
 For a helper that returns its sequence once the length meets a target and otherwise appends one literal or constant and calls itself with the same target, the SMT encoder can emit a recursive definition. The positive shortfall drops by one per call. Argument evaluation stays checked. The body must need no additional evaluation obligations or axioms.
