@@ -350,11 +350,49 @@ EXERCISES = {
     "property.inline": ("inline_goal", "inline_goal", "The inline property requires a visit to 1. The toggle supplies it and the jump cycle misses it."),
     "fairness.weak-formula": ("weak_exit", "weak_exit", "While the system stays at 0 the exit stays enabled. Only the fair model excludes waiting forever."),
     "fairness.strong-formula": ("strong_exit", "strong_exit", "The exit disables itself permanently after a change. Weak fairness suffices here, but without it the system can wait forever at 0."),
+    # Fixtures of the diagnostic suites in ci/language_pairs that meet the rules of this matrix as they are.
+    "Builtin.RangeSetExcl": ("middle/half_open", "below_end", "The excluded end is 2, so the range holds 0 and 1 only."),
+    "Builtin.Slice": ("middle/sequence", "middle", "The slice keeps the element at index one. Reducing it modulo two changes only 2."),
+    "Builtin.Tail": ("middle/sequence", "suffix", "The tail starts with the reached number. It equals its residue at 0 and 1, not at 2."),
+    "method.seq.all": ("middle/seq_all", "all_small", "One element is the reached number. Only 2 fails the bound."),
+    "method.seq.any": ("middle/seq_any", "any_small", "One element is the reached number. At 2 no element is below the bound."),
+    "method.seq.count": ("middle/seq_count", "count_small", "The reached number occurs twice and counts below 2 only. At 2 the count is zero."),
+    "method.seq.filter": ("middle/seq_filter", "filter_large", "The filter keeps 3 alone until the reached number is 2."),
+    "method.seq.find": ("middle/seq_find", "find_first", "The first match is 3 on the toggle. At 2 an earlier element matches."),
+    "method.seq.flat_map": ("middle/seq_flat_map", "repeat_each", "Each element is repeated in order. The last one equals its residue except at 2."),
+    "method.seq.fold": ("middle/seq_fold", "decimal_digits", "The fold reads the digits in order, with the reached number among them."),
+    "method.seq.map": ("middle/seq_map", "increment_each", "The mapped sequence follows the reached number."),
+    "seq.is_empty": ("middle/sequence", "empty_suffix", "The suffix from index 2 is empty. From 0 and 1 it is not."),
+    "seq.len": ("middle/sequence", "prefix_length", "The prefix has as many elements as the reached number. The bound is 2."),
+    "seq.update": ("middle/sequence", "protect_last", "Each index is in bounds. Only index 2 changes the protected element."),
+    "function-parameter": ("first/parameter", "parameter", "The callback adds one to the reached number. The result passes 2 only from 2."),
+    "local-function": ("first/local_fn", "local_fn", "The local function captures the state. Its sum reaches 3 only at 2."),
+    "TraitKeyword.Trait": ("first/trait_call", "trait_call", "The method on Int adds one to the reached number. The result passes 2 only from 2."),
+    "function-constant": ("first/function_const", "function_const", "The model binds the predicate. It rejects 2."),
+    "generic-impl": ("first/generic_method", "generic_method", "The generic accessor returns the reached number, which passes the bound only at 2."),
+    "generic-struct": ("first/generic_record", "generic_record", "The second field holds the reached number, which passes the bound only at 2."),
+    "generic-variant": ("first/generic_sum", "generic_sum", "The payload holds the reached number, which passes the bound only at 2."),
+    "ExprKind.Float": ("first/float_literal", "float_literal", "The literal 1.5 lies between 1 and 2."),
+    "Builtin.Elements": ("first/elements", "elements", "The set of the elements gains a third member only at 2."),
+    "Builtin.Head": ("first/head", "head", "The head is the reached number. The second element is always 2."),
+    "Builtin.Maps": ("first/map_space", "map_space", "The space holds the maps with value 0 or 1. The map with value 2 is outside."),
+    "Builtin.Push": ("first/push", "push", "The pushed element has index one and passes the bound only at 2."),
+    "Builtin.RangeSet": ("first/inclusive", "inclusive", "The included end is 1. The range excludes 2."),
 }
+
+# Matrix fixtures sit beside this file. A stem with a directory names a fixture of a diagnostic suite.
+PAIRS = Path("ci/language_pairs")
+
+# The first suite names its models after the file and every predicate `safe`.
+PREDICATE = {key: "safe" for key, (stem, _, _) in EXERCISES.items() if stem.startswith("first/")}
+
+
+def fixture(stem):
+    return str((PAIRS if "/" in stem else HERE) / (stem + ".spock"))
 
 
 def additions():
-    return {key: tuple((str(HERE / (stem + ".spock")), name + suffix) for suffix in ("_ok", "_bad"))
+    return {key: tuple((fixture(stem), name + suffix) for suffix in ("_ok", "_bad"))
             for key, (stem, name, _) in EXERCISES.items()}
 
 

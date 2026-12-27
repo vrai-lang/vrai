@@ -875,8 +875,11 @@ surrogates.
 In the experimental reader, an alias such as `type Char = 0..SIZE;` names
 the range in type annotations. Character literals remain Unicode scalars
 and indexing a string still produces a character. `String::from_chars`
-takes a sequence of those characters. The alias owns the qualified name
-`Char`, so the reader refuses `Char::from_code` in that scope.
+takes a sequence of those characters. Character and string patterns match
+such built-in values. A value annotated with the alias is an integer in its
+range, so the reader refuses a character or string pattern against it. The
+alias owns the qualified name `Char`, so the reader also refuses
+`Char::from_code` in that scope.
 
 The experimental f0 reader compares character and string patterns by
 the same scalar values as their literals. An arm must match the scrutinee
