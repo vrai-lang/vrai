@@ -217,6 +217,21 @@ The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
 
+### Choosing from a fixed list
+
+An `any` over a literal list can choose the same value in every view. The
+checker tries Boolean and local field shapes and requires every value to be
+its own view at the selected shape (`Sh.still`). It then checks the body at
+that shape. A particular result, fault or gap needs only the witnesses of
+that alternative. To see that no choice has a step, Lean combines the
+witnesses for *all* the alternatives, including none for an empty list.
+
+The CLI recipe `prove-cutoff` tries each subset of two fixed colors at
+each station in `controls/palette.spock`. The station count varies. The
+color set stays fixed. Letting another station’s readiness bypass the guard
+allows a finished batch to lack its base color. This rule does not apply
+to a powerset that grows with the population.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression

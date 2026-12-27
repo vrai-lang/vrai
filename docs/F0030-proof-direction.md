@@ -203,6 +203,10 @@ the bound is two and the original three-manager claim follows by specialization.
 The invariant check needs only enough workers to witness a failed clause.
 The kernel still checks transitions through the full bound, including any
 additional workers needed to witness a violation of successor closure.
+A choice from a fixed literal domain can use the same value in every view
+when Lean checks that each value is preserved by restriction. A deadlock
+then needs evidence for every alternative, including every fixed subset
+when the choice ranges over a fixed powerset.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
