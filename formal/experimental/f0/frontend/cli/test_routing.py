@@ -46,6 +46,26 @@ class Routing(unittest.TestCase):
                                                induced=induced, searched=searched)
         return self.check["check"](REQUEST | request)
 
+    def test_plain_continuation_needs_only_one_replay_per_slot_slice(self) -> None:
+        plan = dict(route="slots", depth=2, continuation=True, constrained=False, maps=False, steps=False,
+                    listedSteps=False, composed=False, temporal=False, past=False, branching=False, chances=False,
+                    confined=False, behavior=False, fair=False, holding=[], within=[], recalled=[], odds=[],
+                    forks=[], forked=False, unlikely=False)
+        modules = self.check["slices"](plan, {})
+        self.assertEqual({name for name in modules if name.startswith(("Part", "ContinuationAt"))},
+                         {"Part00", "Part01", "Part10", "Part11"})
+        self.assertIn("ContinuationStatementV11.checked", modules["Verify"][1])
+
+        # In a 255-state tree, position 7 separates slices 000001 and 000010.
+        # A retry may split their batch. The loop must stay with its separator.
+        batches: dict[str, list[str]] = {}
+        modules = self.check["slices"](dict(plan, states=255, depth=6, loopSizes=[[7, 65]]), batches)
+        commands = [command for group in batches.values() for command in group]
+        [loop] = [command for command in commands if "Fast.Continuation.both" in command]
+        self.assertIn('sliceWith aside "slots_000001.json"', loop)
+        self.assertIn("theorem full_s_0000 ", loop)
+        self.assertIn("full_s_0000", modules["Verify"][1])
+
     def test_spec_wrapper_limits_leave_the_ordinary_route_available(self) -> None:
         full = said("verified-full", "induction")
         for error in (MemoryError(), subprocess.TimeoutExpired("spec_run", 1)):

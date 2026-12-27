@@ -195,13 +195,17 @@ def sample (s : Subject) (states : Array V) (most : Nat := 40) : IO (Option Nat)
 
 /-- Propose a single table of ways to jointly fair loops. Absence of a
     witness leaves the safety certificate and the original omission intact. -/
-def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
-  let some (_, c) ← Report.standalone scope | return
-  if (← IO.FS.readFile "plain") == "yes" then return
+def continueFairly (scope : Report.Scope) (states : List V) : IO (List (Nat × Nat)) := do
+  let some (_, c) ← Report.standalone scope | return []
+  if (← IO.FS.readFile "plain") == "yes" then return []
   write "continuation.begun" (toJson true)
-  let some space := F0.V11.Search.Linear.spaceOf c states | return
-  let some ways := F0.V11.Search.Linear.waysOf c space | return
+  let some space := F0.V11.Search.Linear.spaceOf c states | return []
+  let some ways := F0.V11.Search.Linear.waysOf c space | return []
   write "continuation.json" (ways.toJson F0.V11.Way.toJson)
+  -- Positions in the closure and lengths for scheduling reductions only.
+  return states.zipIdx.filterMap fun (v, i) => match ways.find v with
+    | some (.loop l) => some (i, l.states.length)
+    | _ => none
 
 /-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
 def slots (depth first count : Nat) : IO Unit := do
@@ -279,8 +283,8 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
   write "cert.json" cert.toJson
   let packet ← s.packet (((s.forking.bind (·.failure)).or (s.chancing.bind (·.failure))).or (cert.failure.map .state)) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
-  if packet.failure.isNone && (route matches .whole | .slots) then
-    continueFairly packet.scope cert.states
+  let loops ← if packet.failure.isNone && (route matches .whole | .slots) then
+    continueFairly packet.scope cert.states else pure []
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
   | .whole =>
@@ -308,7 +312,7 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     let depth := depthFor n ms (grain := grain)
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
-    let more := [("depth",toJson depth)]
+    let more := ("depth", toJson depth) :: if loops.isEmpty then [] else [("loopSizes", toJson loops)]
     if depth > 0 then
       if let some cuts := loadPieces s then
         -- The proof reads the choice from the source graph itself.
