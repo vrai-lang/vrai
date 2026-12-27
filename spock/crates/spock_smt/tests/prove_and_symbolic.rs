@@ -38,6 +38,50 @@ fn z3_gave_up(what: &str, unknown: bool) -> bool {
 }
 
 #[test]
+fn nonempty_inner_maps_can_be_required_to_refute_induction() {
+    let source = r#"
+type Shard;
+const A: Shard;
+struct State { data: Map<Shard, Map<Int, Int>>, links: Map<(Shard, Shard), Bool>, seen: Bool }
+impl State {
+    action init() -> State {
+        State {
+            data: { s -> { i -> 9 for i in {3} } for s: Shard },
+            links: { (s, t) -> false for s: Shard, t: Shard },
+            seen: false,
+        }
+    }
+    action mark(self) -> State {
+        require self.data[A].contains_key(3) && !self.links[(A, A)];
+        Self { ..self, seen: true }
+    }
+    fn present(self) -> Bool { all s: Shard { self.data[s].keys() == {3} } }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good {
+    type Shard = {a, b};
+    const A = a;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::present];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::present, State::unseen]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::unseen")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn sequence_search_still_finds_violations_that_need_longer_inputs() {
     let source = r#"
 struct State { values: Seq<Int>, marked: Bool }
