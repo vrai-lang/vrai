@@ -238,6 +238,7 @@ EXERCISES = {
     "primitive-impl": ("primitive", "below", "An inherent Int method accepts 0 and 1 and rejects 2."),
     "derived-field": ("derived", "affordable", "The derived total adds one to the base. A base of 2 costs 3."),
     "FnKind.Fn": ("free_fn", "admitted", "The free function rejects the jumping state at 2."),
+    "SelfMode.Borrow": ("borrow", "borrowed", "The borrowed receiver holds 0 or 1 on the toggle and 2 on the jump."),
 }
 
 
