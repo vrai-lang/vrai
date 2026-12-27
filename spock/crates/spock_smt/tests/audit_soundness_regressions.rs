@@ -2440,3 +2440,47 @@ fn recursive_range_removal_counts_the_initial_members() {
         }
     }
 }
+
+#[test]
+fn early_exit_preserves_the_last_countdown_test_and_argument_checks() {
+    let check = |step: &str, stop: i64, expected: bool, members: &str| {
+        let source = format!(
+            r#"
+            type Item;
+            const MEMBERS: Set<Item>;
+            fn reached(at: Int, n: Int) -> Bool {{
+                if at == {stop} {{ true }} else if n == 0 {{ false }}
+                else {{ reached({step}, n - 1) }}
+            }}
+            struct State {{ found: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ found: reached(0, MEMBERS.len()) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.found == {expected} }}
+            }}
+            model m {{
+                type Item = {{a,b,c}};
+                const MEMBERS = {members};
+                init = State::init; next = State::next; invariants = [State::ok]; deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    for (stop, result) in [(0, true), (2, true), (3, false)] {
+        assert_eq!(
+            check("at + 1", stop, result, "{a,b}"),
+            (ProveOutcome::Proved, SymbolicOutcome::Ok)
+        );
+    }
+    assert_eq!(check("at + 1", 3, true, "{a,b,c}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("at + 1", 3, true, "{a,b}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("1 / (n - 1)", 3, false, "{a,b}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

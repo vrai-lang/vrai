@@ -2911,6 +2911,7 @@ enum ValOrigin {
 
 #[derive(Clone, Copy)]
 enum Countdown {
+    EarlyExit { function: FnId, param: LocalId, remaining: usize },
     Integer { function: FnId, value: i64 },
     Set { function: FnId, max_size: usize },
 }
@@ -3860,7 +3861,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let callee = &self.enc.p.fns[fid.index()];
                 if callee.recursive
                     && !self.enc.fn_defined.contains(fid)
-                    && let Some((countdown, arm)) = self.countdown_arm(*fid, args)
+                    && let Some((countdown, arm)) =
+                        self.countdown_arm(*fid, args).or_else(|| self.early_exit_arm(*fid, args))
                 {
                     self.enc.recursive_calls_left -= 1;
                     // Evaluate every actual, even on the base case, and carry its checks.
@@ -3883,6 +3885,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 self.call_fn(*fid, evaled, &arg_tok, &arg_origins, &arg_bounds)
             }
             ExprKind::If { cond, then, otherwise } => {
+                // Only the zero test is forced at the bound. An earlier
+                // exit condition still runs, including on the last call.
+                if let Some(Countdown::EarlyExit { param, remaining: 0, .. }) = self.countdown
+                    && let ExprKind::Binary(BinOp::Eq, n, zero) = &cond.kind
+                    && matches!(n.kind, ExprKind::Local(l) if l == param)
+                    && matches!(zero.kind, ExprKind::Int(0))
+                {
+                    return self.expr(then);
+                }
                 let c = self.expr(cond)?;
                 self.scope.push(ScopeFrame::Guard(c.clone()));
                 let t = self.expr(then);
@@ -6333,6 +6344,58 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             Countdown::Integer { function: fid, value: n },
             if n == base { then } else { otherwise },
         ))
+    }
+
+    fn early_exit_arm(&self, fid: FnId, args: &[Expr]) -> Option<(Countdown, &'p Expr)> {
+        if self.enc.recursive_calls_left == 0 {
+            return None;
+        }
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+        // A helper may return early before checking a nonnegative fuel
+        // parameter. Only the positive branch can call this helper again.
+        if let ExprKind::If { cond: test, then: done, .. } = &otherwise.kind
+            && let ExprKind::Binary(BinOp::Eq, n, zero) = &test.kind
+            && let ExprKind::Local(param) = n.kind
+            && matches!(zero.kind, ExprKind::Int(0))
+        {
+            let mut safe = true;
+            for exit in [cond, then, done] {
+                exit.visit(&mut |e| {
+                    safe &= !matches!(e.kind, ExprKind::Call(id, _) if id == fid);
+                });
+            }
+            if safe {
+                let arg = args.get(param.index())?;
+                let remaining = match (self.countdown, &arg.kind) {
+                    (None, ExprKind::Builtin(Builtin::Len, xs)) => {
+                        let Type::Set(elem) = self.enc.p.tys[xs.first()?.ty.index()] else {
+                            return None;
+                        };
+                        let Type::Def(id) = self.enc.p.tys[elem.index()] else { return None };
+                        let TypeDefKind::Atoms(names) = &self.enc.p.types[id.index()].kind else {
+                            return None;
+                        };
+                        if names.len() > 16 {
+                            return None;
+                        }
+                        names.len()
+                    }
+                    (
+                        Some(Countdown::EarlyExit { function, remaining, .. }),
+                        ExprKind::Binary(BinOp::Sub, a, b),
+                    ) if function == fid
+                        && matches!(a.kind, ExprKind::Local(l) if l == param)
+                        && matches!(b.kind, ExprKind::Int(1)) =>
+                    {
+                        remaining.checked_sub(1)?
+                    }
+                    _ => return None,
+                };
+                return Some((Countdown::EarlyExit { function: fid, param, remaining }, &f.body));
+            }
+        }
+        None
     }
 
     /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
