@@ -82,6 +82,13 @@ current instance by value as well as by reference. Its result must
 stay outside the handler and state types. Client actions still cannot
 call it, even from a guard.
 
+When an effect has several implementations, an unselected one can
+wrap the selected one if both implement only that effect. A local
+wrapper must be bound explicitly by another model. An imported module
+can declare the effect and both handlers together. For example,
+a model pinned to `Mem` can share a file with `Flaky` holding a `Mem`.
+Selecting the wrapper still fails the reader's isolation check.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
