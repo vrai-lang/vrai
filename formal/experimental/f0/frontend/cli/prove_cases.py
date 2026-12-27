@@ -39,6 +39,83 @@ def main(binary: Path, group: str = "") -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    if group in ("", "bounds"):
+        # Spock evaluates each range bound as a constant in 64 bits, whatever varies and whatever is reached.
+        plain = """const N: Nat;
+type P;
+type Unused = 0..=(6 - 1);
+const LOW: (0 - 2)..=0 = 0;
+fn last() -> Int { 9223372036854775807 }
+struct S { x: 0..=(1 * 1) }
+impl S {
+    action init() -> S { S { x: 0 } }
+    action next(self) -> S { any i: 0..=(2 - 1) { S { x: i } } }
+    fn ok(self) -> Bool { all i: (last() - 1)..=last() { i > self.x } }
+}
+model m {
+    type P = {a, b};
+    const N = 1;
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+}
+"""
+        keyed = """type P;
+const LOW: (0 - 2)..=0 = 0;
+struct S { flags: Map<P, Bool> }
+impl S {
+    action init() -> S { S { flags: { p -> false for p: P } } }
+    action next(self) -> S { self }
+    fn ok(self) -> Bool { true }
+}
+model m {
+    type P = {a, b};
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+}
+"""
+        counted = (keyed.replace("type P;", "const N: Nat;").replace("type P = {a, b};", "const N = 1;")
+                   .replace("Map<P, Bool>", "Map<0..N, Bool>").replace("p: P", "p: 0..N")
+                   .replace("fn ok(", "fn moves(self, after: S) -> Bool { true }\n    fn ok(")
+                   .replace("[S::ok];", "[S::ok];\n    step_properties = [S::moves];"))
+        top = "9223372036854775807"
+        for name, text, axis, method, edits in (
+            ("number", plain, "N=0..=2", "induction", (
+                # The value would be no Int, and the invariant would hold because of that.
+                ("0..=(2 - 1) { S { x: i } } }\n    fn ok(self) -> Bool { all i: (last() - 1)..=last() { i > self.x } }",
+                 f"({top} + 1)..=({top} + 1) {{ S {{ x: i }} }} }}\n"
+                 f"    fn ok(self) -> Bool {{ self.x == 0 || self.x > {top} }}"),
+                ("(last() - 1)..=last()", "(last() + 1)..=(last() + 1)"),
+                ("0..=(1 * 1)", f"0..=({top} + 1)"),
+                ("0..=(1 * 1)", f"0..=(({top} + 1) - {top})"),
+                ("0..=(1 * 1)", f"(-{top} - 2)..=1"),
+                ("0..=(1 * 1)", f"0..=(-(-{top} - 1))"),
+                ("0..=(1 * 1)", "0..=(10000000000 * 10000000000)"),
+                ("0..=(6 - 1)", f"0..=({top} + 1)"),
+                ("all i: (last() - 1)..=last() { i > self.x }",
+                 f"if self.x == 7 {{ all i: 0..=({top} + 1) {{ i < 0 }} }} else {{ true }}"))),
+            ("atoms", keyed, "P", "symbolic-preservation", (
+                ("(0 - 2)..=0", f"0..=({top} + 1)"), ("(0 - 2)..=0", f"(-{top} - 2)..=0"))),
+            ("count", counted, "N=1..=2", "symbolic-preservation", (("(0 - 2)..=0", f"0..=({top} + 1)"),)),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / f"{name}.spock"
+                source.write_text(text)
+                row = prove(source, "m", axis)
+                need(row["method"] == method and not row["omissions"], row)
+                for old, new in edits:
+                    need(text.count(old) == 1, old)
+                    source.write_text(text.replace(old, new))
+                    run = subprocess.run([binary, "check", source, "--model", "m", "--json", "--no-cache"],
+                                         capture_output=True, text=True, timeout=60)
+                    outcome = json.loads(run.stdout)["outcome"]
+                    need(outcome["kind"] == "error" and "integer overflow" in outcome["message"], outcome)
+                    refused = prove(source, "m", axis, exit_code=15)
+                    need(not refused["checked"] and "range bound overflow" in refused["result"]["reason"], refused)
+        if group:
+            return
+
     if group in ("", "counterexamples"):
         for filename, model, position in (("retry_delivery", "scheduler_can_refuse", 3),
                                           ("recovery_routes", "recovery_not_inevitable", 2)):

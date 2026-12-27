@@ -196,7 +196,7 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
   -- The shape of a state.
   let d ← ofOption "type" (declAt new.env T)
-  let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
+  let (typed, _, _) ← match front (linkModel new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
     | .ok r => pure r
     | _ => throwError "state type"
   let shape ← shapeOf new.env d 32 typed.state

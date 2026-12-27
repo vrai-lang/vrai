@@ -63,6 +63,10 @@ prove-scopes binary:
 prove-counterexamples binary:
     python3 -B prove_cases.py {{quote(binary)}} counterexamples
 
+# A range bound that overflows on the way is refused, whatever varies.
+prove-bounds binary:
+    python3 -B prove_cases.py {{quote(binary)}} bounds
+
 # Cardinality proofs and ordinary Spock counterexamples, from prove-scopes.
 prove-sets binary:
     python3 -B prove_cases.py {{quote(binary)}} sets
