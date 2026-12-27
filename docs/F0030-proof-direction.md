@@ -161,6 +161,11 @@ For `voucher_life_cycle::three_vouchers`, the acting voucher and a witness
 to a failed invariant suffice. Lean checks fault freedom and the published
 `consistent` invariant for all positive counts, with deadlock checking off.
 
+For [arguments passed to actions](../formal/experimental/f0/frontend/v11_family/README.md#passing-values-to-actions),
+the cutoff checker can try a local shape when a constructor alone leaves
+it ambiguous. Lean checks both the argument and the called action at
+that shape.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned

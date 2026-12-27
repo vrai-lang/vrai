@@ -1,0 +1,49 @@
+// A token can be assigned only to a trained operator.
+type Operator;
+type Token;
+
+struct State {
+    trained: Map<Operator, Bool>,
+    badge: Map<Operator, Option<Token>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            trained: { i -> false for i: Operator },
+            badge: { i -> None for i: Operator },
+        }
+    }
+
+    action record(self, i: Operator, b: Option<Token>) -> State {
+        Self { ..self, badge: self.badge.update(i, b) }
+    }
+
+    action next(self) -> State {
+        any i: Operator {
+            any {
+                Self { ..self, trained: self.trained.update(i, true) },
+                any t: Token {
+                    require self.trained[i];
+                    self.record(i, Some(t))
+                },
+                any t: Token {
+                    require self.badge[i] == Some(t);
+                    self.record(i, None)
+                },
+            }
+        }
+    }
+
+    fn qualified(self) -> Bool {
+        all i: Operator { self.badge[i] != None ==> self.trained[i] }
+    }
+}
+
+model tokens {
+    type Token = {red, blue};
+    type Operator = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::qualified];
+}

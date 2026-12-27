@@ -167,6 +167,35 @@ theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
   have all := List.find?_some choice
   exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
 
+/-- Try the inferred shape first. If the argument does not determine its
+shape (e.g. a constructor), try local shapes, checking the whole call at
+each candidate. Never assume that a constructor tag identifies its type. -/
+def withArgs {α} (n : Nat) (Γ : List Sh) : List Core → (List Sh → Option α) → Option α
+  | [], check => check []
+  | e :: es, check =>
+    let choices := match inf n Γ e with
+      | some s => [s]
+      | none => .bool :: localShapes Γ
+    choices.findSome? fun s =>
+      if chk n Γ e s then withArgs n Γ es (fun ss => check (s :: ss)) else none
+
+private theorem withArgs_spec {α n Γ} {v : α} : ∀ {es check},
+    withArgs n Γ es check = some v → ∃ ss, chks (chk n Γ) es ss = true ∧ check ss = some v
+  | [], _, h => ⟨[], rfl, h⟩
+  | e :: es, check, h => by
+    rw [withArgs] at h
+    obtain ⟨s, _, hs⟩ := List.exists_of_findSome?_eq_some h
+    split at hs <;> try cases hs
+    obtain ⟨ss, ok, found⟩ := withArgs_spec (es := es) hs
+    exact ⟨s :: ss, Bool.and_eq_true_iff.mpr ⟨by assumption, ok⟩, found⟩
+
+private theorem args_rel {N is} {p q : Prog} (W : Win N is) {n Γ k env env' es ss}
+    (le : n ≤ k) (R : RelAll N is Γ env env') (h : chks (chk n Γ) es ss = true) :
+    SameR (RelAll N is ss) (evals (eval p k env) (fills N es))
+      (evals (eval q k env') (fills is.length es)) := by
+  rw [evals_fills, evals_fills]
+  exact evals_rel (fun _ _ _ ok => chk_rel W ok k le env env' R) h
+
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa
   | 0, _, _ => none
@@ -187,9 +216,9 @@ def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act →
       | some s => widA fs ts S n (s :: Γ) a
       | none => none
     | .arms bs => widArms (widA fs ts S n Γ) bs
-    | .call f es => match infs (inf n Γ) es, nth ts f with
-      | some ss, some b => widA fs ts S n ss.reverse b
-      | _, _ => none
+    | .call f es => match nth ts f with
+      | some b => withArgs n Γ es fun ss => widA fs ts S n ss.reverse b
+      | none => none
     | _ => none
 
 theorem widArms_mem {f : Act → Option Wa} {a} : ∀ {ts w}, widArms f ts = some w → a ∈ ts →
@@ -386,7 +415,8 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       exact shown_runs (f := run (P is.length) k env') (fillAs_mem mb) s
     · rename_i f es
       split at h <;> try cases h
-      rename_i ss b e1 e2
+      rename_i b e2
+      obtain ⟨ss, e1, call⟩ := withArgs_spec h
       have step : ∀ M e, run (P M) (k + 1) e (fillA M (.call f es)) =
           Run.after (evals (eval (P M) k e) (fills M es)) fun vs => run (P M) k vs.reverse (fillA M b) := fun M e => by
         simp only [fillA, runAt, runStep, rnCall, TA, nth_fillAs e2]
@@ -396,11 +426,11 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         rfl
       simp only [step] at H ⊢
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        infs_rel (p := P N) (q := P is.length) W le R e1
+        args_rel (p := P N) (q := P is.length) W le R e1
       generalize evals (eval (P N) k env) (fills N es) = r at args H
       cases r with
       | ok vs =>
-        obtain ⟨m, W', l, len, s⟩ := widA_seen T TA h k le vs.reverse e H
+        obtain ⟨m, W', l, len, s⟩ := widA_seen T TA call k le vs.reverse e H
         refine ⟨m, W', l, len, fun is W sub env' R => ?_⟩
         have args := args is env' W R
         dsimp only
@@ -457,9 +487,9 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
       | some s => if n = 0 then none else widAll (fun _ => widB fs ts n (s :: Γ) a) vs
       | none => none
     | .arms bs => widAll (widB fs ts n Γ) bs
-    | .call f es => match infs (inf n Γ) es, nth ts f with
-      | some ss, some b => widB fs ts n ss.reverse b
-      | _, _ => none
+    | .call f es => match nth ts f with
+      | some b => withArgs n Γ es fun ss => widB fs ts n ss.reverse b
+      | none => none
     | _ => none
 
 theorem join_idle {a b : Run} (h : a.join b = .done [] false) : a = .done [] false ∧ b = .done [] false := by
@@ -636,7 +666,8 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       exact s b mb
     · rename_i f es
       split at h <;> try cases h
-      rename_i ss b e1 e2
+      rename_i b e2
+      obtain ⟨ss, e1, call⟩ := withArgs_spec h
       have step : ∀ M e, run (P M) (k + 1) e (fillA M (.call f es)) =
           Run.after (evals (eval (P M) k e) (fills M es)) fun vs => run (P M) k vs.reverse (fillA M b) := fun M e => by
         simp only [fillA, runAt, runStep, rnCall, TA, nth_fillAs e2]
@@ -646,11 +677,11 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         rfl
       simp only [step] at H ⊢
       have args : ∀ is env', Win N is → RelAll N is Γ env env' → _ := fun is env' W R =>
-        infs_rel (p := P N) (q := P is.length) W le R e1
+        args_rel (p := P N) (q := P is.length) W le R e1
       generalize evals (eval (P N) k env) (fills N es) = r at args H
       cases r with
       | ok vs =>
-        obtain ⟨m, W', l, len, s⟩ := widB_seen T TA h k le vs.reverse H
+        obtain ⟨m, W', l, len, s⟩ := widB_seen T TA call k le vs.reverse H
         refine ⟨m, W', l, len, fun is W sub env' R => ?_⟩
         have args := args is env' W R
         dsimp only

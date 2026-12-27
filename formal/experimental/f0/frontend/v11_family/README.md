@@ -168,6 +168,21 @@ color set stays fixed. Letting another station’s readiness bypass the guard
 allows a finished batch to lack its base color. This rule does not apply
 to a powerset that grows with the population.
 
+### Passing values to actions
+
+Action arguments can include constructors such as `Some(t)` and `None`.
+When an expression does not specify its own shape, the checker tries
+shapes from the local context and Boolean. The same constructor tag may
+fit several shapes. A candidate works only if the argument checks at that
+shape and the callee checks with it in its frame. Lean checks the argument
+evaluations, including a fault or gap before the callee runs. Both the
+step and deadlock analyses use this rule.
+
+In `controls/tokens.spock`, the two token colors and the optional token
+share a constructor tag. An action records both grants and revocations.
+The `prove-cutoff` recipe rejects a copy where one operator can obtain a
+token on another operator's training.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression
