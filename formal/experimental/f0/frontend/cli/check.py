@@ -1681,6 +1681,7 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
         """Ranges of groups, each with ranges of parts."""
         top_weight = cert_nodes(top)
+        per_claim = SYM_PART_NODES // SYM_PART_CLAIMS
         joins, i = [], 0
         for a, (b, parts) in ranges:
             names = []
@@ -1688,7 +1689,10 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
                 for lo, hi, weight in reduction_ranges(groups[a:b], p, q, top_weight):
                     test = f"{run} {args} {a:d} {b:d} {lo:d} {hi:d}"
                     # Pairing the subdivisions would retain the same large reduction cache.
-                    family = name if (lo, hi) == (p, q) else None
+                    # Keep large fills separate unless recomputing the common run
+                    # would itself cost at least a full claim's share.
+                    share = top_weight > 0 and (weight <= per_claim or 2 * top_weight >= per_claim)
+                    family = name if share and (lo, hi) == (p, q) else None
                     names.append(theorem(f"{name}{i}", test, weight, family))
                     i += 1
             joins.append(neighbours(f"{run}_parts", names))
