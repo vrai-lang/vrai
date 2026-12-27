@@ -690,12 +690,18 @@ STEP_CLAIM = """theorem verified : StepStatementV11.Claim subject model scope% s
 # The same for a claim with the requests of `refines`. It is about the steps as well, whether or not the model has
 # step properties, so `plan["steps"]` holds too. `bound` is about everything and `step_bound` about the steps.
 MAPPED = "def mapped : RefineContext := mappedOf% stepped\n"
-MAP_BOUND = """theorem bound : BoundR subject model .finite scope mapped := ⟨kernel_rfl%, kernel_rfl%⟩
-theorem step_bound : BoundS subject model scope stepped := boundS_of_boundR bound
-"""
+MAP_STEPS = "theorem step_bound : BoundS subject model scope stepped := boundS_of_boundR bound\n"
+MAP_BOUND = "theorem bound : BoundR subject model .finite scope mapped := ⟨kernel_rfl%, kernel_rfl%⟩\n" + MAP_STEPS
+# Both checks ask the reader to place the requests. On a slot closure the
+# outcome is already known, so the kernel can share the reduction of placed.
+MAP_SLOT_BOUND = """theorem mapSource : BoundR subject model .finite scope mapped ∧
+    RefineStatementV11.describes subject model .finite scope% slots% listing% standings% scope .safe = true :=
+  ⟨⟨kernel_rfl%, kernel_rfl%⟩, kernel_rfl%⟩
+theorem bound : BoundR subject model .finite scope mapped := mapSource.1
+""" + MAP_STEPS
 MAP_CLAIM = """theorem verified : RefineStatementV11.Claim subject model .finite scope% slots% listing% standings%
     (RefineStatementV11.pendingOf subject model .finite ({outcome})) ({outcome}) :=
-  RefineStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+  RefineStatementV11.claim (coverage := scope) {description} ({proof})
 """
 OPENS = "theorem opens : opensAll mapped = true := kernel_rfl%\n"
 # The same for a claim that decides a property. It is about the steps and the requests as well, of which there may be
@@ -871,7 +877,8 @@ def claimed(plan: dict, outcome: str, proof: str) -> str:
     claim = (BEHAVIOR_CLAIM if plan["behavior"] else FAIR_CLAIM if plan["fair"] else JUDGED_CLAIM if plan["temporal"] else
              PAST_CLAIM if plan["past"] else BRANCH_CLAIM if plan["branching"] else PROB_CLAIM if plan["chances"] else
              CONFINED_CLAIM if plan["confined"] else MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
-    text = claim.format(outcome=outcome, proof=proof)
+    description = "mapSource.2" if plan.get("route") in ("slots", "slotsC") else "kernel_rfl%"
+    text = claim.format(outcome=outcome, proof=proof, description=description)
     if plan["composed"]:
         placed = outcome
         for inner, at_ in PLACES:
@@ -897,7 +904,8 @@ def bounded(plan: dict, plain: str) -> str:
         return CONFINED_BOUND
     if plan["fair"]:
         return JUDGED_BOUND + FAIR_ALONE if plan["safe"] else FAIR_BOUND
-    return (JUDGED_BOUND if plan["temporal"] else MAP_BOUND if plan["maps"] else STEP_BOUND if plan["steps"] else
+    mapped = MAP_SLOT_BOUND if plan.get("route") in ("slots", "slotsC") else MAP_BOUND
+    return (JUDGED_BOUND if plan["temporal"] else mapped if plan["maps"] else STEP_BOUND if plan["steps"] else
             BOUND[True] if plan["constrained"] else plain)
 
 
