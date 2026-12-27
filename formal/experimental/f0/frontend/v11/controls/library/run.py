@@ -275,6 +275,18 @@ fn calc(n: Int) -> Option<Int> { Some(8 / (n - 2) + read()?) }
 fn read(n: Int) -> Option<u8> { if n == 3 { None } else { Some(n.to_u8()) } }
 fn calc(n: Int) -> Option<u8> { let value = 1 + read(n)?; Some(value) }
 """, "calc(self.n) == Some((self.n + 1).to_u8())", FALSE, None),
+    ("paired try preserves the first error and both success values", HELP + """
+fn calc(n: Int) -> Result<Int, Int> { Ok(low(n)? + low(n - 1)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok(3) } else { Err(self.n) })", SAFE, None),
+    ("paired try propagates only the second absence", HELP + """
+fn calc(n: Int) -> Option<Int> { let x = half(n * 2)? - half(n)?; Some(x) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("paired try skips the second fault after a missing value", HELP + """
+fn calc(n: Int) -> Option<Int> { Some(half(n)? + half(8 / (n - 3))?) }
+""", "calc(self.n).is_some() == (self.n != 3)", SAFE, None),
+    ("paired try evaluates a fault between payloads", HELP + """
+fn calc(n: Int) -> Option<Int> { Some(half(n)? / (n - 2) + half(n + 1)?) }
+""", "calc(self.n).is_none()", FAULT, None),
     ("nested try propagates an error payload", """
 fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
 fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }

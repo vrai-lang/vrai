@@ -1233,14 +1233,14 @@ private def plainOperand : Expr → Bool
 /-- Bindings evaluated before the fallible operand, that operand, and the
 expression to resume with its payload. Each strict right descent has a
 distinct remaining depth, so its binding cannot hide an earlier one. -/
-private def leadingTry : Nat → Expr → Option (List Stmt × Expr × Expr)
+private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Expr × Expr)
   | 0, _ => none
   | n + 1, .mk k s => do
     let follow := fun (a : Expr) (resume : Expr → ExprKind) => do
-      let (before, e, inner) ← leadingTry n a
+      let (before, e, inner) ← leadingTry id n a
       return (before, e, Expr.mk (resume inner) s)
     match k with
-    | .try_ e => return ([], e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .try_ e => return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
     | .tuple (a :: rest) => follow a fun x => .tuple (x :: rest)
     | .seq (a :: rest) => follow a fun x => .seq (x :: rest)
     | .set (a :: rest) => follow a fun x => .set (x :: rest)
@@ -1251,12 +1251,12 @@ private def leadingTry : Nat → Expr → Option (List Stmt × Expr × Expr)
       match op with
       | .and | .or | .implies =>
         let e ← guardedTry (n + 1) (.mk k s)
-        return ([], e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+        return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
       | _ =>
-        let (before, e, rhs) ← leadingTry n b
+        let (before, e, rhs) ← leadingTry id n b
         if plainOperand a then return (before, e, .mk (.binary op a rhs) s)
         let span := SourceSem.exprSpan a
-        let path : Path := ⟨[⟨"?" ++ toString n, span⟩], span⟩
+        let path : Path := ⟨[⟨id ++ "." ++ toString n, span⟩], span⟩
         let bind := Stmt.let_ (.mk (.path path) span) none a span
         return (bind :: before, e, .mk (.binary op (.mk (.path path) span) rhs) s)
     | .unary op a => follow a fun x => .unary op x
@@ -1268,31 +1268,26 @@ private def leadingTry : Nat → Expr → Option (List Stmt × Expr × Expr)
       follow a fun x => .call (.mk (.path p) u) (.mk none x :: args)
     | _ => none
 
-/-- Only the success arm runs the remaining statements after `let p = e?;`.
-The patterns resolve against the scrutinee type. For expressions use a
-payload binder and a constructor qualifier that source cannot spell, so
-no binding in scope can capture the generated references. -/
-private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
-  | [], tail => match leadingTry depth tail with
-    | none => ([], tail)
-    | some (before, e, body) => (before, tryMatch opt e body (SourceSem.exprSpan tail))
-  | .let_ p ann value u :: rest, tail =>
-    let (rest, tail) := early opt rest tail
-    match leadingTry depth value with
-    | none => (.let_ p ann value u :: rest, tail)
+/-- Peel one `?` at a time. The success arm may reach another `?` in the
+same expression. Give each payload and its earlier operands fresh names so
+the next match cannot capture them. Only success continues the expression. -/
+private def expandTry (opt : Bool) (s : Span) (finish : Expr → List Stmt × Expr) :
+    Nat → Expr → List Stmt × Expr
+  | 0, value => finish value
+  | n + 1, value =>
+    let id := "?" ++ toString n
+    match leadingTry id depth value with
+    | none => finish value
     | some (before, e, inner) =>
-      let inner := match opt, ann, value with
-        | false, some _, .mk (.try_ _) s =>
-          Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
-        | _, _, _ => inner
-      let body := Expr.mk (.block (.mk (.let_ p ann inner u :: rest) tail u)) u
-      (before, tryMatch opt e body u)
-  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
+      let (ss, tail) := expandTry opt s finish n inner
+      let body := if ss.isEmpty then tail else Expr.mk (.block (.mk ss tail s)) s
+      (before, tryMatch opt id e body s)
 where
-  tryMatch (opt : Bool) (e body : Expr) (s : Span) : Expr :=
-    let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
+  tryMatch (opt : Bool) (id : String) (e body : Expr) (s : Span) : Expr :=
+    let path : Path := ⟨[⟨id, s⟩], s⟩
+    let name : Expr := .mk (.path path) s
     let arm := fun (c : String) (body : Expr) =>
-      Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
+      Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path path) s]) s) body s
     let builtin := fun (ctor : String) => Expr.mk (.path ⟨[⟨"?", s⟩, ⟨ctor, s⟩], s⟩) s
     if opt then
       let absent : Path := ⟨[⟨"None", s⟩], s⟩
@@ -1300,6 +1295,19 @@ where
     else
       .mk (.match_ e [arm "Ok" body,
         arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
+
+private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
+  | [], tail => expandTry opt (SourceSem.exprSpan tail) (fun x => ([], x)) depth tail
+  | .let_ p ann value u :: rest, tail =>
+    let (rest, tail) := early opt rest tail
+    let finish := fun (inner : Expr) =>
+      let inner := match opt, ann, value with
+        | false, some _, .mk (.try_ _) s =>
+          Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
+        | _, _, _ => inner
+      (.let_ p ann inner u :: rest, tail)
+    expandTry opt u finish depth value
+  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
 
 private def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
   let .mk ss tail s := body

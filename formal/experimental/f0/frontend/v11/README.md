@@ -264,6 +264,7 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   ending in `?` also works under `&&`, `||` and `==>`, as in
   `Some(ready && read()?)`. For eager binary operators such as
   `+`, the reader evaluates computed left operands before the right-hand `?`.
+  In `Ok(first(n)? + second(n)?)`, only a successful first call reaches the second.
   In a callback with a declared `Option` or `Result` return type, the same
   forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,

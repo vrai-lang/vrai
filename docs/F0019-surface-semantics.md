@@ -647,12 +647,14 @@ bound. In `Some({read(n)? -> value(n)})`, a missing key returns `None`
 without evaluating `value(n)`. A `?` in a later element still gives
 no verdict.
 
-For eager binary operators, a single `?` can also occur on the right.
+For eager binary operators, `?` can occur on either or both sides.
 In `Some(8 / n + read(n)?)`, the division runs first. A zero divisor
 still faults even if the call would return `None`. The reader binds
 computed left operands in order before the match. Plain literals stay
 in the operation so `1 + read(n)?` can infer the width of `1` from
-the payload.
+the payload. In `Ok(first(n)? + second(n)?)`, success binds a fresh payload
+for each call. The first error returns immediately. If the left operand
+divides its payload by zero, that fault precedes the second call.
 
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
@@ -660,7 +662,7 @@ produces a successful false result without evaluating `b`. A true `b`
 produces a successful true result without calling `read`. Only the
 remaining path can propagate a missing value or error from `read`.
 Implication skips its right operand with a true result when its
-antecedent is false. This rule handles one `?` in the expression.
+antecedent is false. A `?` in the left operand runs before this test.
 
 The experimental reader applies these rules inside a literal callback
 with a declared `Option` or `Result` return type. The callback parameters
