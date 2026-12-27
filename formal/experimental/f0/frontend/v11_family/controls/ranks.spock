@@ -1,0 +1,32 @@
+// There must be a clearance above every worker level.
+type Worker;
+type Level = 0..=1;
+
+struct State {
+    level: Map<Worker, Level>,
+    ceiling: Level,
+}
+
+impl State {
+    action init() -> State {
+        State { level: {i -> 0 for i: Worker}, ceiling: 1 }
+    }
+
+    action next(self) -> State {
+        any i: Worker, j: Worker {
+            require i == j;
+            Self { ..self, level: self.level.update(i, 1).update(j, 0) }
+        }
+    }
+
+    fn clearance(self) -> Bool {
+        exists k in 0..=self.ceiling { all i: Worker { self.level[i] < k } }
+    }
+}
+
+model ranks {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::clearance];
+}

@@ -264,7 +264,9 @@ one deciding member as a witness.
 For a [fixed list](../formal/experimental/f0/frontend/v11_family/README.md#stopping-early-on-a-fixed-list),
 a deciding test suffices even when earlier answers can change,
 provided Lean checks that every test in the view returns a Boolean.
-The bounds for faults and gaps stay unchanged.
+The same argument covers [a computed range or ordered group](../formal/experimental/f0/frontend/v11_family/README.md#stopping-early-on-a-computed-list)
+when both views see the same list. The bounds for faults and gaps
+stay unchanged.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
