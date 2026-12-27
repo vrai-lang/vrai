@@ -830,6 +830,26 @@ class Exercise:
         self.rejected("other route", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
         assert "missing proof dependency F0.V11.Fast.safe" in (job / "Audit.log").read_text()
 
+        # A single-target slice still owes the last transition, even when
+        # a shortened hint would keep the slice in the same reduction.
+        text = COUNTER.format(step="if self.credit < 71 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        self.place("cycle.spock", text)
+        job, inputs = self.job("cycle-slots", "cycle.spock", "counter", self.home)
+        plan = json.loads((job / "plan.json").read_bytes())
+        assert plan["route"] == "slots" and plan["states"] == 65, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        file = job / "slots_00.json"
+        hints = json.loads(file.read_bytes())
+        assert len(hints["slots"]) == 16 and all(len(row) == 1 for row in hints["slots"])
+        hints["slots"][-1] = []
+        file.write_text(json.dumps(hints))
+        (job / "Part00.olean").unlink()
+        self.rejected("last single successor missing", "Part00 failed", check.compile_module,
+                      self.lean, self.lib, job, "Part00")
+        assert "(kernel)" in (job / "Part00.log").read_text()
+
     def held_slots(self) -> None:
         """The same within constraints, where slot 0 says that they rightly stop a step."""
         text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
