@@ -237,6 +237,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "computedIntMember",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require 1 in {2 - 1, 1 / (if self.on { 1 } else { 0 })}; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

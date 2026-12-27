@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def computedIntMember : Graph := graph% "computedIntMember"
+def computedIntMemberCtx := ((ready computedIntMember "toggle").get (by decide +kernel)).1
+
+theorem computedIntMember_translates : Translates computedIntMember "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedIntMember "toggle").get (by decide +kernel)) (by rfl')
+theorem computedIntMember_masked : SourceSem.step computedIntMemberCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem computedIntMember_fault : SourceSem.step computedIntMemberCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def computedFlagMember : Graph := graph% "computedFlagMember"
 def computedFlagMemberCtx := ((ready computedFlagMember "toggle").get (by decide +kernel)).1
 

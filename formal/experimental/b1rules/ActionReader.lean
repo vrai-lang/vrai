@@ -73,7 +73,7 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       let (v,left) ← Extension.read env [] true 127 a
       let (w,right) ← Extension.read env [] true 127 z
       guard (v.kind == w.kind)
-      guard (decide (v.kind = .int → plainInt a = true ∧ plainInt z = true))
+      guard (decide (v.kind = .int → Extension.plainInt a = true ∧ Extension.plainInt z = true))
       guard (decide (left.height ≤ 255))
       guard (decide (right.height ≤ 255))
       let bs ← Lex.extend env.vars ⟨x.text,x.span,v.kind⟩

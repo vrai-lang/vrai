@@ -1,4 +1,5 @@
 import ActionAssembly
+import ScalarExtension
 
 /- F0028 B1. One rule for each action form, over an arbitrary scalar
    reader. A new scalar operator needs only its own Emitted proof. The
@@ -305,31 +306,10 @@ theorem orderPair (a b : Int) :
     simp [h,notLt,Int.ne_of_lt h,Ne.symm (Int.ne_of_lt h),TypedTLA.dedupSorted,
       TypedTLA.sortVals,TypedTLA.insertSorted,lt]
 
--- A local can carry a range type. The source needs identical element
--- types to infer the binder, so only use forms that cannot return a range.
-def plainInt : Expr → Bool
-  | .mk (.int _) _ | .mk (.unary .neg _) _ => true
-  | .mk (.binary .add ..) _ | .mk (.binary .sub ..) _ | .mk (.binary .mul ..) _
-  | .mk (.binary .div ..) _ | .mk (.binary .rem ..) _ => true
-  | _ => false
-
-private theorem intType {n : Nat} (ok : plainInt e = true)
-    (ty : HasType .int (SourceSem.tyOf ctx (n+1) s.tys e)) :
-    SourceSem.tyOf ctx (n+1) s.tys e = some .int := by
-  generalize eq : SourceSem.tyOf ctx (n+1) s.tys e = t at ty ⊢
-  cases ty with
-  | int => rfl
-  | range lo hi =>
-    unfold plainInt at ok
-    split at ok <;> try contradiction
-    all_goals
-      simp only [SourceSem.tyOf] at eq
-      repeat' first | cases eq | split at eq
-
 theorem choosePair {x : Ident} {p q r k source sp a b ta tb u w kind}
     (h : Runtime (.method cs) env.vars ctx l s ρ)
     (step : Lex.extend env.vars ⟨x.text,x.span,kind⟩ = some (⟨x.text,x.span,kind⟩ :: env.vars))
-    (plain : kind = .int → plainInt a = true ∧ plainInt b = true)
+    (plain : kind = .int → Extension.plainInt a = true ∧ Extension.plainInt b = true)
     (first : Emitted (.method cs) ctx l env.vars a kind u 255 none ta)
     (second : Emitted (.method cs) ctx l env.vars b kind w 255 none tb)
     (body : BoundBody cs ctx hs d (push l x.text none)
@@ -360,7 +340,7 @@ theorem choosePair {x : Ident} {p q r k source sp a b ta tb u w kind}
       cases kind with
       | int =>
         obtain ⟨pa,pb⟩ := plain rfl
-        rw [intType pa ka,intType pb kb]
+        rw [Extension.intType pa ka,Extension.intType pb kb]
         rfl
       | record =>
         generalize SourceSem.tyOf ctx (n+1) s.tys a = y at ka

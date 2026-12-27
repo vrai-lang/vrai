@@ -65,71 +65,14 @@ private theorem restored (xs : List SourceSem.Val) :
     (SourceSem.Vals.ofList xs).toList = xs := by
   induction xs <;> simp_all [SourceSem.Vals.ofList,SourceSem.Vals.toList]
 
-private theorem literalSetResult {kind shape mode bs ctx l s ρ a u ta sp rhs term costs vs ws}
-    (x : Result mode bs ctx l s ρ a kind u ta)
-    (scalar : shapeOf kind = some shape)
-    (supported : ∀ n, SourceSem.support ctx s (n+2) (.mk (.binary .in_ a rhs) sp) = none)
-    (evidence : ∀ {Φ Γ}, Nonempty (Machine.ValueIn Φ Γ term (.set shape)))
-    (source : ∀ n, SourceSem.eval (n+2) ctx s rhs = .ok (.set (.ofList vs)))
-    (machine : ∀ depth δ env, Machine.Term.evalIn depth δ env term = .ok (.set ws))
-    (mem : ∀ {z w}, Same kind z w → (z ∈ vs ↔ w ∈ ws)) :
-    Result mode bs ctx l s ρ (.mk (.binary .in_ a rhs) sp)
-      .flag (node [u,node costs]) (.member ta term) := by
-  have fuel {n} (h : 2 * (node [u,node costs]).expanded ≤ n+1) :
-      2 * u.expanded ≤ n ∧ 2 ≤ n := by
-    simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
-      List.foldr_nil] at h
-    omega
-  constructor
-  · intro n hn
-    cases n with
-    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
-    | succ => exact .flag
-  · intro n hn
-    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by have := (fuel hn).2; omega⟩
-    exact supported k
-  · exact .inl rfl
-  · intro Γ scope Φ
-    obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
-    cases Option.some.inj (ht.symm.trans scalar)
-    obtain ⟨ys⟩ := evidence (Γ := Γ) (Φ := Φ)
-    exact ⟨.bool,rfl,⟨.member ev ys⟩⟩
-  · intro xs n hn depth δ
-    obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
-      change 2 * (1 + _) ≤ n at hn; omega⟩
-    obtain ⟨room,depthOK⟩ := fuel hn
-    obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
-    have run := x.run xs _ room depth δ
-    rw [SourceSem.eval,supported,Machine.Term.evalIn,machine]
-    simp only [source]
-    generalize SourceSem.eval (k+2) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at run ⊢
-    cases run with
-    | fault => exact .fault
-    | @ok z w same =>
-      have agree : decide (z ∈ (SourceSem.Vals.ofList vs).toList) = decide (w ∈ ws) := by
-        simp [restored,mem same]
-      change Related .flag (.ok (.bool (decide (z ∈ (SourceSem.Vals.ofList vs).toList))))
-        (.ok (.bool (decide (w ∈ ws))))
-      rw [agree]
-      exact .ok (.flag _)
-
-theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
-    (x : Result mode bs ctx l s ρ a .int u ta)
-    (hi : Lex.fits i = true) (hj : Lex.fits j = true) :
-    Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
-      .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
-  obtain ⟨vs,hc,mem⟩ := canon i j
-  exact literalSetResult x (shape := .int) rfl (fun _ => rfl) (pairEvidence i j p q)
-    (fun n => sourcePair hi hj hc ctx s n p q r) (machinePair hi hj p q)
-    (by intro z w same; cases same; simp [mem,TypedTLA.mem_canonSet])
-
 def flagPairTerm (i j : Bool) (p q : Span) : Machine.Term :=
   .insert (Flat.raw (.mk (.bool i) p)) (.singleton (Flat.raw (.mk (.bool j) q)))
 
-theorem flagMemberResult {mode bs ctx l s ρ a u ta b v tb c w tc r sp}
-    (x : Result mode bs ctx l s ρ a .flag u ta)
-    (y : Result mode bs ctx l s ρ b .flag v tb)
-    (z : Result mode bs ctx l s ρ c .flag w tc) :
+theorem memberResult {kind mode bs ctx l s ρ a u ta b v tb c w tc r sp}
+    (x : Result mode bs ctx l s ρ a kind u ta)
+    (y : Result mode bs ctx l s ρ b kind v tb)
+    (z : Result mode bs ctx l s ρ c kind w tc)
+    (plain : kind = .int → plainInt b = true ∧ plainInt c = true) :
     Result mode bs ctx l s ρ (.mk (.binary .in_ a (.mk (.set [b,c]) r)) sp)
       .flag (node [u,node [v,w]]) (.member ta (.insert tb (.singleton tc))) := by
   have room {n} (h : 2 * (node [u,node [v,w]]).expanded ≤ n+1) :
@@ -141,9 +84,21 @@ theorem flagMemberResult {mode bs ctx l s ρ a u ta b v tb c w tc r sp}
     have first := y.known n hb
     have second := z.known n hc
     simp only [SourceSem.support,SourceSem.tyOf,List.map_cons,List.map_nil]
-    generalize SourceSem.tyOf ctx n s.tys b = t at first ⊢
-    generalize SourceSem.tyOf ctx n s.tys c = t' at second ⊢
-    cases first; cases second; rfl
+    cases kind with
+    | int =>
+      cases n with
+      | zero => simp only [SourceSem.tyOf] at first; cases first
+      | succ n =>
+        obtain ⟨pb,pc⟩ := plain rfl
+        rw [intType pb first,intType pc second]
+        rfl
+    | record =>
+      generalize SourceSem.tyOf ctx n s.tys b = t at first
+      cases first
+    | flag =>
+      generalize SourceSem.tyOf ctx n s.tys b = t at first ⊢
+      generalize SourceSem.tyOf ctx n s.tys c = t' at second ⊢
+      cases first; cases second; rfl
   constructor
   · intro n hn
     cases n with
@@ -182,6 +137,20 @@ theorem flagMemberResult {mode bs ctx l s ρ a u ta b v tb c w tc r sp}
         | fault => exact .fault
         | ok second =>
           cases lhs with
+          | int i =>
+            cases first with
+            | int j =>
+              cases second with
+              | int k =>
+                obtain ⟨vs,hc,mem⟩ := canon j k
+                simp only [bind,SourceSem.Res.bind,pure,hc,restored]
+                change Related .flag (.ok (.bool (decide (SourceSem.Val.int i ∈ vs))))
+                  (.ok (.bool (decide (TypedTLA.Val.int i ∈ TypedTLA.canonSet [.int j,.int k]))))
+                have agree : decide (SourceSem.Val.int i ∈ vs) =
+                    decide (TypedTLA.Val.int i ∈ TypedTLA.canonSet [.int j,.int k]) := by
+                  simp [mem,TypedTLA.mem_canonSet]
+                rw [agree]
+                exact .ok (.flag _)
           | flag i =>
             cases first with
             | flag j =>
