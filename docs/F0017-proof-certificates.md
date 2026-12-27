@@ -439,6 +439,8 @@ For recursive predicates beginning with an equality on a parameter followed by a
 
 A helper that unions a set with new members and recurs on the union only when the set changed can add each possible member at most once. Experimental SMT can expand this pattern for at most eight concrete atoms or when every new element comes from a fixed nonempty inclusive range of up to eight integers. The latter requires projecting the first binder unchanged. It checks the final union even after exhausting all possible additions.
 
+An early return may precede the zero test when a countdown starts at the size of a set over at most 16 concrete atoms. The sort bounds the number of decrements. The actual set can be smaller, so each step retains its zero test until the upper bound reaches zero. The early return still runs on the last call.
+
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
