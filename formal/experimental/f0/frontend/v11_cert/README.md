@@ -69,8 +69,11 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   failing step, which the older format cannot hold. The [CLI](../cli/TASKS_W11C.md) uses it. `prove.py` does not.
 - `V11RefineFast`: the [CLI](../cli/TASKS_W12C.md) uses `refineslice` to share a single evaluation of
   `Program.look` per state between the closure, step properties and refinement maps. `Fast.Joint.covered` proves
-  all three premises of the existing `safeR` rule. A constraint can exclude a successor from the table.
-  The step properties and every map still have to hold on that raw step. Starts are checked separately.
+  all three premises of the existing `safeR` rule. On an unconstrained table the slots prove that every
+  target occurs in the table. `Covered.refines` uses the checks at those states to recover the target
+  checks after joining the slices. Each edge still has to map to a stutter or a spec step.
+  A constraint can exclude a successor from the table, so the full checks still run on those raw steps.
+  Starts are checked separately.
 - `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
   (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. On an unconstrained
   slot table the [CLI](../cli/TASKS_W14C.md) checks the transitions without repeating range and invariant checks.

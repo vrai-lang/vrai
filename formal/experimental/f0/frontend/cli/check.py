@@ -1184,8 +1184,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     if plan["maps"]:
         joins += OPENS
-        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.2.2" if held else
-                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.2.2")
+        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.refines" if held else
+                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.refines")
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
