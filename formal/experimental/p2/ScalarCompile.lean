@@ -113,8 +113,9 @@ private theorem derive
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
         | refine ⟨.eq ta tb,?_,comparisonResult .eq pa pb⟩
         | refine ⟨.negate (.eq ta tb),?_,comparisonResult .ne pa pb⟩
-        | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
-        | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
+        | refine ⟨.times ta tb,?_,arithmeticResult .mul pa pb⟩
+        | refine ⟨.quot ta tb,?_,arithmeticResult .div pa pb⟩
+        | refine ⟨.rem ta tb,?_,arithmeticResult .rem pa pb⟩
         | refine ⟨.conj ta tb,?_,shortCircuitResult .and pa pb⟩
         | refine ⟨.disj ta tb,?_,shortCircuitResult .or pa pb⟩
         | refine ⟨.implies ta tb,?_,shortCircuitResult .implies pa pb⟩

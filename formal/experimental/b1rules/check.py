@@ -118,6 +118,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("7 % self.a in {0, 1}", "self.b < 1 ==> 7 / self.a < 1"),
     ),
     (
+        "productGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.a * 9223372036854775807 > 0"),
+    ),
+    (
         "calls_order",
         HERE / "calls.spock",
         (CALLS, "any { self.flip(), self.bump(), self.bump() }"),
