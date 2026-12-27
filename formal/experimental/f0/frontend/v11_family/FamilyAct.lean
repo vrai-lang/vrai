@@ -153,19 +153,23 @@ def localShapes : List Sh → List Sh
   | s :: ss => fieldShapes s ++ localShapes ss
 end
 
-/-- Infer one shape from the local environment. Every literal must be its
-own view at that shape, and the body is checked at the very same shape. -/
-def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
-  (.bool :: localShapes Γ).find? fun s => vs.all s.still
+/-- A literal can fit several shapes. Try another when a candidate
+accepts the literals but does not support the body. -/
+def withFixed {α} (Γ : List Sh) (vs : List V) (check : Sh → Option α) : Option α :=
+  (.bool :: localShapes Γ).findSome? fun s => if vs.all s.still then check s else none
 
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
+private theorem withFixed_spec {α Γ vs} {check : Sh → Option α} {x}
+    (h : withFixed Γ vs check = some x) : ∃ s, vs.all s.still = true ∧ check s = some x := by
+  obtain ⟨s, _, hs⟩ := List.exists_of_findSome?_eq_some h
+  split at hs <;> try cases hs
+  exact ⟨s, by assumption, hs⟩
+
+theorem Seen.fixed {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = true)
     (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
     Seen N Γ env l fun is env' => Q is (v :: env') := by
   obtain ⟨k, js, e, len, show_⟩ := seen
   refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
-  unfold fixedChoice at choice
-  have all := List.find?_some choice
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp all v mem), r⟩
+  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp choice v mem), r⟩
 
 /-- Try the inferred shape first. If the argument does not determine its
 shape (e.g. a constructor), try local shapes, checking the whole call at
@@ -212,9 +216,7 @@ def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act →
           max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))⟩
       | _, _, _ => none
     | .any everyAtom a => (widA fs ts S n (.atom :: Γ) a).map fun w => ⟨w.to + 1, w.x + 1⟩
-    | .any (.lit (.list vs)) a => match fixedChoice Γ vs with
-      | some s => widA fs ts S n (s :: Γ) a
-      | none => none
+    | .any (.lit (.list vs)) a => withFixed Γ vs fun s => widA fs ts S n (s :: Γ) a
     | .arms bs => widArms (widA fs ts S n Γ) bs
     | .call f es => match nth ts f with
       | some b => withArgs n Γ es fun ss => widA fs ts S n ss.reverse b
@@ -395,8 +397,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       change Shown N is S (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) (atoms is.length)) e
       exact shown_runs (List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩) s
     · rename_i vs a
-      split at h <;> try cases h
-      rename_i s choice
+      obtain ⟨s, choice, h⟩ := withFixed_spec h
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by
         have : n ≠ 0 := by rintro rfl; cases h
         omega⟩
@@ -483,9 +484,8 @@ def widB (fs : List Core) (ts : List Act) : Nat → List Sh → Act → Option (
     | .any everyAtom a => match widB fs ts n (.atom :: Γ) a with
       | none | some (some (_ + 1)) => none
       | _ => some (some 0)
-    | .any (.lit (.list vs)) a => match fixedChoice Γ vs with
-      | some s => if n = 0 then none else widAll (fun _ => widB fs ts n (s :: Γ) a) vs
-      | none => none
+    | .any (.lit (.list vs)) a => withFixed Γ vs fun s =>
+      if n = 0 then none else widAll (fun _ => widB fs ts n (s :: Γ) a) vs
     | .arms bs => widAll (widB fs ts n Γ) bs
     | .call f es => match nth ts f with
       | some b => withArgs n Γ es fun ss => widB fs ts n ss.reverse b
@@ -642,8 +642,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       subst this
       exact s is W (fun _ h => by cases h) _ ⟨_, _, _, _, rfl, rfl, ⟨j, _, at_, rfl, rfl⟩, R⟩
     · rename_i vs a
-      split at h <;> try cases h
-      rename_i s choice
+      obtain ⟨s, choice, h⟩ := withFixed_spec h
       split at h <;> try cases h
       rename_i enough
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩

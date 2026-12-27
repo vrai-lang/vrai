@@ -158,7 +158,8 @@ a failed check at a small size even when that state is unreachable.
 An `any` over a literal list can choose the same value in every view. The
 checker tries Boolean and local field shapes and requires every value to be
 its own view at the selected shape (`Sh.still`). It then checks the body at
-that shape. A particular result, fault or gap needs only the witnesses of
+that shape. If the body fails to check, the checker tries the remaining
+shapes. A particular result, fault or gap needs only the witnesses of
 that alternative. To see that no choice has a step, Lean combines the
 witnesses for *all* the alternatives, including none for an empty list.
 
@@ -167,6 +168,11 @@ each station in `controls/palette.spock`. The station count varies. The
 color set stays fixed. Letting another station’s readiness bypass the guard
 allows a finished batch to lack its base color. This rule does not apply
 to a powerset that grows with the population.
+
+In [ports](controls/ports.spock) either permission also fits the first two
+tags of the status type. Updating the permission map requires the narrower
+shape. The same recipe checks that only ports with permission can activate
+and rejects a copy that lets a different port supply permission.
 
 ### Passing values to actions
 
