@@ -17,7 +17,9 @@ from validate import ALL, evaluate, unique
 
 def affected(changed):
     graph = {key: {p for entry, _ in pair for p in files(entry)} for key, pair in ALL.items()}
-    # Of the diagnostic suites only the registered fixtures count. Their probes and notes have no consumer here.
+    # The candidate checks reuse the middle suite's receipt validator.
+    if str(PAIRS / "middle/receipt_checks.py") in changed:
+        return list(ALL)
     borrowed = {p for paths in graph.values() for p in paths if p.startswith(str(PAIRS) + "/")}
     touched = {p for p in changed if p.startswith(str(HERE) + "/") or p in borrowed}
     # A collector, validator or policy edit can affect every request.
@@ -41,6 +43,7 @@ def selection():
 
 def run():
     from history import catalog_statuses, comparison, previous
+    from test_candidates import controls
 
     selected = json.loads(os.environ["SELECTED"])
     require(selected and selected == selection(), "stale selection")
@@ -53,6 +56,7 @@ def run():
     raw = HERE / "raw.json"
     data = json.loads(raw.read_text(), object_pairs_hook=unique)
     results = evaluate(data, head, selected)
+    controls(data["cases"])
     require(data["measurement"]["runner"] == os.environ["GITHUB_RUN_ID"], "wrong run")
     # The offline PR gate checks the old pilot against its fixtures. This
     # job must still collect new evidence when those fixtures have changed.

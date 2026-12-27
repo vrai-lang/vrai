@@ -5,10 +5,11 @@ import re
 import sys
 
 from cases import HERE
-from expansion import EXERCISES
+from expansion import CANDIDATES
+from measured import EXERCISES
 from history import history_lines, snapshot
 from inventory import inventory, require, symbols
-from validate import ALL, TARGET, evaluate, source_expression
+from validate import ALL, TARGET, evaluate, snapshot_cases, source_expression
 
 REPORT = Path("docs/research/language-coverage.md")
 STATEMENT = "../../formal/experimental/f0/frontend/statement_v11/"
@@ -25,7 +26,7 @@ WITNESSES = {
 
 def render(data):
     rows = inventory()
-    outcomes = evaluate(data, data["revision"], ALL)
+    outcomes = evaluate(data, data["revision"], snapshot_cases(data))
     require(ALL.keys() <= rows.keys() and all(rows[key][0] != "Excluded" for key in ALL), "missing exercise")
     metrics = data["measurement"]
     run = "Boat" if metrics["runner"] == "local" else "Hosted"
@@ -86,16 +87,19 @@ def render(data):
     ])
     for key, pair in data["cases"].items():
         status, cause = outcomes[key]
-        name = TARGET[key][1]
-        witness = WITNESSES[key] if key in WITNESSES else EXERCISES[key][2]
-        lines.extend(["", "### " + key, "", f"**{status}**. {rows[key][1]} (`{source_expression(name)}`). {cause}",
+        if key in CANDIDATES:
+            duty, witness = CANDIDATES[key].duty, CANDIDATES[key].witness
+        else:
+            duty = source_expression(TARGET[key][1])
+            witness = WITNESSES[key] if key in WITNESSES else EXERCISES[key][2]
+        lines.extend(["", "### " + key, "", f"**{status}**. {rows[key][1]} (`{duty}`). {cause}",
                       "", witness, "",
                       "| Source | Rust default / experimental | Ordinary | f0 |",
                       "|---|---|---|---|"])
         for case in pair:
             _, _, entry, _, model = case["command"]
             r = case["answer"][1]["result"]
-            engine = r.get("engine", "no certificate")
+            engine = r.get("engine", "stateless" if "assumptions" in r else "no certificate")
             claim = r.get("receipt", {}).get("statement")
             if claim:
                 engine += f" [`{claim}`]({STATEMENT}{claim.split('.')[0]}.lean)"

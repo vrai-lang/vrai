@@ -65,11 +65,25 @@ blocks merging stale evidence but can still produce a fresh artifact.
 Manual dispatch checks the live inventory and collects all pairs without
 requiring a replacement snapshot in advance.
 
-Sixteen pairs read their fixture from the [diagnostic suites](../language_pairs).
-An edit to such a fixture selects its pairs. The probes and the other fixtures
-there have no effect here. A diagnostic pair can join only if `validate.py`
-accepts it as it is. The callback and local function pairs have receipts that
-the shared judge rejects, and the validator has no rule yet for the other forms.
+The [live registry](expansion.py) extends the [registrations from the locked
+run](measured.py). The latter file is the original expansion.py, byte for byte.
+Only that historical run can use the earlier hash and pair set. A live full run
+requires the union. Adding a candidate leaves the historical report unchanged.
+
+Some pairs borrow fixtures from the [diagnostic suites](../language_pairs).
+The new registrations bind the source and its imports by hash so that an edit
+requires reviewing the reachable examples again. The [candidate checks](candidate_checks.py)
+compare the ordinary outcome and path with the requested duty, then check
+the statement, occurrence, scope, witness and final audit. They use the
+[middle suite receipt checks](../language_pairs/middle/receipt_checks.py)
+for compositions, ordinary refinement and two-state declaration checks.
+The fair refinement counterexample uses the diagnostic clause check.
+Stateless assumptions have no state trace or engine.
+
+The hosted job tests swapped receipts and changed verdicts on the same
+observations before writing its summary. Run `just -f hosted.just controls`
+to repeat those tests against raw.json without invoking either checker.
+A successful diagnostic pair does not update the snapshot or grant credit.
 
 Fixture edits select pairs by entry and imported files.
 Shared harness edits affect every pair. A changed implementation outside this
