@@ -153,6 +153,16 @@ predicate for all small states as before. A missing pair needs at most
 two witnesses. The projection lemma preserves both workers' views and
 whether the indices are equal. The replay size is independent of the cutoff.
 
+An invariant can need fewer witnesses than a transition. A failure of any
+clause survives in a view containing its witnesses, so Lean checks the clauses
+directly up to their maximum witness count, with a minimum of one worker.
+It still checks starts, successor closure, faults and requested deadlock
+freedom through the full cutoff. In `controls/relay.spock`, certification is
+a shared Boolean. One channel suffices to see its value. A send names two
+channels and a failed successor filter may need one more. The CLI recipe
+`prove-cutoff` also checks a copy that uses the receiver's test result in
+place of the sender's. This fails only with distinct channels.
+
 For `two_phase`, a missing view needs one witness in addition to the acting
 manager, and inconsistent decisions need two managers. The bound is two.
 `safe_every` lifts these checks to arbitrary positive `N` using the fact that

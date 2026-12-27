@@ -48,6 +48,8 @@ def main(binary: Path, group: str = "") -> None:
              "require exists other: Door { other in self.permitted };", 2),
             (meeting, "council", "Desk", "3", "one_speaker",
              "require !exists other: Desk { other in self.reserved };", "", 3),
+            (stages.with_name("relay.spock"), "relay", "Channel", "2", "certified",
+             "valid: self.tested[c]", "valid: self.tested[dest]", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
