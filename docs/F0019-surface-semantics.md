@@ -751,10 +751,12 @@ The experimental f0 reader uses the scalar indices of Spock's `text.rs`.
 A slice excludes its upper bound and faults on negative, reversed or
 out-of-bounds indices. Concatenation and substring tests keep scalars in
 order. The first different scalar decides a comparison. A proper prefix
-comes first. The reader keeps strings out of sets and map keys, whose
-internal list order compares lengths first. Only the byte operations encode
-UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
-including surrogates.
+comes first. To preserve this order in sets and map keys, the reader stores
+each string as constructor zero with one field per scalar. Constructor fields
+compare in order, so `"ab"` precedes `"z"`. A sequence of characters still
+compares by length first. Only the byte operations encode UTF-8.
+`Char::from_code` returns `None` outside the Unicode scalar range, including
+surrogates.
 
 In the experimental reader, an alias such as `type Char = 0..SIZE;` names
 the range in type annotations. Character literals remain Unicode scalars
