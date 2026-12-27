@@ -1,0 +1,41 @@
+// Each holder may advance only to the limit recorded for that holder.
+type Holder;
+type Level = 0..=1;
+
+struct State {
+    ceiling: Map<Holder, Level>,
+    reached: Map<Holder, -1..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            ceiling: {h -> 0 for h: Holder},
+            reached: {h -> -1 for h: Holder},
+        }
+    }
+
+    action next(self) -> State {
+        any i: Holder, j: Holder {
+            any {
+                Self { ..self, ceiling: self.ceiling.update(i, 1) },
+                {
+                    require self.ceiling[i] > 0 && self.reached[j] < 1;
+                    require self.ceiling[j] >= 1;
+                    Self { ..self, reached: self.reached.update(j, 1) }
+                },
+            }
+        }
+    }
+
+    fn respects_limit(self) -> Bool {
+        all h: Holder { self.reached[h] <= self.ceiling[h] }
+    }
+}
+
+model ceilings {
+    type Holder = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::respects_limit];
+}

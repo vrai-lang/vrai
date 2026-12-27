@@ -289,6 +289,13 @@ checks both endpoints and proves that every value in the inferred
 interval is a member of the expected interval. The test widens the
 choice past each end in turn and checks that both writes fail.
 
+Order comparisons can use two different intervals or a literal.
+In [ceilings](controls/ceilings.spock), the reached level starts
+at `-1` and must stay at or below the holder's ceiling. Each operand
+keeps its integer value in the view, so Lean can use the source
+comparison directly. The negative control consults another
+holder's ceiling.
+
 ### Sets of tuples with bounds
 
 A [stamp](controls/stamps.spock) pairs a level with a holder.

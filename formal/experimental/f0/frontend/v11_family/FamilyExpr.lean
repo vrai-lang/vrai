@@ -288,6 +288,12 @@ def setHint (i : Core → Option Sh) (a : Core) : Option Sh :=
     | .op _ [x, y] => i x <|> i y
     | _ => none
 
+/-- The operands can have different intervals. Always check both expressions
+against their candidate shapes, including an integer literal. -/
+def intHint (i : Core → Option Sh) : Core → Option Sh
+  | .lit (.int n) => some (.range n n)
+  | e => i e
+
 def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o : Op) (es : List Core) (S : Sh) : Bool :=
   match o, es, S with
   | .put, [m, k, x], .table s => c m (.table s) && (c k .atom && c x s)
@@ -304,6 +310,9 @@ def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o :
     | _ => false
   | .not, [a], .bool => c a .bool
   | .eq, [a, b], .bool | .ne, [a, b], .bool => chkEq c i a b
+  | .rel _, [a, b], .bool => match intHint i a, intHint i b with
+    | some (.range l h), some (.range x y) => c a (.range l h) && c b (.range x y)
+    | _, _ => false
   | .mem, [a, b], .bool => chkMem c i a b
   -- A map that gives each atom the same value.
   | .toMap, [.collect everyAtom (.list [.con 0 [.var 0, .lit v]])], .table s => deep && s.still v
@@ -661,6 +670,14 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
   · rename_i a b
     obtain ⟨s, f, x, y⟩ := equal h
     exact two a b _ _ x y fun v w v' w' r r' => ⟨!v.same v', rfl, by rw [same_eq (comparable_eq W f r r')]⟩
+  · rename_i op a b
+    split at h <;> try cases h
+    obtain ⟨aok, bok⟩ := Bool.and_eq_true_iff.mp h
+    refine two a b _ _ (see aok) (see bok) ?_
+    rintro v _ w _ ⟨rfl, mv⟩ ⟨rfl, mw⟩
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp mv
+    obtain ⟨_, _, rfl⟩ := List.mem_map.mp mw
+    exact ⟨_, rfl, rfl⟩
   · rename_i a b
     have done : ∀ s, SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)) →
         SameR (Rel N is (.set s)) (eval p k env (fill N b)) (eval q k env' (fill is.length b)) →
