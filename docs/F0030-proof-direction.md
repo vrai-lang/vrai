@@ -244,7 +244,9 @@ count. The `prove-cutoff` recipe rejects writes past either endpoint,
 even when the authored invariant would allow them. For [sets of tuples](../formal/experimental/f0/frontend/v11_family/README.md#sets-of-tuples-with-bounds)
 it checks every member, including those that disappear in a smaller view.
 A value from a narrower integer interval also fits a wider one if both
-endpoint checks pass. The choice of values stays unchanged.
+endpoint checks pass. The choice of values stays unchanged. Order
+comparisons also work across different intervals because views
+preserve both integers.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
