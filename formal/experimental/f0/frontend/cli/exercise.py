@@ -1921,6 +1921,52 @@ fn tried(x: Int) -> Option<Bool> { if seen(x)? == x { Some(true) } else { None }
                       self.lean, self.lib, blocked, inputs)
         assert "(kernel)" in (blocked / "Part11.log").read_text()
 
+        # Each source has eight distinct targets, twice each. Even the
+        # last target must meet the property, and every duplicate needs a slot.
+        wide = """
+struct State { credit: Int }
+impl State {
+    action init() -> State { State { credit: 0 } }
+    action next(self) -> State {
+        any i in 0..16 { State { credit: (self.credit + (i % 8)) % 33 } }
+    }
+    fn same(self) -> State { self }
+    fn fits(self, other: State) -> Bool { other.credit < 33 }
+}
+spec moves { init = State::init; next = State::next; }
+model counter {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::fits];
+    refines = [moves via State::same];
+}
+"""
+        self.place("targets.spock", wide)
+        valid, inputs = self.job("targets", "targets.spock", "counter", self.home)
+        plan = json.loads((valid / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["listedSteps"] and plan["maps"], plan
+        (valid / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        check.prove(self.lean, self.lib, valid, inputs)
+        assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full"
+        self.place("last.spock", wide.replace("other.credit < 33", "other.credit != (self.credit + 7) % 33"))
+        bad, _ = self.job("last-target", "last.spock", "counter", self.home, propose=False)
+        for file in ("cert.json", "plan.json", "slots_0.json", "Subject.lean", "Part0.lean"):
+            shutil.copyfile(valid / file, bad / file)
+        check.compile_module(self.lean, self.lib, bad, "Subject")
+        self.rejected("last target breaks step property", "Part0 failed", check.compile_module,
+                      self.lean, self.lib, bad, "Part0")
+        assert "(kernel)" in (bad / "Part0.log").read_text()
+        slots = valid / "slots_0.json"
+        hints = json.loads(slots.read_text())
+        row = hints["slots"][0]
+        assert len(row) == 16 and row[:8] == row[8:]
+        row.pop()
+        slots.write_text(json.dumps(hints))
+        (valid / "Part0.olean").unlink()
+        self.rejected("missing duplicate slot", "Part0 failed", check.compile_module,
+                      self.lean, self.lib, valid, "Part0")
+        assert "(kernel)" in (valid / "Part0.log").read_text()
+
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
         job, inputs = self.job("step-slices", BARRIER, "six")

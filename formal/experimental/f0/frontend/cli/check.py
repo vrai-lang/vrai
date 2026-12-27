@@ -1318,6 +1318,9 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     if plan["maps"]:
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
+        if not held and plan["listedSteps"]:
+            # A single source may have many expensive step properties per successor.
+            table_cmd, verb = "tablec", "refineslice listed"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"

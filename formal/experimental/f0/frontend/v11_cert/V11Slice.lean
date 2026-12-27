@@ -155,8 +155,12 @@ def separator (at_ : String) : Option String :=
 private def isTrue (e : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) e (mkConst ``true)
 
 /-- `Eq.refl` for `e = true`. Whether it holds is left to the kernel's check of the theorem. -/
-private def reduces (e : Expr) : Expr :=
+def reduces (e : Expr) : Expr :=
   mkApp2 (mkConst ``id [0]) (isTrue e) (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true))
+
+def proveReduction (name : Name) (e : Expr) : CommandElabM Expr := do
+  liftCoreM <| addDecl <| .thmDecl { name, type := isTrue e, value := reduces e, levelParams := [] }
+  return mkConst name
 
 /-! A single transition may itself enumerate a large domain. Split runs before
 checking the constraints on their targets. All results below are suggestions:
@@ -325,7 +329,8 @@ partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result :
 
 end Branch
 
-def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none) : CommandElabM Unit := do
+def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none)
+    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none) : CommandElabM Unit := do
   let hints ← readHints path
   let context := k.context.toArray.push (mkConst (piece "t" ""))
   let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
@@ -347,6 +352,9 @@ def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := non
         let good := reduces (mkAppN (mkConst ``Branch.check) args)
         return ← prove "s" at_ (mkAppN (mkConst k.claim) here)
           (mkAppN (mkConst ``Branch.checked) (args ++ #[r.proof, good]))
+    if let some split := wide then
+      if ns.length > grain then
+        return ← prove "s" at_ (mkAppN (mkConst k.claim) here) (← split (piece "targets" at_) here ns)
     let args := here.push (toExpr ns)
     prove "s" at_ (mkAppN (mkConst k.claim) here) <|
       mkAppN (mkConst k.sound) (args.push (reduces (mkAppN (mkConst k.check) args)))
