@@ -1101,11 +1101,26 @@ def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (ar
     T (Expr × List (Arm × Option Expr)) := do
   let e ← go c ls none e
   let t ← c.infer ls none e
-  let rows ← arms.mapM fun (.mk p b s, g) => do
+  let read := fun (want : Option Ty) (row : Arm × Option Expr) => do
+    let (.mk p b s, g) := row
     let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth t p)
-    let ls := bindAll bs ls
-    pure (Arm.mk p (← go c ls hint b) s, ← g.mapM (go c ls (some .bool)))
-  return (e, rows)
+    let inner := bindAll bs ls
+    let body ← go c inner want b
+    return ((Arm.mk p body s, ← g.mapM (go c inner (some .bool))), inner)
+  let body := fun (row : Arm × Option Expr) => match row.1 with | .mk _ b _ => b
+  let visit := fun (want : Option Ty) (rows : List (Arm × Option Expr)) =>
+    rows.mapM fun row => do return (← read want row).1
+  if hint.isSome || arms.all (fun row => every c.free.unnamed deep (.expr (body row))) then
+    return (e, ← visit hint arms)
+  -- Infer the first independent body with its own pattern in scope.
+  -- Only its result type is available to the other arms.
+  let (before, rest) := arms.span (needsContext depth ∘ body)
+  let first :: after := rest | return (e, ← visit none arms)
+  let (first, inner) ← read none first
+  let want := match (elaborator elabFuel (← c.env)).inf inner none (body first) with
+    | .ok (_, u) => some (sibling depth u)
+    | _ => none
+  return (e, (← visit want before) ++ first :: (← visit want after))
 
 def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
   | .mk k s => do
