@@ -602,6 +602,11 @@ The reader evaluates a map once and visits its entries in key order.
 and `all` take the key first and the corresponding value second. As in
 Spock, `any` and `all` stop at the first decisive entry.
 
+The experimental f0 reader resolves a bare pattern as a constructor
+only when matching a variant. On other types the name binds a value,
+unless it names a declared uppercase constructor. Qualified paths
+cannot introduce bindings.
+
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
 `-128i8` fits and the outer negation in `-(-128i8)` remains a checked

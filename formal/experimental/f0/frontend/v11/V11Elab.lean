@@ -529,6 +529,18 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
       unless ts.length == ps.length do no "pattern arity" s
       let rs ← (ts.zip ps).mapM fun (t, p) => pattern env n t p
       pure (rs.map (·.1), rs.flatMap (·.2))
+    -- Spock only resolves constructor patterns against variant types. On
+    -- other types a bare name binds, except for declared uppercase constructors.
+    if let .path ⟨[x], _⟩ := k then
+      let variant := match t with
+        | .opt _ | .res .. => true
+        | .data i => match nth env.decls i with | some (_, .variant _) => true | _ => false
+        | _ => false
+      unless variant do
+        if x.text.toList.head?.any Char.isUpper && env.decls.any (fun
+            | (_, .variant cs) => cs.any (·.name.text == x.text)
+            | _ => false) then no "constructor of another type" s
+        return (.plain .bind, [(x.text, t)])
     match k with
     | .wild => pure (.plain .wild, [])
     | .bool b => match t with | .bool => pure (.plain (.lit (.bool b)), []) | _ => no "pattern type" s
