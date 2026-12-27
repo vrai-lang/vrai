@@ -2384,6 +2384,11 @@ def check(request: dict, digest: str | None = None) -> dict:
         other = ordinary()
         if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
             return other
+    # Select loads the same source before reading any proposal. A module
+    # resolution failure cannot be repaired by a different certificate.
+    if (other is not None and other["status"] == "unverified"
+            and other["reason"].startswith("unsupported source: modules: ")):
+        return hinting(other, request)
     try:
         induction, violated = induced(lean, lib, request, digest)
     except STOPPED as error:
