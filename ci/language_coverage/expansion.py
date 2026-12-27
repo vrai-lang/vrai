@@ -148,6 +148,8 @@ EXERCISES = {
     "method.result.map": ("variants", "mapped_success", "Mapping adds 4 on success and preserves the error at 1. The jump produces Ok(6)."),
     "method.result.map_err": ("variants", "mapped_error", "Mapping preserves success at 0 and converts error 1 to 5. Error 2 becomes 6."),
     "method.result.and_then": ("variants", "chained_attempt", "At 0 the callback fails with 1. At 1 the original error survives. At 2 the callback succeeds."),
+    "setting.deadlock": ("stops", "within_limit", "Disabling deadlock allows the stop at 1. Stopping at 2 still breaks the invariant."),
+    "setting.terminal": ("stops", "no_overshoot", "Both destinations are terminal and have no exit. The invariant holds at 1 and fails at 2."),
 }
 
 
