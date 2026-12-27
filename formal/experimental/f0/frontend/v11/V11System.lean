@@ -54,9 +54,153 @@ theorem coverageOf_eq (c : F0.Canonical.Context) : coverageOf c.plan = c.coverag
 
 /-! ## The environment -/
 
+namespace Specialize
+
+/-! ## Walking a tree
+
+One function lists the parts of a node. There is no default case, so a new constructor cannot be passed over. -/
+
+inductive Node where
+  | type (t : TypeExpr)
+  | expr (e : Expr)
+  | localClosure (e : Expr)
+  | pattern (p : Pattern)
+
+def ofArg : Arg → Node
+  | .mk _ e => .expr e
+
+def ofBinder : Binder → List Node
+  | .mk p (.in_ e) _ => [.pattern p, .expr e]
+  | .mk p (.type t) _ => [.pattern p, .type t]
+
+def ofStmt : Stmt → List Node
+  | .let_ p none e@(.mk (.lambda .fn ..) _) _
+  | .let_ p none e@(.mk (.closure ..) _) _ => [.pattern p, .localClosure e]
+  | .let_ p t e _ => .pattern p :: t.toList.map .type ++ [.expr e]
+  | .require e _ => [.expr e]
+  | .requireLet p e _ => [.pattern p, .expr e]
+
+def ofBlock : Block → List Node
+  | .mk ss e _ => ss.flatMap ofStmt ++ [.expr e]
+
+def ofArm : Arm → List Node
+  | .mk p e _ => [.pattern p, .expr e]
+
+def ofParam : Param → Node
+  | .mk _ t _ => .type t
+
+def parts : Node → List Node
+  | .type (.mk k _) => match k with
+    | .path _ ts | .anyTrait _ ts | .tuple ts => ts.map .type
+    | .fnType ts t => ts.map .type ++ [.type t]
+    | .range a b _ => [.expr a, .expr b]
+  | .pattern (.mk k _) => match k with
+    | .wild | .path _ | .int _ | .bitVec _ | .bool _ => []
+    | .positional _ ps | .tuple ps | .or ps => ps.map .pattern
+    | .named _ fs _ => fs.filterMap fun (_, p) => p.map .pattern
+  | .expr (.mk k _) | .localClosure (.mk k _) => match k with
+    | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue
+    | .hole => []
+    | .genericPath _ ts _ => ts.map .type
+    | .tuple xs | .set xs | .seq xs => xs.map .expr
+    | .setOf v bs f | .seqOf v bs f => .expr v :: bs.flatMap ofBinder ++ f.toList.map .expr
+    | .map xs => xs.flatMap fun (a, b) => [.expr a, .expr b]
+    | .mapOf a b bs => .expr a :: .expr b :: bs.flatMap ofBinder
+    | .struct _ ts fs base => ts.map .type ++ fs.filterMap (fun (_, e) => e.map .expr) ++
+        base.toList.map .expr
+    | .call f xs => .expr f :: xs.map ofArg
+    | .method r _ xs => .expr r :: xs.map ofArg
+    | .field e _ | .component e _ _ | .unary _ e | .try_ e => [.expr e]
+    | .index a b | .binary _ a b | .range a b _ => [.expr a, .expr b]
+    | .if_ c t e => .expr c :: ofBlock t ++ e.toList.map .expr
+    | .match_ e as => .expr e :: as.flatMap ofArm
+    | .guardedMatch e as => .expr e :: as.flatMap fun (a, g) => ofArm a ++ g.toList.map .expr
+    | .block b | .within _ b => ofBlock b
+    | .quant _ bs b | .any bs (.block b) => bs.flatMap ofBinder ++ ofBlock b
+    | .any bs (.arms es) => bs.flatMap ofBinder ++ es.map .expr
+    | .random _ e b => .expr e :: ofBlock b
+    | .closure ps e => ps.map ofParam ++ [.expr e]
+    | .lambda _ ps t e => ps.flatMap (fun | .mk p t _ => .pattern p :: t.toList.map .type) ++
+        t.toList.map .type ++ [.expr e]
+
+def ofFn (f : FnItem) : List Node := f.params.map ofParam ++ .type f.ret :: ofBlock f.body
+
+def ofDecls (fs : List FieldDecl) : List Node := fs.map (.type ·.ty)
+
+def ofEntry : ModelEntry → List Node
+  | .const _ e _ | .set _ e _ => [.expr e]
+  | .type _ ts t _ => .type t :: ts.map .type
+  | .atoms .. | .spec .. | .refines .. => []
+
+/-- The nodes of a declaration that is no function. -/
+def ofItem : Item → List Node
+  | .const c => .type c.ty :: c.value.toList.map .expr
+  | .type t => match t.def_ with
+    | .atoms => []
+    | .alias t => [.type t]
+    | .variant cs => cs.flatMap fun c => match c.payload with
+      | .none => []
+      | .positional ts => ts.map .type
+      | .named fs => ofDecls fs
+  | .struct s => ofDecls s.fields ++ s.derived.flatMap ofFn
+  | .model m => m.entries.flatMap ofEntry
+  | .spec s => s.entries.flatMap ofEntry
+  | .impl i => i.items.flatMap ofFn
+  | .fn f => ofFn f
+  | .trait t => t.items.flatMap (fun m => .type m.ret :: m.params.map ofParam) ++ t.laws.flatMap ofFn
+  | .interface i => i.ops.flatMap fun m => .type m.ret :: m.params.map ofParam
+  | .test _ | .use _ => []
+
+def substType (subst : List (String × TypeExpr)) : Nat → TypeExpr → TypeExpr
+  | 0, t => t
+  | n + 1, .mk k s =>
+    let go := substType subst n
+    match k with
+    | .path ⟨[x], a⟩ [] => match lookup x.text subst with
+      | some t => t
+      | none => .mk (.path ⟨[x], a⟩ []) s
+    | .path p ts => .mk (.path p (ts.map go)) s
+    | .tuple ts => .mk (.tuple (ts.map go)) s
+    | .fnType ts t => .mk (.fnType (ts.map go) (go t)) s
+    | k => .mk k s
+
+/-- Walk the same nodes as function specialization, keeping the type annotations. -/
+def writtenTypes : Nat → Node → List TypeExpr
+  | 0, _ => []
+  | n + 1, x =>
+    let rest := (parts x).flatMap (writtenTypes n)
+    match x with
+    | .type t => t :: rest
+    | _ => rest
+
+end Specialize
+
+/-- Written applications of a declaration, in source order and without duplicates. -/
+def writtenInstances (items : List Item) (owner : String) (arity : Nat) :
+    List (String × List TypeExpr) := Id.run do
+  let mut rows : List (String × List TypeExpr) := []
+  for item in items do
+    for t in (Specialize.ofItem item).flatMap (Specialize.writtenTypes depth) do
+      let .mk (.path ⟨[x], _⟩ ts) _ := t | continue
+      unless x.text == owner && ts.length == arity do continue
+      let some name := instanceType depth t | continue
+      if rows.any (·.1 == name) then continue
+      rows := (name, ts) :: rows
+  return rows.reverse
+
+/-- Substitute the arguments before building the ordinary table of payloads and range checks. -/
+def dataInstances (items : List Item) (owner : Ident) (ps : List Ident)
+    (make : List (String × TypeExpr) → Decl) : M (List (String × Decl)) := do
+  unless distinct (ps.map (·.text)) && !builtinTypes.contains owner.text do
+    no "generic declaration" owner.span
+  return (writtenInstances items owner.text ps.length).map fun (name, ts) =>
+    (name, make ((ps.map (·.text)).zip ts))
+
 def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl)) := do
   let rows ← items.mapM fun
     | .struct ⟨n, [], fs, _, _⟩ => pure [(n.text, Decl.struct fs)]
+    | .struct r => dataInstances items r.name r.typeParams fun sub =>
+        .struct (r.fields.map fun f => { f with ty := Specialize.substType sub depth f.ty })
     | .type ⟨n, [], .variant cs, _⟩ => pure [(n.text, Decl.variant cs)]
     | .type ⟨n, [], .atoms, s⟩ =>
       match es.filterMap fun | .atoms t xs _ => if t.text == n.text then some xs else none | _ => none with
@@ -68,13 +212,38 @@ def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl
 def aliasesOf (items : List Item) : List (String × TypeExpr) :=
   items.filterMap fun | .type ⟨n, [], .alias t, _⟩ => some (n.text, t) | _ => none
 
+/-- An unbounded inherent impl over distinct parameters has one method
+signature for every written receiver type. A body that itself needs type
+substitution is outside this fragment. Never resolve its parameters globally. -/
+def instanceMethods (items : List Item) (i : ImplItem) : List Callable := Id.run do
+  let ps := i.typeParams.map (·.text)
+  unless i.traitPath.isNone && i.bounds.isEmpty && i.traitArgs.isEmpty &&
+      !ps.isEmpty && distinct ps && ps.length == i.tyArgs.length do return []
+  let mut vars : List String := []
+  for arg in i.tyArgs do
+    let .mk (.path ⟨[x], _⟩ []) _ := arg | return []
+    unless ps.contains x.text && !vars.contains x.text do return []
+    vars := x.text :: vars
+  let mut out : List Callable := []
+  for (name, ts) in writtenInstances items i.ty.text ps.length do
+    let sub := Specialize.substType (vars.reverse.zip ts) depth
+    for f in i.items do
+      unless f.kind == .fn && f.typeParams.isEmpty do continue
+      let annotations := (Specialize.ofBlock f.body).flatMap (Specialize.writtenTypes depth)
+      if annotations.any (fun | .mk (.path ⟨[x], _⟩ _) _ => ps.contains x.text | _ => false) then
+        continue
+      let params := f.params.map fun (.mk x t s) => Param.mk x (sub t) s
+      out := ⟨name, { f with params, ret := sub f.ret }⟩ :: out
+  return out.reverse
+
 def callablesOf (action : Bool) (items : List Item) : List Callable :=
   let want := fun (f : FnItem) => match f.kind with
     | .action => action
     | .fn => !action
   items.flatMap fun
     | .impl i => if i.traitPath.isNone && i.typeParams.isEmpty && i.tyArgs.isEmpty then
-        (i.items.filter want).map (⟨i.ty.text, ·⟩) else []
+        (i.items.filter want).map (⟨i.ty.text, ·⟩)
+      else if action then [] else instanceMethods items i
     | .struct s => if !action && s.typeParams.isEmpty then
         (s.derived.filter want).map (⟨s.name.text, ·⟩) else []
     | .fn f => if want f then [⟨"", f⟩] else []

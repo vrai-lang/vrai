@@ -608,6 +608,11 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+For an inherent impl over distinct, unconstrained type parameters, the
+experimental f0 reader specializes method signatures for written receiver
+types. It substitutes type arguments by position in the receiver pattern.
+Method bodies requiring substitution in local annotations remain unsupported.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
