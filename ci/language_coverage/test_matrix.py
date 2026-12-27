@@ -167,6 +167,12 @@ class Refresh(unittest.TestCase):
         self.assertEqual(affected([str(HERE / "run.py")]), list(ALL))
         self.assertEqual(affected(["spock/examples/retry_delivery.spock", str(HERE / "README.md")]), [])
 
+    def test_transitive_and_shared_imports_select_their_consumers(self):
+        self.assertEqual(affected([str(HERE / "bridge.spock")]), ["transitive-import"])
+        self.assertCountEqual(affected([str(HERE / "limits.spock")]), [
+            "Item.Use", "UseImports.Glob", "UseImports.List", "renamed-module", "transitive-import",
+        ])
+
     def test_retired_ids_are_not_regressions(self):
         delta = comparison({"a": "checked", "b": "checked", "c": "partial"},
                            {"a": "partial", "c": "partial", "d": "checked"})
