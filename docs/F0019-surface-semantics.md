@@ -612,6 +612,8 @@ The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
+A `sum` expression keeps the type `Nat` when its body is a `Nat`.
+Summing integers or values of a range produces an `Int`.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy

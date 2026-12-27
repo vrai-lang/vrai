@@ -1822,7 +1822,9 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       match q, steps with
       | .sum, _ => do
         unless t.integral do no "sum" s
-        pure (.op .sum [nest .collect steps (.list [c])], .int)
+        -- As in Spock, only Nat summands make a Nat sum. Ranges sum to Int.
+        let total := match t with | .nat => Ty.nat | _ => Ty.int
+        pure (.op .sum [nest .collect steps (.list [c])], total)
       | .all, _ => return (nest .all steps (← coerce .bool t c bs'), .bool)
       | .exists_, _ => return (nest .exists_ steps (← coerce .bool t c bs'), .bool)
       | .choose, [(d, none)] => do
