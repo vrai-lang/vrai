@@ -141,6 +141,8 @@ no other, and then has these refused:
   sources without a guard, and a model name that an imported file has too;
 - by the search, for changed copies of `coffee_can`: a last bean or two black beans that block, a start with no bean or too many, a second way to
   start that breaks what the first requires, a step that loses it, a step that takes no bean out, a false step property, and a type that a state leaves;
+- by the search, in a model of its own: a state where an action faults, which is reported as a fault and not as a deadlock. A state where every action
+  is off is a deadlock, and the same model ends as a violation;
 - by the kernel: a good certificate for another source, another model or a wider domain, and that of `coffee_can` for five of those copies.
 
 A copy of `coffee_can` whose last step builds an equal state has to stay safe.
