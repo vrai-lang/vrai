@@ -921,6 +921,15 @@ def binders (go : Go) (c : Ctx) (ls : Locals) (bs : List Binder) (hint : Option 
 
 /-! ### Expressions -/
 
+/-- Align the declared parameters with the written argument list. Dot syntax
+already supplies the receiver. A qualified call writes it as argument zero. -/
+private def parameterTypes (env : Env) (owner : String) (f : FnItem) (dot : Bool) : List (Option Ty) :=
+  let ts := f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
+  match dot, f.selfParam with
+  | true, none => ts.drop 1
+  | false, some _ => (declAt env owner).map Ty.data :: ts
+  | _, _ => ts
+
 /-- Expected parameter types for a function or positional constructor.
 As in Rec.call, a declared function takes precedence over a constructor. -/
 def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := do
@@ -932,8 +941,7 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
     | none => match texts p, hint with
       | ["Some"], some (.opt t) | ["Ok"], some (.res t _) | ["Err"], some (.res _ t) => [some t]
       | _, _ => []
-  let read := fun (owner : String) (f : FnItem) =>
-    f.params.map fun | .mk _ t _ => (typeOf { env with owner } depth t).toOption
+  let read := fun (owner : String) (f : FnItem) => parameterTypes env owner f (dot := false)
   return match p.segments with
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
@@ -1057,17 +1065,19 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
     | .res u e =>
       return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
-  -- As in Spock's call_args, a write supplies the expected type of each
-  -- argument. A generic call may need it before the method is elaborated.
-  let wants ← if (m.text == "push" || m.text == "update") &&
-      !args.all (fun a => every c.free.unnamed deep (ofArg a)) then do
+  -- Specialize nested calls from the receiver's declared parameters or
+  -- the element and key types of a collection write.
+  let wants ← if args.all (fun a => every c.free.unnamed deep (ofArg a)) then pure [] else do
     let env ← c.env
-    pure <| match ((elaborator elabFuel env).inf ls none r).toOption, m.text with
-      | some (_, .seq t), "push" => [some t]
-      | some (_, .seq t), "update" => [some Ty.int, some t]
-      | some (_, .map k v), "update" => [some k, some v]
-      | _, _ => []
-  else pure []
+    match (elaborator elabFuel env).inf ls none r, m.text with
+    | .ok (_, .seq t), "push" => pure [some t]
+    | .ok (_, .seq t), "update" => pure [some Ty.int, some t]
+    | .ok (_, .map k v), "update" => pure [some k, some v]
+    | .ok (_, .data d), _ =>
+      let some (owner, _) := nth env.decls d | pure []
+      let some (_, f) := callable (env.funcs ++ env.acts) owner m.text | pure []
+      pure (parameterTypes env owner f (dot := true))
+    | _, _ => pure []
   return .mk (.method r m (← c.args go ls wants args)) s
 
 def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :

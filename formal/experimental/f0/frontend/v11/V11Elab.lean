@@ -145,8 +145,7 @@ def probe : Ty → Ty
   | t => t
 
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
-declarations and aliases? A
-name on the way here is being searched already. A type this cannot read counts as holding one. -/
+declarations and aliases? Skip a name already being checked. Treat unread types as unordered. -/
 def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | 0, _, _ => true
   | n + 1, seen, .mk k _ =>
@@ -174,9 +173,9 @@ def disorderedDecls (env : Env) : List Nat :=
     else none
 
 /-- A choice or a fault under a quantifier can depend on iteration order.
- Strings compare by scalar. For rationals and floats see `ratTag_lt` and
- `Ieee.cmp_toV`. Refuse declarations whose order we cannot determine. -/
- def ordered (env : Env) (t : Ty) : Bool :=
+Strings compare by scalar. For rationals and floats see `ratTag_lt` and
+`Ieee.cmp_toV`. Refuse declarations whose order we cannot determine. -/
+def ordered (env : Env) (t : Ty) : Bool :=
   !anyIn (fun
     | .data i => env.disordered.contains i
     | _ => false) depth t
@@ -2057,10 +2056,10 @@ that no lookup has to decide between the two.
 
 A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
 a declared type owns its namespace. A local `Char` alias leaves character and string literals
- unchanged. A local `Rational` names a record in annotations and qualified calls. Integer
- conversions still produce built-in rationals. The reader refuses a built-in `Result` beside
- a source's own result constructors. -/
- def unreserved (env : Env) (consts : List String) : M Env := do
+unchanged. A local `Rational` names a record in annotations and qualified calls. Integer
+conversions still produce built-in rationals. The reader refuses a built-in `Result` beside
+a source's own result constructors. -/
+def unreserved (env : Env) (consts : List String) : M Env := do
   let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)
     | _ => []
