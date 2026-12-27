@@ -312,6 +312,18 @@ and `exists`, the witness budget pays for up to that many continuing
 tests plus the deciding test. The evaluator still runs the actual
 interval and stops at the first deciding result, fault or gap.
 
+In [checkoffs](controls/checkoffs.spock), the next level starts
+one above the stored level. A second quantifier ends one below
+it. The checker adds the lower bounds and the upper bounds for
+addition. For subtraction it subtracts the largest possible
+right operand from the smallest possible left operand for the
+lower bound, and conversely for the upper bound.
+
+Lean proves that every successful result lies inside that interval
+and that evaluation agrees even on overflow. The source operation
+still checks its signedness and bit width. The `prove-cutoff` test
+increases a guard's offset so that repeating a legal step overflows.
+
 ### Sets of tuples with bounds
 
 A [stamp](controls/stamps.spock) pairs a level with a holder.

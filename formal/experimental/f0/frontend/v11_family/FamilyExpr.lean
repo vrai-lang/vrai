@@ -288,10 +288,21 @@ def setHint (i : Core → Option Sh) (a : Core) : Option Sh :=
     | .op _ [x, y] => i x <|> i y
     | _ => none
 
+/-- An interval enclosing every successful result. The evaluator still
+performs its own overflow check on each operation. -/
+def arithmeticHint (op : Arith) (a b c d : Int) : Option Sh :=
+  match op with
+  | .add => some (.range (a + c) (b + d))
+  | .sub => some (.range (a - d) (b - c))
+  | _ => none
+
 /-- The operands can have different intervals. Always check both expressions
 against their candidate shapes, including an integer literal. -/
 def intHint (i : Core → Option Sh) : Core → Option Sh
   | .lit (.int n) => some (.range n n)
+  | .op (.arith op _ _) [a, b] => match intHint i a, intHint i b with
+    | some (.range l u), some (.range x y) => arithmeticHint op l u x y
+    | _, _ => none
   | e => i e
 
 def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o : Op) (es : List Core) (S : Sh) : Bool :=
@@ -310,6 +321,11 @@ def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o :
     | _ => false
   | .not, [a], .bool => c a .bool
   | .eq, [a, b], .bool | .ne, [a, b], .bool => chkEq c i a b
+  | .arith op _ _, [a, b], .range lo hi => match intHint i a, intHint i b with
+    | some (.range l u), some (.range x y) => match arithmeticHint op l u x y with
+      | some (.range p q) => decide (lo ≤ p ∧ q ≤ hi) && (c a (.range l u) && c b (.range x y))
+      | _ => false
+    | _, _ => false
   | .rel _, [a, b], .bool => match intHint i a, intHint i b with
     | some (.range l h), some (.range x y) => c a (.range l h) && c b (.range x y)
     | _, _ => false
@@ -555,6 +571,27 @@ private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s 
   normalized (fun e v m => (List.mem_append.mp m).elim ((a.1 e).2 v) ((b.1 e).2 v))
     (fun v m => (List.mem_append.mp m).elim (a.2 v) (b.2 v))
 
+private theorem arithmetic_rel {op l u x y p q lo hi a b} (sign : Bool) (width : Nat)
+    (h : arithmeticHint op l u x y = some (.range p q)) (limits : lo ≤ p ∧ q ≤ hi)
+    (left : a ∈ rangeEntries l u) (right : b ∈ rangeEntries x y) :
+    SameR (Rel N is (.range lo hi)) (apply (.arith op sign width) [a, b]) (apply (.arith op sign width) [a, b]) := by
+  simp only [rangeEntries, rangeSet, ite_true, List.mem_map, List.mem_range] at left right
+  obtain ⟨i, hi', rfl⟩ := left
+  obtain ⟨j, hj, rfl⟩ := right
+  have checked : ∀ z : Int, lo ≤ z → z ≤ hi →
+      SameR (Rel N is (.range lo hi)) (fit sign width z) (fit sign width z) := by
+    intro z hl hu
+    unfold fit
+    split
+    · refine ⟨rfl, ?_⟩
+      simp only [rangeEntries, rangeSet, ite_true, List.mem_map, List.mem_range, Int.ofNat_eq_natCast]
+      exact ⟨(z - lo).toNat, by omega, by congr 1; omega⟩
+    · trivial
+  cases op <;> cases h
+  all_goals
+    simp only [apply, opInts, arith, raw, Int.ofNat_eq_natCast]
+    apply checked <;> omega
+
 theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
     (ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
   intro k le env env' R
@@ -670,6 +707,14 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
   · rename_i a b
     obtain ⟨s, f, x, y⟩ := equal h
     exact two a b _ _ x y fun v w v' w' r r' => ⟨!v.same v', rfl, by rw [same_eq (comparable_eq W f r r')]⟩
+  · rename_i op sign width a b lo hi
+    split at h <;> try cases h
+    split at h <;> try cases h
+    rename_i hint
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    refine two a b _ _ (see h.2.1) (see h.2.2) ?_
+    rintro v _ w _ ⟨rfl, mv⟩ ⟨rfl, mw⟩
+    exact arithmetic_rel sign width hint h.1 mv mw
   · rename_i op a b
     split at h <;> try cases h
     obtain ⟨aok, bok⟩ := Bool.and_eq_true_iff.mp h
