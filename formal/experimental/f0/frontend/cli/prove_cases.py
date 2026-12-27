@@ -45,13 +45,15 @@ def main(binary: Path, group: str = "") -> None:
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
              "require exists k: Job { k in self.issued };", 2),
             (stages.with_name("badges.spock"), "badges", "Terminal", "2", "authorized",
-             "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 2),
+             "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 1),
             (stages.with_name("bins.spock"), "bins", "Node", "2", "clear",
              "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 2),
             (stages.with_name("leases.spock"), "leases", "Station", "2", "exclusive",
-             "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 3),
+             "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 2),
             (reservations, "seats", "Person", "2", "exclusive",
-             "require self.requested <= self.free();", "require self.requested <= {Desk, Booth};", 3),
+             "require self.requested <= self.free();", "require self.requested <= {Desk, Booth};", 2),
+            (stages.with_name("facility.spock"), "facility", "Worker", "2", "occupied",
+             "inside: self.inside.update(w, {})", "inside: self.inside.update(w, {}), open: false", 1),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

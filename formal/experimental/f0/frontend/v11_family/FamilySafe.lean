@@ -1,4 +1,5 @@
 import FamilyCover
+import FamilyWrites
 import FamilyPoint
 import FamilyRead
 
@@ -84,12 +85,17 @@ failure or just one absent worker view. The invariant itself is always checked
 on current states, so its full width still enters the bound. -/
 def filterWidth (rows : Option (List V)) (i : Nat) : Nat := if rows.isSome then 1 else i
 
+def nextCost (ts : List Act) (S : Sh) (next : Nat) (w : Wa) : Nat :=
+  match nth ts next with
+  | some a => Writes.cost ts S a w
+  | none => w.to
+
 def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) (rows : Option (List V)) : Option Nat :=
   match widI fs S invs, (nth ts next).bind (widA fs ts S 1000 [S]), widD fs ts S next stuck, nth ts init with
   | some i, some w, some d, some (.ret e) => match widA fs ts S 1000 [] (.ret e) with
     | some u =>
       let f := filterWidth rows i
-      some (max (max (max 1 d) i) (max (max (w.to + f) w.x) (max (u.to + f) u.x)))
+      some (max (max (max 1 d) i) (max (max (nextCost ts S next w + f) w.x) (max (u.to + f) u.x)))
     | none => none
   | _, _, _, _ => none
 
@@ -380,9 +386,10 @@ theorem pool_view {keep m} (locality : LocalFilter S keep m) (whole : S.whole = 
 
 /-- What holds of the states that a run gives, if no view on a few atoms goes wrong. -/
 theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).prog.acts = fillAs N ts) (whole : S.whole = true) (pos : 0 < N) {Γ a w i env keep}
-    (hw : widA fs ts S 1000 Γ a = some w) (locality : LocalFilter S keep i) {b} (one : 1 ≤ b) (to : w.to + i ≤ b) (x : w.x ≤ b)
+    (hw : widA fs ts S 1000 Γ a = some w) (locality : LocalFilter S keep i) {b} (one : 1 ≤ b) (to : Writes.cost ts S a w + i ≤ b) (x : w.x ≤ b)
+    (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
     (own : RelAll N (List.range N) Γ env env)
-    (small : ∀ is, Win N is → ∀ k, k < b → is.length = k + 1 → ∃ env', RelAll N is Γ env env' ∧
+    (small : ∀ is, Win N is → ∀ k, k < b → is.length = k + 1 → ∃ env', RelAll N is Γ env env' ∧ env'.all (keep is.length) = true ∧
       ∃ ws, run (P is.length).prog (budget - 1) env' (fillA is.length a) = .done ws false ∧ ws.all (keep is.length) = true) :
     ∃ ws, run (P N).prog (budget - 1) env (fillA N a) = .done ws false ∧ ∀ v ∈ ws, Fits N S v ∧ keep N v = true := by
   have seen := fun e h => widA_seen (P := fun N => (P N).prog) (N := N) ⟨T⟩ TA hw (budget - 1) enough env e h
@@ -396,7 +403,7 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
       | to v => exact absurd rfl (odd v)
       | _ => exact x
     obtain ⟨is, w, sub, k, hk, e'⟩ := keep_few pos len.2 (Nat.le_trans len.1 lim) one
-    obtain ⟨env', r, ws, run_, _⟩ := small is w k hk e'
+    obtain ⟨env', r, _, ws, run_, _⟩ := small is w k hk e'
     have s := s is w sub env' r
     dsimp only at s
     rw [run_] at s
@@ -426,21 +433,23 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
     · exact rel_left whole r
   · cases n : keep N v
     · obtain ⟨W', len', small', s'⟩ := (locality N v).2 n
+      obtain ⟨_, W, eq, len, s⟩ := Writes.successor (P := fun N => (P N).prog) ⟨T⟩ TA hw enough input
+        (u := v) (N := N) (by rw [e]; exact m)
+      cases eq
       have lim : (W ++ W').length ≤ b := by
         rw [List.length_append]
         have := len.1
-        simp only [Wa.lim] at this
         omega
       obtain ⟨is, w, sub, k, hk, e'⟩ := keep_few pos (fun i h => (List.mem_append.mp h).elim (len.2 i) (small' i)) lim one
-      obtain ⟨env', r, ws', run_, good⟩ := small is w k hk e'
+      obtain ⟨env', r, prev, ws', run_, good⟩ := small is w k hk e'
       have s := s is w (fun i h => sub i (List.mem_append_left _ h)) env' r
       dsimp only at s
       rw [run_] at s
-      rcases s with s | ⟨u, r', m'⟩
+      have fail := s' is w (fun i h => sub i (List.mem_append_right _ h))
+      rcases s with (s | ⟨u, r', m'⟩) | ⟨u, m', r'⟩
       · cases s
-      · have := List.all_eq_true.mp good u m'
-        rw [s' is w (fun i h => sub i (List.mem_append_right _ h)) u r'] at this
-        cases this
+      · cases (fail u r').symm.trans (List.all_eq_true.mp good u m')
+      · cases (fail u r').symm.trans (List.all_eq_true.mp prev u m')
     · rfl
 
 /-- If the state type states a bound, the state keeps it. -/
@@ -498,6 +507,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
   rename_i u hu
   have hb := Option.some.inj hb
   obtain ⟨a, ha, hw⟩ := Option.bind_eq_some_iff.mp hw
+  simp only [nextCost, ha] at hb
   have small := c.small
   have locality := retain_local U.funcs hi whole rows
   have nextAt : ∀ M v, (P M).transition v = run (P M).prog (budget - 1) [v] (fillA M a) := fun M v => by
@@ -506,9 +516,9 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
     exact enterA (by rw [U.acts]; exact nth_fillAs ha)
   have initAt : ∀ M, run (P M).prog budget [] (.call init []) = run (P M).prog (budget - 1) [] (fillA M (.ret e)) := fun M =>
     enter0 (by rw [U.acts]; exact nth_fillAs he)
-  obtain ⟨vs, hvs, start⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := []) hu locality (by omega) (by omega) (by omega)
-    ⟨rfl, rfl⟩ fun is W k hk len => by
-      refine ⟨[], ⟨rfl, rfl⟩, ?_⟩
+  obtain ⟨vs, hvs, start⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := []) hu locality (by omega)
+    (by change u.to + _ ≤ b; omega) (by omega) (.inl ⟨_, rfl⟩) ⟨rfl, rfl⟩ fun is W k hk len => by
+      refine ⟨[], ⟨rfl, rfl⟩, rfl, ?_⟩
       have := (small k hk).2
       rw [← len] at this
       unfold startsWell at this
@@ -527,9 +537,9 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
     refine inductionSafe (fun v => Fits N S v ∧ retain P S invs rows N v = true) (fun v h => start v (mem_compact.mp h)) ?_
     rintro v ⟨fits, good⟩
     obtain ⟨ws, hws, ok⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := [v]) hw locality (by omega) (by omega) (by omega)
-      (alone fits) fun is W k hk len => by
+      (.inr ⟨v, rfl, rfl⟩) (alone fits) fun is W k hk len => by
         obtain ⟨u, m, r⟩ := pool_view locality whole fits good _ is len W
-        refine ⟨[u], alone r, ?_⟩
+        refine ⟨[u], alone r, by simp [(locality N v).1 good is W u r], ?_⟩
         have := (small k hk).1 u m
         rw [← len] at this
         unfold stepsWell at this
