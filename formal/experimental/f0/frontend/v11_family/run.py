@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilyControls FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
@@ -113,7 +113,8 @@ run_meta do
   let load (path : String) : MetaM Asked := do
     let g ← graphAt path
     let (n, parts) ← markedParts g "three_rms" "RM"
-    taskOf g "three_rms" "RM" n parts (← layoutOf parts "RM")
+    let (shape, state) ← stateShape (← layoutOf parts "RM")
+    taskOf g "three_rms" "RM" n parts shape state
   let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
   let certs ← whole.prove "three_rms" "RM"
   let closes (t : Asked) (g : Goal) (c : Cert) : MetaM Bool := do
@@ -531,6 +532,16 @@ theorem noFamily (scope ks pending dl) :
   rw [blocked] at load
   contradiction
 """, ["noFamily"])
+    # Several admission paths link this graph. Share the work, but never
+    # substitute the original three-node program for the whole family.
+    family.graph("replicated", Path("spock/specs/replicated_log.spock"))
+    text = family.read("replicated", "mc", "Node")
+    family.proved("ReplicatedRead", text, [f"replicated.{p}" for p in READ])
+    family.refused("FrozenNodes", text + """
+attribute [local irreducible] ReadsAs in
+example : ReadsAs replicated.graph "mc" "Node" (fun _ => replicated.program 3)
+    replicated.constraints replicated.start := replicated.reads
+""", "Type mismatch")
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
@@ -682,7 +693,7 @@ def main() -> None:
     print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
-    family.refused("Sized", family.read("sized", "three", kind), "cannot establish constant bindings")
+    family.refused("Sized", family.read("sized", "three", kind), "constants: bindings change when resizing RM")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")

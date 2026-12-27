@@ -1,3 +1,4 @@
+import FamilySet
 import FamilyInduct
 import FamilyProve
 import FamilyControls
@@ -306,12 +307,17 @@ def layoutOf (new : Parts) (T : String) : MetaM Control.Layout := do
     | _ => []
   return ⟨new.env, new.rows, d, typed.state, integers⟩
 
+/-- Resolve the shape only after checking for fixed keys, which shapeOf rejects. -/
+def stateShape (layout : Control.Layout) : MetaM (Sh × Ty) := do
+  let shape ← shapeOf layout.env layout.varying 32 layout.state
+  return (shape, layout.state)
+
 /-- Read the obligations of a model, or say why there are none. -/
-def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) (layout : Control.Layout) : MetaM Asked := do
+def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) (shape : Sh) (state : Ty) : MetaM Asked := do
   let program := new.program
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
   let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
-  let S ← kdOf (← shapeOf new.env layout.varying 32 layout.state)
+  let S ← kdOf shape
   -- The clauses: what is declared, and what the author calls inductive.
   let name (i : Nat) := ((nth new.env.funcs i).map (·.item.name.text)).getD s!"function {i}"
   let some own := bodies fs program.invariants | throwError "invariants"
@@ -329,7 +335,7 @@ def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) (layout : Control.
   unless t.fine do no "an expression of the model has no kind here"
   let some goals := obligations t | no "a guard or a clause says something that no formula here can say"
   pure { script := t, next := program.next, invariants := program.invariants, more, goals,
-         about := labels t (program.invariants.map name ++ moreNames), say := say new.env layout.state }
+         about := labels t (program.invariants.map name ++ moreNames), say := say new.env state }
 
 /-- Find a certificate for each goal, or say which goal has none. -/
 def Asked.prove (t : Asked) (m T : String) : MetaM (List Cert) := do
@@ -455,7 +461,10 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
     if layout.hasFixedMap then
       Control.prove ns new.program (pure ()) (some layout)
     else
-      proveClauses ns m T (← taskOf g m T n new layout)
+      let (shape, state) ← stateShape layout
+      match shape with
+      | .data [[.set .atom]] => Sets.prove ns new.program
+      | _ => proveClauses ns m T (← taskOf g m T n new shape state)
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true

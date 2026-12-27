@@ -170,8 +170,8 @@ Rows without a usage count describe probes. Absence of a named example does not 
 | `Seq`: `all` (2 models, inside a generic source) | reads there. **Refuses** the probe with `any` and `all` ("a closure escapes") | **refuses** | list only |
 | `Seq`: `filter`, `flat_map`, `find`, `count` | **refuses** | **refuses** | - |
 | `Map`: `map_values`, `filter`, `any`, `all` | **refuses** | **refuses** | - |
-| `Option`: `is_some`, `is_none`, `unwrap_or`, `map`, `and_then`, `filter` | reads since this note ([controls](../../formal/experimental/f0/frontend/v11/controls/library/run.py)). **Refuses** a default of `unwrap_or` that can fault | **refuses** | not measured |
-| `Result`: `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` | reads since this note, with the same exception | **refuses** | not measured |
+| `Option`: `is_some`, `is_none`, `unwrap_or`, `map`, `and_then`, `filter` | reads since this note ([controls](../../formal/experimental/f0/frontend/v11/controls/library/run.py)). Now also reads computed defaults of `unwrap_or` | **refuses** | not measured |
+| `Result`: `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` | reads since this note, including computed defaults | **refuses** | not measured |
 | Relations: `closure`, `reachable` (2 models) | reads | **refuses** | by cases |
 | Relations: `domain`, `range`, `transpose`, `join`, `rclosure` | **refuses** | **refuses** | - |
 | `Option::Some(x)` with its type | **refuses** | **refuses** | - |

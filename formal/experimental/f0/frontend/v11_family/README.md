@@ -21,6 +21,26 @@ its size and the cost, or as `open` with the reason. The two methods are those o
 - `cutoff-enumeration (bound=k)`: Lean proves that the states of up to `k` elements suffice for every size, computes `k` from the
   source, and goes through them.
 
+## Symbolic sets
+
+For a record containing one set of atoms, `FamilySet` can use a declared invariant
+of the form `self.field.len() <= bound`. The set starts empty. A step chooses
+an arbitrary atom and branches on membership and available space. It may keep
+or clear the set, add the chosen atom while there is space, or remove it.
+The bound limits the contents of the set. It places no limit on the atom count.
+
+The proposal comes from the compiled actions. The kernel checks equality with
+the actual initial run, invariant evaluation and entire transition at variable
+size. In particular, a comparison with a different threshold cannot justify
+an insertion. The proof checks every enabled alternative for preservation.
+For deadlock freedom it uses a member when the set is nonempty and any atom
+when it is empty and the bound is positive.
+
+The CLI recipe `prove-sets` checks an entry and exit protocol and a cache with
+a reset action. It also compares two broken protocols against Spock. Several
+sets with related cardinalities and choices over powersets remain outside
+this rule.
+
 ## The claim
 
 `FamilyStatementV11.FamilyClaim g m T scope constraints pending deadlock` stands beside `SourceStatementV11.Claim` and changes
