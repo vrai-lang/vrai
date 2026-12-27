@@ -117,6 +117,17 @@ def main(binary: Path, sets_only: bool = False) -> None:
         source.write_text(guarded.read_text().replace("true), slot: 1", "true), slot: 3"))
         report = range_violation(source, "guarded", "slot", "State::finish")
         assert [step["state"]["slot"] for step in report["trace"]] == [1, 2, 3], report
+    tagged = Path(__file__).with_name("tagged_slots.spock")
+    filled = prove(tagged, "tagged", "Item")
+    assert filled["scope"] == "every" and filled["method"] == "symbolic-preservation", filled
+    assert set(filled["checked"]) == {"fault freedom", "deadlock freedom"}, filled
+    with tempfile.TemporaryDirectory() as temp:
+        # Only the Some branch writes outside the key range. The slot field stays valid.
+        source = Path(temp) / "tagged.spock"
+        source.write_text(tagged.read_text().replace("update(slot,", "update(if slot == 2 { 3 } else { slot },"))
+        report = range_violation(source, "tagged", "slots")
+        assert [step["state"]["slot"] for step in report["trace"]] == [1, 1, 2], report
+        assert [key for key, _ in report["trace"][-1]["state"]["slots"]] == [1, 2, 3], report
     containers = Path(__file__).with_name("ranged_containers.spock")
     nested = prove(containers, "containers", "Item")
     assert nested["scope"] == "every" and nested["method"] == "symbolic-preservation", nested
