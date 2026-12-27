@@ -436,6 +436,73 @@ model sym { init = State::init_any; next = State::next; invariants = [State::ok]
 }
 
 #[test]
+fn enabled_range_finds_counterexamples_to_deadlock_induction() {
+    let program = load_spec("dining_philosophers.spock", Some("five"));
+    let report = prove(
+        &program,
+        &ProveOptions {
+            timeout: std::time::Duration::from_secs(2),
+            no_cache: true,
+            ..Default::default()
+        },
+    );
+    // The induction hypothesis says only that a step is possible. It does
+    // not say that each fork is on the table or held by a philosopher.
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected counterexamples to induction, got {:?}", report.outcome);
+    };
+    for action in ["take_left", "take_right"] {
+        let label = format!("State::{action} preserves State::no_deadlock");
+        assert!(
+            failures
+                .iter()
+                .any(|f| f.label == label && f.cti.pre.is_some() && f.cti.post.is_some()),
+            "{label}: {report:?}"
+        );
+    }
+}
+
+#[test]
+fn enabled_range_includes_the_last_choice_and_checks_its_guard() {
+    let spec = r#"
+type Slot = 1..=3;
+struct State { flags: Map<Slot, Bool> }
+impl State {
+    action init() -> State { State { flags: {3 -> true} } }
+    action empty() -> State { State { flags: {} } }
+    action use_slot(self, i: Slot) -> State {
+        require i == 3;
+        require self.flags[i];
+        self
+    }
+    action pick(self) -> State { any i: Slot { self.use_slot(i) } }
+    action next(self) -> State { self }
+    fn ready(self) -> Bool { enabled(self.pick()) }
+    fn blocked(self) -> Bool { !enabled(self.pick()) }
+}
+model ready { init = State::init; next = State::next; invariants = [State::ready]; }
+model blocked { init = State::init; next = State::next; invariants = [State::blocked]; }
+model missing { init = State::empty; next = State::next; invariants = [State::ready]; }
+"#;
+    let check = |model| {
+        prove(
+            &load_inline(spec, Some(model)),
+            &ProveOptions { no_cache: true, ..Default::default() },
+        )
+    };
+    assert_eq!(check("ready").outcome, ProveOutcome::Proved);
+    for (model, expected) in
+        [("blocked", ObligationKind::InitInductive), ("missing", ObligationKind::WellDefined)]
+    {
+        let report = check(model);
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:#?}");
+        };
+        assert!(failures.iter().any(|f| f.kind == expected), "{model}: {failures:?}");
+    }
+}
+
+#[test]
 fn deterministic_choose_matches_engine_in_enabled_and_symbolic() {
     let enabled_spec = r#"
 type Node;

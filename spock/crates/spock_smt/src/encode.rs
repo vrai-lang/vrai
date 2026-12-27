@@ -30,11 +30,13 @@ pub struct Skolem {
     pub name: String,
     pub args: Vec<String>,
     pub ret: String,
+    /// Domain of a type-bounded action choice used in enabled().
+    pub(crate) enabled_domain: Option<Ty>,
 }
 
 impl Skolem {
     pub fn constant(name: String, sort: String) -> Self {
-        Skolem { name, args: Vec::new(), ret: sort }
+        Skolem { name, args: Vec::new(), ret: sort, enabled_domain: None }
     }
 
     pub fn declare(&self, out: &mut Source) {
@@ -2085,7 +2087,13 @@ impl<'p> Encoder<'p> {
                 next_st.has_unbounded_choose |= ctx.has_unbounded_choose;
                 guard_choose_defined(&st.guards, ctx.choose_defined, &mut next_st.choose_defined);
                 guard_eval_checks(&st.guards, ctx.eval_checks, &mut next_st.eval_checks);
-                next_st.skolems.push(Skolem::constant(vname.clone(), vsort));
+                let mut choice = Skolem::constant(vname.clone(), vsort);
+                if st.for_enabled
+                    && let Domain::Type(ty) = domain
+                {
+                    choice.enabled_domain = Some(*ty);
+                }
+                next_st.skolems.push(choice);
                 if cond != "true" {
                     next_st.guards.push(cond);
                 }
@@ -3010,7 +3018,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             self.skolems.push(Skolem::constant(name.clone(), ret_sort));
             name
         } else {
-            self.skolems.push(Skolem { name: name.clone(), args: arg_sorts, ret: ret_sort });
+            self.skolems.push(Skolem {
+                name: name.clone(),
+                args: arg_sorts,
+                ret: ret_sort,
+                enabled_domain: None,
+            });
             format!("({name} {})", arg_names.join(" "))
         }
     }
@@ -4738,6 +4751,20 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     let body = smt_and(&parts);
                     if b.skolems.is_empty() {
                         disj.push(body);
+                    } else if !self.enc.standard_smt
+                        && let [choice] = b.skolems.as_slice()
+                        && let Some(ty) = choice.enabled_domain
+                        && matches!(self.enc.p.tys[ty.index()], Type::Range { .. })
+                        && let Some(elements) = self.enc.domain_type_elements(ty, 8)
+                        && body.len().saturating_mul(elements.len()) <= 64 * 1024
+                    {
+                        // Only the existential result is a finite disjunction. Its
+                        // domain guard, branch checks and evaluation order stay intact.
+                        let cases = elements
+                            .iter()
+                            .map(|v| format!("(let (({} {v})) {body})", choice.name))
+                            .collect::<Vec<_>>();
+                        disj.push(smt_or(&cases));
                     } else {
                         let decls = b
                             .skolems

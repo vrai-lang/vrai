@@ -1010,11 +1010,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
         let skolems = pred
             .skolems
             .iter()
-            .map(|sk| Skolem {
-                name: format!("{}_post", sk.name),
-                args: sk.args.clone(),
-                ret: sk.ret.clone(),
-            })
+            .map(|sk| Skolem { name: format!("{}_post", sk.name), ..sk.clone() })
             .collect::<Vec<_>>();
         let mut smt = rename(&pred.smt);
         let mut axioms: Vec<String> = pred.axioms.iter().map(|a| rename(a)).collect();
