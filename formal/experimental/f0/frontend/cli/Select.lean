@@ -672,9 +672,7 @@ private def layered (c : TemporalContext) (states : List V) (holding : List F0.V
     every judged map, and reconstructs every clause's marked graph. -/
 private def quotientRequests (f : F0.V11.FairContext) (states : List V)
     (rs : List F0.V11.FairRefined) : List (Occurrence × Json) :=
-  rs.filterMap fun r => do
-    let p ← F0.V11.Search.quotientFair f states searchable r
-    pure (r.refined.at_, p.toJson)
+  F0.V11.Search.quotientFair f states searchable rs
 
 private def certifyDecisions (s : Subject) (c : TemporalContext) (states : List V) (ms : Nat)
     (proofs requests : List (Occurrence × Json)) : IO Bool := do
