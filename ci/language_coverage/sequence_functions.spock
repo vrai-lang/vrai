@@ -1,0 +1,35 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn small(x: Int) -> Bool { x < 2 }
+    fn increment(x: Int) -> Int { x + 1 }
+
+    fn small_entries(self) -> Bool { [0, self.n].all(State::small) }
+    fn has_small(self) -> Bool { [4, self.n].any(State::small) }
+    fn increment_entries(self) -> Bool { [4, self.n].map(State::increment) == [5, self.n % 2 + 1] }
+}
+
+model small_entries_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::small_entries];
+}
+model small_entries_bad { ..small_entries_ok; next = State::jump; }
+
+model has_small_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::has_small];
+}
+model has_small_bad { ..has_small_ok; next = State::jump; }
+
+model increment_entries_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::increment_entries];
+}
+model increment_entries_bad { ..increment_entries_ok; next = State::jump; }
