@@ -101,13 +101,21 @@ structure Env where
   /-- An alias of a name, by target. -/
   aliases : List (String × String)
   locals : List String := []
+  /-- The locals that a parameter's type says are functions. -/
+  functions : List String := []
   /-- The type parameters around. -/
   params : List String := []
   /-- The type that `Self` is, in an `impl`. In an effect it is no type. -/
   receiver : Option String := none
   inTrait : Bool := false
 
-def Env.bind (s : Env) (xs : List String) : Env := { s with locals := xs ++ s.locals }
+def Env.bind (s : Env) (xs : List String) : Env :=
+  { s with locals := xs ++ s.locals, functions := s.functions.filter (!xs.contains ·) }
+
+/-- Whether a bare name could be a constructor of some unit, as `F0.Modules.Scope.isCtor` has it. -/
+def Env.isCtor (s : Env) (x : String) : Bool :=
+  let name := s.scope.declared x
+  s.ctors.any fun c => c.key == name || c.key == x
 
 def Env.flat (s : Env) (target : String) : Check String := match s.names.lookup target with
   | some x => .ok x
@@ -175,12 +183,22 @@ def Env.trait (s : Env) (p : Path) : Check Path := s.path (fun a => a.kind == .t
 
 /-- Without an expected type, a bare constructor has to be unique across units and visible here. -/
 def Env.ctor? (s : Env) (x : Ident) : Check (Option Ident) := do
-  let [] := s.ctors.filter (·.key == x.text) | do
-    let [c] := s.ctors.filter (·.key == x.text) | throw ("ambiguous constructor " ++ x.text)
+  let name := s.scope.declared x.text
+  let [] := s.ctors.filter (·.key == name) | do
+    let [c] := s.ctors.filter (·.key == name) | throw ("ambiguous constructor " ++ x.text)
     let some a := Link.find s.scope.visible x.text | throw ("constructor out of sight " ++ x.text)
     ensure (a.kind == .ctor && a.target == c.target) ("ambiguous name " ++ x.text)
     return some { x with text := ← s.flat c.target }
+  ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
   return none
+
+/-- Spock calls a local only if it is a function. Any other local does not hide the declaration, as in
+`g(g)`. The flat file reads the bare name there as the entry's, so it has to be the one meant here. -/
+def Env.callable (s : Env) (p : Path) : Check Unit := do
+  let [x] := p.segments | return
+  if !s.locals.contains x.text || s.functions.contains x.text then return
+  ensure (!s.names.any (·.2 == x.text) || s.scope.unit.symbols.any fun a => a.key == x.text && a.target == x.text)
+    ("ambiguous callee " ++ x.text)
 
 /-- A value, or a type in front of a member. -/
 def Env.value (s : Env) (p : Path) : Check Path := do
@@ -220,7 +238,7 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
     let all := fun (ps : List Pattern) => do
       let rs ← ps.mapM (s.pattern binding n)
       pure (rs.map (·.1), rs.flatMap (·.2))
-    let fresh := fun (x : Ident) => ensure (!s.ctors.any (·.key == x.text)) ("ambiguous name " ++ x.text)
+    let fresh := fun (x : Ident) => ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
     match k with
     | .wild | .bool _ | .int _ | .bitVec _ => return (.mk k a, [])
     | .path p =>
@@ -321,9 +339,13 @@ def block (s : Env) : Block → Check Block
 
 def params (s : Env) (ps : List Param) : Check (List Param × Env) := do
   let ps' ← ps.mapM fun | .mk x t a => do
-    ensure (!s.ctors.any (·.key == x.text)) ("ambiguous name " ++ x.text)
+    ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
     pure (Param.mk x (← w.type s t) a)
-  return (ps', s.bind (ps.map fun | .mk x _ _ => x.text))
+  let functions := ps.filterMap fun
+    | .mk x (.mk (.fnType ..) _) _ => some x.text
+    | _ => none
+  let env := s.bind (ps.map fun | .mk x _ _ => x.text)
+  return (ps', { env with functions := functions ++ env.functions })
 
 /-- A field without a value reads the name of the field. It is written out if that name changes. -/
 def field (s : Env) : Ident × Option Expr → Check (Ident × Option Expr)
@@ -344,6 +366,7 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
   | .path p => return .path (← s.value p)
   | .genericPath p ts m => do
     ensure m.isNone "a member of a generic type"
+    s.callable p
     return .genericPath (← s.value p) (← ts.mapM (w.type s)) m
   | .tuple xs => return .tuple (← xs.mapM ev)
   | .set xs => return .set (← xs.mapM ev)
@@ -360,7 +383,10 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
     return .mapOf (← w.expr s a) (← w.expr s b) bs
   | .struct p ts fs base =>
     return .struct (← s.record p) (← ts.mapM (w.type s)) (← fs.mapM (w.field s)) (← base.mapM ev)
-  | .call f xs => return .call (← if ← s.scope.textCallee f then pure f else ev f) (← w.args s xs)
+  | .call f xs => do
+    if ← s.scope.textCallee f then return .call f (← w.args s xs)
+    if let .mk (.path p) _ := f then s.callable p
+    return .call (← ev f) (← w.args s xs)
   | .method r m xs => return .method (← ev r) m (← w.args s xs)
   | .field e x => return .field (← ev e) x
   | .component e i a => return .component (← ev e) i a
@@ -675,6 +701,7 @@ private def sharedOperations (items : List Item) (handler source dest : String) 
 def build (g : Graph) (m : String) : Check Flat := do
   ensure (!g.files.any (·.ast.items.any fun | .test _ | .interface _ => true | _ => false)) "a test or an interface"
   let scopes ← Link.scopes { g with files := g.files.map stub }
+  for s in scopes do s.plainOptions
   -- The scopes of the stubs, with the files as they are.
   let all ← scopes.mapM fun s => do
     let some f := g.files.find? (·.path == s.unit.file.path) | throw "unknown file"

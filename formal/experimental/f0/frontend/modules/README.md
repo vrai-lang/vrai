@@ -48,6 +48,27 @@ where the hint is an `Option`. It refuses the other uses beside such a variant,
 and leaves them to the v1.1 linkers. The controls are in
 `../cli/exercises/prelude_names.py`.
 
+## Imported names
+
+An import can rename a declaration. Spock first takes the bare name back to the
+declared one, and only then looks for a constructor. After
+`use a::{Color, Red as Blue}`, a bare `Blue` is `Color::Red`, in an expression
+and in a match arm. `Scope.declared` in `ModuleWalk.lean` is that step, and the
+linkers of `../v11` use it too. A name that could be a constructor, by its
+declared or its written name (`Scope.isCtor`), never becomes a new variable in a
+pattern. The linkers refuse these uses, which they do not translate:
+
+* A field shorthand such as `Full { low }` where `low` could be a constructor.
+  In Spock it is a pattern of that name.
+* An import that renames a declaration to or from `Some` or `None`.
+* A constructor name that an import gives to a function, a constant or a type.
+
+A callee follows `Scope.calling`. Spock calls a local only if it is a function,
+so in `fn h(g: Int) -> Int { g(g) }` the callee is the file's own function `g`.
+In an imported file, a callee that is a local of unknown type is refused, and so
+is one whose type an import could give. The
+controls are in `../cli/exercises/import_names.py`.
+
 ## Reproduction
 
 Run the local `just probe OUT LANE LEAN DUMP` recipe with a fresh absolute

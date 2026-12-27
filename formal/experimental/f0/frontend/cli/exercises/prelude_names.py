@@ -6,9 +6,9 @@ refuted. A linker that takes a built-in name for a declaration gives one of the 
 """
 from __future__ import annotations
 
-import json
-import subprocess
 from typing import TYPE_CHECKING
+
+from ordinary import ROUTES, Case, Comparison, entry
 
 if TYPE_CHECKING:
     from exercise import Exercise
@@ -68,8 +68,6 @@ fn nothing() -> Option<Int> { None }
 fn none() -> Bool { nothing().is_none() }
 """
 
-Case = tuple[dict[str, str], str, list[str]]
-# The other files, what the entry has before its model, and the predicates of the entry.
 CASES: dict[str, Case] = {
     "module": ({"reply": REPLY}, "use reply;", INSIDE),
     "module_qualified": ({"reply": REPLY}, "use reply;", [
@@ -94,12 +92,6 @@ fn far() -> Bool { Some(1).is_some() && nothing() == None && silence() == None }
     "type_alias": ({"flag": FLAG}, "use flag::{Flag as Int};", ["{ x for x: Int }.len() == 2"]),
     "option_alias": ({"flag": FLAG}, "use flag::{Reply as Option};", ["Option::Some(1).is_some()"]),
 }
-# Which linker reads the entry: the pinned one if it can, then the fallback, and the third with a generic function.
-ROUTES = {
-    "pinned": ("", []),
-    "fallback": ("fn pair() -> Bool { let (a, b) = (true, true); a && b }\n", ["pair()"]),
-    "imports": ("fn same<T>(x: T) -> T { x }\n", ["same(true)"]),
-}
 # Ordinary Spock refuses these, so no route may give a verdict.
 REFUSED: dict[str, Case] = {
     "width_domain": ({"wide": WIDTHS + "fn count() -> Int { { x for x: u8 }.len() }\n"}, "use wide;",
@@ -109,15 +101,6 @@ REFUSED: dict[str, Case] = {
     "untyped_none": ({"reply": REPLY + "fn loose() -> Bool { let x = None; !x.is_none() }\n"}, "use reply;",
                      ["reply::loose()"]),
 }
-LATE = """USE
-struct State { x: 0..=150000 }
-impl State {
-    action init() -> State { State { x: 0 } }
-    action next(self) -> State { if self.x < 150000 { State { x: self.x + 1 } } else { self } }
-    fn small(self) -> Bool { self.x < 140000 || !PREDICATE }
-}
-model late { init = State::init; next = State::next; invariants = [State::small]; }
-"""
 EFFECT = REPLY + """effect Net { action new() -> Self; action send(self) -> Self; }
 struct Mem { sent: Bool }
 impl Net for Mem {
@@ -200,52 +183,9 @@ model fails { ..holds; invariants = [State::fails]; }
 """
 
 
-def entry(before: str, predicates: list[str], route: str) -> str:
-    more, used = ROUTES[route]
-    whole = " && ".join(f"({p})" for p in [*predicates, *used])
-    return f"""{before}
-{more}struct State {{ x: Bool }}
-impl State {{
-    action init() -> State {{ State {{ x: false }} }}
-    action next(self) -> State {{ self }}
-    fn holds(self) -> Bool {{ {whole} }}
-    fn fails(self) -> Bool {{ !({whole}) }}
-}}
-model holds {{ init = State::init; next = State::next; invariants = [State::holds]; }}
-model fails {{ ..holds; invariants = [State::fails]; }}
-"""
-
-
 def prelude_names(exercise: Exercise) -> None:
-    wrong: list[str] = []
-
-    def place(name: str, files: dict[str, str], text: str) -> str:
-        folder = exercise.home / "prelude_names" / name
-        folder.mkdir(parents=True)
-        for module, source in files.items():
-            (folder / f"{module}.spock").write_text(source)
-        (folder / "main.spock").write_text(text)
-        return str((folder / "main.spock").relative_to(exercise.home))
-
-    def ordinary(source: str, model: str) -> tuple[str, str]:
-        """The kind of the outcome, or `refused` with what Spock says."""
-        proc = subprocess.run([exercise.binary, "check", source, "--model", model, "--json", "--no-cache"],
-                              cwd=exercise.home, capture_output=True, text=True, timeout=300)
-        if proc.returncode in (0, 1) and proc.stdout:
-            return json.loads(proc.stdout)["outcome"]["kind"], ""
-        return "refused", (proc.stdout + proc.stderr).strip()
-
-    def expect(label: str, source: str, model: str, kind: str, status: str) -> None:
-        """Lean's own verdict without a word of the engine, which would hide a wrong one."""
-        said, why = ordinary(source, model)
-        found = exercise.finite(dict(graph=exercise.graph(source, exercise.home), model=model, consent=True,
-                                     limit=4200, engine=None))
-        good = said == kind and found["status"] == status
-        print("ok" if good else "WRONG", label, model, "ordinary:", said, why[:200], "lean:", found["status"],
-              str(found.get("reason", ""))[:200], flush=True)
-        if not good:
-            wrong.append(f"{label} {model}: ordinary {said}, lean {found['status']} {found.get('reason', '')}")
-
+    both = Comparison(exercise, "prelude_names")
+    place, expect = both.place, both.expect
     for name, (files, before, predicates) in CASES.items():
         for route in ROUTES:
             source = place(f"{name}_{route}", files, entry(before, predicates, route))
@@ -276,18 +216,8 @@ def prelude_names(exercise: Exercise) -> None:
     expect("stateless", source, "holds", "ok", "assumptions-checked")
     expect("stateless", source, "fails", "assumption", "assumptions-refuted")
 
-    # The violation is past the states that the engine explores before a proof, so nothing but Lean can object.
     for name, use, predicate in (
             ("call", "use reply;", "reply::call()"), ("branch", "use reply;", "reply::branch()"),
             ("payload", "use reply;", "reply::payload()"), ("glob", "use reply::*;", "Some(1).is_some()")):
-        source = place(f"late_{name}", {"reply": REPLY}, LATE.replace("USE", use).replace("PREDICATE", predicate))
-        said, why = ordinary(source, "late")
-        proc = subprocess.run([exercise.binary, "check", source, "--model", "late",
-                               "--experimental-source-certificate"], cwd=exercise.home, stdout=subprocess.PIPE,
-                              timeout=3600)
-        found = json.loads(proc.stdout)["result"]
-        good = said == "invariant" and found["status"] in ("unverified", "refuted")
-        print("ok" if good else "WRONG", "late", name, "ordinary:", said, why[:200], "certificate:", found, flush=True)
-        if not good:
-            wrong.append(f"late {name}: ordinary {said}, certificate {found}")
-    assert not wrong, "\n".join(wrong)
+        both.late(name, {"reply": REPLY}, use, predicate)
+    both.finish()

@@ -330,8 +330,6 @@ def infer (s : Scope) : Expr → Hint
 
 /-! ## Patterns -/
 
-def isCtor (s : Scope) (x : String) : Bool := s.types.constructors.any (·.key == x)
-
 /-- Where a positional payload's types are kept. No field can have such a name. -/
 def slot (i : Nat) : String := String.ofList (List.replicate (i + 1) '.')
 
@@ -350,7 +348,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
     | .wild | .bool _ | .int _ | .bitVec _ => return (p,s)
     | .path q =>
       if let [x] := q.segments then
-        if binding || (!isCtor s x.text && x.text.toList.head?.any Char.isLower) then
+        if binding || (!s.isCtor x.text && x.text.toList.head?.any Char.isLower) then
           return (p, s.bind x.text s.expected)
       return (.mk (.path (← ctorPath s q)) span,s)
     | .or alts =>
@@ -364,7 +362,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
       for (q, i) in ps.zipIdx do
         if binding then
           match q with
-          | .mk (.path ⟨[x],_⟩) _ => require (!isCtor s x.text) ("ambiguous name " ++ x.text)
+          | .mk (.path ⟨[x],_⟩) _ => require (!s.isCtor x.text) ("ambiguous name " ++ x.text)
           | .mk .wild _ | .mk (.tuple _) _ => pure ()
           | _ => throw "unsupported destructuring"
         let (q, next) ← inside env (s.types.field s.expected (part i)) q
@@ -408,7 +406,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
         | none =>
           -- A shorthand ghost field binds the name without its leading #.
           let name := if binding && id.text.startsWith "#" then (id.text.drop 1).toString else id.text
-          require (!isCtor s name) ("ambiguous name " ++ name)
+          require (!s.isCtor name) ("ambiguous name " ++ name)
           env := env.bind name ty
           out := (id, none) :: out
         | some sub =>
@@ -430,7 +428,7 @@ The pinned walk over the readers above. -/
 
 def params (w : Walker) (s : Scope) (xs : List Param) : Check (List Param × Scope) := do
   let (ps, _) ← w.params s xs
-  return (ps, ps.foldl (fun env (.mk x t _) => (typed env t).bind x.text (hint t)) s)
+  return (ps, ps.foldl (fun env (.mk x t _) => (typed env t).bind x.text (F0.Modules.paramHint t (hint t))) s)
 
 def binders (w : Walker) (s : Scope) (bs : List Binder) : Check (List Binder × Scope) := do
   let mut env := s
@@ -485,7 +483,7 @@ only through a used file can take its type from the other operand. -/
 private def needsOwner (s : Scope) : Expr → Bool
   | .mk (.path ⟨[x], _⟩) _ =>
     !s.locals.contains x.text && (x.text == "None" ||
-      (!s.visible.any (·.key == x.text) && isCtor s x.text))
+      (!s.visible.any (·.key == x.text) && s.isCtor x.text))
   | _ => false
 
 def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
@@ -536,11 +534,12 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
           let [.mk id arg] := xs | throw "Some arity"
           return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
       return .call f (← args xs)
-    let f ← w.expr s f
+    let env ← s.calling f
+    let f ← w.expr env f
     -- Positional slots belong to a constructor or a free function, never a shadowing local.
     let owner := match f with
       | .mk (.path ⟨[x], _⟩) _ =>
-        if !s.locals.contains x.text then Hint.named x.text
+        if !env.locals.contains x.text then Hint.named x.text
         else .unknown
       | _ => .unknown
     return .call f (← xs.zipIdx.mapM fun (.mk i e, n) =>
@@ -625,6 +624,7 @@ def walk := walker depth
 def collectTypes (all : List Scope) : Check Types := do
   let mut ts : Types := {}
   for s in all do
+    s.plainOptions
     for e in s.imports do
       for arg in e.site.givens do
         if let .type x ty _ := arg then

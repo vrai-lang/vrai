@@ -3,7 +3,7 @@
     "Inspect.lean": "28ab32df22089340b5c7c56ba2dd5e14d515e5b2097217568fcc6b3b9298025d",
     "Refusals.lean": "49494ff66263cea755f3ddf83faa2209a96d4474d920f08eef6efa9a6c2f4e38",
     "b0-legacy.list": "f73a7f1e1642e2d0300533dbe37b4469339402eb72f3a699c947ce07ffb9237c",
-    "d1/inventory.txt": "06f2c2324e981bf0fb6e8034b7f8017ba64ac9dbc218e5d5fc87ed27617b63c8",
+    "d1/inventory.txt": "a396c1974d4cf66acacfea1746ebd1db64fbe05e20e8655a616a993001f99496",
     "imports.json": "9bd98e5e40acc22ce025b0a2e35d7eba7f5ab426c3e4cd62e20342452c089d76",
     "profile.conf": "c5512d934a7822d7b752bdf5d90560679f589d6d41c24144fa29353041cc637a",
     "statement.modules": "caceb1b61f92caa3c14b1fdc745d8206088355b1b956f32ad14151a443895c96",
@@ -11,8 +11,8 @@
   },
   "counts": {
     "axiom": 1,
-    "const": 2120,
-    "exempt": 899,
+    "const": 2133,
+    "exempt": 903,
     "import": 4961,
     "module": 26,
     "root": 7,
@@ -41,9 +41,9 @@
     "formal/experimental/f0/frontend/loading/LoadingPlan.lean": "aeee90ea93f20936717c9d96fd09ed1492ba5d097cd36887e37ba05f16de92c5",
     "formal/experimental/f0/frontend/loading/LoadingStart.lean": "e00cc1a90e5bf875254dc43d89c321fc376f010d457b567a63cb9f3668fd03ea",
     "formal/experimental/f0/frontend/models/ModelCompose.lean": "d227945b910e8b647e8eb8cd8af14b0fd072b9f61af488c65871abde94d607d1",
-    "formal/experimental/f0/frontend/modules/ModuleResolve.lean": "c1435d710004370ab7f9619ae76011d794883bbfd93665cac82136be0469de1e",
+    "formal/experimental/f0/frontend/modules/ModuleResolve.lean": "0c2d592fb52d14a07cc7021b02f55d80a78a3901c397c41c75e7ddafdf136a02",
     "formal/experimental/f0/frontend/modules/ModuleScope.lean": "74534c45bb3c51484c186099e5a232886b3bc497d6b4e39dd60c667e0f14d80a",
-    "formal/experimental/f0/frontend/modules/ModuleWalk.lean": "0a658175c2e25e714707636c52857fedddf825c4d556d2b39dd3dce3e05fee2d",
+    "formal/experimental/f0/frontend/modules/ModuleWalk.lean": "86fc7dcf6cf95272969c4240a89d1fade7dc9aa17e44701a673c49bb4155ceee",
     "formal/experimental/f0/frontend/semantics/CanonicalEval.lean": "c1df1e506a059e8686317785d50c56571fb29300bd27aa1e586c806662276655",
     "formal/experimental/f0/frontend/semantics/ExpandedMatch.lean": "6b36abe693b0289c2ae2dec957effae7691916bd0a358078dbab6991d8ea48f0",
     "formal/experimental/f0/frontend/semantics/ExpandedSystem.lean": "5fd3c93e2e575400b6acc885b7d5c53f1c444dcf06b3fdb9a9483ded96e51164",
@@ -63,7 +63,7 @@
     [
       "SourceDraft.Claim",
       [
-        5545,
+        5558,
         [
           707,
           [
@@ -77,7 +77,7 @@
     [
       "SourceDraft.byInduction",
       [
-        5597,
+        5610,
         [
           710,
           [
@@ -91,7 +91,7 @@
     [
       "SourceDraft.byClosure",
       [
-        5701,
+        5714,
         [
           710,
           [
@@ -105,7 +105,7 @@
     [
       "SourceDraft.byViolation",
       [
-        5706,
+        5719,
         [
           710,
           [
@@ -119,7 +119,7 @@
     [
       "SourceDraft.fromCanonical",
       [
-        5594,
+        5607,
         [
           710,
           [
@@ -133,7 +133,7 @@
     [
       "SourceDraft.recover_full",
       [
-        5550,
+        5563,
         [
           707,
           [
@@ -147,7 +147,7 @@
     [
       "SourceDraft.refuse_constraints",
       [
-        5546,
+        5559,
         [
           707,
           [

@@ -8,6 +8,14 @@ def Scope.expecting (s : Scope) (h : Hint) : Scope := { s with expected := h }
 def Scope.bind (s : Scope) (name : String) (h : Hint := .unknown) : Scope :=
   { s with locals := name :: s.locals, localTypes := (name,h) :: s.localTypes }
 
+/-- What is known of a local that is a function. No type has this name. -/
+def functionHint : Hint := .app "fn" .unknown
+
+/-- The hint for a parameter of this type, given the hint of the type. -/
+def paramHint : TypeExpr → Hint → Hint
+  | .mk (.fnType ..) _, _ => functionHint
+  | _, h => h
+
 def Scope.infer (s : Scope) : Expr → Hint
   | .mk (.block (.mk [] tail _)) _ => s.infer tail
   | .mk .selfValue _ => (s.receiver.map Hint.named).getD .unknown
@@ -17,12 +25,36 @@ def Scope.infer (s : Scope) : Expr → Hint
   | .mk (.index b _) _ => (s.infer b).arg? "Map"
   | .mk (.struct ⟨[x],_⟩ ..) _ =>
     if x.text == "Self" then (s.receiver.map Hint.named).getD .unknown else .named x.text
+  | .mk (.closure ..) _ => functionHint
   | _ => .unknown
+
+/-! ## Imported names
+
+An import can give a declaration another name. Spock's `resolve_path` takes that name back to the
+declared one first. Only then does `resolve_ctor` look for a constructor, in the expected type and
+then in the declaring file. Every linker does the same with the definitions below. -/
+
+/-- The name of an opened symbol in the file that declares it. -/
+def Edge.declared (e : Edge) (a : Symbol) : String :=
+  ((e.dest.symbols.find? (·.target == a.target)).map (·.key)).getD a.key
+
+/-- What an item import binds a bare name to, with its declared name. -/
+def Scope.import? (s : Scope) (x : String) : Option (Symbol × String) :=
+  s.imports.findSome? fun e => (e.opened.find? (·.key == x)).map fun a => (a, e.declared a)
+
+def Scope.declared (s : Scope) (x : String) : String := ((s.import? x).map (·.2)).getD x
+
+/-- Whether a bare name could be a constructor of some type. In a pattern such a name is never
+taken for a new variable. The name as written counts too, since the linked file can still have it. -/
+def Scope.isCtor (s : Scope) (x : String) : Bool :=
+  let name := s.declared x
+  s.types.constructors.any fun a => a.key == name || a.key == x
 
 def Scope.expectedCtor (s : Scope) (p : Path) : Option Path := do
   let [x] := p.segments | none
   let owner ← s.types.canonical s.expected
-  let sym ← s.types.constructors.find? fun a => a.owner == some owner && a.key == x.text
+  let name := s.declared x.text
+  let sym ← s.types.constructors.find? fun a => a.owner == some owner && a.key == name
   return ⟨[{ x with text := sym.target }],p.span⟩
 
 /-! ## Names that Spock reads itself
@@ -42,6 +74,26 @@ def widthTypes : List String := ["u8","u16","u32","u64","i8","i16","i32","i64"]
 
 /-- A file's own type of this name hides the built-in one. -/
 def openTypes : List String := ["String","Char","Rational","Result","f8","f16","f32","f64"]
+
+/-- Whether a type is known to have no functions as values. An import can give a type without a
+definition any type, also a function type, so such a type is not known. -/
+def Types.isData (ts : Types) (h : Hint) : Bool := match h with
+  | .app x _ => closedTypes.contains x
+  | _ => (ts.canonical h).any fun x => closedTypes.contains x || widthTypes.contains x ||
+    ts.constructors.any (·.owner == some x) || ts.fields.any (·.1 == x)
+
+/-- The scope in which a callee is read. Spock calls a local only if it is a function. Any other local
+does not hide the declaration, as in `g(g)`. In an imported file the declaration has another name than
+the one written, and a local of a type that is not known could be either, so it is refused there. -/
+def Scope.calling (s : Scope) : Expr → Check Scope
+  | .mk (.path ⟨[x],_⟩) _ => do
+    if !s.locals.contains x.text then return s
+    let ty := (s.localTypes.lookup x.text).getD .unknown
+    if let .app "fn" _ := ty then return s
+    if s.types.isData ty then return { s with locals := s.locals.filter (· != x.text) }
+    require (s.unit.symbols.all fun a => a.target == a.key) ("ambiguous callee " ++ x.text)
+    return s
+  | _ => return s
 
 /-- Whether an item import binds the name in this file. -/
 def Scope.imported (s : Scope) (x : String) : Bool := s.imports.any (·.opened.any (·.key == x))
@@ -68,6 +120,12 @@ def Scope.keepsType (s : Scope) (x : String) : Check Bool := do
 /-- The constructors of `Option`. A variant can declare them too. Bare, they never mean the
 constructor that is in sight: `Some(x)` is an `Option`, and elsewhere the expected type decides. -/
 def optionCtor (x : String) : Bool := x == "Some" || x == "None"
+
+/-- `Some` and `None` are read by how they are written, here and in every later step. An import that
+renames something to or from one of them is refused. -/
+def Scope.plainOptions (s : Scope) : Check Unit :=
+  require (s.imports.all fun e => e.opened.all fun a =>
+    a.key == e.declared a || !(optionCtor a.key || optionCtor (e.declared a))) "renamed Option constructor"
 
 /-- Whether a constant or a function in sight has this name, by `kinds`. The two wider tests come first
 and decide most names. A proof about every list of atoms can settle those and not the last one, see
@@ -102,8 +160,12 @@ rival declaration of that name is refused, since the engine may prefer it. -/
 def Scope.bareCtor (s : Scope) (p : Path) (rivals : List Kind := [.const,.fn]) :
     Check (Option Path) := do
   let [x] := p.segments | return none
-  let ctors := s.types.constructors.filter (·.key == x.text)
-  if ctors.isEmpty then return none
+  let name := s.declared x.text
+  let ctors := s.types.constructors.filter (·.key == name)
+  if ctors.isEmpty then
+    require (name == x.text || !s.isCtor x.text) ("ambiguous name " ++ x.text)
+    return none
+  require ((s.import? x.text).all (·.1.kind == .ctor)) ("ambiguous name " ++ x.text)
   require (!s.visible.any fun a => a.key == x.text && rivals.contains a.kind)
     ("ambiguous name " ++ x.text)
   if optionCtor x.text then
@@ -147,8 +209,7 @@ def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope
       if !binding && x.text == "None" then
         let .app "Option" _ := s.expected | throw "expected Option"
         return (p,s)
-      if binding || (!s.types.constructors.any (·.key == x.text) &&
-          x.text.toList.head?.any Char.isLower) then
+      if binding || (!s.isCtor x.text && x.text.toList.head?.any Char.isLower) then
         return (p, s.bind x.text s.expected)
     return (.mk (.path (← ctorPath s q)) span,s)
   | .or alts =>
@@ -167,6 +228,8 @@ def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope
     let mut env := s
     for (id,sub) in fs do
       require sub.isNone "nested pattern"
+      -- The shorthand is a pattern of that name, which can be a constructor.
+      require (!s.isCtor id.text) ("ambiguous name " ++ id.text)
       let some (_,_,ty) := s.types.fields.find? fun (n,k,_) => n == owner.text && k == id.text
         | throw "unknown pattern field"
       env := env.bind id.text ty
@@ -184,7 +247,7 @@ def Walker.params (w : Walker) (s : Scope) (xs : List Param) : Check (List Param
   let names := xs.map fun | .mk x _ _ => x.text
   distinct names "duplicate parameter"
   let ps ← xs.mapM fun | .mk x t loc => do pure (Param.mk x (← w.ty s t) loc)
-  return (ps, ps.foldl (fun env (.mk x t _) => env.bind x.text (hint t)) s)
+  return (ps, ps.foldl (fun env (.mk x t _) => env.bind x.text (paramHint t (hint t))) s)
 
 def Walker.binders (w : Walker) (s : Scope) (bs : List Binder) : Check (List Binder × Scope) := do
   let mut env := s
@@ -273,7 +336,7 @@ def Walker.kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
           let [.mk id arg] := xs | throw "Some arity"
           return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
       return .call f (← args xs)
-    return .call (← w.expr s f) (← args xs)
+    return .call (← w.expr (← s.calling f) f) (← args xs)
   | .method r m xs =>
     if let .mk .selfValue _ := r then
       require (s.receiver.any fun owner => s.members.contains (owner,m.text)) ("unknown method " ++ m.text)

@@ -1,0 +1,175 @@
+"""An import that renames a declaration, and a local with the name of a function, mean what Spock says they mean.
+
+Spock takes a bare name back to its declared one before it looks for a constructor. A linker that looks for the
+name as written finds another constructor, or none, and then a pattern takes every value. As in
+`prelude_names`, each predicate is true in ordinary Spock and each source runs through all three linkers.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from ordinary import ROUTES, Case, Comparison, entry
+
+if TYPE_CHECKING:
+    from exercise import Exercise
+
+COLOR = "type Color = | Red | Blue\n"
+LETTER = "type Letter = | low | high\n"
+BLUE = """fn held() -> Color { Blue }
+fn typed() -> Bool { let c: Color = Blue; c == Color::Red }
+fn arm(c: Color) -> Bool { match c { Blue => true, _ => false } }
+"""
+IS_BLUE = ["held() == Color::Red", "typed()", "arm(Color::Red)", "!arm(Color::Blue)"]
+PAIR = "type Pair = | Left(Int) | Right(Int)\n"
+SIDE = "type Side = | Near { n: Int } | Far { n: Int }\n"
+FLAG = "type Flag = | Red | Green\n"
+CALLED = """fn g(x: Int) -> Int { 1 }
+fn h(g: Int) -> Int { g(g) }
+"""
+OWN = "use lib;\nfn g(x: Int) -> Int { 2 }\n"
+SHORT = "type Letter = | low | high\ntype Box = | Full { low: Letter }\n"
+
+# The last component has a letter for each route: read, or refused.
+CASES: dict[str, tuple[Case, str]] = {
+    "renamed": (({"a": COLOR}, "use a::{Color, Red as Blue};\n" + BLUE, IS_BLUE), "yyy"),
+    "swapped": (({"a": COLOR}, "use a::{Color, Red as Blue, Blue as Red};\n" + BLUE + """
+fn other() -> Color { Red }
+""", [*IS_BLUE, "other() == Color::Blue"]), "yyy"),
+    "new_name": (({"a": COLOR}, """use a::{Color, Red as Green, Blue};
+fn held() -> Color { Green }
+fn arm(c: Color) -> Bool { match c { Green => true, Blue => false } }
+""", ["held() == Color::Red", "arm(Color::Red)", "!arm(Color::Blue)"]), "yyy"),
+    "beside_module": (({"a": COLOR}, "use a;\nuse a::{Red as Blue};\n" + BLUE.replace("Color", "a::Color"),
+                       [p.replace("Color", "a::Color") for p in IS_BLUE]), "yyy"),
+    "item_path": (({"a": COLOR}, "use a::{Color};\nuse a::Red as Blue;\n" + BLUE, IS_BLUE), "yyy"),
+    "swapped_lowercase": (({"l": LETTER}, """use l::{Letter, low as high, high as low};
+fn held() -> Letter { high }
+fn arm(c: Letter) -> Bool { match c { high => true, _ => false } }
+""", ["held() == Letter::low", "arm(Letter::low)", "!arm(Letter::high)"]), "yyy"),
+    "in_module": (({"a": COLOR, "middle": "use a::{Color, Red as Blue};\n" + BLUE}, "use middle;\nuse a::{Color};\n",
+                   ["middle::held() == Color::Red", "middle::typed()", "!middle::arm(Color::Blue)"]), "yyy"),
+    "lowercase": (({"a": COLOR}, """use a::{Color, Red as red, Blue};
+fn held() -> Color { red }
+fn arm(c: Color) -> Bool { match c { red => true, _ => false } }
+""", ["held() == Color::Red", "arm(Color::Red)", "!arm(Color::Blue)"]), "yyy"),
+    "payload": (({"p": PAIR}, """use p::{Pair, Left as Right};
+fn made() -> Pair { Right(1) }
+fn got(p: Pair) -> Int { match p { Right(n) => n, _ => 0 } }
+""", ["made() == Pair::Left(1)", "got(Pair::Left(3)) == 3", "got(Pair::Right(3)) == 0"]), "yyy"),
+    "record": (({"s": SIDE}, """use s::{Side, Near as Far};
+fn made() -> Side { Far { n: 1 } }
+fn got(s: Side) -> Int { match s { Far { n } => n, _ => 0 } }
+""", ["made() == Side::Near { n: 1 }", "got(Side::Near { n: 3 }) == 3", "got(Side::Far { n: 3 }) == 0"]), "yyy"),
+    # The expected type has a constructor with the declared name, so it is that one.
+    "other_type": (({"a": COLOR, "f": FLAG}, """use a::{Color, Red as Stop};
+use f::{Flag};
+fn flag() -> Flag { Stop }
+fn color() -> Color { Stop }
+""", ["flag() == Flag::Red", "color() == Color::Red"]), "yyn"),
+    # A field without a pattern is a pattern of that name.
+    "short_struct": (({"a": COLOR}, """use a::{Color, Red as red};
+struct Kept { red: Color }
+fn arm(k: Kept) -> Bool { match k { Kept { red } => true, _ => false } }
+""", ["arm(Kept { red: Color::Red })", "!arm(Kept { red: Color::Blue })"]), "nnn"),
+    "short_variant": (({"l": SHORT}, """use l::*;
+fn arm(x: Box) -> Bool { match x { Full { low } => true, _ => false } }
+""", ["arm(Box::Full { low: Letter::low })", "!arm(Box::Full { low: Letter::high })"]), "nnn"),
+    # The declared name of a function is a constructor of the matched type.
+    "function_alias": (({"m": "fn low() -> Bool { true }\n", "l": LETTER}, """use m::{low as other};
+use l::{Letter};
+fn arm(c: Letter) -> Bool { match c { other => true, _ => false } }
+""", ["arm(Letter::low)", "!arm(Letter::high)"]), "nnn"),
+    "option_from": (({"r": "type Reply = | Some(Int) | None\n"}, """use r::{Reply, None as Nothing};
+fn held() -> Reply { Nothing }
+""", ["held() == Reply::None"]), "nnn"),
+    "option_to": (({"a": COLOR}, """use a::{Color, Red as None};
+fn held() -> Color { None }
+""", ["held() == Color::Red"]), "nnn"),
+    # A local that is no function does not hide the callee. The third linker knows no types of locals.
+    "callee": (({"lib": CALLED}, OWN + "fn h(g: Int) -> Int { g(g) }\n", ["lib::h(5) == 1", "h(5) == 2"]), "yyn"),
+    "callee_let": (({"lib": CALLED + "fn k() -> Int { let g = 1 + 1; g(g) }\n"}, OWN, ["lib::k() == 1"]), "nnn"),
+    "callee_generic": (({"lib": "fn g<T>(x: T) -> Int { 1 }\nfn h(g: Int) -> Int { g::<Int>(g) }\n"}, """use lib;
+fn g<T>(x: T) -> Int { 2 }
+""", ["lib::h(5) == 1"]), "nnn"),
+    "callee_function": (({"lib": """fn g(x: Int) -> Int { 1 }
+fn use_it(g: fn(Int) -> Int) -> Int { g(3) }
+fn call() -> Int { use_it(fn(x) { x + 4 }) }
+"""}, OWN, ["lib::call() == 7"]), "yyy"),
+    # These types are function types too, which a linker does not see in the parameter.
+    "callee_alias": (({"lib": """type Step = fn(Int) -> Int;
+fn g(x: Int) -> Int { 1 }
+fn use_it(g: Step) -> Int { g(3) }
+fn call() -> Int { use_it(fn(x) { x + 4 }) }
+"""}, OWN, ["lib::call() == 7"]), "nnn"),
+    "callee_given": (({"lib": """type Step;
+fn g(x: Int) -> Int { 1 }
+fn use_it(g: Step) -> Int { g(3) }
+"""}, """use lib { type Step = fn(Int) -> Int; }
+fn g(x: Int) -> Int { 2 }
+fn call() -> Int { lib::use_it(fn(x) { x + 4 }) }
+""", ["call() == 7"]), "nnn"),
+}
+# Ordinary Spock finds no function `g` in the file of the call.
+MISSING = ({"lib": "fn h(g: Int) -> Int { g(g) }\n"}, OWN, ["lib::h(5) == 2"])
+GUARD = """use a::{Color, Red as red, Blue};
+struct State { c: Color }
+impl State {
+    action init() -> State { State { c: Blue } }
+    action next(self) -> State { require let red = self.c; self }
+}
+model stuck { init = State::init; next = State::next; }
+"""
+BOUND = """use a::{Color, Red as Blue};
+const C: Color;
+struct State { x: Bool }
+impl State {
+    action init() -> State { State { x: false } }
+    action next(self) -> State { self }
+    fn holds(self) -> Bool { C == Color::Red }
+    fn fails(self) -> Bool { C == Color::Blue }
+}
+model holds { const C = Blue; init = State::init; next = State::next; invariants = [State::holds]; }
+model fails { ..holds; invariants = [State::fails]; }
+"""
+EFFECT = COLOR + """effect Net { action new() -> Self; }
+struct Mem { sent: Bool }
+impl Net for Mem { action new() -> Mem { Mem { sent: false } } }
+"""
+WIRED = """use a::{Color, Red as red, Blue, Net, Mem};
+struct State { c: Color, net: any Net }
+impl State {
+    action init() -> State { let net = Net::new(); State { c: Blue, net } }
+    action next(self) -> State { self }
+    fn holds(self) -> Bool { match self.c { red => false, _ => true } }
+    fn fails(self) -> Bool { match self.c { red => true, _ => false } }
+}
+model holds { type Net = Mem; init = State::init; next = State::next; invariants = [State::holds]; }
+model fails { ..holds; invariants = [State::fails]; }
+"""
+
+
+def import_names(exercise: Exercise) -> None:
+    both = Comparison(exercise, "import_names")
+    for name, ((files, before, predicates), reads) in CASES.items():
+        for route, read in zip(ROUTES, reads, strict=True):
+            source = both.place(f"{name}_{route}", files, entry(before, predicates, route))
+            both.expect(f"{name}/{route}", source, "holds", "ok", "verified-full" if read == "y" else "unverified")
+            both.expect(f"{name}/{route}", source, "fails", "invariant", "refuted" if read == "y" else "unverified")
+    files, before, predicates = MISSING
+    for route in ROUTES:
+        source = both.place(f"callee_missing_{route}", files, entry(before, predicates, route))
+        both.expect(f"callee_missing/{route}", source, "holds", "refused", "unverified")
+    for route, (more, _) in ROUTES.items():
+        source = both.place(f"guard_{route}", {"a": COLOR}, GUARD + more)
+        both.expect(f"guard/{route}", source, "stuck", "deadlock", "refuted")
+        source = both.place(f"bound_{route}", {"a": COLOR}, BOUND + more)
+        both.expect(f"bound/{route}", source, "holds", "ok", "verified-full")
+        both.expect(f"bound/{route}", source, "fails", "invariant", "refuted")
+    source = both.place("effect", {"a": EFFECT}, WIRED)
+    both.expect("effect", source, "holds", "ok", "verified-full")
+    both.expect("effect", source, "fails", "invariant", "refuted")
+
+    for name in ("renamed", "lowercase", "short_struct", "short_variant", "callee"):
+        (files, before, predicates), _ = CASES[name]
+        both.late(name, files, before, "(" + " && ".join(predicates) + ")")
+    both.finish()

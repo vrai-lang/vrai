@@ -123,7 +123,7 @@
   },
   "formal/experimental/f0/frontend/modules/ModuleResolve.lean": {
    "group": "reused-P0",
-   "sha256": "c1435d710004370ab7f9619ae76011d794883bbfd93665cac82136be0469de1e"
+   "sha256": "0c2d592fb52d14a07cc7021b02f55d80a78a3901c397c41c75e7ddafdf136a02"
   },
   "formal/experimental/f0/frontend/modules/ModuleScope.lean": {
    "group": "reused-P0",
@@ -131,7 +131,7 @@
   },
   "formal/experimental/f0/frontend/modules/ModuleWalk.lean": {
    "group": "reused-P0",
-   "sha256": "0a658175c2e25e714707636c52857fedddf825c4d556d2b39dd3dce3e05fee2d"
+   "sha256": "86fc7dcf6cf95272969c4240a89d1fade7dc9aa17e44701a673c49bb4155ceee"
   },
   "formal/experimental/f0/frontend/semantics/CanonicalEval.lean": {
    "group": "reused-P0",
@@ -211,7 +211,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Link.lean": {
    "group": "new",
-   "sha256": "208819a72aaf4c81b002ebcc5f56809651aa17f73f70e4c225d92bf4184d60a4"
+   "sha256": "5b30f18d4012a5ca82fd18ef63b453d7987baff0f07131a6f58ae6efadf89dc3"
   },
   "formal/experimental/f0/frontend/v11/V11Refine.lean": {
    "group": "new",

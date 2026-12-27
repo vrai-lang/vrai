@@ -14,6 +14,7 @@ def Scope.rename (s : Scope) (x : Ident) (kind : Kind) : Check Ident := do
 def collectTypes (all : List Scope) : Check Types := do
   let mut ts : Types := {}
   for s in all do
+    s.plainOptions
     let fields := fun (owner : String) (fs : List FieldDecl) =>
       fs.mapM fun f => do pure (owner, f.name.text, hint (← walk.ty s f.ty))
     for item in s.unit.file.ast.items do

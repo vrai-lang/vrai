@@ -927,6 +927,15 @@ type. The reader refuses the uses that it cannot tell apart, such as a constant
 or a function `Some` in sight of a call to `Some`. The `prelude_names` group of
 `just exercise-some` compares these with Spock.
 
+An import can rename a constructor, and Spock takes the bare name back to the
+declared one before it looks at the expected type. With
+`use a::{Color, Red as Blue}`, a bare `Blue` is `Color::Red`, also when `Color`
+has a constructor `Blue`. The three linkers do the same. In a pattern, an alias
+such as `Red as red` still names the constructor and does not bind a variable.
+A field shorthand, `Full { low }`, is refused if `low` could be a constructor.
+A local hides a function in a call only if it is a function itself. The
+`import_names` group compares these with Spock.
+
 A qualified constructor can name a variant declared as `type Self`.
 The experimental reader resolves `Self::Open` against that declaration.
 A return type of `Self` and a `Self { ... }` record literal still refer
