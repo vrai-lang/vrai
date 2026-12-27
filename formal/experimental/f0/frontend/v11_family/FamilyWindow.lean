@@ -163,13 +163,11 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | n + 1, Γ, e => match e with
     | .lit (.bool true) => some ⟨some 0, none, 0⟩
     | .lit (.bool false) => some ⟨none, some 0, 0⟩
-    | .op .isEmpty [a] => match inf n Γ a with
-      | some (.set .atom) => some (cardWidth 0)
-      | _ => if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
+    | .op .isEmpty [a] =>
+      if chk n Γ a (.set .atom) then some (cardWidth 0)
+      else if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
     | .op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))] => match n with
-      | m + 1 => match inf m Γ a with
-        | some (.set .atom) => some (cardWidth cap)
-        | _ => none
+      | m + 1 => if chk m Γ a (.set .atom) then some (cardWidth cap) else none
       | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
     | .ite c a b => match wid fs n Γ c, wid fs n Γ a, wid fs n Γ b with
@@ -571,7 +569,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         simp only [empty_eval]
         exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-          fun _ _ W R => inf_rel W info k (by omega) _ _ R
+          fun _ _ W R => chk_rel W info k (by omega) _ _ R
       · split at h <;> cases h
         exact chk_shows (by assumption)
     · rename_i a cap
@@ -582,7 +580,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
       simp only [size_eval]
       exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+        fun _ _ W R => chk_rel W info k (by omega) _ _ R
     · rename_i a
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env

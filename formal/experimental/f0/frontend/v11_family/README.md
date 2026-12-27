@@ -161,7 +161,13 @@ once, including when a literal chooses the same member twice. A true
 `s.len() <= k` then stays true on every view. A false one stays false
 on any view keeping the first `k + 1` members. The check uses the same
 argument with zero for `s.is_empty()`. It needs a literal nonnegative
-bound and a set whose shape follows from a variable, field or map lookup.
+bound. The argument applies to a computed set if Lean proves the expression
+respects the same restriction, including any evaluation failure.
+
+In [dispatch](controls/dispatch.spock), both the guard and the invariant
+look at the union of the responders reached by radio or phone. The same
+person reached twice counts once. A call to a different person breaks
+the limit of one. The `prove-cutoff` recipe checks both versions.
 
 In `consensus::three_values`, a transition chooses one value. Two values
 would witness a failure of the author's `inv`, giving a cutoff of three.
