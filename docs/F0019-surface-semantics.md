@@ -692,6 +692,11 @@ and `remove` use the same probe type as ordinary Spock, so probing a
 map keyed by `Nat` with a negative integer finds no entry. The ordinary
 argument and storage checks still apply.
 
+In an unannotated map literal, the first entry supplies separate key
+and value types for later generic calls. In
+`{Some(true) -> Some(7), missing() -> missing()}`, the two calls produce
+an optional Boolean and an optional integer, respectively.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
