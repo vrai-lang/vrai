@@ -32,14 +32,11 @@ private def checkMembership (axis : Ty) (shape : Sv) (sk : Skeleton) : IO Unit :
 
 /-- A membership read on one row should leave every other member unknown,
 even when the row is small enough to enumerate its powerset. -/
-private def checkMapMembers (env : Env) (o : Options) : IO Unit := do
+private def checkMapMembers (env : Env) (o : Options) (e : Core) : IO Unit := do
   let row := fun (k : Bool) (s : V) => V.con 0 [.bool k, s]
   let table := fun a b => V.list [row false a, row true b]
   let t := Ty.map .bool (.set (.range 1 3))
   let empty := table (.list []) (.list [])
-  let getRow := fun f => Core.op .get [.op (.proj f) [.var 2], .var 1]
-  let body := Core.ite (.op .mem [.var 0, getRow 0]) (.op .isEmpty [getRow 1]) yes
-  let e := Core.all (.lit (.list [.bool false, .bool true])) (.all (.lit (.list [.int 1, .int 2, .int 3])) body)
   let p : Program := ⟨.full, ⟨[e], [], []⟩, 0, [0], .tuple [t, t], false, false, none, []⟩
   let (state, sk) ← IO.ofExcept ((skeleton env o.cap o.span o.seq o.ints (.tuple [t, t])
     (.con 0 [empty, empty]) "messages").run { byMember := memberRows p })
@@ -50,6 +47,12 @@ private def checkMapMembers (env : Env) (o : Options) : IO Unit := do
   let .ok sent := sGet cube [shape, .val (.bool false)] | throw (.userError "missing row")
   let .ok (.cell i) := sMem cube [.val (.int 2), sent]
     | throw (.userError "reading one member still asks for a whole subset")
+  -- Only the middle key is absent from the upper bound.
+  for bit in [false, true] do
+    let fixed := cube.fix i (.bool bit)
+    let .ok (.val (.bool ok)) := sSubset fixed [sent, .val (.list [.int 1, .int 3])]
+      | throw (.userError "subset asked about an unrelated member")
+    if ok == bit then throw (.userError "subset misread the excluded member")
   let sets := F0.V11.subsets [.int 1, .int 2, .int 3]
   for a in sets do
     for b in sets do
@@ -66,7 +69,12 @@ private def checkMapMembers (env : Env) (o : Options) : IO Unit := do
 private def checkKeys : IO Unit := do
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let o : Options := {}
-  checkMapMembers env o
+  let rows := Core.lit (.list [.bool false, .bool true])
+  let keys := Core.lit (.list [.int 1, .int 2, .int 3])
+  let getRow := fun n f => Core.op .get [.op (.proj f) [.var (n + 1)], .var n]
+  let body := Core.ite (.op .mem [.var 0, getRow 1 0]) (.op .isEmpty [getRow 1 1]) yes
+  checkMapMembers env o (.all rows (.all keys body))
+  checkMapMembers env o (.all rows (.op .subset [getRow 0 0, getRow 0 1]))
   let axis := Ty.range (-2) 2
   let pair := Ty.tuple [axis, axis]
   let make := fun t => (skeleton env o.cap o.span o.seq o.ints (.set t) (.list []) "s").run {}
