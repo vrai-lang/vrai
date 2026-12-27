@@ -15,6 +15,8 @@ EXERCISES = {
     "ArithMode.Wrapping": ("byte", "wraps", "254 plus two wraps to zero. From 253 the same addition yields 255."),
     "UseImports.Path": ("imported", "below", "The qualified imported bound accepts 0 and 1 but rejects 2."),
     "flag.experimental-struct-lets": ("destructure", "extracted", "A struct let reads the reachable field at 0, 1 and the failing 2."),
+    "option.try-callback": ("callbacks", "optional", "At 0 the callback returns None before division and map keeps the outer Some. At 1 it yields Some(2), at 2 only Some(1)."),
+    "result.try-callback": ("callbacks", "fallible", "At 0 the callback propagates Err(7) before division. Dividing by 1 yields Ok(2), but dividing by 2 yields Ok(1)."),
     "fair.visits": ("visits", "visits", "Weak fairness forces visits to 0 and 1. The jump cycle visits only 0 and 2."),
     "constrained.fair.visits": ("visits", "bounded", "The constraint excludes the jump to 2. The admitted toggle visits 1. The broken cycle alternates between 0 and -1."),
 }
