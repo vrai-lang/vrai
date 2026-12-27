@@ -203,7 +203,17 @@ still requires the usual initiation and preservation checks.
 
 Before projection, a direct initializer can witness these restrictions
 with an in-range literal or a map comprehension over exactly the key
-domain with unrestricted values.
+domain. A top-level map can store scalar range values when the
+initializer provides an in-range literal and every alternative in every
+resulting cell fits its declared interval.
+
+A read may apply a unary integer function to a key from that domain.
+The prover evaluates the function on every input before accepting the
+read, including in a guard on a path without a successor. Addition,
+subtraction and remainder are checked at each operation. Any failed
+evaluation or result outside the key domain triggers fallback. Closed
+integer bounds such as the upper endpoint of `0..N` use the same
+evaluation with literal-bound constants.
 
 ### Checked division and remainder in #319 [impl]
 
