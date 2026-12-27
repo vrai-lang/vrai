@@ -12,6 +12,13 @@ def main (args : List String) : IO Unit := do
   let row := fun flag xs => V.con 0 [.bool flag, .list xs]
   let a := pairOf (.int 1) (.bool true)
   let b := pairOf (.int 2) (.bool false)
+  let c : Cube := ⟨[.fin [.int 2]], []⟩
+  let first := Sv.con 0 [.val (.int 1), bool true]
+  for k in [Sv.val (.int 2), .cell 0] do
+    let m := Sv.list [first, .con 0 [k, bool false]]
+    let .ok (.val (.bool false)) := sGet c [m, .val (.int 2)]
+      | throw (.userError "lost a map key after the first row")
+    let .fault := sGet c [m, .val (.int 3)] | throw (.userError "a missing map key had a value")
   let x := row false [a, b]
   let y := row true [a, b]
   let accepts := fun xs => fits p sk (.list xs)
