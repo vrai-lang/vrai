@@ -75,15 +75,104 @@ theorem each_steps {p : Program} {all t : Tree} (body : Covered p all t) (test :
       exact k
     · cases k
 
+/-- Checking viability at the target can run its actions again for each
+    incoming edge. Try the arc first. If it is missing or fails, we still
+    have to show that the target guess is impossible. -/
+private def onward (x : Product) (p : Empty) (v w : V)
+    (there : List (List Bool × Nat)) (bs : List Bool) (i : Nat) : Bool :=
+  (vectors x.bodies.length).all fun cs =>
+    !carries (x.values · v) x.bodies bs cs ||
+    (match numberOf cs there with
+     | some k => p.fine x.conds ⟨i, k, x.marks v bs w⟩
+     | none => false) || !viable (x.values · w) x.bodies cs
+
+private theorem onward_eq (x : Product) (p v w there bs i) :
+    onward x p v w there bs i = x.onward x.context.fairness p v w there bs i := by
+  have reorder (a b r : Bool) : (!a || r || !b) = (!(a && b) || r) := by
+    cases a <;> cases b <;> cases r <;> rfl
+  simp only [onward, Product.onward, Product.marks, reorder]
+  rfl
+
+private def tight (x : Product) (ns : Nodes) (p : Empty) (v : V) (steps : List V) : Bool :=
+  match ns.find v with
+  | none => true
+  | some rows => (v :: steps).all fun w =>
+    rows.all fun r => onward x p v w ((ns.find w).getD []) r.1 r.2
+
+private theorem tight_eq (x : Product) (ns p v steps) :
+    tight x ns p v steps = x.tight ns p v steps := by
+  simp only [tight, Product.tight, Product.tightWith, onward_eq]
+  rfl
+
+def passesWith (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (suffix : Bool)
+    (v : V) (steps : List V) : Bool :=
+  c.answered j v && if suffix then
+    match j.form.plain with
+    | .always f => (c.forFormula j f).beginsAt ns f v && tight (c.forFormula j f) ns p v steps
+    | _ => false
+  else tight (c.product j) ns p v steps
+
+theorem passesWith_eq (c : TemporalContext) (j ns p suffix) :
+    passesWith c j ns p suffix = c.passesWith j ns p suffix := by
+  funext v steps
+  simp only [passesWith, TemporalContext.passesWith, tight_eq]
+  rfl
+
 theorem judged {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : c.at_ k = some j)
     (reached : ∀ v, Reached c.base v → all.Mem v) (body : Covered c.base all all)
     (on : EachState (onSteps c.base (c.goesOnWith ways)) all)
-    (each : EachState (onSteps c.base (c.passesWith j ns p suffix)) all)
-    (first : c.startsFor j ns suffix = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j :=
-  judged_each suffix at_ reached (each_steps body (c.goesOnWith ways) on)
+    (each : EachState (onSteps c.base (passesWith c j ns p suffix)) all)
+    (first : c.startsFor j ns suffix = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
+  rw [passesWith_eq] at each
+  exact judged_each suffix at_ reached (each_steps body (c.goesOnWith ways) on)
     (each_steps body (c.passesWith j ns p suffix) each) first
 
 end Fast
+
+/-! ## An additional state check in the same reduction as a slot proof -/
+
+namespace Fast.Along
+
+/-- Share the transition of one state and release it before the next state. -/
+def single : Kind := { states with batch := 1 }
+
+def step (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  Joint.step false c all v ns && test v
+
+def Stepped (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) : Prop :=
+  Joint.Stepped false c all v ∧ test v = true
+
+theorem step_sound {c test all v ns} (h : step c test all v ns = true) :
+    Stepped c test all v := by
+  obtain ⟨a, b⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨Joint.step_sound a, b⟩
+
+def cover (c : RefineContext) (test : V → Bool) (all t : Tree) (s : Slots) : Bool :=
+  Joint.cover false c all t s && t.every test
+
+def Covered (c : RefineContext) (test : V → Bool) (all t : Tree) : Prop :=
+  Joint.Covered false c all t ∧ EachState test t
+
+theorem covered {c test all t s} (h : cover c test all t s = true) : Covered c test all t := by
+  obtain ⟨a, b⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨Joint.covered a, b⟩
+
+theorem Covered.node {c test all l v r} (a : Covered c test all l)
+    (b : Stepped c test all v) (d : Covered c test all r) : Covered c test all (.node l v r) :=
+  ⟨Joint.Covered.node a.1 b.1 d.1, EachState.node a.2 b.2 d.2⟩
+
+open Lean Elab Command in
+elab "alongslice " good:ident path:str at_:str : command => do
+  let test := mkConst (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo good)
+  let k := { single with
+    space := `F0.V11.Fast.Along
+    claim := ``Stepped
+    check := ``step
+    sound := ``step_sound
+    context := [mkConst `mapped, test] }
+  k.slice path.getString at_.getString
+
+end Fast.Along
 
 /-! ## Slices
 
@@ -129,6 +218,12 @@ elab "nodetable " i:num path:str key:str : command => do
   literal s!"nodes{i.getNat}_" (mkConst ``Nodes) (toExpr p.nodes)
   literal s!"empty{i.getNat}_" (mkConst ``Empty) (toExpr p.empty)
   literal s!"suffix{i.getNat}_" (mkConst ``Bool) (toExpr p.suffix)
+
+/-- Name subtrees down to single states so each temporal reduction can release
+its product and fair-path terms before the next state. Closure proofs can
+still check several states at once using the same named subtrees. -/
+elab "temporalTable " path:str : command => do
+  Fast.Along.single.table path.getString
 
 /-- `eachslice w x good "01"` proves `w_01 : EachState good t_01`, and `x_` for the state that separates this slice
 from the next. -/
