@@ -30,26 +30,17 @@ def membership (x : Option Reading) (i j : Int) : Option Reading := do
 
 -- Reuse only prefix-independent B1 rules. Requiring a completed B1
 -- helper pass here would presuppose admission of the entire program.
-def core : Nat → Expr → Bool
-  | 0, _ => false
-  | n+1, e =>
-    match e with
-    | .mk (.int _) _ => true
-    | .mk (.field (.mk .selfValue _) _) _ => true
-    | .mk (.binary .add a b) _ => core n a && core n b
-    | _ => false
+def core : Expr → Bool
+  | .mk (.int _) _ => true
+  | .mk (.field (.mk .selfValue _) _) _ => true
+  | _ => false
 
-theorem coreDerives {n e} (ok : core n e = true) : Derives e := by
-  induction n generalizing e with
-  | zero => contradiction
-  | succ n ih =>
-    unfold core at ok
-    split at ok
-    · exact Derives.flat (.int _ _)
-    · exact Derives.project _ _ _
-    · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
-      exact Derives.add (ih a) (ih b)
-    · contradiction
+theorem coreDerives {e} (ok : core e = true) : Derives e := by
+  unfold core at ok
+  split at ok
+  · exact Derives.flat (.int _ _)
+  · exact Derives.project _ _ _
+  · contradiction
 
 -- Spend the same depth on the two B1 passes. The finite set is consumed
 -- only here. It cannot escape into state, helpers or another scalar term.
@@ -58,6 +49,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
   | n+1, e =>
     let child := read env table flat n
     match e with
+    | .mk (.binary .add a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .mul a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
@@ -71,7 +63,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
     | _ => do
-      guard (core (n+1) e)
+      guard (core e)
       return (← Lex.resolve (n+1) env false e, ← measure table (n+1) false flat e)
 
 variable {mode : Mode} {bs : Lex.Names} {ctx : SourceSem.Ctx} {l : Machine.Layout}
@@ -107,6 +99,7 @@ private theorem remainder (i j : Int) :
 
 -- Arithmetic operators share the typing, fuel and strict evaluation rules.
 inductive Arithmetic (a b : Machine.Term) : BinaryOp → Machine.Term → Prop where
+  | add : Arithmetic a b .add (.add a b)
   | mul : Arithmetic a b .mul (.times a b)
   | div : Arithmetic a b .div (.quot a b)
   | rem : Arithmetic a b .rem (.rem a b)
@@ -133,6 +126,7 @@ theorem arithmeticResult {op t} (rule : Arithmetic ta tb op t)
       cases Option.some.inj ht
       cases Option.some.inj hw
       first
+      | exact ⟨.int,rfl,⟨.add p q⟩⟩
       | exact ⟨.int,rfl,⟨.times p q⟩⟩
       | exact ⟨.int,rfl,⟨.quot p q⟩⟩
       | exact ⟨.int,rfl,⟨.rem p q⟩⟩
@@ -155,6 +149,7 @@ theorem arithmeticResult {op t} (rule : Arithmetic ta tb op t)
             cases sb with
             | int j =>
               first
+              | exact Flat.checked (i + j)
               | exact Flat.checked (i * j)
               | exact quotient i j
               | exact remainder i j
