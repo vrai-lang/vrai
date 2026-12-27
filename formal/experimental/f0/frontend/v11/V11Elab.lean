@@ -1235,14 +1235,24 @@ private def guardedOperand (step : String → Expr → Option (List Stmt × Expr
         | none => resume "map" body
     return if before.isEmpty then result else .mk (.block (.mk before result s)) s
 
-/- A right-hand `?` in an eager operation must not skip a fault on the
-left. As in Spock's skip_plain_hoist, leave pure leaves and empty literals
-in place so the other operand can still determine their type. -/
-private def plainOperand : Expr → Bool
-  | .mk k _ => match k with
+/-- Spock's hoist_plain_or_ctor leaves Ok and Err in the position that
+supplies their type. Evaluate a computed payload before the next question
+mark, leaving pure leaves and empty literals in context as well. -/
+private def priorOperand (name : String) : Nat → Expr → Option Stmt × Expr
+  | n + 1, e@(.mk (.call (callee@(.mk (.path ⟨[f], _⟩) _)) [.mk none arg]) s) =>
+    if f.text == "Ok" || f.text == "Err" then
+      let (bind, value) := priorOperand name n arg
+      (bind, .mk (.call callee [.mk none value]) s)
+    else save e
+  | _, e@(.mk k _) => match k with
     | .bool _ | .int _ | .bitVec _ | .floatLit _ | .charLit _ | .strLit _
-    | .path _ | .genericPath .. | .selfValue | .set [] | .seq [] | .map [] => true
-    | _ => false
+    | .path _ | .genericPath .. | .selfValue | .set [] | .seq [] | .map [] => (none, e)
+    | _ => save e
+where
+  save (e : Expr) : Option Stmt × Expr :=
+    let span := SourceSem.exprSpan e
+    let path : Path := ⟨[⟨name, span⟩], span⟩
+    (some (.let_ (.mk (.path path) span) none e span), .mk (.path path) span)
 
 /-- Restore the map entries after visiting keys and values in source order. -/
 private def mapEntries : List Expr → Option (List (Expr × Expr))
@@ -1265,14 +1275,10 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
       let mut binds := []
       let mut args := []
       for (a, j) in (xs.take i).zipIdx do
-        if plainOperand a then
-          args := a :: args
-        else
-          let span := SourceSem.exprSpan a
-          let name := id ++ "." ++ toString n ++ "." ++ toString j
-          let path : Path := ⟨[⟨name, span⟩], span⟩
-          binds := Stmt.let_ (.mk (.path path) span) none a span :: binds
-          args := Expr.mk (.path path) span :: args
+        let name := id ++ "." ++ toString n ++ "." ++ toString j
+        let (bind, value) := priorOperand name n a
+        if let some st := bind then binds := st :: binds
+        args := value :: args
       let result ← resume (args.reverse ++ inner :: xs.drop (i + 1))
       return (binds.reverse ++ before, e, Expr.mk result s)
     let strictPair := fun (a b : Expr) (resume : Expr → Expr → ExprKind) =>

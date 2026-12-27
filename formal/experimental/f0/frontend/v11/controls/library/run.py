@@ -333,6 +333,18 @@ fn divide(n: Int) -> Option<Int> { Some(8 / n) }
 fn calc(n: Int) -> Option<Int> { Some(divide(half(n)? * (n - 3))?) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some(8 / ((self.n / 2) * (self.n - 3))) })",
      SAFE, None),
+    ("constructor try keeps the result type of an earlier argument", HELP + """
+fn take(a: Result<Int, Int>, b: Int) -> Int { a.unwrap_or(0) + b }
+fn calc(n: Int) -> Option<Int> { Some(take(Ok(n + 1), half(n)?)) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1 + self.n / 2) })", SAFE, None),
+    ("constructor try retains a payload fault before None", HELP + """
+fn take(a: Result<Int, Int>, b: Int) -> Int { a.unwrap_or(0) + b }
+fn calc(n: Int) -> Option<Int> { Some(take(Err(8 / (n - 3)), half(n)?)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("constructor try keeps nested contextual payloads", HELP + """
+fn take(a: Result<Result<Int, Int>, Int>, b: Int) -> Int { a.unwrap_or(Ok(0)).unwrap_or(1) + b }
+fn calc(n: Int) -> Option<Int> { Some(take(Ok(Ok(n)), half(n)?)) }
+""", "calc(self.n).is_some()", FALSE, None),
     ("argument try preserves earlier values", HELP + """
 fn combine(a: Int, b: Int, c: Int) -> Int { 10 * a + 2 * b + c }
 fn calc(n: Int) -> Result<Int, Int> { Ok(combine(n + 1, n - 1, low(n)?)) }
