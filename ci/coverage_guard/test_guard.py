@@ -162,6 +162,18 @@ class Guard(unittest.TestCase):
             line = f'1 open("{guard.ROOT / path}", O_RDONLY) = 3'
             self.assertEqual(guard.forbidden([line], guard.READS), [path])
 
+    def test_declared_spec_route_is_scanned_and_only_runtime_inputs_are_read(self) -> None:
+        scripts = {f"{guard.FRONTEND}/v11_ranked_map/{name}.py" for name in ("spec_run", "ranked", "declared")}
+        rust = "spock/crates/spock/src/source_certificate/spec_rank.rs"
+        code = guard.route(guard.READS | guard.library())
+        self.assertEqual((scripts | {rust}) - code.keys(), set())
+        self.assertIn("fn expected(", code[rust])
+        self.assertNotIn("mod tests", code[rust])
+        trace = [f'1 open("{guard.ROOT / path}", O_RDONLY) = 3' for path in scripts]
+        self.assertEqual(guard.forbidden(trace, guard.READS), [])
+        self.assertEqual(guard.known(code, guard.specs()), [])
+        self.assertTrue(guard.known({rust: 'include_str!("table")'}, {"a.spock": b""}))
+
     def test_a_table_is_found_under_any_name(self) -> None:
         with tempfile.TemporaryDirectory() as place:
             root = Path(place).resolve()
