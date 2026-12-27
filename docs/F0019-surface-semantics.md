@@ -1163,8 +1163,9 @@ either case. The input and output must have the same state type as
 `init`.
 
 For stateful models the experimental f0 v1.1 reader accepts a single path
-in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
-a list of one, following Rust's `Lowerer::list`. The usual owner and signature
+in `assumptions`, `invariants`, `inductive`, `step_properties`, `constraints`,
+`step_constraints` and `hidden` as a list of one, following Rust's
+`Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
 Bare `invariant` and `step_property` expectations stay outside the claim
 like their named forms. A named `invariant` expectation can refer to a
