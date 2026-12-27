@@ -70,6 +70,12 @@ Every number is in `policy.py`, the same for each request, and `DIGEST` binds th
 4. For each rank and region, try each clause of the fairness. When rank zero fails enabledness, drop that clause
    only for that region.
 
+The search follows calls on `self`, copies made by updating a record and results of actions that
+return the state type. A guard or update in the callee suggests a quantity on the **original** state.
+The kernel still checks the entire transition. In [the batch control](controls/batch.spock), marking
+the batch before finishing one item hides the decrement behind a second call. Allowing refills
+breaks the proof even though individual items still finish.
+
 After trying rank zero with all helpers, try each strong clause with each other clause as in
 [intermittent enablement](../README.md#intermittent-enablement). Each pair is one guess under the
 same search budget. A success with just this rule is reported as `helper=window` with no rank or
