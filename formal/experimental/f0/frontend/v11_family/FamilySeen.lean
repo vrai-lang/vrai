@@ -108,19 +108,25 @@ theorem nth_fills {N f b} : ∀ {fs : List Core}, nth fs f = some b → nth (fil
     | zero => cases h; rfl
     | succ f => exact nth_fills (fs := es) h
 
-theorem infs_rel {N is} {p q : Prog} (W : Win N is) {n Γ k env env'} (le : n ≤ k) (R : RelAll N is Γ env env') :
+theorem infs_values {N is} {p q : Prog} (W : Win N is) {n Γ k env env'} (le : n ≤ k) (R : RelAll N is Γ env env') :
     ∀ {es ss}, infs (inf n Γ) es = some ss →
-      SameR (RelAll N is ss) (evals (eval p k env) (fills N es)) (evals (eval q k env') (fills is.length es))
-  | [], _, h => by cases h; exact ⟨rfl, rfl⟩
+      ∃ vs ws, evals (eval p k env) (fills N es) = .ok vs ∧
+        evals (eval q k env') (fills is.length es) = .ok ws ∧ RelAll N is ss vs ws
+  | [], _, h => by cases h; exact ⟨[], [], rfl, rfl, rfl, rfl⟩
   | e :: es, ss, h => by
     unfold infs at h
     split at h <;> cases h
     rename_i e1 e2
-    simp only [fills, evals_cons]
-    have a := inf_rel (p := p) (q := q) W (by first | exact e1 | exact e2) k le env env' R
-    have b := infs_rel (p := p) (q := q) W le R (by first | exact e2 | exact e1)
-    refine a.bind fun v w r => ?_
-    refine b.bind fun vs ws rs => ?_
-    exact ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+    obtain ⟨v, w, a, b, r⟩ := inf_values (p := p) (q := q) W e1 k le env env' R
+    obtain ⟨vs, ws, c, d, rs⟩ := infs_values (p := p) (q := q) W le R e2
+    rw [fills, fills, evals_cons, evals_cons, a, b, c, d]
+    exact ⟨_, _, rfl, rfl, v, w, vs, ws, rfl, rfl, r, rs⟩
+
+theorem infs_rel {N is} {p q : Prog} (W : Win N is) {n Γ k env env'} (le : n ≤ k) (R : RelAll N is Γ env env')
+    {es ss} (h : infs (inf n Γ) es = some ss) :
+    SameR (RelAll N is ss) (evals (eval p k env) (fills N es)) (evals (eval q k env') (fills is.length es)) := by
+  obtain ⟨vs, ws, a, b, r⟩ := infs_values (p := p) (q := q) W le R h
+  rw [a, b]
+  exact r
 
 end F0.V11.Family

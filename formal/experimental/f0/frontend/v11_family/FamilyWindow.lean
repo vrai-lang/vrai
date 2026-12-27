@@ -1,6 +1,6 @@
 import FamilyAvailable
 import FamilyRanges
-import FamilyTests
+import FamilyTotal
 
 /-!
 # Quantifiers and actions on a view
@@ -215,8 +215,18 @@ private theorem fixedBody_ok {Γ vs body w} (h : fixedBody Γ vs body = some w) 
     have all := List.find?_some choice
     exact ⟨s, List.all_eq_true.mp all, checked⟩
 
-def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
-  (fixedBody Γ vs body).map fun w => fixedWidth b w vs.length
+/-- When every body evaluation in the view is Boolean, retaining a
+deciding member alone is enough for a stop. Passing still visits all
+members. For faults and gaps keep the original budget. -/
+def fixedBudget (b : Bool) (w : Wd) (len : Nat) (total : Unit → Bool) : Wd :=
+  let old := fixedWidth b w len
+  if decide (len > 1) && decide ((w.lim (.ok (.bool b))).getD 0 > 0) && total () then
+    if b then {old with f := w.f} else {old with t := w.t}
+  else old
+
+def widFixed (b : Bool) (Γ : List Sh) (vs : List V)
+    (total : Sh → Bool) (body : Sh → Option Wd) : Option Wd :=
+  fixedBody Γ vs fun s => (body s).map fun w => fixedBudget b w vs.length (fun _ => total s)
 
 /-- Keep the ordinary check when possible. Only retry the true arm if
 the condition supplies a tighter interval for a local. -/
@@ -255,8 +265,10 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
     | .ite c a b => match wid fs n Γ c, underGuard Γ c (fun Δ => wid fs n Δ a), wid fs n Γ b with
       | some c, some a, some b => some (widIte c a b)
       | _, _, _ => none
-    | .all (.lit (.list vs)) b => widFixed true Γ vs fun s => wid fs n (s :: Γ) b
-    | .exists_ (.lit (.list vs)) b => widFixed false Γ vs fun s => wid fs n (s :: Γ) b
+    | .all (.lit (.list vs)) b => widFixed true Γ vs
+        (fun s => Total.check fs n (s :: Γ) b) fun s => wid fs n (s :: Γ) b
+    | .exists_ (.lit (.list vs)) b => widFixed false Γ vs
+        (fun s => Total.check fs n (s :: Γ) b) fun s => wid fs n (s :: Γ) b
     | .all (.op (.range inc) [a, z]) body => match n with
       | m + 1 => (Interval.plan m Γ inc a z).bind fun (s, cap) =>
         (wid fs n (s :: Γ) body).map fun w => boundedWidth true w cap
@@ -558,6 +570,56 @@ theorem seen {n Γ d body w k} (b : Bool) (h : plan b n Γ d body = some w)
         exact (fits ((valid.2 x mx).2 _ (Nat.le_refl _))).elim
 
 end Flat
+
+private theorem fixed_early {b : Bool} {f : V → Res V} {vs}
+    (h : quant b f vs = .ok (.bool (!b))) : ∃ v ∈ vs, f v = .ok (.bool (!b)) := by
+  rcases quant_members (b := b) (f := f) vs with ⟨e, _⟩ | ⟨v, m, _, e, _⟩
+  · rw [e] at h
+    cases b <;> cases h
+  · rw [e] at h
+    refine ⟨v, m, ?_⟩
+    generalize f v = r at h ⊢
+    cases r with
+    | ok v => cases v <;> first | exact h | cases h
+    | _ => cases h
+
+private theorem fixed_seen (T : Text P fs) (b : Bool) {n Γ vs body w s}
+    (choice : ∀ v ∈ vs, Sh.still s v = true) (h : Shows P N (s :: Γ) n body w)
+    {k} (le : n ≤ k) (env) :
+    let f := fun (M : Nat) (e : List V) (v : V) => eval (P M) k (v :: e) (fill M body)
+    Seen N Γ env ((fixedBudget b w vs.length (fun _ => Total.check fs n (s :: Γ) body)).lim (quant b (f N env) vs)) fun is env' =>
+      SameR (Rel N is .bool) (quant b (f N env) vs) (quant b (f is.length env') vs) := by
+  intro f
+  have old := list_seen b choice h le env
+  change Seen N Γ env ((fixedWidth b w vs.length).lim (quant b (f N env) vs)) _ at old
+  simp only [fixedBudget]
+  split
+  · rename_i good
+    simp only [Bool.and_eq_true] at good
+    by_cases stop : quant b (f N env) vs = .ok (.bool (!b))
+    · obtain ⟨v, m, ok⟩ := fixed_early stop
+      have witness : Seen N Γ env (w.lim (f N env v)) fun is env' =>
+          SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
+        Seen.constant (choice v m) (h k le (v :: env))
+      rw [stop]
+      rw [ok] at witness
+      refine witness.mono ?_ ?_
+      · cases b <;> exact .refl _
+      intro is env' W R pair
+      have total : ∀ y ∈ vs, ∃ c, f is.length env' y = .ok (.bool c) := by
+        intro y my
+        exact Total.returns T good.2 le W ⟨y, y, env, env', rfl, rfl, still_rel W (choice y my), R⟩
+      rw [Flat.decide_list m (same_bool pair) total]
+      exact ⟨!b, rfl, rfl⟩
+    · refine old.mono ?_ fun _ _ _ _ r => r
+      generalize quant b (f N env) vs = r at stop ⊢
+      cases r with
+      | ok v =>
+        cases v <;> try (cases b <;> exact .refl _)
+        rename_i c
+        cases c <;> cases b <;> first | exact .refl _ | exact (stop rfl).elim
+      | _ => cases b <;> exact .refl _
+  · exact old
 
 private theorem ordered_agree {n Γ d s cap k is env env'} {p q : Prog}
     (hint : inf n Γ d = some (.ordered cap s)) (le : n ≤ k)
@@ -1047,20 +1109,20 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       rcases underGuard_some guard with plain | ⟨Δ, cond, narrowed⟩
       · exact .inl (wid_seen T plain)
       · exact .inr ⟨Δ, cond, wid_seen T narrowed⟩
-    · obtain ⟨u, good, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨s, choice, hu⟩ := fixedBody_ok good
+    · obtain ⟨s, choice, good⟩ := fixedBody_ok h
+      obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp good
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact list_seen true choice (wid_seen T hu) (k := k + 1) (by omega) env
-    · obtain ⟨u, good, rfl⟩ := Option.map_eq_some_iff.mp h
-      obtain ⟨s, choice, hu⟩ := fixedBody_ok good
+      exact fixed_seen T true choice (wid_seen T hu) (k := k + 1) (by omega) env
+    · obtain ⟨s, choice, good⟩ := fixedBody_ok h
+      obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp good
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
-      exact list_seen false choice (wid_seen T hu) (k := k + 1) (by omega) env
+      exact fixed_seen T false choice (wid_seen T hu) (k := k + 1) (by omega) env
     · split at h <;> try cases h
       obtain ⟨⟨s, cap⟩, plan, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
