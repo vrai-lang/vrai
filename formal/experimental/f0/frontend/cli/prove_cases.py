@@ -75,6 +75,8 @@ def main(binary: Path, group: str = "") -> None:
              "require i == j;", "require true;", 4),
             (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
              "require i == j;", "require true;", 3),
+            (stages.with_name("boarding.spock"), "boarding", "Passenger", "2", "ticketed",
+             "require i == j;", "require true;", 3),
             (stages.with_name("lines.spock"), "lines", "Line", "2", "registered",
              "require i == j && i in", "require i in", 3),
             (stages.with_name("displays.spock"), "displays", "Screen", "2", "current",
