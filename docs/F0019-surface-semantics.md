@@ -726,7 +726,10 @@ source file and spans.
 For a derived field (Spock F0012), the experimental f0 reader calls the
 declared getter on the current receiver each time the field is read. The
 field occupies no slot in the state. A literal cannot supply it, and a
-method declared in an impl still needs parentheses.
+method declared in an impl still needs parentheses. In a state with effects,
+the reader checks each getter before substituting handlers, even if the
+model never reads it. A getter may read ordinary fields such as `self.n`.
+Reading a handler slot or calling a method on `self` is refused.
 
 ## TT+
 

@@ -967,6 +967,15 @@ def World.client (w : World) (f : FnItem) : Check Unit := do
     | .ok _ => return
     | .error e => throw s!"{x}: {e}"
 
+/-- A getter can run on any field read, even in an action. Check it before
+substitution, without granting observer access or passing self to a helper. -/
+def World.getter (w : World) (f : FnItem) : Check Unit := do
+  let data := fun
+    | Node.expr (.mk (.method (.mk .selfValue _) _ _) _) => false
+    | x => w.pure [] x
+  ensure (f.kind == .fn && !f.isSpec && f.typeParams.isEmpty && f.params.isEmpty && f.selfParam.isSome &&
+    (ofFn f).all (every data deep)) s!"derived field {f.name.text}: expected only data reads from self"
+
 def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
   | .test _ | .model _ => return
   | .use _ => throw "effects with imports"
@@ -987,7 +996,10 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
           | .mk (.tuple [_, t]) _ => [.type t]
           | _ => []
   | .struct s => do
-    if s.name.text == w.owner || w.handlers.contains s.name.text then
+    if s.name.text == w.owner then
+      ensure s.typeParams.isEmpty s!"generic {s.name.text}"
+      checkAll w.getter s.derived
+    else if w.handlers.contains s.name.text then
       ensure (s.typeParams.isEmpty && s.derived.isEmpty) s!"generic {s.name.text}"
     clean s.name.text w.outside (s.derived.flatMap ofFn ++
       if s.name.text == w.owner then s.fields.flatMap fun f => match slotOf f with
