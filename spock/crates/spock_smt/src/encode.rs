@@ -422,6 +422,7 @@ struct Encoder<'p> {
     standard_smt: bool,
     preamble: Source,
     byte_len_defined: bool,
+    range_count_defined: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -538,6 +539,7 @@ impl<'p> Encoder<'p> {
             standard_smt,
             preamble: Source::default(),
             byte_len_defined: false,
+            range_count_defined: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -5994,6 +5996,29 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             &target.kind
         {
             return Ok(self.materialize_range(*b, args)?.size());
+        }
+        // An identity projection over a filtered range has no duplicates.
+        // Count its members only within the checked, materialized range.
+        if let ExprKind::SetOf { binders, filter: Some(_), value } = &target.kind
+            && let [(lid, Domain::Set(domain))] = binders.as_slice()
+            && matches!(value.kind, ExprKind::Local(v) if v == *lid)
+            && let ExprKind::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) =
+                &domain.kind
+        {
+            let range = self.materialize_range(*op, args)?;
+            // Encode the full comprehension so every filter application still
+            // owes its evaluation checks, even if no member survives.
+            let set = self.expr(target)?;
+            if !self.enc.range_count_defined {
+                writeln!(
+                    self.enc.preamble,
+                    "(define-fun-rec spock_range_count ((s (Array Int Bool)) (lo Int) (n Int)) Int \
+                     (ite (<= n 0) 0 (+ (ite (select s lo) 1 0) \
+                     (spock_range_count s (+ lo 1) (- n 1)))))"
+                );
+                self.enc.range_count_defined = true;
+            }
+            return Ok(format!("(spock_range_count {set} {} {})", range.lo, range.size()));
         }
         // An identity comprehension has the exact cardinality of its domain.
         if let ExprKind::SetOf { binders, filter: None, value } = &target.kind
