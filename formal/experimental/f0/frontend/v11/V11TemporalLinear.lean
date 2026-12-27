@@ -379,14 +379,20 @@ private def expand (s q : Space) (ids : Array Nat) (proof : Proof) : Proof :=
     pure (v, row)
   { proof with nodes := treeOf rows }
 
+/-- The goal of a one-state response or recurrence. Both response spellings
+give the same outer always and body in Form.plain. Keep the original formula
+and its predicate indices for the product and replay. -/
+def responseGoal : Form Nat → Option (Form Nat)
+  | .leadsTo p q | .always (.implies p (.eventually q)) =>
+    if p.still && q.still then some q else none
+  | .always (.eventually q) => if q.still then some q else none
+  | _ => none
+
 /-- For a response, stop the component walk at the reply. Restore all
 steps for the quotient and check the body from every class. -/
 def responseProduct (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
     (part : Form Nat) (limit : Nat) : Option (Nat × Proof) := do
-  let goal ← match part with
-    | .leadsTo p q => do guard (p.still && q.still); pure q
-    | .always (.eventually q) => do guard q.still; pure q
-    | _ => none
+  let goal ← responseGoal part
   let .always body := part.plain | none
   let waiting := s.states.mapIdx fun i v =>
     if goal.plain.value (j.reads · v) [] [] then #[] else s.next[i]!
