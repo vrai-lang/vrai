@@ -132,17 +132,56 @@ model m {
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
-        for source, model, axis, anchor, invariant, guard, weakened in (
+        tickets = stages.with_name("tickets.spock")
+        meeting = stages.with_name("meeting.spock")
+        reservations = stages.with_name("seats.spock")
+        for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
-             " && all rm: RM { rm in self.tm_prepared }", ""),
+             " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
-             "require exists k: Job { k in self.issued };"),
+             "require exists k: Job { k in self.issued };", 2),
+            (stages.with_name("permission.spock"), "hall", "Door", "2", "authorized", "require d in self.permitted;",
+             "require exists other: Door { other in self.permitted };", 2),
+            (meeting, "council", "Desk", "3", "one_speaker",
+             "require !exists other: Desk { other in self.reserved };", "", 3),
+            (stages.with_name("relay.spock"), "relay", "Channel", "2", "certified",
+             "valid: self.tested[c]", "valid: self.tested[dest]", 3),
+            (stages.with_name("palette.spock"), "batch", "Station", "2", "certified",
+             "require Base in colors;", "require Base in colors || exists j: Station { self.ready[j] && j != i };", 1),
+            (stages.with_name("access.spock"), "access", "User", "2", "authorized",
+             "require i in (self.requests & self.approvals);",
+             "require i in self.requests && exists j: User { j in self.approvals };", 2),
+            (stages.with_name("badges.spock"), "badges", "Terminal", "2", "authorized",
+             "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 1),
+            (stages.with_name("kits.spock"), "kits", "Workshop", "2", "equipped",
+             "require Hammer in self.kits[w];", "require exists j: Workshop { Hammer in self.kits[j] };", 1),
+            (stages.with_name("bins.spock"), "bins", "Node", "2", "clear",
+             "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 2),
+            (stages.with_name("leases.spock"), "leases", "Station", "2", "exclusive",
+             "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 2),
+            (reservations, "seats", "Person", "2", "exclusive",
+             "require self.requested <= self.free();", "require self.requested <= {Desk, Booth};", 2),
+            (stages.with_name("facility.spock"), "facility", "Worker", "2", "occupied",
+             "inside: self.inside.update(w, {})", "inside: self.inside.update(w, {}), open: false", 1),
+            (tickets, "tickets", "Ticket", "2", "opened_first", "any t in self.opened {",
+             "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
+            (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
+             "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+            (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
+             "require self.open[d] && self.clearance[g];",
+             "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
+            (stages.with_name("clearances.spock"), "clearances", "Employee", "2", "cleared",
+             "require !(exists c: Code { !(c in self.certs[i]) });",
+             "require exists j: Employee { all c: Code { c in self.certs[j] } };", 1),
+            (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
+             "require all i: Inspector { !self.sealed[i] };",
+             "require exists i: Inspector { !self.sealed[i] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
             need(row["varying"][0]["anchor"] == anchor and row["varying"][0]["domain"] == "1..", row)
             need(set(row["checked"]) == {"fault freedom", "deadlock freedom", f"State::{invariant}"}, row)
-            need(not row["omissions"] and row["result"]["detail"] == "cutoff-enumeration (bound=2)", row)
+            need(not row["omissions"] and row["result"]["detail"] == f"cutoff-enumeration (bound={bound})", row)
             print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
             need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
             with tempfile.TemporaryDirectory() as temp:
@@ -158,6 +197,58 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        # Each action checks the same readiness predicate on the same state.
+        signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
+        signed = prove(signers, "document", "Signer")
+        need(signed["scope"] == "every" and signed["result"]["detail"] == "cutoff-enumeration (bound=2)", signed)
+        need(set(signed["checked"]) == {"deadlock freedom", "fault freedom", "State::signed_first"}, signed)
+        need(signed["result"]["cpu_seconds"] <= 600 and signed["result"]["peak_mb"] <= 8000, signed)
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "partial.spock"
+            broken.write_text(signers.read_text().replace(
+                "any s: Signer {", "require all t: Signer { !(t in self.signed) };\n        any s: Signer {"))
+            check = subprocess.run([binary, "check", broken, "--model", "document", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            witness = json.loads(check.stdout)
+            need(check.returncode == 1 and witness["outcome"]["kind"] == "deadlock", witness)
+            need(len(witness["trace"][-1]["state"]["signed"]) == 1, witness)
+            refused = prove(broken, "document", "Signer", exit_code=15)
+            need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
+        # A complete replay at size three cannot see this action. Closure
+        # still has to hold with four distinct desks.
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "four.spock"
+            extra = """any a: Desk, b: Desk, c: Desk, d: Desk {
+                require a != b && a != c && a != d && b != c && b != d && c != d;
+                Self { ..self, speaking: self.speaking | {a, b} }
+            },"""
+            broken.write_text(meeting.read_text().replace("self.begin(),", "self.begin(), " + extra)
+                              .replace("{north, east, west}", "{north, east, west, south}"))
+            run = subprocess.run([binary, "check", broken, "--model", "council", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"] == {"kind": "invariant", "name": "State::one_speaker"}, report)
+            refused = prove(broken, "council", "Desk", exit_code=15)
+            need(not refused["checked"] and "pair views do not suffice with 4 atoms" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            blocked.write_text(reservations.read_text().replace("require !self.held[p].is_empty();", "require false;"))
+            run = subprocess.run([binary, "check", blocked, "--model", "seats", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+            refused = prove(blocked, "seats", "Person", exit_code=15)
+            need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            choice = "any t in self.opened {"
+            blocked.write_text(tickets.read_text().replace(choice, choice + " require false;"))
+            run = subprocess.run([binary, "check", blocked, "--model", "tickets", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+            refused = prove(blocked, "tickets", "Ticket", exit_code=15)
+            need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 
@@ -181,6 +272,36 @@ model m {
 
     check_open_collection("open_set_map.spock", "pool", "active")
     check_open_collection("mixed_maps.spock", "jobs", "assigned")
+
+    consensus = SPECS / "consensus.spock"
+    votes = prove(consensus, "three_values", "Value")
+    need(votes["scope"] == "every" and votes["method"] == "cutoff-enumeration", votes)
+    need(votes["varying"][0]["anchor"] == "3" and votes["varying"][0]["domain"] == "1..", votes)
+    need(set(votes["checked"]) == {"fault freedom", "State::inv"} and not votes["omissions"], votes)
+    result = votes["result"]
+    print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
+    need(result["detail"] == "cutoff-enumeration (bound=3)", votes)
+    need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, votes)
+    live = prove(consensus, "live", "Value", exit_code=15)
+    need(live["status"] == "incomplete" and live["checked"] == votes["checked"], live)
+    need(live["omissions"] == ["properties@5", "fairness@6"], live)
+
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "choices.spock"
+        # A repeated member and two independent choices. At one atom all three alias.
+        pair = consensus.read_text().replace("State { chosen: {v} }",
+                                             "any w: Value { State { chosen: {v, w, v} } }")
+        source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() <= 2"))
+        allowed = prove(source, "three_values", "Value")
+        need(allowed["result"]["detail"] == "cutoff-enumeration (bound=5)", allowed)
+        source.write_text(pair)
+        run = subprocess.run([binary, "check", source, "--model", "three_values", "--json", "--no-cache"],
+                             capture_output=True, text=True, timeout=60)
+        report = json.loads(run.stdout)
+        need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+        need(report["outcome"]["name"] == "State::inv" and len(report["trace"][-1]["state"]["chosen"]) == 2, report)
+        refused = prove(source, "three_values", "Value", exit_code=15)
+        need(refused["scope"] == "every" and not refused["checked"], refused)
 
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],

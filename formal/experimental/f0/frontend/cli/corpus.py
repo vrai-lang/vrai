@@ -99,12 +99,32 @@ def shaped(result: dict) -> None:
         if "engine_comparison" in result:
             assert result["engine_comparison"] == "not-compared", result
         assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states",
-                                 "engine_comparison"} | PARTS.keys()
+                                 "engine_comparison", "omissions"} | PARTS.keys()
         assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
         if "scope" in result:
             scope = result["scope"]
             assert isinstance(scope, dict) and set(scope) == {"omitted", "constraints", "pending"}, result
+        if "omissions" in result:
+            expectation_omission(result)
         parts(result)
+
+
+def expectation_omission(result: dict) -> None:
+    """The CLI checks the word against the source. Here the wrapper must explain exactly the listed expect."""
+    assert result["status"] in ("verified-projected", "refuted") and "conditional_recurrence" not in result, result
+    explanations = result["omissions"]
+    assert isinstance(explanations, list) and len(explanations) == 1, result
+    one = explanations[0]
+    assert isinstance(one, dict) and set(one) == {"setting", "reason"}, result
+    reason = one["reason"]
+    assert isinstance(reason, dict) and set(reason) == {"test-expectation"}, result
+    assert reason["test-expectation"] in ("ok", "deadlock", "empty_init"), result
+    setting = one["setting"]
+    assert isinstance(setting, list) and len(setting) == 2 and setting[0] == "expect" and count(setting[1]), result
+    omitted = result["scope"]["omitted"]
+    assert isinstance(omitted, list) and all(isinstance(s, list) and len(s) == 2 and isinstance(s[0], str)
+                                            and count(s[1]) for s in omitted), result
+    assert [s for s in omitted if s[0] == "expect" or s[1] == setting[1]] == [setting], result
 
 
 def statement(result: dict, name: str) -> str:

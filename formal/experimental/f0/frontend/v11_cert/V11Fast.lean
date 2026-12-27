@@ -38,19 +38,24 @@ def hits (all : Tree) : List V → List Nat → Bool
   | w :: ws, n :: ns => (match fetch all n with | some v => w.same v | none => false) && hits all ws ns
   | _, _ => false
 
-theorem mem_hits {all : Tree} : ∀ {ws ns}, hits all ws ns = true → ∀ w ∈ ws, all.Mem w
-  | [], _, _, _, m => by cases m
-  | _ :: _, [], h, _, _ => by cases h
-  | x :: ws, n :: ns, h, w, m => by
+/-- Reading checked slots recovers the entire successor list, including duplicates in order. -/
+theorem fetch_hits {all : Tree} : ∀ {ws ns}, hits all ws ns = true → ns.filterMap (fetch all) = ws
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | w :: ws, n :: ns, h => by
     simp only [hits, Bool.and_eq_true] at h
-    rcases List.mem_cons.mp m with rfl | m
-    · have k := h.1
-      split at k
-      · rename_i v e
-        rw [same_iff.mp k]
-        exact mem_fetch e
-      · cases k
-    · exact mem_hits h.2 w m
+    have k := h.1
+    split at k
+    · rename_i v found
+      simp only [List.filterMap_cons, found, same_iff.mp k, fetch_hits h.2]
+    · cases k
+
+theorem mem_hits {all : Tree} {ws ns} (h : hits all ws ns = true) : ∀ w ∈ ws, all.Mem w := by
+  rw [← fetch_hits h]
+  intro w m
+  obtain ⟨_, _, e⟩ := List.mem_filterMap.mp m
+  exact mem_fetch e
 
 /-- This state has no failure, and its successors are the states at these slots. -/
 def step (p : Program) (all : Tree) (v : V) (ns : List Nat) : Bool :=

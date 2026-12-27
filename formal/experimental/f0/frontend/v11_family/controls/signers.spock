@@ -1,0 +1,57 @@
+// The signer list can be sealed or read once everybody has signed.
+type Signer;
+
+struct State {
+    signed: Set<Signer>,
+    sealed: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { signed: {}, sealed: false }
+    }
+
+    fn ready(self) -> Bool {
+        all s: Signer { s in self.signed }
+    }
+
+    action sign(self) -> State {
+        any s: Signer {
+            require !(s in self.signed);
+            Self { ..self, signed: self.signed | {s} }
+        }
+    }
+
+    action seal(self) -> State {
+        require !self.sealed;
+        require self.ready();
+        Self { ..self, sealed: true }
+    }
+
+    action read(self) -> State {
+        require self.sealed;
+        require self.ready();
+        self
+    }
+
+    action repeat(self) -> State {
+        require !self.sealed;
+        require self.ready();
+        self
+    }
+
+    action next(self) -> State {
+        any { self.sign(), self.seal(), self.read(), self.repeat() }
+    }
+
+    fn signed_first(self) -> Bool {
+        self.sealed ==> self.ready()
+    }
+}
+
+model document {
+    type Signer = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::signed_first];
+}
