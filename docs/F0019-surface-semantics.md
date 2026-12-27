@@ -783,6 +783,11 @@ order. In a map it visits each key before its value. In
 without evaluating `value(n)`. A fault computing the first key still
 precedes the call to `read`.
 
+In a record the reader evaluates the spread base first, then explicit
+fields in source order. In `Order { ..base(n), discount: coupon(n)? }`,
+a fault in `base(n)` precedes any error from `coupon`. A field written
+as a bare name takes its value from the local binding.
+
 For eager binary operators, `?` can occur on either or both sides.
 This includes indexing and ranges. In `xs[i()?]`, the reader evaluates
 `xs` before `i()`. In `lo()..=hi()?`, it evaluates `lo()` first and keeps

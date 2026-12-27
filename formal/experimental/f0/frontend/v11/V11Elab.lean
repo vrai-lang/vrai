@@ -1327,6 +1327,14 @@ private def mapEntries : List Expr → Option (List (Expr × Expr))
   | k :: v :: rest => (mapEntries rest).map ((k, v) :: ·)
   | [_] => none
 
+/-- Shorthand fields name a local and consume no computed operand. -/
+private def recordFields : List (Ident × Option Expr) → List Expr →
+    Option (List (Ident × Option Expr))
+  | [], [] => some []
+  | (x, none) :: fs, vs => (recordFields fs vs).map ((x, none) :: ·)
+  | (x, some _) :: fs, v :: vs => (recordFields fs vs).map ((x, some v) :: ·)
+  | _, _ => none
+
 /-- Find the first reachable question mark. Earlier eager operands are
 bound in source order. Their names include both the nesting depth and
 the position, so different operands never share a binding. -/
@@ -1362,6 +1370,12 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
     | .set xs => strict xs (some ∘ ExprKind.set)
     | .map xs => strict (xs.flatMap fun (k, v) => [k, v]) fun ys =>
         ExprKind.map <$> mapEntries ys
+    | .struct p ts fs base =>
+      strict (base.toList ++ fs.filterMap (·.2)) fun vs => do
+        match base, vs with
+        | none, vs => return .struct p ts (← recordFields fs vs) none
+        | some _, b :: vs => return .struct p ts (← recordFields fs vs) (some b)
+        | some _, [] => none
     | .range lo hi inclusive => strictPair lo hi fun x y => .range x y inclusive
     | .index a i => strictPair a i ExprKind.index
     | .binary op a b =>
