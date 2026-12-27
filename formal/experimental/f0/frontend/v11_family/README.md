@@ -115,9 +115,10 @@ has the same input and proves what the bridge left open. It gives `p.safe` (`Saf
 `p.source` (today's `Claim` on the source as it is, which follows from `p.every`).
 
 The first check considers every state satisfying the declared invariants. A few atoms
-suffice to witness a bad step. For example, in `tcommit` these are the acting manager
-and the pair compared by `consistent`. The kernel checks that the text of the
-model gives this bound and that no such small view goes wrong.
+suffice to witness a bad step. For example, in `tcommit` the pair compared by
+`consistent` suffices for a failed successor check. If neither manager acted,
+both entries are unchanged. The kernel checks that the text of the model gives
+the bound and that no such small view goes wrong.
 
 For an action that binds the result of an `if`, either branch can supply a
 candidate shape. `bindingShape` checks the guard and both branches against
@@ -180,6 +181,7 @@ under Lean's default heartbeat limit.
 | `FamilyAvailable` | when removing workers can only enlarge the right side of a subset test |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
+| `FamilyWrites` | when an omitted worker's writes leave a view unchanged |
 | `FamilyCover` | how to preserve every disabled choice by retaining an owner of each fixed resource |
 | `FamilyIdle` | share witnesses for repeated failed guards on the same state |
 | `FamilyPoint` | retained workers have the same views and pair test |
@@ -204,6 +206,26 @@ that forward just the state, and guards that the local expression checker
 accepts. Other subtrees keep their ordinary bound. Sharing affects only
 the proof that there is no step. Faults and successors keep their original
 bounds, and a gap in a restricted view still fails the check.
+
+### When a worker updates only its own entries
+
+A top-level choice of worker normally costs one witness, in addition to
+the witnesses for the chosen branch and for a failed successor check.
+For a record, the checker follows the worker and the input state through
+binders and action arguments. Every return must give back the input or
+copy each field from its original position, with optional updates at
+the acting worker's key.
+
+A view retaining that worker can replay the step. On a view omitting
+the worker, the input is already a view of the successor. It passed
+the same filter, so the successor cannot fail on that view. This saves
+one witness for successor checks. Faults, gaps, deadlock, state shapes
+and initial states still have their ordinary checks.
+
+The CLI recipe `prove-cutoff` checks a facility where workers enter
+and leave independently. One worker suffices. If a departing worker
+also closes the facility, the shared field changes and this saving
+does not apply. Two workers expose the violation.
 
 ### Counting the members of an atom set
 
@@ -339,10 +361,10 @@ arm runs in both states, or both evaluations report a gap. A gap still fails
 the safety check.
 
 In `voucher_life_cycle::three_vouchers`, one voucher witnesses a failure of
-`consistent`. A step acts on one voucher, so the bound is two. The published
-model disables deadlock checking. The controls also match inside a map update
-in `lights.spock` and replay a cancellation after excluding it from the
-`Done` arm of a copy of the invariant.
+`consistent`. A step updates only that voucher’s entries, so the bound is
+one. The published model disables deadlock checking. The controls also
+match inside a map update in `lights.spock` and replay a cancellation
+after excluding it from the `Done` arm of a copy of the invariant.
 
 ## The proof by an inductive invariant
 
