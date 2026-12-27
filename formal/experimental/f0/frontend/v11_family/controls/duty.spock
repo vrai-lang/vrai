@@ -1,0 +1,42 @@
+// A worker signing on at a post needs training for that duty.
+type Worker;
+type Post = | Entrance | Exit
+
+struct State {
+    duty: Map<Post, Option<Worker>>,
+    post: Map<Worker, Post>,
+    trained: Map<Worker, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            duty: { p -> None for p: Post },
+            post: { i -> Entrance for i: Worker },
+            trained: { i -> false for i: Worker },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Worker {
+            any {
+                Self { ..self, trained: self.trained.update(i, true) },
+                any p: Post {
+                    require self.trained[i];
+                    Self { ..self, duty: self.duty.update(p, Some(i)), post: self.post.update(i, p) }
+                },
+            }
+        }
+    }
+
+    fn trained_on_duty(self) -> Bool {
+        all i: Worker { self.duty[self.post[i]] == Some(i) ==> self.trained[i] }
+    }
+}
+
+model duty {
+    type Worker = {sam, kim};
+    init = State::init;
+    next = State::next;
+    invariants = [State::trained_on_duty];
+}

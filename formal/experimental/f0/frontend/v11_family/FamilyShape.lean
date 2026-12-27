@@ -348,6 +348,25 @@ theorem tab_inj {n f g} (h : tab n f = tab n g) : ∀ i, i < n → f i = g i := 
   have := congrArg (·[i]?) h
   simpa [tab, List.getElem?_map, List.getElem?_range hi, pairOf] using this
 
+/-- Collect simultaneous views for every entry of a map with fixed keys. -/
+theorem viewKeyed {N : Nat} {is : List Nat} {s : Sh} {m : Nat} {f : Nat → V}
+    (each : ∀ j, j < m → ∃ w, w ∈ values is.length s ∧ Rel N is s (f j) w) :
+    ∃ w, w ∈ values is.length (.keyed m s) ∧
+      Rel N is (.keyed m s) (.list (@tab atomElems m f)) w := by
+  have pick : ∀ j, ∃ w, j < m → w ∈ values is.length s ∧ Rel N is s (f j) w := by
+    intro j
+    by_cases hj : j < m
+    · obtain ⟨w, hw⟩ := each j hj
+      exact ⟨w, fun _ => hw⟩
+    · exact ⟨.bool false, fun h => absurd h hj⟩
+  obtain ⟨g, hg⟩ := Classical.axiomOfChoice pick
+  refine ⟨.list (@tab atomElems m g), ?_, f, g, rfl, rfl, fun j hj => (hg j hj).2⟩
+  simp only [values, List.mem_map]
+  refine ⟨_, ?_, rfl⟩
+  unfold tab
+  rw [List.range_eq_range']
+  exact @mem_tabs atomElems _ g m 0 fun j _ hj => (hg j (by omega)).1
+
 mutual
 theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
     ∃ w, w ∈ values is.length s ∧ Rel N is s v w
@@ -395,21 +414,11 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
     exact (hg j is[j] (List.getElem?_eq_getElem hj)).1
   | .keyed m s, _, o, h => by
     obtain ⟨f, g, rfl, e, h⟩ := h
-    have pick : ∀ j, ∃ w, j < m → w ∈ values is.length s ∧ Rel N is s (f j) w := by
-      intro j
-      by_cases hj : j < m
-      · have r := h j hj
-        rw [← @tab_inj atomElems m f g (V.list.inj e) j hj] at r
-        obtain ⟨w, hw⟩ := view W (s := s) o r
-        exact ⟨w, fun _ => hw⟩
-      · exact ⟨.bool false, fun h => absurd h hj⟩
-    obtain ⟨g', hg⟩ := Classical.axiomOfChoice pick
-    refine ⟨.list (@tab atomElems m g'), ?_, f, g', rfl, rfl, fun j hj => (hg j hj).2⟩
-    simp only [values, List.mem_map]
-    refine ⟨_, ?_, rfl⟩
-    unfold tab
-    rw [List.range_eq_range']
-    exact @mem_tabs atomElems _ g' m 0 fun j _ hj => (hg j (by omega)).1
+    refine viewKeyed ?_
+    intro j hj
+    have r := h j hj
+    rw [← @tab_inj atomElems m f g (V.list.inj e) j hj] at r
+    exact view W (s := s) o r
 theorem viewAt {N is} (W : Win N is) : ∀ {rs : List (List Sh)} {t a vs}, Sh.wholeRows rs = true →
     RelAt N (List.range N) rs t vs vs → ∃ ws, V.con (a + t) ws ∈ valuesAt is.length a rs ∧ RelAt N is rs t vs ws
   | [], _, _, _, _, h => h.elim

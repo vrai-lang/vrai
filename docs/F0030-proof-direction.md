@@ -235,7 +235,8 @@ then needs evidence for every alternative, including every fixed subset
 when the choice ranges over a fixed powerset.
 A state can also store a worker directly in a record or enum field.
 Grouped checks reserve room for each stored reference in addition to
-the witnesses required for a bad step. A one-worker replay is available
+the witnesses required for a bad step. A map with fixed keys needs space
+for all its entries at once. A one-worker replay is available
 only when every state can be projected onto any one worker.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 
