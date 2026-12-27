@@ -513,6 +513,42 @@ model m {
 }
 
 #[test]
+fn type_preservation_uses_induction_when_needed_and_rejects_bad_updates() {
+    let source = r#"
+struct State { slot: 0..=2, value: Int }
+impl State {
+    action init() -> State { State { slot: 0, value: 2 } }
+    action copy(self) -> State { Self { ..self, slot: self.value } }
+    action bad(self) -> State { Self { ..self, slot: self.value + 1 } }
+    fn bounded(self) -> Bool { self.value >= 0 && self.value <= 2 }
+    fn unchanged(self) -> Bool { self.slot == 0 }
+}
+model good {
+    init = State::init;
+    next = State::copy;
+    invariants = [State::bounded];
+    deadlock = false;
+}
+model bad { ..good; next = State::bad; }
+model stuck { ..good; invariants = [State::bounded, State::unchanged]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    // The pre-state types alone allow value = 3, so copying it needs bounded.
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in
+        [("bad", ObligationKind::StepType), ("stuck", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|failure| failure.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn symbolic_enforces_state_and_step_constraints() {
     let spec = r#"
 struct State { x: Int }
