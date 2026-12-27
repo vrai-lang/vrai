@@ -174,7 +174,10 @@ comparisons can trigger a split over a finite input. Lean checks coverage of
 all child cases when the proof spans several parts. The step obligations
 at each size through the cutoff stay the same. A successor that
 establishes the invariant independently can leave the input fields
-symbolic. Each alternative can split several inputs independently,
+symbolic. A choice over two or more literals can share one proof
+for all choices when a fresh cell holding any member suffices to
+check the body. Lean verifies freshness, coverage and the guarantee
+of a successor, if used. Each alternative can split several inputs independently,
 dividing a fixed allowance among the children at each split. Lean
 checks all cases for safety. When deadlock freedom is requested, at least one
 alternative must guarantee a successor in all its cases. When that choice
