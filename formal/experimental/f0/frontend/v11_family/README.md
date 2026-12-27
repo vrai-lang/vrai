@@ -255,9 +255,18 @@ For [operator shifts](controls/shifts.spock), working requires both
 training and a license. If local checks do not settle all questions,
 the checker can divide a group across several proof parts. At a split
 Lean checks the actual request and the complete list of child cases.
-Each part checks at most 24 group nodes directly. The search has 10,000
-group nodes across all sizes. If it runs out of nodes or a question
-remains unresolved, the command tries the explicit pool.
+A joint check can put up to 24 group nodes in one proof part. When
+alternatives split their own inputs, a single node can already check
+up to 24 local assignments per alternative. Each outer split then gets
+a separate proof part so the kernel can release temporary results.
+For example, [manifests](controls/manifests.spock) checks a label
+against one of six possible cargo declarations before shipping.
+The `prove-cutoff` recipe also rejects permission to ship based
+on the label of another crate.
+
+The search has 10,000 group nodes across all sizes. If it runs out
+of nodes or a question remains unresolved, the command tries the
+explicit pool.
 The cutoff, initial-state check, lift to arbitrary size and specialization
 to the original claim are shared. The `prove-cutoff` recipe also checks
 the copy that admits a worker on someone else's invitation.

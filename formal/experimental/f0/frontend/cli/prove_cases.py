@@ -75,6 +75,9 @@ def main(binary: Path, group: str = "") -> None:
              "require i == j;", "require true;", 4),
             (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
              "require i == j;", "require true;", 3),
+            (stages.with_name("manifests.spock"), "manifests", "Crate", "2", "labeled",
+             "require self.label[i] == self.declared[i];",
+             "require exists j: Crate { self.label[j] == self.declared[j] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

@@ -143,7 +143,8 @@ partial def cellShape : Sh → Bool
   | s => s.flat
 
 /-- How to divide the work. The evaluator, not this tree, decides which
-cases have to be covered. Keep small subtrees together. -/
+cases have to be covered. Joint checks can keep small subtrees together.
+Independent checks already group local assignments for every alternative. -/
 inductive Groups where
   | direct
   | split (i : Nat) (ds : List (V × Sym.Cube)) (parts : List Groups)
@@ -161,7 +162,10 @@ def groupCases (mode : Cells.Mode) (p : Program) (s : Sym.Sv) : Nat → Sym.Cube
     | .need (.split i) =>
       let some ds := c.casesOf i | failure
       let parts ← ds.mapM fun d => groupCases mode p s n d.2
-      if left - (← get) ≤ steps then return .direct
+      -- A single independent attempt can spend the full local split budget.
+      -- Give each outer split a separate proof to bound kernel memory.
+      if let .joint := mode then
+        if left - (← get) ≤ steps then return .direct
       return .split i ds parts
     | _ => failure
 
