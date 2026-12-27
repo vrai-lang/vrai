@@ -2239,7 +2239,7 @@ fn check_restarting<'t>(
         )
         && options.solver == Solver::Z3
         && !enc.has_abstract_model()
-        && let Some(extra) = uniform_queue_maps(enc)
+        && let Some(extra) = uniform_queue_maps(enc, task.kind)
         && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
     {
         let limit = if options.timeout.is_zero() {
@@ -2256,10 +2256,36 @@ fn check_restarting<'t>(
     (result, &task.body)
 }
 
+/// Pick a small queue length appearing in a source predicate. It is
+/// just a candidate counterexample size, never an assumed upper bound.
+fn queue_sample_size(p: &spock_ir::Program, ty: spock_ir::Ty) -> Option<usize> {
+    use spock_ir::{BinOp, Builtin, ExprKind};
+
+    let mut size = None;
+    for id in p.model.inductive.iter().chain(&p.model.invariants) {
+        p.fns[id.index()].body.visit(&mut |expr| {
+            if size.is_none()
+                && let ExprKind::Binary(BinOp::Le, left, right) = &expr.kind
+                && let ExprKind::Builtin(Builtin::Len, args) = &left.kind
+                && let [seq] = args.as_slice()
+                && seq.ty == ty
+                && let ExprKind::Int(n @ 1..=8) = right.kind
+            {
+                size = usize::try_from(n).ok();
+            }
+        });
+        if size.is_some() {
+            break;
+        }
+    }
+    size
+}
+
 /// For a state with a map of queues, try a pre-state where each small
 /// map is total with one symbolic value shared by its keys. A matrix
-/// shares its value across both dimensions. Queue lengths stay symbolic.
-fn uniform_queue_maps(enc: &Encoded<'_>) -> Option<String> {
+/// shares its value across both dimensions. For a small length check,
+/// try a matrix of queues filled with one repeated symbolic message.
+fn uniform_queue_maps(enc: &Encoded<'_>, kind: ObligationKind) -> Option<String> {
     use spock_ir::{Ty, Type, TypeDefKind};
 
     let p = enc.program;
@@ -2295,15 +2321,25 @@ fn uniform_queue_maps(enc: &Encoded<'_>) -> Option<String> {
     for (i, field) in fields.iter().enumerate() {
         let var = format!("uni_{i}");
         if let Type::Map(_, inner) = p.tys[field.ty.index()] {
-            let (ty, cell) = if let Type::Map(_, val) = p.tys[inner.index()] {
-                (val, fill(inner, &var))
+            let (ty, leaf, cell) = if let Type::Map(_, val) = p.tys[inner.index()] {
+                if kind == ObligationKind::StepInductive
+                    && let Type::Seq(elem) = p.tys[val.index()]
+                    && let Some(n) = queue_sample_size(p, val)
+                {
+                    let unit = format!("(seq.unit {var})");
+                    let queue =
+                        if n == 1 { unit } else { format!("(seq.++ {})", vec![unit; n].join(" ")) };
+                    (elem, val, fill(inner, &queue))
+                } else {
+                    (val, val, fill(inner, &var))
+                }
             } else {
-                (inner, Some(var.clone()))
+                (inner, inner, Some(var.clone()))
             };
             if let Some(map) = cell.and_then(|value| fill(field.ty, &value)) {
                 writeln!(out, "(declare-const {var} {})", enc.sort(ty));
                 rows.push(map);
-                has_queues |= matches!(p.tys[ty.index()], Type::Seq(_));
+                has_queues |= matches!(p.tys[leaf.index()], Type::Seq(_));
                 continue;
             }
         }
@@ -2811,6 +2847,48 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
                 panic!("{}: {:?}", task.label, result.progress_outcome());
             };
             assert_eq!(failure.kind, ObligationKind::StepType);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn receiving_a_request_can_overfill_the_reverse_queue() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/lamport_mutex.spock");
+        let source = std::fs::read_to_string(path).expect("read Lamport mutex");
+        let program =
+            spock_types::load_all(path, &source, Some("three_procs")).expect("Lamport mutex");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label.starts_with("State::receive ")
+                && task.kind == ObligationKind::StepInductive
+                && task.target == "State::bounded_network"
+        });
+        assert_eq!(tasks.len(), 2);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
             assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
         }
     }
