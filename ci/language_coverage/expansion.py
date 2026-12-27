@@ -136,6 +136,18 @@ EXERCISES = {
     "IntWidth.W64": ("widths", "wide_limit", "The full unsigned products exceed signed 128-bit range. Their low 64 bits are 1, 4 and 9."),
     "Signedness.Signed": ("widths", "signed_floor", "The signed floor is -128 for the first two differences. The third is -127."),
     "Signedness.Unsigned": ("widths", "unsigned_high", "Logical right shift takes 128 and 129 to 64. The jump reaches 130 and gives 65."),
+    "option-qualified-some": ("variants", "qualified_value", "The qualified constructor carries 0 and 1 unchanged. At 2 its payload differs from the parity."),
+    "method.option.is_none": ("variants", "missing_value", "Only 1 is absent. The jump returns a value at the nonzero input 2."),
+    "method.option.unwrap_or": ("variants", "default_value", "The toggle returns 0 or the computed default 5. The jump returns 2."),
+    "method.option.map": ("variants", "mapped_value", "Mapping adds 4 at 0 and preserves absence at 1. At 2 the payload becomes 6."),
+    "method.option.filter": ("variants", "filtered_value", "The filter drops 1 and keeps 0. At 2 it keeps 2 while the expected payload is 0."),
+    "method.option.and_then": ("variants", "chained_value", "At 0 the callback returns None. At 1 the receiver is absent. At 2 the callback returns 3."),
+    "method.result.is_ok": ("variants", "successful", "The toggle succeeds only at 0. The jump also succeeds at 2."),
+    "method.result.is_err": ("variants", "failed", "The toggle fails at 1. The jump succeeds at the nonzero input 2."),
+    "method.result.unwrap_or": ("variants", "fallback", "Success returns 0 and the error selects 5. The jump returns 2."),
+    "method.result.map": ("variants", "mapped_success", "Mapping adds 4 on success and preserves the error at 1. The jump produces Ok(6)."),
+    "method.result.map_err": ("variants", "mapped_error", "Mapping preserves success at 0 and converts error 1 to 5. Error 2 becomes 6."),
+    "method.result.and_then": ("variants", "chained_attempt", "At 0 the callback fails with 1. At 1 the original error survives. At 2 the callback succeeds."),
 }
 
 
