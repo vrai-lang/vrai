@@ -189,6 +189,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "existsFlags",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in {true, false} { if d { 7 / 0 > 0 } else { self.on } }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

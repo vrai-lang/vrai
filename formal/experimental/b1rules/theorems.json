@@ -136,7 +136,8 @@
     ],
     "QuantifiedRule": [
       "B1.V1.Actions.Rules.everyFlag",
-      "B1.V1.Actions.Rules.allResult",
+      "B1.V1.Actions.Rules.someFlag",
+      "B1.V1.Actions.Rules.quantResult",
       "B1.V1.Actions.Rules.quantifiedDirect",
       "B1.V1.Actions.Rules.quantifiedCompile"
     ],
@@ -362,6 +363,9 @@
       "B1.V1.Actions.Rules.Controls.allFlags_fault",
       "B1.V1.Actions.Rules.Controls.allFlags_masked",
       "B1.V1.Actions.Rules.Controls.allFlags_translates",
+      "B1.V1.Actions.Rules.Controls.existsFlags_fault",
+      "B1.V1.Actions.Rules.Controls.existsFlags_masked",
+      "B1.V1.Actions.Rules.Controls.existsFlags_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",
