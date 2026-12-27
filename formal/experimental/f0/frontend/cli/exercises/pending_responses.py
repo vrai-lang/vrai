@@ -14,10 +14,50 @@ def pending_responses(exercise: Exercise) -> None:
     from exercise import CONSENT, within
 
     controls = "formal/experimental/f0/frontend/v11_response/controls.spock"
+    # Enlarge the admitted set without enlarging the pending component.
+    source = exercise.mutate(
+        "pending_wide.spock", controls,
+        ("State { x: 0 }", "any x in 0..513 { State { x } }"),
+        ("self.x <= 2", "self.x < 513"),
+        ("State { x: 3 }", "State { x: 513 }"),
+        ("fn both()", """fn nonnegative(self) -> Bool { self.x >= 0 }
+    fn bounded() -> Temporal { always(State::nonnegative) }
+    fn one(self) -> Bool { self.x == 1 }
+    fn low(self) -> Bool { self.x < 3 }
+    fn stable() -> Temporal { always(State::one ==> always(State::low)) }
+    fn waiting(self) -> Bool { self.x < 2 }
+    fn unstable() -> Temporal { always(State::one ==> always(State::waiting)) }
+    fn peers() -> Temporal {
+        all i in 0..2 {
+            leads_to(fn(s: State) { s.x == 0 && i == 1 }, fn(s: State) { s.x == i + 2 })
+        }
+    }
+    fn both()"""))
+    with (exercise.home / source).open("a") as out:
+        out.write("""
+model persists {
+    ..strong;
+    properties = [State::stable, State::both];
+}
+model loses {
+    ..strong;
+    properties = [State::unstable];
+}
+model wrong_peer {
+    ..strong;
+    properties = [State::peers];
+}
+model siblings {
+    ..strong;
+    properties = [State::bounded, State::both];
+}
+""")
+
     # Exercise the proposer even for models where the engine supplies a lasso first.
     job = exercise.home / "pending"
     job.mkdir()
     (job / "graph.json").write_text(json.dumps(exercise.graph(controls)))
+    (job / "wide.json").write_text(json.dumps(exercise.graph(source, exercise.home)))
     (job / "Pending.lean").write_text("""
 import Select
 open F0.V11 F0.V11.Search
@@ -34,46 +74,34 @@ open F0.V11 F0.V11.Search
     else if model == "exit_only" then
       unless (routesQ Select.searchable Select.arcs c vs).isNone do throw (.userError model)
     else if accepted Select.searchable Select.arcs then throw (.userError model)
+  let wide ← graphFile "wide.json"
+  for model in ["persists", "loses"] do
+    let .ok c := readQ wide model | throw (.userError model)
+    let .closed vs := exploreR c.refined Select.replayable | throw (.userError model)
+    let j :: _ := c.judged | throw (.userError model)
+    let accepted := fun nodes => (responsesQ c vs j nodes Select.arcs).isOk
+    -- The trigger disappears on the first step. The next step reaches 2.
+    if model == "persists" then
+      unless accepted 3 && !accepted 2 do throw (.userError model)
+    else if accepted Select.searchable then throw (.userError model)
 """)
     check.compile_module(exercise.lean, exercise.lib, job, "Pending")
-
-    # Enlarge the admitted set without enlarging the pending component.
-    source = exercise.mutate(
-        "pending_wide.spock", controls,
-        ("State { x: 0 }", "any x in 0..513 { State { x } }"),
-        ("self.x <= 2", "self.x < 513"),
-        ("State { x: 3 }", "State { x: 513 }"),
-        ("fn both()", """fn nonnegative(self) -> Bool { self.x >= 0 }
-    fn bounded() -> Temporal { always(State::nonnegative) }
-    fn peers() -> Temporal {
-        all i in 0..2 {
-            leads_to(fn(s: State) { s.x == 0 && i == 1 }, fn(s: State) { s.x == i + 2 })
-        }
-    }
-    fn both()"""))
-    with (exercise.home / source).open("a") as out:
-        out.write("""
-model wrong_peer {
-    ..strong;
-    properties = [State::peers];
-}
-model siblings {
-    ..strong;
-    properties = [State::bounded, State::both];
-}
-""")
 
     def run(model: str, status: str) -> dict:
         return exercise.run(source, model, status, CONSENT, cwd=exercise.home, room=())
 
     good = run("strong", "verified-full-constrained")
     assert within(good) == [("live live live", True)] and not good["scope"]["omitted"], good
+    # A trigger at 1 also obliges 0 and then 2. Only the raw exit leaves low.
+    kept = run("persists", "verified-full-constrained")
+    assert within(kept) == [("live", True), ("live live live", True)], kept
+    assert not kept["scope"]["omitted"], kept
     some = run("siblings", "verified-projected")
     assert within(some) == [("invariant", False), ("live live live", True)], some
     assert set(dict(some["scope"]["omitted"])) == {"properties", "fairness"}, some
     # Only a raw exit can meet the fairness clause. Safety remains available.
     left = run("exit_only", "verified-projected")
     assert "confined" not in left and "properties" in dict(left["scope"]["omitted"]), left
-    for model in ["forgotten", "wrong_peer", "last", "weak"]:
+    for model in ["loses", "forgotten", "wrong_peer", "last", "weak"]:
         bad = run(model, "refuted")
         assert bad["confined"]["lasso"]["states"], bad

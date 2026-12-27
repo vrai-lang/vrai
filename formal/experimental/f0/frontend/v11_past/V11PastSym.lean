@@ -67,23 +67,28 @@ def actual (j : JudgedP) (g : Guard) (v : V) : View :=
     | .ok (.bool b) => b
     | _ => false⟩
 
-def View.allows (a : View) (m : Memo) : Bool := m.now && (!a.extra || m.right.now)
+def View.allows (a : View) (f : Past Nat) (m : Memo) : Bool :=
+  m.now && ((!a.extra || m.right.now) && pending (f.next a.atom true) (previousDepth f - 1) m)
 
 def View.includes (a : View) (f : Past Nat) (m : Memo) : Prop :=
-  m ∈ cells a.atom f ∧ a.allows m = true
+  m ∈ cells a.atom f ∧ a.allows f m = true
 
 def beginAt (j : JudgedP) (g : Guard) (f : Past Nat) (s : Sv) (c : Cube) : Sx Bool :=
-  (view j g f s c).bind fun a => .ok (a.allows (f.first a.atom))
+  (view j g f s c).bind fun a => .ok (a.allows f (f.first a.atom))
 
-def advance (f : Past Nat) (a b : View) (same : Bool) : Bool :=
-  (cells a.atom f).all fun m => !a.allows m || b.allows (f.next b.atom same m)
+/-- One-position formulas use just the two valuations, including the identical
+pair on a stutter. Only the history rule may need to compare program states. -/
+def advance (f : Past Nat) (a b : View) (same : Unit → Sx Bool) : Sx Bool :=
+  if localAt true f then .ok (b.allows f (f.next b.atom false (f.first a.atom)))
+  else (same ()).bind fun d => .ok ((cells a.atom f).all fun m =>
+    !a.allows f m || b.allows f (f.next b.atom d m))
 
 def stutter (j : JudgedP) (g : Guard) (f : Past Nat) (s : Sv) (c : Cube) : Sx Bool :=
-  (view j g f s c).bind fun a => .ok (advance f a a true)
+  (view j g f s c).bind fun a => advance f a a (fun _ => .ok true)
 
 def transition (j : JudgedP) (g : Guard) (f : Past Nat) (s t : Sv) (c : Cube) : Sx Bool :=
   (view j g f s c).bind fun a => (view j g f t c).bind fun b =>
-    (c.same sameDepth s t).bind fun same => .ok (advance f a b same)
+    advance f a b (fun _ => c.same sameDepth s t)
 
 theorem congr_bits {A B : Nat → Bool} {f : Past Nat} (eq : ∀ i ∈ f.atoms, A i = B i) :
     cells A f = cells B f ∧ f.first A = f.first B ∧ ∀ b m, f.next A b m = f.next B b m := by
@@ -110,44 +115,59 @@ theorem view_sound {j g f s} {c : Cube} {a ρ} (sat : c.Sat ρ) (h : view j g f 
 
 def inv (j : JudgedP) (g : Guard) (f : Past Nat) (v : V) := (actual j g v).includes f
 
+theorem allows_congr {j : JudgedP} {g v} {f : Past Nat} {a : View}
+    (eq : ∀ i ∈ f.atoms, a.atom i = j.reads i v) (extra : a.extra = (actual j g v).extra) (m : Memo) :
+    a.allows f m = (actual j g v).allows f m := by
+  unfold View.allows
+  simp only [extra, funext ((congr_bits eq).2.2 true), actual]
+
 theorem begin_sound {j g f s} {c : Cube} {ρ} (sat : c.Sat ρ) (h : beginAt j g f s c = .ok true) :
     inv j g f (s.inst ρ) (f.first (j.reads · (s.inst ρ))) := by
   obtain ⟨a, ha, e⟩ := bind_ok h
   obtain ⟨_, eq, extra⟩ := view_sound sat ha
   refine ⟨first_mem (fun _ _ => rfl), ?_⟩
   have ok := Sx.ok.inj e
-  rw [(congr_bits eq).2.1] at ok
-  unfold View.allows at ok
-  rwa [extra] at ok
+  rwa [(congr_bits eq).2.1, allows_congr eq extra] at ok
 
 theorem advance_sound {j : JudgedP} {g} {f : Past Nat} {v w : V} {a b : View} (left : ∀ i ∈ f.atoms, a.atom i = j.reads i v)
     (right : ∀ i ∈ f.atoms, b.atom i = j.reads i w) (l : a.extra = (actual j g v).extra)
-    (r : b.extra = (actual j g w).extra) (ok : advance f a b (v.same w) = true) :
+    (r : b.extra = (actual j g w).extra)
+    {same : Unit → Sx Bool} (agrees : ∀ d, same () = .ok d → v.same w = d)
+    (ok : advance f a b same = .ok true) :
     Keeps j f (inv j g f) v w := by
   intro m hm
   refine ⟨next_mem (fun _ _ => rfl) _ _, ?_⟩
   have mem : m ∈ cells a.atom f := (congr_bits left).1.symm ▸ hm.1
-  have step := List.all_eq_true.mp ok m mem
-  have allow : a.allows m = true := by unfold View.allows; rw [l]; exact hm.2
-  simp only [allow, Bool.not_true, Bool.false_or, (congr_bits right).2.2] at step
-  unfold View.allows at step
-  rwa [r] at step
+  have next : b.allows f (f.next b.atom (v.same w) m) = true := by
+    unfold advance at ok
+    split at ok
+    · rename_i short
+      rw [(local_next (B := b.atom) short mem (v.same w)).2]
+      exact Sx.ok.inj ok
+    · obtain ⟨d, hd, e⟩ := bind_ok ok
+      have step := List.all_eq_true.mp (Sx.ok.inj e) m mem
+      have allow : a.allows f m = true := by rw [allows_congr left l]; exact hm.2
+      rw [agrees d hd]
+      simpa only [allow, Bool.not_true, Bool.false_or] using step
+  rwa [(congr_bits right).2.2, allows_congr right r] at next
 
 theorem stutter_sound {j g f s} {c : Cube} {ρ} (sat : c.Sat ρ) (h : stutter j g f s c = .ok true) :
     (∀ i ∈ f.atoms, ∃ b, j.truth i (s.inst ρ) = .ok b) ∧ Keeps j f (inv j g f) (s.inst ρ) (s.inst ρ) := by
   obtain ⟨a, ha, e⟩ := bind_ok h
   obtain ⟨answers, eq, extra⟩ := view_sound sat ha
-  exact ⟨answers, advance_sound eq eq extra extra (by rw [same_self]; exact Sx.ok.inj e)⟩
+  exact ⟨answers, advance_sound eq eq extra extra (same := fun _ => .ok true)
+    (fun _ hd => (same_self _).trans (Sx.ok.inj hd)) e⟩
 
 theorem transition_sound {j g f s t} {c : Cube} {ρ} (sat : c.Sat ρ) (h : transition j g f s t c = .ok true) :
     Keeps j f (inv j g f) (s.inst ρ) (t.inst ρ) := by
   obtain ⟨a, ha, rest⟩ := bind_ok h
   obtain ⟨b, hb, rest⟩ := bind_ok rest
-  obtain ⟨d, hd, e⟩ := bind_ok rest
-  have same := same_agrees (n := sameDepth) (a := s) (b := t) sat
-  rw [hd] at same
   obtain ⟨_, left, l⟩ := view_sound sat ha
   obtain ⟨_, right, r⟩ := view_sound sat hb
-  exact advance_sound left right l r (by rw [SourceSem.Res.ok.inj same]; exact Sx.ok.inj e)
+  refine advance_sound left right l r ?_ rest
+  intro d hd
+  have same := same_agrees (n := sameDepth) (a := s) (b := t) sat
+  rw [hd] at same
+  exact SourceSem.Res.ok.inj same
 
 end F0.V11.PastInduct
