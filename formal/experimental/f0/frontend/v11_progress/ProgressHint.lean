@@ -252,6 +252,32 @@ def ofE {α} (what : String) : Except String α → IO α
   | .ok a => pure a
   | .error e => throw (.userError s!"{what}: {e}")
 
+/-- A span alone does not identify a file in a graph with imports. Keep the setting
+and occurrence in that case, without attributing the span to the entry file. -/
+private def progressSite (g : Graph) (span : Span) : String :=
+  if g.files.length == 1 then s!" at {g.entry} byte {span.lo}" else ""
+
+/-- Only consulted after asks has refused the request. The temporal reader can
+distinguish a gap in the fairness from one in a particular property. -/
+private def progressRefusal (g : Graph) (model : String) (left : List (String × Nat)) : Option String := do
+  let (_, answers) ← (F0.V11.answers g model).toOption
+  let a ← answers.find? (·.judged.isNone)
+  let k := a.query.at_
+  let property := s!"properties@{k.position}[{k.index}]"
+  if a.asked == .reduced then return s!"{property} is not judged under symmetry"
+  let (setting, gap) ← match a.asked with
+    | .unfair gap => do
+      let (_, i) ← left.find? (·.1 == "fairness")
+      pure (s!"fairness@{i}", gap)
+    | .unsupported gap => some (property, gap)
+    | _ => none
+  let why := match gap with
+    | .construct r span => s!"unsupported {r}{progressSite g span}"
+    | .name x => s!"unknown name {x}"
+    | .frame r => r
+    | .fuel => "out of fuel"
+  return s!"{setting} is not judged: {why}"
+
 /-- What an automatic proposer may ask of a source: where its steps are, the clauses of its fairness, the parts of its
 properties, and which settings a proof has to name. No name decides anything here. -/
 def request (graph model out : String) : IO Unit := do
@@ -270,17 +296,27 @@ def request (graph model out : String) : IO Unit := do
     | none => Json.null
     | some (f, js) => .mkObj [("clauses", .arr (f.clauses.map fun l => Json.bool l.strong).toArray),
         ("duties", .arr (js.zipIdx.flatMap fun (j, n) => j.form.conjuncts.zipIdx.map fun (p, k) =>
-          Json.mkObj [("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env p).isSome),
-            ("later", match dutyOf p with
-            | some d => .bool d.later
-            | none => .null)]).toArray)]
+          let later := match dutyOf p with
+            | some d => [("later", Json.bool d.later)]
+            | none =>
+              let site := match F0.V11.queries plan with
+                | .ok qs => (qs[n]?.map fun (q : F0.V11.Query) => progressSite g (SourceSem.exprSpan q.written)).getD ""
+                | _ => ""
+              let note := s!"properties@{j.at_.position}[{j.at_.index}] part {k} has no progress rule{site}"
+              [("later", Json.null), ("readerNote", Json.str note)]
+          Json.mkObj ([("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env p).isSome)] ++ later)).toArray)]
+  let note := if asked == Json.null then progressRefusal g model left else none
   -- The place of the step properties. A text says why they have no meaning here, and `null` that there are none.
   let steps := if stepFree g model then Json.null else match judgedOf g model with
     | .ok e => .num e.setting.position
     | .error why => .str why
-  IO.FS.writeFile out ((Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
+  let info := Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
     ("constraints", places (filters.map (·.setting))), ("steps", steps),
-    ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]).compress ++ "\n")
+    ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]
+  let info := match note with
+    | some why => info.mergeObj (.mkObj [("readerNote", .str why)])
+    | none => info
+  IO.FS.writeFile out (info.compress ++ "\n")
 
 def progressMain (args : List String) : IO UInt32 := do
   if let ["request", graph, model, out] := args then
