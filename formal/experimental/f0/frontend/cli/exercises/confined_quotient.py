@@ -29,6 +29,13 @@ impl State {
     fn reply() -> Temporal {
         leads_to(fn(s: State) { s.x < 257 }, fn(s: State) { s.x == 514 })
     }
+    fn first(self) -> Bool { self.x < 257 }
+    fn done(self) -> Bool { self.x == 514 }
+    fn conditions() -> Temporal {
+        leads_to(State::first && !State::done, State::done && !State::first)
+            && always((State::first && !State::done) ==> eventually(State::done && !State::first))
+    }
+    fn again() -> Temporal { always(eventually(State::first || State::done)) }
 }
 model answers {
     init = State::init;
@@ -42,6 +49,8 @@ model misses_last {
     next = State::stuck;
     fairness = [weakly_fair(State::stuck)];
 }
+model formulas { ..answers; properties = [State::conditions, State::again]; }
+model lost_visit { ..misses_last; properties = [State::again]; }
 """)
     # The trigger vanishes halfway through each path. The 257 first steps
     # and 257 intermediate states still owe a reply, including on stutters.
@@ -49,6 +58,12 @@ model misses_last {
     assert within(good) == [("live", True)] and not good["scope"]["omitted"], good
     bad = exercise.run(source, "misses_last", "refuted", cwd=exercise.home, room=())
     assert bad["confined"]["lasso"]["states"], bad
+
+    formulas = exercise.run(source, "formulas", "verified-full-constrained", CONSENT, cwd=exercise.home, room=())
+    assert within(formulas) == [("live live", True), ("live", True)] and not formulas["scope"]["omitted"], formulas
+    # The initial visit does not suffice when a fair stutter can prevent a return.
+    lost = exercise.run(source, "lost_visit", "refuted", cwd=exercise.home, room=())
+    assert lost["confined"]["lasso"]["states"] == [dict(x=256), dict(x=513)], lost
 
     # Also exercise search directly, without the engine's counterexample.
     job = exercise.home / "quotient"
@@ -59,7 +74,7 @@ import Select
 open F0.V11 F0.V11.Search
 #eval show IO Unit from do
   let g ← graphFile "graph.json"
-  for model in ["answers", "misses_last"] do
+  for model in ["answers", "misses_last", "lost_visit"] do
     let .ok c := readQ g model | throw (.userError model)
     let .closed vs := exploreR c.refined Select.replayable | throw (.userError model)
     let [j] := c.judged | throw (.userError model)

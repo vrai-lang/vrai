@@ -227,13 +227,21 @@ quotient on admitted moves. Each instance pays for all its classes and
 product arcs. Only the kernel's concrete rows establish the result. -/
 def groupedResponsesQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (nodes arcs : Nat) :
     Option (List Dead) := do
-  guard (j.duties.all fun | .live (.leadsTo (.atom _) (.atom _)) => true | _ => false)
+  -- Check the whole occurrence before building the graph. The two response
+  -- spellings have identical Form.plain bodies, including the atom indices.
+  let replies ← j.duties.mapM fun
+    | .live (.leadsTo a b) | .live (.always (.implies a (.eventually b))) => do
+      guard (a.still && b.still)
+      pure (Form.leadsTo a b)
+    | .live (.always (.eventually b)) => do
+      guard b.still
+      pure (Form.always (.eventually b))
+    | _ => none
   let space ← Linear.spaceOf c.strict states (onward c.context)
   let mut remaining := nodes
   let mut left := arcs
   let mut proofs : List Dead := []
-  for duty in j.duties do
-    let .live p := duty | none
+  for p in replies do
     let (count, proof) ← Linear.responseProduct c.strict space .leaf (j.about p) p remaining
     guard (proof.arcs.length ≤ left)
     remaining := remaining - count

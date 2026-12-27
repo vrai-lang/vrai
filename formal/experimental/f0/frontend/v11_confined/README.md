@@ -59,7 +59,9 @@ every admitted successor and stutter while the reply is outstanding, even after 
 disappears. All conjuncts and binder instances in one occurrence share the 512 pending states
 and 1,250 arcs. Each instance keeps the reader's own bound values.
 
-If that search fails, the driver tries the response quotient from `V11TemporalLinear`.
+If that search fails, the driver tries the response quotient from `V11TemporalLinear`
+for `leads_to(A, B)`, its expansion `always(A ==> eventually(B))` and recurring visits
+`always(eventually(B))`. Here `A` and `B` can be Boolean formulas about a single state.
 It groups admitted states by predicate values and progress toward a reply. All instances
 share the same limits of 512 classes and 1,250 product arcs. The proposer expands the node
 assignment to every concrete member. The kernel checks the emptiness proof against each
