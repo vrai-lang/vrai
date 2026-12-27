@@ -676,6 +676,12 @@ annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
 The receiver value in `..self` remains a capture.
 
+When a generic call supplies a positional constructor argument, the
+experimental reader uses that field's declared type to specialize the
+call. For `Some`, `Ok` and `Err` it reads the corresponding payload type
+from the expected option or result. A declared function still takes
+precedence over a constructor with the same name.
+
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
 the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
