@@ -221,6 +221,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantTyped",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require all d: 0..=2 { self.on || 7 / (2 - d) > 0 }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

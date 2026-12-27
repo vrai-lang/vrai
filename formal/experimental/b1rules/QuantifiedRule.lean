@@ -238,15 +238,22 @@ private theorem mappedTests {α β} (vs : List α) (f : β → SourceSem.Res Sou
     simp only [List.map_cons,List.flatten_cons,List.singleton_append,SourceSem.allOf,
       SourceSem.anyOf,ih.1,ih.2,and_self]
 
-private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+private theorem intervalQuant {ex : Bool} {a z : Int} {dom vals hint ty}
+    (known : HasType .int (some ty)) (compatible : Hint .int hint)
+    (domain : ∀ n, SourceSem.domain (n+3) ctx s dom =
+      .ok ((intervalValues a z).map SourceSem.Val.int))
+    (typed : ∀ n, SourceSem.domainTyWith ctx (SourceSem.tyOf ctx (n+3) s.tys) dom = some ty)
+    (evidence : ∀ Γ Φ, Nonempty (Machine.ValueIn Φ Γ vals (.set .int)))
+    (machine : ∀ depth δ env, Machine.Term.evalIn depth δ env vals =
+      .ok (.set (TypedTLA.makeRangeSet a z)))
     (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
-    (body : Emitted (.method cs) ctx (push l x.text (some .int)) (⟨x.text,x.span,.int⟩ :: bs)
+    (body : Emitted (.method cs) ctx (push l x.text hint) (⟨x.text,x.span,.int⟩ :: bs)
       e .flag u 255 (some .bool) t)
     (rel : Runtime (.method cs) bs ctx l s ρ) :
     Result (.method cs) bs ctx l s ρ
       (.mk (.quant (if ex then .exists_ else .all)
-        [rangeBinder x p q r i j k a b inc] (.mk [] e m)) sp)
-      .flag (node [Extension.pairSize,u]) (quantTerm ex x.text (rangeTerm i j a b inc) t) := by
+        [.mk (.mk (.path ⟨[x],p⟩) q) dom k] (.mk [] e m)) sp)
+      .flag (node [Extension.pairSize,u]) (quantTerm ex x.text vals t) := by
   constructor
   · intro n hn
     cases n with
@@ -255,7 +262,7 @@ private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) 
   · intro n hn; cases ex <;> rfl
   · cases ex <;> exact .inl rfl
   · intro Γ scope Φ
-    obtain ⟨set⟩ := intervalEvidence (a := a) (b := b) (i := i) (j := j) (inc := inc) (Γ := Γ) (Φ := Φ)
+    obtain ⟨set⟩ := evidence Γ Φ
     obtain ⟨_,shape,ev,_⟩ := body.infer (scope.under step (show shapeOf .int = some .int from rfl)) Φ
     cases Option.some.inj shape
     cases ex
@@ -265,22 +272,19 @@ private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) 
     simp only [Extension.pairSize,node,leaf,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
       List.foldr_nil] at hn
     obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
-    have run (v : Int) := (body.uniform (rel.enter step (.int v) .int (.inr rfl) xs)).run
+    have run (v : Int) := (body.uniform (rel.enter step (.int v) known compatible xs)).run
       [] (n+2) (by omega) depth δ
-    let src := fun v => SourceSem.eval (n+2) ctx (s.bind x.text (.int v) (some .int)) e
+    let src := fun v => SourceSem.eval (n+2) ctx (s.bind x.text (.int v) (some ty)) e
     let dst := fun v => t.evalIn depth δ ((stage ρ xs).extend x.text v)
-    let vs := intervalValues a (lastValue b inc)
+    let vs := intervalValues a z
     have all := everyFlag TypedTLA.Val.int vs src dst run
     have anyOne := someFlag TypedTLA.Val.int vs src dst run
-    have domain := rangeDomain (ctx := ctx) (s := s) ha hb i j inc r (n+1)
-    rw [Nat.add_assoc,show 1 + 2 = 3 from rfl] at domain
-    have machine := runInterval ha hb i j inc depth δ (stage ρ xs)
-    have bound := bindAll (intervalValues a (lastValue b inc)) s x.text (some .int)
+    have bound := bindAll (intervalValues a z) s x.text (some ty)
     have mapped := mappedTests vs (fun env => SourceSem.evalBlock (n+3) ctx env (.mk [] e m))
-      (fun v => s.bind x.text (.int v) (some .int))
+      (fun v => s.bind x.text (.int v) (some ty))
     cases ex <;> rw [SourceSem.eval] <;>
-      simp only [rangeBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
-        domain,SourceSem.domainTyWith,quantTerm,Bool.false_eq_true,ite_false,ite_true,
+      simp only [SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+        domain,typed,quantTerm,Bool.false_eq_true,ite_false,ite_true,
         Machine.Term.evalIn,machine,intervalOrder,bind,SourceSem.Res.bind,bound]
     · change Related .flag (SourceSem.allOf _ _) _
       rw [mapped.1]
@@ -288,6 +292,38 @@ private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) 
     · change Related .flag (SourceSem.anyOf _ _) _
       rw [mapped.2]
       exact anyOne
+
+private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
+    (body : Emitted (.method cs) ctx (push l x.text (some .int)) (⟨x.text,x.span,.int⟩ :: bs)
+      e .flag u 255 (some .bool) t)
+    (rel : Runtime (.method cs) bs ctx l s ρ) :
+    Result (.method cs) bs ctx l s ρ
+      (.mk (.quant (if ex then .exists_ else .all)
+        [rangeBinder x p q r i j k a b inc] (.mk [] e m)) sp)
+      .flag (node [Extension.pairSize,u]) (quantTerm ex x.text (rangeTerm i j a b inc) t) := by
+  refine intervalQuant .int (.inr rfl) ?_ (fun _ => rfl)
+    (fun _ _ => intervalEvidence) (runInterval ha hb i j inc) step body rel
+  intro n
+  exact rangeDomain ha hb i j inc r (n+1)
+
+private theorem typedQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (top : Lex.fits (lastValue b inc) = true)
+    (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
+    (body : Emitted (.method cs) ctx (push l x.text none) (⟨x.text,x.span,.int⟩ :: bs)
+      e .flag u 255 (some .bool) t)
+    (rel : Runtime (.method cs) bs ctx l s ρ) :
+    Result (.method cs) bs ctx l s ρ
+      (.mk (.quant (if ex then .exists_ else .all)
+        [typedBinder x p q r i j k a b inc] (.mk [] e m)) sp)
+      .flag (node [Extension.pairSize,u]) (quantTerm ex x.text (typedTerm i j a b inc) t) := by
+  refine intervalQuant (.range a (lastValue b inc)) (.inl rfl) ?_ ?_
+    (fun _ _ => typedEvidence) (typedEval ha hb top i j) step body rel
+  · intro n
+    simp [SourceSem.domain,SourceSem.typeDomain,SourceSem.rangeDomain,sourceBounds ha hb top,
+      SourceSem.ascending,intervalValues,SourceSem.Res.bind,Bind.bind,Pure.pure,Function.comp_def]
+  · intro n
+    simp [SourceSem.domainTyWith,SourceSem.ofType,SourceSem.ofTypeAt,sourceBounds ha hb top]
 
 def quantified : Reads := fun env e => match e with
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
@@ -313,6 +349,17 @@ def quantified : Reads := fun env e => match e with
     guard (quant == .all || quant == .exists_)
     guard (Lex.fits a)
     guard (Lex.fits b)
+    let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
+    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    guard (v.kind == .flag)
+    guard (decide (q.height ≤ 255))
+    return (⟨.flag,[]⟩,node [Extension.pairSize,q])
+  | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
+      (.type (.mk (.range (.mk (.int a) _) (.mk (.int b) _) inc) _)) _] (.mk [] body _)) _ => do
+    guard (quant == .all || quant == .exists_)
+    guard (Lex.fits a)
+    guard (Lex.fits b)
+    guard (Lex.fits (lastValue b inc))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
     let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
     guard (v.kind == .flag)
@@ -413,6 +460,35 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     · exact fun scope Φ => (rangeQuant (inc := inc) (ex := ex) (p := p) (q := q) (r := r) (k := k)
         (m := m) (sp := sp) ha hb step em h).infer scope Φ
     · exact fun rel => rangeQuant (inc := inc) (ex := ex) ha hb step em rel
+
+  next quant x p q a i b j inc r k e m sp =>
+    simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+    obtain ⟨_,allowed,_,ha,_,hb,_,top,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
+      cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
+    cases eq
+    cases (step_eq step).1
+    obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+    have seed := h.enter step (.int 0) .int (.inl rfl) []
+    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+      (env := {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars}) fields seed lex
+      (of_decide_eq_true room) (w := some .bool) (by decide)
+    rw [show v.kind = .flag from eq_of_beq kind] at em
+    refine ⟨quantTerm ex x.text (typedTerm i j a b inc) t,?_,?_,?_⟩
+    · have it := typedIterations (x := x) (p := p) (q := q) (r := r) (i := i) (j := j)
+        (k := k) ha hb top valid ne (Machine.visit 255) (Flat.names env.vars)
+      have read : Machine.visit 255 (push l x.text none) true (x.text :: Flat.names env.vars)
+          (some .bool) e = some t := em.read
+      have locals : Machine.localBindings (Machine.visit 255) (push l x.text none) true
+          (x.text :: Flat.names env.vars) [] =
+          some (push l x.text none,x.text :: Flat.names env.vars,[]) := by rfl
+      unfold typedBinder at it
+      cases ex <;> rw [Machine.visit] <;>
+        simp only [Mode.recv,beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,it,
+          bind,Option.bind_some,locals,read] <;> rfl
+    · exact fun scope Φ => (typedQuant (inc := inc) (ex := ex) (p := p) (q := q) (r := r) (k := k)
+        (m := m) (sp := sp) ha hb top step em h).infer scope Φ
+    · exact fun rel => typedQuant (inc := inc) (ex := ex) ha hb top step em rel
 
   next quant x p q item r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit

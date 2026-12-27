@@ -82,6 +82,9 @@
       "B1.V1.Actions.Rules.unique"
     ],
     "RangeRule": [
+      "B1.V1.Actions.Rules.typedIterations",
+      "B1.V1.Actions.Rules.typedEvidence",
+      "B1.V1.Actions.Rules.typedEval",
       "B1.V1.Actions.Rules.rangeDomain",
       "B1.V1.Actions.Rules.inclusiveChoice",
       "B1.V1.Actions.Rules.bindAll",
@@ -136,6 +139,8 @@
       "B1.V1.Actions.Rules.walks"
     ],
     "QuantifiedRule": [
+      "B1.V1.Actions.Rules.intervalQuant",
+      "B1.V1.Actions.Rules.typedQuant",
       "B1.V1.Actions.Rules.mappedTests",
       "B1.V1.Actions.Rules.rangeQuant",
       "B1.V1.Actions.Rules.everyFlag",
@@ -381,6 +386,9 @@
       "B1.V1.Actions.Rules.Controls.quantRanges_fault",
       "B1.V1.Actions.Rules.Controls.quantRanges_masked",
       "B1.V1.Actions.Rules.Controls.quantRanges_translates",
+      "B1.V1.Actions.Rules.Controls.quantTyped_fault",
+      "B1.V1.Actions.Rules.Controls.quantTyped_masked",
+      "B1.V1.Actions.Rules.Controls.quantTyped_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

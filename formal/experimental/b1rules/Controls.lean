@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def quantTyped : Graph := graph% "quantTyped"
+def quantTypedCtx := ((ready quantTyped "toggle").get (by decide +kernel)).1
+
+theorem quantTyped_translates : Translates quantTyped "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantTyped "toggle").get (by decide +kernel)) (by rfl')
+theorem quantTyped_masked : SourceSem.step quantTypedCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantTyped_fault : SourceSem.step quantTypedCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def quantRanges : Graph := graph% "quantRanges"
 def quantRangesCtx := ((ready quantRanges "toggle").get (by decide +kernel)).1
 
