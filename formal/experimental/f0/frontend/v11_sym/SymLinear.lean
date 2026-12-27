@@ -565,6 +565,26 @@ def Cube.le (c : Cube) (a b : Atom) : Sx Bool := c.decide (a.sub b)
 /-- `a < b` -/
 def Cube.lt (c : Cube) (a b : Atom) : Sx Bool := c.decide ((a.sub b).add (.const 1))
 
+/-- A true comparison of constants already has an interval proof. If
+it fails, still consult the facts before trying the complement. -/
+@[inline] private def leConstants (c : Cube) (a b : Atom) : Sx Bool :=
+  if a.ts.isEmpty && b.ts.isEmpty && decide (a.k ≤ b.k) then .ok true
+  else c.decide (a.sub b)
+
+@[csimp] theorem le_constants : @Cube.le = @leConstants := by
+  funext c a b
+  rcases a with ⟨k, _ | _⟩ <;> rcases b with ⟨l, _ | _⟩ <;> try rfl
+  unfold leConstants Cube.le
+  split
+  · rename_i h
+    simp at h
+    have bound : c.entails ((Atom.mk k []).sub ⟨l, []⟩) = true := by
+      simp [Cube.entails, Cube.overTerms, Cube.overAll, Atom.sub, Atom.add, Atom.scale,
+        show isZero (-1) = false from rfl, scaleTerms, addTerms, Int.neg_mul,
+        ile_iff.mpr (show k + -l ≤ 0 by omega)]
+    simp [Cube.decide, bound]
+  · rfl
+
 theorem bool_ext {a b : Bool} (h : a = true ↔ b = true) : a = b := by
   cases a <;> cases b <;> simp_all
 

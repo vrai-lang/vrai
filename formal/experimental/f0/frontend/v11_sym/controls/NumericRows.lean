@@ -54,6 +54,13 @@ def main (args : List String) : IO Unit := do
     [⟨2 ^ 80, [(1, 2), (-1, 1)]⟩, ⟨2 ^ 80, [(1, 0), (1, 2)]⟩, diff (-4)]⟩
   unless bounds.entails (diff (-4)) && !bounds.entails (diff (-3)) do
     throw (.userError "a different term list changed the stored bound")
+  -- A failed constant comparison can still be entailed on an inconsistent cube.
+  let big := Atom.const (2 ^ 80)
+  let .ok true := bounds.le big big | throw (.userError "missed equal large constants")
+  let .ok true := bounds.le (.const (-2 ^ 80)) big | throw (.userError "missed signed order")
+  let .ok false := bounds.le big (.const 0) | throw (.userError "ignored the larger constant")
+  let inconsistent : Cube := ⟨[], [.const 4]⟩
+  let .ok true := inconsistent.le (.const 2) (.const 0) | throw (.userError "ignored stored bound")
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let t := Ty.map (.range 1 2) .int
   let (p, sk) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run {})
