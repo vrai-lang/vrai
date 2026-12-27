@@ -2145,6 +2145,82 @@ model any_n { ..plain; assumptions = []; }
 }
 
 #[test]
+fn sequence_elements_expose_failures_under_quantified_history() {
+    let source = r#"
+type Reader;
+struct State { history: Map<Reader, Seq<Option<Int>>>, count: Int }
+impl State {
+    action init() -> State { State { history: {r -> [] for r: Reader}, count: 0 } }
+    action bump(self) -> State { Self { ..self, count: self.count + 1 } }
+    action lose(self, r: Reader) -> State {
+        Self { ..self, history: self.history.update(r, self.history[r].push(None)) }
+    }
+    action drop(self) -> State { any r: Reader { self.lose(r) } }
+    fn recorded(self) -> Bool {
+        all r: Reader {
+            all v in self.history[r].elements() {
+                match v { Some(n) => n >= 0, None => false }
+            }
+        }
+    }
+}
+model overflow {
+    type Reader = {r1, r2, r3};
+    init = State::init;
+    next = State::bump;
+    invariants = [State::recorded];
+    deadlock = false;
+}
+model dropped { ..overflow; next = State::drop; }
+"#;
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_millis(1600),
+        no_cache: true,
+        ..ProveOptions::default()
+    };
+    for (model, kind) in
+        [("overflow", ObligationKind::WellDefined), ("dropped", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
+fn sequence_elements_check_empty_duplicates_and_partial_inputs() {
+    let source = r#"
+struct State { xs: Seq<Int> }
+impl State {
+    action init() -> State { State { xs: [] } }
+    action fill(self) -> State { Self { xs: [1, 1, 3] } }
+    fn known(self) -> Bool { all n in self.xs.elements() { n == 1 || n == 3 } }
+    fn absent(self) -> Bool { !(3 in self.xs.elements()) }
+    fn unsafe(self) -> Bool { !(3 in self.xs.tail().elements()) }
+}
+model good { init = State::init; next = State::fill; invariants = [State::known]; deadlock = false; }
+model bad { ..good; invariants = [State::absent]; }
+model empty { ..good; invariants = [State::unsafe]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..ProveOptions::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in
+        [("bad", ObligationKind::StepInductive), ("empty", ObligationKind::WellDefined)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn audit13_p1_k_short_circuit_order_choose_and_symbolic_eval_error_trace() {
     // 1. P1-K: all 8 models of redteam/repros/smt/p1k_wd_short_circuit_order.spock.
     let p1k = std::fs::read_to_string(

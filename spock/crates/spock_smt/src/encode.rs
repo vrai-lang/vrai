@@ -6527,6 +6527,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Builtin(range @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) => {
                 Ok(self.materialize_range(*range, args)?.contains(var))
             }
+            // Membership in the set of elements is exactly occurrence of a
+            // singleton subsequence. Avoid a nested existential under each
+            // quantified read, while retaining evaluation checks on the input.
+            ExprKind::Builtin(Builtin::Elements, args)
+                if !self.enc.standard_smt && args.len() == 1 =>
+            {
+                let seq = self.expr(&args[0])?;
+                Ok(format!("(seq.contains {seq} (seq.unit {var}))"))
+            }
             ExprKind::Builtin(Builtin::Maps, args) => {
                 let dom_s = self.expr(&args[0])?;
                 let cod_s = self.expr(&args[1])?;
