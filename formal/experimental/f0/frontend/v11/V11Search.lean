@@ -93,6 +93,32 @@ def describe : Refusal → String
   | .stop .initFault => "stop: init faults"
   | .stop .emptyStart => "stop: no initial state"
 
+/-- The module reader visits files and declarations in graph order. The model reader sees only
+the selected model with its overrides applied. Recover the source location for the diagnostic
+without changing the refusal on which the proof and the other readers rely. -/
+private def admissionSite (g : Surface.Graph) (model why : String) : Option String := do
+  if why == "modules: unsupported declaration" then
+    return ← g.files.findSome? fun file => file.ast.items.findSome? fun item => do
+      let (kind, name, span) ← match item with
+        | .trait t => some ((if t.keyword == .effect then "effect" else "trait"), t.name, t.span)
+        | .interface i => some ("interface", i.name, i.span)
+        | .test t => some ("test", t.name, t.span)
+        | _ => none
+      return s!"{kind} {name.text} at {file.path} byte {span.lo}"
+  guard (why == "unresolved model entry" || why == "modules: unsupported binding")
+  let file ← g.files.find? (·.path == g.entry)
+  let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+  let selected ← models.find? (·.name.text == model)
+  let entries ← (F0.Modules.inherited models selected models.length).toOption
+  let .type p _ _ span ← entries.find? (· matches .type ..) | none
+  let name := String.intercalate "::" (p.segments.map (·.text))
+  return s!"type binding {name} at {file.path} byte {span.lo}"
+
+def admissionText (g : Surface.Graph) (model why : String) : String :=
+  match admissionSite g model why with
+  | some site => s!"{why}: {site}"
+  | none => why
+
 /-- The spelling of the census ledger, so that the runner can compare the two. -/
 def scopeText : F0.Canonical.Coverage → String
   | .full => "-"
@@ -123,6 +149,7 @@ def main (args : List String) : IO UInt32 := do
   let limit := limit.toNat!
   let c ← match readC g model with
     | .ok c => pure c
+    | .error (.admission why) => IO.println s!"refused\tadmission: {admissionText g model why}"; return 1
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   let p := c.base
   let at_ := c.constraints.map fun k => s!"{k.source.setting.1}@{k.source.setting.2}"
