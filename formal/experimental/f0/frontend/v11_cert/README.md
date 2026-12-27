@@ -75,7 +75,9 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   A constraint can exclude a successor from the table, so the full checks still run on those raw steps.
   Starts are checked separately.
 - `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
-  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. On an unconstrained
+  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice.
+  `temporalTable` names the subtrees down to individual states so that `eachslice` retains only one
+  state's product reduction at a time. The closure proofs still use their usual groups. On an unconstrained
   slot table the [CLI](../cli/TASKS_W14C.md) checks the transitions without repeating range and invariant checks.
   `Fast.each_steps` uses the closure proof on that same table to recover the checks with `legal.steps`.
   A loop witness may leave the table, so it still gets the full check.
