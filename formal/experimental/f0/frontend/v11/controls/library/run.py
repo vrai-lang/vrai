@@ -449,6 +449,21 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
         {2 - self.n -> 1}.filter(fn(k: Nat, v) { k == v }).is_empty()""", FAULT, None),
     ("map annotations keep the key and captured value distinct", "", """
         {1 -> 2, 2 -> self.n}.filter(fn(k: Nat, v: Nat) { k < v && v == self.n }) == {1 -> 2}""", FALSE, None),
+    ("map domain uses the declared key width", "", """
+        let m: Map<u8, Int> = {k -> k.to_int() + self.n for k in {1, 2}};
+        m[2u8] == self.n + 2""", SAFE, None),
+    ("map domain preserves signed keys", "", """
+        let m: Map<i8, Int> = {k -> k.to_int() + self.n for k in {-1, 1}};
+        m[-1i8] == self.n + 1""", FALSE, None),
+    ("map domain types the empty set without computing values", "", """
+        let m: Map<u8, Int> = {k -> k.to_int() / 0 for k in {}};
+        m.is_empty()""", SAFE, None),
+    ("map domain gives the predicate its element type", "", """
+        let m: Map<u8, Bool> = {k -> {k}.all(fn(x) { x == 2u8 }) for k in {1, 2}};
+        !m[1u8] && m[2u8]""", SAFE, None),
+    ("map domain still faults on a missing key", "", """
+        let m: Map<u8, Int> = {k -> self.n for k in {1}};
+        m[2u8] == self.n""", FAULT, None),
     ("local set filter captures before shadowing", "", """
         let bound = self.n;
         let keep = fn(x: Int) { x <= bound };

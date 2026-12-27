@@ -597,6 +597,12 @@ the left binder and compares the two middle components by value, including
 the distinction between signed zeros. Reflexive closure adds the diagonal
 of the supplied nodes to the transitive closure.
 
+In `{k -> v for k in s}` with expected type `Map<K, V>`, the experimental
+reader follows Spock's `map_of` and reads `s` with the expected type
+`Set<K>`. This gives unsuffixed literals their key width and types the
+binder even when the set is empty. Tuple keys and explicit type domains
+keep their own binder types.
+
 The reader evaluates a map once and visits its entries in key order.
 `map_values` receives the value alone. The predicates of `filter`, `any`
 and `all` take the key first and the corresponding value second. As in
