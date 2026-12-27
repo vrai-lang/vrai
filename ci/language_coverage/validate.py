@@ -137,8 +137,12 @@ def observation(case, entry, model):
         require(all(a["request"] == receipt["request"] and a["model"] == model
                     for a in case["attempts"]), "attempt for another request")
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
-        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad"):
-            routes = {"lasso" if model == "visits_bad" else "round"}
+        if r["status"] == "refuted":
+            # check_target independently binds the statement to the source property.
+            if receipt["statement"] == "BehaviorStatementV11.Claim":
+                routes = {"lasso"}
+            elif receipt["statement"] == "ConfinedStatementV11.Claim":
+                routes = {"round"}
         if r["engine"] == "induction":
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
@@ -180,8 +184,8 @@ def ordinary(case, kind, name, broken):
     # The ordinary CLI can grade an expected failure as exit zero.
     require(type(code) is int and stock["outcome"] == expected and stock["unchecked"] == [] and
             code == int(broken and name != "delivery_guaranteed"), "Rust disagreement")
-    if broken and name in ("visits", "bounded"):
-        require(stock["back_to"] == 0, "wrong Rust loop")
+    if broken and name in ("schedule", "moves", "visits", "bounded"):
+        require(type(stock.get("back_to")) is int and stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
     require(states == (NEGATIVE_PREFIX[name] if broken else []), "wrong Rust trace")
 
@@ -206,9 +210,12 @@ def check_target(r, kind, name, position, broken):
             fair = CORPUS["fair_evidence"](r)
             expected = [dict(index=0, names=[], position=2, strong=False, values=[])] if position == 3 else []
             require(not fair["vacant"] and fair["fairness"] == expected, "wrong fairness")
-        if name in ("visits", "bounded") and broken:
-            require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
-                    and r["states"] == 2, "wrong counterexample loop")
+        if broken and part in ("behavior", "confined"):
+            states = NEGATIVE_PREFIX[name]
+            # A stutter repeats the last state implicitly. The other loops return to the first.
+            back = None if len(states) == 1 else 0
+            require(block["lasso"] == dict(back=back, states=states)
+                    and r["states"] == len(states), "wrong counterexample loop")
         failure = {"propertyFalse": dict(position=position, index=0)}
     elif kind == "step_property":
         statement = "Step"
