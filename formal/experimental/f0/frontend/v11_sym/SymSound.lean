@@ -641,7 +641,24 @@ theorem sQuot_agrees {o s w other} {x y : Atom} (sat : c.Sat ρ)
   | need => trivial
   | ok b =>
     cases b with
-    | false => exact rest
+    | false =>
+      rw [k] at sign
+      injection sign with sign
+      have neg : ¬ 0 ≤ x.eval ρ := fun h => by rw [ile_iff.mpr h] at sign; cases sign
+      split <;> try exact rest
+      rename_i magnitude hm
+      cases magnitude with
+      | need => trivial
+      | fault => exact absurd hm quot_total
+      | ok q =>
+        obtain ⟨lo, hi⟩ := quot_sound sat hm
+        simp only [scale_eval, Int.neg_one_mul] at lo hi
+        obtain ⟨div, _⟩ := quot_value (ile_iff.mp pos) (by omega) lo hi
+        rw [Int.neg_tdiv] at div
+        have trunc : (x.eval ρ).tdiv y.k = (q.scale (-1)).eval ρ := by
+          rw [scale_eval, Int.neg_one_mul]
+          omega
+        exact divide_agrees sat (ile_iff.mp pos) trunc (by rw [Int.tmod_def, trunc]) rest
     | true =>
       rw [k] at sign
       injection sign with sign
