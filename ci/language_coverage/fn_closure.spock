@@ -1,0 +1,19 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn captures(self) -> Bool {
+        let limit = 1;
+        Some(self.n).filter(fn(x) { x <= limit }).is_some()
+    }
+}
+
+model captures_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::captures];
+}
+model captures_bad { ..captures_ok; next = State::jump; }
