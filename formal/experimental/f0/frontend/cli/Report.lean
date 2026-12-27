@@ -390,10 +390,13 @@ instance : ToJson F0.V11.Handle.Binding where
 structure Generics where
   copies : List F0.V11.Specialize.Instance
   idle : List String
+  /-- When only callbacks needed the pass, name its actual generated declarations instead. -/
+  generated : List String
 
 instance : ToJson Generics where
-  toJson g := .mkObj [("copies",toJson (g.copies.map fun i =>
-      Json.mkObj [("function",i.function), ("name",i.name)])), ("idle",toJson g.idle)]
+  toJson g := .mkObj <| [("copies",toJson (g.copies.map fun i =>
+      Json.mkObj [("function",i.function), ("name",i.name)])), ("idle",toJson g.idle)] ++
+    (if g.generated.isEmpty then [] else [("generated",toJson g.generated)])
 
 /-- Where everything in the one flat file of a source with imports comes from. Every place in a claim about such a
     source is one of that file, and `origins` has the source of each entry of its model. -/
@@ -965,7 +968,13 @@ def generics : IO (Option Generics) := do
   let some n ← composed | return none
   let read := ((← flat).map (·.graph)).getD (← source)
   if read.files.all F0.V11.Specialize.plainFile then return none
-  return some ⟨n.generic.instances,n.generic.idle⟩
+  let g := n.generic
+  if !g.instances.isEmpty || !g.idle.isEmpty then return some ⟨g.instances, g.idle, []⟩
+  let [f] := g.graph.files | throw (IO.userError "expected one specialized file")
+  let names := (f.ast.items.drop g.kept.length).filterMap F0.V11.Specialize.madeName
+  unless !names.isEmpty && names.length == g.made do
+    throw (IO.userError "missing generated callback declarations")
+  return some ⟨[], [], names⟩
 
 def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
   IO.ofExcept (F0.V11.prepare (← input) (← model))

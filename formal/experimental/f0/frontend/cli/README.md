@@ -199,7 +199,9 @@ functions, steps and refinements at once: [`V11Compose`](../v11/TASKS_COMPOSE.md
 
 If the source has generic functions or closures, the result has their copies under `generics`: each has the generic
 `function` and the `name` of the copy with its types, such as `map_seq<Int, Int>`. `idle` lists the generic functions that
-nothing calls, and the claim says nothing about those. The proof is about the first-order form that
+nothing calls, and the claim says nothing about those. When callbacks alone require specialization, both lists are empty.
+In that case `generated` lists the closure types, their application functions and any folds in declaration order,
+for example `["Fn?0", "apply?0"]`. The proof is about the first-order form that
 [`V11Specialize`](../v11/TASKS_GENERIC.md) computes, and the theorem is about the source. Settings keep their positions.
 The fairness of such a model, and of one with handlers, is read by `PlacedBehaviorStatementV11`, below. The Rust front end reads generic functions
 only with `experimental-generic-functions`, and a struct pattern in a `let` only with `experimental-struct-lets`. Each is a feature of
