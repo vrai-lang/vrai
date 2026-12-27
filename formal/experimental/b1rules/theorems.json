@@ -5,6 +5,7 @@
       "B1.V1.Receiver.Extension.coreDerives",
       "B1.V1.Receiver.Extension.divRemResult",
       "B1.V1.Receiver.Extension.integerEq",
+      "B1.V1.Receiver.Extension.integerNe",
       "B1.V1.Receiver.Extension.notLess",
       "B1.V1.Receiver.Extension.quotient",
       "B1.V1.Receiver.Extension.remainder",
@@ -206,7 +207,11 @@
       "B1.V1.Actions.Rules.Controls.toggle_masked",
       "B1.V1.Actions.Rules.Controls.toggle_translates",
       "B1.V1.Actions.Rules.Controls.translated_fault",
-      "B1.V1.Actions.Rules.Controls.translates"
+      "B1.V1.Actions.Rules.Controls.translates",
+      "B1.V1.Actions.Rules.Controls.unequalGuard_different",
+      "B1.V1.Actions.Rules.Controls.unequalGuard_equal",
+      "B1.V1.Actions.Rules.Controls.unequalGuard_fault",
+      "B1.V1.Actions.Rules.Controls.unequalGuard_translates"
     ]
   }
 }

@@ -57,7 +57,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .lt a b) _ | .mk (.binary .gt a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .ge a b) _ | .mk (.binary .le a b) _ => binary .int .flag (child a) (child b)
-    | .mk (.binary .eq a b) _ => binary .int .flag (child a) (child b)
+    | .mk (.binary .eq a b) _ | .mk (.binary .ne a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
@@ -145,6 +145,7 @@ inductive Comparison (a b : Machine.Term) : BinaryOp → Machine.Term → Prop w
   | ge : Comparison a b .ge (.negate (.lt a b))
   | le : Comparison a b .le (.negate (.lt b a))
   | eq : Comparison a b .eq (.eq a b)
+  | ne : Comparison a b .ne (.negate (.eq a b))
 
 private theorem notLess (i j : Int) :
     Related .flag (.ok (.bool (decide (j ≤ i)))) (.ok (.bool (!decide (i < j)))) := by
@@ -158,6 +159,12 @@ private theorem integerEq (i j : Int) :
     Related .flag (.ok (.bool (decide (SourceSem.Val.int i = .int j))))
       (.ok (.bool (decide (TypedTLA.Val.int i = .int j)))) := by
   simp
+  exact .ok (.flag _)
+
+private theorem integerNe (i j : Int) :
+    Related .flag (.ok (.bool (decide (SourceSem.Val.int i ≠ .int j))))
+      (.ok (.bool (!decide (TypedTLA.Val.int i = .int j)))) := by
+  simp [ne_eq,decide_not]
   exact .ok (.flag _)
 
 theorem comparisonResult {op t} (rule : Comparison ta tb op t)
@@ -183,6 +190,7 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
       | exact ⟨.bool,rfl,⟨.negate (.lt p q)⟩⟩
       | exact ⟨.bool,rfl,⟨.negate (.lt q p)⟩⟩
       | exact ⟨.bool,rfl,⟨.eq p q⟩⟩
+      | exact ⟨.bool,rfl,⟨.negate (.eq p q)⟩⟩
     · intro xs n hn depth δ
       obtain ⟨m,rfl,ha,hb⟩ := room hn
       have ca := x.run xs m ha depth δ
@@ -211,6 +219,7 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
               | exact notLess i j
               | exact notLess j i
               | exact integerEq i j
+              | exact integerNe i j
 
 theorem shortCircuitResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :

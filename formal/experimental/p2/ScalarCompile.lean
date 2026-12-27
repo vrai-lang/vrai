@@ -100,6 +100,7 @@ private theorem derive
         | refine ⟨.negate (.lt ta tb),?_,comparisonResult .ge pa pb⟩
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
         | refine ⟨.eq ta tb,?_,comparisonResult .eq pa pb⟩
+        | refine ⟨.negate (.eq ta tb),?_,comparisonResult .ne pa pb⟩
         | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
         | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
         | refine ⟨.conj ta tb,?_,(shortCircuitResult pa pb).1⟩
