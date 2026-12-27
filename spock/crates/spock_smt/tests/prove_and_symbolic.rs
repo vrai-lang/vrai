@@ -277,6 +277,82 @@ model partial { init = State::partial; next = State::next; invariants = [State::
 }
 
 #[test]
+fn pre_state_map_reads_do_not_establish_post_state_membership() {
+    let spec = r#"
+struct State { data: Map<Int, Int> }
+impl State {
+    action init() -> State { State { data: {1 -> 7, 2 -> 7} } }
+    action keep(self) -> State { State { data: {1 -> self.data[2], 2 -> self.data[1]} } }
+    action drop_key(self) -> State { State { data: {1 -> self.data[1]} } }
+    action change(self) -> State { State { data: {1 -> self.data[1], 2 -> 8} } }
+    fn equal(self) -> Bool { all k in 1..=2 { self.data[k] == 7 } }
+}
+model good { init = State::init; next = State::keep; invariants = [State::equal]; deadlock = false; }
+model missing { ..good; next = State::drop_key; }
+model changed { ..good; next = State::change; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(spec, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    for (model, kind) in
+        [("missing", ObligationKind::WellDefined), ("changed", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(spec, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind
+                    && f.label.contains("State::equal")
+                    && f.cti.pre.is_some() && f.cti.post.is_some())),
+            "{model} {report:?}"
+        );
+    }
+}
+
+#[test]
+fn record_payload_can_require_a_noninitial_atom() {
+    let source = r#"
+type Key;
+type Mode;
+const ACTIVE: Mode;
+struct Entry { key: Key, mode: Mode }
+struct State { data: Set<Entry>, tripped: Bool }
+impl State {
+    action init() -> State {
+        State { data: { Entry { key: k, mode: ACTIVE } for k: Key }, tripped: false }
+    }
+    action trip(self) -> State {
+        require exists e in self.data { e.mode == ACTIVE };
+        Self { ..self, tripped: true }
+    }
+    fn quiet(self) -> Bool { !self.tripped }
+}
+model second {
+    type Key = {left, right};
+    type Mode = {idle, running};
+    const ACTIVE = running;
+    init = State::init;
+    next = State::trip;
+    invariants = [State::quiet];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, Some("second"));
+    let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::quiet")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
 fn record_set_witness_preserves_nonuniform_counterexamples() {
     let source = r#"
 type Key;
@@ -466,6 +542,48 @@ model m {
                 && f.cti.pre.is_some() && f.cti.post.is_some())),
         "{report:#?}"
     );
+}
+
+#[test]
+fn sparse_relations_preserve_dense_and_missing_edge_counterexamples() {
+    let spec = r#"
+const IDS: Set<Int>;
+struct State { edges: Map<Int, Set<Int>>, bad: Bool }
+impl State {
+    action init() -> State { State { edges: { i -> IDS for i in IDS }, bad: false } }
+    action dense(self) -> State {
+        require all i in IDS { self.edges[i] == IDS };
+        Self { ..self, bad: true }
+    }
+    action absent(self) -> State {
+        require !(2 in self.edges[1]);
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model dense {
+    const IDS = 1..=4;
+    init = State::init;
+    next = State::dense;
+    invariants = [State::safe];
+    deadlock = false;
+}
+model absent { ..dense; next = State::absent; }
+"#;
+    for dump_smt in [false, true] {
+        let opts = ProveOptions { no_cache: true, dump_smt, ..Default::default() };
+        for model in ["dense", "absent"] {
+            let report = prove(&load_inline(spec, Some(model)), &opts);
+            assert!(
+                matches!(&report.outcome, ProveOutcome::Failed { failures }
+                    if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                        && f.label.contains("State::safe")
+                        && f.cti.pre.is_some() && f.cti.post.is_some()
+                        && f.smt.is_some() == dump_smt)),
+                "{model} {report:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -918,6 +1036,85 @@ model missing { ..good; next = State::read; }
 }
 
 #[test]
+fn atom_short_circuit_exposes_nested_missing_map_key() {
+    let program = load_spec("acp_nb_wrong.spock", Some("two_participants"));
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_millis(500),
+        workers: 2,
+        no_cache: true,
+        ..Default::default()
+    };
+    let report = prove(&program, &opts);
+    // The induction hypothesis allows a dead participant with a partial
+    // forwarding table. The second nested guard reads a live peer's key.
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("{report:?}");
+    };
+    let action = "State::abort_on_timeout ";
+    assert!(
+        report
+            .unknowns
+            .iter()
+            .all(|u| u.kind != ObligationKind::WellDefined || !u.label.starts_with(action)),
+        "undecided timeout checks: {:?}",
+        report.unknowns
+    );
+    // Both the coordinator broadcast and the participant forwarding map
+    // can be partial. Their evaluation failures share a label.
+    let missing = failures
+        .iter()
+        .filter(|f| {
+            f.kind == ObligationKind::WellDefined
+                && f.label.starts_with(action)
+                && f.target == "the key isn't in the map"
+                && f.cti.pre.is_some()
+        })
+        .count();
+    assert_eq!(missing, 2, "{failures:?}");
+}
+
+#[test]
+fn atom_short_circuit_only_reads_keys_until_a_decision() {
+    let source = r#"
+type Key;
+const FIRST: Key;
+struct State { flag: Bool }
+impl State {
+    action init() -> State { State { flag: false } }
+    action stay(self) -> State { self }
+    fn early(self) -> Bool { exists k: Key { {FIRST -> true}[k] } }
+    fn missing(self) -> Bool { all k: Key { {FIRST -> true}[k] } }
+    fn wrong(self) -> Bool { all k: Key { {FIRST -> false}[k] } }
+}
+model early {
+    type Key = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::stay;
+    invariants = [State::early];
+    deadlock = false;
+}
+model missing { ..early; invariants = [State::missing]; }
+model wrong { ..early; invariants = [State::wrong]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let early = prove(&load_inline(source, Some("early")), &opts);
+    assert_eq!(early.outcome, ProveOutcome::Proved, "{early:?}");
+    for (model, kind) in
+        [("missing", ObligationKind::WellDefined), ("wrong", ObligationKind::InitInductive)]
+    {
+        let report = prove(&load_inline(source, Some(model)), &opts);
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:?}");
+        };
+        assert!(failures.iter().any(|f| f.kind == kind), "{model}: {failures:?}");
+        if model == "wrong" {
+            assert!(failures.iter().all(|f| f.kind != ObligationKind::WellDefined), "{failures:?}");
+        }
+    }
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
@@ -1101,6 +1298,51 @@ model weak {
 }
 
 #[test]
+fn quantified_preservation_checks_new_members_and_can_need_a_different_instance() {
+    let spec = r#"
+type Slot = 0..=2;
+struct State { live: Set<Slot>, ready: Set<Slot> }
+impl State {
+    action init() -> State { State { live: {0}, ready: {0} } }
+    action copy(self) -> State {
+        require 0 in self.live;
+        Self {
+            live: self.live | {1},
+            ready: if 0 in self.ready { self.ready | {1} } else { self.ready },
+        }
+    }
+    action lose(self) -> State { Self { ..self, live: self.live | {1} } }
+    fn covered(self) -> Bool {
+        all i in self.live { exists j in self.ready { i == j } }
+    }
+}
+model good { init = State::init; next = State::copy; invariants = [State::covered]; deadlock = false; }
+model bad { ..good; next = State::lose; }
+"#;
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_secs(4),
+        no_cache: true,
+        ..Default::default()
+    };
+    // Covering slot 1 after the copy needs the precondition at slot 0.
+    let good = prove(&load_inline(spec, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = load_inline(spec, Some("bad"));
+    let report = prove(&bad, &opts);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&bad, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
 fn quantified_preservation_can_need_another_conjunct() {
     let spec = r#"
 type Slot = 1..=2;
@@ -1186,6 +1428,91 @@ fn queue_map_induction_recovers_a_concrete_counterexample() {
                 && f.cti.post.is_some()
         }),
         "{report:?}"
+    );
+}
+
+#[test]
+fn a_counterexample_can_require_long_queues_and_distinct_record_payloads() {
+    let source = r#"
+type Peer;
+const FIRST: Peer;
+struct Item { peer: Peer, flag: Bool }
+struct State { mail: Map<Peer, Seq<Int>>, items: Set<Item>, bad: Bool }
+impl State {
+    action init() -> State {
+        State {
+            mail: { p -> [1, 2] for p: Peer },
+            items: { Item { peer: p, flag: p == FIRST } for p: Peer },
+            bad: false
+        }
+    }
+    action fail(self) -> State {
+        require self.mail[FIRST].len() >= 2;
+        require exists x in self.items, y in self.items { x.flag != y.flag };
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model both {
+    type Peer = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::fail;
+    invariants = [State::safe];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, None);
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::safe")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
+fn a_counterexample_can_require_every_queue_to_be_nonempty() {
+    let source = r#"
+type Peer;
+struct State { mail: Map<Peer, Seq<Int>>, bad: Bool }
+impl State {
+    action init() -> State { State { mail: { p -> [1] for p: Peer }, bad: false } }
+    action trip(self) -> State {
+        require all p: Peer { !self.mail[p].is_empty() };
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model full {
+    type Peer = {a, b};
+    init = State::init;
+    next = State::trip;
+    invariants = [State::safe];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, Some("full"));
+    let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::safe")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
     );
 }
 

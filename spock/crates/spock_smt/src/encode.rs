@@ -53,7 +53,7 @@ impl Skolem {
     }
 }
 
-const MAP_KEY_MISSING: &str = "the key isn't in the map";
+pub(crate) const MAP_KEY_MISSING: &str = "the key isn't in the map";
 
 /// VC 4 also needs the arithmetic part of a check on branches that an
 /// ordinary enabledness test can skip. A recursive call has both kinds.
@@ -3655,15 +3655,21 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         self.small_range(*op, bounds, 8)
     }
 
-    /// Instantiate the already guarded formula. Limit duplication of nested terms.
     fn expand_range(name: &str, values: &[i64], inner: &str, exists: bool) -> Option<String> {
-        if values.len().saturating_mul(inner.len()) > 64 * 1024 {
+        Self::expand_cases(name, values.iter().copied().map(smt_int), inner, exists)
+    }
+
+    /// Instantiate the already guarded formula. Limit duplication of nested terms.
+    fn expand_cases(
+        name: &str,
+        values: impl ExactSizeIterator<Item = String>,
+        inner: &str,
+        exists: bool,
+    ) -> Option<String> {
+        if inner.len().saturating_mul(values.len()) > 64 * 1024 {
             return None;
         }
-        let cases = values
-            .iter()
-            .map(|n| format!("(let (({name} {})) {inner})", smt_int(*n)))
-            .collect::<Vec<_>>();
+        let cases = values.map(|v| format!("(let (({name} {v})) {inner})")).collect::<Vec<_>>();
         Some(if exists { smt_or(&cases) } else { smt_and(&cases) })
     }
 
@@ -3929,6 +3935,18 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if let ([(_, dom)], [name]) = (binders, y_names.as_slice())
             && let Some(values) = self.constant_range(dom)
             && let Some(expanded) = Self::expand_range(name, &values, &guard, false)
+        {
+            return Ok(Some(expanded));
+        }
+        // The predecessor check adds a second universal for each nested
+        // binder. Instantiate just that check over a small, complete atom
+        // sort, keeping the strict order test and the original body.
+        if !self.enc.standard_smt
+            && let ([(_, Domain::Type(ty))], [name]) = (binders, y_names.as_slice())
+            && let Type::Def(id) = self.enc.p.tys[ty.index()]
+            && matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Atoms(_))
+            && let Some(values) = self.enc.exact_sort_elements(*ty, 4)
+            && let Some(expanded) = Self::expand_cases(name, values.into_iter(), &guard, false)
         {
             return Ok(Some(expanded));
         }
@@ -5199,14 +5217,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     && let ([(_, dom)], [name], [ty]) =
                         (binders.as_slice(), bnames.as_slice(), btys.as_slice())
                     && let Some(elements) = self.enc.quantifier_elements(*ty, dom)
-                    // Bound duplication of already-expanded inner terms.
-                    && inner.len().saturating_mul(elements.len()) <= 64 * 1024
+                    && let Some(expanded) =
+                        Self::expand_cases(name, elements.into_iter(), &inner, *exists)
                 {
-                    let cases = elements
-                        .iter()
-                        .map(|v| format!("(let (({name} {v})) {inner})"))
-                        .collect::<Vec<_>>();
-                    return Ok(if *exists { smt_or(&cases) } else { smt_and(&cases) });
+                    return Ok(expanded);
                 }
                 if let ([(_, dom)], [name]) = (binders.as_slice(), bnames.as_slice())
                     && let Some(values) = self.constant_range(dom)
@@ -5226,13 +5240,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     && let Type::Def(id) = self.enc.p.tys[ty.index()]
                     && matches!(self.enc.p.types[id.index()].kind, TypeDefKind::Atoms(_))
                     && let Some(values) = self.enc.exact_sort_elements(*ty, 8)
-                    && inner.len().saturating_mul(values.len()) <= 64 * 1024
+                    && let Some(expanded) =
+                        Self::expand_cases(name, values.into_iter(), &inner, true)
                 {
-                    let cases = values
-                        .iter()
-                        .map(|v| format!("(let (({name} {v})) {inner})"))
-                        .collect::<Vec<_>>();
-                    return Ok(smt_or(&cases));
+                    return Ok(expanded);
                 }
                 // A chain of set differences only removes members from its
                 // leftmost range. Keep the entire membership guard on each

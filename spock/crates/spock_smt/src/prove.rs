@@ -1109,6 +1109,22 @@ fn set_map_type_goal(enc: &Encoded<'_>, field: usize) -> Option<String> {
     ))
 }
 
+/// If P(s, x) implies P(s', x) for every x, then a universal invariant
+/// is preserved. The converse need not hold: the step might need P(s, y)
+/// for a different y. Only UNSAT on this stronger query can prove the step.
+fn pointwise_preservation(ind: &NamedPred, post: &str) -> Option<String> {
+    let pre = ind.smt.as_str();
+    if !ind.skolems.is_empty() || !ind.axioms.is_empty() || !pre.contains("(exists ") {
+        return None;
+    }
+    let (vars, _) = parse_one(pre.strip_prefix("(forall ")?).ok()?;
+    let prefix = format!("(forall {} ", crate::decode::format_sexp(&vars));
+    // Require identical, byte-exact binders and leave both guarded bodies intact.
+    let before = pre.strip_prefix(&prefix)?.strip_suffix(')')?;
+    let after = post.strip_prefix(&prefix)?.strip_suffix(')')?;
+    Some(format!("{prefix}(=> {before} {after}))"))
+}
+
 fn build_tasks(
     enc: &Encoded<'_>,
     proved_dom_fns: &[String],
@@ -1161,11 +1177,12 @@ fn build_tasks(
         enc.abstract_sorts.is_empty() && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
     // Save the typed pre-state before adding constraints and induction hypotheses.
     // Bound this extra attempt. Session::reset restores the ordinary query timeout.
-    let eval_pre =
+    let fast_limit =
         (options.solver == Solver::Z3 && !options.timeout.is_zero() && type_pre).then(|| {
             let ms = options.timeout.as_millis().clamp(1, 500);
-            format!("(set-option :timeout {ms})\n{pre_block}")
+            format!("(set-option :timeout {ms})\n")
         });
+    let fast_pre = fast_limit.as_ref().map(|limit| format!("{limit}{pre_block}"));
     // `pre_block` without the constraints, for the `relaxed` queries.
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
@@ -1563,11 +1580,21 @@ fn build_tasks(
     let eval_bodies = |no_wd: &str, full: &str, ev: &EvalCheck| {
         let mut bodies =
             wd_fast_bodies(has_pre_wd.then_some(no_wd), full, &ev.smt, ev.simple_smt.as_deref());
-        if let Some(pre) = &eval_pre
+        if let Some(pre) = &fast_pre
             && let Some(step) = no_wd.strip_prefix(pre_block.as_str())
         {
             let goal = ev.simple_smt.as_ref().unwrap_or(&ev.smt);
             bodies.insert(0, format!("{pre}{step}(assert (not {goal}))\n"));
+        }
+        // A defined pre-state read establishes key presence. Dropping those
+        // facts can leave Z3 searching for a quantified array model before
+        // it sees an immediate contradiction. Try the complete evaluation
+        // first, with the same short cap. Only UNSAT can discharge it here.
+        if has_pre_wd
+            && ev.reason == crate::encode::MAP_KEY_MISSING
+            && let Some(limit) = &fast_limit
+        {
+            bodies.insert(0, format!("{limit}{full}(assert (not {}))\n", ev.smt));
         }
         bodies
     };
@@ -1867,7 +1894,17 @@ fn build_tasks(
                 label: format!("{act_name} preserves {}", ind.name),
                 action: Some(b.action),
                 target: ind.name.clone(),
-                fast_bodies: sequence_guard_query(enc, b, &post_smt, &sk).into_iter().collect(),
+                fast_bodies: sequence_guard_query(enc, b, &post_smt, &sk)
+                    .or_else(|| {
+                        let pre = fast_pre.as_deref()?;
+                        if enc.has_abstract_model() {
+                            return None;
+                        }
+                        let goal = pointwise_preservation(ind, &post_smt)?;
+                        Some(format!("{pre}{branch_str}(assert (not {goal}))\n"))
+                    })
+                    .into_iter()
+                    .collect(),
                 relaxed,
                 body: body.into_string(),
                 has_pre: true,
@@ -2378,6 +2415,53 @@ fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
     out.into_string()
 }
 
+fn try_witness_early(task: &VcTask) -> bool {
+    !task.traversal_exit() && !task.body.contains("(spock_has_int ")
+}
+
+/// For small integer relations the full array search can run through
+/// every restart before a sparse state witnesses a violation. Try that
+/// state first, keeping all original assertions. A sample cannot prove
+/// anything or populate the proof cache. Keep sequence search on its
+/// normal path so its model checks still apply.
+fn sparse_counterexample(
+    enc: &Encoded<'_>,
+    assumptions: &str,
+    task: &VcTask,
+    options: &ProveOptions,
+    scope: &ObligationScope,
+) -> Option<VcResult> {
+    if !task.has_pre
+        || options.solver != Solver::Z3
+        || enc.has_abstract_model()
+        || !try_witness_early(task)
+    {
+        return None;
+    }
+    let extra = sparse_relations(enc, task)?;
+    let mut trial = Session::start(options.solver, options.timeout, options.dump_smt).ok()?;
+    let limit = sample_timeout(options);
+    trial.send(&format!("(set-option :timeout {})\n", limit.as_millis())).ok()?;
+    trial.send(&enc.preamble).ok()?;
+    trial.send(assumptions).ok()?;
+    trial.send(&task.body).ok()?;
+    trial.send(&extra).ok()?;
+    let answer = trial.check_sat();
+    if !matches!(answer, Ok(CheckSat::Sat)) {
+        return None;
+    }
+    let checked = crosscheck_abstract_unsat(enc, &mut trial, assumptions, &task.body, answer, true);
+    Some(finish_task(enc, &mut trial, task, checked, scope))
+}
+
+fn sample_timeout(options: &ProveOptions) -> Duration {
+    if options.timeout.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+    }
+}
+
 fn run_task_fresh(
     enc: &Encoded<'_>,
     assumptions: &str,
@@ -2385,6 +2469,9 @@ fn run_task_fresh(
     options: &ProveOptions,
     scope: &ObligationScope,
 ) -> VcResult {
+    if let Some(result) = sparse_counterexample(enc, assumptions, task, options, scope) {
+        return result;
+    }
     let mut session = match Session::start(options.solver, options.timeout, options.dump_smt) {
         Ok(s) => s,
         Err(e) => return VcResult::Error(e),
@@ -2435,6 +2522,9 @@ fn run_task_pooled(
         && (fast_keys.iter().any(|&k| c.is_proved(k)) || body_key.is_some_and(|k| c.is_proved(k)))
     {
         return VcResult::Proved(ProofSource::Cache);
+    }
+    if let Some(result) = sparse_counterexample(enc, assumptions, task, options, scope) {
+        return result;
     }
     // Reuse one warm solver process per worker thread, resetting via `(reset)` before each VC
     // rather than `(push 1)`/`(pop 1)` so Z3 runs full non-incremental tactics and avoids its
@@ -2498,8 +2588,8 @@ const RESTART_SLICES: [Duration; 3] =
 /// `unknown` to one they decide. Slices over a quarter of the timeout are not run, nor any
 /// under a solver other than z3. An undecided integer sequence search can also
 /// try the equivalent native encoding once, for at most one second.
-/// After an unknown on the complete query, a restricted pre-state
-/// can still supply a counterexample to that query.
+/// After an unknown on the first complete query, a restricted pre-state
+/// can supply a counterexample before spending the remaining slices.
 fn check_restarting<'t>(
     enc: &Encoded<'_>,
     session: &mut Session,
@@ -2554,31 +2644,24 @@ fn check_restarting<'t>(
         }
         result
     };
-    for (seed, &s) in slices.enumerate() {
-        match full(session, &slice(seed, s)) {
-            Ok(CheckSat::Unknown(_)) => {}
-            answer => return (answer, &task.body),
+    // Give the complete obligation one slice before trying a restricted
+    // counterexample. Only SAT transfers. Each trial uses a separate session
+    // so an inconclusive sample cannot affect the remaining full queries.
+    let witness = || {
+        if !task.has_pre || options.solver != Solver::Z3 || enc.has_abstract_model() {
+            return None;
         }
-    }
-    let result = full(session, "");
-    // Restrict the complete counterexample query only after it was undecided.
-    // Only SAT transfers. UNSAT on a sample cannot prove the obligation or
-    // enter the proof cache. Keep the original session on any failed trial.
-    if matches!(result, Ok(CheckSat::Unknown(_)))
-        && task.has_pre
-        && options.solver == Solver::Z3
-        && !enc.has_abstract_model()
-    {
-        let limit = if options.timeout.is_zero() {
-            Duration::from_secs(1)
-        } else {
-            options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
-        };
+        let limit = sample_timeout(options);
         let restrict = |extra: String| format!("{}{extra}", task.body);
         let mut samples = Vec::new();
         if task.kind == ObligationKind::StepInductive {
-            samples.push(short_queue_witness(enc).map(restrict));
-            samples.push(uniform_record_witness(enc, &task.body));
+            if let Some((short, idle)) = short_queue_witnesses(enc, &task.body) {
+                samples.extend([Some(short), idle]);
+            }
+            if let Some((query, pins)) = uniform_record_witness(enc, &task.body) {
+                let fixed = (!pins.is_empty()).then(|| format!("{query}{pins}"));
+                samples.extend([Some(query), fixed]);
+            }
         }
         if matches!(
             task.kind,
@@ -2590,23 +2673,42 @@ fn check_restarting<'t>(
             samples.push(empty_inner_maps(enc).map(restrict));
             samples.push(single_pair_state(enc).map(restrict));
         }
-        if matches!(
-            task.kind,
-            ObligationKind::WellDefined
-                | ObligationKind::StepInductive
-                | ObligationKind::StepProperty
-        ) && !task.uncertain_order
-        {
+        if !try_witness_early(task) {
             samples.push(sparse_relations(enc, task).map(restrict));
         }
         for query in samples.into_iter().flatten() {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
                 && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query, &enc.preamble)
             {
+                return Some(trial);
+            }
+        }
+        None
+    };
+
+    let mut sampled = false;
+    for (seed, &s) in slices.enumerate() {
+        match full(session, &slice(seed, s)) {
+            Ok(CheckSat::Unknown(_)) => {}
+            answer => return (answer, &task.body),
+        }
+        if seed == 0 && try_witness_early(task) {
+            sampled = true;
+            if let Some(trial) = witness() {
                 *session = trial;
                 return (Ok(CheckSat::Sat), &task.body);
             }
         }
+    }
+    let result = full(session, "");
+    // Short budgets have no slices. Keep the late trial for them, traversal
+    // exits and sequence searches that go through the native retry.
+    if !sampled
+        && matches!(result, Ok(CheckSat::Unknown(_)))
+        && let Some(trial) = witness()
+    {
+        *session = trial;
+        return (Ok(CheckSat::Sat), &task.body);
     }
     // A failed induction step may need only a short input. Keep the full
     // obligation and try a bounded pre-state separately. Only a model of
@@ -2694,7 +2796,7 @@ fn short_search_inputs(enc: &Encoded<'_>) -> Option<String> {
 /// A restriction for counterexample search only. A small map of queues
 /// often witnesses a failed induction step even when quantified sequence
 /// constraints prevent Z3 from constructing an arbitrary array model.
-fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
+fn short_queue_witnesses(enc: &Encoded<'_>, body: &str) -> Option<(String, Option<String>)> {
     use spock_ir::{Type, TypeDefKind};
 
     let p = enc.program;
@@ -2702,6 +2804,7 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
     let mut out = Source::default();
     let mut members = Vec::with_capacity(fields.len());
     let mut has_queues = false;
+    let mut idle = Source::default();
     for (i, field) in fields.iter().enumerate() {
         if let Type::Map(key, value) = p.tys[field.ty.index()]
             && let Type::Seq(item) = p.tys[value.index()]
@@ -2711,6 +2814,9 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
         {
             let cv = enc.canonical_tys[value.index()].0;
             let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
+            if atoms.len() > 1 {
+                writeln!(idle, "(assert (not short_b_{i}_0))");
+            }
             for a in 0..atoms.len() {
                 let cell = format!("short_v_{i}_{a}");
                 has_queues = true;
@@ -2731,22 +2837,37 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
     if !has_queues {
         return None;
     }
-    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
-    Some(out.into_string())
+    let state = format!("(mk_T_{} {})", p.state.0, members.join(" "));
+    let short = format!("{body}{out}(assert (= s_cur {state}))\n");
+    // Removing the last message can make two queues idle at once. Try
+    // a pre-state with one already empty, exposing its stores before
+    // quantifier instantiation. Only replace the declaration. Keys may
+    // be distinguished, so the original trial above stays unrestricted
+    // with respect to which queues are empty.
+    let with_idle = if idle.is_empty() {
+        None
+    } else {
+        body.strip_prefix(&format!("(declare-const s_cur {})\n", enc.state_sort)).map(|rest| {
+            format!("{out}(define-fun s_cur () {} {state})\n{rest}{idle}", enc.state_sort)
+        })
+    };
+    Some((short, with_idle))
 }
 
 /// Restrict a counterexample search to sets of records that agree on
 /// their payload. Give a record with an atom key one entry per key and
 /// other records a singleton. For records stored in atom-keyed maps,
 /// try a shared record at every key and leave separate record sets
-/// empty. No cardinality bound transfers to a proof.
-fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
+/// empty. The second result optionally pins atom payloads for one more
+/// SAT-only trial. No cardinality bound transfers to a proof.
+fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<(String, String)> {
     use spock_ir::{Type, TypeDefKind};
 
     let p = enc.program;
     let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
     let mut out = Source::default();
     let mut members = Vec::with_capacity(fields.len());
+    let mut pins = Source::default();
     let record_maps = fields.iter().any(|field| {
         let Type::Map(key, val) = p.tys[field.ty.index()] else { return false };
         let (Type::Def(k), Type::Def(v)) = (&p.tys[key.index()], &p.tys[val.index()]) else {
@@ -2784,6 +2905,14 @@ fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
             for (j, part) in payload.iter().enumerate() {
                 let value = format!("same_{i}_{j}");
                 writeln!(out, "(declare-const {value} {})", enc.sort(part.ty));
+                // Collapse the payload choices without fixing keys or action arguments.
+                // The source may distinguish atoms, so keep the unpinned trial too.
+                if let Type::Def(t) = p.tys[part.ty.index()]
+                    && let TypeDefKind::Atoms(atoms) = &p.types[t.index()].kind
+                    && atoms.len() > 1
+                {
+                    writeln!(pins, "(assert (= {value} T_{}_a0))", t.0);
+                }
                 args.push(value);
             }
             let args = args.join(" ");
@@ -2817,7 +2946,7 @@ fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
         members.join(" ")
     );
     out.push_str(rest);
-    Some(out.into_string())
+    Some((out.into_string(), pins.into_string()))
 }
 
 /// Pick a small queue length appearing in a source predicate. It is
@@ -3045,6 +3174,16 @@ fn relation_member(
 fn sparse_relations(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
     use spock_ir::{Builtin, ExprKind, Type, TypeDefKind};
 
+    if task.uncertain_order
+        || !matches!(
+            task.kind,
+            ObligationKind::StepInductive
+                | ObligationKind::WellDefined
+                | ObligationKind::StepProperty
+        )
+    {
+        return None;
+    }
     let p = enc.program;
     let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
     let keys = p.consts.iter().find_map(|c| {
@@ -3716,9 +3855,16 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn preserves_quantified_message_invariant_across_acceptor_steps() {
+        for model in ["three_acceptors", "three_ballots"] {
+            check_acceptor_steps(model);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn check_acceptor_steps(model: &str) {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
         let source = std::fs::read_to_string(path).expect("read Paxos");
-        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let program = spock_types::load_all(path, &source, Some(model)).expect("Paxos");
         let options = ProveOptions {
             timeout: Duration::from_secs(4),
             no_cache: true,
@@ -3750,7 +3896,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         for (task, result) in tasks.iter().zip(results) {
             assert!(
                 matches!(result, VcResult::Proved(_)),
-                "{}: {:?}",
+                "{model} {}: {:?}",
                 task.label,
                 result.progress_outcome()
             );
@@ -3760,9 +3906,16 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn proposal_creation_can_violate_the_inductive_invariant() {
+        for model in ["three_acceptors", "three_ballots"] {
+            check_proposal_creation(model);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn check_proposal_creation(model: &str) {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
         let source = std::fs::read_to_string(path).expect("read Paxos");
-        let program = spock_types::load_all(path, &source, Some("three_ballots")).expect("Paxos");
+        let program = spock_types::load_all(path, &source, Some(model)).expect("Paxos");
         let options = ProveOptions {
             timeout: Duration::from_millis(1500),
             no_cache: true,
@@ -3787,7 +3940,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         .expect("solver pool");
         for (task, result) in tasks.iter().zip(results) {
             let VcResult::Failed(failure) = result else {
-                panic!("{}: {:?}", task.label, result.progress_outcome());
+                panic!("{model} {}: {:?}", task.label, result.progress_outcome());
             };
             assert_eq!(failure.kind, ObligationKind::StepInductive);
             assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
@@ -4289,7 +4442,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             task.label == "ConcreteState::complement_miss preserves ConcreteState::one_minimal"
         });
@@ -4332,7 +4485,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             let assumptions = assumptions_smt(&enc);
             let (domains, _) =
                 prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-            let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+            let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
             tasks.retain(|task| {
                 task.label == "State::send_replicated_request preserves State::safety_invariant"
             });
@@ -4373,7 +4526,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             task.label == "State::next / State::safety evaluation well-defined: integer overflow"
         });
@@ -4395,6 +4548,43 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             "expected the other four checks to prove, got {:?}",
             results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>()
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn consuming_a_singleton_can_break_agreement_with_an_idle_peer() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/tcp.spock");
+        let source = std::fs::read_to_string(path).expect("read TCP");
+        let program = spock_types::load_all(path, &source, Some("two_peers")).expect("TCP");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.label == "State::closing preserves State::inv");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for result in results {
+            let VcResult::Failed(f) = result else {
+                panic!("expected a closing counterexample, got {:?}", result.progress_outcome());
+            };
+            assert_eq!(f.kind, ObligationKind::StepInductive);
+            assert!(f.cti.pre.is_some() && f.cti.post.is_some(), "{f:?}");
+        }
     }
 
     #[test]

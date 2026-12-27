@@ -412,6 +412,10 @@ When a map groups a state’s records by one field over a small atom type and re
 
 For a step that chooses a record, the prover can try the chosen record as an instance of a universal hypothesis and use step arguments and record fields as witnesses for positive existential goals. This weakens the premise and strengthens the goal. Only an unsatisfiable counterexample query proves the original obligation. Any other result leaves the full query to run. The existing restart budget and all separate evaluation obligations still apply.
 
+**Pointwise induction in experimental SMT**
+
+For a universal invariant that contains an existential, Z3 can try proving `P(s, x) ⇒ P(s', x)` for every `x` under the typed pre-state and the transition. Both predicates keep their own domain guards, so the check includes new members of a changing set. This attempt uses at most 500 ms and leaves all evaluation obligations in place. Only an unsatisfiable counterexample query proves preservation. A proof may need the precondition at a different member, so any other answer falls back to the usual induction queries.
+
 **Small finite quantifiers in Z3**
 
 For a single binder over a bounded integer type or a locally bound set of booleans or atoms, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. An integer type domain supplies its own bounds. For a set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms. For a local set over a singleton atom sort it also keeps the quantified membership guard. The set can still be empty.
