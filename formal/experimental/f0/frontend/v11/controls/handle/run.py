@@ -140,6 +140,10 @@ FUNCTION_NEW = [
     ("action new() -> Bag", "fn new() -> Bag"),
 ]
 INLINE_NEW = ("let net = Net::new(); State { n: 0, net }", "State { n: 0, net: Net::new() }")
+BEHAVIOR = [
+    ("model m {", "spec run { init = State::init; next = State::step; }\nmodel m {"),
+    ("type Net = Bag; init = State::init; next = State::step;", "type Net = Bag; spec = run;"),
+]
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -174,6 +178,13 @@ SOURCES = [
     ("trait function constructor in a step", "client", "m", [
         CLIENT_TRAIT, *FUNCTION_NEW, (CLIENT_STEP, "let net = Net::new(); State { ..self, net }")],
      "refused step: a constructor outside init", None),
+    ("handler with local spec", "client", "m", BEHAVIOR, "safe 2", None),
+    ("trait with local spec sees a bad step", "client", "m", [
+        CLIENT_TRAIT, *BEHAVIOR, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("local spec conflicts with a next setting", "client", "m", [
+        *BEHAVIOR, ("spec = run;", "spec = run; next = State::step;")], "refused conflicting spec", None),
+    ("local spec points to a missing declaration", "client", "m", [
+        *BEHAVIOR, ("spec = run;", "spec = absent;")], "refused a spec of another file", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
