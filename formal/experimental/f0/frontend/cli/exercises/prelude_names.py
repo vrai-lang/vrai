@@ -173,6 +173,20 @@ impl State {
 model holds { init = State::init; next = State::next; invariants = [State::ok]; }
 model fails { ..holds; invariants = [State::low]; }
 """
+# The state is the imported struct itself. Its field is an integer, so it takes no constructor of the variant.
+OWNED = """type u8 = | Start | Stop
+struct Counter { n: u8 }
+impl Counter {
+    action init() -> Counter { Counter { n: FIRST } }
+    action next(self) -> Counter { Counter { n: SECOND } }
+    fn ok(self) -> Bool { self.n == FIRST || self.n == SECOND }
+    fn first(self) -> Bool { self.n == FIRST }
+}
+"""
+OWNER = """use m;
+model holds { init = m::Counter::init; next = m::Counter::next; invariants = [m::Counter::ok]; }
+model fails { ..holds; invariants = [m::Counter::first]; }
+"""
 WIRED = """use reply;
 struct State { net: any reply::Net }
 impl State {
@@ -248,6 +262,14 @@ def prelude_names(exercise: Exercise) -> None:
         source = place(name, files, text)
         expect(name, source, "holds", "ok", "verified-full")
         expect(name, source, "fails", "invariant", "refuted")
+    for route, (more, _) in ROUTES.items():
+        for name, first, second, outcomes in (
+                ("owned_constructors", "u8::Start", "u8::Stop", (("refused", "unverified"), ("refused", "unverified"))),
+                ("owned_numbers", "254u8", "255u8", (("ok", "verified-full"), ("invariant", "refuted")))):
+            text = OWNED.replace("FIRST", first).replace("SECOND", second)
+            source = place(f"{name}_{route}", {"m": text}, OWNER + more)
+            for model, (kind, status) in zip(("holds", "fails"), outcomes):
+                expect(f"{name}/{route}", source, model, kind, status)
     source = place("width_effect", {"small": SMALL.replace("COUNT", "{ x for x: u8 }.len()")}, STILL)
     expect("width_effect", source, "counts", "refused", "unverified")
     source = place("stateless", {"reply": REPLY}, STATELESS)
