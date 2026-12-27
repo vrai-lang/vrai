@@ -519,6 +519,20 @@ class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
 
+    def test_coverage_guard_can_record_module_limits(self) -> None:
+        observer = runpy.run_path(str(HERE.parents[4] / "ci/coverage_guard/observe.py"))
+        processes: list[dict] = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules):
+            job = Path(tmp)
+            checker = observer["load"](HERE / "check.py")
+            observer["watch"](checker, job / "lib", processes, [])
+            # The guard serializes all process limits, including any new ones.
+            checker.compile_module(Path("/usr/bin/true"), job / "lib", job, "Subject")
+        process, = json.loads(json.dumps(processes, sort_keys=True))
+        self.assertEqual(process["limits"]["seconds"], checker.JOB_SECONDS)
+        self.assertEqual(process["limits"]["memory"], checker.JOB_MEMORY)
+        self.assertIn("timeout", process["limits"])
+
     def test_pack_claims_respects_weight_and_count_caps(self) -> None:
         pack_claims = self.check["pack_claims"]
         cap = self.check["SYM_PART_NODES"]

@@ -203,8 +203,7 @@ def resident(pid: int) -> float:
 
 
 def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
-            env: dict[str, str], memory: int | None = None, *,
-            record: Callable[[dict[str, float]], None] | None = None) -> tuple[int, dict[str, float]]:
+            env: dict[str, str], memory: int | None = None) -> tuple[int, dict[str, float]]:
     """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost.
     A process is stopped once it holds more than `memory`, if there is one."""
     if memory is not None and not resident(os.getpid()):
@@ -246,18 +245,19 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
         code = process.returncode = os.waitstatus_to_exitcode(status)
     cost = dict(cpu_s=used.ru_utime + used.ru_stime, wall_s=monotonic() - begin,
                 peak_mb=used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
-    # A killed worker has a wait4 cost too. Record it before any exit becomes an exception.
-    if record is not None:
-        record(cost)
     if blind:
-        raise blind[0]
-    if large.is_set() and code == -signal.SIGKILL:
-        raise MemoryError
-    if late.is_set() and code == -signal.SIGKILL:
-        raise subprocess.TimeoutExpired(cmd, timeout)
-    if code == -signal.SIGXCPU:
-        raise subprocess.TimeoutExpired(cmd, seconds)
-    return code, cost
+        failure = blind[0]
+    elif large.is_set() and code == -signal.SIGKILL:
+        failure = MemoryError()
+    elif late.is_set() and code == -signal.SIGKILL:
+        failure = subprocess.TimeoutExpired(cmd, timeout)
+    elif code == -signal.SIGXCPU:
+        failure = subprocess.TimeoutExpired(cmd, seconds)
+    else:
+        return code, cost
+    # Only failures after wait4 have a measured cost. Keep it with the process that incurred it.
+    failure.process_cost = cost
+    raise failure
 
 
 def spend(job: Path, name: str, cost: dict[str, float]) -> None:
@@ -288,10 +288,14 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
         timeout = min(timeout, max(1, int(os.getenv("SPOCK_SOURCE_TIMEOUT_MS", str(1000 * timeout)))) / 1000)
     try:
         # Lean only looks at its limit between steps of its own. A compiled function that lists a set goes past it.
-        code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env,
-                             None if job == lib else memory, record=record)
-    except MemoryError as error:
-        raise Refusal("resource limit") from error
+        code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env, None if job == lib else memory)
+    except (MemoryError, subprocess.TimeoutExpired, Refusal) as error:
+        if hasattr(error, "process_cost"):
+            record(error.process_cost)
+        if isinstance(error, MemoryError):
+            raise Refusal("resource limit") from error
+        raise
+    record(cost)
     if code:
         with (job / (name + ".log")).open("rb") as log:
             detail = log.read(8192)
