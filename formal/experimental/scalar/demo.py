@@ -18,7 +18,7 @@ GRAPHS = {
     2: "ea5f765577fa46202d262d4259e1dfb69f0b65172b05652d497b8ecd54aaed39",
 }
 SOURCE = "73c3325daf281b7653f92a719c6be0e9df9f347de53ade4ce1fb692943df60e5"
-OBSERVER = "66f86c9744e7752d0bfd3c104f6fc0702d0f0669ab6af613ae3dd5488cd5bd4d"
+OBSERVER = "c01dcbb260c1ed8dba0ef4f09fb844e18b451bd8aa2d78ceef495f9de8adbacf"
 NS = "Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo"
 
 
