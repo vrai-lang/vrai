@@ -649,6 +649,13 @@ remaining path can propagate a missing value or error from `read`.
 Implication skips its right operand with a true result when its
 antecedent is false. This rule handles one `?` in the expression.
 
+The experimental reader applies these rules inside a literal callback
+with a declared `Option` or `Result` return type. The callback parameters
+and captured values remain in scope. In
+`Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
+a missing half returns `None` from the callback. The enclosing `map`
+therefore returns `Some(None)`.
+
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations

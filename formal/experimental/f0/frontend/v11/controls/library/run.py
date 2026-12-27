@@ -519,9 +519,21 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("a generic function as a callback", "fn id<T>(x: T) -> T { x }\n", "Some(1).map(id) == Some(1)",
      "refused ok: a generic function as a value", "safe 3"),
     ("a closure between bars", "", "Some(1).filter(|x| x > 0).is_some()", "unread gap: callback at AT", None),
-    ("a question mark in a callback", HELP,
+    ("callback try keeps the receiver error", HELP,
      "low(self.n).and_then(fn(x) -> Result<Int, Int> { let y = low(x)?; Ok(y) }).is_ok() == (self.n < 3)",
-     "unread gap: expression at AT", "safe 3"),
+     SAFE, None),
+    ("callback try returns None only from the callback", HELP,
+     "Some(self.n).map(fn(x) -> Option<Int> { let y = half(x)?; Some(y + self.n) }) == "
+     "(if self.n == 3 { Some(None) } else { Some(Some(self.n / 2 + self.n)) })", SAFE, None),
+    ("callback try skips a fault after Err", HELP,
+     "let r: Result<Int, Int> = Ok(self.n); "
+     "r.and_then(fn(x) -> Result<Int, Int> { let y = low(x)?; Ok(8 / (y - 3)) }) == "
+     "(if self.n == 2 { Ok(-8) } else { Err(self.n) })", SAFE, None),
+    ("callback try propagates a missing value in the tail", HELP,
+     "Some(self.n).and_then(fn(x) -> Option<Int> { Some(half(x)? + 1) }).is_some()", FALSE, None),
+    ("callback try evaluates a fault after success", HELP,
+     "Some(self.n).and_then(fn(x) -> Option<Int> { let y = half(x)?; Some(8 / (y - 1)) }).is_some()",
+     FAULT, None),
     ("two parameters", "", "Some(1).filter(fn(x, y) { true }).is_some()", "unread gap: callback at AT", None),
     ("a function of two parameters", "fn two(x: Int, y: Int) -> Bool { true }\n", "Some(1).filter(two).is_some()",
      "unread gap: argument count at AT", None),
