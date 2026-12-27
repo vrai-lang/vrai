@@ -36,11 +36,6 @@ def localShapes : List Sh → List Sh
   | s :: ss => fieldShapes s ++ localShapes ss
 end
 
-/-- Infer one shape from the local environment. Every literal must be its
-own view at that shape, and the body is checked at the very same shape. -/
-def fixedChoice (Γ : List Sh) (vs : List V) : Option Sh :=
-  (.bool :: localShapes Γ).find? fun s => vs.all s.still
-
 /-- A literal can fit several shapes. Try another when a candidate
 accepts the literals but does not support the body. -/
 def withFixed {α} (Γ : List Sh) (vs : List V) (check : Sh → Option α) : Option α :=
@@ -58,13 +53,6 @@ theorem Seen.literal {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = 
   obtain ⟨k, js, e, len, show_⟩ := seen
   refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
   exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp choice v mem), r⟩
-
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : fixedChoice Γ vs = some s)
-    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
-    Seen N Γ env l fun is env' => Q is (v :: env') := by
-  unfold fixedChoice at choice
-  have all := List.find?_some choice
-  exact Seen.literal all mem seen
 
 /-! ## Quantifiers -/
 
@@ -188,6 +176,40 @@ def fixedWidth (b : Bool) (w : Wd) : Nat → Wd
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
   withFixed Γ vs fun s => (body s).map fun w => fixedWidth b w vs.length
 
+/-- A changing set whose members stay the same on a view. -/
+def fixedDomain (n : Nat) (Γ : List Sh) (d : Core) : Option Sh :=
+  match inf n Γ d with
+  | some (.set s) => if s.whole then some s else none
+  | _ => none
+
+def FixedChoices (N : Nat) (is : List Nat) (s : Sh) (xs ys : List V) : Prop :=
+  xs = ys ∧ ∀ v ∈ xs, Rel N is s v v
+
+theorem fixedDomain_rel {N is n Γ d env env' k s} {p q : Prog}
+    (h : fixedDomain n Γ d = some s) (le : n ≤ k)
+    (W : Win N is) (R : RelAll N is Γ env env') :
+    SameR (FixedChoices N is s) (elements (eval p k env (fill N d)))
+      (elements (eval q k env' (fill is.length d))) := by
+  unfold fixedDomain at h
+  split at h <;> try cases h
+  rename_i info
+  split at h <;> cases h
+  rename_i whole
+  have r := inf_rel (p := p) (q := q) W info k le env env' R
+  generalize eval p k env (fill N d) = x at r ⊢
+  generalize eval q k env' (fill is.length d) = y at r ⊢
+  cases x <;> cases y <;> first | exact r.elim | trivial | skip
+  obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
+  exact ⟨ascending_ext (vx.ordered whole) (vy.ordered whole) (fixed_mem W whole vx.fixed vy.fixed m),
+    fun v mem => still_rel W (vx.fixed whole v mem)⟩
+
+/-- The set is the same on both sides, including its order. The body
+must need no witnesses to continue to the next member. -/
+private def orderedWidth (b : Bool) (w : Wd) : Option Wd :=
+  match if b then w.t else w.f with
+  | some (_ + 1) => none
+  | _ => some (if b then { w with t := some 0 } else { w with f := some 0 })
+
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
   | n + 1, Γ, e => match e with
@@ -198,13 +220,11 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
         | some (.set s) => if s.whole && chk m (.atom :: Γ) e (.set s) then some ⟨some 0, some 1, 1⟩ else none
         | _ => none
       | _ => none
-    | .op .isEmpty [a] => match inf n Γ a with
-      | some (.set .atom) => some (cardWidth 0)
-      | _ => if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
+    | .op .isEmpty [a] =>
+      if chk n Γ a (.set .atom) then some (cardWidth 0)
+      else if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
     | .op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))] => match n with
-      | m + 1 => match inf m Γ a with
-        | some (.set .atom) => some (cardWidth cap)
-        | _ => none
+      | m + 1 => if chk m Γ a (.set .atom) then some (cardWidth cap) else none
       | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
     | .ite c a b => match wid fs n Γ c, wid fs n Γ a, wid fs n Γ b with
@@ -212,8 +232,8 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       | _, _, _ => none
     | .all (.lit (.list vs)) b => widFixed true Γ vs fun s => wid fs n (s :: Γ) b
     | .exists_ (.lit (.list vs)) b => widFixed false Γ vs fun s => wid fs n (s :: Γ) b
-    | .all d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else none
-    | .exists_ d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else none
+    | .all d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else (fixedDomain n Γ d).bind fun s => (wid fs n (s :: Γ) b).bind (orderedWidth true)
+    | .exists_ d b => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else (fixedDomain n Γ d).bind fun s => (wid fs n (s :: Γ) b).bind (orderedWidth false)
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
@@ -352,6 +372,93 @@ private theorem fixed_seen (b : Bool) {n Γ vs body w s} (choice : List.all vs (
         exact ⟨c, rfl, rfl⟩
       · trivial
       · trivial
+
+private theorem ordered_loop (b : Bool) {n Γ body s w w'} (h : Shows P N (s :: Γ) n body w)
+    (q : orderedWidth b w = some w') {k} (le : n ≤ k) (env : List V) (xs : List V) :
+    let f := fun M e v => eval (P M) k (v :: e) (fill M body)
+    Seen N Γ env (w'.lim (quant b (f N env) xs)) fun is env' =>
+      (∀ v ∈ xs, Rel N is s v v) →
+      SameR (Rel N is .bool) (quant b (f N env) xs) (quant b (f is.length env') xs) := by
+  intro f
+  induction xs with
+  | nil =>
+    unfold orderedWidth at q
+    split at q <;> cases q
+    cases b <;> exact Seen.always (k := 0) fun _ _ _ _ _ => ⟨_, rfl, rfl⟩
+  | cons v xs ih =>
+    obtain ⟨m, ids, lim, len, bodySeen⟩ := h k le (v :: env)
+    change w.lim (f N env v) = some m at lim
+    have one := fun is (W : Win N is) sub env' (R : RelAll N is Γ env env') (r : Rel N is s v v) =>
+      bodySeen is W sub (v :: env') ⟨_, _, _, _, rfl, rfl, r, R⟩
+    by_cases go : f N env v = .ok (.bool b)
+    · rw [quant_go go]
+      have zero : m = 0 := by
+        rw [go] at lim
+        unfold orderedWidth at q
+        cases b <;> simp only [Wd.lim] at lim <;> simp only [lim] at q <;> cases m <;> first | rfl | cases q
+      have : ids = [] := List.length_eq_zero_iff.mp (by have := len.1; omega)
+      subst ids
+      refine ih.mono (.refl _) fun is env' W R tail rel => ?_
+      have same : SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
+        one is W (fun _ m => by cases m) env' R (rel v List.mem_cons_self)
+      rw [go] at same
+      rw [quant_go (same_bool same)]
+      exact tail fun _ m => rel _ (List.mem_cons_of_mem _ m)
+    · rw [quant_stop go]
+      have bound : w'.lim (stopped (f N env v)) = some m := by
+        rw [← lim]
+        generalize f N env v = r at go ⊢
+        unfold orderedWidth at q
+        split at q <;> cases q
+        cases r with
+        | ok v => cases v <;> first | (cases b <;> rfl) | (rename_i c; cases b <;> cases c <;> first | rfl | exact absurd rfl go)
+        | _ => cases b <;> rfl
+      refine ⟨m, ids, bound, len, fun is W sub env' R rel => ?_⟩
+      have same : SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
+        one is W sub env' R (rel v List.mem_cons_self)
+      have no : f is.length env' v ≠ .ok (.bool b) := by
+        intro e
+        rw [e] at same
+        generalize f N env v = r at go same
+        cases r <;> first | exact same.elim | (obtain ⟨c, rfl, he⟩ := same; cases he; exact go rfl)
+      rw [quant_stop no]
+      generalize f N env v = r at same ⊢
+      generalize f is.length env' v = r' at same ⊢
+      cases r <;> cases r' <;> try exact same.elim
+      · obtain ⟨c, rfl, rfl⟩ := same
+        exact ⟨c, rfl, rfl⟩
+      · trivial
+      · trivial
+
+private theorem ordered_seen (b : Bool) {n Γ d body s w w'} (dom : fixedDomain n Γ d = some s)
+    (h : Shows P N (s :: Γ) n body w) (q : orderedWidth b w = some w') :
+    Shows P N Γ (n + 1) (if b then .all d body else .exists_ d body) w' := by
+  intro k le env
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+  let domain := fun M e => elements (eval (P M) k e (fill M d))
+  let f := fun M e v => eval (P M) k (v :: e) (fill M body)
+  have step : ∀ M e, eval (P M) (k + 1) e (fill M (if b then .all d body else .exists_ d body)) =
+      (domain M e).bind (quant b (f M e)) := by
+    intro M e
+    cases b <;> rfl
+  have see : ∀ is env', Win N is → RelAll N is Γ env env' →
+      SameR (FixedChoices N is s) (domain N env) (domain is.length env') :=
+    fun _ _ W R => fixedDomain_rel dom (by omega) W R
+  simp only [step]
+  generalize domain N env = r at see ⊢
+  cases r with
+  | fault | gap =>
+    refine Seen.always (k := w'.x) fun is env' W R => ?_
+    have t := see is env' W R
+    generalize domain is.length env' = y at t ⊢
+    cases y <;> first | exact t.elim | trivial
+  | ok xs =>
+    refine (ordered_loop b h q (k := k) (by omega) env xs).mono (.refl _) fun is env' W R same => ?_
+    have t := see is env' W R
+    generalize domain is.length env' = y at t ⊢
+    cases y <;> try exact t.elim
+    obtain ⟨rfl, rel⟩ := t
+    exact same rel
 
 private theorem quant_seen (b : Bool) {n Γ d body w w' k}
     (domain : quantDomain n Γ d = true) (h : Shows P N (.atom :: Γ) n body w)
@@ -741,7 +848,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         simp only [empty_eval]
         exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-          fun _ _ W R => inf_rel W info k (by omega) _ _ R
+          fun _ _ W R => chk_rel W info k (by omega) _ _ R
       · split at h <;> cases h
         exact chk_shows (by assumption)
     · rename_i a cap
@@ -752,7 +859,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
       simp only [size_eval]
       exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+        fun _ _ W R => chk_rel W info k (by omega) _ _ R
     · rename_i a
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env
@@ -790,22 +897,28 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         have : n ≠ 0 := by rintro rfl; cases hu
         omega⟩
       exact fixed_seen false choice (wid_seen T hu) (k := k + 1) (by omega) env
-    · split at h <;> try cases h
-      rename_i dom
-      obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-        have : n ≠ 0 := by rintro rfl; cases h
-        omega⟩
-      exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
-    · split at h <;> try cases h
-      rename_i dom
-      obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-        have : n ≠ 0 := by rintro rfl; cases h
-        omega⟩
-      exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
+    · split at h
+      · rename_i dom
+        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+          have : n ≠ 0 := by rintro rfl; cases h
+          omega⟩
+        exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
+      · obtain ⟨s, dom, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨u, checked, q⟩ := Option.bind_eq_some_iff.mp h
+        exact ordered_seen true dom (wid_seen T checked) q
+    · split at h
+      · rename_i dom
+        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+          have : n ≠ 0 := by rintro rfl; cases h
+          omega⟩
+        exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
+      · obtain ⟨s, dom, h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨u, checked, q⟩ := Option.bind_eq_some_iff.mp h
+        exact ordered_seen false dom (wid_seen T checked) q
     · rename_i f es
       split at h <;> try cases h
       rename_i ss b e1 e2

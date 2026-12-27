@@ -261,7 +261,13 @@ once, including when a literal chooses the same member twice. A true
 `s.len() <= k` then stays true on every view. A false one stays false
 on any view keeping the first `k + 1` members. The check uses the same
 argument with zero for `s.is_empty()`. It needs a literal nonnegative
-bound and a set whose shape follows from a variable, field or map lookup.
+bound. The argument applies to a computed set if Lean proves the expression
+respects the same restriction, including any evaluation failure.
+
+In [dispatch](controls/dispatch.spock), both the guard and the invariant
+look at the union of the responders reached by radio or phone. The same
+person reached twice counts once. A call to a different person breaks
+the limit of one. The `prove-cutoff` recipe checks both versions.
 
 In `consensus::three_values`, a transition chooses one value. Two values
 would witness a failure of the author's `inv`, giving a cutoff of three.
@@ -471,6 +477,38 @@ In `controls/clearances.spock` the guard asks whether any required code is
 missing. The invariant checks every code for everyone who entered. Letting
 a colleague's clearances count violates the invariant with two employees.
 The CLI recipe `prove-cutoff` checks both versions.
+
+An action can also choose a member of a set whose element type stays
+fixed. The set may change from step to step. For a given state, Lean
+checks that each choice remains available on the view. For deadlock,
+every choice on the view must come from the full state, and the body
+must stay idle without extra workers. An empty set gives no step even
+when the body always succeeds.
+
+In [gates](controls/gates.spock), an empty pass set enables loading passes.
+The next step chooses a pass and a gate. The `prove-cutoff` recipe checks
+that only prepared gates open. It also tries a copy that lets one gate use
+another's preparation and a copy stuck with no passes.
+
+### Quantifying over sets of fixed values
+
+The evaluator stops `all` at the first false result and `exists` at the
+first true one. An earlier fault or gap stops either loop. Membership
+alone cannot justify visiting the same prefix. Lean checks that fixed
+sets have distinct members in increasing value order. Small views also
+enumerate these sets in that order. Equal membership then gives the
+same list on both sides, even when the set changes from step to step.
+
+Continuing to the next member must require no extra workers. The first
+decisive member needs only the witnesses of its body. An empty domain
+returns true for `all` and false for `exists`. A raw list of several
+fixed values must pass through set construction before this check can
+use it as a set.
+
+In [switches](controls/switches.spock) a guard looks for a blue light.
+The invariant relates each light to every switch. The `prove-cutoff`
+recipe checks a set built in reverse order and rejects a copy that lets
+one switch use another's latch.
 
 ### Matching a local enum
 

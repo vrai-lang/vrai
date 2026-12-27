@@ -58,6 +58,7 @@ def main(binary: Path, group: str = "") -> None:
         tickets = stages.with_name("tickets.spock")
         meeting = stages.with_name("meeting.spock")
         reservations = stages.with_name("seats.spock")
+        gates = stages.with_name("gates.spock")
         for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
@@ -108,6 +109,12 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("inspections.spock"), "inspections", "Train", "2", "inspected",
              "require !(exists c: Checkpoint { !(c in self.passed[t]) });",
              "require exists u: Train { all c: Checkpoint { c in self.passed[u] } };"),
+            (stages.with_name("dispatch.spock"), "dispatch", "Responder", "2", "one_recipient",
+             "require i in self.radio;", "require exists j: Responder { j in self.radio };", 3),
+            (gates, "gates", "Gate", "2", "prepared",
+             "require self.ready[g];", "require exists h: Gate { self.ready[h] };", 2),
+            (stages.with_name("switches.spock"), "switches", "Switch", "2", "interlocked",
+             "require self.latched[i];", "require exists j: Switch { self.latched[j] };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -181,6 +188,17 @@ def main(binary: Path, group: str = "") -> None:
             need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
             refused = prove(blocked, "tickets", "Ticket", exit_code=15)
             need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            blocked.write_text(gates.read_text().replace("require self.passes.is_empty();",
+                                                        "require !self.passes.is_empty();"))
+            run = subprocess.run([binary, "check", blocked, "--model", "gates", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock", report)
+            need([step["state"]["passes"] for step in report["trace"]] == [[]], report)
+            refused = prove(blocked, "gates", "Gate", exit_code=15)
+            need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 

@@ -326,7 +326,7 @@ def chk : Nat → List Sh → Core → Sh → Bool
         | none => false
       | _ => false
     | .list es => match S with
-      | .set s => s.flat && (es.all (chk n Γ · s) && (!s.same .atom || Nat.ble es.length 1))
+      | .set s => s.flat && (es.all (chk n Γ · s) && ((!s.same .atom && !s.whole) || Nat.ble es.length 1))
       | _ => false
     | .ite c a b => chk n Γ c .bool && (chk n Γ a S && chk n Γ b S)
     -- A literal set normalizes its list first, even if two choices alias.
@@ -454,7 +454,7 @@ theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem 
 private theorem ValidSet.filter {k s xs} (h : ValidSet k s xs) (p : V → Bool) :
     ValidSet k s (xs.filter p) :=
   ⟨fun e => ⟨ascending_filter p (h.1 e).1, fun v m => (h.1 e).2 v (List.mem_filter.mp m).1⟩,
-   fun o v m => h.2 o v (List.mem_filter.mp m).1⟩
+   fun o v m => h.2 o v (List.mem_filter.mp m).1, fun o => ascending_filter p (h.3 o)⟩
 
 /-- Intersection and difference both keep elements according to membership
 in the second set. Membership agrees at every retained element. -/
@@ -514,7 +514,7 @@ private theorem fixed_lists {s : Sh} (f : s.flat = true) : ∀ {es : List Core} 
 private theorem normalized {k s xs} (h : s = Sh.atom → ∀ v ∈ xs, v ∈ atoms k)
     (fixed : FixedMembers s xs) : ValidSet k s (toSet xs) :=
   ⟨fun e => ⟨toSet_ascending xs, fun v m => h e v (mem_toSet.mp m)⟩,
-   fun o x m => fixed o x (mem_toSet.mp m)⟩
+   fun o x m => fixed o x (mem_toSet.mp m), fun _ => toSet_ascending xs⟩
 
 private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s ys) :
     ValidSet k s (toSet (xs ++ ys)) :=
@@ -733,13 +733,15 @@ private theorem atom_lists (W : Win N is) : ∀ {es : List Core} {vs ws},
       ⟨List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩, right⟩⟩
 
 private theorem short_lists {es : List Core} {vs ws} {s : Sh}
-    (h : (!s.same .atom || Nat.ble es.length 1) = true) (r : RelAll N is (es.map fun _ => s) vs ws)
-    (e : s = .atom) : Ascending vs ∧ Ascending ws := by
-  subst s
+    (h : ((!s.same .atom && !s.whole) || Nat.ble es.length 1) = true) (r : RelAll N is (es.map fun _ => s) vs ws)
+    (e : s = .atom ∨ s.whole = true) : (vs.Nodup ∧ ws.Nodup) ∧ Ascending vs ∧ Ascending ws := by
   match es with
   | [] => obtain ⟨rfl, rfl⟩ := r; simp [Ascending]
   | [_] => obtain ⟨_, _, _, _, rfl, rfl, _, rfl, rfl⟩ := r; simp [Ascending]
-  | _ :: _ :: _ => cases h
+  | _ :: _ :: _ =>
+    rcases e with rfl | e
+    · cases h
+    · simp [e, Nat.ble] at h
 
 /-- Collecting the bound variable in a singleton list emits the domain in
 order. The surrounding `toSet`, when present, still runs separately. -/
@@ -817,9 +819,10 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       have items := Bool.and_eq_true_iff.mp h.2
       refine (evals_each fun e he => see (List.all_eq_true.mp items.1 e he)).bind fun vs ws r => ?_
       obtain ⟨vx, vy⟩ := fixed_lists h.1 r
-      refine ⟨vs, ws, rfl, rfl, ⟨?_, vx⟩, ⟨?_, vy⟩, relAll_mem W h.1 r⟩
-      · rintro rfl; exact ⟨(short_lists items.2 r rfl).1, (atom_lists W r).1⟩
-      · rintro rfl; exact ⟨(short_lists items.2 r rfl).2, (atom_lists W r).2⟩
+      refine ⟨vs, ws, rfl, rfl, ⟨?_, vx, fun o => (short_lists items.2 r (.inr o)).2.1⟩,
+        ⟨?_, vy, fun o => (short_lists items.2 r (.inr o)).2.2⟩, relAll_mem W h.1 r⟩
+      · rintro rfl; exact ⟨(short_lists items.2 r (.inl rfl)).2.1, (atom_lists W r).1⟩
+      · rintro rfl; exact ⟨(short_lists items.2 r (.inl rfl)).2.2, (atom_lists W r).2⟩
     · simp only [Bool.and_eq_true] at h
       exact ite_rel (see h.1) (see h.2.1) (see h.2.2)
     · split at h <;> try cases h

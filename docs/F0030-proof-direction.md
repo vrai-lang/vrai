@@ -245,12 +245,20 @@ before extending the environment for steps and deadlock checks.
 For `all` and `exists` over fixed lists, overlapping constructor tags
 can give several candidate shapes. The checker accepts a candidate only
 when it fits every literal and supports the quantified body.
+An action that chooses from a set of fixed values can keep the same choice
+on every view. Lean checks membership in both directions, including when
+the set is empty, before using that fact to transfer steps and deadlocks.
+For [quantifiers over those sets](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-sets-of-fixed-values),
+Lean also checks the order of the members. It preserves the first
+decisive result, including an earlier fault or evaluation gap.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
-keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
+keeps `k + 1` members to witness a failed limit of `k`. For a computed
+set such as a union, Lean first checks that evaluating the expression
+on a view preserves exactly the retained members. In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive
 sizes. The `live` model still has temporal and fairness settings outside
 this safety proof. The CLI recipe `prove-sets` exercises both requests.
