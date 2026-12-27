@@ -120,8 +120,9 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     ranks := ranks.set! i sorted.size
     sorted := sorted.push v
   let number := index.map fun _ i => ranks[i]!
-  let next ← sorted.mapM fun v => do
-    let ws ← (v :: step v).mapM (number.get? ·)
+  let next ← sorted.mapIdxM fun i v => do
+    -- The first edge is the stutter at the rank just assigned to v.
+    let ws := i :: (← (step v).mapM (number.get? ·))
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
     let moves ← c.fairness.clauses.mapM fun k => do
       let .ok xs := c.fairness.changes k v | none
