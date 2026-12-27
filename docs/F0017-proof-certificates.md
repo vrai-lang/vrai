@@ -198,6 +198,14 @@ falls back on a failed checked operation, even on an infeasible alternative.
 Guards may compare integers but cannot use these operations. More than
 4096 operand pairs or 128 distinct results per operation trigger fallback.
 
+For a top-level `Nat` field, the type supplies its lower bound. A direct
+initial state with nonnegative literals or literal-bound constants in
+these fields can witness nonemptiness before projection. Each conversion
+to `Nat` in a final write must succeed on every enabled branch. Its
+nonnegativity condition is part of the goal alongside the inductive
+conjunct, so a negative result can refute a sum-preserving step.
+Conversions in guards and intermediate bindings still require SMT.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects

@@ -51,8 +51,22 @@ pub(crate) fn init_trivially_nonempty(program: &Program) -> bool {
         return false;
     }
     let restricted = crate::encode::typeok_flags(program);
-    if program.state_fields().iter().any(|field| restricted[field.ty.index()]) {
-        return false;
+    for (i, field) in program.state_fields().iter().enumerate() {
+        if !restricted[field.ty.index()] {
+            continue;
+        }
+        // A direct literal (or literal-bound constant) witnesses the Nat
+        // restriction before projection. Other restrictions still need SMT.
+        let init = &program.actions[program.model.init.index()].body;
+        let Step::Yield(Expr { kind: ExprKind::Struct(id, fields), .. }) = init else {
+            return false;
+        };
+        if *id != program.state
+            || !matches!(program.tys[field.ty.index()], Type::Nat)
+            || fields.get(i).and_then(|v| int_literal(program, v)).is_none_or(|n| n < 0)
+        {
+            return false;
+        }
     }
     // IR totality follows action calls, requires a total alternative in
     // `any`, rejects possibly empty domains and checks both sides of every
@@ -614,11 +628,12 @@ fn all_map_indices_proved_total(program: &Program, proved_total_indices: &[usize
     true
 }
 
-/// True for a pure `Int`-literal constant (e.g., range bounds from an unused sibling trait impl
+/// True for a pure integer literal constant (e.g., range bounds from an unused sibling trait impl
 /// in the same file). It can never fail evaluation or violate a range type.
 fn is_pure_int_literal_const(program: &Program, c: &spock_ir::Const) -> bool {
+    let Some(Expr { kind: ExprKind::Int(n), .. }) = &c.value else { return false };
     matches!(program.tys[c.ty.index()], Type::Int)
-        && matches!(&c.value, Some(Expr { kind: ExprKind::Int(_), .. }))
+        || (matches!(program.tys[c.ty.index()], Type::Nat) && *n >= 0)
 }
 
 /// True when a map literal's keys are guaranteed distinct at compile time (0/1 entries, or
@@ -669,7 +684,7 @@ fn program_in_epr(program: &Program, inductive: &[(&str, FnId, &Expr)]) -> bool 
         return false;
     }
     for (i, f) in program.state_fields().iter().enumerate() {
-        if matches!(program.tys[f.ty.index()], Type::Int)
+        if matches!(program.tys[f.ty.index()], Type::Int | Type::Nat)
             && declared_values(program, i, inductive).is_none()
         {
             return false;
@@ -746,7 +761,8 @@ fn ty_in_epr(
                 TypeDefKind::Atoms(names) => !names.is_empty(),
                 TypeDefKind::Abstract => !forbid_abstract,
                 TypeDefKind::Struct(fields) => fields.iter().all(|f| {
-                    (*tid == program.state && matches!(program.tys[f.ty.index()], Type::Int))
+                    (*tid == program.state
+                        && matches!(program.tys[f.ty.index()], Type::Int | Type::Nat))
                         || ty_in_epr(program, f.ty, forbid_abstract, visiting)
                 }),
                 TypeDefKind::Variant(ctors) => {
@@ -818,7 +834,11 @@ fn int_literal(program: &Program, e: &Expr) -> Option<i64> {
         _ => e,
     };
     let ExprKind::Int(n) = value.kind else { return None };
-    matches!(program.tys[e.ty.index()], Type::Int).then_some(n)
+    match program.tys[e.ty.index()] {
+        Type::Int => Some(n),
+        Type::Nat if n >= 0 => Some(n),
+        _ => None,
+    }
 }
 
 fn self_field(e: &Expr) -> Option<usize> {
@@ -848,11 +868,15 @@ fn declared_values(
     field: usize,
     inductive: &[(&str, FnId, &Expr)],
 ) -> Option<Vec<i64>> {
-    let nonnegative = |i| {
-        inductive.iter().any(|(_, _, e)| {
-            matches!(&e.kind, ExprKind::Binary(BinOp::Ge, x, zero)
+    let nonnegative = |i: usize| {
+        program
+            .state_fields()
+            .get(i)
+            .is_some_and(|f| matches!(program.tys[f.ty.index()], Type::Nat))
+            || inductive.iter().any(|(_, _, e)| {
+                matches!(&e.kind, ExprKind::Binary(BinOp::Ge, x, zero)
             if self_field(x) == Some(i) && int_literal(program, zero) == Some(0))
-        })
+            })
     };
     inductive.iter().find_map(|(_, _, e)| {
         if let Some((x, values)) = literal_membership(e) {
@@ -875,9 +899,12 @@ fn declared_values(
 /// Only final action writes may use checked arithmetic. A guard can fail
 /// before reaching a yield, so the branch expansion cannot check it there.
 fn output_field(program: &Program, e: &Expr) -> bool {
+    if let ExprKind::Builtin(Builtin::ToNat, args) = &e.kind {
+        return matches!(args.as_slice(), [arg] if output_field(program, arg));
+    }
     if let ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Rem, lhs, rhs) = &e.kind
         && expr_in_epr(program, rhs)
-        && matches!(program.tys[e.ty.index()], Type::Int)
+        && matches!(program.tys[e.ty.index()], Type::Int | Type::Nat)
     {
         return output_field(program, lhs);
     }
@@ -952,7 +979,7 @@ fn expr_in_epr(program: &Program, e: &Expr) -> bool {
     if let Some((x, _)) = literal_membership(e) {
         return expr_in_epr(program, x);
     }
-    if matches!(program.tys[e.ty.index()], Type::Int) {
+    if matches!(program.tys[e.ty.index()], Type::Int | Type::Nat) {
         return match &e.kind {
             ExprKind::Int(_) | ExprKind::Local(_) => true,
             ExprKind::Const(_) => int_literal(program, e).is_some(),
@@ -1158,7 +1185,7 @@ fn expand_step(
 /// Adds ground occurrences of each `Abstract` sort inside `ty` to `bounds`.
 fn add_ty_bounds(program: &Program, ty: Ty, bounds: &mut FxHashMap<TypeId, usize>) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Int | Type::Set(_) | Type::Map(_, _) => true,
+        Type::Bool | Type::Int | Type::Nat | Type::Set(_) | Type::Map(_, _) => true,
         Type::Tuple(tys) => tys.iter().all(|&t| add_ty_bounds(program, t, bounds)),
         Type::Def(tid) => match &program.types[tid.index()].kind {
             TypeDefKind::Abstract => {
@@ -1226,7 +1253,7 @@ fn count_consts_bounds(program: &Program, bounds: &mut FxHashMap<TypeId, usize>)
 /// field allows arbitrary later inspection under universal quantifiers.
 fn ty_has_extensional_abstract(program: &Program, ty: Ty) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Int => false,
+        Type::Bool | Type::Int | Type::Nat => false,
         Type::Set(et) => ty_contains_abstract(program, *et),
         Type::Map(kt, vt) => {
             ty_contains_abstract(program, *kt) || ty_has_extensional_abstract(program, *vt)
@@ -1318,7 +1345,7 @@ fn add_extensional_witness_bounds(
     bounds: &mut FxHashMap<TypeId, usize>,
 ) -> bool {
     match &program.tys[ty.index()] {
-        Type::Bool | Type::Int => true,
+        Type::Bool | Type::Int | Type::Nat => true,
         Type::Set(et) => {
             if ty_contains_abstract(program, *et) {
                 if under_univ {
@@ -1788,6 +1815,8 @@ struct EprCtx<'a> {
     keys_cache: FxHashMap<Ty, Vec<GroundKey>>,
     /// Evaluated / symbolic constants.
     consts: FxHashMap<ConstId, Val>,
+    /// A failed conversion is a counterexample even if the value is overwritten.
+    writes_defined: Lit,
 }
 
 impl<'a> EprCtx<'a> {
@@ -1831,6 +1860,7 @@ impl<'a> EprCtx<'a> {
             domains,
             keys_cache: FxHashMap::default(),
             consts: FxHashMap::default(),
+            writes_defined: lit_true,
         };
 
         // Initialize constants in declaration order.
@@ -2125,7 +2155,7 @@ impl<'a> EprCtx<'a> {
     fn pre_state(&mut self, inductive: &[(&str, FnId, &Expr)]) -> Option<Val> {
         let mut fields = Vec::new();
         for (i, f) in self.p.state_fields().iter().enumerate() {
-            if matches!(self.p.tys[f.ty.index()], Type::Int) {
+            if matches!(self.p.tys[f.ty.index()], Type::Int | Type::Nat) {
                 let choices = declared_values(self.p, i, inductive)?;
                 let bits: Vec<_> = choices.iter().map(|_| Lit::pos(self.cnf.fresh())).collect();
                 self.exactly_one(&bits);
@@ -2288,7 +2318,7 @@ impl<'a> EprCtx<'a> {
         }
         match &e.kind {
             ExprKind::Int(_) | ExprKind::Const(_)
-                if matches!(self.p.tys[e.ty.index()], Type::Int) =>
+                if matches!(self.p.tys[e.ty.index()], Type::Int | Type::Nat) =>
             {
                 Some(Val::Int(vec![(int_literal(self.p, e)?, self.lit_true)]))
             }
@@ -2434,6 +2464,16 @@ impl<'a> EprCtx<'a> {
                 }
             }
             ExprKind::Builtin(b, args) => match b {
+                Builtin::ToNat => {
+                    let Val::Int(values) = self.eval(args.first()?, env)? else { return None };
+                    for &(n, active) in &values {
+                        if n < 0 {
+                            self.writes_defined =
+                                self.and_all(&[self.writes_defined, active.not()]);
+                        }
+                    }
+                    Some(Val::Int(values))
+                }
                 Builtin::Keys => {
                     let Val::Map { key_ty, entries, .. } = self.eval(&args[0], env)? else {
                         return None;
@@ -3033,6 +3073,7 @@ fn check_init_vc(program: &Program, b: &ActionBranch, _fid: FnId, conj: &Expr) -
     ctx.assert_assumptions()?;
     let s_init = ctx.exec_branch(b, None)?;
     let goal = ctx.eval_state_pred(conj, &s_init)?;
+    let goal = ctx.and_all(&[ctx.writes_defined, goal]);
     ctx.assert_false(goal);
     Some(ctx.cnf.solve() == SatResult::Unsat)
 }
@@ -3075,6 +3116,7 @@ fn check_step_inductive_vc(
     }
     let s_next = ctx.exec_branch(b, Some(s_cur))?;
     let goal = ctx.eval_state_pred(conj, &s_next)?;
+    let goal = ctx.and_all(&[ctx.writes_defined, goal]);
     ctx.assert_false(goal);
     Some(ctx.cnf.solve() == SatResult::Unsat)
 }
@@ -3525,6 +3567,24 @@ model false_goal { ..safe; inductive = [State::binary]; invariants = [State::zer
             assert_eq!(try_prove(&p, true), EprStatus::Fallback, "{bound}");
         }
         let p = load_inline(src, Some("conserved"));
+        assert!(init_trivially_nonempty(&p));
+        assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }));
+    }
+
+    #[test]
+    fn natural_sums_check_conversions_on_enabled_writes() {
+        let src = include_str!("../../../examples/natural_stock.spock");
+        let lost = load_inline(src, Some("lost_unit"));
+        let report = spock_engine::check(&lost, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::InvariantViolated { .. }));
+        assert_eq!(try_prove(&lost, true), EprStatus::Fallback);
+        // This step preserves the sum but crosses the Nat boundary at zero.
+        let bad = src.replace("require self.free > 0;", "");
+        let p = load_inline(&bad, Some("two_units"));
+        let report = spock_engine::check(&p, &spock_engine::Options::exact());
+        assert!(matches!(report.outcome, spock_engine::Outcome::Error { .. }));
+        assert_eq!(try_prove(&p, true), EprStatus::Fallback);
+        let p = load_inline(src, Some("two_units"));
         assert!(init_trivially_nonempty(&p));
         assert!(matches!(try_prove(&p, true), EprStatus::Proved { .. }));
     }
