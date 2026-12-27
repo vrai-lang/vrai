@@ -1374,13 +1374,22 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
                 batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
+    # Keep at least four modules per predicate on larger tables. Their
+    # commands are independent of the slot writer, even under constraints.
+    levels = min(2, max(0, depth - 2))
     for name, body in judges.items():
         if name in separate:
             check = separate[name]
             modules[name + "Data"] = ({"Subject"}, check.declarations)
-            checks = {f"{name}At{at}": ({name + "Data"}, check.leaf(at)) for at in paths}
-            modules.update(checks)
-            modules[name] = (set(checks), body)
+            checks = set()
+            for prefix in turns(depth - levels):
+                part = f"{name}At{prefix}"
+                commands = [check.leaf(prefix + suffix) for suffix in turns(levels)]
+                checks.add(part)
+                modules[part] = ({name + "Data"}, "".join(commands))
+                if len(commands) > 1:
+                    batches[part] = commands
+            modules[name] = (checks, body)
         else:
             modules[name] = ({"Subject"}, body)
     modules["Verify"] = ({"Bound", *judges, *parts}, proof)
@@ -1929,16 +1938,22 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
-        batched = bool(part_claims or slot_batches)
+        # A property join can also import batches. Render each such consumer
+        # only after the scheduler knows which child modules succeeded.
+        batches = part_claims.keys() | slot_batches.keys()
+        deferred = {name for name, (needs, _) in modules.items() if not needs.isdisjoint(batches)}
+
+        def imports(needs: set[str]) -> str:
+            return "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
+
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
                 continue
-            if name == "Verify" and batched:
+            if name in deferred:
                 continue
             # The first module holds the inputs. The others import what they need of the rest.
-            head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
-            emit(name, (head or subject) + wrap(opened + body))
+            emit(name, (imports(needs) or subject) + wrap(opened + body))
         budgeted = plan["route"] == "symbolic"
         proposed = budgeted and (proposing(inputs) or plan["past"])
         spent = costs(job)["proposal"]["cpu_s"] if budgeted else 0.0
@@ -1964,7 +1979,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
-        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str]) -> list[str]:
+        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str],
+                         head: str, suffixes: str) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
@@ -1974,7 +1990,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                     error.replay_part = name, claims
                     raise
                 mid = len(claims) // 2
-                halves = [(f"{name}a", claims[:mid]), (f"{name}b", claims[mid:])]
+                halves = [(name + suffixes[0], claims[:mid]), (name + suffixes[1], claims[mid:])]
                 with spent_lock:
                     inputs.pop(name + ".lean", None)
                 (job / (name + ".lean")).unlink(missing_ok=True)
@@ -1982,22 +1998,24 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 for sub_name, sub_claims in halves:
                     check_budget(sub_name, sub_claims)
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + render(sub_claims)))
-                    made.extend(compile_part(sub_name, sub_claims, render))
+                        emit(sub_name, head + wrap(opened + render(sub_claims)))
+                    made.extend(compile_part(sub_name, sub_claims, render, head, suffixes))
                 return made
 
         def compiled(name: str) -> None:
-            if name in part_claims or name in slot_batches:
-                parts = (compile_part(name, part_claims[name], render_claims) if name in part_claims else
-                         compile_part(name, slot_batches[name], "".join))
+            needs, body = modules[name]
+            if name in batches:
+                head = imports(needs)
+                # Property modules name a subtree. Its halves are its children.
+                parts = (compile_part(name, part_claims[name], render_claims, head, "ab") if name in part_claims else
+                         compile_part(name, slot_batches[name], "".join, head, "01" if "At" in name else "ab"))
                 with spent_lock:
                     resolved_parts[name] = parts
                 return
-            if name == "Verify" and batched:
-                needs, body = modules["Verify"]
-                final_needs = [dep for need in sorted(needs) for dep in resolved_parts.get(need, [need])]
-                head = "".join(f"import {dep}\n" for dep in final_needs)
-                emit("Verify", head + wrap(opened + body))
+            if name in deferred:
+                with spent_lock:
+                    final_needs = {dep for need in needs for dep in resolved_parts.get(need, [need])}
+                    emit(name, imports(final_needs) + wrap(opened + body))
             compile_checked(name)
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)
