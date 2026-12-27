@@ -726,8 +726,8 @@ statecheck paired := fun v => checks.all (· v)
 PAIRED_PROOFS = """theorem w_ : EachState goes t_ := EachState.atIndex checks 0 kernel_rfl% both_
 theorem j0_ : EachState passes0 t_ := EachState.atIndex checks 1 kernel_rfl% both_
 """
-# The starts can fill the closure. Give each half a separate kernel declaration
-# so reduction of the first half need not stay in memory for the second.
+# The starts can fill the closure. Check them in eighths so each declaration
+# releases its product lookups before the next one starts.
 PRODUCT = """nodetable {i} "temporal.json" {key}
 def asked{i} : JudgedT := askedOf% {i}
 statecheck passes{i} := {predicate}
@@ -737,9 +737,8 @@ theorem begins{i} : judging.startsFor asked{i} nodes{i}_ suffix{i}_ = true := by
   | rewrite [show suffix{i}_ = true from rfl]
     exact kernel_rfl%
   | change (judging.product asked{i}).begins nodes{i}_ asked{i}.form.plain = true
-    rewrite [Product.begins, ← List.take_append_drop (judging.base.starts.length / 2)
-      (judging.product asked{i}).context.base.starts, List.all_append, Bool.and_eq_true]
-    constructor
+    rewrite [Product.begins]
+    iterate 3 (all_goals apply Fast.starts_halves)
     all_goals as_aux_lemma => exact kernel_rfl%
 """
 JUDGED_AT = "theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=\n"
