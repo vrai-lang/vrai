@@ -16,6 +16,7 @@ MUTATIONS = (
 
 # Expected results are test oracles only. The proposer reads one exported graph and its model name.
 CASES = (
+    ("induction", "nested_history", 4),
     ("history_idioms", "clean_native", 4),
     ("history_idioms", "unhold_ship_native", 1),
     ("signed_release", "reviewed_release", 1),
@@ -25,6 +26,7 @@ CASES = (
     ("induction", "switch_history", 4),
 )
 REJECT = (
+    ("induction", "dark_start", "nested_history"),
     ("history_idioms", "skip_native", "clean_native"),
     ("history_idioms", "revise_ready_native", "clean_native"),
     ("history_idioms", "ship_held_native", "clean_native"),
