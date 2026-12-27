@@ -2235,22 +2235,22 @@ fn check_restarting<'t>(
     } else {
         options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
     };
-    let product = search.and_then(|_| sequence_product_sample(enc, task));
     let mut disputed = false;
     let mut checked = |session: &mut Session, setup: &str, preamble: &str| {
         let result = put(session, setup, &task.body, preamble);
-        // Z3 can return SAT with a short sequence that makes the
-        // asserted overflow false. Check the premises and negated goal.
+        // Either encoding can return SAT for a model that violates a
+        // premise or the negated goal. Check every search witness, even
+        // when the length expression has no direct field we can sample.
         if matches!(result, Ok(CheckSat::Sat))
-            && product.is_some()
+            && search.is_some()
             && !model_confirms(session, assumptions, &task.body)
         {
             disputed = true;
-            return Ok(CheckSat::Unknown("sequence product witness did not validate".into()));
+            return Ok(CheckSat::Unknown("sequence search witness did not validate".into()));
         }
         // A conflicting answer after a rejected witness cannot establish a proof.
         if disputed && matches!(result, Ok(CheckSat::Unsat)) {
-            return Ok(CheckSat::Unknown("conflicting sequence product answers".into()));
+            return Ok(CheckSat::Unknown("conflicting sequence search answers".into()));
         }
         result
     };
@@ -2273,8 +2273,8 @@ fn check_restarting<'t>(
     let result = full(session, "");
     // Only a validated SAT can transfer from the restricted query.
     if matches!(result, Ok(CheckSat::Unknown(_)))
-        && let Some(sample) = product
         && let Some(alt) = search
+        && let Some(sample) = sequence_product_sample(enc, task)
         && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
     {
         let query = format!("{}(assert {sample})\n", task.body);
@@ -2853,10 +2853,37 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn check_large_products(model: &str, expected: &[(&str, usize)]) {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/ddmin.spock");
-        let source = std::fs::read_to_string(path).expect("read DDMin");
-        let program = spock_types::load_all(path, &source, Some(model)).expect("DDMin");
+    #[test]
+    fn sequence_overflow_witnesses_are_checked_without_a_length_sample() {
+        // Concatenating an empty sequence preserves the length but the
+        // product no longer takes its length directly from a state field.
+        let source = include_str!("../../../specs/ddmin.spock").replacen(
+            "let l = self.best.len();",
+            "let l = (self.best ++ []).len();",
+            1,
+        );
+        let results = ddmin_overflows(&source, "ddmin_monotone", &["ConcreteState::subset_hit"]);
+        let mut unproved = 0;
+        for result in results {
+            match result {
+                VcResult::Proved(_) => continue,
+                VcResult::Error(e) => panic!("{e}"),
+                VcResult::Unknown(_) => {}
+                VcResult::Failed(f) => {
+                    // idx < n <= max(2, len). Neither product can overflow
+                    // for a short sequence, even with the extra increment.
+                    assert!(f.cti.pre.is_none(), "invalid overflow witness: {:?}", f.cti.pre);
+                }
+            }
+            unproved += 1;
+        }
+        // Both products can overflow. A rejected witness cannot prove either.
+        assert!(unproved >= 2);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn ddmin_overflows(source: &str, model: &str, actions: &[&str]) -> Vec<VcResult> {
+        let program = spock_types::load_all("ddmin.spock", source, Some(model)).expect("DDMin");
         let options = ProveOptions {
             timeout: Duration::from_millis(1250),
             no_cache: true,
@@ -2868,12 +2895,12 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
         let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
         tasks.retain(|task| {
-            expected.iter().any(|(action, _)| {
+            actions.iter().any(|action| {
                 task.label == format!("{action} evaluation well-defined: integer overflow")
             })
         });
         assert!(!tasks.is_empty());
-        let results = solve_tasks(
+        solve_tasks(
             &enc,
             &assumptions,
             None,
@@ -2882,7 +2909,13 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             &ProveProgress::new(&Silent),
             rayon::ThreadPoolBuilder::build,
         )
-        .expect("solver pool");
+        .expect("solver pool")
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn check_large_products(model: &str, expected: &[(&str, usize)]) {
+        let actions: Vec<_> = expected.iter().map(|&(action, _)| action).collect();
+        let results = ddmin_overflows(include_str!("../../../specs/ddmin.spock"), model, &actions);
         for &(action, count) in expected {
             let failures: Vec<_> = results
                 .iter()

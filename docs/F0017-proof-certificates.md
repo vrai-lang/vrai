@@ -395,6 +395,8 @@ Both SMT routes check that materialized integer ranges, enumerated type domains 
 
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
 
+For a concrete Z3 obligation eligible for the integer sequence search retry, the prover checks a SAT witness against the assumptions and all task assertions, including the negated goal. This applies to both search encodings even when the prover cannot sample a sequence length. A rejected witness leaves the obligation unknown unless another witness validates. A later conflicting UNSAT cannot prove it. A restricted length trial can only supply a validated counterexample.
+
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
 - Ranking declaration in the front end; lowering through `action_moves`/`action_to` with the constraint; VCs 0 to 6; the leads-to VCs; rules A and B.

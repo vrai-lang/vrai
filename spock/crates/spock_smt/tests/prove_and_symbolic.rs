@@ -80,6 +80,13 @@ model good {
 model wrong { ..good; const FACTOR = 4; }
 model overflow { ..good; const FACTOR = 9223372036854775807; }
 "#;
+    check_short_sequence_products(source);
+    check_short_sequence_products(
+        &source.replace("FACTOR * self.values.len()", "FACTOR * (self.values ++ []).len()"),
+    );
+}
+
+fn check_short_sequence_products(source: &str) {
     let opts = ProveOptions { no_cache: true, ..Default::default() };
     let good = prove(&load_inline(source, Some("good")), &opts);
     assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
