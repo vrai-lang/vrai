@@ -69,6 +69,7 @@
       "B1.V1.Actions.Rules.mono",
       "B1.V1.Actions.Rules.rejected",
       "B1.V1.Actions.Rules.require",
+      "B1.V1.Actions.Rules.stutter",
       "B1.V1.Actions.Rules.sole",
       "B1.V1.Actions.Rules.unique"
     ],
@@ -279,6 +280,9 @@
       "B1.V1.Actions.Rules.Controls.flagSet_fault",
       "B1.V1.Actions.Rules.Controls.flagSet_masked",
       "B1.V1.Actions.Rules.Controls.flagSet_translates",
+      "B1.V1.Actions.Rules.Controls.stutter_fault",
+      "B1.V1.Actions.Rules.Controls.stutter_masked",
+      "B1.V1.Actions.Rules.Controls.stutter_translates",
       "B1.V1.Actions.Rules.Controls.toggle_fault",
       "B1.V1.Actions.Rules.Controls.toggle_masked",
       "B1.V1.Actions.Rules.Controls.toggle_translates",
