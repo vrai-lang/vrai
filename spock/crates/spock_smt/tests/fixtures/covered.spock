@@ -1,0 +1,18 @@
+type Slot = 0..=2;
+struct State { live: Set<Slot>, ready: Set<Slot> }
+impl State {
+    action init() -> State { State { live: {0}, ready: {0} } }
+    action copy(self) -> State {
+        require 0 in self.live;
+        Self {
+            live: self.live | {1},
+            ready: if 0 in self.ready { self.ready | {1} } else { self.ready },
+        }
+    }
+    action lose(self) -> State { Self { ..self, live: self.live | {1} } }
+    fn covered(self) -> Bool {
+        (all i in self.live { exists j in self.ready { i == j } }) && 0 in self.live
+    }
+}
+model good { init = State::init; next = State::copy; invariants = [State::covered]; deadlock = false; }
+model bad { ..good; next = State::lose; }

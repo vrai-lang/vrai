@@ -1,0 +1,22 @@
+const FACTOR: Int;
+fn has(xs: Seq<Int>, x: Int) -> Bool { exists i in 0..xs.len() { xs[i] == x } }
+fn both(xs: Seq<Int>) -> Bool { has(xs, 7) && has(xs, 8) }
+struct State { values: Seq<Int>, total: Int }
+impl State {
+    action init() -> State { State { values: [8, 7], total: 0 } }
+    action scale(self) -> State {
+        require self.values.len() == 2 && both(self.values);
+        require self.values[0] == 8;
+        Self { ..self, total: FACTOR * self.values.len() }
+    }
+    fn small(self) -> Bool { self.total <= 6 }
+}
+model good {
+    const FACTOR = 3;
+    init = State::init;
+    next = State::scale;
+    invariants = [State::small];
+    deadlock = false;
+}
+model wrong { ..good; const FACTOR = 4; }
+model overflow { ..good; const FACTOR = 9223372036854775807; }
