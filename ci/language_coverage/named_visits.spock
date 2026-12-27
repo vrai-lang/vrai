@@ -1,0 +1,24 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action enter(self) -> State { State { n: 1 } }
+    action next(self) -> State {
+        any { self.enter(), State { n: 2 - self.n } }
+    }
+    fn scheduled() -> Fairness { [weakly_fair(State::enter)] }
+    fn active() -> Fairness { [weakly_fair(State::next)] }
+    fn visits() -> Temporal {
+        all i in 0..2 { eventually(fn(s: State) { s.n == i }) }
+    }
+}
+
+model visits_ok {
+    init = State::init;
+    next = State::next;
+    fairness = State::scheduled;
+    properties = [State::visits];
+}
+model visits_bad {
+    ..visits_ok;
+    fairness = State::active;
+}
