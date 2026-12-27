@@ -102,9 +102,27 @@ theorem coreDerives {e} (ok : core e = true) : Derives e := by
 -- At least one computed child keeps the producer on its select route.
 -- All-shared branches remain with the existing B1 reader.
 def computed : Expr → Bool
+  | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
+    computed g || computed a || computed b
   | .mk (.binary ..) _ | .mk (.unary .not _) _ | .mk (.field ..) _
   | .mk (.quant ..) _ => true
   | _ => false
+
+theorem computedShared (l : Machine.Layout) (xs : List String) {e : Expr}
+    (hit : computed e = true) : Machine.shared l xs e = false := by
+  induction e using computed.induct
+  · rename_i ig ia ib
+    rw [computed] at hit
+    simp only [Bool.or_eq_true] at hit
+    rcases hit with (h | h) | h
+    · simp [Machine.shared,ig h]
+    · simp [Machine.shared,ia h]
+    · simp [Machine.shared,ib h]
+  all_goals first
+    | rfl
+    | exfalso
+      unfold computed at hit
+      split at hit <;> first | contradiction | solve_by_elim
 
 def conditional (g a b : Option Reading) : Option Reading := do
   let c ← g

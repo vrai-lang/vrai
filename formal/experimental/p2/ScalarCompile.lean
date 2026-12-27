@@ -81,11 +81,8 @@ theorem visitSub {d recv names w ta tb sp}
 theorem separate {g a b p q r sp} (l : Machine.Layout) (xs : List String)
     (h : (computed g || computed a || computed b) = true) :
     Machine.shared l xs (Flat.branch g a b p q r sp) = false := by
-  have no {e} (hit : computed e = true) : Machine.shared l xs e = false := by
-    unfold computed at hit
-    split at hit <;> first | rfl | contradiction
   simp only [Bool.or_eq_true] at h
-  rcases h with (h | h) | h <;> simp [Flat.branch,Machine.shared,no h]
+  rcases h with (h | h) | h <;> simp [Flat.branch,Machine.shared,computedShared l xs h]
 
 private theorem derive
     (fields : mode.accepts env.fields env.receiver) (seed : Runtime mode env.vars ctx l s ρ)
