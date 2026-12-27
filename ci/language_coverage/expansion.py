@@ -312,6 +312,7 @@ EXERCISES = {
     "predicate.closure": ("via_closure", "via_closure", "The predicate reads the changing state. The toggle reaches 1 while the jump cycle skips it."),
     "predicate.explicit-return": ("via_result", "via_result", "The predicate with a written Boolean result accepts 1 on the toggle and rejects both states of the jump cycle."),
     "property.free": ("free_goal", "free_goal", "The top-level property requires a visit to 1. The toggle supplies it and the jump cycle misses it."),
+    "property.inline": ("inline_goal", "inline_goal", "The inline property requires a visit to 1. The toggle supplies it and the jump cycle misses it."),
 }
 
 
