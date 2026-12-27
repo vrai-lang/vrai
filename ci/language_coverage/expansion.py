@@ -3,13 +3,13 @@ from cases import HERE
 
 # Stable ID, file stem, source predicate, source dependence.
 EXERCISES = {
-    "Domain.In": ("domains", "member", "The set contains witnesses for 0 and 1 but none for 2."),
-    "Domain.Seq": ("domains", "repeated", "Counting both occurrences gives 0 or 2 on the toggle and 4 on the jump."),
-    "Domain.Type": ("domains", "typed", "Both Boolean values are needed to cover the toggle. Neither gives 2."),
-    "Quant.All": ("domains", "universal", "Both pairs sum to 1. At 2 the universal bound fails."),
-    "Quant.Exists": ("domains", "witness", "A different tuple witnesses each toggle state. No tuple starts with 2."),
-    "Quant.Choose": ("domains", "chosen", "Each state has one choice. Only the choice at 2 breaks the bound."),
-    "Quant.Sum": ("domains", "total", "The sum is 0 or 3 on the toggle and 6 after the jump."),
+    "Domain.In": ("quantified_domains", "member", "The set contains witnesses for 0 and 1 but none for 2."),
+    "Domain.Seq": ("quantified_domains", "repeated", "Counting both occurrences gives 0 or 2 on the toggle and 4 on the jump."),
+    "Domain.Type": ("quantified_domains", "typed", "Both Boolean values are needed to cover the toggle. Neither gives 2."),
+    "Quant.All": ("quantified_domains", "universal", "Both pairs sum to 1. At 2 the universal bound fails."),
+    "Quant.Exists": ("quantified_domains", "witness", "A different tuple witnesses each toggle state. No tuple starts with 2."),
+    "Quant.Choose": ("quantified_domains", "chosen", "Each state has one choice. Only the choice at 2 breaks the bound."),
+    "Quant.Sum": ("quantified_domains", "total", "The sum is 0 or 3 on the toggle and 6 after the jump."),
     "ExprKind.Index": ("collections", "indexed", "Only index 2 selects false. All three indices are in bounds."),
     "ExprKind.Seq": ("collections", "ordered", "Only the jump produces the forbidden ordered pair."),
     "ExprKind.Set": ("collections", "dedup", "Inserting 0 or 1 leaves the set unchanged. Inserting 2 adds an element."),
