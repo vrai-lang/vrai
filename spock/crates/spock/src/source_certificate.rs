@@ -5126,7 +5126,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let (plain, halts) = (read("plain"), read("halts"));
         assert_eq!((&plain.expect, &halts.expect), (&Expect::Ok, &Expect::Deadlock));
         // The expectation is no part of the program that the engine checks.
-        let found = |model: &Model| match search(model, LIMIT as usize) {
+        let found = |model: &Model| match search(model, LIMIT) {
             Answer::Unsafe(trace) => trace,
             _ => panic!("expected a deadlock"),
         };

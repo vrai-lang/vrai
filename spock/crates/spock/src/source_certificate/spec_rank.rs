@@ -55,8 +55,20 @@ fn spec<'a>(files: &'a [Value], name: &[String]) -> Option<&'a [Value]> {
     Some(entries(file, "Spec", id)?["entries"].as_array()?.as_slice())
 }
 
-// Model overrides retain the inherited slot. The linker prepends imported
-// constants and opens an included spec in place. Decline ambiguous overrides.
+// Match F0.Modules.key before opening any included spec.
+fn entry_key(entry: &Value) -> Option<(&str, &str)> {
+    let (kind, body) = entry.as_object()?.iter().next()?;
+    let name = match kind.as_str() {
+        "Set" => body["key"]["text"].as_str()?,
+        "Const" => body["name"]["text"].as_str()?,
+        "Atoms" => body["ty"]["text"].as_str()?,
+        "Spec" | "Refines" | "Type" => "",
+        _ => return None,
+    };
+    Some((kind, name))
+}
+
+// Keep inherited positions separate from the linker's prepended constants.
 fn slots<'a>(files: &'a [Value], name: &str) -> Option<Vec<&'a Value>> {
     let file = files.first()?;
     let mut chain = Vec::new();
@@ -82,17 +94,27 @@ fn slots<'a>(files: &'a [Value], name: &str) -> Option<Vec<&'a Value>> {
             }
         }
     }
+    let mut inherited = Vec::new();
     for model in chain.into_iter().rev() {
-        for entry in model["entries"].as_array()? {
-            if let Some(include) = entry.get("Spec") {
-                result.extend(spec(files, &path(&include["spec"])?)?);
-            } else if let Some(key) = entry["Set"]["key"]["text"].as_str()
-                && let Some(old) = result.iter_mut().find(|v| v["Set"]["key"]["text"] == key)
-            {
+        let own = model["entries"].as_array()?;
+        if own.iter().any(|e| e.get("Spec").is_some()) {
+            // Explicit init/next/fairness alongside spec is a conflicting declaration.
+            inherited.retain(|(key, _)| !matches!(key, ("Set", "init" | "next" | "fairness")));
+        }
+        for entry in own {
+            let key = entry_key(entry)?;
+            if let Some((_, old)) = inherited.iter_mut().find(|(k, _)| *k == key) {
                 *old = entry;
             } else {
-                result.push(entry);
+                inherited.push((key, entry));
             }
+        }
+    }
+    for (_, entry) in inherited {
+        if let Some(include) = entry.get("Spec") {
+            result.extend(spec(files, &path(&include["spec"])?)?);
+        } else {
+            result.push(entry);
         }
     }
     Some(result)
@@ -113,6 +135,11 @@ pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expect
         || read.reduced()
         || !read.listed().is_empty()
         || !m.hidden.is_empty()
+        || m.view.is_some()
+        || !m.covers.is_empty()
+        || m.terminal.is_some()
+        || m.inputs.is_some()
+        || m.log.is_some()
     {
         return None;
     }
@@ -126,6 +153,9 @@ pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expect
     let files = graph["files"].as_array()?;
     let slots = slots(files, name)?;
     let setting = |key: &str| slots.iter().position(|e| e["Set"]["key"]["text"] == key);
+    if setting("expect").is_some() {
+        return None;
+    }
     let value = |i: usize| Some(&slots.get(i)?["Set"]["value"]);
     let position = slots.iter().position(|e| e.get("Refines").is_some())?;
     let [entry] = slots.get(position)?["Refines"]["refinements"].as_array()?.as_slice() else {
@@ -229,6 +259,39 @@ mod tests {
         Attested, Disk, Entry, Receipt, Scope, Semantics, SourceRoot, Statement, Steps, complete,
         graph, load,
     };
+
+    fn countdown(extra: &str) -> Option<Expected> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../formal/experimental/f0/frontend/v11_ranked_map/controls/countdown.spock"
+        );
+        let text = std::fs::read_to_string(path).unwrap() + extra;
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let input = Entry { path, source: &text, root: &root, files: &Disk };
+        let read = load(input, "child").unwrap();
+        expected(&graph(input, "child").unwrap(), "child", &read)
+    }
+
+    #[test]
+    fn spec_rank_inherits_the_slot_of_an_overridden_refinement() {
+        let child = countdown(
+            "spec other { init = Counter::start; next = Counter::tick;
+                fairness = [weakly_fair(Counter::tick)]; }
+             model child { ..countdown;
+                refines = [other via Counter::image];
+                rankings = [ranking(other, [(Counter::remaining, Counter::tick)])]; }",
+        )
+        .expect("the new target should occupy the inherited request slot");
+        assert_eq!(child.proof.spec, ["other"]);
+        assert_eq!(child.proof.request.position, 6);
+        assert_eq!(child.proof.rankings, 7);
+    }
+
+    #[test]
+    fn spec_rank_declines_an_unrelated_expectation_before_replay() {
+        assert!(countdown("model child { ..countdown; }").is_some());
+        assert!(countdown("model child { ..countdown; expect = ok; }").is_none());
+    }
 
     #[test]
     fn spec_rank_receipt_requires_every_occurrence_and_declared_invariant() {
