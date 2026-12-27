@@ -137,6 +137,14 @@ CLIENT_CALLS = ("impl State {", """impl State {
 ARG_REFUSED = f"refused step: an argument {READS}"
 NET_FIRST = ("n: Int,\n    net: any Net,", "net: any Net,\n    n: Int,")
 INIT_READ_REFUSED = f"refused init: a field {READS}"
+TWO_WIRES = [
+    ("net: any Net,", "left: any Net, right: any Net,"),
+    ("let h = Net::new();", "let left = Net::new(); let right = Net::new();"),
+    ("n: h.count(), net: h", "n: 0, left, right"),
+    ("Wire { k: self.k }", "Wire { k: x }"),
+]
+SWAP_WIRES = ("State { ..self, n: self.n }",
+              "let (h, _) = self.left.send(1); State { ..self, left: self.right, right: h }")
 
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
@@ -284,6 +292,16 @@ SOURCES = [
           ("earlier borrow", "trait", "let k = self.net.count(); self.put(k)", "safe 1"),
           ("effect", "effect", "self.put(self.net.count())", "safe 1"),
       ]),
+    ("trait slots exchange a returned instance", "literal_order", "m", [
+        *TWO_WIRES, SWAP_WIRES], "safe 3", None),
+    ("trait slots expose the exchanged value", "literal_order", "m", [
+        *TWO_WIRES, SWAP_WIRES, ("self.n >= 0", "self.right.count() == 0")], 'violation ["false",0]', None),
+    ("trait slots cannot copy the same field twice", "literal_order", "m", [
+        *TWO_WIRES, ("n: self.n", "left: self.right, right: self.right")],
+     "refused step: right keeps a stale instance", None),
+    ("trait slots cannot copy an implicit field", "literal_order", "m", [
+        *TWO_WIRES, ("n: self.n", "left: self.right")],
+     "refused step: right keeps a stale instance", None),
     # Plain traits move in declaration order in a full literal, in written order in an update.
     ("literal puts the handler before its borrow", "literal_order", "m", [
         NET_FIRST], INIT_READ_REFUSED, None),

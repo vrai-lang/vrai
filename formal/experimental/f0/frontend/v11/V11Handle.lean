@@ -660,8 +660,13 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
       s.pure w "a value" (.expr e)
     ys.foldlM Walk.bind s
 
-/-- Put an instance back into its slot. -/
-def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
+/-- Unkeyed fields of the same plain trait can exchange instances. An
+effect or a keyed slot retains its original identity. -/
+private def World.exchange (w : World) (src dst : Slot) : Bool :=
+  src.key.isNone && dst.key.isNone && src.effect == dst.effect && (w.plainTrait? src.effect).isSome
+
+/-- Place an instance held by a local in a field of the result. -/
+def Walk.give (w : World) (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
   let put := fun (x : String) (key : Option String) => do
     let (h, s) ← s.use x
     ensure (h.effect == slot.effect) s!"{x} is no instance of {slot.effect}"
@@ -671,7 +676,8 @@ def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
   | none, _ => do
     let some x := local? value | throw s!"{slot.field} takes an instance"
     let some h := s.held.find? (·.name == x) | throw s!"{x} holds no instance"
-    if h.home.isNone && h.effect == slot.effect then return (← s.use x).2
+    let exchange := h.home.any fun (f, k) => k.isNone && (w.slot? f).any (w.exchange · slot)
+    if (h.home.isNone || exchange) && h.effect == slot.effect then return (← s.use x).2
     put x none
   | some _, .mk (.method (.mk (.field base f) _) u [.mk _ k, .mk _ h]) _ => do
     ensure (s.current base) "a stale state"
@@ -686,7 +692,7 @@ def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
     return s
   | _, _ => throw s!"{slot.field} takes an instance"
 
-/-- The state that a step gives. Every instance that is out goes back, and the others stay. -/
+/-- Every instance must reach the result exactly once, including fields carried by the base. -/
 def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeExpr)
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Check Unit := do
   ensure (ts.isEmpty && (texts p == ["Self"] || texts p == [w.owner])) "a step gives a state"
@@ -709,10 +715,12 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
     match w.slot? f.text with
     | some slot =>
       if let .mk (.field r src) _ := value then
-        ensure (!init && s.current r && src.text == slot.field) s!"{slot.field} takes an instance"
-        ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
-        s := s.moveTrait w slot
-      else s ← s.give slot value
+        let some source := w.slot? src.text | throw s!"{slot.field} takes an instance"
+        ensure (!init && s.current r && (src.text == slot.field || w.exchange source slot))
+          s!"{slot.field} takes an instance"
+        ensure (!s.taken.any (·.1 == src.text)) s!"{src.text} keeps a stale instance"
+        s := s.moveTrait w source
+      else s ← s.give w slot value
     | none => s.pure w "a field" (.expr value)
   for slot in w.slots do
     unless fs.any (·.1.text == slot.field) do

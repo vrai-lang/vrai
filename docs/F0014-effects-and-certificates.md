@@ -68,8 +68,10 @@ The experimental f0 reader can substitute an explicitly bound local implementati
 plain trait with actions. It checks direct borrows of a field before it moves, reserves
 `spec fn` reads for observers and keeps the implementation's fields opaque. Plain traits
 contribute no F0014 operations. A wrapper may hold a concrete implementation of the
-same plain trait. The reader requires each moved instance back in its original field
-and refuses unpinned expansion.
+same plain trait. Two unkeyed fields of the same plain trait can exchange
+instances. Moving the same field twice is refused even if the second move
+is implicit in a state update. Effect and keyed instances must return to
+their original slots. The reader refuses unpinned expansion.
 
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
