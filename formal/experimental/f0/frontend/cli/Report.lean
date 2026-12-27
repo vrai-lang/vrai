@@ -965,11 +965,14 @@ def handlers : IO (Option (List F0.V11.Handle.Binding)) := do
 
 /-- The copies, if the first pass had anything to do. -/
 def generics : IO (Option Generics) := do
-  let some n ← composed | return none
-  let read := ((← flat).map (·.graph)).getD (← source)
+  let .composed imported n ← form | return none
+  let read := (imported.map (·.graph)).getD (← source)
   if read.files.all F0.V11.Specialize.plainFile then return none
   let g := n.generic
   if !g.instances.isEmpty || !g.idle.isEmpty then return some ⟨g.instances, g.idle, []⟩
+  -- A callback applied in place can trigger specialization without generating declarations.
+  -- In that case the handler or import must account for the composition.
+  if g.made == 0 && (n.handled.isSome || imported.isSome) then return none
   let [f] := g.graph.files | throw (IO.userError "expected one specialized file")
   let names := (f.ast.items.drop g.kept.length).filterMap F0.V11.Specialize.madeName
   unless !names.isEmpty && names.length == g.made do
