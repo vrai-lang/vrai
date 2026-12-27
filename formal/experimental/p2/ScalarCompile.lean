@@ -32,18 +32,19 @@ private theorem children {k u v}
   obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safe a)
   exact ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩
 
-private theorem visitSingle {d : Nat} {l recv names w a ta i p r sp}
+private theorem visitSingle {d : Nat} {l recv names w a ta b tb r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint .int (Machine.hint l a))
-    (lhs : visit (d+2) l recv names none a = some ta) :
-    visit (d+3) l recv names w (.mk (.binary .in_ a (single i p r)) sp) =
-      some (.member ta (singleTerm i p)) := by
-  have rhs : visit (d+2) l recv names (operandHint l a) (single i p r) =
-      some (singleTerm i p) := by
+    (lhs : visit (d+1) l recv names none a = some ta)
+    (item : visit d l recv names none b = some tb) :
+    visit (d+2) l recv names w (.mk (.binary .in_ a (.mk (.set [b]) r)) sp) =
+      some (.member ta (.singleton tb)) := by
+  have rhs : visit (d+1) l recv names (operandHint l a) (.mk (.set [b]) r) =
+      some (.singleton tb) := by
     unfold operandHint
-    rcases hint with h | h <;> rw [h] <;> rfl
+    rcases hint with h | h <;> rw [h,visit] <;> simp [shapeOf,Machine.element,item,Machine.nonemptySet]
   rw [visit]
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
-    show operandHint l (single i p r) = none from rfl,lhs,rhs] <;> rfl
+    show operandHint l (.mk (.set [b]) r) = none from rfl,lhs,rhs] <;> rfl
 
 private theorem visitMember {d : Nat} {l recv names w a ta i j p q r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint .int (Machine.hint l a))
@@ -145,20 +146,23 @@ private theorem derive
       refine ⟨.negate ta,?_,negateResult pa⟩
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra] <;> rfl
-    · split at ok <;> try contradiction
-      simp only [singleMembership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
-        Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,_,kx,_,hi,eq⟩ := ok
-      cases eq
-      have ax := ih n (by omega) hx
-      have kx := eq_of_beq kx
-      rw [kx] at ax
-      intro d hd w nw
-      simp only [singletonSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
-        List.foldr_nil] at hd
-      obtain ⟨j,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
-      obtain ⟨ta,ra,pa⟩ := ax (j+2) (by omega) none (by decide)
-      exact ⟨_,visitSingle nw pa.hint ra,singleResult pa hi⟩
+    · cases n with
+      | zero => contradiction
+      | succ i =>
+        simp only [singleMembership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+          Option.some.injEq] at ok
+        obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
+        cases eq
+        have ax := ih (i+1) (by omega) hx
+        have right := ih i (by omega) hy
+        rw [eq_of_beq kx] at ax
+        rw [eq_of_beq ky] at right
+        intro d hd w nw
+        simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
+        obtain ⟨j,rfl⟩ : ∃ j, d = j+2 := ⟨d-2,by omega⟩
+        obtain ⟨ta,ra,pa⟩ := ax (j+1) (by omega) none (by decide)
+        obtain ⟨tb,rb,pb⟩ := right j (by omega) none (by decide)
+        exact ⟨_,visitSingle nw pa.hint ra rb,singleResult pa pb⟩
     · split at ok <;> try contradiction
       simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at ok
