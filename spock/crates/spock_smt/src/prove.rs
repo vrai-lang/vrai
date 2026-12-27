@@ -2516,21 +2516,22 @@ fn check_restarting<'t>(
     // Quantified indexing and native sequence membership are equivalent, but
     // Z3 can decide different queries in the two theories. Retry just the first
     // undecided full obligation, leaving the ordinary restarts in place.
-    let mut native = enc.search_preamble.as_deref().filter(|_| {
+    let search = enc.search_preamble.as_deref().filter(|_| {
         options.solver == Solver::Z3
             && enc.abstract_sorts.is_empty()
             && task.body.contains("(spock_has_int ")
     });
+    let budget = if options.timeout.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+    };
+    let mut native = search;
     let mut full = |session: &mut Session, setup: &str| {
         let result = put(session, setup, &task.body, &enc.preamble);
         if matches!(result, Ok(CheckSat::Unknown(_)))
             && let Some(alt) = native.take()
         {
-            let budget = if options.timeout.is_zero() {
-                Duration::from_secs(1)
-            } else {
-                options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
-            };
             return put(session, &slice(0, budget), &task.body, alt);
         }
         result
@@ -2588,7 +2589,41 @@ fn check_restarting<'t>(
             }
         }
     }
+    // A failed induction step may need only a short input. Keep the full
+    // obligation and try a bounded pre-state separately. Only a model of
+    // that stronger query transfers. Never use its UNSAT to prove a step.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && task.kind == ObligationKind::StepInductive
+        && task.has_pre
+        && !enc.has_abstract_model()
+        && let Some(alt) = search
+        && let Some(extra) = short_search_inputs(enc)
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+    {
+        let query = format!("{}{extra}", task.body);
+        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, alt) {
+            *session = trial;
+            return (Ok(CheckSat::Sat), &task.body);
+        }
+    }
     (result, &task.body)
+}
+
+fn short_search_inputs(enc: &Encoded<'_>) -> Option<String> {
+    use spock_ir::{Type, TypeDefKind};
+
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut out = Source::default();
+    for (i, field) in fields.iter().enumerate() {
+        if let Type::Seq(elem) = p.tys[field.ty.index()]
+            && matches!(p.tys[elem.index()], Type::Int)
+        {
+            writeln!(out, "(assert (<= (seq.len (T_{}_f{i} s_cur)) 3))", p.state.0);
+        }
+    }
+    let extra = out.into_string();
+    (!extra.is_empty()).then_some(extra)
 }
 
 /// A restriction for counterexample search only. A small map of queues
@@ -4172,6 +4207,45 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             "expected three failed reads, got {:?}",
             results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn discarding_one_element_does_not_establish_minimality() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/ddmin.spock");
+        let source = std::fs::read_to_string(path).expect("read ddmin");
+        let program = spock_types::load_all(path, &source, Some("ddmin_monotone")).expect("ddmin");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(4000),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label == "ConcreteState::complement_miss preserves ConcreteState::one_minimal"
+        });
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
     }
 
     #[test]
