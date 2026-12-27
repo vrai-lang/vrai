@@ -181,6 +181,10 @@ constructor in both views. It also preserves [whole-map comparisons](../formal/e
 when each fixed key leads to a value whose equality survives restriction
 in both directions.
 
+For a literal map, the cutoff proof can instead check that the lookup
+key and every possible result survive restriction unchanged. A missing
+key still faults. This rule does not assume that the map is total.
+
 For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-fixed-list),
 the cutoff can include witnesses from every visited element. Lean checks
 the short-circuit order and that the same literals occur in every view.
