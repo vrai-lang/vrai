@@ -2404,8 +2404,24 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
         | some d => pure (.move d [])
         | none => acting y s k (.cell x.cube.doms.length :: env) a
       pure (Cert.range kid)
-    let elements := sElements x.cube (ev d)
+    let domain := ev d
+    let elements := sElements x.cube domain
     if let .need w := elements then
+      -- An optional member only requires its own presence. Fall back to
+      -- ordinary splits if the body needs a more precise domain.
+      if j.phase == "step" then
+        if let some rows := choiceRows x.cube domain then
+          let reset ← saveStart
+          let divided ← IO.mkRef none
+          try
+            let kids ← withReader (fun j : Job => { j with divided }) do
+              rows.mapM fun (bit, e) => do
+                let y := x.chosen bit
+                match ← dead y with
+                | some d => pure (.move d [])
+                | none => into s!"element {shown e}" (acting y s k (e :: env) a)
+            return .any kids
+          catch _ => reset
       if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then return ← interval u v
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
