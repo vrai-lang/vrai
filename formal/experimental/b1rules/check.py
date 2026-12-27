@@ -173,6 +173,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "flagMembership",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require (self.on in {true, true}) || 7 / 0 > 0; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

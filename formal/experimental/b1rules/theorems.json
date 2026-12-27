@@ -24,6 +24,7 @@
       "B1.V1.Receiver.Extension.literalSetResult",
       "B1.V1.Receiver.Extension.machineLiteral",
       "B1.V1.Receiver.Extension.machinePair",
+      "B1.V1.Receiver.Extension.flagMemberResult",
       "B1.V1.Receiver.Extension.memberResult",
       "B1.V1.Receiver.Extension.pairEvidence",
       "B1.V1.Receiver.Extension.restored",
@@ -37,6 +38,7 @@
       "B1.V1.Receiver.Extension.safeHint",
       "B1.V1.Receiver.Extension.separate",
       "B1.V1.Receiver.Extension.visitSingle",
+      "B1.V1.Receiver.Extension.visitFlagMember",
       "B1.V1.Receiver.Extension.visitMember",
       "B1.V1.Receiver.Extension.visitSub"
     ]
@@ -348,6 +350,9 @@
       "B1.V1.Actions.Rules.Controls.computedFlags_fault",
       "B1.V1.Actions.Rules.Controls.computedFlags_masked",
       "B1.V1.Actions.Rules.Controls.computedFlags_translates",
+      "B1.V1.Actions.Rules.Controls.flagMembership_fault",
+      "B1.V1.Actions.Rules.Controls.flagMembership_masked",
+      "B1.V1.Actions.Rules.Controls.flagMembership_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

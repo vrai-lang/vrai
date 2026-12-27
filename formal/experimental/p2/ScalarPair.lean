@@ -65,13 +65,14 @@ private theorem restored (xs : List SourceSem.Val) :
     (SourceSem.Vals.ofList xs).toList = xs := by
   induction xs <;> simp_all [SourceSem.Vals.ofList,SourceSem.Vals.toList]
 
-private theorem literalSetResult {mode bs ctx l s ρ a u ta sp rhs term costs vs ws}
-    (x : Result mode bs ctx l s ρ a .int u ta)
+private theorem literalSetResult {kind shape mode bs ctx l s ρ a u ta sp rhs term costs vs ws}
+    (x : Result mode bs ctx l s ρ a kind u ta)
+    (scalar : shapeOf kind = some shape)
     (supported : ∀ n, SourceSem.support ctx s (n+2) (.mk (.binary .in_ a rhs) sp) = none)
-    (evidence : ∀ {Φ Γ}, Nonempty (Machine.ValueIn Φ Γ term (.set .int)))
+    (evidence : ∀ {Φ Γ}, Nonempty (Machine.ValueIn Φ Γ term (.set shape)))
     (source : ∀ n, SourceSem.eval (n+2) ctx s rhs = .ok (.set (.ofList vs)))
     (machine : ∀ depth δ env, Machine.Term.evalIn depth δ env term = .ok (.set ws))
-    (mem : ∀ z : Int, SourceSem.Val.int z ∈ vs ↔ TypedTLA.Val.int z ∈ ws) :
+    (mem : ∀ {z w}, Same kind z w → (z ∈ vs ↔ w ∈ ws)) :
     Result mode bs ctx l s ρ (.mk (.binary .in_ a rhs) sp)
       .flag (node [u,node costs]) (.member ta term) := by
   have fuel {n} (h : 2 * (node [u,node costs]).expanded ≤ n+1) :
@@ -90,7 +91,7 @@ private theorem literalSetResult {mode bs ctx l s ρ a u ta sp rhs term costs vs
   · exact .inl rfl
   · intro Γ scope Φ
     obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
-    cases Option.some.inj ht
+    cases Option.some.inj (ht.symm.trans scalar)
     obtain ⟨ys⟩ := evidence (Γ := Γ) (Φ := Φ)
     exact ⟨.bool,rfl,⟨.member ev ys⟩⟩
   · intro xs n hn depth δ
@@ -104,17 +105,13 @@ private theorem literalSetResult {mode bs ctx l s ρ a u ta sp rhs term costs vs
     generalize SourceSem.eval (k+2) ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at run ⊢
     cases run with
     | fault => exact .fault
-    | ok same =>
-      cases same with
-      | int z =>
-        have agree : decide (SourceSem.Val.int z ∈ (SourceSem.Vals.ofList vs).toList) =
-            decide (TypedTLA.Val.int z ∈ ws) := by
-          simp [restored,mem]
-        change Related .flag (.ok (.bool (decide (SourceSem.Val.int z ∈
-          (SourceSem.Vals.ofList vs).toList)))) (.ok (.bool
-          (decide (TypedTLA.Val.int z ∈ ws))))
-        rw [agree]
-        exact .ok (.flag _)
+    | @ok z w same =>
+      have agree : decide (z ∈ (SourceSem.Vals.ofList vs).toList) = decide (w ∈ ws) := by
+        simp [restored,mem same]
+      change Related .flag (.ok (.bool (decide (z ∈ (SourceSem.Vals.ofList vs).toList))))
+        (.ok (.bool (decide (w ∈ ws))))
+      rw [agree]
+      exact .ok (.flag _)
 
 theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
     (x : Result mode bs ctx l s ρ a .int u ta)
@@ -122,9 +119,31 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
     Result mode bs ctx l s ρ (.mk (.binary .in_ a (pair i j p q r)) sp)
       .flag (node [u,pairSize]) (.member ta (pairTerm i j p q)) := by
   obtain ⟨vs,hc,mem⟩ := canon i j
-  exact literalSetResult x (fun _ => rfl) (pairEvidence i j p q)
+  exact literalSetResult x (shape := .int) rfl (fun _ => rfl) (pairEvidence i j p q)
     (fun n => sourcePair hi hj hc ctx s n p q r) (machinePair hi hj p q)
-    (by intro z; simp [mem,TypedTLA.mem_canonSet])
+    (by intro z w same; cases same; simp [mem,TypedTLA.mem_canonSet])
+
+def flagPair (i j : Bool) (p q r : Span) : Expr :=
+  .mk (.set [.mk (.bool i) p,.mk (.bool j) q]) r
+
+def flagPairTerm (i j : Bool) (p q : Span) : Machine.Term :=
+  .insert (Flat.raw (.mk (.bool i) p)) (.singleton (Flat.raw (.mk (.bool j) q)))
+
+theorem flagMemberResult {mode bs ctx l s ρ a u ta i j p q r sp}
+    (x : Result mode bs ctx l s ρ a .flag u ta) :
+    Result mode bs ctx l s ρ (.mk (.binary .in_ a (flagPair i j p q r)) sp)
+      .flag (node [u,pairSize]) (.member ta (flagPairTerm i j p q)) := by
+  have lit {Φ Γ} (z : Bool) (sp : Span) :
+      Machine.ValueIn Φ Γ (Flat.raw (.mk (.bool z) sp)) .bool :=
+    .piece (.raw (t := .scalar .bool) rfl rfl (.bool z (.inl rfl)))
+  refine literalSetResult (vs := if i = j then [.bool i] else [.bool false,.bool true])
+    (ws := TypedTLA.canonSet [.bool i,.bool j]) x (shape := .bool) rfl (fun _ => rfl)
+    (fun {_ _} => ⟨.insert (lit i p) (.singleton (lit j q))⟩) ?_ ?_ ?_
+  · intro n; cases i <;> cases j <;> rfl
+  · intro depth δ env; rfl
+  · intro z w same
+    cases same with
+    | flag b => cases i <;> cases j <;> cases b <;> decide
 
 theorem singleResult {knd mode bs ctx l s ρ a u ta b v tb r sp}
     (x : Result mode bs ctx l s ρ a knd u ta)

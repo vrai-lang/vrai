@@ -61,6 +61,19 @@ private theorem visitMember {d : Nat} {l recv names w a ta i j p q r sp}
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
     show operandHint l (pair i j p q r) = none from rfl,lhs,rhs] <;> rfl
 
+private theorem visitFlagMember {d : Nat} {l recv names w a ta i j p q r sp}
+    (safe : w ≠ some Shape.nat) (hint : Hint .flag (Machine.hint l a))
+    (lhs : visit (d+2) l recv names none a = some ta) :
+    visit (d+3) l recv names w (.mk (.binary .in_ a (flagPair i j p q r)) sp) =
+      some (.member ta (flagPairTerm i j p q)) := by
+  have rhs : visit (d+2) l recv names (operandHint l a) (flagPair i j p q r) =
+      some (flagPairTerm i j p q) := by
+    unfold operandHint
+    rcases hint with h | h <;> rw [h] <;> rfl
+  rw [visit]
+  simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
+    show operandHint l (flagPair i j p q r) = none from rfl,lhs,rhs] <;> rfl
+
 -- Subtraction is overloaded. The left operand has an integer hint or
 -- none, and a bare set literal cannot pass the scalar reader on the right.
 private theorem visitSub {d recv names w ta tb sp z}
@@ -100,7 +113,7 @@ private theorem derive
     try dsimp only at ok
     split at ok
     -- Handle special forms first, then the binary operators together.
-    rotate_right 6
+    rotate_right 7
     · split at ok <;> try contradiction
       next bounds =>
         cases ok
@@ -178,6 +191,20 @@ private theorem derive
       obtain ⟨j,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
       obtain ⟨ta,ra,pa⟩ := ax (j+2) (by omega) none (by decide)
       exact ⟨_,visitMember nw pa.hint ra,memberResult pa hi hj⟩
+    · split at ok <;> try contradiction
+      simp only [flagMembership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,_,kx,eq⟩ := ok
+      cases eq
+      have ax := ih n (by omega) hx
+      have kx := eq_of_beq kx
+      rw [kx] at ax
+      intro d hd w nw
+      simp only [pairSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+        List.foldr_nil] at hd
+      obtain ⟨j,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
+      obtain ⟨ta,ra,pa⟩ := ax (j+2) (by omega) none (by decide)
+      exact ⟨_,visitFlagMember nw pa.hint ra,flagMemberResult pa⟩
     · simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
       obtain ⟨_,hc,x,lex,z,cost,eq⟩ := ok
       cases eq
