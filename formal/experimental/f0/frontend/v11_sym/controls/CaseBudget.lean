@@ -71,6 +71,17 @@ private def rows (c : Context) : IO Unit := do
   unless w.check j.T [] x .model 0 true shape do throw (.userError "invalid quantified proof")
   let questions := (Why.asks w).length
   if questions > ids.length then throw (.userError s!"asked {questions} questions for four rows")
+  let .parts t := w | throw (.userError "expected separate row proofs")
+  let children := (Move.split 2).cases j.T x
+  unless children.length == 2 do throw (.userError "missing a Boolean case")
+  for (y, k) in children.zipIdx do
+    let some child := reuseCase j 0 y 2 k t | throw (.userError "lost a row proof under a split")
+    unless child.check j.T [] y .model 0 true shape && (Why.asks child).length < questions do
+      throw (.userError "the child must prove every row without repeating the parent split")
+    if child.check j.T [] x .model 0 true shape then
+      throw (.userError "a selected row case escaped its branch")
+    if (reuseCase j 1 y 2 k t).isSome then
+      throw (.userError "reused a tautology to prove an unconstrained row")
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved every unconstrained row true")
 
