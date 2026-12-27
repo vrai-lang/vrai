@@ -48,6 +48,26 @@ The result projects back to the original three premises of `safeR`. -/
 
 namespace Fast.Joint
 
+/-- Every map and its spec have a result at this state. -/
+def Seen (c : RefineContext) (v : V) : Prop :=
+  ∀ r ∈ c.refined, ∃ x, r.look v = .ok x
+
+def SeenAll (c : RefineContext) (t : Tree) : Prop := ∀ v, t.Mem v → Seen c v
+
+/-- For targets covered by slots, the spec's transition out of the image is
+checked at the target itself. The edge still has to map to an allowed step. -/
+def mapsTo (r : Refined) (a : V) (xs : List V) (w : V) : Bool :=
+  match r.imageOf w with
+  | .ok b => a.same b || mem b xs
+  | _ => false
+
+theorem follows_of_seen {r : Refined} {a xs w all} (h : mapsTo r a xs w = true)
+    (seen : ∃ x, r.look w = .ok x) : r.follows all a xs w = true := by
+  obtain ⟨⟨b, ys⟩, look⟩ := seen
+  obtain ⟨image, after⟩ := Refined.look_ok.mp look
+  simp only [mapsTo, image] at h
+  simp only [Refined.follows, image, after, h, Bool.or_true, Bool.and_self]
+
 def step (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ns : List Nat) : Bool :=
   let s := c.steps
   match s.context.base.look v with
@@ -56,13 +76,13 @@ def step (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) (ns : List Na
      else hits all ws ns) &&
     (s.properties.isEmpty || ws.all (s.keeps v)) &&
     c.refined.all fun r => match r.look v with
-      | .ok (a, xs) => ws.all (r.follows all a xs)
+      | .ok (a, xs) => if bounded then ws.all (r.follows all a xs) else ws.all (mapsTo r a xs)
       | _ => false
   | _ => false
 
 def Stepped (bounded : Bool) (c : RefineContext) (all : Tree) (v : V) : Prop :=
   (if bounded then FastC.Stepped c.steps.context all v else Fast.Stepped c.steps.context.base all v) ∧
-  c.steps.heldAt v = true ∧ goodR c all v = true
+  c.steps.heldAt v = true ∧ Seen c v ∧ (SeenAll c all → goodR c all v = true)
 
 theorem step_sound {bounded c all v ns} (h : step bounded c all v ns = true) :
     Stepped bounded c all v := by
@@ -70,7 +90,7 @@ theorem step_sound {bounded c all v ns} (h : step bounded c all v ns = true) :
   split at h
   next ws look =>
     simp only [Bool.and_eq_true] at h
-    refine ⟨?_, ?_, ?_⟩
+    refine ⟨?_, ?_, ?_, ?_⟩
     · cases bounded
       · exact Fast.step_sound (ns := ns) (by simp only [Fast.step, look]; exact h.1.1)
       · exact FastC.step_sound (ns := ns) (by simp only [FastC.step, look]; exact h.1.1)
@@ -79,11 +99,25 @@ theorem step_sound {bounded c all v ns} (h : step bounded c all v ns = true) :
       · exact List.all_eq_true.mpr fun _ _ =>
           StepContext.keeps_iff.mpr (StepContext.judge_nil (List.isEmpty_iff.mp empty) _)
       · exact kept
-    · apply List.all_eq_true.mpr
+    · intro r hr
+      have k := List.all_eq_true.mp h.2 r hr
+      split at k
+      · exact ⟨_, by assumption⟩
+      · cases k
+    · intro seen
+      apply List.all_eq_true.mpr
       intro r hr
       have k := List.all_eq_true.mp h.2 r hr
       simp only [Refined.goodAt, look]
-      exact k
+      split at k
+      · rename_i a xs found
+        rw [found]
+        cases bounded
+        · apply List.all_eq_true.mpr
+          intro w hw
+          exact follows_of_seen (List.all_eq_true.mp k w hw) (seen w (mem_hits h.1.1 w hw) r hr)
+        · exact k
+      · cases k
   next => cases h
 
 def cover (bounded : Bool) (c : RefineContext) (all : Tree) : Tree → Slots → Bool
@@ -94,19 +128,29 @@ def cover (bounded : Bool) (c : RefineContext) (all : Tree) : Tree → Slots →
 
 def Covered (bounded : Bool) (c : RefineContext) (all t : Tree) : Prop :=
   (if bounded then FastC.Covered c.steps.context all t else Fast.Covered c.steps.context.base all t) ∧
-  Held c.steps t ∧ Refines c all t
+  Held c.steps t ∧ SeenAll c t ∧ (SeenAll c all → Refines c all t)
+
+/-- Discharge the target checks only after joining the entire closure. -/
+theorem Covered.refines {bounded c all} (h : Covered bounded c all all) : Refines c all all :=
+  h.2.2.2 h.2.2.1
 
 theorem Covered.node {bounded c all l v r} (a : Covered bounded c all l)
     (b : Stepped bounded c all v) (d : Covered bounded c all r) :
     Covered bounded c all (.node l v r) := by
-  refine ⟨?_, Held.node a.2.1 b.2.1 d.2.1, Refines.node a.2.2 b.2.2 d.2.2⟩
-  cases bounded
-  · exact Fast.Covered.node a.1 b.1 d.1
-  · exact FastC.Covered.node a.1 b.1 d.1
+  refine ⟨?_, Held.node a.2.1 b.2.1 d.2.1, ?_, fun seen =>
+    Refines.node (a.2.2.2 seen) (b.2.2.2 seen) (d.2.2.2 seen)⟩
+  · cases bounded
+    · exact Fast.Covered.node a.1 b.1 d.1
+    · exact FastC.Covered.node a.1 b.1 d.1
+  · intro w hw
+    rcases hw with hw | rfl | hw
+    · exact a.2.2.1 _ hw
+    · exact b.2.2.1
+    · exact d.2.2.1 _ hw
 
 theorem covered {bounded c all} : ∀ {t s}, cover bounded c all t s = true → Covered bounded c all t
   | .leaf, _, _ => by
-    refine ⟨?_, rfl, rfl⟩
+    refine ⟨?_, rfl, fun _ m => False.elim m, fun _ => rfl⟩
     cases bounded <;> exact fun _ m => False.elim m
   | .node .., .leaf, h => by cases h
   | .node l v r, .node a ns b, h => by

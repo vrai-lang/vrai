@@ -1847,7 +1847,8 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         assert "m1" in (job / "Verify.log").read_text()
 
         # By slot within a constraint, which excludes the step from 70 to 71. The requests judge it anyway.
-        text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        step = "if self.credit < 90 { self.credit + 1 } else { 7 }"
+        text = COUNTER.format(step=step, bound="self.credit <= 71")
         text = text.replace("<= 8", "<= 70").replace("    fn low", """    fn same(self) -> State { self }
     action climb(self) -> State { require self.credit < {top}; Self { ..self, credit: self.credit + 1 } }
     fn low""").replace("model counter", "spec climbing { init = State::init; next = State::climb; }\nmodel counter")
@@ -1883,6 +1884,25 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
             self.rejected(f"excluded target breaks {name}", "Part11 failed", check.prove,
                           self.lean, self.lib, changed, inputs)
             assert "(kernel)" in (changed / "Part11.log").read_text()
+
+        # Without constraints, 71 is in the table. Every target has a valid
+        # slot and image, but the spec can still forbid the step from 70 to 71.
+        plain = text.replace("constraints = [State::low]; ", "")
+        plain = plain.replace(step, "if self.credit < 71 { self.credit + 1 } else { self.credit }")
+        self.place("plain.spock", plain.replace("{top}", "80"))
+        valid, inputs = self.job("plain-map", "plain.spock", "counter", self.home)
+        plan = json.loads((valid / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["maps"] and plan["states"] == 65, plan
+        (valid / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, valid, inputs)
+        assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full"
+        self.place("blocked.spock", plain.replace("{top}", "70"))
+        blocked, inputs = self.job("blocked-map", "blocked.spock", "counter", self.home, propose=False)
+        for file in ("cert.json", "plan.json"):
+            shutil.copyfile(valid / file, blocked / file)
+        self.rejected("covered target breaks refinement", "Part11 failed", check.prove,
+                      self.lean, self.lib, blocked, inputs)
+        assert "(kernel)" in (blocked / "Part11.log").read_text()
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
