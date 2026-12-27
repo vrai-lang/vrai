@@ -2326,3 +2326,47 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn unsigned_addition_checks_conversions_and_decodes_full_width_values() {
+    let check = |term: &str, expected: u8| {
+        let source = format!(
+            r#"
+            struct State {{ byte: u8, tag: u64 }}
+            impl State {{
+                action init() -> State {{
+                    State {{ byte: {term}, tag: 18446744073709551615u64 }}
+                }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.byte == {expected} && self.tag == 18446744073709551615u64 }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let wrapped = "255u8.wrapping_add(1)";
+    for (term, expected) in [(wrapped, 0), ("250u8 + (5).to_u8()", 255)] {
+        assert_eq!(check(term, expected), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(wrapped, 1);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    let SymbolicOutcome::InvariantViolated { trace, .. } = sym else { panic!("{sym:?}") };
+    let [spock_ir::Value::BitVec(byte), spock_ir::Value::BitVec(tag)] = trace[0].fields.as_slice()
+    else {
+        panic!("{trace:?}")
+    };
+    assert_eq!((byte.bits(), byte.ty().width.bits()), (0, 8));
+    assert_eq!((tag.bits(), tag.ty().width.bits()), (u64::MAX, 64));
+    for bad in ["255u8 + 1", "(256).to_u8()", "(-1).to_u8()"] {
+        let (pr, sym) = check(bad, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{bad}: {pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{bad}: {sym:?}");
+    }
+    let (pr, sym) = check("1u8.saturating_add(1)", 2);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}

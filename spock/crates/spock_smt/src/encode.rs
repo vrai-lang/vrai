@@ -5,6 +5,7 @@ use crate::commit::CommitObligation;
 use crate::source::Source;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use spock_ir::bitvec::{ArithMode, ArithOp, BitVec, BitVecType, BvOp, Signedness};
 use spock_ir::{
     ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, FnId, LocalId, PathStep, Pattern,
     Program, Span, Step, SubActionRule, Temporal, Ty, Type, TypeDefKind, TypeId, UnOp, Vc,
@@ -221,7 +222,7 @@ pub struct ClosurePreds {
 impl Encoded<'_> {
     pub(crate) fn sort(&self, ty: spock_ir::Ty) -> String {
         match &self.program.tys[ty.index()] {
-            spock_ir::Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+            spock_ir::Type::BitVec(t) => format!("(_ BitVec {})", t.width.bits()),
             spock_ir::Type::Bool => "Bool".to_owned(),
             spock_ir::Type::Int
             | spock_ir::Type::Nat
@@ -343,7 +344,11 @@ impl Encoded<'_> {
 /// When targeting `cvc5`, avoids Z3-only extensions (`(_ map ...)` and `(lambda ...)`) by
 /// emitting standard SMT-LIB2 Skolem arrays with pointwise `forall` axioms.
 pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_>, EncodeError> {
-    bitvec_eligibility(program)?;
+    if let Err(unsupported) = bitvec_eligibility(program)
+        && !unsigned_scalar_program(program)
+    {
+        return Err(unsupported);
+    }
     // Datatype and constant declarations need sorts before TypeOK or literal encoding.
     if program.tys.contains(&Type::Float(spock_ir::float::FloatType::F8)) {
         return Err(EncodeError::new(F8_UNSUPPORTED, Some(program.model.span)));
@@ -390,6 +395,34 @@ pub(crate) fn fold_eligibility(program: &Program) -> Result<(), EncodeError> {
         return Err(fold_error(Some(program.model.span)));
     }
     Ok(())
+}
+
+// Ordinary SMT only. Keep the Rust EPR path and dangling or malformed
+// fixed-width IR behind the existing refusal. Admit scalar state fields
+// with exact unsigned operations, never a collection of bit-vector keys.
+fn unsigned_scalar_program(p: &Program) -> bool {
+    if p.validate().is_err() {
+        return false;
+    }
+    let fields = p.state_fields();
+    fields.iter().any(|f| matches!(p.tys[f.ty.index()], Type::BitVec(_)))
+        && p.tys.iter().enumerate().all(|(i, ty)| match ty {
+            Type::BitVec(t) => t.signedness == Signedness::Unsigned
+                && fields.iter().any(|f| f.ty.index() == i),
+            Type::Set(_) | Type::Map(..) | Type::Seq(_) | Type::Tuple(_) => false,
+            _ => true,
+        })
+        && !p.any_expr(&|e| match &e.kind {
+            ExprKind::Builtin(Builtin::BitVec(BvOp::Arith(ArithOp::Add, ArithMode::Checked | ArithMode::Wrapping)), _) => false,
+            ExprKind::Builtin(Builtin::BitVec(BvOp::Cast(_)), args) =>
+                !matches!(args.as_slice(), [x] if matches!(p.tys[x.ty.index()], Type::Int | Type::Nat | Type::Range { .. })),
+            ExprKind::Builtin(Builtin::BitVec(_), _) => true,
+            _ => false,
+        })
+}
+
+fn smt_bitvec(value: BitVec) -> String {
+    format!("(_ bv{} {})", value.bits(), value.ty().width.bits())
 }
 
 pub(crate) fn bitvec_eligibility(program: &Program) -> Result<(), EncodeError> {
@@ -455,6 +488,7 @@ enum ErasedTy {
     Bool,
     Int,
     String,
+    BitVec(BitVecType),
     Float(spock_ir::float::FloatType),
     Rational,
     Def(TypeId),
@@ -466,7 +500,7 @@ enum ErasedTy {
 
 fn erase_ty(p: &Program, ty: Ty) -> ErasedTy {
     match &p.tys[ty.index()] {
-        Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+        Type::BitVec(t) => ErasedTy::BitVec(*t),
         Type::Bool => ErasedTy::Bool,
         Type::Int | Type::Nat | Type::Range { .. } | Type::Char => ErasedTy::Int,
         Type::String => ErasedTy::String,
@@ -818,7 +852,7 @@ impl<'p> Encoder<'p> {
 
     pub(crate) fn sort(&self, ty: Ty) -> String {
         match &self.p.tys[ty.index()] {
-            Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+            Type::BitVec(t) => format!("(_ BitVec {})", t.width.bits()),
             Type::Bool => "Bool".to_owned(),
             Type::Int | Type::Nat | Type::Range { .. } | Type::Char => "Int".to_owned(),
             Type::String => "String".to_owned(),
@@ -1240,8 +1274,7 @@ impl<'p> Encoder<'p> {
                 }
                 TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
             },
-            Type::BitVec(_) => return Err(bitvec_error(None)),
-            Type::Float(_) | Type::Rational => {}
+            Type::BitVec(_) | Type::Float(_) | Type::Rational => {}
             Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::Char | Type::String => {
             }
         }
@@ -1255,8 +1288,9 @@ impl<'p> Encoder<'p> {
 
     fn typeok_expr(&self, ty: Ty, var: &str) -> String {
         match &self.p.tys[ty.index()] {
-            Type::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
-            Type::Bool | Type::Int | Type::Float(_) | Type::Rational => "true".to_owned(),
+            Type::BitVec(_) | Type::Bool | Type::Int | Type::Float(_) | Type::Rational => {
+                "true".to_owned()
+            }
             Type::Nat => format!("(<= 0 {var})"),
             Type::Char => format!(
                 "(and (<= 0 {var}) (<= {var} 1114111) (not (and (<= 55296 {var}) (<= {var} 57343))))"
@@ -2297,7 +2331,7 @@ impl<'p> Encoder<'p> {
                 "true".to_owned()
             }
             Pattern::Bool(b) => format!("(= {scr} {b})"),
-            Pattern::BitVec(_) => unreachable!("{BITVEC_UNSUPPORTED}"),
+            Pattern::BitVec(v) => format!("(= {scr} {})", smt_bitvec(*v)),
             Pattern::Int(n) => format!("(= {scr} {})", smt_int(*n)),
             Pattern::Char(c) => format!("(= {scr} {})", *c as u32),
             Pattern::Str(s) => format!("(= {scr} {})", smt_string_checked(s, None)?),
@@ -3581,7 +3615,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     fn expr_inner(&mut self, e: &Expr) -> Result<String, EncodeError> {
         match &e.kind {
             ExprKind::Bool(b) => Ok(b.to_string()),
-            ExprKind::BitVec(_) => Err(bitvec_error(Some(e.span))),
+            ExprKind::BitVec(v) => Ok(smt_bitvec(*v)),
             ExprKind::Int(n) => Ok(smt_int(*n)),
             ExprKind::Char(c) => Ok((*c as u32).to_string()),
             ExprKind::Str(s) => smt_string_checked(s, Some(e.span)),
@@ -5055,6 +5089,33 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         span: Span,
     ) -> Result<String, EncodeError> {
         match b {
+            Builtin::BitVec(BvOp::Cast(to)) if matches!(args, [x] if matches!(self.enc.p.tys[x.ty.index()], Type::Int | Type::Nat | Type::Range { .. })) =>
+            {
+                let n = self.expr(&args[0])?;
+                let width = to.width.bits();
+                let max = to.width.mask();
+                self.emit_eval_check(
+                    "fixed-width conversion out of range",
+                    format!("(and (<= 0 {n}) (<= {n} {max}))"),
+                );
+                Ok(format!("((_ int2bv {width}) {n})"))
+            }
+            Builtin::BitVec(BvOp::Arith(
+                ArithOp::Add,
+                mode @ (ArithMode::Checked | ArithMode::Wrapping),
+            )) => {
+                let a = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                let sum = format!("(bvadd {a} {b})");
+                if mode == ArithMode::Checked {
+                    // An unsigned sum wraps exactly when it is smaller than a.
+                    self.emit_eval_check(
+                        "fixed-width integer overflow",
+                        format!("(bvuge {sum} {a})"),
+                    );
+                }
+                Ok(sum)
+            }
             Builtin::BitVec(_) => Err(bitvec_error(args.first().map(|arg| arg.span))),
             // Only `--cover`'s goals use it, which the engine searches for.
             Builtin::Defined => {
@@ -7848,7 +7909,8 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             | ExprKind::Enabled(..)
             | ExprKind::Binary(BinOp::Div | BinOp::Rem, ..)
             | ExprKind::Builtin(
-                Builtin::Head
+                Builtin::BitVec(_)
+                | Builtin::Head
                 | Builtin::Tail
                 | Builtin::Slice
                 | Builtin::Min

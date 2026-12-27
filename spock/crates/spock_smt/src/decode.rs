@@ -128,7 +128,18 @@ impl<'a, 'p> Decoder<'a, 'p> {
                 Some("false") => Ok(Value::Bool(false)),
                 _ => Err(format!("expected Bool from solver, got {sexp:?}")),
             },
-            Type::BitVec(_) => Err("SMT does not support fixed-width integers".into()),
+            Type::BitVec(t) => {
+                let (bits, width) = sexp
+                    .as_atom()
+                    .and_then(parse_bv_atom)
+                    .ok_or_else(|| format!("expected {t} from solver, got {sexp:?}"))?;
+                if width != t.width.bits() {
+                    return Err(format!("expected {t} from solver, got {width} bits"));
+                }
+                spock_ir::bitvec::BitVec::from_bits(*t, bits)
+                    .map(Value::BitVec)
+                    .map_err(|e| e.to_string())
+            }
             Type::Int | Type::Nat | Type::Range { .. } => Ok(Value::Int(parse_int(sexp)?)),
             Type::Char => {
                 let code = parse_int(sexp)?;
