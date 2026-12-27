@@ -1821,15 +1821,17 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             with spent_lock:
                 spent += seconds
 
-        def check_budget() -> None:
+        def check_budget(name: str, claims: list[SymbolicClaim] | None = None) -> None:
             if budgeted:
                 with spent_lock:
                     over = spent > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS)
                 if over:
-                    raise Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error = Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
+                    error.replay_part = name, claims or []
+                    raise error
 
         def compile_checked(name: str) -> None:
-            check_budget()
+            check_budget(name)
             compile_module(lean, lib, job, name, charge=charge if budgeted else None)
 
         def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
@@ -1838,6 +1840,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 return [name]
             except (subprocess.TimeoutExpired, Refusal) as error:
                 if len(claims) <= 1 or (isinstance(error, Refusal) and str(error) != "resource limit"):
+                    # Preserve the original exception for retry decisions. Only the final message uses the batch.
+                    error.replay_part = name, claims
                     raise
                 mid = len(claims) // 2
                 halves = [(f"{name}a", claims[:mid]), (f"{name}b", claims[mid:])]
@@ -1846,7 +1850,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 (job / (name + ".lean")).unlink(missing_ok=True)
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
-                    check_budget()
+                    check_budget(sub_name, sub_claims)
                     with spent_lock:
                         emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
                     made.extend(compile_part(sub_name, sub_claims))
@@ -2551,11 +2555,38 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
     return result
 
 
-def ended(job: Path, reason: str) -> str:
+def replay_context(request: dict, error: BaseException) -> str:
+    """A batch failure identifies the obligations in that batch, never which one failed."""
+    part = getattr(error, "replay_part", None)
+    if not part:
+        return ""
+    name, claims = part
+    labels = {"first": "initialization", "startframe": "initialization frames", "frame": "step frames",
+              "own": "state checks", "step": "step", "judge": "step property initialization", "edge": "step properties",
+              "restx": "rank state checks", "nearx": "rank non-increase", "helpx": "helper rank decrease"}
+    kinds = dict.fromkeys(labels.get(c.family or c.name.rstrip("0123456789"), "refinement") for c in claims)
+    if str(error) in (OVERSPENT, PROPOSAL_OVERSPENT):
+        phases = {"Subject": "model setup", "Bound": "model binding", "Verify": "final verification"}
+        work = ", ".join(kinds) or phases.get(name, "proof replay")
+        note = f" before {name} ({work})"
+    else:
+        note = f", {name} covers {', '.join(kinds)}"
+    try:
+        graph, model = request["graph"], request["model"]
+        file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+        selected = next(i["Model"] for i in file["ast"]["items"] if "Model" in i and i["Model"]["name"]["text"] == model)
+        return f"{note} for model {model} at {file['path']} byte {selected['span']['lo']}"
+    except (KeyError, TypeError, StopIteration):
+        return note
+
+
+def ended(job: Path, reason: str, request: dict, error: BaseException) -> str:
     """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
     asking again: there is one attempt by induction and no more."""
     lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT, PROPOSAL_OVERSPENT)
-    return f"no symbolic proof: {reason}" if lost and any((job / name).exists() for name in ("sym.json", "key.json")) else reason
+    if lost and any((job / name).exists() for name in ("sym.json", "key.json")):
+        return f"no symbolic proof: {reason}{replay_context(request, error)}"
+    return reason
 
 
 def logged(line: Callable[[], dict]) -> None:
@@ -2721,12 +2752,13 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             prove(lean, lib, job, inputs)
             result = inspect_job(lean, lib, job, inputs)
             return result
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             scope = scope_at(job) if (job / "scope.json").exists() else None
-            result = dict(status="unverified", reason=ended(job, "resource timeout"), scope=scope)
+            result = dict(status="unverified", reason=ended(job, "resource timeout", request, error), scope=scope)
             return result
         except Refusal as error:
-            reason = ended(job, (job / "refusal").read_text() if (job / "refusal").exists() else str(error))
+            raw = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
+            reason = ended(job, raw, request, error)
             if request.get("hint") is not None and UNPROVED.fullmatch(reason):
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None

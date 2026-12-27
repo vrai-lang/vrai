@@ -813,6 +813,49 @@ class SymbolicBatching(unittest.TestCase):
         (job / "plan.json").write_text(json.dumps(plan))
         (job / "sym.json").write_text(json.dumps(cert))
 
+    def test_symbolic_replay_reports_the_whole_failed_batch_and_its_model(self) -> None:
+        check = self.check
+        selected = dict(name=dict(text="bag"), span=dict(lo=120, hi=200))
+        graph = dict(entry="sample.spock", files=[dict(path="sample.spock", ast=dict(items=[dict(Model=selected)]))])
+
+        def propose(lean, lib, job, inputs, budget):
+            self.three_claims(job)
+
+        for failure, reason in [(check["Refusal"]("Part0 failed"), "Part0 failed"),
+                                ("before split half", check["OVERSPENT"]),
+                                ("before verification", check["OVERSPENT"]),
+                                (subprocess.TimeoutExpired("lean", 1), "resource timeout")]:
+            def compile_module(lean, lib, job, name, **kwargs):
+                if failure == "before split half" and name == "Part0":
+                    raise check["Refusal"]("resource limit")
+                if isinstance(failure, str):
+                    last = "Part0a" if failure == "before split half" else "Part0"
+                    if name == last:
+                        kwargs["charge"](check["ATTEMPT_SECONDS"] + 1)
+                elif name.startswith("Part0"):
+                    raise failure
+                return 0.1
+
+            with (self.subTest(failure=str(failure)),
+                  mock.patch.dict(check["attempt"].__globals__, HEAVY=1, propose=propose, compile_module=compile_module)):
+                result = check["attempt"](Path("lean"), HERE, REQUEST | dict(graph=graph, engine={"large": True}), digest="x")
+                self.assertEqual(result["status"], "unverified")
+                self.assertNotIn("receipt", result)
+                message = result["reason"]
+                self.assertTrue(message.startswith("no symbolic proof: " + reason), message)
+                if isinstance(failure, subprocess.TimeoutExpired):
+                    self.assertIn("Part0aa covers initialization", message)
+                    self.assertNotIn("state checks", message)
+                elif failure == "before split half":
+                    self.assertIn("before Part0b (step)", message)
+                    self.assertNotIn("initialization", message)
+                elif failure == "before verification":
+                    self.assertIn("before Verify (final verification)", message)
+                else:
+                    self.assertIn("Part0 covers initialization, state checks, step", message)
+                self.assertIn("model bag at sample.spock byte 120", message)
+                self.assertFalse(check["unproved"](result))
+
     def replay_at_limit(self, proposal: float, outcomes: dict[str, tuple[int, float]],
                         expected: dict[str, float], proposed: bool = True) -> None:
         """One worker for a deterministic budget. Simulate Lean at the process boundary, including wait4 usage."""
