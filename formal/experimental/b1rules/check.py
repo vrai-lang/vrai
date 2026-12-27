@@ -533,6 +533,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "nestedFirst",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require if (exists f in {true} { f }) { if self.on { true } else { 7 / 0 < 1 } } else { false }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

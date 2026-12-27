@@ -120,6 +120,7 @@
       "B1.V1.Actions.Rules.written"
     ],
     "QuantifiedRule": [
+      "B1.V1.Actions.Rules.branchDirect",
       "B1.V1.Actions.Rules.choiceItemCompile",
       "B1.V1.Actions.Rules.computedQuant",
       "B1.V1.Actions.Rules.intervalQuant",
@@ -139,6 +140,7 @@
       "B1.V1.Actions.Rules.scalarAtCompile",
       "B1.V1.Actions.Rules.operandCompile",
       "B1.V1.Actions.Rules.siblingSafe",
+      "B1.V1.Actions.Rules.independent.induct",
       "B1.V1.Actions.Rules.independentArm",
       "B1.V1.Actions.Rules.quantifiedDirect",
       "B1.V1.Actions.Rules.quantifiedCompile"
@@ -161,7 +163,6 @@
       "B1.V1.Actions.Rules.closedAt",
       "B1.V1.Actions.Rules.coreReads",
       "B1.V1.Actions.Rules.extendedReads",
-      "B1.V1.Actions.Rules.branchDirect",
       "B1.V1.Actions.Rules.plain",
       "B1.V1.Actions.Rules.scalarsReads",
       "B1.V1.Actions.Rules.simpleReads"
@@ -506,6 +507,9 @@
       "B1.V1.Actions.Rules.Controls.conditionalPair_fault",
       "B1.V1.Actions.Rules.Controls.conditionalPair_masked",
       "B1.V1.Actions.Rules.Controls.conditionalPair_translates",
+      "B1.V1.Actions.Rules.Controls.nestedFirst_fault",
+      "B1.V1.Actions.Rules.Controls.nestedFirst_masked",
+      "B1.V1.Actions.Rules.Controls.nestedFirst_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",
