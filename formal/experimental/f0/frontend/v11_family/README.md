@@ -180,8 +180,13 @@ have to establish the invariant. If the run needs a split or fails, the
 checker can still exclude input states that violate the invariant.
 
 In [lease renewal](controls/renewals.spock), each client's renewal
-depends on its own pending bit. The checker can split one input
+depends on its own pending bit. The checker can split several inputs
 separately for each alternative, including each element of an `any`.
+In [voyages](controls/voyages.spock), a sailor needs both a place on
+the roster and a licence. The second question is local to sailors
+on the roster. At each split the checker divides a budget of 24 local
+cases among the children. A question that exceeds the remaining budget
+goes back to the whole group.
 Every case of every alternative must run without faults and preserve the
 invariant on every successor. To rule out deadlock this way, at least
 one alternative must have a successor under **every** case of its
@@ -241,12 +246,12 @@ splits a finite input with more than one value. The evaluator must still
 resolve the question on each branch.
 
 For [operator shifts](controls/shifts.spock), working requires both
-training and a license. Checking all combinations takes several proof
-parts. At a split Lean checks the actual request and the complete list of
-child cases. Each part checks at most 24 nodes directly. A search budget
-of 10,000 nodes covers all sizes together. When the search runs out of
-nodes or a question remains unresolved, the command tries the explicit
-pool.
+training and a license. If local checks do not settle all questions,
+the checker can divide a group across several proof parts. At a split
+Lean checks the actual request and the complete list of child cases.
+Each part checks at most 24 group nodes directly. The search has 10,000
+group nodes across all sizes. If it runs out of nodes or a question
+remains unresolved, the command tries the explicit pool.
 The cutoff, initial-state check, lift to arbitrary size and specialization
 to the original claim are shared. The `prove-cutoff` recipe also checks
 the copy that admits a worker on someone else's invitation.

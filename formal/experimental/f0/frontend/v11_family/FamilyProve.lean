@@ -135,10 +135,6 @@ def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.r
     return (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
   return none
 
-/-- A theorem of its own holds about this many steps, so that the kernel needs little memory for each. Lean's heartbeat limit
-counts for each of these theorems, as it does for theorems that somebody writes one after the other. -/
-def steps : Nat := 24
-
 /-- Avoid materializing a sum containing maps or sets as a single cell. -/
 partial def cellShape : Sh → Bool
   | .data [ss] => ss.all cellShape

@@ -8,7 +8,13 @@ Check all alternatives. A nonempty run can be established by one of them,
 provided that it has a successor for every assignment in its own split.
 -/
 
-namespace F0.V11.Family.Cells
+namespace F0.V11.Family
+
+/-- Target number of steps per kernel theorem. Also bounds the number
+of assignments considered locally for one alternative. -/
+def steps : Nat := 24
+
+namespace Cells
 open Sym
 
 def checkAll {α : Type} (test : α → Sx Bool) : List α → Sx Bool
@@ -112,28 +118,40 @@ theorem cases_ok {α} {g : α → Sx Bool} {live : Bool} :
     · obtain ⟨v, e, k⟩ := cases_ok hxs m
       exact ⟨v, e, fun h => k (Bool.and_eq_true_iff.mp h).2⟩
 
-def localSplit (c : Cube) (f : Cube → Sx Bool) : Sx Bool :=
-  match f c with
-  | .need w => match refineRequest c w with
-    | .split i => match c.casesOf i with
-      | some ds => combine (· && ·) true (fun d => f d.2) ds
-      | none => .need w
-    | _ => .need w
-  | result => result
+/-- Divide the allowance among all children. If a question needs
+more room, leave it for the outer split over the whole group. -/
+def focus (f : Cube → Sx Bool) : Nat → Nat → Cube → Sx Bool
+  | 0, _, c => f c
+  | n + 1, room, c => match f c with
+    | .need w => match refineRequest c w with
+      | .split i => match c.casesOf i with
+        | some ds =>
+          if 1 < ds.length && ds.length ≤ room then
+            combine (· && ·) true (fun d => focus f n (room / ds.length) d.2) ds
+          else .need w
+        | none => .need w
+      | _ => .need w
+    | result => result
 
-theorem localSplit_ok {p : Program} {c : Cube} {ρ live} {r : Run} {f : Cube → Sx Bool}
-    (sat : c.Sat ρ) (ok : ∀ d b, d.Sat ρ → f d = .ok b → Passed p r b)
-    (h : localSplit c f = .ok live) : Passed p r live := by
-  unfold localSplit at h
-  split at h
-  · split at h <;> try cases h
-    split at h <;> try cases h
-    rename_i ds e
-    obtain ⟨d, m⟩ := casesOf_has sat e
-    obtain ⟨b, a, k⟩ := cases_ok h m
-    obtain ⟨ws, u, z, l⟩ := ok _ _ (casesOf_sat sat e m) a
-    exact ⟨ws, u, z, l ∘ k⟩
-  · exact ok c _ sat h
+theorem focus_ok {p : Program} {ρ} {r : Run} {f : Cube → Sx Bool}
+    (ok : ∀ d b, d.Sat ρ → f d = .ok b → Passed p r b) :
+    ∀ {n room c live}, Cube.Sat c ρ → focus f n room c = .ok live → Passed p r live := by
+  intro n
+  induction n with
+  | zero => exact fun sat h => ok _ _ sat h
+  | succ n ih =>
+    intro room c live sat h
+    rw [focus] at h
+    split at h
+    · split at h <;> try cases h
+      split at h <;> try cases h
+      rename_i ds e
+      split at h <;> try cases h
+      obtain ⟨d, m⟩ := casesOf_has sat e
+      obtain ⟨b, a, k⟩ := cases_ok h m
+      obtain ⟨ws, u, z, l⟩ := ih (casesOf_sat sat e m) a
+      exact ⟨ws, u, z, l ∘ k⟩
+    · exact ok c _ sat h
 
 def preserved (p : Program) (c : Cube) (s t : Sv) : Sx Bool :=
   match holdsAll p.prog c t p.invariants with
@@ -196,7 +214,7 @@ def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx 
   | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
   | n + 1, env, .any d a => (sElements c (sev p.prog c n env d)).bind fun xs =>
     combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
-  | n, env, a => localSplit c fun d => admittedPart p s d n env a
+  | n, env, a => focus (fun d => admittedPart p s d n env a) steps steps c
 
 theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
     (pre : nice p.prog p.invariants (s.inst ρ) = true) :
@@ -206,11 +224,11 @@ theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
   induction n with
   | zero =>
     intro env a live h
-    exact localSplit_ok sat (fun _ _ d => admittedPart_ok d pre) h
+    exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
   | succ n ih =>
     intro env a live h
     cases a <;>
-      try exact localSplit_ok sat (fun _ _ d => admittedPart_ok d pre) h
+      try exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
     case arms alts =>
       rw [branches] at h
       change Passed p (runs (run p.prog n (insts ρ env)) alts) live
@@ -259,4 +277,5 @@ theorem separate_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s 
     simp at ne
     simp [post, pre, ne]
 
-end F0.V11.Family.Cells
+end Cells
+end F0.V11.Family
