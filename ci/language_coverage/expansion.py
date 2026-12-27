@@ -295,6 +295,19 @@ EXERCISES = {
     "Temporal.Or": ("linear", "either", "The toggle satisfies the right alternative alone. The jump cycle satisfies neither."),
     "Temporal.Any": ("linear", "odd", "The toggle supplies the witness 0 by reaching 1. The jump cycle visits neither 1 nor 3."),
     "Temporal.State": ("linear", "starts", "The initial state must be 0. Starting at 1 fails even though the next state is 0."),
+    "PastFormula.Once": ("history_pairs", "seen_before", "At 2 the path through 1 remembers readiness. The path through 3 has never been ready."),
+    "PastFormula.Historically": ("history_pairs", "clean_prefix", "State 2 is safe on both paths. Only the path through 3 has an earlier unsafe state."),
+    "PastFormula.Since": ("history_pairs", "unbroken", "From 0 through 1 to 2 every later state is safe. Passing through 3 interrupts the interval."),
+    "PastFormula.PrevDistinct": ("history_pairs", "last_change", "After reaching 2, repeated 2s keep the last distinct state. It must be 1, not 3."),
+    "PastFormula.Previously": ("history_pairs", "preceded", "The first 2 follows a safe 1 or an unsafe 3. Later stutters at 2 follow a safe 2."),
+    "PastFormula.WeakPreviously": ("history_pairs", "initial_or_safe", "The initial state has no predecessor. The first 2 on the broken path follows unsafe 3."),
+    "PastFormula.Implies": ("history_pairs", "after_start", "The implication holds while no 3 has occurred. Reaching 3 triggers it outside the initial state."),
+    "PastFormula.Not": ("history_pairs", "excluded", "The path through 1 never sees 3. On the other path the negated history becomes false at 3."),
+    "PastFormula.And": ("history_pairs", "both_seen", "Both paths remember 0 at state 2. The path through 3 lacks the second witness, 1."),
+    "PastFormula.Or": ("history_pairs", "alternative", "The path through 1 has seen readiness. At 2 after 3 neither alternative holds."),
+    "PastFormula.State": ("history_pairs", "direct", "The atom reads the current state. At 2 after 3 the history is true but the current test is false."),
+    "within.deadline": ("history_pairs", "on_time", "A step to 1 meets the deadline. A change to 3 consumes the allowance before readiness."),
+    "bounded.leads_to": ("history_pairs", "respond_again", "The trigger is reached after startup. The route from 1 directly to 2 meets the bound. A detour through 3 is late."),
 }
 
 
