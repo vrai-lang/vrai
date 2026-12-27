@@ -259,6 +259,71 @@ def rising : List V → Bool
 /-- Drop duplicates. A list already in order has none, which saves the quadratic pass. -/
 def compact (vs : List V) : List V := if rising vs then vs else dedup vs
 
+/-- A hash selects a bucket only. Membership still compares the full values. -/
+private def startHash : V → UInt64
+  | .bool b => hash b
+  | .int z => hash z
+  | .con tag args => args.foldl (fun h v => mixHash h (startHash v)) (hash tag)
+  | .list xs => xs.foldl (fun h v => mixHash h (startHash v)) 7
+
+private abbrev Buckets (n : Nat) := Vector (List V) (n + 1)
+
+private def bucket (n : Nat) (v : V) : Fin (n + 1) :=
+  ⟨(startHash v).toNat % (n + 1), Nat.mod_lt _ (Nat.succ_pos _)⟩
+
+private def seenBefore {n} (seen : Buckets n) (v : V) : Bool :=
+  mem v seen[(bucket n v).val]
+
+private def remember {n} (seen : Buckets n) (v : V) : Buckets n :=
+  let i := bucket n v
+  seen.set i.val (v :: seen[i.val])
+
+private theorem remember_seen {n} (seen : Buckets n) (v w : V) :
+    seenBefore (remember seen v) w = (seenBefore seen w || v.same w) := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [seenBefore, remember, Vector.getElem_set, Bool.or_eq_true, mem_iff, same_iff]
+  split
+  · rename_i same
+    simp [same, eq_comm, or_comm]
+  · have h : v ≠ w := by rintro rfl; contradiction
+    simp [h]
+
+/-- Keep first occurrences in input order, including when distinct starts collide. -/
+private def compactFast (vs : List V) : List V :=
+  if rising vs then vs else go vs (Vector.replicate (vs.length + 1) []) []
+where
+  go {n : Nat} : List V → Buckets n → List V → List V
+    | [], _, acc => acc.reverse
+    | v :: rest, seen, acc =>
+      if seenBefore seen v then go rest seen acc
+      else go rest (remember seen v) (v :: acc)
+
+private theorem compactFast_go {n} (vs : List V) (seen : Buckets n) (acc : List V) :
+    compactFast.go vs seen acc = acc.reverse ++ (dedup vs).filter (fun w => !seenBefore seen w) := by
+  induction vs generalizing seen acc with
+  | nil => simp [compactFast.go, dedup]
+  | cons v vs ih =>
+    have keep : (fun w => !seenBefore (remember seen v) w) =
+        (fun w => !seenBefore seen w && !v.same w) := by
+      funext w
+      simp [remember_seen]
+    rw [compactFast.go, dedup, List.filter_cons, List.filter_filter]
+    cases h : seenBefore seen v
+    · simp [ih, keep]
+    · have skip : (fun w => !seenBefore seen w && !v.same w) = (fun w => !seenBefore seen w) := by
+        funext w
+        by_cases e : v.same w = true
+        · rw [← same_iff.mp e, h]; simp
+        · simp [e]
+      simp [ih, skip]
+
+@[csimp] private theorem compact_eq_compactFast : compact = compactFast := by
+  funext vs
+  have empty : (dedup vs).filter
+      (fun w => !seenBefore (Vector.replicate (vs.length + 1) []) w) = dedup vs :=
+    List.filter_eq_self.mpr (by simp [seenBefore, mem])
+  simp only [compact, compactFast, compactFast_go, empty, List.reverse_nil, List.nil_append]
+
 /-- Every reader starts with the same callable signatures and derived fields. -/
 def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
   { decls := ds
