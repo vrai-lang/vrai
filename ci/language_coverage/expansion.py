@@ -237,6 +237,7 @@ EXERCISES = {
     "ExprKind.Try": ("propagation", "propagated", "The two toggle values propagate as Some. At 2 the early return propagates None."),
     "primitive-impl": ("primitive", "below", "An inherent Int method accepts 0 and 1 and rejects 2."),
     "derived-field": ("derived", "affordable", "The derived total adds one to the base. A base of 2 costs 3."),
+    "FnKind.Fn": ("free_fn", "admitted", "The free function rejects the jumping state at 2."),
 }
 
 
