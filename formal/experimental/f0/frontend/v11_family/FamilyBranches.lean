@@ -190,6 +190,63 @@ theorem runPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
     (fun _ _ => preserved_ok sat pre) checked
   exact ⟨insts ρ xs, r, by simp [insts_map, List.all_map, Function.comp_def, post], by simp [insts_map]⟩
 
+/-- A Boolean guard can disable an alternative whose body is safe even
+without the guard. Such an alternative promises no successor. Follow
+action calls at their actual arguments and remaining fuel. -/
+def guarded (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Bool
+  | n + 1, env, .require g a => match answer p.prog c env n g with
+    | .both => match runPart p s c n env a with
+      | .ok _ => true
+      | _ => false
+    | _ => false
+  | n + 1, env, .call f es =>
+    match nth p.prog.acts f, sEvals (sev p.prog c n env) es with
+    | some a, .ok args => guarded p s c n (sFrame args []) a
+    | _, _ => false
+  | _, _, _ => false
+
+theorem guarded_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    ∀ {n env a}, guarded p s c n env a = true →
+      Passed p (run p.prog n (insts ρ env) a) false := by
+  intro n
+  induction n with
+  | zero => intro env a h; cases h
+  | succ n ih =>
+    intro env a h
+    cases a <;> try cases h
+    case require g a =>
+      rw [guarded] at h
+      split at h <;> try cases h
+      rename_i e
+      have ok := answer_ok (p := p.prog) (env := env) sat n g
+      rw [e] at ok
+      obtain ⟨b, eb⟩ := ok
+      split at h <;> try cases h
+      rename_i live part
+      change Passed p (onBool (eval p.prog n (insts ρ env) g)
+        (fun _ => run p.prog n (insts ρ env) a) (fun _ => .done [] false) (.done [] true) .gap) false
+      rw [eb]
+      cases b
+      · exact ⟨[], rfl, rfl, by simp⟩
+      · obtain ⟨ws, good, safe, _⟩ := runPart_ok sat pre part
+        exact ⟨ws, good, safe, by simp⟩
+    case call f es =>
+      rw [guarded] at h
+      split at h <;> try cases h
+      rename_i a args ea ev
+      have m := evals_agrees (es := es) ((mirror (p := p.prog) sat n).ev env)
+      change sEvals ((sinterp p.prog c n).ev env) es = _ at ev
+      rw [ev] at m
+      change Passed p (Run.after (evals (eval p.prog n (insts ρ env)) es) fun vs =>
+        match nth p.prog.acts f with
+        | some b => run p.prog n (frame vs []) b
+        | none => .gap (.frame "action")) false
+      rw [show evals (eval p.prog n (insts ρ env)) es = .ok (insts ρ args) from m, ea]
+      change Passed p (run p.prog n (frame (insts ρ args) []) a) false
+      rw [show ([] : List V) = insts ρ [] from rfl, frame_insts]
+      exact ih h
+
 /-- An unsuccessful alternative can only be dismissed if the input is
 outside the author's invariant. An unresolved precondition still needs
 a split. Even the nonempty-run guarantee is then conditional on admission. -/
@@ -197,6 +254,7 @@ def admittedPart (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a 
   match runPart p s c n env a with
   | .fault => (holdsAll p.prog c s p.invariants).bind fun b =>
     if b then .fault else .ok true
+  | .need w => if guarded p s c n env a then .ok false else .need w
   | r => r
 
 theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
@@ -208,6 +266,8 @@ theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
   · obtain ⟨b, e, h⟩ := bind_ok h
     rw [(holdsAll_ok sat e).symm.trans pre] at h
     cases h
+  · split at h <;> cases h
+    exact guarded_ok sat pre (by assumption)
   · exact runPart_ok sat pre h
 
 def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool

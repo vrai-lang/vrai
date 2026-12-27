@@ -237,6 +237,14 @@ After a notice, the implication holds for either value of the mute bit.
 Lean checks that the operand of a negation yields a Boolean even when
 its value depends on a cell. An invalid operand leaves the question open.
 
+A `require` can also leave its truth value open. Lean checks that it
+returns a Boolean and that the entire body is safe even when the guard
+is ignored. The false case produces no successors, so this proof cannot
+establish progress. For [displays](controls/displays.spock) a screen
+can refresh when its message differs from the pending one. Copying its
+own pending message is safe either way. The `prove-cutoff` recipe rejects
+copies that can read another screen's message or deadlock at startup.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of
