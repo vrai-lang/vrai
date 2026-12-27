@@ -218,6 +218,16 @@ def stateType (g : Graph) (m : String) : Except String (Env × Ty) := do
   let some d := declAt env owner.text | throw "state"
   pure (env, .data d)
 
+/-- Skeleton names follow fields from the root state. Keep the original path for
+nested cells and point to the declaration of the field that contains them. -/
+private def fieldFailure (g : Graph) (env : Env) (t : Ty) (reason : String) : Option String := do
+  let [file] := g.files | none
+  let .data d := t | none
+  let (owner, .struct fields) ← env.decls[d]? | none
+  let rest ← reason.dropPrefix? "no skeleton for s."
+  let field ← fields.find? (fun f => f.name.text == (rest.takeWhile fun c => c != '.' && c != '[').toString)
+  return s!"{reason}, field {owner}.{field.name.text} at {file.path} byte {field.span.lo}"
+
 /-- Candidate values by field position for types that cannot be listed.
 The shape is still an invariant to prove at every start and successor. -/
 abbrev Domains := List (List Nat × List V)
@@ -3242,9 +3252,11 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single, observed := opts.observed } with
+  let (env, t) ← IO.ofExcept (stateType g model)
+  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run
+      { single := opts.single, observed := opts.observed } with
     | .ok r => pure r
-    | .error e => throw (.userError e)
+    | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
   let h := adjust h
   let sources := fun () => splitSources c.base q.base h places

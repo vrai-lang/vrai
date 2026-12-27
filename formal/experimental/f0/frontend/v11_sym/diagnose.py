@@ -283,6 +283,21 @@ def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     return f"open\t{row['model']} with a commit that waits for nobody: {record['detail']}"
 
 
+def state_field(paths: dict[str, Path]) -> str:
+    """The writer can stop on a field before there is a branch to diagnose."""
+    entry = "spock/specs/btree.spock"
+    model = prove["Model"](dict(entry=entry, model="mc", exclusions="-", constraints="-", states="-"), paths)
+    model.graph("graph.json")
+    done = subprocess.run([paths["writer"], "graph.json", "mc", "graph.json", "mc", "none.json",
+                           "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
+                          cwd=model.dir, capture_output=True, text=True, timeout=SOON)
+    offset = (prove["ROOT"] / entry).read_bytes().index(b"args: Args")
+    expected = f"no skeleton for s.args, field State.args at {entry} byte {offset}"
+    need(done.returncode != 0 and not (model.dir / "none.json").exists(), "btree: expected no certificate")
+    need(expected in done.stderr, f"btree: expected {expected}, got {done.stderr[:300]}")
+    return f"open\t{expected}"
+
+
 def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:], strict=True)}
@@ -299,6 +314,7 @@ def main() -> None:
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))
+    lines.append(state_field(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")
