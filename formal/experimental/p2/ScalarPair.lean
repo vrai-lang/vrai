@@ -65,9 +65,6 @@ private theorem restored (xs : List SourceSem.Val) :
     (SourceSem.Vals.ofList xs).toList = xs := by
   induction xs <;> simp_all [SourceSem.Vals.ofList,SourceSem.Vals.toList]
 
-def flagPairTerm (i j : Bool) (p q : Span) : Machine.Term :=
-  .insert (Flat.raw (.mk (.bool i) p)) (.singleton (Flat.raw (.mk (.bool j) q)))
-
 theorem memberResult {kind mode bs ctx l s ρ a u ta b v tb c w tc r sp}
     (x : Result mode bs ctx l s ρ a kind u ta)
     (y : Result mode bs ctx l s ρ b kind v tb)
