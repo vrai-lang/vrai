@@ -190,4 +190,18 @@ theorem equalGuard_different : SourceSem.step equalGuardCtx (row 2 3 true) =
 theorem equalGuard_fault : SourceSem.step equalGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Integer inequality must not turn a remainder fault into a true guard.
+def unequalGuard : Graph := graph% "unequalGuard"
+def unequalGuardCtx := ((ready unequalGuard "calls").get (by decide +kernel)).1
+
+theorem unequalGuard_translates : Translates unequalGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce unequalGuard "calls").get (by decide +kernel)) (by rfl')
+theorem unequalGuard_equal : SourceSem.step unequalGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem unequalGuard_different : SourceSem.step unequalGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem unequalGuard_fault : SourceSem.step unequalGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
