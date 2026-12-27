@@ -399,6 +399,8 @@ For a two-argument helper returning a parameter or an empty sequence in the empt
 
 A recursive Boolean scan can also exit before a required sequence read, or compare the indexed element and recurse on the unchanged sequence at the next index. The read bounds guard the recursive step. An invalid position that does not take the exit fails the evaluation check.
 
+An indexed right fold can return a constant at the sequence length and otherwise combine the current element with the result at the next index. The combining function must be nonrecursive. Both recursive definitions stop at invalid positions, where the evaluation predicate fails. Checks in the combining function apply at every visited element.
+
 **Multiplicative countdowns in experimental SMT**
 
 For a zero test with a nonzero integer literal as its base case and a recursive product of a literal factor and the same function at the previous integer, a factor of magnitude at least two bounds the number of successful checked products. The encoder expands those values and checks the argument at the call site. A negative argument would underflow in the descent. A larger positive argument would overflow a product.

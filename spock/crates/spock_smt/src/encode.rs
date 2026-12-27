@@ -755,6 +755,32 @@ fn head_search(fid: FnId, f: &spock_ir::Function) -> Option<LocalId> {
     .then_some(seq)
 }
 
+/// Match combine(xs[i], fold(xs, i + 1)) with an exit at xs.len().
+/// The read is mandatory. Outside [0, len] use the base value as a
+/// placeholder and fail the companion evaluation predicate.
+fn indexed_fold_base<'a>(p: &Program, fid: FnId, f: &'a spock_ir::Function) -> Option<&'a Expr> {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq, index, len) = &cond.kind else { return None };
+    let ExprKind::Builtin(Builtin::Len, seqs) = &len.kind else { return None };
+    let [seq] = seqs.as_slice() else { return None };
+    let ExprKind::Call(combine, args) = &otherwise.kind else { return None };
+    let [item, rest] = args.as_slice() else { return None };
+    let ExprKind::Index(xs, i) = &item.kind else { return None };
+    let ExprKind::Call(callee, actuals) = &rest.kind else { return None };
+    let [same, next] = actuals.as_slice() else { return None };
+    let ExprKind::Binary(BinOp::Add, pos, one) = &next.kind else { return None };
+    let local = |e: &Expr, id| matches!(e.kind, ExprKind::Local(l) if l == id);
+    (f.params == 2
+        && *callee == fid
+        && !p.fns[combine.index()].recursive
+        && matches!(p.tys[seq.ty.index()], Type::Seq(_))
+        && matches!(then.kind, ExprKind::Const(_) | ExprKind::Int(_))
+        && matches!(one.kind, ExprKind::Int(1))
+        && [seq, xs, same].iter().all(|e| local(e, LocalId(0)))
+        && [index, i, pos].iter().all(|e| local(e, LocalId(1))))
+    .then_some(then)
+}
+
 // Every self-call consumes the tail of the same nonempty parameter.
 // No other calls, binders with unordered iteration, or action expressions.
 fn is_sequence_fold(fid: FnId, f: &spock_ir::Function) -> bool {
@@ -1827,9 +1853,10 @@ impl<'p> Encoder<'p> {
             self.fn_defined.insert(fid);
             return Ok(());
         }
+        let indexed = if f.recursive { indexed_fold_base(self.p, fid, f) } else { None };
         let search = head_search(fid, f);
         let scan = if f.recursive { sequence_scan(self.p, fid, f) } else { None };
-        let fold = scan.is_some() || (f.recursive && (search.is_some() || is_sequence_fold(fid, f) || is_remainder_fold(fid, f)));
+        let fold = indexed.is_some() || scan.is_some() || (f.recursive && (search.is_some() || is_sequence_fold(fid, f) || is_remainder_fold(fid, f)));
         let definition = if f.recursive {
             if !fold && !is_sequence_padding(fid, f) {
                 return Ok(());
@@ -1897,6 +1924,7 @@ impl<'p> Encoder<'p> {
             None => term,
         };
         let body = guarded(body);
+        let fallback = indexed.map(|base| ctx.expr(base)).transpose()?;
         let checks: Vec<_> = ctx.eval_checks.into_iter().map(|check| check.smt).collect();
         let checks = smt_and(&checks);
         let (body, checks) = if let Some(seq) = search {
@@ -1906,6 +1934,12 @@ impl<'p> Encoder<'p> {
             (
                 format!("(ite {empty} (seq.nth (as seq.empty (Seq {ret_sort})) 0) {body})"),
                 format!("(ite {empty} false {checks})"),
+            )
+        } else if let Some(base) = fallback {
+            let guard = "(and (<= 0 p_1) (<= p_1 (seq.len p_0)))";
+            (
+                format!("(ite {guard} {body} {base})"),
+                format!("(ite {guard} {} false)", checks),
             )
         } else {
             (body, checks)
