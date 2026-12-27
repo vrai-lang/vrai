@@ -393,4 +393,20 @@ theorem singletonGuard_miss : SourceSem.step singletonGuardCtx (row 4 3 true) =
 theorem singletonGuard_fault : SourceSem.step singletonGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Membership evaluates the singleton element after the left operand.
+def computedSetGuard : Graph := graph% "computedSetGuard"
+def computedSetGuardCtx := ((ready computedSetGuard "calls").get (by decide +kernel)).1
+
+theorem computedSetGuard_translates : Translates computedSetGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce computedSetGuard "calls").get (by decide +kernel)) (by rfl')
+theorem computedSetGuard_hit : SourceSem.step computedSetGuardCtx (row 3 3 true) =
+    .done [row 4 3 true,row 4 3 true,row 3 3 false,row 3 1 true,row 4 3 true] false := by rfl'
+theorem computedSetGuard_miss : SourceSem.step computedSetGuardCtx (row 4 3 true) =
+    .done [row 5 3 true,row 5 3 true,row 4 3 false,row 5 3 true] false := by rfl'
+theorem computedSetGuard_leftFault : SourceSem.step computedSetGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+theorem computedSetGuard_rightFault : SourceSem.step computedSetGuardCtx (row 2 0 true) =
+    .done [row 3 0 true,row 3 0 true,row 2 0 false,row 3 0 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

@@ -25,13 +25,12 @@ def negate (x : Option Reading) : Option Reading := do
   guard (a.1.kind == .flag)
   return (a.1,node [a.2])
 
-def singletonSize := node [leaf]
-
-def singleMembership (x : Option Reading) (i : Int) : Option Reading := do
+def singleMembership (x y : Option Reading) : Option Reading := do
   let a ← x
+  let b ← y
   guard (a.1.kind == .int)
-  guard (Lex.fits i)
-  return (⟨.flag,a.1.uses⟩,node [a.2,singletonSize])
+  guard (b.1.kind == .int)
+  return (⟨.flag,a.1.uses ++ b.1.uses⟩,node [a.2,node [b.2]])
 
 def pairSize := node [leaf,leaf]
 
@@ -104,8 +103,10 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
             (read env table false (j+1) a) (read env table false j b)
       else none
     | .mk (.unary .not a) _ => negate (child a)
-    | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _]) _)) _ =>
-      if n ≥ 2 then singleMembership (child a) i else none
+    | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
+      match n with
+      | 0 => none
+      | j+1 => singleMembership (child a) (read env table flat j b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
     | _ => do
