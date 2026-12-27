@@ -15,11 +15,17 @@ MUTATIONS = (
          "f.first b.atom)))", "advance_sound"),
     Rule("assume destination stutter", "V11PastSym", "!a.diagonal f || b.allows",
          "!a.diagonal f || !b.diagonal f || b.allows", "advance_sound"),
-    Rule("late update", "V11PastSym", "f.next b.atom d m", "f.next a.atom d m", "advance_sound"),
+    Rule("ignore previous distinct", "V11PastInduct", ".prevDistinct _ => true",
+         ".prevDistinct _ => false", "next_independent"),
+    Rule("late update", "V11PastSym", "b.allows f (f.next b.atom d m)",
+         "b.allows f (f.next a.atom d m)", "advance_sound"),
 )
 
 # Expected results are test oracles only. The proposer reads one exported graph and its model name.
 CASES = (
+    ("induction", "copy_history", 5),
+    ("induction", "clear_history", 5),
+    ("induction", "copy_distinct", 1),
     ("stays", "low_levels", 5),
     ("previous", "steady", 5),
     ("induction", "switch_history", 6),
@@ -32,6 +38,7 @@ CASES = (
     ("previous", "stutter_distinct", 1),
 )
 REJECT = (
+    ("induction", "clear_distinct", "copy_distinct"),
     ("stays", "high_start", "low_levels"),
     ("stays", "high_step", "low_levels"),
     ("induction", "stutter_breaks", "switch_history"),
@@ -84,7 +91,8 @@ import Replay
 import SymAudit
 #eval auditSym `result [`F0.V11.readP, `F0.V11.timely, `F0.V11.memo_sat,
   `F0.V11.PastInduct.stutter_sound, `F0.V11.PastInduct.transition_sound,
-  `F0.V11.PastInduct.begin_sound, `F0.V11.PastInduct.local_next] "result"
+  `F0.V11.PastInduct.begin_sound, `F0.V11.PastInduct.local_next,
+  `F0.V11.PastInduct.next_independent] "result"
 """
 
 REFUSAL = """
@@ -127,6 +135,14 @@ def main() -> None:
         if isinstance(expected, int):
             compile_lean(lane, d, "Replay", data + RESULT.replace("COUNT", str(expected)))
             compile_lean(lane, d, "Audit", AUDIT)
+            if model == "clear_history":
+                # A proof that never splits on ID equality works for both updates.
+                (d / "copy.json").write_bytes((lane.out / "copy_history" / "safety.json").read_bytes())
+                compile_lean(lane, d, "Unsplit", """import Replay
+open F0.V11 F0.V11.Sym F0.V11.PastInduct
+def copied : List PastInduct.Proof := sym% "copy.json" "proofs"
+theorem unsplit : zipAll (PastInduct.verify context hint place) js copied = true := kernel_rfl%
+""")
             print(f"{file}::{model} checked {expected}", flush=True)
         else:
             (d / "donor.json").write_bytes((lane.out / expected / "safety.json").read_bytes())

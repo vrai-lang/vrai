@@ -86,7 +86,7 @@ def beginAt (j : JudgedP) (g : Guard) (f : Past Nat) (s : Sv) (c : Cube) : Sx Bo
 pair on a stutter. Only the history rule may need to compare program states. -/
 def advance (f : Past Nat) (a b : View) (same : Unit → Sx Bool) : Sx Bool :=
   if localAt true f then .ok (!a.diagonal f || b.allows f (f.next b.atom false (f.first a.atom)))
-  else (same ()).bind fun d => .ok ((cells a.atom f).all fun m =>
+  else (if observesChange f then same () else .ok false).bind fun d => .ok ((cells a.atom f).all fun m =>
     !a.allows f m || b.allows f (f.next b.atom d m))
 
 def stutter (j : JudgedP) (g : Guard) (f : Past Nat) (s : Sv) (c : Cube) : Sx Bool :=
@@ -154,7 +154,13 @@ theorem advance_sound {j : JudgedP} {g} {f : Past Nat} {v w : V} {a b : View} (l
       simpa only [allow.2.2, Bool.not_true, Bool.false_or] using Sx.ok.inj ok
     · obtain ⟨d, hd, e⟩ := bind_ok ok
       have step := List.all_eq_true.mp (Sx.ok.inj e) m mem
-      rw [agrees d hd]
+      have update : f.next b.atom (v.same w) m = f.next b.atom d m := by
+        split at hd
+        · rw [agrees d hd]
+        · rename_i h
+          have blind := Bool.eq_false_iff.mpr h
+          exact (next_independent blind _).trans (next_independent blind _).symm
+      rw [update]
       simpa only [allow, Bool.not_true, Bool.false_or] using step
   rwa [(congr_bits right).2.2, allows_congr right r] at next
 

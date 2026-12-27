@@ -64,7 +64,8 @@ when all properties are about the past and Spock concurs. The proof form audit r
   For `once`, `historically` and `since`, it keeps only results possible for at least one prior bit.
   For example, if `p` holds now, `once(p)` must hold now, even under `weak_previously`. This costs up to two cases per temporal node multiplied together.
   It uses `Past.first` at starts and `Past.next` with the **destination** predicates on a move.
-  Only program values enter the equality test for `prev_distinct`.
+  The theorem `next_independent` lets it skip state equality unless the formula contains
+  `prev_distinct`. Even under another operator, `prev_distinct` compares the program states alone.
 - At nesting depth `d ≥ 1` of strong or weak previous operators, the invariant also requires the root to
   hold through the next `d` stutters. These expose bits already stored below the root.
   For example, checking `previously(previously(p)) ==> p` one stutter ahead requires
@@ -89,7 +90,9 @@ The same check covers the five nested and Boolean properties of [`steady`](contr
 and [a switch](controls/induction.spock) with 1,024 initial IDs. The switch asks whether seeing light two
 or three positions ago implies having seen it at least once. Two controls fail only after one and
 two consecutive stutters respectively. The runner checks theorem dependencies with `auditSym` and
-tries rule mutations.
+tries rule mutations. It replays five proofs from a switch that copies its ID on one that clears it.
+Both updates keep the same predicate values. Only the second can create a distinct predecessor, so
+a proof of `historically(!prev_distinct(dark))` must fail to transfer.
 It does not classify the proof form or issue a driver verdict.
 
 The CLI group `history_induction` of `just exercise-some` checks the switch with 16,384 initial choices
