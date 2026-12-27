@@ -1,0 +1,19 @@
+// refinement.constraint
+use limit;
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { any { self, State { n: (self.n + 1) % 3 } } }
+    fn initial(self) -> Bool { self.n == 0 }
+    fn through_two(self) -> Bool { self.n <= 2 }
+    fn project(self) -> limit::State { limit::State { n: self.n } }
+}
+
+model limited_ref_ok {
+    init = State::init;
+    next = State::next;
+    constraints = [State::initial];
+    refines = [limit::goal via State::project];
+}
+model limited_ref_bad { ..limited_ref_ok; constraints = [State::through_two]; }
