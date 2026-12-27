@@ -1,0 +1,19 @@
+type Node;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 2 - self.n } }
+    fn enough(self) -> Bool {
+        let nodes: Set<Node> = {i for i: Node};
+        self.n <= nodes.len()
+    }
+}
+
+model pair {
+    type Node = {left, right};
+    init = State::init;
+    next = State::next;
+    invariants = [State::enough];
+}
+model single { ..pair; type Node = {left}; }
