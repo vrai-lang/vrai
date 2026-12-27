@@ -9,7 +9,7 @@ again and also accepts:
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
-- separate parameters on direct imports whose dependencies can be shared;
+- separate parameters on imports whose dependencies can be shared;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and named invariant and property expectations, where it links only the reference.
 
@@ -104,7 +104,7 @@ private def shareable (e : Edge) : Bool :=
 
 /-- Spock gives each parameterized import its own declarations. Keep the file
 and all spans for provenance, and qualify every target, including constructor
-owners and method owners, by the local import name. -/
+owners and method owners, by the importing file and local name. -/
 private def separate (entry : String) (ordered : List Scope) (repeated : List String) :
     Check (List Scope) := do
   for s in ordered do
@@ -113,13 +113,13 @@ private def separate (entry : String) (ordered : List Scope) (repeated : List St
   let edges ← (ordered.flatMap (·.imports)).mapM fun e => do
     if !repeated.contains e.dest.file.path then return e
     let some a := e.alias | throw "multiple parameterized instances"
-    -- Direct imports have distinct aliases in the entry. Every copy
-    -- may follow the same outgoing links only to shared units.
-    require (e.source == entry && !e.site.givens.isEmpty &&
-      !a.isEmpty && !hasChar a '#') "multiple parameterized instances"
-    -- The CLI checks the last component against Spock's declaration name.
-    -- Qualify the module, leaving that component intact.
-    let qualify := fun x => a ++ "#" ++ x
+    require (!e.site.givens.isEmpty && !a.isEmpty && !hasChar a '#')
+      "multiple parameterized instances"
+    -- Aliases need only be distinct within the importing file. That file
+    -- has one instance: a repeated parent can only use shared children.
+    let instanceName := if e.source == entry then a else e.source ++ "#" ++ a
+    -- Leave the final component intact for the CLI's declaration check.
+    let qualify := fun x => instanceName ++ "#" ++ x
     let symbols := e.dest.symbols.map fun x =>
       { x with target := qualify x.target, owner := x.owner.map qualify }
     let members := e.dest.members.map fun (t, m) => (qualify t, m)

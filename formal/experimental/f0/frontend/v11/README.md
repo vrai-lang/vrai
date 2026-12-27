@@ -99,7 +99,8 @@ reads the graph again. It also handles the following forms.
   constructor;
 - one name for a spec and a model of the same file. A refinement and a `spec`
   setting mean the spec, as in the engine;
-- repeated direct imports of a module. Each use must supply parameters.
+- repeated imports of a module, including from different files.
+  Each use must supply parameters. Its alias is local to the importing file.
   Its types, methods, constructors and constants belong to that instance.
   Its own imports must be shareable as described in F0019. The original file
   and spans still identify the declarations. The effects flattener requires

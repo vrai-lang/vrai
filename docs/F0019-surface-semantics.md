@@ -717,8 +717,10 @@ For an action result bound by a pattern, the reader follows Spock's `lower_step_
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
 
-When the entry file directly imports the same module with different givens,
-the experimental f0 linker gives each use its own declarations. Those instances
+When several uses import the same module with givens, the experimental f0
+linker gives each use its own declarations. Two importing files may use the
+same local name with different arguments. The linker keeps the importing
+file and alias together to distinguish the instances. Those instances
 may share an import when it has no givens and its target declares no abstract
 types or unbound constants, as in Spock's `units`. Qualified names and names
 opened by that import refer to the same declarations in each instance.

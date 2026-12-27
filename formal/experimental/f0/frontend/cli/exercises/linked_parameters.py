@@ -1,4 +1,4 @@
-"""Two direct instances retain their own bindings and share ordinary imports."""
+"""Repeated uses retain their bindings across shared helpers and importing files."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -7,10 +7,12 @@ if TYPE_CHECKING:
     from exercise import Exercise
 
 
-SOURCE = """
+DIRECT = """
 use level as low { const N = 0; }
 use level as high { const N = 1; }
+"""
 
+SOURCE = """
 struct State { n: Int }
 impl State {
     action init() -> State { State { n: 0 } }
@@ -29,18 +31,22 @@ def linked_parameters(exercise: Exercise) -> None:
     folder = exercise.home / "levels"
     folder.mkdir()
     entry = folder / "entry.spock"
-    entry.write_text(SOURCE)
-    helper = folder / "extra.spock"
-    helper.write_text("fn plus(x: Int) -> Int { x + 1 }\n")
-    level = folder / "level.spock"
-    for use, call in (("use extra;", "extra::plus"), ("use extra::{plus as bump};", "bump")):
-        level.write_text(f"{use}\nconst N: Int;\nfn bound() -> Int {{ {call}(N) - 1 }}\n")
+
+    def check_bounds() -> None:
         for model, kind, status in (("good", "ok", "verified-full"), ("bad", "invariant", "refuted")):
             report = exercise.report(str(entry), model)
             assert report["outcome"]["kind"] == kind, report
             result = exercise.run(str(entry), model, status, room=())
             if status == "refuted":
                 assert result["failure"] == {"predicateFalse": {"slot": 0}} and result["states"] == 2, result
+
+    entry.write_text(DIRECT + SOURCE)
+    helper = folder / "extra.spock"
+    helper.write_text("fn plus(x: Int) -> Int { x + 1 }\n")
+    level = folder / "level.spock"
+    for use, call in (("use extra;", "extra::plus"), ("use extra::{plus as bump};", "bump")):
+        level.write_text(f"{use}\nconst N: Int;\nfn bound() -> Int {{ {call}(N) - 1 }}\n")
+        check_bounds()
 
     # A changed helper also changes the instance bounds, even though the
     # entry and its arguments stay the same.
@@ -55,3 +61,21 @@ def linked_parameters(exercise: Exercise) -> None:
     assert exercise.report(str(entry), "good")["outcome"]["kind"] == "ok"
     refused = exercise.run(str(entry), "good", "unverified", room=())
     assert "multiple parameterized instances" in refused["reason"], refused
+
+    # The two parents use the same alias and a constant of the same name.
+    # Resolving either import in the other parent's scope breaks the bounds.
+    entry.write_text("use low;\nuse high;\n" + SOURCE)
+    level.write_text("const N: Int;\nfn bound() -> Int { N }\n")
+    for value, name in enumerate(("low", "high")):
+        (folder / f"{name}.spock").write_text(
+            f"const K: Int = {value};\nuse level as inner {{ const N = K; }}\n"
+            "fn bound() -> Int { inner::bound() }\n")
+    check_bounds()
+
+    # A type argument and a call through the same local alias in each file.
+    level.write_text("type T;\nfn keep(x: T) -> T { x }\n")
+    for value, name in enumerate(("low", "high")):
+        (folder / f"{name}.spock").write_text(
+            f"const K: Int = {value};\nuse level as inner {{ type T = Int; }}\n"
+            "fn bound() -> Int { inner::keep(K) }\n")
+    check_bounds()
