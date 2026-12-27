@@ -2589,7 +2589,9 @@ fn check_restarting<'t>(
         let restrict = |extra: String| format!("{}{extra}", task.body);
         let mut samples = Vec::new();
         if task.kind == ObligationKind::StepInductive {
-            samples.push(short_queue_witness(enc).map(restrict));
+            if let Some((short, idle)) = short_queue_witnesses(enc, &task.body) {
+                samples.extend([Some(short), idle]);
+            }
             if let Some((query, pins)) = uniform_record_witness(enc, &task.body) {
                 let fixed = (!pins.is_empty()).then(|| format!("{query}{pins}"));
                 samples.extend([Some(query), fixed]);
@@ -2628,7 +2630,7 @@ fn check_restarting<'t>(
 /// A restriction for counterexample search only. A small map of queues
 /// often witnesses a failed induction step even when quantified sequence
 /// constraints prevent Z3 from constructing an arbitrary array model.
-fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
+fn short_queue_witnesses(enc: &Encoded<'_>, body: &str) -> Option<(String, Option<String>)> {
     use spock_ir::{Type, TypeDefKind};
 
     let p = enc.program;
@@ -2636,6 +2638,7 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
     let mut out = Source::default();
     let mut members = Vec::with_capacity(fields.len());
     let mut has_queues = false;
+    let mut idle = Source::default();
     for (i, field) in fields.iter().enumerate() {
         if let Type::Map(key, value) = p.tys[field.ty.index()]
             && let Type::Seq(item) = p.tys[value.index()]
@@ -2645,6 +2648,9 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
         {
             let cv = enc.canonical_tys[value.index()].0;
             let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(field.ty));
+            if atoms.len() > 1 {
+                writeln!(idle, "(assert (not short_b_{i}_0))");
+            }
             for a in 0..atoms.len() {
                 let cell = format!("short_v_{i}_{a}");
                 has_queues = true;
@@ -2665,8 +2671,21 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
     if !has_queues {
         return None;
     }
-    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
-    Some(out.into_string())
+    let state = format!("(mk_T_{} {})", p.state.0, members.join(" "));
+    let short = format!("{body}{out}(assert (= s_cur {state}))\n");
+    // Removing the last message can make two queues idle at once. Try
+    // a pre-state with one already empty, exposing its stores before
+    // quantifier instantiation. Only replace the declaration. Keys may
+    // be distinguished, so the original trial above stays unrestricted
+    // with respect to which queues are empty.
+    let with_idle = if idle.is_empty() {
+        None
+    } else {
+        body.strip_prefix(&format!("(declare-const s_cur {})\n", enc.state_sort)).map(|rest| {
+            format!("{out}(define-fun s_cur () {} {state})\n{rest}{idle}", enc.state_sort)
+        })
+    };
+    Some((short, with_idle))
 }
 
 /// Restrict a counterexample search to sets of records that agree on
@@ -4230,6 +4249,43 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             "expected three failed reads, got {:?}",
             results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn consuming_a_singleton_can_break_agreement_with_an_idle_peer() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/tcp.spock");
+        let source = std::fs::read_to_string(path).expect("read TCP");
+        let program = spock_types::load_all(path, &source, Some("two_peers")).expect("TCP");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(500),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| task.label == "State::closing preserves State::inv");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for result in results {
+            let VcResult::Failed(f) = result else {
+                panic!("expected a closing counterexample, got {:?}", result.progress_outcome());
+            };
+            assert_eq!(f.kind, ObligationKind::StepInductive);
+            assert!(f.cti.pre.is_some() && f.cti.post.is_some(), "{f:?}");
+        }
     }
 
     #[test]

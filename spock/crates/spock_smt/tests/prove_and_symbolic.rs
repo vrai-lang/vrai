@@ -1149,6 +1149,43 @@ fn queue_map_induction_recovers_a_concrete_counterexample() {
 }
 
 #[test]
+fn a_counterexample_can_require_every_queue_to_be_nonempty() {
+    let source = r#"
+type Peer;
+struct State { mail: Map<Peer, Seq<Int>>, bad: Bool }
+impl State {
+    action init() -> State { State { mail: { p -> [1] for p: Peer }, bad: false } }
+    action trip(self) -> State {
+        require all p: Peer { !self.mail[p].is_empty() };
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model full {
+    type Peer = {a, b};
+    init = State::init;
+    next = State::trip;
+    invariants = [State::safe];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, Some("full"));
+    let report = prove(&program, &ProveOptions { no_cache: true, ..Default::default() });
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::safe")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
 fn queue_map_induction_still_fails_when_a_long_queue_is_required() {
     let source = r#"
 type Peer;
