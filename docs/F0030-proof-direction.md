@@ -177,6 +177,9 @@ replay. It uses the smaller cutoff only if Lean proves that every
 combination it admits satisfies the same checks. Lean also checks that
 a tree lookup can accept a worker's view only if that view occurs in
 the tree. This holds regardless of how the proposer ordered the tree.
+For pair checks the proposer reuses each lookup within a single state.
+Lean independently checks all ordered pairs, including pairs of distinct
+workers whose views coincide.
 
 The [cutoff](../formal/experimental/f0/frontend/v11_family/README.md#the-proof-by-cutoff)
 is the maximum of the invariant limit and the limit for starts,

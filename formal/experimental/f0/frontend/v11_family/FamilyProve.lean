@@ -165,6 +165,26 @@ def Grown.size : Grown → Nat | .node _ size _ => size
 
 def someAtoms (k : Nat) : MessageData := if k == 1 then m!"1 atom" else m!"{k} atoms"
 
+/-- In a trial only, look up each worker once. Check both directions
+against the earlier lookups, even when two workers have the same key.
+The proof uses the original all-pairs predicate. -/
+private def trialPairs (lookup : V → Nat × Nat) (S : Sh) (N : Nat) (v : V) : Bool := Id.run do
+  let mut seen : List (Nat × Nat) := []
+  for i in (List.range N).reverse do
+    let (bit, mask) := lookup (point i S v)
+    if bit == 0 then return false
+    for (b, m) in seen do
+      if mask &&& b == 0 || m &&& bit == 0 then return false
+    seen := (bit, mask) :: seen
+  return true
+
+private def Model.trialFilter (m : Model) : FilterAt :=
+  match m.rows with
+  | .pairs ps => trialPairs (fun x => ps.lookup x) m.S
+  | .split ps tables =>
+    trialPairs (fun x => if ps.has x then tables.lookup (tableKey m.S x) else (0, 0)) m.S
+  | .invariants | .workers _ => m.keep
+
 /-- Visit one population at a time so the first failure still has the fewest
 atoms. On success, give each parent its children in enumeration order.
 The proof checks the tree against `more` independently. -/
@@ -174,12 +194,13 @@ private def Model.level (m : Model) (init : Nat) :
   | n + 1, k, us => do
     let count := k + 1
     let p := m.at_ count
-    unless startsWell p (m.keep count) init do
+    let keep := m.trialFilter
+    unless startsWell p (keep count) init do
       throw (count, m!"an invariant fails at the start with {someAtoms count}")
-    let groups := us.map (more m.S m.keep k)
+    let groups := us.map (more m.S keep k)
     let next := groups.flatten
-    unless next.all (stepsWell p (m.keep count) m.limit count) do
-      if next.all (stepsWell { p with deadlock := false } (m.keep count) m.limit count) then
+    unless next.all (stepsWell p (keep count) m.limit count) do
+      if next.all (stepsWell { p with deadlock := false } (keep count) m.limit count) then
         throw (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
       throw (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
     let mut rest ← m.level init n count next
