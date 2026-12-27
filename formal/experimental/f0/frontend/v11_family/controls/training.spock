@@ -1,0 +1,39 @@
+// A nonempty prefix of the training levels needs a signed log.
+type Worker;
+type Level = 0..=2;
+
+struct State {
+    next_level: Map<Worker, Level>,
+    signed: Set<Worker>,
+}
+
+impl State {
+    action init() -> State {
+        State { next_level: {w -> 0 for w: Worker}, signed: {} }
+    }
+
+    action next(self) -> State {
+        any i: Worker, j: Worker {
+            require i == j;
+            Self {
+                ..self,
+                next_level: self.next_level.update(i, 2),
+                signed: self.signed | {j},
+            }
+        }
+    }
+
+    fn recorded(self) -> Bool {
+        all w: Worker {
+            (all n in 0..self.next_level[w] { n == 0 ==> w in self.signed })
+                && (w in self.signed ==> exists n in 0..=self.next_level[w] { n == 2 })
+        }
+    }
+}
+
+model training {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}

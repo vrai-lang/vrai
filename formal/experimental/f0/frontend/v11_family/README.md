@@ -180,6 +180,7 @@ under Lean's default heartbeat limit.
 | `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
 | `FamilySeen` | the common witness and call rules for Boolean and set expressions |
 | `FamilyAvailable` | when removing workers can only enlarge the right side of a subset test |
+| `FamilyRanges` | how a bounded loop can keep its exact interval when a view has fewer workers |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
 | `FamilyWrites` | when an omitted worker's writes leave a view unchanged |
@@ -295,6 +296,21 @@ at `-1` and must stay at or below the holder's ceiling. Each operand
 keeps its integer value in the view, so Lean can use the source
 comparison directly. The negative control consults another
 holder's ceiling.
+
+### Quantifying up to a stored integer
+
+The [training](controls/training.spock) example checks each level
+below a worker's next level. For a signed worker it also asks for
+a witness in the inclusive range. The first range starts empty.
+The second must include its last element after a step.
+
+The endpoints may come from bounded fields, variables or literals.
+Lean checks both, then proves that the interval has the same entries
+in the same order on the state and on its view. The outer bounds give
+a maximum length and an interval containing every entry. For `all`
+and `exists`, the witness budget pays for up to that many continuing
+tests plus the deciding test. The evaluator still runs the actual
+interval and stops at the first deciding result, fault or gap.
 
 ### Sets of tuples with bounds
 
