@@ -1,0 +1,43 @@
+// A shift has a single captain. Both a roster place and a licence
+// are needed to claim it. New registrations clear any current shift.
+type Sailor;
+
+struct State {
+    roster: Set<Sailor>,
+    licensed: Set<Sailor>,
+    captain: Set<Sailor>,
+    signature: Set<Sailor>,
+}
+
+impl State {
+    action init() -> State {
+        State { roster: {}, licensed: {}, captain: {}, signature: {} }
+    }
+
+    action next(self) -> State {
+        any i: Sailor {
+            any {
+                Self { ..self, roster: self.roster | {i}, captain: {}, signature: {} },
+                Self { ..self, licensed: self.licensed | {i}, captain: {}, signature: {} },
+                any j: Sailor {
+                    require i == j;
+                    require i in self.roster && i in self.licensed;
+                    Self { ..self, captain: {i}, signature: {j} }
+                },
+            }
+        }
+    }
+
+    fn signed_by_captain(self) -> Bool {
+        all i: Sailor, j: Sailor {
+            i in self.captain && j in self.signature ==> i == j
+        }
+    }
+}
+
+model voyages {
+    type Sailor = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::signed_by_captain];
+}

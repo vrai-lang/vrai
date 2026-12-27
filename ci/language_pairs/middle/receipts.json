@@ -1,0 +1,106 @@
+{
+  "within_limit_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/binding.spock", "--model", "within_limit_ok"],
+    "files": {"ci/language_pairs/middle/binding.spock": "61856a849d8e0c0173c3ada1024d9ac4d49d18af84bdcd68178e61ef8a5406a6"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [0, {"experimental": true, "model": "within_limit_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "handlers": [{"effect": "Limit", "handler": "One", "position": 0}], "receipt": {"request": "1a88c03d8105838959dda14ed94f13845264750206cfde9f6101058e70ee821a", "statement": "ComposeStatementV11.Claim"}, "semantics": "v1.1", "status": "verified-full"}, "unsigned": true}],
+    "attempts": [{"model": "within_limit_ok", "request": "1a88c03d8105838959dda14ed94f13845264750206cfde9f6101058e70ee821a", "status": "unverified", "statement": "-", "reason": "no symbolic proof: unsupported: uncaught exception: unresolved model entry", "route": "proposed", "audit": 0, "replay": 0}, {"model": "within_limit_ok", "request": "1a88c03d8105838959dda14ed94f13845264750206cfde9f6101058e70ee821a", "status": "verified-full", "statement": "ComposeStatementV11.Claim", "reason": "-", "route": "whole", "audit": 1, "replay": 1}]
+  },
+  "within_limit_bad": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/binding.spock", "--model", "within_limit_bad"],
+    "files": {"ci/language_pairs/middle/binding.spock": "61856a849d8e0c0173c3ada1024d9ac4d49d18af84bdcd68178e61ef8a5406a6"},
+    "lowered": [null, null],
+    "stock": [1, {"outcome": {"kind": "invariant", "name": "State::within_limit"}, "unchecked": [], "trace": [{"action": null, "args": [], "state": {"n": 0, "limit": {"n": 2}}}, {"action": "State::next", "args": [], "state": {"n": 2, "limit": {"n": 2}}}]}],
+    "answer": [1, {"experimental": true, "model": "within_limit_bad", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "failure": {"predicateFalse": {"slot": 0}}, "handlers": [{"effect": "Limit", "handler": "Two", "position": 0}], "imports": {"copies": [], "items": [{"file": "ci/language_pairs/middle/binding.spock", "index": 0}, {"file": "ci/language_pairs/middle/binding.spock", "index": 1}, {"file": "ci/language_pairs/middle/binding.spock", "index": 2}, {"file": "ci/language_pairs/middle/binding.spock", "index": 3}, {"file": "ci/language_pairs/middle/binding.spock", "index": 4}, {"file": "ci/language_pairs/middle/binding.spock", "index": 5}, {"file": "ci/language_pairs/middle/binding.spock", "index": 6}, {"file": "ci/language_pairs/middle/binding.spock", "index": 7}, {"file": "ci/language_pairs/middle/binding.spock", "index": 8}], "origins": [{"entry": {"file": "ci/language_pairs/middle/binding.spock", "model": "within_limit_bad", "position": 0}}, {"entry": {"file": "ci/language_pairs/middle/binding.spock", "model": "within_limit_ok", "position": 1}}, {"entry": {"file": "ci/language_pairs/middle/binding.spock", "model": "within_limit_ok", "position": 2}}, {"entry": {"file": "ci/language_pairs/middle/binding.spock", "model": "within_limit_ok", "position": 3}}]}, "receipt": {"request": "9efe1b71758910e6f1ff90eaa2c33f9be39bc7aff50e811561403f03d450af74", "statement": "ComposeStatementV11.ImportClaim"}, "scope": {"constraints": [], "omitted": [], "pending": []}, "semantics": "v1.1", "states": 2, "status": "refuted"}, "unsigned": true}],
+    "attempts": [{"model": "within_limit_bad", "request": "9efe1b71758910e6f1ff90eaa2c33f9be39bc7aff50e811561403f03d450af74", "status": "refuted", "statement": "ComposeStatementV11.ImportClaim", "reason": "-", "route": "spansC", "audit": 1, "replay": 1}]
+  },
+  "follows_bad": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/refinement.spock", "--model", "follows_bad"],
+    "files": {"ci/language_pairs/middle/refinement.spock": "56df32009db181a708d7042c0a5a3dd97871e3ed993df1be98c019ef75e706ad"},
+    "lowered": [null, null],
+    "stock": [1, {"outcome": {"kind": "step_property", "name": "refines unit via State::image"}, "unchecked": [], "trace": [{"action": null, "args": [], "state": {"n": 0}}, {"action": "State::jump", "args": [], "state": {"n": 2}}]}],
+    "answer": [1, {"experimental": true, "model": "follows_bad", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "failure": {"refinementStep": {"index": 0, "position": 2}}, "receipt": {"request": "cb1a849c84fa0583113c117dff2f199a7b79e4ad7c5f18991d26647262b23f91", "statement": "RefineStatementV11.Claim"}, "refinements": [{"index": 0, "map": ["State", "image"], "open": false, "position": 2, "spec": ["unit"], "standing": "selected"}], "scope": {"constraints": [], "omitted": [], "pending": []}, "semantics": "v1.1", "states": 2, "status": "refuted"}, "unsigned": true}],
+    "attempts": [{"model": "follows_bad", "request": "cb1a849c84fa0583113c117dff2f199a7b79e4ad7c5f18991d26647262b23f91", "status": "refuted", "statement": "RefineStatementV11.Claim", "reason": "-", "route": "map", "audit": 1, "replay": 1}]
+  },
+  "follows_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/refinement.spock", "--model", "follows_ok"],
+    "files": {"ci/language_pairs/middle/refinement.spock": "56df32009db181a708d7042c0a5a3dd97871e3ed993df1be98c019ef75e706ad"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [0, {"experimental": true, "model": "follows_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "induction", "receipt": {"invariants": "proposed", "request": "5537dc4c65082834f09d6581f178051bcfefc2d26cd368e4a69fe29ece130346", "statement": "RefineStatementV11.Claim"}, "refinements": [{"index": 0, "map": ["State", "image"], "open": false, "position": 2, "spec": ["unit"], "standing": "selected"}], "semantics": "v1.1", "status": "verified-full"}, "unsigned": true}],
+    "attempts": [{"model": "follows_ok", "request": "5537dc4c65082834f09d6581f178051bcfefc2d26cd368e4a69fe29ece130346", "status": "verified-full", "statement": "RefineStatementV11.Claim", "reason": "-", "route": "proposed", "audit": 1, "replay": 4}]
+  },
+  "all_small_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/seq_all.spock", "--model", "all_small_ok"],
+    "files": {"ci/language_pairs/middle/seq_all.spock": "92ca65a3fae31c18014085a6baf43d55836961fe8533576dcc0f1134923a6fcb"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [0, {"experimental": true, "model": "all_small_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "generics": {"copies": [], "idle": []}, "receipt": {"request": "7fc7227d7aa9f0408251baef3d94c8e9eee5095866c11e0cfaa2d7dab06bc3c2", "statement": "ComposeStatementV11.Claim"}, "semantics": "v1.1", "status": "verified-full"}, "unsigned": true}],
+    "attempts": [{"model": "all_small_ok", "request": "7fc7227d7aa9f0408251baef3d94c8e9eee5095866c11e0cfaa2d7dab06bc3c2", "status": "unverified", "statement": "-", "reason": "no symbolic proof: unsupported: uncaught exception: the model does not load", "route": "proposed", "audit": 0, "replay": 0}, {"model": "all_small_ok", "request": "7fc7227d7aa9f0408251baef3d94c8e9eee5095866c11e0cfaa2d7dab06bc3c2", "status": "verified-full", "statement": "ComposeStatementV11.Claim", "reason": "-", "route": "whole", "audit": 1, "replay": 1}]
+  },
+  "live_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/deadlock.spock", "--model", "live_ok"],
+    "files": {"ci/language_pairs/middle/deadlock.spock": "10bb8da4c4037575e9eeded11d83576655cabc62483bf605a76114e0d6dfb8ca"},
+    "lowered": [null, null],
+    "stock": [1, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [0, {"experimental": true, "model": "live_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "omissions": [{"reason": {"test-expectation": "deadlock"}, "setting": ["expect", 3]}], "receipt": {"request": "67fb0289050019f8fdc7de30ff9ed577cd675e1eff2e850cf3c4206e4ad11515", "statement": "SourceStatementV11.Claim"}, "scope": {"constraints": [], "omitted": [["expect", 3]], "pending": []}, "semantics": "v1.1", "status": "verified-projected"}, "unsigned": true}],
+    "attempts": [{"model": "live_ok", "request": "67fb0289050019f8fdc7de30ff9ed577cd675e1eff2e850cf3c4206e4ad11515", "status": "verified-projected", "statement": "SourceStatementV11.Claim", "reason": "projected: expect@3 at ci/language_pairs/middle/deadlock.spock bytes 347..365 (test expectation outside the claim)", "route": "proposed", "audit": 1, "replay": 4}, {"model": "live_ok", "request": "67fb0289050019f8fdc7de30ff9ed577cd675e1eff2e850cf3c4206e4ad11515", "status": "verified-projected", "statement": "SourceStatementV11.Claim", "reason": "projected: expect@3 at ci/language_pairs/middle/deadlock.spock bytes 347..365 (test expectation outside the claim)", "route": "whole", "audit": 1, "replay": 1}]
+  },
+  "live_bad": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/deadlock.spock", "--model", "live_bad"],
+    "files": {"ci/language_pairs/middle/deadlock.spock": "10bb8da4c4037575e9eeded11d83576655cabc62483bf605a76114e0d6dfb8ca"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "deadlock"}, "unchecked": [], "trace": [{"action": null, "args": [], "state": {"n": 0}}, {"action": "State::stop", "args": [], "state": {"n": 2}}]}],
+    "answer": [1, {"experimental": true, "model": "live_bad", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "failure": "deadlock", "omissions": [{"reason": {"test-expectation": "deadlock"}, "setting": ["expect", 3]}], "receipt": {"request": "44ffb67f8318535dc9139f3d03d3cd6c98718231fbf7833075940c7ae732b0e6", "statement": "SourceStatementV11.Claim"}, "scope": {"constraints": [], "omitted": [["expect", 3]], "pending": []}, "semantics": "v1.1", "states": 2, "status": "refuted"}, "unsigned": true}],
+    "attempts": [{"model": "live_bad", "request": "44ffb67f8318535dc9139f3d03d3cd6c98718231fbf7833075940c7ae732b0e6", "status": "refuted", "statement": "SourceStatementV11.Claim", "reason": "-", "route": "spans", "audit": 1, "replay": 1}]
+  },
+  "any_small_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/seq_any.spock", "--model", "any_small_ok"],
+    "files": {"ci/language_pairs/middle/seq_any.spock": "5bea732bdef118a3919a55553947dd7ad8ada5da9354de7e9d723ba6bc360bf7"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [0, {"experimental": true, "model": "any_small_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "generics": {"copies": [], "generated": ["Fn?0", "apply?0"], "idle": []}, "receipt": {"request": "4feaf7e43b90699b9126d72550d6387b22a5b8147a620dbd27ac3d0a7bc09783", "statement": "ComposeStatementV11.Claim"}, "semantics": "v1.1", "status": "verified-full"}, "unsigned": true}],
+    "attempts": [{"model": "any_small_ok", "request": "4feaf7e43b90699b9126d72550d6387b22a5b8147a620dbd27ac3d0a7bc09783", "status": "unverified", "statement": "-", "reason": "no symbolic proof: unsupported: uncaught exception: the model any_small_ok does not load: method at ci/language_pairs/middle/seq_any.spock bytes 260..292", "route": "proposed", "audit": 0, "replay": 0}, {"model": "any_small_ok", "request": "4feaf7e43b90699b9126d72550d6387b22a5b8147a620dbd27ac3d0a7bc09783", "status": "verified-full", "statement": "ComposeStatementV11.Claim", "reason": "-", "route": "whole", "audit": 1, "replay": 1}]
+  },
+  "decimal_digits_bad": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/seq_fold.spock", "--model", "decimal_digits_bad"],
+    "files": {"ci/language_pairs/middle/seq_fold.spock": "f258436231dbc33f232ba641f26f11ff58fa3b75f5d4dd001248acfc474ef89d"},
+    "lowered": [null, null],
+    "stock": [1, {"outcome": {"kind": "invariant", "name": "State::decimal_digits"}, "unchecked": [], "trace": [{"action": null, "args": [], "state": {"n": 0}}, {"action": "State::jump", "args": [], "state": {"n": 2}}]}],
+    "answer": [1, {"experimental": true, "model": "decimal_digits_bad", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "failure": {"predicateFalse": {"slot": 0}}, "generics": {"copies": [], "generated": ["Fn?0", "apply?0", "fold?0"], "idle": []}, "receipt": {"request": "33f88e13d28e352fe04da716b9a144d49f4dbbf5581e86a6496ec2a4a13f7f9f", "statement": "ComposeStatementV11.Claim"}, "scope": {"constraints": [], "omitted": [], "pending": []}, "semantics": "v1.1", "states": 2, "status": "refuted"}, "unsigned": true}],
+    "attempts": [{"model": "decimal_digits_bad", "request": "33f88e13d28e352fe04da716b9a144d49f4dbbf5581e86a6496ec2a4a13f7f9f", "status": "refuted", "statement": "ComposeStatementV11.Claim", "reason": "-", "route": "spansC", "audit": 1, "replay": 1}]
+  },
+  "successor_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/operators.spock", "--model", "successor_ok"],
+    "files": {"ci/language_pairs/middle/operators.spock": "b957ff596cfdbd0a870120f1ffe361eac3f4eea57853dcd89ad75c5ab84403d4"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [0, {"experimental": true, "model": "successor_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "induction", "receipt": {"invariants": "proposed", "request": "4d9e2df8a2af7028c7052ab85a879ea622ecd1c00de3a10d9a52b27856d464ff", "statement": "SourceStatementV11.Claim"}, "semantics": "v1.1", "status": "verified-full"}, "unsigned": true}],
+    "attempts": [{"model": "successor_ok", "request": "4d9e2df8a2af7028c7052ab85a879ea622ecd1c00de3a10d9a52b27856d464ff", "status": "verified-full", "statement": "SourceStatementV11.Claim", "reason": "-", "route": "proposed", "audit": 1, "replay": 4}]
+  },
+  "successor_bad": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/operators.spock", "--model", "successor_bad"],
+    "files": {"ci/language_pairs/middle/operators.spock": "b957ff596cfdbd0a870120f1ffe361eac3f4eea57853dcd89ad75c5ab84403d4"},
+    "lowered": [null, null],
+    "stock": [1, {"outcome": {"kind": "invariant", "name": "State::successor"}, "unchecked": [], "trace": [{"action": null, "args": [], "state": {"n": 0}}, {"action": "State::jump", "args": [], "state": {"n": 2}}]}],
+    "answer": [1, {"experimental": true, "model": "successor_bad", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "failure": {"predicateFalse": {"slot": 0}}, "receipt": {"request": "d920b8fea0555a191cad2b7b3ce348bc6270ffe6f5812d94d40bf17cef5aa20c", "statement": "SourceStatementV11.Claim"}, "scope": {"constraints": [], "omitted": [], "pending": []}, "semantics": "v1.1", "states": 2, "status": "refuted"}, "unsigned": true}],
+    "attempts": [{"model": "successor_bad", "request": "d920b8fea0555a191cad2b7b3ce348bc6270ffe6f5812d94d40bf17cef5aa20c", "status": "refuted", "statement": "SourceStatementV11.Claim", "reason": "-", "route": "spans", "audit": 1, "replay": 1}]
+  },
+  "added_ok": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/nested_try.spock", "--model", "added_ok"],
+    "files": {"ci/language_pairs/middle/nested_try.spock": "ae195d38e5e4fc0936a8027fef50fdb9943f25f837f43f9e0b97b9f57306639f"},
+    "lowered": [null, null],
+    "stock": [0, {"outcome": {"kind": "ok"}, "unchecked": [], "trace": []}],
+    "answer": [15, {"experimental": true, "model": "added_ok", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"reason": "unsupported source: gap: expression at 122 (on the finite route); by the proposer: no symbolic proof: unsupported: uncaught exception: the model does not load", "scope": {"constraints": [], "omitted": [], "pending": []}, "status": "unverified"}, "unsigned": true}],
+    "attempts": [{"model": "added_ok", "request": "baea20f602da8ee106119ab7d9f2d6f8ef1286f508f37ca98a2c3c1b5421a3c6", "status": "unverified", "statement": "-", "reason": "no symbolic proof: unsupported: uncaught exception: the model does not load", "route": "proposed", "audit": 0, "replay": 0}, {"model": "added_ok", "request": "baea20f602da8ee106119ab7d9f2d6f8ef1286f508f37ca98a2c3c1b5421a3c6", "status": "unverified", "statement": "-", "reason": "unsupported source: gap: expression at 122", "route": "-", "audit": 0, "replay": 0}]
+  },
+  "added_bad": {
+    "command": ["spock/target/gate/spock", "check", "ci/language_pairs/middle/nested_try.spock", "--model", "added_bad"],
+    "files": {"ci/language_pairs/middle/nested_try.spock": "ae195d38e5e4fc0936a8027fef50fdb9943f25f837f43f9e0b97b9f57306639f"},
+    "lowered": [null, null],
+    "stock": [1, {"outcome": {"kind": "invariant", "name": "State::added"}, "unchecked": [], "trace": [{"action": null, "args": [], "state": {"n": 0}}, {"action": "State::jump", "args": [], "state": {"n": 2}}]}],
+    "answer": [1, {"experimental": true, "model": "added_bad", "profile": ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"], "result": {"engine": "finite", "failure": {"predicateFalse": {"slot": 0}}, "receipt": {"request": "bcd02d57cddadb1edd503c386a20e3ea1dca925b3a163b40ca9e9230fb278691", "statement": "SourceStatementV11.Claim"}, "scope": {"constraints": [], "omitted": [], "pending": []}, "semantics": "v1.1", "states": 2, "status": "refuted"}, "unsigned": true}],
+    "attempts": [{"model": "added_bad", "request": "bcd02d57cddadb1edd503c386a20e3ea1dca925b3a163b40ca9e9230fb278691", "status": "refuted", "statement": "SourceStatementV11.Claim", "reason": "-", "route": "spans", "audit": 1, "replay": 1}]
+  }
+}

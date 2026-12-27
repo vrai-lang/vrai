@@ -686,8 +686,11 @@ instead supply the function.
 The experimental f0 reader uses the receiver type when specializing
 generic calls passed to sequence `push` and `update`, or to map `update`.
 For example, appending `missing<T>() -> Option<T>` to a sequence of
-optional integers determines `T` as `Int`. The ordinary argument and
-storage checks still apply.
+optional integers determines `T` as `Int`. An index expression gets
+the map key type, or `Int` for a sequence or string. Map `contains_key`
+and `remove` use the same probe type as ordinary Spock, so probing a
+map keyed by `Nat` with a negative integer finds no entry. The ordinary
+argument and storage checks still apply.
 
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
@@ -767,7 +770,10 @@ The qualified constructor `Option::Some(x)` can infer its type from `x`.
 When a collection literal or match takes its type from one item or
 arm, the reader keeps that expression and uses the inferred type for
 its siblings. In `[None, Option::Some(n)]`, the second item supplies
-the type of the first. Evaluation stays in source order.
+the type of the first. In a sequence or set, the inferred element type
+can also specialize a generic call. In `[Ok(missing()), reply]` with
+`reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+Evaluation stays in source order.
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method
@@ -1175,9 +1181,10 @@ inherited from a base model. A model may have implicit range invariants.
 It must list a step property before it can expect a step property failure.
 
 An invariant or terminal predicate on the state type may take `self`
-or one named parameter of that same type. The experimental reader checks
-the declared type even if another record has identical fields. A free
-assumption still takes no arguments.
+or one named parameter of that same type. A predicate in `invariants`
+can use either form when named by `expect = invariant(State::small)`.
+The experimental reader checks the declared type even if another record
+has identical fields. A free assumption still takes no arguments.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and

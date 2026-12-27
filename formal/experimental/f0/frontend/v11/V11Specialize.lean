@@ -1082,13 +1082,14 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
       return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
   -- Specialize nested calls from the receiver's declared parameters or
-  -- the element and key types of a collection write.
+  -- the element and key types of a collection.
   let wants ← if args.all (fun a => every c.free.unnamed deep (ofArg a)) then pure [] else do
     let env ← c.env
     match (elaborator elabFuel env).inf ls none r, m.text with
     | .ok (_, .seq t), "push" => pure [some t]
     | .ok (_, .seq t), "update" => pure [some Ty.int, some t]
     | .ok (_, .map k v), "update" => pure [some k, some v]
+    | .ok (_, .map k _), "contains_key" | .ok (_, .map k _), "remove" => pure [some (probe k)]
     | .ok (_, .data d), _ =>
       let some (owner, _) := nth env.decls d | pure []
       let some (_, f) := callable (env.funcs ++ env.acts) owner m.text | pure []
@@ -1105,6 +1106,21 @@ def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (ar
     let ls := bindAll bs ls
     pure (Arm.mk p (← go c ls hint b) s, ← g.mapM (go c ls (some .bool)))
   return (e, rows)
+
+/-- Spock's same_type reads the first independent item once. Its type
+guides generic calls on either side, without moving the item. -/
+private def Ctx.items (go : Go) (c : Ctx) (ls : Locals) (elem : Option Ty)
+    (xs : List Expr) : T (List Expr) := do
+  if elem.isSome || xs.all (fun x => every c.free.unnamed deep (.expr x)) then
+    return ← xs.mapM (go c ls elem)
+  let (before, rest) := xs.span (needsContext depth)
+  let first :: after := rest | return ← xs.mapM (go c ls none)
+  let first ← go c ls none first
+  let want := match (elaborator elabFuel (← c.env)).inf ls none first with
+    | .ok (_, t) => some (sibling depth t)
+    | _ => none
+  let other := go c ls want
+  return (← before.mapM other) ++ first :: (← after.mapM other)
 
 def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
   | .mk k s => do
@@ -1124,8 +1140,8 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .tuple xs => do
         let hs := match hint with | some (.tuple ts) => ts.map some | _ => []
         ExprKind.tuple <$> xs.zipIdx.mapM fun (x, i) => go c ls (nth hs i).join x
-      | .set xs => .set <$> xs.mapM (go c ls elem)
-      | .seq xs => .seq <$> xs.mapM (go c ls elem)
+      | .set xs => .set <$> c.items go ls elem xs
+      | .seq xs => .seq <$> c.items go ls elem xs
       | .setOf v bs f => do
         let (bs, ls) ← binders go c ls bs
         pure (.setOf (← go c ls elem v) bs (← f.mapM (go c ls (some .bool))))
@@ -1156,7 +1172,14 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .method r m args => return ← c.method go ls r m args s
       | .field e f => do pure (.field (← sub e) f)
       | .component e i a => do pure (.component (← sub e) i a)
-      | .index a b => do pure (.index (← sub a) (← sub b))
+      | .index a b => do
+        let a ← sub a
+        let key ← if every c.free.unnamed deep (.expr b) then pure none else do
+          match (elaborator elabFuel (← c.env)).inf ls none a with
+          | .ok (_, .map k _) => pure (some k)
+          | .ok (_, .seq _) | .ok (_, .text) => pure (some Ty.int)
+          | _ => pure none
+        pure (.index a (← go c ls key b))
       | .unary o e => do pure (.unary o (← sub e))
       | .binary o a b => do
         let h := match o with | .and | .or | .implies => some Ty.bool | _ => none

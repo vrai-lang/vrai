@@ -88,7 +88,11 @@ open F0.V11 F0.V11.Search
     SuffixQ.rest c j.at_ proof && states.all (SuffixQ.row c j.at_ proof)
   let kept : KeptQ := ⟨ways, ds⟩
   unless accepts strong both kept do throw (.userError "valid replies rejected")
-  if accepts strong both { kept with dead := ds.dropLast } then throw (.userError "missing final reply")
+  -- The third live duty falls on the far side of an odd cut.
+  let partialProof := { kept with dead := ds.dropLast }
+  unless SuffixQ.portion true strong both.at_ partialProof &&
+      !SuffixQ.portion false strong both.at_ partialProof do throw (.userError "missing last graph")
+  if accepts strong both partialProof then throw (.userError "missing final reply")
   for model in ["weak", "forgotten", "last", "wrong_peer", "exit_only"] do
     let .ok c := readQ wide model | throw (.userError model)
     let [j] := c.judged | throw (.userError model)

@@ -16,19 +16,18 @@ that depends on either.
 namespace F0.V11.Hint
 open Lean Fast
 
-/-- Values of `spock check --certificate`, which carry tags, against their declared type. A float is
-`[width, bits]`, and another width than the declared one is refused. -/
-partial def value (env : Env) (t : Ty) (j : Json) : Except String V := do
+private partial def readValue (rows : Nat → Except String (List (List Ty))) (t : Ty) (j : Json) :
+    Except String V := do
   let .obj fields := j | throw "engine value"
   let [(tag, x)] := fields.toList | throw "engine value"
-  let all := fun (t : Ty) (j : Json) => do (← j.getArr?).toList.mapM (value env t)
+  let all := fun (t : Ty) (j : Json) => do (← j.getArr?).toList.mapM (readValue rows t)
   let row := fun (ts : List Ty) (j : Json) => do
     let js := (← j.getArr?).toList
     unless ts.length == js.length do throw "arity"
-    (ts.zip js).mapM fun (t, j) => value env t j
+    (ts.zip js).mapM fun (t, j) => readValue rows t j
   let payload := fun (d i : Nat) (j : Json) => do
-    let some fs := nth (← typed (signature env d)) i | throw "constructor"
-    row (fs.map (·.2)) j
+    let some ts := nth (← rows d) i | throw "constructor"
+    row ts j
   match t, tag, x with
   | .bool, "Bool", .bool b => pure (.bool b)
   | .int, "Int", .num ⟨z, 0⟩ | .nat, "Int", .num ⟨z, 0⟩ | .range .., "Int", .num ⟨z, 0⟩ => pure (.int z)
@@ -47,9 +46,21 @@ partial def value (env : Env) (t : Ty) (j : Json) : Except String V := do
   | .tuple ts, "Tuple", vs => do pure (.con 0 (← row ts vs))
   | .set t, "Set", vs | .seq t, "Seq", vs => do pure (.list (← all t vs))
   | .map k v, "Map", .arr entries => .list <$> entries.toList.mapM fun
-    | .arr #[a, b] => do pure (.con 0 [← value env k a, ← value env v b])
+    | .arr #[a, b] => do pure (.con 0 [← readValue rows k a, ← readValue rows v b])
     | _ => throw "map entry"
   | _, _, _ => throw s!"engine value {tag}"
+
+/-- Values of `spock check --certificate`, which carry tags, against their declared type. A float is
+`[width, bits]`, and another width than the declared one is refused. -/
+def value (env : Env) : Ty → Json → Except String V :=
+  -- Every state uses the same declarations. Resolve each payload once
+  -- on first use, so unused declarations can never cause a failure.
+  let resolve := fun d => (typed (signature env d)).map fun rs => rs.map fun fs => fs.map (·.2)
+  let schemas := env.decls.toArray.mapIdx fun d _ => Thunk.mk fun _ => resolve d
+  let rows := fun (d : Nat) => match schemas[d]? with
+    | some r => r.get
+    | none => resolve d
+  readValue rows
 
 def engineStates (g : Surface.Graph) (m : String) (j : Json) : Except String (List V) := do
   let (env, t) ← stateType g m

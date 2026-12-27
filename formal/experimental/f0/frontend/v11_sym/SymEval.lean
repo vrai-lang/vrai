@@ -60,12 +60,6 @@ def Bit.ask {α} (c : Cube) (g : Bit) : Sx α :=
   | some i => .need (.split i)
   | none => .need .stuck
 
-/-- A decided bit as a literal. -/
-def Bit.now (c : Cube) (g : Bit) : Bit :=
-  match g.known c with
-  | some b => .lit b
-  | none => g
-
 /-- A list of known elements, each with its bit. -/
 def Sv.bits (c : Cube) (s : Sv) : Option (List Bit × List V) :=
   match s.head c with
@@ -473,6 +467,19 @@ def Sv.items (c : Cube) (s : Sv) : Option (List Item) :=
   | none => match s.head c with
     | .pick gs xs => some ((gs.map (Bit.now c)).zip xs)
     | _ => none
+
+def Sv.itemsScan (c : Cube) (s : Sv) : Option (List Item) :=
+  match s.head c with
+  | .pick gs xs => some (listed c gs xs)
+  | _ => (s.elems c).map fun ss => ss.map fun s => (.lit true, s)
+
+@[csimp] theorem items_scan : @Sv.items = @Sv.itemsScan := by
+  funext c s
+  simp only [Sv.items, Sv.itemsScan, Sv.elems, listed_eq]
+  cases s.head c with
+  | pick gs xs => cases h : picked c gs xs <;> simp only [h]
+  | val v => cases v <;> rfl
+  | _ => rfl
 
 def itemsSv (xs : List Item) : Sv :=
   if xs.all fun x => (match x.1 with | .lit true => true | _ => false) then .list (xs.map (·.2)) else
@@ -1448,18 +1455,23 @@ def sinterp (p : Prog) (c : Cube) (fuel : Nat) : Sinterp :=
 
 def sev (p : Prog) (c : Cube) (n : Nat) : List Sv → Core → Sr := (sinterp p c n).ev
 
-/-- Compiled expression evaluation recurs directly. Build the action and
-test evaluators only on paths that use them. Inlining the same step lets
-the compiler discard the unused fields even on literals and variables.
-Comprehension tests reenter the loop at the fuel of the condition. -/
+/-- Compiled expression evaluation recurs directly. After the fuel check,
+literals and variables need no recursive evaluator. An operator needs
+only the expression evaluator for this environment. Comprehension
+tests reenter the loop at the fuel of the condition. -/
 def sevLoop (p : Prog) (c : Cube) : Nat → List Sv → Core → Sr
   | 0, _, _ => .need .stuck
   | n + 1, env, e =>
-    let next : Sinterp := ⟨sevLoop p c n, fun xs a => (sinterp p c n).rn xs a,
-      fun xs b => match n with
-        | 0 => none
-        | k + 1 => sTest c (sevLoop p c k) xs b⟩
-    inline (sevStep p c next (fun d => sevLoop p d n) env e)
+    match e with
+    | .lit v => .ok (.val v)
+    | .var i => sLocal env i
+    | .op o args => sOperator c (sevLoop p c n env) o args
+    | _ =>
+      let next : Sinterp := ⟨sevLoop p c n, fun xs a => (sinterp p c n).rn xs a,
+        fun xs b => match n with
+          | 0 => none
+          | k + 1 => sTest c (sevLoop p c k) xs b⟩
+      inline (sevStep p c next (fun d => sevLoop p d n) env e)
 
 @[csimp] theorem sev_loop : @sev = @sevLoop := by
   funext p c n
@@ -1469,12 +1481,12 @@ def sevLoop (p : Prog) (c : Cube) : Nat → List Sv → Core → Sr
     | zero => rfl
     | succ n =>
       funext env e
-      rw [sevLoop]
+      rw [sevLoop.eq_def]
       simp only [← ih n (by omega)]
       cases n with
-      | zero => rfl
+      | zero => cases e <;> rfl
       | succ k =>
         simp only [← ih k (by omega)]
-        rfl
+        cases e <;> rfl
 
 end F0.V11.Sym

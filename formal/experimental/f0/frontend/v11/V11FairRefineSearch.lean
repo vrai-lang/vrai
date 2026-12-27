@@ -136,35 +136,32 @@ private def quotientOrder (cs : List Cond) (n limit : Nat) (es : List Arc) : Opt
     size := classes.size
   none
 
-/-- A concrete path to a fair stutter from each state, and a bounded proof per
-    target clause. An abstract cycle is never evidence of a violation. -/
-def quotientFair (c : FairContext) (states : List V) (limit : Nat) (f : FairRefined) : Option FairProof := do
+private structure SourceSteps where
+  taken : List (List V)
+  next : List V
+  targets : List Nat
+
+private def quotientFrom (c : FairContext) (vs : Array V)
+    (rows : Array (V × Nat × Thunk (Option SourceSteps))) (limit : Nat) (f : FairRefined) :
+    Option FairProof := do
   let goals := f.goals.fairness
-  let model := c.model.fairness
-  let vs := states.toArray.qsort fun v w => v.cmp w == .lt
-  let place := vs.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
   let mut back : Array (Array Nat) := .replicate vs.size #[]
   let mut ways : Array (Option Way) := .replicate vs.size none
   let mut queue := #[]
   let mut images : Std.TreeMap V (List (List V)) V.cmp := ∅
   let mut stations : Array (V × Station) := #[]
-  for (v, i) in vs.zipIdx do
+  for (v, i, moves) in rows do
     let .ok a := f.refined.imageOf v | none
     unless images.contains a do
       let moves ← goals.clauses.mapM fun k => do
         let .ok ws := goals.changes k a | none
         pure ws
       images := images.insert a moves
-    let taken ← model.clauses.mapM fun k => do
-      let .ok ws := model.changes k v | none
-      pure ws
+    let ⟨taken, next, targets⟩ ← moves.get
     if taken.all (·.isEmpty) then
       ways := ways.set! i (some (.loop ⟨[],v,[]⟩))
       queue := queue.push i
-    let next := legal.steps c.program v
-    for w in next do
-      let j ← place.get? w
-      back := back.modify j (·.push i)
+    for j in targets do back := back.modify j (·.push i)
     stations := stations.push (v, ⟨List.replicate goals.clauses.length i, a, next, taken⟩)
   let paths ← Linear.towards vs back ways queue
   let raw : FairProof := ⟨paths, treeOf stations.toList, treeOf images.toList, []⟩
@@ -179,6 +176,28 @@ def quotientFair (c : FairContext) (states : List V) (limit : Nat) (f : FairRefi
   let numbered := stations.toList.zipIdx.map fun ((v, st), i) =>
     (v, { st with nums := numbers.toList.map (·[i]!) })
   pure { raw with stations := treeOf numbered, graphs := graphs.toList }
+
+/-- A concrete path to a fair stutter from each state, and a bounded proof per
+target clause. An abstract cycle is never evidence of a violation.
+
+Compute source transitions once across requests on this closure. Keep the
+rows lazy so a failing image can stop before the source step is needed. -/
+def quotientFair (c : FairContext) (states : List V) (limit : Nat) (rs : List FairRefined) :
+    List (Occurrence × Json) :=
+  if rs.isEmpty then [] else
+  let model := c.model.fairness
+  let vs := states.toArray.qsort fun v w => v.cmp w == .lt
+  let place := vs.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
+  let moves (v : V) : Option SourceSteps := do
+    let taken ← model.clauses.mapM fun k => do
+      let .ok ws := model.changes k v | none
+      pure ws
+    let next := legal.steps c.program v
+    return ⟨taken, next, ← next.mapM (place.get? ·)⟩
+  let rows := vs.mapIdx fun i v => (v, i, Thunk.mk fun _ => moves v)
+  rs.filterMap fun r => do
+    let p ← quotientFrom c vs rows limit r
+    pure (r.refined.at_, p.toJson)
 
 partial def valueText : V → String
   | .bool b => toString b
