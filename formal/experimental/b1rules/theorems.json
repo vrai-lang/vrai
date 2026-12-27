@@ -6,7 +6,7 @@
       "B1.V1.Receiver.Extension.comparisonResult",
       "B1.V1.Receiver.Extension.conditionalResult",
       "B1.V1.Receiver.Extension.coreDerives",
-      "B1.V1.Receiver.Extension.integerEq",
+      "B1.V1.Receiver.Extension.equalityResult",
       "B1.V1.Receiver.Extension.integerNe",
       "B1.V1.Receiver.Extension.joined",
       "B1.V1.Receiver.Extension.negateResult",
@@ -14,6 +14,7 @@
       "B1.V1.Receiver.Extension.quotient",
       "B1.V1.Receiver.Extension.remainder",
       "B1.V1.Receiver.Extension.room",
+      "B1.V1.Receiver.Extension.sameEq",
       "B1.V1.Receiver.Extension.shortCircuitResult"
     ],
     "ScalarPair": [
@@ -209,6 +210,10 @@
       "B1.V1.Actions.Rules.Controls.equalGuard_equal",
       "B1.V1.Actions.Rules.Controls.equalGuard_fault",
       "B1.V1.Actions.Rules.Controls.equalGuard_translates",
+      "B1.V1.Actions.Rules.Controls.flagEq_disabled",
+      "B1.V1.Actions.Rules.Controls.flagEq_enabled",
+      "B1.V1.Actions.Rules.Controls.flagEq_fault",
+      "B1.V1.Actions.Rules.Controls.flagEq_translates",
       "B1.V1.Actions.Rules.Controls.forward_refused",
       "B1.V1.Actions.Rules.Controls.greater_enabled",
       "B1.V1.Actions.Rules.Controls.greater_equal",

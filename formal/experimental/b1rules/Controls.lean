@@ -320,4 +320,18 @@ theorem branchGuard_disabled : SourceSem.step branchGuardCtx (row 0 4 true) =
 theorem branchGuard_fault : SourceSem.step branchGuardCtx (row 0 0 true) =
     .done [row 1 0 true,row 1 0 true,row 0 0 false,row 1 0 true] true := by rfl'
 
+-- Comparing a partial Boolean with the state flag must evaluate both operands.
+def flagEq : Graph := graph% "flagEq"
+def flagEqCtx := ((ready flagEq "calls").get (by decide +kernel)).1
+
+theorem flagEq_translates : Translates flagEq "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagEq "calls").get (by decide +kernel)) (by rfl')
+theorem flagEq_enabled : SourceSem.step flagEqCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem flagEq_disabled : SourceSem.step flagEqCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem flagEq_fault : SourceSem.step flagEqCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

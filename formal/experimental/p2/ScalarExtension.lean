@@ -14,6 +14,12 @@ def binary (k out : Lex.Kind) (x y : Option Reading) : Option Reading := do
   guard (b.1.kind == k)
   return (⟨out,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
 
+def equality (x y : Option Reading) : Option Reading := do
+  let a ← x
+  let b ← y
+  guard (a.1.kind == b.1.kind)
+  return (⟨.flag,a.1.uses ++ b.1.uses⟩,node [a.2,b.2])
+
 def negate (x : Option Reading) : Option Reading := do
   let a ← x
   guard (a.1.kind == .flag)
@@ -74,10 +80,11 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .lt a b) _ | .mk (.binary .gt a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .ge a b) _ | .mk (.binary .le a b) _ => binary .int .flag (child a) (child b)
-    | .mk (.binary .eq a b) _ | .mk (.binary .ne a b) _ => binary .int .flag (child a) (child b)
+    | .mk (.binary .ne a b) _ => binary .int .flag (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .implies a b) _ => binary .flag .flag (child a) (child b)
+    | .mk (.binary .eq a b) _ => equality (child a) (child b)
     | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
       if flat && (computed g || computed a || computed b) then
         match n with
@@ -234,7 +241,6 @@ inductive Comparison (a b : Machine.Term) : BinaryOp → Machine.Term → Prop w
   | gt : Comparison a b .gt (.lt b a)
   | ge : Comparison a b .ge (.negate (.lt a b))
   | le : Comparison a b .le (.negate (.lt b a))
-  | eq : Comparison a b .eq (.eq a b)
   | ne : Comparison a b .ne (.negate (.eq a b))
 
 private theorem notLess (i j : Int) :
@@ -245,11 +251,39 @@ private theorem notLess (i j : Int) :
     · simp [h,show j ≤ i by omega]]
   exact .ok (.flag _)
 
-private theorem integerEq (i j : Int) :
-    Related .flag (.ok (.bool (decide (SourceSem.Val.int i = .int j))))
-      (.ok (.bool (decide (TypedTLA.Val.int i = .int j)))) := by
-  simp
-  exact .ok (.flag _)
+private theorem sameEq {k x y u v} (left : Same k x u) (right : Same k y v) :
+    Related .flag (.ok (.bool (decide (x = y)))) (.ok (.bool (decide (u = v)))) := by
+  cases left <;> cases right <;> simp <;> exact .ok (.flag _)
+
+theorem equalityResult {k}
+    (x : Result mode bs ctx l s ρ a k u ta)
+    (y : Result mode bs ctx l s ρ b k v tb) :
+    Result mode bs ctx l s ρ (.mk (.binary .eq a b) sp) .flag (node [u,v]) (.eq ta tb) := by
+  constructor
+  · intro n hn
+    obtain ⟨_,rfl,_,_⟩ := room hn
+    exact .flag
+  · intros; rfl
+  · exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+    cases Option.some.inj (ht.symm.trans hw)
+    exact ⟨.bool,rfl,⟨.eq p q⟩⟩
+  · intro xs n hn depth δ
+    obtain ⟨m,rfl,ha,hb⟩ := room hn
+    have ca := x.run xs m ha depth δ
+    have cb := y.run xs m hb depth δ
+    rw [SourceSem.eval]
+    simp only [SourceSem.support,Machine.Term.evalIn]
+    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+    generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+    cases ca with
+    | fault => exact .fault
+    | ok left =>
+      cases cb with
+      | fault => exact .fault
+      | ok right => exact sameEq left right
 
 private theorem integerNe (i j : Int) :
     Related .flag (.ok (.bool (decide (SourceSem.Val.int i ≠ .int j))))
@@ -279,7 +313,6 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
       | exact ⟨.bool,rfl,⟨.lt q p⟩⟩
       | exact ⟨.bool,rfl,⟨.negate (.lt p q)⟩⟩
       | exact ⟨.bool,rfl,⟨.negate (.lt q p)⟩⟩
-      | exact ⟨.bool,rfl,⟨.eq p q⟩⟩
       | exact ⟨.bool,rfl,⟨.negate (.eq p q)⟩⟩
     · intro xs n hn depth δ
       obtain ⟨m,rfl,ha,hb⟩ := room hn
@@ -308,7 +341,6 @@ theorem comparisonResult {op t} (rule : Comparison ta tb op t)
               | exact .ok (.flag (decide (j < i)))
               | exact notLess i j
               | exact notLess j i
-              | exact integerEq i j
               | exact integerNe i j
 
 theorem negateResult (x : Result mode bs ctx l s ρ a .flag u ta) :

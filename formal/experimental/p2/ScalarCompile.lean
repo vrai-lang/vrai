@@ -84,7 +84,20 @@ private theorem derive
     try dsimp only at ok
     split at ok
     -- Handle special forms first, then the binary operators together.
-    rotate_right 4
+    rotate_right 5
+    · simp only [equality,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := ok
+      cases eq
+      have ax := ih n (by omega) hx
+      have right := ih n (by omega) hy
+      rw [← eq_of_beq kind] at right
+      intro d hd w nw
+      obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
+        children ax right hd (hint := operandHint l) (safeHint l)
+      refine ⟨.eq ta tb,?_,equalityResult pa pb⟩
+      rw [visit]
+      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
     · split at ok <;> try contradiction
       next cond =>
         have sep := (Bool.and_eq_true_iff.mp cond).2
@@ -163,7 +176,6 @@ private theorem derive
         | refine ⟨.lt tb ta,?_,comparisonResult .gt pa pb⟩
         | refine ⟨.negate (.lt ta tb),?_,comparisonResult .ge pa pb⟩
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
-        | refine ⟨.eq ta tb,?_,comparisonResult .eq pa pb⟩
         | refine ⟨.negate (.eq ta tb),?_,comparisonResult .ne pa pb⟩
         | refine ⟨.add ta tb,?_,pa.add pb _⟩
         | exact ⟨.sub ta tb,visitSub nw ra rb pa.hint hy,pa.sub pb _⟩
