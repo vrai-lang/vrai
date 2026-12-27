@@ -1,0 +1,38 @@
+// -1 means no badge has been issued yet. A real badge has a slot.
+type Worker;
+type Slot = 0..=0;
+
+struct State {
+    badges: Set<(Slot, Worker)>,
+    last: Map<Worker, -1..=0>,
+}
+
+impl State {
+    action init() -> State {
+        State { badges: {}, last: {w -> -1 for w: Worker} }
+    }
+
+    action next(self) -> State {
+        any i: Worker, j: Worker {
+            require i == j;
+            Self {
+                ..self,
+                badges: self.badges | {(0, i)},
+                last: self.last.update(j, 0),
+            }
+        }
+    }
+
+    fn issued(self) -> Bool {
+        all w: Worker, n in -1..=self.last[w] {
+            n != -1 ==> (self.last[w] == n ==> (n, w) in self.badges)
+        }
+    }
+}
+
+model issued {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::issued];
+}

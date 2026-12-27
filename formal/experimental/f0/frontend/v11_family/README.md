@@ -324,6 +324,14 @@ and that evaluation agrees even on overflow. The source operation
 still checks its signedness and bit width. The `prove-cutoff` test
 increases a guard's offset so that repeating a legal step overflows.
 
+In [passes](controls/passes.spock), the worker's last badge slot
+can be `-1`, but there is no badge with that slot. The test
+`n != -1` rules out that endpoint in the true arm. When a check
+fails using the full interval, the checker can try again there
+with a lower or upper endpoint removed. Lean uses the actual
+Boolean result to justify the smaller interval. The other arm,
+faults and gaps retain the original rule.
+
 ### Sets of tuples with bounds
 
 A [stamp](controls/stamps.spock) pairs a level with a holder.
