@@ -5,10 +5,12 @@ import json
 import os
 from pathlib import Path
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+from typing import BinaryIO
 import unittest
 from unittest import mock
 
@@ -517,13 +519,28 @@ class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
 
+    def test_coverage_guard_can_record_module_limits(self) -> None:
+        observer = runpy.run_path(str(HERE.parents[4] / "ci/coverage_guard/observe.py"))
+        processes: list[dict] = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules):
+            job = Path(tmp)
+            checker = observer["load"](HERE / "check.py")
+            observer["watch"](checker, job / "lib", processes, [])
+            # The guard serializes all process limits, including any new ones.
+            checker.compile_module(Path("/usr/bin/true"), job / "lib", job, "Subject")
+        process, = json.loads(json.dumps(processes, sort_keys=True))
+        self.assertEqual(process["limits"]["seconds"], checker.JOB_SECONDS)
+        self.assertEqual(process["limits"]["memory"], checker.JOB_MEMORY)
+        self.assertIn("timeout", process["limits"])
+
     def test_pack_claims_respects_weight_and_count_caps(self) -> None:
         pack_claims = self.check["pack_claims"]
+        claim = self.check["SymbolicClaim"]
         cap = self.check["SYM_PART_NODES"]
-        claims = [(f"t{i}\n", cap // 2) for i in range(5)]
+        claims = [claim("t", f"t{i}", "true", cap // 2) for i in range(5)]
         batches = pack_claims(claims)
         self.assertEqual([len(b) for b in batches], [2, 2, 1])
-        many = [(f"t{i}\n", 1) for i in range(self.check["SYM_PART_CLAIMS"] + 3)]
+        many = [claim("t", f"t{i}", "true", 1) for i in range(self.check["SYM_PART_CLAIMS"] + 3)]
         self.assertEqual([len(b) for b in pack_claims(many)], [self.check["SYM_PART_CLAIMS"], 3])
         # Split part proof failures remain classified as unproved.
         self.assertTrue(self.check["unproved"]({"reason": "Part0a failed"}))
@@ -546,6 +563,13 @@ class SymbolicBatching(unittest.TestCase):
         modules, part_claims = symbolic(plan, cert)
         self.assertEqual(list(part_claims), ["Part0"])
         part_text = modules["Part0"][1]
+        # Every slice still has its own equation and kernel proof, but neighbouring
+        # steps should no longer all start fresh kernel reductions.
+        reductions = [decl for decl in part_text.split("theorem ") if "kernel_rfl%" in decl]
+        self.assertEqual(part_text.count("kernel_rfl%"), 10)
+        self.assertLess(len(reductions), 10)
+        frames = [decl for decl in reductions if "decided " in decl]
+        self.assertEqual(len(frames), 4, "disjoint frames must release reductions independently")
         for expected in (
             "stepRun context hint step 0 1 0 1 = true",
             "stepRun context hint step 0 1 1 2 = true",
@@ -554,27 +578,86 @@ class SymbolicBatching(unittest.TestCase):
         ):
             self.assertIn(expected, part_text)
 
-    def test_batched_part_splits_on_resource_limit_and_rejects_proof_failure(self) -> None:
-        check = self.check
+    def three_claims(self, job: Path) -> None:
         plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
                     ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
                     branching=False, chances=False, confined=False)
         cert = dict(
             startFrames=[], startFrameParts=[],
             start=[7], startSubs=[], startParts=[(0, (0, [(0, 0)]))],
-            step=[0, [], [7], [], [7], []],
-            frameParts=[], ownParts=[(0, (0, [(0, 0)]))], stepParts=[(0, (0, [(0, 0)]))],
+            step=[0, [], [7], [([0], [])] * 4, [7], []],
+            frameParts=[], ownParts=[(0, (0, [(0, 0)]))],
+            stepParts=[(i, (i + 1, [(0, 0)])) for i in range(4)],
             mapParts=[],
         )
+        (job / "plan.json").write_text(json.dumps(plan))
+        (job / "sym.json").write_text(json.dumps(cert))
+
+    def replay_at_limit(self, proposal: float, outcomes: dict[str, tuple[int, float]],
+                        expected: dict[str, float], proposed: bool = True) -> None:
+        """One worker for a deterministic budget. Simulate Lean at the process boundary, including wait4 usage."""
+        check = self.check
+        killed = threading.Event()
+        attempts: list[tuple[str, float]] = []
+
+        def start(cmd: list, *, stdout: BinaryIO, **_: object) -> mock.Mock:
+            name = Path(cmd[-1]).stem
+            code, cpu = outcomes.get(name, (0, 1.0))
+            attempts.append((name, cpu))
+            killed.clear()
+            if code == 1:
+                stdout.write(b"excessive memory consumption")
+            return mock.Mock(pid=12345, kill=killed.set)
+
+        def wait4(pid: int, options: int) -> tuple:
+            name, cpu = attempts[-1]
+            code = outcomes.get(name, (0, 1.0))[0]
+            if code == -signal.SIGKILL:
+                self.assertTrue(killed.wait(5), "RSS watchdog did not stop the worker")
+            usage = mock.Mock(ru_utime=cpu - 0.25, ru_stime=0.25, ru_maxrss=1 << 20)
+            return pid, -code if code < 0 else code << 8, usage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            self.three_claims(job)
+            inputs = {"engine.json": b'{"induction": {}}' if proposed else b'{"large": true}'}
+            check["spend"](job, "symhint", dict(cpu_s=proposal, wall_s=proposal, peak_mb=1.0))
+            with (mock.patch.dict(check["prove"].__globals__, HEAVY=1, resident=lambda _: check["JOB_MEMORY"] + 1),
+                  mock.patch.object(subprocess, "Popen", start), mock.patch.object(os, "wait4", wait4)):
+                try:
+                    check["prove"](Path("lean"), job / "lib", job, inputs)
+                except check["Refusal"] as error:
+                    self.assertEqual(str(error), check["PROPOSAL_OVERSPENT" if proposed else "OVERSPENT"])
+                else:
+                    total = proposal + sum(cpu for _, cpu in attempts)
+                    self.fail(f"replay succeeded at {total} CPU seconds: {attempts}, recorded {check['costs'](job)}")
+            self.assertCountEqual(attempts, expected.items())
+            self.assertFalse({path.stem for path in job.glob("Part*.lean")} - expected.keys(),
+                             "emitted another split half after exhausting the budget")
+            rows = [json.loads(line) for line in (job / "costs.jsonl").read_text().splitlines()]
+            self.assertCountEqual([(row["process"], row["cpu_s"]) for row in rows],
+                                  [("symhint", proposal), *expected.items()])
+
+    def test_watchdog_kill_charges_cpu_before_splitting(self) -> None:
+        self.replay_at_limit(590, {"Part0": (-signal.SIGKILL, 110), "Part0b": (-signal.SIGKILL, 110)},
+                             dict(Subject=1, Bound=1, Part0=110))
+
+    def test_resource_refusal_keeps_the_timeout_charge(self) -> None:
+        outcomes = {"Part0": (-signal.SIGXCPU, 120), "Part0b": (1, 15), "Part0ba": (0, 50), "Part0bb": (0, 50)}
+        self.replay_at_limit(470, outcomes, dict(Subject=1, Bound=1, Part0=120, Part0a=1, Part0b=15))
+        # On the larger budget, the first half itself can exhaust what the timeout left.
+        self.replay_at_limit(1678, outcomes, dict(Subject=1, Bound=1, Part0=120, Part0a=1), proposed=False)
+
+    def test_batched_part_splits_on_resource_limit_and_rejects_proof_failure(self) -> None:
+        check = self.check
         # Verify splits a multi-theorem Part on resource limit and updates Verify.lean imports.
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp)
-            (job / "plan.json").write_text(json.dumps(plan))
-            (job / "sym.json").write_text(json.dumps(cert))
+            self.three_claims(job)
             inputs = {"engine.json": b'{"large": true}'}
             seen: list[str] = []
 
-            def fake_compile(lean: Path, lib: Path, where: Path, name: str, budget=None) -> float:
+            def fake_compile(lean: Path, lib: Path, where: Path, name: str, **_: object) -> float:
                 seen.append(name)
                 if name == "Part0":
                     raise check["Refusal"]("resource limit")
@@ -585,6 +668,14 @@ class SymbolicBatching(unittest.TestCase):
             self.assertIn("Part0a", seen)
             self.assertIn("Part0b", seen)
             self.assertNotIn("Part0.lean", inputs)
+            # The split falls between step0 and step1. Each half must now prove
+            # its own equations without projecting a theorem in the discarded file.
+            for part, indices in (("Part0a", [0]), ("Part0b", [1, 2, 3])):
+                text = (job / f"{part}.lean").read_bytes()
+                self.assertEqual(inputs[f"{part}.lean"], text)
+                self.assertEqual(text.count(b"kernel_rfl%"), 3)
+                for i in indices:
+                    self.assertIn(f"theorem step{i} : stepRun context hint step {i} {i + 1} 0 0".encode(), text)
             verify_text = (job / "Verify.lean").read_text()
             self.assertIn("import Part0a", verify_text)
             self.assertIn("import Part0b", verify_text)
@@ -593,12 +684,11 @@ class SymbolicBatching(unittest.TestCase):
         # Negative control: a kernel proof failure on a batched Part must not split or retry.
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp)
-            (job / "plan.json").write_text(json.dumps(plan))
-            (job / "sym.json").write_text(json.dumps(cert))
+            self.three_claims(job)
             inputs = {"engine.json": b'{"large": true}'}
             seen = []
 
-            def fail_proof(lean: Path, lib: Path, where: Path, name: str, budget=None) -> float:
+            def fail_proof(lean: Path, lib: Path, where: Path, name: str, **_: object) -> float:
                 seen.append(name)
                 if name == "Part0":
                     raise check["Refusal"]("Part0 failed")

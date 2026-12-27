@@ -74,11 +74,26 @@ private def rows (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved every unconstrained row true")
 
+-- A later case on x moves ahead of the binding in replay. The fact x ≤ y
+-- decides the guard on x - y, but need not decide it on 1 - y.
+private def splitBeforeBinding (j : Job) : IO Unit := do
+  let bits := Dom.fin [.int 0, .int 1]
+  let x : Ctx := ⟨⟨[bits, bits], [⟨0, [(1, 0), (-1, 1)]⟩]⟩, []⟩
+  let env := [Sv.cell 0, Sv.cell 1]
+  let zero := Core.lit (.int 0)
+  let diff := Core.op (.arith .sub true 64) [.var 0, .var 1]
+  let a := Act.let_ diff (.require (.op (.rel .le) [.var 0, zero])
+    (.ite (.op .eq [.var 1, zero]) (.ret yes) (.ret no)))
+  let t ← (acting entering x [] budget env a).run j
+  unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
+    throw (.userError "guard after a split binding did not replay")
+
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
   let j ← Probe.jobOf c h {} {} "step"
+  splitBeforeBinding j
   clauses c { own := 4096 }
   rows c
   clauses c {}

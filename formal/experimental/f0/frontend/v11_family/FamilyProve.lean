@@ -1,4 +1,5 @@
 import FamilySafe
+import V11Search
 
 /-!
 # The proof as one command
@@ -60,6 +61,7 @@ def unfill (n : Nat) : Core → Core
   | .list es => .list (unfills n es)
   | .ite c a b => .ite (unfill n c) (unfill n a) (unfill n b)
   | .let_ a b => .let_ (unfill n a) (unfill n b)
+  | .match_ e arms => .match_ (unfill n e) (unfillArms n arms)
   | .call f es => .call f (unfills n es)
   | .all d b => .all (unfill n d) (unfill n b)
   | .exists_ d b => .exists_ (unfill n d) (unfill n b)
@@ -68,6 +70,10 @@ def unfill (n : Nat) : Core → Core
 def unfills (n : Nat) : List Core → List Core
   | [] => []
   | e :: es => unfill n e :: unfills n es
+def unfillArms (n : Nat) : List (Pat × Option Core × Core) → List (Pat × Option Core × Core)
+  | [] => []
+  | (p, none, b) :: rest => (p, none, unfill n b) :: unfillArms n rest
+  | (p, some g, b) :: rest => (p, some (unfill n g), unfill n b) :: unfillArms n rest
 end
 
 mutual
@@ -90,10 +96,10 @@ end
 structure Model where
   at_ : Nat → Program
   S : Sh
-  invs : List Nat
+  keep : FilterAt
   P : Lean.Expr
   SE : Lean.Expr
-  invsE : Lean.Expr
+  keepE : Lean.Expr
   /-- Where to put the parts of the proof. -/
   part : Name
 
@@ -106,22 +112,23 @@ def Grown.size : Grown → Nat | .node _ size _ => size
 def Model.grown (m : Model) : Nat → Nat → V → Grown
   | 0, _, u => .node u 0 []
   | n + 1, k, u =>
-    let next := (more m.at_ m.S m.invs k u).map (m.grown n (k + 1))
+    let next := (more m.S m.keep k u).map (m.grown n (k + 1))
     .node u (next.foldl (fun c g => c + 1 + g.size) 0) next
 
 def someAtoms (k : Nat) : MessageData := if k == 1 then m!"1 atom" else m!"{k} atoms"
 
 /-- Why there is no proof with up to `b` atoms, if so. The fewest atoms come first. -/
-def Model.fails (m : Model) (init b : Nat) : Option MessageData := Id.run do
-  let mut level := pool m.at_ m.S m.invs 0
+def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.run do
+  let mut level := pool m.S m.keep 0
   for k in List.range b do
-    let p := m.at_ (k + 1)
-    level := level.flatMap (more m.at_ m.S m.invs k)
-    unless startsWell p m.invs init do return m!"an invariant fails at the start with {someAtoms (k + 1)}"
-    if level.all (stepsWell p m.invs) then continue
-    if level.all (stepsWell { p with deadlock := false } m.invs) then
-      return m!"the invariants allow a state without a step, seen on {someAtoms (k + 1)}"
-    return m!"the invariants are not preserved by a step that involves {someAtoms (k + 1)}"
+    let count := k + 1
+    let p := m.at_ count
+    level := level.flatMap (more m.S m.keep k)
+    unless startsWell p (m.keep count) init do return (count, m!"an invariant fails at the start with {someAtoms count}")
+    if level.all (stepsWell p (m.keep count)) then continue
+    if level.all (stepsWell { p with deadlock := false } (m.keep count)) then
+      return (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
+    return (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
   return none
 
 /-- A theorem of its own holds about this many steps, so that the kernel needs little memory for each. Lean's heartbeat limit
@@ -136,16 +143,16 @@ def Model.theorem_ (m : Model) (type value : Lean.Expr) : Proof Lean.Expr := do
   withCurrHeartbeats (declare name type value true)
   pure (mkConst name)
 
-/-- `deep P S invs n k u = true`, in parts. -/
+/-- `deep P S keep n k u = true`, in parts. -/
 partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .node u size next => do
   let (nE, kE, uE, yes) := (mkRawNatLit n, mkRawNatLit k, toExpr u, mkConst ``Bool.true)
-  let goal ← mkEq (mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.invsE, nE, kE, uE]) yes
+  let goal ← mkEq (mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, nE, kE, uE]) yes
   if n ≤ 1 || size ≤ steps then return ← m.theorem_ goal (← evaluated goal)
   let parts ← next.mapM (m.deep (n - 1) (k + 1))
   withCurrHeartbeats do
   let (n', k') := (mkRawNatLit (n - 1), mkRawNatLit (k + 1))
-  let step (w : Lean.Expr) := mkAppN (mkConst ``stepsWell) #[mkApp m.P k', m.invsE, w]
-  let rest (w : Lean.Expr) := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.invsE, n', k', w]
+  let step (w : Lean.Expr) := mkAppN (mkConst ``stepsWell) #[mkApp m.P k', mkApp m.keepE k', w]
+  let rest (w : Lean.Expr) := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, n', k', w]
   let both := mkLambda `w .default (mkConst ``V) (mkApp2 (mkConst ``Bool.and) (step (.bvar 0)) (rest (.bvar 0)))
   let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
   let mut tail : List V := []
@@ -153,27 +160,28 @@ partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .no
     let a := mkAppN (mkConst ``and_of) #[step (toExpr w), rest (toExpr w), ← evaluated (← mkEq (step (toExpr w)) yes), part]
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, a, all]
     tail := w :: tail
-  let e ← evaluated (← mkEq (mkAppN (mkConst ``more) #[m.P, m.SE, m.invsE, kE, uE]) (toExpr tail))
-  m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.invsE, n', kE, uE, toExpr tail, e, all])
+  let e ← evaluated (← mkEq (mkAppN (mkConst ``more) #[m.SE, m.keepE, kE, uE]) (toExpr tail))
+  m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.keepE, n', kE, uE, toExpr tail, e, all])
 
 def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) : Proof Lean.Expr := do
   let parts ← grown.mapM (m.deep b 0)
   withCurrHeartbeats do
   let (bE, zero, yes) := (mkRawNatLit b, mkRawNatLit 0, mkConst ``Bool.true)
-  let both := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.invsE, bE, zero]
+  let both := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, bE, zero]
   let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
   let mut tail : List V := []
   for (.node w .., part) in (grown.zip parts).reverse do
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, part, all]
     tail := w :: tail
-  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.P, m.SE, m.invsE, zero]) (toExpr tail))
+  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, zero]) (toExpr tail))
   let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
   let starts ← withLocalDeclD `k (mkConst ``Nat) fun k => do
-    mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P (← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]), m.invsE, init])
+    let i ← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]
+    mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P i, mkApp m.keepE i, init])
   let starts ← evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
-  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.invsE, toExpr tail, bE, e, all]
-  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.invsE, init, bE, whole, starts, steps]
-  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.invsE, init, bE]) value
+  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, toExpr tail, bE, e, all]
+  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, init, bE, whole, starts, steps]
+  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, init, bE]) value
 
 /-- See the head of this file. -/
 elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM do
@@ -204,16 +212,33 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     ← part ``Program.terminal (toExpr (none : Option Nat))]
   let free ← every fun N => do mkEq (mkApp K N) (toExpr ([] : List Constraint))
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
-  let some b := Family.bound fs ts shape program.next new.init program.invariants program.deadlock
+  let width := Family.bound fs ts shape program.next new.init program.invariants program.deadlock
+  let some b := width none
     | no "no fixed number of atoms decides a step"
   let at_ (k : Nat) : Program := { program with prog := { program.prog with funcs := fills k fs, acts := fillAs k ts } }
-  let code : Model := { at_, S := shape, invs := program.invariants, P, SE := S, invsE := invs, part := ns ++ `part }
-  if let some why := code.fails new.init b then no why
-  let grown := (pool at_ shape code.invs 0).map (code.grown b 0)
+  let candidate (rows : Option (List V)) : Model :=
+    { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
+      keepE := mkAppN (mkConst ``retain) #[P, S, invs, toExpr rows], part := ns ++ `part }
+  let code := candidate none
+  let (rows, b, code) ← match code.fails new.init b with
+    | none => pure (none, b, code)
+    | some (_, why) => do
+      -- Try the one-worker execution graph. Only the values enter the proof.
+      -- Lean still checks all starts, all combinations and all successors.
+      let p := at_ 1
+      let .done starts false := run p.prog budget [] (.call new.init []) | no why
+      let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | no why
+      let rows := some (states.map (point 0 shape))
+      let some b := width rows | no why
+      let retry := candidate rows
+      if let some (count, _) := retry.fails new.init b then
+        no m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+      pure (rows, b, retry)
+  let grown := (pool shape code.keep 0).map (code.grown b 0)
   let (checked, _) ← (code.checked init b grown).run 0
   withCurrHeartbeats do
-  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck]) (toExpr (some b)))
-  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, mkRawNatLit b, bounded, checked]
+  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, toExpr rows]) (toExpr (some b)))
+  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, toExpr rows, mkRawNatLit b, bounded, checked]
   declare (ns ++ `safe) (← safeGoal P K init) safe true
   -- How it is proved. The kernel has just checked that `bound` gives this number.
   logInfo m!"cutoff-enumeration (bound={b})"

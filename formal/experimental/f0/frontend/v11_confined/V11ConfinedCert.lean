@@ -200,13 +200,12 @@ theorem ConfinedContext.Continues.before {c : ConfinedContext} {v w} (h : c.Cont
   refine ⟨fun | 0 => v | n + 1 => σ n, rfl, fun | 0 => e | n + 1 => runs n, ?_⟩
   exact (Fairness.fair_shift (n := 1) fun i => by rw [Nat.add_comm]).mpr fair
 
-namespace Recurrence
-
 /-- The check of closesQ, split by reachable state for kernel replay. -/
-def route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
+def Recurrence.route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
   (ways.find v).any (leadsQ c ways v)
 
-theorem continuation {c : ConfinedContext} {ways : Map Way}
+open Recurrence in
+theorem Recurrence.continuation {c : ConfinedContext} {ways : Map Way}
     (h : ∀ v, c.context.Within v → route c ways v = true)
     (v : V) (hv : c.context.Within v) : c.Continues v := by
   have atState : ∀ n v (x : Way), c.context.Within v → ways.find v = some x →
@@ -237,8 +236,6 @@ theorem continuation {c : ConfinedContext} {ways : Map Way}
   cases found : ways.find v with
   | none => have := h v hv; simp [route, found] at this
   | some x => exact atState _ v x hv found rfl
-
-end Recurrence
 
 /-- Check the witness at every state of the table. Successors used by
 reachable witnesses are reachable by the same admitted moves. -/

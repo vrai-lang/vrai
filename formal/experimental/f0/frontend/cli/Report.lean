@@ -13,6 +13,7 @@ import OrbitStatementV11
 import RankingStatementV11
 import SpecRankStatementV11
 import ProgressStatementV11
+import RecurrenceStatementV11
 import OmissionStatementV11
 import InductiveStatementV11
 import HiddenStatementV11
@@ -419,7 +420,7 @@ instance : ToJson Imports where
     each. -/
 inductive Statement where
   | assumptions | source | step | refine | temporal | past | branch | prob | confined | fairRefine | behavior | compose | imports
-  | placedBehavior | orbit | ranking | specRank | progress
+  | placedBehavior | orbit | ranking | specRank | progress | recurrence
   deriving BEq
 
 /-- The claim, by its name in Lean. -/
@@ -441,23 +442,24 @@ def Statement.claim : Statement → Name
   | .orbit => ``OrbitStatementV11.Claim
   | .ranking => ``RankingStatementV11.Claim
   | .specRank => ``SpecRankStatementV11.Claim
+  | .recurrence => ``RecurrenceStatementV11.Claim
   | .progress => ``ProgressStatementV11.Claim
 
 def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
   [.assumptions, .source, .step, .refine, .temporal, .past, .branch, .prob, .confined, .fairRefine, .behavior, .compose,
-    .imports, .placedBehavior, .orbit, .ranking, .specRank, .progress]
+    .imports, .placedBehavior, .orbit, .ranking, .specRank, .progress, .recurrence]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
   | steps | refinements | temporal | past | branching | chances | confined | fair | behavior | handlers | generics | imports | symmetry
-  | ranking | specRank | progress
+  | ranking | specRank | progress | recurrence
   deriving BEq
 
 def Part.all : List Part :=
   [.steps, .refinements, .temporal, .past, .branching, .chances, .confined, .fair, .behavior, .handlers, .generics,
-    .imports, .symmetry, .ranking, .specRank, .progress]
+    .imports, .symmetry, .ranking, .specRank, .progress, .recurrence]
 
 def Part.name : Part → String
   | .steps => "step_properties"
@@ -475,6 +477,7 @@ def Part.name : Part → String
   | .symmetry => "symmetry"
   | .ranking => "ranking"
   | .specRank => "spec_rank"
+  | .recurrence => "conditional_recurrence"
   | .progress => "progress"
 
 /-- The parts of a result by one statement: at least one of each list in `needs`, and any in `may`. It has no others. -/
@@ -505,6 +508,7 @@ def Statement.shape : Statement → Shape
   | .orbit => ⟨[[.symmetry]],[]⟩
   | .ranking => ⟨[[.ranking]],[]⟩
   | .specRank => ⟨[[.specRank]],[]⟩
+  | .recurrence => ⟨[[.recurrence], [.confined]],[]⟩
   | .progress => ⟨[[.progress]],[.steps]⟩
 
 /-- What a result is an answer to: the digest of the very request, and the statement that is proved. A receipt for

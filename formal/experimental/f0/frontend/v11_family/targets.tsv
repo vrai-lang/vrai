@@ -6,3 +6,4 @@ spock/specs/two_phase_btm.spock	three_rms	RM=1..	read	true	fairness@6	-	-	every
 formal/experimental/f0/frontend/v11_family/models/two_phase_inductive.spock	three_rms	RM=1..	cutoff-enumeration	true	-	spock/specs/two_phase.spock	-	every
 formal/experimental/f0/frontend/v11_family/models/two_phase_btm_inductive.spock	three_rms	RM=1..	symbolic-preservation	true	inductive@6 fairness@7	spock/specs/two_phase_btm.spock	-	every
 spock/specs/barrier.spock	six	N=1..16777216	symbolic-preservation	true	-	-	3 barrier_property	admitted
+spock/specs/voucher_life_cycle.spock	three_vouchers	Voucher=1..	cutoff-enumeration	false	-	-	-	every

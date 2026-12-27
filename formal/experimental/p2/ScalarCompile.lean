@@ -54,34 +54,9 @@ private theorem derive
     unfold read at ok
     try dsimp only at ok
     split at ok
-    · simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
-      cases eq
-      have ax := ih hx
-      have right := ih hy
-      have kx := eq_of_beq kx
-      have ky := eq_of_beq ky
-      rw [kx] at ax
-      rw [ky] at right
-      intro d hd w nw
-      obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ := children ax right hd
-      refine ⟨.rem ta tb,?_,remResult pa pb⟩
-      rw [visit]
-      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
-    · simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
-      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
-      cases eq
-      have ax := ih hx
-      have right := ih hy
-      have kx := eq_of_beq kx
-      have ky := eq_of_beq ky
-      rw [kx] at ax
-      rw [ky] at right
-      intro d hd w nw
-      obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ := children ax right hd
-      refine ⟨.conj ta tb,?_,andResult pa pb⟩
-      rw [visit]
-      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+    -- Handle membership and the B1 core separately, then the shared
+    -- operand hints and recursive reads.
+    rotate_right 2
     · split at ok <;> try contradiction
       simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at ok
@@ -100,6 +75,24 @@ private theorem derive
       obtain ⟨_,hc,x,lex,z,cost,eq⟩ := ok
       cases eq
       exact (coreDerives hc fields lex cost seed).2
+    all_goals
+      simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
+      cases eq
+      have ax := ih hx
+      have right := ih hy
+      have kx := eq_of_beq kx
+      have ky := eq_of_beq ky
+      rw [kx] at ax
+      rw [ky] at right
+      intro d hd w nw
+      obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ := children ax right hd
+      first
+      | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
+      | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
+      | refine ⟨.conj ta tb,?_,andResult pa pb⟩
+      rw [visit]
+      simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
 
 theorem compile
     (fields : mode.accepts env.fields env.receiver) (seed : Runtime mode env.vars ctx l s ρ)

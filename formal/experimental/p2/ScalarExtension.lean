@@ -53,6 +53,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
   | n+1, e =>
     let child := read env table flat n
     match e with
+    | .mk (.binary .div a b) _ => binary .int (child a) (child b)
     | .mk (.binary .rem a b) _ => binary .int (child a) (child b)
     | .mk (.binary .and a b) _ => binary .flag (child a) (child b)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
@@ -70,6 +71,14 @@ private theorem room {n} (hn : 2 * (node [u,v]).expanded ≤ n) :
   simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hn
   exact ⟨n-1,by omega,by omega,by omega⟩
 
+private theorem quotient (i j : Int) :
+    Related .int (SourceSem.div i j)
+      (if j = 0 then .err else Raw.literal (i.tdiv j)) := by
+  unfold SourceSem.div
+  split
+  · exact .fault
+  · exact Flat.checked _
+
 private theorem remainder (i j : Int) :
     Related .int (SourceSem.rem i j)
       (if j = 0 then .err else Raw.literal (i.tmod j)) := by
@@ -84,41 +93,45 @@ private theorem remainder (i j : Int) :
   rw [ite_eq_right minus]
   exact Flat.checked _
 
-theorem remResult (x : Result mode bs ctx l s ρ a .int u ta)
+-- Both operators use the same typing, fuel and strict evaluation rules.
+theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
     (y : Result mode bs ctx l s ρ b .int v tb) :
+    Result mode bs ctx l s ρ (.mk (.binary .div a b) sp) .int (node [u,v]) (.quot ta tb) ∧
     Result mode bs ctx l s ρ (.mk (.binary .rem a b) sp) .int (node [u,v]) (.rem ta tb) := by
   constructor
-  · intro n hn
-    obtain ⟨m,rfl,ha,hb⟩ := room hn
-    rw [SourceSem.tyOf]
-    simp only [beq_eq_false_iff_ne.mpr (x.known m ha).integer.2,
-      beq_eq_false_iff_ne.mpr (y.known m hb).integer.2,Bool.or_self,Bool.false_and,
-      Bool.false_eq_true,ite_false]
-    exact .int
-  · intros; rfl
-  · exact .inl rfl
-  · intro Γ scope Φ
-    obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
-    obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
-    cases Option.some.inj ht
-    cases Option.some.inj hw
-    exact ⟨.int,rfl,⟨.rem p q⟩⟩
-  · intro xs n hn depth δ
-    obtain ⟨m,rfl,ha,hb⟩ := room hn
-    have ca := x.run xs m ha depth δ
-    have cb := y.run xs m hb depth δ
-    rw [SourceSem.eval,Machine.Term.evalIn]
-    simp only [SourceSem.support]
-    generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
-    generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
-    cases ca with
-    | fault => exact .fault
-    | ok sa =>
-      cases sa with
-      | int i =>
-        cases cb with
-        | fault => exact .fault
-        | ok sb => cases sb with | int j => exact remainder i j
+  all_goals
+    constructor
+    · intro n hn
+      obtain ⟨m,rfl,ha,hb⟩ := room hn
+      rw [SourceSem.tyOf]
+      simp only [beq_eq_false_iff_ne.mpr (x.known m ha).integer.2,
+        beq_eq_false_iff_ne.mpr (y.known m hb).integer.2,Bool.or_self,Bool.false_and,
+        Bool.false_eq_true,ite_false]
+      exact .int
+    · intros; rfl
+    · exact .inl rfl
+    · intro Γ scope Φ
+      obtain ⟨_,ht,⟨p⟩⟩ := x.proof scope Φ
+      obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
+      cases Option.some.inj ht
+      cases Option.some.inj hw
+      first | exact ⟨.int,rfl,⟨.quot p q⟩⟩ | exact ⟨.int,rfl,⟨.rem p q⟩⟩
+    · intro xs n hn depth δ
+      obtain ⟨m,rfl,ha,hb⟩ := room hn
+      have ca := x.run xs m ha depth δ
+      have cb := y.run xs m hb depth δ
+      rw [SourceSem.eval,Machine.Term.evalIn]
+      simp only [SourceSem.support]
+      generalize SourceSem.eval m ctx s a = sa, ta.evalIn depth δ (stage ρ xs) = va at ca ⊢
+      generalize SourceSem.eval m ctx s b = sb, tb.evalIn depth δ (stage ρ xs) = vb at cb ⊢
+      cases ca with
+      | fault => exact .fault
+      | ok sa =>
+        cases sa with
+        | int i =>
+          cases cb with
+          | fault => exact .fault
+          | ok sb => cases sb with | int j => first | exact quotient i j | exact remainder i j
 
 theorem andResult (x : Result mode bs ctx l s ρ a .flag u ta)
     (y : Result mode bs ctx l s ρ b .flag v tb) :

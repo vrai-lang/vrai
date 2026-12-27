@@ -17,7 +17,7 @@ def need(condition: bool, detail: object = "") -> None:
         raise SystemExit(f"check failed: {detail}" if detail != "" else "check failed")
 
 
-def main(binary: Path, sets_only: bool = False) -> None:
+def main(binary: Path, group: str = "") -> None:
     def prove(source: Path, model: str, *vary: str, exit_code: int = 0, backend: str = "kernel") -> dict:
         before = source.read_bytes()
         args = [binary, "prove", source, "--local", "--json", "--model", model, "--backend", backend]
@@ -35,6 +35,37 @@ def main(binary: Path, sets_only: bool = False) -> None:
             need(row["checked"] == row["requested"] and row["checked"], row)
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
+
+    if group != "sets":
+        stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
+        for source, model, axis, anchor, invariant, guard, weakened in (
+            (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
+             " && all rm: RM { rm in self.tm_prepared }", ""),
+            (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
+             "require exists k: Job { k in self.issued };"),
+        ):
+            row = prove(source, model, axis)
+            need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
+            need(row["varying"][0]["anchor"] == anchor and row["varying"][0]["domain"] == "1..", row)
+            need(set(row["checked"]) == {"fault freedom", "deadlock freedom", f"State::{invariant}"}, row)
+            need(not row["omissions"] and row["result"]["detail"] == "cutoff-enumeration (bound=2)", row)
+            print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
+            need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
+            with tempfile.TemporaryDirectory() as temp:
+                broken = Path(temp) / "unguarded.spock"
+                text = source.read_text()
+                need(text.count(guard) == 1, source)
+                broken.write_text(text.replace(guard, weakened).replace("{r1, r2, r3}", "{r1, r2}"))
+                run = subprocess.run([binary, "check", broken, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+                need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
+                refused = prove(broken, model, axis, exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
+                need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        if group == "cutoff":
+            return
 
     def check_open_collection(filename: str, model: str, field: str) -> None:
         fixture = Path(__file__).with_name(filename)
@@ -90,7 +121,7 @@ def main(binary: Path, sets_only: bool = False) -> None:
             need(check.returncode == 1 and actual["outcome"]["kind"] == failure, actual)
             refused = prove(source, "ticketed_entry", "Visitor", exit_code=15)
             need(refused["scope"] == "every" and not refused["checked"], refused)
-    if sets_only:
+    if group == "sets":
         return
 
     # A fixed map still uses its original keys after the type is varied.
@@ -111,6 +142,22 @@ def main(binary: Path, sets_only: bool = False) -> None:
     all_sizes = prove(commit, "three_rms", "RM")
     need(all_sizes["scope"] == "every" and all_sizes["varying"][0]["anchor"] == "3", all_sizes)
     need(all_sizes["method"] == "symbolic-preservation", all_sizes)
+    vouchers = SPECS / "voucher_life_cycle.spock"
+    voucher = prove(vouchers, "three_vouchers", "Voucher")
+    need(voucher["scope"] == "every" and voucher["method"] == "cutoff-enumeration", voucher)
+    need(voucher["varying"][0]["anchor"] == "3" and voucher["varying"][0]["domain"] == "1..", voucher)
+    need(set(voucher["checked"]) == {"fault freedom", "State::consistent"} and not voucher["omissions"], voucher)
+    need(voucher["result"]["cpu_seconds"] <= 600 and voucher["result"]["peak_mb"] <= 8000, voucher)
+    with tempfile.TemporaryDirectory() as temp:
+        # Leave the invariant alone and give cancellation the wrong final state.
+        source = Path(temp) / "cancel.spock"
+        source.write_text(vouchers.read_text().replace("update(v, Cancelled)", "update(v, Phantom)"))
+        check = subprocess.run([binary, "check", source, "--model", "three_vouchers", "--json", "--no-cache"],
+                               capture_output=True, text=True)
+        witness = json.loads(check.stdout)
+        need(check.returncode == 1 and witness["outcome"] == {"kind": "invariant", "name": "State::consistent"}, witness)
+        failed = prove(source, "three_vouchers", "Voucher", exit_code=15)
+        need(not failed["checked"] and "not preserved by a step" in failed["result"]["reason"], failed)
     for name in ("asynch_interface", "channel"):
         wire = prove(SPECS / f"{name}.spock", "three_data", "Data")
         need(wire["scope"] == "every" and wire["method"] == "symbolic-preservation", wire)
@@ -284,7 +331,6 @@ def main(binary: Path, sets_only: bool = False) -> None:
     need(any(s.startswith("step_properties@") for s in inherited["omissions"]), inherited)
     need("State::step_monotone" not in inherited["checked"], inherited)
     need(inherited["fixed"]["ORACLE_KIND"] == "0", inherited)
-    prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
     tickets = Path(__file__).with_name("variant_payload.spock")
     carried = prove(tickets, "two", "User")
     need(carried["scope"] == "every" and carried["method"] == "symbolic-preservation", carried)
@@ -494,4 +540,4 @@ model m {
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(), sys.argv[2:] == ["sets"])
+    main(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else "")

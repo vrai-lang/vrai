@@ -1,0 +1,50 @@
+// A finished job must have been issued. The invariant alone lets a job
+// start without being issued, but no execution can produce that state.
+type Job;
+
+struct State {
+    issued: Set<Job>,
+    started: Map<Job, Bool>,
+    finished: Map<Job, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            issued: {},
+            started: { j -> false for j: Job },
+            finished: { j -> false for j: Job },
+        }
+    }
+
+    action start(self, j: Job) -> State {
+        require j in self.issued;
+        Self { ..self, started: self.started.update(j, true) }
+    }
+
+    action finish(self, j: Job) -> State {
+        require self.started[j];
+        Self { ..self, finished: self.finished.update(j, true) }
+    }
+
+    action next(self) -> State {
+        any j: Job {
+            any {
+                Self { ..self, issued: self.issued | {j} },
+                self.start(j),
+                self.finish(j),
+            }
+        }
+    }
+
+    fn issued_first(self) -> Bool {
+        all j: Job { self.finished[j] ==> j in self.issued }
+    }
+}
+
+model queue {
+    type Job = {one, two};
+    init = State::init;
+    next = State::next;
+    invariants = [State::issued_first];
+}
