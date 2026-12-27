@@ -1,0 +1,21 @@
+const TOP: Int;
+struct State { n: Int }
+
+action advance(s: State, cap: Int) -> State { State { n: cap - s.n } }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+
+    action delegate(self) -> State {
+        advance(self, TOP)
+    }
+    fn delegated(self) -> Bool { self.n <= 1 }
+}
+
+model delegated_ok {
+    init = State::init;
+    next = State::delegate;
+    invariants = [State::delegated];
+    const TOP = 1;
+}
+model delegated_bad { ..delegated_ok; const TOP = 2; }

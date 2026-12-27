@@ -59,9 +59,17 @@ corpus-compare binary out workers +models:
 prove-scopes binary:
     python3 -B prove_cases.py {{quote(binary)}}
 
+# Check constrained implications and their independent premise evidence through prove.
+prove-recurrence binary:
+    python3 -B prove_cases.py {{quote(binary)}} recurrence
+
 # Replay failed properties without a supplied loop before spending time on induction.
 prove-counterexamples binary:
     python3 -B prove_cases.py {{quote(binary)}} counterexamples
+
+# A range bound that overflows on the way is refused, whatever varies.
+prove-bounds binary:
+    python3 -B prove_cases.py {{quote(binary)}} bounds
 
 # Cardinality proofs and ordinary Spock counterexamples, from prove-scopes.
 prove-sets binary:

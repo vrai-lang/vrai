@@ -1,0 +1,20 @@
+// refinement.fair
+use target;
+struct State { done: Bool }
+impl State {
+    action init() -> State { State { done: false } }
+    action finish(self) -> State { State { done: true } }
+    action next(self) -> State { any { self.finish(), self } }
+    fn view(self) -> target::State { target::State { done: self.done } }
+}
+model fair_ref_ok {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::finish)];
+    refines = [target::goal via State::view];
+}
+model fair_ref_bad {
+    init = State::init;
+    next = State::next;
+    refines = [target::goal via State::view];
+}

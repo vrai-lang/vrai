@@ -232,4 +232,47 @@ elab "eachslice " h:ident r:ident good:ident path:str : command => do
   Fast.everySlice h.getId.toString r.getId.toString path.getString (mkApp2 (mkConst ``EachState) good) good
     fun parts => mkAppN (mkConst ``EachState.node) (#[good] ++ parts)
 
+/-! The constrained closure and a response both inspect the transition
+at the same state. Check them in one kernel declaration per state, then
+project the two premises needed by the original proofs. -/
+
+namespace Fast.Responding
+
+def step (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) (ns : List Nat) : Bool :=
+  Joint.step true c all v ns && test v
+
+def Stepped (c : RefineContext) (test : V → Bool) (all : Tree) (v : V) : Prop :=
+  Joint.Stepped true c all v ∧ test v = true
+
+theorem step_sound {c test all v ns} (h : step c test all v ns = true) : Stepped c test all v :=
+  let k := Bool.and_eq_true_iff.mp h
+  ⟨Joint.step_sound k.1, k.2⟩
+
+def cover (c : RefineContext) (test : V → Bool) (all t : Tree) (s : Slots) : Bool :=
+  Joint.cover true c all t s && t.every test
+
+def Covered (c : RefineContext) (test : V → Bool) (all t : Tree) : Prop :=
+  Joint.Covered true c all t ∧ EachState test t
+
+theorem covered {c test all t s} (h : cover c test all t s = true) : Covered c test all t :=
+  let k := Bool.and_eq_true_iff.mp h
+  ⟨Joint.covered k.1, k.2⟩
+
+theorem Covered.node {c test all l v r} (a : Covered c test all l)
+    (b : Stepped c test all v) (d : Covered c test all r) : Covered c test all (.node l v r) :=
+  ⟨Joint.Covered.node a.1 b.1 d.1, EachState.node a.2 b.2 d.2⟩
+
+open Lean Elab Command in
+elab "responseSlice " test:ident path:str at_:str : command => do
+  let predicate ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo test
+  let k := { perState with
+    space := `F0.V11.Fast.Responding
+    claim := ``Stepped
+    check := ``step
+    sound := ``step_sound
+    context := [mkConst `mapped, mkConst predicate] }
+  k.slice path.getString at_.getString
+
+end Fast.Responding
+
 end F0.V11

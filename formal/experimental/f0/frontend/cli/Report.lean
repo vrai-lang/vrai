@@ -390,10 +390,13 @@ instance : ToJson F0.V11.Handle.Binding where
 structure Generics where
   copies : List F0.V11.Specialize.Instance
   idle : List String
+  /-- When only callbacks needed the pass, name its actual generated declarations instead. -/
+  generated : List String
 
 instance : ToJson Generics where
-  toJson g := .mkObj [("copies",toJson (g.copies.map fun i =>
-      Json.mkObj [("function",i.function), ("name",i.name)])), ("idle",toJson g.idle)]
+  toJson g := .mkObj <| [("copies",toJson (g.copies.map fun i =>
+      Json.mkObj [("function",i.function), ("name",i.name)])), ("idle",toJson g.idle)] ++
+    (if g.generated.isEmpty then [] else [("generated",toJson g.generated)])
 
 /-- Where everything in the one flat file of a source with imports comes from. Every place in a claim about such a
     source is one of that file, and `origins` has the source of each entry of its model. -/
@@ -582,8 +585,8 @@ inductive Evidence where
   | edge
   /-- `map.json`: a trace that ends where a request of `refines` fails. The kernel replays it. -/
   | map
-  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. No closed set of states goes
-      with it. -/
+  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. A watched view
+      also requires a closed set of states. -/
   | lasso
   /-- `miss.json`: the same for a property of the past or a deadline, with the place where it fails. -/
   | miss
@@ -591,7 +594,8 @@ inductive Evidence where
   | exit
   /-- `round.json`: the same for a property that fails on a behavior within the constraints. -/
   | round
-  /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it. -/
+  /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it.
+      A view in either fairness also requires a closed set of states. -/
   | clause
   /-- `orbit.json`: representatives of a closure or a trace, with the renamings between them. -/
   | orbit
@@ -962,10 +966,19 @@ def handlers : IO (Option (List F0.V11.Handle.Binding)) := do
 
 /-- The copies, if the first pass had anything to do. -/
 def generics : IO (Option Generics) := do
-  let some n ← composed | return none
-  let read := ((← flat).map (·.graph)).getD (← source)
+  let .composed imported n ← form | return none
+  let read := (imported.map (·.graph)).getD (← source)
   if read.files.all F0.V11.Specialize.plainFile then return none
-  return some ⟨n.generic.instances,n.generic.idle⟩
+  let g := n.generic
+  if !g.instances.isEmpty || !g.idle.isEmpty then return some ⟨g.instances, g.idle, []⟩
+  -- A callback applied in place can trigger specialization without generating declarations.
+  -- In that case the handler or import must account for the composition.
+  if g.made == 0 && (n.handled.isSome || imported.isSome) then return none
+  let [f] := g.graph.files | throw (IO.userError "expected one specialized file")
+  let names := (f.ast.items.drop g.kept.length).filterMap F0.V11.Specialize.madeName
+  unless !names.isEmpty && names.length == g.made do
+    throw (IO.userError "missing generated callback declarations")
+  return some ⟨[], [], names⟩
 
 def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
   IO.ofExcept (F0.V11.prepare (← input) (← model))

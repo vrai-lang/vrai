@@ -1234,7 +1234,7 @@ run_cmd do
         """A model that sets `step_properties` gets a claim that names them, or an omission that says so."""
         run = self.run
         assert run(SEATS, "first_booking_wins", "verified-full") == dict(
-            status="verified-full", engine="finite", semantics="v1.1", step_properties=SEATS_KEPT)
+            status="verified-full", engine="induction", semantics="v1.1", step_properties=SEATS_KEPT)
         assert run(BARRIER, "six", "verified-full")["step_properties"] == dict(position=3, names=["barrier_property"])
         # Consent comes before any load, and a job that runs out of time still names its scope. This model has
         # so many starts that Lean needs a minute to load them.
@@ -1584,12 +1584,15 @@ run_cmd do
 
         # Lean has no verdict on the step property, and a request is about the same steps. The claim leaves both out.
         wide = ("    fn capped(self) -> high::State {",
-                "    fn wide(self, next: State) -> Bool { \"a\" < \"b\" }\n"
+                "    fn wide(self, next: State) -> Bool { tried(self.x) == Some(true) }\n"
                 "    fn capped(self) -> high::State {")
         path = self.variant("maps-wide", """
 model wide { ..capped; step_properties = [State::wide]; }
 model wide_illegal { ..illegal; step_properties = [State::wide]; }
 model huge_illegal { ..capped; refines = [high::worded via State::same, high::count via State::capped]; }
+
+fn seen(x: Int) -> Option<Int> { Some(x) }
+fn tried(x: Int) -> Option<Bool> { if seen(x)? == x { Some(true) } else { None } }
 """, wide)
         assert run(path, "wide", "unverified", cwd=home)["reason"].startswith("unsupported step property: ")
         narrow = run(path, "wide", "verified-projected", CONSENT, cwd=home)
@@ -1806,6 +1809,9 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        # The checked request list must agree with both the model and the final claim.
+        self.recompiled("requests missing from the source check", job, "Bound", "standings%", "[]", "(kernel)")
+        self.recompiled("requests missing from the claim", job, "Verify", "standings%", "[]", "mismatch")
         # Each child must cover its own subtree with all three premises.
         join = "Covered.node c_00 s_0 c_01"
         self.recompiled("closure alone", job, "Verify", join, "Covered.node c_00 s_0 c_01.1", "mismatch")
@@ -1917,6 +1923,52 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         self.rejected("covered target breaks refinement", "Part11 failed", check.prove,
                       self.lean, self.lib, blocked, inputs)
         assert "(kernel)" in (blocked / "Part11.log").read_text()
+
+        # Each source has eight distinct targets, twice each. Even the
+        # last target must meet the property, and every duplicate needs a slot.
+        wide = """
+struct State { credit: Int }
+impl State {
+    action init() -> State { State { credit: 0 } }
+    action next(self) -> State {
+        any i in 0..16 { State { credit: (self.credit + (i % 8)) % 33 } }
+    }
+    fn same(self) -> State { self }
+    fn fits(self, other: State) -> Bool { other.credit < 33 }
+}
+spec moves { init = State::init; next = State::next; }
+model counter {
+    init = State::init;
+    next = State::next;
+    step_properties = [State::fits];
+    refines = [moves via State::same];
+}
+"""
+        self.place("targets.spock", wide)
+        valid, inputs = self.job("targets", "targets.spock", "counter", self.home)
+        plan = json.loads((valid / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["listedSteps"] and plan["maps"], plan
+        (valid / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        check.prove(self.lean, self.lib, valid, inputs)
+        assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full"
+        self.place("last.spock", wide.replace("other.credit < 33", "other.credit != (self.credit + 7) % 33"))
+        bad, _ = self.job("last-target", "last.spock", "counter", self.home, propose=False)
+        for file in ("cert.json", "plan.json", "slots_0.json", "Subject.lean", "Part0.lean"):
+            shutil.copyfile(valid / file, bad / file)
+        check.compile_module(self.lean, self.lib, bad, "Subject")
+        self.rejected("last target breaks step property", "Part0 failed", check.compile_module,
+                      self.lean, self.lib, bad, "Part0")
+        assert "(kernel)" in (bad / "Part0.log").read_text()
+        slots = valid / "slots_0.json"
+        hints = json.loads(slots.read_text())
+        row = hints["slots"][0]
+        assert len(row) == 16 and row[:8] == row[8:]
+        row.pop()
+        slots.write_text(json.dumps(hints))
+        (valid / "Part0.olean").unlink()
+        self.rejected("missing duplicate slot", "Part0 failed", check.compile_module,
+                      self.lean, self.lib, valid, "Part0")
+        assert "(kernel)" in (valid / "Part0.log").read_text()
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""

@@ -17,7 +17,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parent))
 from worker_limit import limited  # noqa: E402
-FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
+FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "bound_overflow", "rationals",
+         "valid",
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
          "texts", "floats", "terminal", "omitted", "own_ok", "own_char", "linked",
          "stepped", "own_rational", "driven", "queued", "nested", "limits", "derived"]

@@ -360,6 +360,16 @@ def Cube.entails (c : Cube) (a : Atom) : Bool :=
   (match c.overTerms a.ts with | some h => ile (a.k + h) 0 | none => false) ||
     c.facts.any fun f => ile a.k f.k && sameTerms f.ts a.ts
 
+/-- When scanning facts, a different first cell can rule out a match
+before we have to compare the signed constants. -/
+private def entailsByTerms (c : Cube) (a : Atom) : Bool :=
+  (match c.overTerms a.ts with | some h => ile (a.k + h) 0 | none => false) ||
+    c.facts.any fun f => sameTerms f.ts a.ts && ile a.k f.k
+
+@[csimp] theorem entails_byTerms : @Cube.entails = @entailsByTerms := by
+  funext c a
+  simp only [Cube.entails, entailsByTerms, Bool.and_comm]
+
 theorem entails_sound {c : Cube} {a ρ} (sat : c.Sat ρ) (h : c.entails a = true) : a.Holds ρ := by
   simp only [Cube.entails, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, ile_iff] at h
   rcases h with h | ⟨f, m, k, t⟩

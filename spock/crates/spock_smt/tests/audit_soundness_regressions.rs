@@ -7,7 +7,7 @@
 //! 6. SMT `choose` over `Map` matching RFD0001 `(key, value)` pair ordering (`encode.rs`)
 
 use spock_engine::{
-    Ending, Options as EngineOptions, Outcome as EngineOutcome, check as engine_check,
+    Ending, ErrorKind, Options as EngineOptions, Outcome as EngineOutcome, check as engine_check,
 };
 use spock_ir::Program;
 use spock_smt::{
@@ -123,16 +123,16 @@ model m {
   deadlock = false;
 }
 "#;
-    let p = load(src, "m");
+    let p = spock_types::load_ghost_fixture("audit.spock", src, "m").unwrap();
     let exact = engine_check(&p, &EngineOptions::exact());
-    let default = engine_check(&p, &EngineOptions::default());
+    let with_coi = engine_check(&p, &EngineOptions { coi: true, ..EngineOptions::exact() });
     assert!(
         matches!(exact.outcome, EngineOutcome::TemporalViolated { .. }),
         "exact should violate eventually(done), got {exact:?}"
     );
     assert!(
-        matches!(default.outcome, EngineOutcome::TemporalViolated { .. }),
-        "COI must preserve TemporalViolated under weakly_fair, got {default:?}"
+        matches!(with_coi.outcome, EngineOutcome::TemporalViolated { .. }),
+        "COI must preserve TemporalViolated under weakly_fair, got {with_coi:?}"
     );
 }
 
@@ -158,24 +158,27 @@ model m {
   deadlock = false;
 }
 "#;
-    let p = load(src, "m");
+    let p = spock_types::load_ghost_fixture("audit.spock", src, "m").unwrap();
     // Confirm COI actually projects `#bit` out (since `lit: !self.lit` provably changes),
     // exercising `replay_coi_trace`'s closing-edge unrolling.
     let coi = spock_ir::coi::project_dead_fields(&p);
     assert!(coi.is_some(), "expected ghost-only COI to project #bit");
-    let default = engine_check(&p, &EngineOptions::default());
-    let EngineOutcome::TemporalViolated { trace, ending: Ending::Back { to, step }, .. } =
-        default.outcome
-    else {
-        panic!("expected TemporalViolated with Ending::Back, got {:?}", default.outcome);
-    };
-    // Concrete cycle is (false,false) -> (true,false) -> (false,true) -> (true,true) -> (false,false):
-    // 4 distinct states, closing edge fields MUST equal trace[to].fields!
-    assert_eq!(trace.len(), 4, "concrete lasso must unroll to 4 states, got {trace:#?}");
-    assert_eq!(
-        step.fields, trace[to].fields,
-        "closing edge must match trace[{to}] in ALL fields (including #bit)"
-    );
+    for (coi, distinct) in [(false, 4), (true, 2)] {
+        let report = engine_check(&p, &EngineOptions { coi, ..EngineOptions::exact() });
+        assert_eq!(report.distinct, distinct, "COI enabled: {coi}");
+        let EngineOutcome::TemporalViolated { trace, ending: Ending::Back { to, step }, .. } =
+            report.outcome
+        else {
+            panic!("expected TemporalViolated with Ending::Back, got {:?}", report.outcome);
+        };
+        // Concrete cycle is (false,false) -> (true,false) -> (false,true) -> (true,true) -> (false,false):
+        // 4 distinct states, closing edge fields MUST equal trace[to].fields!
+        assert_eq!(trace.len(), 4, "concrete lasso must unroll to 4 states, got {trace:#?}");
+        assert_eq!(
+            step.fields, trace[to].fields,
+            "closing edge must match trace[{to}] in ALL fields (including #bit)"
+        );
+    }
 }
 
 #[test]
@@ -202,17 +205,15 @@ model m {
   deadlock = false;
 }
 "#;
-    let p = load(src, "m");
-    let no_por = engine_check(&p, &EngineOptions { por: false, ..EngineOptions::default() });
-    let with_por = engine_check(&p, &EngineOptions::default());
-    assert!(
-        matches!(no_por.outcome, EngineOutcome::Error { .. }),
-        "no-por should catch division by zero, got {no_por:?}"
-    );
-    assert!(
-        matches!(with_por.outcome, EngineOutcome::Error { .. }),
-        "POR must preserve ghost error dependency and catch division by zero, got {with_por:?}"
-    );
+    let p = spock_types::load_ghost_fixture("audit.spock", src, "m").unwrap();
+    for por in [false, true] {
+        let report = engine_check(&p, &EngineOptions { por, ..EngineOptions::exact() });
+        assert!(
+            matches!(&report.outcome, EngineOutcome::Error { kind: ErrorKind::Undefined, message, .. }
+                if message.contains("division by zero")),
+            "must catch division by zero after clear with POR enabled={por}, got {report:?}"
+        );
+    }
 }
 
 #[test]
@@ -1020,6 +1021,9 @@ impl State {
             }
         }
     }
+    action pair() -> State { any x in 0..=1 { State { a: x, b: 0 } } }
+    action expand(self) -> State { State::init() }
+    fn not_last(self) -> Bool { self.a != 99 || self.b != 99 }
     action next(self) -> State { self }
     fn inv(self) -> Bool { true }
 }
@@ -1030,22 +1034,39 @@ model m {
     invariants = [State::inv];
     deadlock = false;
 }
+model pair { ..m; init = State::pair; next = State::expand; }
+model late { ..m; invariants = [State::not_last]; }
 "#;
     let prog = load(src, "m");
-    let rep = engine_check(
-        &prog,
-        &EngineOptions { workers: 1, max_distinct: Some(1), ..EngineOptions::default() },
-    );
-    assert!(
-        matches!(rep.outcome, EngineOutcome::Error { ref message, .. } if message.contains("limit 1")),
-        "expected max-distinct limit 1 stop, got: {:?}",
-        rep.outcome
-    );
-    assert!(
-        rep.distinct <= 2,
-        "expected early cutoff at <= 2 distinct states instead of 10,000, got {}",
-        rep.distinct
-    );
+    let pair = load(src, "pair");
+    let late = load(src, "late");
+    for workers in [1, 4] {
+        let options = EngineOptions { workers, max_distinct: Some(1), ..EngineOptions::exact() };
+        // RFD0004 checks the budget after the complete initial frontier. No
+        // successor may be generated, even if it would be a duplicate.
+        for (program, roots) in [(&prog, 10_000), (&pair, 2)] {
+            let rep = engine_check(program, &options);
+            assert!(
+                matches!(&rep.outcome, EngineOutcome::Error { kind: ErrorKind::Budget, message, .. }
+                    if message.contains("limit 1")),
+                "expected max-distinct limit 1 stop, got: {:?}",
+                rep.outcome
+            );
+            assert_eq!((rep.distinct, rep.generated, rep.depth), (roots, roots, 1));
+        }
+        // At exactly the limit, the two roots may expand the large next level.
+        let expanded = engine_check(&pair, &EngineOptions { max_distinct: Some(2), ..options });
+        assert!(matches!(expanded.outcome, EngineOutcome::Error { kind: ErrorKind::Budget, .. }));
+        assert_eq!((expanded.distinct, expanded.depth), (10_000, 2));
+
+        // The budget cannot hide a violation on the last initial state.
+        let rep = engine_check(&late, &options);
+        let EngineOutcome::InvariantViolated { trace, .. } = rep.outcome else {
+            panic!("expected initial violation, got {:?}", rep.outcome);
+        };
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0].fields, [99, 99].map(spock_ir::Value::Int));
+    }
 }
 
 #[test]

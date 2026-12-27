@@ -574,7 +574,7 @@ theorem loadWith_reads {plan m extra p is} (h : loadWith plan m extra = .ok (p, 
   obtain ⟨_, _, h⟩ := Load.bind_ok h
   split at h <;> try contradiction
   cases h
-  exact ⟨Load.of_ok named, fun i hi => ⟨_, linked, Load.of_ok table, by simp [hi], rfl⟩⟩
+  exact ⟨Load.of_ok named, fun i hi => ⟨_, linked, linkModel_link (Load.of_ok table), by simp [hi], rfl⟩⟩
 
 theorem attach_source : ∀ {fs is ks}, attach fs is = some ks → ks.map (·.source) = fs
   | [], [], _, h => by cases h; rfl

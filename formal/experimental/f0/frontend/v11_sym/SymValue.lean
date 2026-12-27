@@ -545,8 +545,8 @@ private def pickedFrom (c : Cube) (off : Nat) (ds : List Dom) : List Bit → Lis
     let i := position off g
     let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
     let b ← bitAt c rest g
-    let ss ← pickedFrom c i rest gs xs
-    return if b then x :: ss else ss
+    if b then return x :: (← pickedFrom c i rest gs xs)
+    else pickedFrom c i rest gs xs
   | _, _ => some []
 
 private theorem pickedFrom_drop (c : Cube) (off : Nat) (gs : List Bit) (xs : List Sv) :
@@ -558,7 +558,9 @@ private theorem pickedFrom_drop (c : Cube) (off : Nat) (gs : List Bit) (xs : Lis
     | nil => rfl
     | cons x xs =>
       simp only [pickedFrom, drop_position, bitAt_drop, ih, picked]
-      cases g.known c <;> cases picked c gs xs <;> rfl
+      cases g.known c with
+      | none => rfl
+      | some b => cases b <;> cases picked c gs xs <;> rfl
 
 def pickedScan (c : Cube) := pickedFrom c 0 c.doms
 

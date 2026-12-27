@@ -1,0 +1,17 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // method.seq.filter
+    fn filter_large(self) -> Bool { [1, self.n, 3].filter(fn(x) { x >= 2 }) == [3] }
+}
+
+model filter_large_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::filter_large];
+}
+model filter_large_bad { ..filter_large_ok; next = State::jump; }

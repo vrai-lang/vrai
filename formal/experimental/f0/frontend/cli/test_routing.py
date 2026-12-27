@@ -876,6 +876,42 @@ class Imports(unittest.TestCase):
 
 
 class SlotBatching(unittest.TestCase):
+    def test_response_join_imports_all_checked_slices_after_resource_split(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slotsC", depth=4, safe=True, composed=False, steps=True, listedSteps=False,
+                    maps=True, past=False, constrained=True, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=True, responsePieces=True, forked=False,
+                    unlikely=False, forks=[], odds=[], holding=[], within=["8.0", "8.1", "8.2"], recalled=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            inputs: dict[str, bytes] = {}
+            refused = set()
+
+            def compile_part(lean: Path, lib: Path, where: Path, name: str, **_: object) -> float:
+                text = (where / f"{name}.lean").read_text()
+                if 'waiting1 "0001"' in text and text.count("eachslice") > 1:
+                    refused.add(name)
+                    raise check["Refusal"]("resource limit")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=compile_part):
+                check["prove"](Path("lean"), job, job, inputs)
+            self.assertTrue(refused, "no multi-slice response module reached the resource split")
+            for name in refused:
+                self.assertNotIn(f"{name}.lean", inputs)
+            # Check a split and an intact sibling independently of how
+            # the first response is scheduled alongside the closure.
+            for i in (1, 2):
+                join = inputs[f"Confine{i}.lean"].decode()
+                imports = [line.split()[1] for line in join.splitlines() if line.startswith("import ")]
+                self.assertLess(len(imports), 16)
+                parts = [inputs[f"{name}.lean"].decode() for name in imports]
+                for part in parts:
+                    self.assertIn(f"import Confine{i}Data\n", part)
+                for path in check["turns"](4):
+                    self.assertEqual("".join(parts).count(f'eachslice q{i} u{i} waiting{i} "{path}"'), 1)
+
     def test_split_keeps_every_slice_and_step_in_the_final_imports(self) -> None:
         self.check_split(temporal=False)
 

@@ -347,6 +347,9 @@ struct Handler {
 struct Generics {
     copies: Vec<Copied>,
     idle: Vec<String>,
+    /// For callbacks alone, the generated variants, application functions and folds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generated: Option<Vec<String>>,
 }
 
 /// A copy, by a name that has the types in it.

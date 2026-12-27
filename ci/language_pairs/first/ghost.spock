@@ -1,0 +1,15 @@
+// flag.experimental-ghost-carriers
+struct State { n: Int, #seen: Int }
+impl State {
+    action init() -> State { State { n: 0, #seen: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n, #seen: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n, #seen: 2 - self.n } }
+    fn safe(self) -> Bool { self.#seen < 2 }
+}
+
+model ghost_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::safe];
+}
+model ghost_bad { ..ghost_ok; next = State::jump; }

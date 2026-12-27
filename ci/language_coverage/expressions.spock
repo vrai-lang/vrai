@@ -1,0 +1,96 @@
+const limit: Int = 2;
+type Level = Low | High;
+fn complement(x: Int) -> Int { 1 - x }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn remaining(self) -> Int { 1 - self.n }
+    action advance(self) -> State { require self.n < 2; State { n: self.n + 1 } }
+    fn truth(self) -> Bool { let allowed = if self.n == 2 { false } else { true }; allowed }
+    fn scoped(self) -> Bool { let v = { let x = self.n + 1; x * 2 }; v <= 4 }
+    fn called(self) -> Bool { complement(self.n) >= 0 }
+    fn constant(self) -> Bool { self.n < limit }
+    fn local_value(self) -> Bool { let x = self.n + 1; let y = x + 1; y <= 3 }
+
+    fn qualified(self) -> Bool {
+        Level::High != (if self.n < 2 { Level::Low } else { Level::High })
+    }
+    fn method_call(self) -> Bool { self.remaining() >= 0 }
+    fn available(self) -> Bool { enabled(self.advance()) }
+    fn character(self) -> Bool { (if self.n < 2 { 'λ' } else { 'Λ' }) == 'λ' }
+    fn string_value(self) -> Bool { (if self.n < 2 { "café" } else { "cafe" }) == "café" }
+}
+
+model truth_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::truth];
+}
+model truth_bad { ..truth_ok; next = State::jump; }
+
+model scoped_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::scoped];
+}
+model scoped_bad { ..scoped_ok; next = State::jump; }
+
+model called_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::called];
+}
+model called_bad { ..called_ok; next = State::jump; }
+
+model constant_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::constant];
+}
+model constant_bad { ..constant_ok; next = State::jump; }
+
+model local_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::local_value];
+}
+model local_value_bad { ..local_value_ok; next = State::jump; }
+
+model qualified_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::qualified];
+}
+model qualified_bad { ..qualified_ok; next = State::jump; }
+
+model method_call_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::method_call];
+}
+model method_call_bad { ..method_call_ok; next = State::jump; }
+
+model available_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::available];
+}
+model available_bad { ..available_ok; next = State::jump; }
+
+model character_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::character];
+}
+model character_bad { ..character_ok; next = State::jump; }
+
+model string_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::string_value];
+}
+model string_value_bad { ..string_value_ok; next = State::jump; }

@@ -10,6 +10,13 @@ struct Other {
     x: Int,
 }
 
+fn seen(x: Int) -> Option<Int> { Some(x) }
+
+// The v1.1 elaborator does not take a question mark in the condition of an `if`.
+fn tried(x: Int) -> Option<Bool> {
+    if seen(x)? == x { Some(true) } else { None }
+}
+
 impl Other {
     fn rises(self, next: Other) -> Bool {
         self.x <= next.x
@@ -81,9 +88,9 @@ impl State {
         (0..13).subsets().len() > 0
     }
 
-    // The v1.1 elaborator does not admit strings as set elements.
+    // It calls a function that the v1.1 elaborator does not read.
     fn worded(self, next: State) -> Bool {
-        {"a", "b"}.len() == 2
+        tried(self.x) == Some(true)
     }
 
     // More subsets than the engine goes over, or Lean.
