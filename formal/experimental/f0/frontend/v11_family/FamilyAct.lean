@@ -205,7 +205,7 @@ private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
     generalize eval q (k+1) env' (fill is.length d) = y at r ⊢
     cases x <;> cases y <;> first | exact r.elim | trivial | skip
     obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
-    exact ⟨(vx rfl).2, (vy rfl).2, fun i j at_ => m _ _ ⟨j, i, at_, rfl, rfl⟩⟩
+    exact ⟨(vx.1 rfl).2, (vy.1 rfl).2, fun i j at_ => m _ _ ⟨j, i, at_, rfl, rfl⟩⟩
 
 /-- `fs` and `ts` are the functions and the actions of the program, and `S` is the shape of its states. -/
 def widA (fs : List Core) (ts : List Act) (S : Sh) : Nat → List Sh → Act → Option Wa

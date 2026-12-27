@@ -71,6 +71,8 @@ def main(binary: Path, group: str = "") -> None:
              "inside: self.inside.update(w, {})", "inside: self.inside.update(w, {}), open: false", 1),
             (tickets, "tickets", "Ticket", "2", "opened_first", "any t in self.opened {",
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
+            (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
+             "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

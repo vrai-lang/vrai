@@ -140,10 +140,10 @@ def FixedMembers (s : Sh) (xs : List V) : Prop :=
   s.whole = true → ∀ x ∈ xs, s.still x = true
 
 /-- Membership alone cannot justify a bound on the length of a set. An atom set
-contains only atoms of this instance, each at most once. Fixed sets
+contains only atoms of this instance, each at most once, in order for short-circuiting quantifiers. Fixed sets
 must not contain junk that membership at a related pair would miss. -/
 def ValidSet (N : Nat) (s : Sh) (xs : List V) : Prop :=
-  (s = .atom → xs.Nodup ∧ ∀ v ∈ xs, v ∈ atoms N) ∧ FixedMembers s xs
+  (s = .atom → Ascending xs ∧ ∀ v ∈ xs, v ∈ atoms N) ∧ FixedMembers s xs
 
 /-- Every member of any row has an owner among the retained workers. -/
 def Covers (N : Nat) (is : List Nat) (v : V) : Prop :=
@@ -290,7 +290,7 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
       refine ⟨?_, fun _ => List.all_eq_true.mp h.2⟩
       rintro rfl
       cases xs with
-      | nil => simp
+      | nil => simp [Ascending]
       | cons => have := h.2; cases this
     refine ⟨xs, xs, rfl, rfl, valid _, valid _, fun x y r => ?_⟩
     constructor
@@ -409,11 +409,17 @@ theorem tab_inj {n f g} (h : tab n f = tab n g) : ∀ i, i < n → f i = g i := 
   have := congrArg (·[i]?) h
   simpa [tab, List.getElem?_map, List.getElem?_range hi, pairOf] using this
 
+private theorem ascending_iff_pairwise : ∀ {xs}, Ascending xs ↔ xs.Pairwise (fun x y => V.cmp x y = .lt)
+  | [] => by simp [Ascending]
+  | _ :: _ => by rw [Ascending, List.pairwise_cons, ascending_iff_pairwise]
+
+theorem ascending_atoms (k : Nat) : Ascending (atoms k) := by
+  rw [ascending_iff_pairwise, atoms, List.pairwise_map]
+  simpa only [atomV, Elems.order, ncmp_lt] using (List.pairwise_lt_range (n := k))
+
 private theorem atom_filter (k : Nat) (p : V → Bool) :
-    ((atoms k).filter p).Nodup ∧ ∀ v ∈ (atoms k).filter p, v ∈ atoms k := by
-  have nd : (atoms k).Nodup :=
-    List.nodup_range.map atomV fun _ _ ne e => ne (atomV_inj.mp e)
-  exact ⟨nd.filter _, fun _ m => (List.mem_filter.mp m).1⟩
+    Ascending ((atoms k).filter p) ∧ ∀ v ∈ (atoms k).filter p, v ∈ atoms k := by
+  exact ⟨ascending_filter p (ascending_atoms k), fun _ m => (List.mem_filter.mp m).1⟩
 
 mutual
 theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
@@ -588,11 +594,18 @@ private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool)
   obtain ⟨old, ho⟩ := h.1 rfl
   obtain ⟨new, hn⟩ := atom_filter (k + 1) (!Sh.holds k .atom ·)
   constructor
-  · refine List.nodup_append.mpr ⟨old.filter _, new.filter _, ?_⟩
-    rintro a ha _ hb rfl
-    have yes := (List.mem_filter.mp ha).2
-    have no := (List.mem_filter.mp (List.mem_filter.mp hb).1).2
-    simp [yes] at no
+  · refine ascending_iff_pairwise.mpr (List.pairwise_append.mpr
+      ⟨ascending_iff_pairwise.mp (ascending_filter _ old), ascending_iff_pairwise.mp (ascending_filter _ new), ?_⟩)
+    intro x hx y hy
+    obtain ⟨i, _, rfl⟩ := List.mem_map.mp (ho x (List.mem_filter.mp hx).1)
+    obtain ⟨j, _, rfl⟩ := List.mem_map.mp (hn y (List.mem_filter.mp hy).1)
+    have yes : i < k := Nat.blt_eq.mp (List.mem_filter.mp hx).2
+    have no : (!Nat.blt j k) = true := (List.mem_filter.mp (List.mem_filter.mp hy).1).2
+    have notOld : ¬j < k := by
+      intro lt
+      rw [Nat.blt_eq.mpr lt] at no
+      cases no
+    exact (Elems.order i j).trans (ncmp_lt.mpr (by omega))
   · intro v m
     rcases List.mem_append.mp m with h | h
     · have := ho v (List.mem_filter.mp h).1
