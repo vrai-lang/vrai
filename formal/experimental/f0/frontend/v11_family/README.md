@@ -130,9 +130,9 @@ constructor, with deadlock checking on.
 
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
-If the first check fails, the command explores the one-worker program from its
-actual start. This search stops at a budget of 10,000 states. Exhausting it
-leaves the request open. A worker's view keeps shared fields, its map entries
+The command normally tries the declared invariants first. It can also
+explore the one-worker program from its actual start. This search stops
+at a budget of 10,000 states. A worker's view keeps shared fields, its map entries
 and set members that mention no other worker. The search supplies only a list
 of these views.
 Lean checks all starts and all combinations of the listed views up to the derived
@@ -154,6 +154,20 @@ that view. Seeing a single worker is insufficient. Lean checks the resulting
 predicate for all small states as before. A missing pair needs at most
 two witnesses. The projection lemma preserves both workers' views and
 whether the indices are equal. The replay size is independent of the cutoff.
+
+The replay checks can start with the shared fields of each proposed
+worker view. Every retained state has at least one worker, so Lean can
+take worker zero's view and erase its own entries. The result is a
+view on zero workers. It keeps the fixed keys and the set members that
+mention no worker, even inside a constructor. Starting from these
+views avoids the product of all possible shared fields. Each positive
+size still requires all combinations allowed by the filter.
+
+If the product before adding the first worker exceeds the replay
+budget, the command tries replay first and falls back to the direct
+check if replay fails to close. The size estimate only orders the
+attempts. The CLI recipe `prove-cutoff` exercises this case on a
+[registry](controls/registry.spock) with thirteen channels.
 
 An invariant can need fewer witnesses than a transition. A failure of any
 clause survives in a view containing its witnesses, so Lean checks the clauses
