@@ -86,6 +86,20 @@ def decodeQuant (j : Json) : D Quant := do
   | some q => pure q
   | none => throw s!"unknown Quant {k}"
 
+/-- A character in the dump is one Unicode scalar. -/
+def scalar (v : Json) : D Char := do
+  let [c] := (← str v).toList | throw "expected one character"
+  return c
+
+/- The pinned syntax has a single raw literal slot in patterns. Keep the
+   leading quote as a discriminator followed by the decoded payload. Neither
+   quote can start a fixed-width numeral. Reject collisions even in hand-made
+   graphs, so encoding always recovers the original variant. -/
+private def numericPattern (v : Json) : D PatternKind := do
+  let raw ← str v
+  if raw.startsWith "'" || raw.startsWith "\"" then throw "invalid fixed-width pattern"
+  return .bitVec raw
+
 mutual
   partial def decodeTypeExprKind (k : String) (v : Json) : D TypeExprKind :=
     match k with
@@ -152,7 +166,9 @@ mutual
       | "Wild" => pure .wild
       | "Path" => PatternKind.path <$> decodePath v
       | "Int" => PatternKind.int <$> int v
-      | "BitVec" => PatternKind.bitVec <$> str v
+      | "Char" => return .bitVec ("'" ++ String.singleton (← scalar v))
+      | "Str" => return .bitVec ("\"" ++ (← str v))
+      | "BitVec" => numericPattern v
       | "Bool" => PatternKind.bool <$> bool v
       | "Positional" => do
         let xs ← arr v
@@ -175,9 +191,7 @@ mutual
       | "Bool" => ExprKind.bool <$> bool v
       | "Int" => ExprKind.int <$> int v
       | "Float" => ExprKind.floatLit <$> str v
-      | "Char" =>
-        let [c] := (← str v).toList | throw "expected one character"
-        return .charLit c
+      | "Char" => ExprKind.charLit <$> scalar v
       | "Str" => ExprKind.strLit <$> str v
       | "BitVec" => ExprKind.bitVec <$> str v
       | "Path" => ExprKind.path <$> decodePath v
@@ -464,7 +478,10 @@ mutual
         | .wild => "Wild"
         | .path p => tag "Path" (encPath p)
         | .int n => tag "Int" (jint n)
-        | .bitVec l => tag "BitVec" (.str l)
+        | .bitVec l => match l.toList with
+          | ['\'', c] => tag "Char" (.str (String.singleton c))
+          | '"' :: cs => tag "Str" (.str (String.ofList cs))
+          | _ => tag "BitVec" (.str l)
         | .bool b => tag "Bool" (.bool b)
         | .positional p xs => tag "Positional" (.arr #[encPath p, jlist encPattern xs])
         | .named p fs r => tag "Named" (obj [("path", encPath p),

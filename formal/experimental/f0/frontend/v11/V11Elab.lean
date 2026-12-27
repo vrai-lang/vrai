@@ -496,6 +496,10 @@ def alternatives (rs : List (MatchPat × Locals)) (s : Span) : M (MatchPat × Lo
     Core.match_ input (arms ++ [(.wild, none, .con 0 [])])
   return ({ shape, test := .con 1 (bs.map fun _ => .bind), adapt := some adapt }, bs)
 
+private def charValue (c : Char) : V := .int (Int.ofNat c.toNat)
+
+private def stringValue (cs : List Char) : V := .list (cs.map charValue)
+
 /-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
 def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
   | 0, _, _ => .error .fuel
@@ -565,7 +569,14 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         | some (f, none) => pattern env n t (.mk (.path ⟨[⟨bare x, f.span⟩], f.span⟩) f.span)
         | none => if rest then pure (.plain .wild, []) else no "missing payload field" s
       pure (.con j (rs.map (·.1)), rs.flatMap (·.2))
-    | .bitVec _ => no "pattern" s
+    | .bitVec raw => match raw.toList, t with
+      -- Surface.Json retains the leading quote in the raw pattern slot.
+      | ['\'', c], .char =>
+        if env.ownChar then no "reserved name" s else pure (.plain (.lit (charValue c)), [])
+      | '"' :: cs, .text =>
+        if env.ownChar then no "reserved name" s else pure (.plain (.lit (stringValue cs)), [])
+      | '\'' :: _, _ | '"' :: _, _ => no "pattern type" s
+      | _, _ => no "pattern" s
 
 /-- Bring a pattern's names into scope. The last one bound is local 0. -/
 def bindAll (bs : Locals) (ls : Locals) : Locals := bs.foldl (fun ls b => b :: ls) ls
@@ -1666,10 +1677,10 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       | _ => if env.ownRational then no "reserved name" s else floatLit raw none s
     | .charLit c =>
       if env.ownChar then no "reserved name" s
-      else pure (.lit (.int (Int.ofNat c.toNat)), .char)
+      else pure (.lit (charValue c), .char)
     | .strLit x =>
       if env.ownChar then no "reserved name" s
-      else pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
+      else pure (.lit (stringValue x.toList), .text)
     | .selfValue => match position (· == "self") (ls.map (·.1)) with
       | some i => match nth ls i with
         | some (_, t) => pure (.var i, t)

@@ -17,6 +17,8 @@ EXERCISES = {
     "flag.experimental-struct-lets": ("destructure", "extracted", "A struct let reads the reachable field at 0, 1 and the failing 2."),
     "fair.visits": ("visits", "visits", "Weak fairness forces visits to 0 and 1. The jump cycle visits only 0 and 2."),
     "constrained.fair.visits": ("visits", "bounded", "The constraint excludes the jump to 2. The admitted toggle visits 1. The broken cycle alternates between 0 and -1."),
+    "PatternKind.Char": ("text_patterns", "letter", "The alternatives match a and lowercase lambda. The jump yields uppercase lambda."),
+    "PatternKind.Str": ("text_patterns", "word", "The arms match the empty string and café. The jump drops the accent and falls through."),
 }
 
 
