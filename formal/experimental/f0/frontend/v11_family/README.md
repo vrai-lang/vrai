@@ -623,6 +623,20 @@ The CLI recipe `prove-cutoff` checks a reservation system. Ignoring
 current owners permits a double booking. Disabling returns can leave
 everyone blocked after one reservation.
 
+### Equality of worker sets
+
+A view keeps the membership of each retained worker. For two equal
+sets the resulting lists are equal too, since the worker sets on both
+sides are in strictly increasing order. For unequal sets, one worker
+present in exactly one set witnesses the difference. Lean also checks
+the full population expression `{w for w: Worker}` against the population
+of each view. This argument applies to `==` and `!=` on worker sets.
+The existing evaluation checks still cover faults and gaps.
+
+The CLI recipe `prove-cutoff` checks [release](controls/roll.spock).
+A copy that lets some workers release before everyone confirms
+violates the invariant at two workers.
+
 ### Quantifying over a set of workers
 
 For `all v in self.admitted` or `exists v in self.rejected`, membership

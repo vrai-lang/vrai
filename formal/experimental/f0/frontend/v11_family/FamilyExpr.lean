@@ -389,6 +389,7 @@ def chk : Nat → List Sh → Core → Sh → Bool
     | .match_ e arms => match inf n Γ e with
       | some (.data rows) => rows.all List.isEmpty && arms.all (chkArm (chk n Γ) S)
       | _ => false
+    | everyAtom => S.same (.set .atom)
     | _ => false
 
 /-! ## It is sound -/
@@ -873,6 +874,19 @@ private theorem collect_self {k : Nat} (p : Prog) (env : List V) (d : Core) (dep
     simp only [elements, Res.bind, emit]
   | _ => rfl
 
+theorem population_rel (W : Win N is) :
+    Rel N is (.set .atom) (.list (atoms N)) (.list (atoms is.length)) := by
+  have valid : ∀ M, ValidSet M .atom (atoms M) := by
+    intro M
+    refine ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, fun v m => ⟨rfl, fun n le => ?_⟩⟩
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp m
+    have lt := Nat.lt_of_lt_of_le (List.mem_range.mp hi) le
+    exact ⟨i, i, List.getElem?_range lt, rfl, rfl⟩
+  refine ⟨_, _, rfl, rfl, valid _, valid _, ?_⟩
+  rintro _ _ ⟨j, i, at_, rfl, rfl⟩
+  exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)
+    (List.mem_map.mpr ⟨j, List.mem_range.mpr (List.getElem?_eq_some_iff.mp at_).1, rfl⟩)
+
 theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N is p q Γ n e S
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, S, h => by
@@ -947,6 +961,8 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       obtain ⟨t, vs, ws, rfl, rfl, r⟩ := r
       obtain ⟨rfl, rfl⟩ := enum_empty h.1 r
       exact arms_rel (ev := eval p k) (ev' := eval q k) (env := env) (env' := env') (fun h => see h) t h.2
+    · obtain rfl := same_sh h
+      exact population_rel W
     · cases h
 end
 

@@ -425,5 +425,111 @@ theorem subset_seen (T : Text P fs) {n Γ a b} (whole : s.whole = true)
   exact test_seen (local_of (P := P) whole left le) (moves_change T whole right k le env)
     fun h => moves_change T whole h k le env
 
+/-- Equality of worker sets survives restriction. For inequality,
+keep a worker whose membership differs. The evaluator compares lists,
+so both directions use the canonical order guaranteed for atom sets. -/
+private theorem difference {xs ys : List V} (vx : ValidSet N .atom xs) (vy : ValidSet N .atom ys)
+    (ne : xs ≠ ys) : ∃ i, i < N ∧ ¬(atomV i ∈ xs ↔ atomV i ∈ ys) := by
+  apply Classical.byContradiction
+  intro no
+  apply ne
+  obtain ⟨sx, dx⟩ := vx.1 rfl
+  obtain ⟨sy, dy⟩ := vy.1 rfl
+  refine ascending_ext sx sy fun v => ?_
+  by_cases inside : v ∈ atoms N
+  · obtain ⟨i, hi, rfl⟩ := List.mem_map.mp inside
+    exact Classical.byContradiction fun h => no ⟨i, List.mem_range.mp hi, h⟩
+  exact iff_of_false (fun h => inside (dx _ h)) (fun h => inside (dy _ h))
+
+private theorem same_view {xs ys zs : List V} {is : List Nat}
+    (left : Rel N is (.set .atom) (.list xs) (.list ys))
+    (right : Rel N is (.set .atom) (.list xs) (.list zs)) : ys = zs := by
+  obtain ⟨_, _, ex, ey, _, vy, l⟩ := left
+  obtain ⟨_, _, ex', ez, _, vz, r⟩ := right
+  cases ex; cases ey; cases ex'; cases ez
+  refine ascending_ext (vy.1 rfl).1 (vz.1 rfl).1 fun v => ?_
+  by_cases inside : v ∈ atoms is.length
+  · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp inside
+    have lt := List.mem_range.mp hj
+    have h : Rel N is .atom (atomV is[j]) (atomV j) := ⟨j, _, List.getElem?_eq_getElem lt, rfl, rfl⟩
+    exact (l _ _ h).symm.trans (r _ _ h)
+  exact iff_of_false (fun h => inside ((vy.1 rfl).2 _ h)) (fun h => inside ((vz.1 rfl).2 _ h))
+
+omit [Elems] in
+private theorem with_value {r t : Res V} {P Q : V → V → Prop} {f g : V → Res V}
+    (h : SameR P r t) (k : ∀ x y, r = .ok x → P x y → SameR Q (f x) (g y)) :
+    SameR Q (r.bind f) (t.bind g) := by
+  cases r <;> cases t <;> first | exact h.elim | exact trivial | exact k _ _ rfl h
+
+def eqWidth (positive : Bool) : Wd :=
+  if positive then ⟨some 0, some 1, 0⟩ else ⟨some 1, some 0, 0⟩
+
+private theorem eq_test (positive : Bool)
+    (l : ∀ is vs, Win N is → RelAll N is Γ env vs → SameR (Rel N is (.set .atom)) a (f is vs))
+    (r : ∀ is vs, Win N is → RelAll N is Γ env vs → SameR (Rel N is (.set .atom)) b (g is vs)) :
+    Seen N Γ env ((eqWidth positive).lim (binary (if positive then .eq else .ne) a b)) fun is vs =>
+      SameR (Rel N is .bool) (binary (if positive then .eq else .ne) a b)
+        (binary (if positive then .eq else .ne) (f is vs) (g is vs)) := by
+  have any : ∃ k, (eqWidth positive).lim (binary (if positive then .eq else .ne) a b) = some k := by
+    generalize binary _ a b = v
+    cases positive <;> cases v with
+    | ok v => cases v <;> first | exact ⟨_, rfl⟩ | (rename_i b; cases b <;> exact ⟨_, rfl⟩)
+    | _ => exact ⟨_, rfl⟩
+  obtain ⟨k, hk⟩ := any
+  rw [hk]
+  by_cases both : ∃ xs ys, a = .ok (.list xs) ∧ b = .ok (.list ys) ∧
+      ValidSet N .atom xs ∧ ValidSet N .atom ys ∧ xs ≠ ys
+  · obtain ⟨xs, ys, rfl, rfl, vx, vy, ne⟩ := both
+    obtain ⟨i, hi, miss⟩ := difference vx vy ne
+    have no : (V.list xs).same (.list ys) = false := Bool.eq_false_iff.mpr fun h => ne (V.list.inj (same_iff.mp h))
+    have one : k = 1 := by
+      cases positive
+      · change Wd.lim ⟨some 1, some 0, 0⟩ (.ok (.bool (!(V.list xs).same (.list ys)))) = some k at hk
+        rw [no] at hk
+        exact (Option.some.inj hk).symm
+      · change Wd.lim ⟨some 0, some 1, 0⟩ (.ok (.bool ((V.list xs).same (.list ys)))) = some k at hk
+        rw [no] at hk
+        exact (Option.some.inj hk).symm
+    refine ⟨1, [i], by rw [one], by simp [hi], fun is W sub vs R => ?_⟩
+    obtain ⟨j, at_⟩ := List.mem_iff_getElem?.mp (sub i List.mem_cons_self)
+    have atom : Rel N is .atom (atomV i) (atomV j) := ⟨j, i, at_, rfl, rfl⟩
+    unfold binary
+    refine with_value (l _ _ W R) fun x x' ax left => with_value (r _ _ W R) fun y y' by' right => ?_
+    cases ax; cases by'
+    obtain ⟨_, xs', ex, rfl, _, _, mx⟩ := left
+    obtain ⟨_, ys', ey, rfl, _, _, my⟩ := right
+    cases ex; cases ey
+    have h : (V.list xs').same (.list ys') = false := by
+      apply Bool.eq_false_iff.mpr
+      intro h
+      cases V.list.inj (same_iff.mp h)
+      exact miss ((mx _ _ atom).trans (my _ _ atom).symm)
+    cases positive
+    · exact ⟨true, by rw [no]; rfl, by rw [h]; rfl⟩
+    · exact ⟨false, by rw [no], by rw [h]⟩
+  · refine .always fun is vs W R => ?_
+    unfold binary
+    refine with_value (l _ _ W R) fun x x' ax left => with_value (r _ _ W R) fun y y' by' right => ?_
+    obtain ⟨xs, xs', rfl, rfl, vx, vx', mx⟩ := left
+    obtain ⟨ys, ys', rfl, rfl, vy, vy', my⟩ := right
+    have eq : xs = ys := Classical.byContradiction fun h => both ⟨_, _, ax, by', vx, vy, h⟩
+    subst ys
+    have view : xs' = ys' := same_view (is := is) (xs := xs) ⟨_, _, rfl, rfl, vx, vx', mx⟩ ⟨_, _, rfl, rfl, vy, vy', my⟩
+    subst ys'
+    have yes := same_iff.mpr (show V.list xs = V.list xs from rfl)
+    have yes' := same_iff.mpr (show V.list xs' = V.list xs' from rfl)
+    cases positive
+    · exact ⟨false, by rw [yes]; rfl, by rw [yes']; rfl⟩
+    · exact ⟨true, by rw [yes], by rw [yes']⟩
+
+theorem equality_seen {n Γ a b} (positive : Bool) (left : chk n Γ a (.set .atom) = true)
+    (right : chk n Γ b (.set .atom) = true) {k} (le : n ≤ k) (env) :
+    Seen N Γ env ((eqWidth positive).lim (eval (P N) (k + 1) env (fill N (.op (if positive then .eq else .ne) [a, b]))))
+      fun is vs => SameR (Rel N is .bool)
+        (eval (P N) (k + 1) env (fill N (.op (if positive then .eq else .ne) [a, b])))
+        (eval (P is.length) (k + 1) vs (fill is.length (.op (if positive then .eq else .ne) [a, b]))) := by
+  simp only [eval_binary]
+  exact eq_test positive (fun _ _ W R => chk_rel W left k le _ _ R) fun _ _ W R => chk_rel W right k le _ _ R
+
 end Availability
 end F0.V11.Family

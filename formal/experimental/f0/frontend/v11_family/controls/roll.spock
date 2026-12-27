@@ -1,0 +1,36 @@
+// Release requires confirmation from every worker.
+type Worker;
+
+struct State {
+    ready: Set<Worker>,
+    released: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { ready: {}, released: false }
+    }
+
+    action next(self) -> State {
+        any {
+            any w: Worker {
+                Self { ..self, ready: self.ready | {w} }
+            },
+            {
+                require self.ready == {w for w: Worker};
+                Self { ..self, released: true }
+            },
+        }
+    }
+
+    fn confirmed(self) -> Bool {
+        all w: Worker { self.released ==> w in self.ready }
+    }
+}
+
+model release {
+    type Worker = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::confirmed];
+}
