@@ -123,6 +123,11 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+FUNCTION_NEW = [
+    ("action new() -> Self;", "fn new() -> Self;"),
+    ("action new() -> Bag", "fn new() -> Bag"),
+]
+INLINE_NEW = ("let net = Net::new(); State { n: 0, net }", "State { n: 0, net: Net::new() }")
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -143,6 +148,20 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("trait function constructor", "client", "m", [CLIENT_TRAIT, *FUNCTION_NEW], "safe 2", None),
+    ("inline trait function constructor", "client", "m", [CLIENT_TRAIT, *FUNCTION_NEW, INLINE_NEW],
+     "safe 2", None),
+    ("trait function constructor preserves a violation", "client", "m", [
+        CLIENT_TRAIT, *FUNCTION_NEW, INLINE_NEW, ("self.n <= 1", "self.n == 0")],
+     'violation ["false",1]', None),
+    ("effect function constructor", "client", "m", FUNCTION_NEW,
+     "refused effect operation new is no action", None),
+    ("inline trait function constructor in a step", "client", "m", [
+        CLIENT_TRAIT, *FUNCTION_NEW, (CLIENT_STEP, "State { ..self, net: Net::new() }")],
+     "refused step: net takes an instance", None),
+    ("trait function constructor in a step", "client", "m", [
+        CLIENT_TRAIT, *FUNCTION_NEW, (CLIENT_STEP, "let net = Net::new(); State { ..self, net }")],
+     "refused step: a constructor outside init", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),

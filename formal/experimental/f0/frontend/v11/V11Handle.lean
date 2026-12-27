@@ -178,6 +178,10 @@ def opOf (m : TraitMethod) : Check Op := do
     ensure (s.mode == .move && plain? t == some "Self") s!"operation {m.name.text} returns no Self"
     return ⟨m.name.text, false, false⟩
 
+/-- A plain trait can make a fresh instance with a function. Effects require actions. -/
+def functionCtor (m : TraitMethod) : Bool :=
+  m.kind == .fn && !m.isSpec && m.selfParam.isNone && plain? m.ret == some "Self"
+
 def effectOf (t : TraitItem) : Check Effect := do
   ensure t.typeParams.isEmpty s!"generic effect {t.name.text}"
   ensure t.laws.isEmpty s!"laws of effect {t.name.text}"
@@ -185,6 +189,7 @@ def effectOf (t : TraitItem) : Check Effect := do
   -- Reads do not commit. A plain trait has move rules but no operation marks.
   let mut ops := []
   for m in t.items do
+    if t.keyword == .trait && functionCtor m then continue
     if m.selfParam.any (·.mode == .borrow) then
       ensure (!m.isSpec || m.kind == .fn) s!"spec action {m.name.text}"
     else
@@ -247,6 +252,7 @@ def World.plainTrait? (w : World) (name : String) : Option TraitItem :=
 def World.op? (w : World) (effect op : String) : Option Op := do
   if let some t := w.plainTrait? effect then
     let m ← t.items.find? (·.name.text == op)
+    if functionCtor m then return ⟨m.name.text, true, false⟩
     return ← (opOf m).toOption
   (← w.effects.find? (·.name == effect)).ops.find? (·.name == op)
 
@@ -706,7 +712,12 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
     | some slot =>
-      if let .mk (.field r src) _ := value then
+      if let some (effect, c, xs) := w.maker? value then
+        let some t := w.plainTrait? effect | throw s!"{slot.field} takes an instance"
+        ensure (init && slot.key.isNone && slot.effect == effect &&
+          t.items.any fun m => m.name.text == c.text && functionCtor m) s!"{slot.field} takes an instance"
+        for .mk _ x in xs do s.pure w "an argument" (.expr x)
+      else if let .mk (.field r src) _ := value then
         ensure (!init && s.current r && src.text == slot.field) s!"{slot.field} takes an instance"
         ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
         s := s.moveTrait w slot
@@ -1239,6 +1250,10 @@ def World.tail (w : World) : Nat → Expr → Expr
     let block := fun
       | Block.mk ss e a => Block.mk (ss.flatMap w.stmt) (w.tail n e) a
     .mk (match k with
+      | .struct p ts fs none =>
+        -- finish admitted a call in a slot only for a plain trait function in init.
+        .struct p ts (fs.map fun (f, v) =>
+          (f, if (w.slot? f.text).isSome then v.map w.maker else v)) none
       | .block b => .block (block b)
       | .if_ c t e => .if_ c (block t) (e.map (w.tail n))
       | .match_ e as => .match_ e (as.map fun | .mk p b a => .mk p (w.tail n b) a)
