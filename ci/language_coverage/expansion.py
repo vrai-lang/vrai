@@ -261,6 +261,19 @@ EXERCISES = {
     "FloatOp.Trunc": ("float_math", "float_truncate", "Truncating negative one half gives negative zero. The jump yields negative one."),
     "FloatOp.Sqrt": ("float_math", "float_root", "The roots of one and zero are finite. A negative argument produces NaN."),
     "ClosureStyle.Fn": ("fn_closure", "captures", "The fn predicate captures the limit. It keeps 0 and 1 and drops 2."),
+    "FloatOp.Eq": ("float_order", "float_zero", "Negative zero and positive zero each equal zero. The jump gives one."),
+    "FloatOp.Ne": ("float_order", "float_unequal", "NaN and zero each differ from one. The jump reaches the square root of one."),
+    "FloatOp.TotalEq": ("float_order", "same_bits", "Positive operands give positive zero. Multiplying -1 by zero produces a distinct negative zero."),
+    "FloatOp.Ge": ("float_order", "float_nonnegative", "Positive zero meets the negative-zero bound by equality. Negative one falls below it."),
+    "FloatOp.Gt": ("float_order", "float_positive", "Two and one are positive. The jump reaches zero and fails strict comparison."),
+    "FloatOp.Le": ("float_order", "float_nonpositive", "The comparison admits -1 and zero and rejects one."),
+    "FloatOp.Lt": ("float_order", "float_strict", "The toggle stays below two. Equality breaks the strict bound."),
+    "FloatOp.Nan": ("float_order", "canonical_nan", "The square roots of -3 and -1 both match the NaN constructor. The root of one does not."),
+    "FloatOp.Inf": ("float_order", "positive_infinity", "The first two values are finite. The jump reaches infinity."),
+    "FloatOp.NegInf": ("float_order", "negative_infinity", "Negative finite quotients exceed negative infinity. At zero the quotient equals it."),
+    "FloatOp.IsFinite": ("float_order", "finite_inverse", "Both nonzero denominators give finite quotients. Division by zero produces infinity."),
+    "FloatOp.IsInfinite": ("float_order", "infinite_product", "Products of 120000 and 90000 overflow half precision. The jump gives the finite product 60000."),
+    "FloatOp.IsNan": ("float_order", "invalid_root", "Negative inputs have NaN roots. The jump reaches zero with a defined root."),
 }
 
 
