@@ -774,6 +774,11 @@ the type of the first. In a sequence or set, the inferred element type
 can also specialize a generic call. In `[Ok(missing()), reply]` with
 `reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
 Evaluation stays in source order.
+For an unannotated `if`, a typed arm can determine a generic result in
+the other arm. In `if ready { let l = issue(); Some(l) } else { missing() }`,
+the type of `l` determines the optional payload. The call to `issue` runs
+only when `ready` holds.
+
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method

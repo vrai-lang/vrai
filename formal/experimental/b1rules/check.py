@@ -556,6 +556,37 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         HERE / "toggle.spock",
         ("self.on || 7 / 0 < 1", "self.on in {self.on || 7 / 0 < 1}"),
     ),
+    (
+        "flagMiss",
+        HERE / "toggle.spock",
+        ("self.on || 7 / 0 < 1", "self.on in {false}"),
+    ),
+    (
+        "repeatedStutter",
+        HERE / "toggle.spock",
+        ("Self { ..self, on: self.on }", "any { self, self }"),
+    ),
+    (
+        "drawFalse",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any allow in {false} { Self { ..self, on: allow } }",
+        ),
+    ),
+    (
+        "sameInt",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in {2, 2} { Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "leastRem",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.a % -1 == 0"),
+    ),
     ("calls", HERE / "calls.spock", None),
     (
         "actionIf",

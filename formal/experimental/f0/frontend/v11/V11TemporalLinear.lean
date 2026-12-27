@@ -110,6 +110,13 @@ structure Space where
   number : Std.TreeMap V Nat V.cmp
   next : Out
 
+-- Use full value equality on every hash collision, including large integers.
+private partial def stateHash : V → UInt64
+  | .bool b => hash b
+  | .int z => hash z
+  | .con k vs => vs.foldl (fun h v => mixHash h (stateHash v)) (hash k)
+  | .list vs => vs.foldl (fun h v => mixHash h (stateHash v)) (hash vs.length)
+
 def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.steps c.base) : Option Space := do
   -- Store an input position at each distinct key. The sorted walk
   -- gives its state number without inserting every state a second time.
@@ -120,6 +127,14 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     ranks := ranks.set! i sorted.size
     sorted := sorted.push v
   let number := index.map fun _ i => ranks[i]!
+  -- Resolve step and action targets by value. The ordered tree still
+  -- determines every state number and the order of all certificate rows.
+  let target :=
+    letI : BEq V := ⟨V.same⟩
+    letI : Hashable V := ⟨stateHash⟩
+    let targets := number.foldl (fun m v i => m.insert v i)
+      (Std.HashMap.emptyWithCapacity sorted.size : Std.HashMap V Nat)
+    fun v => targets.get? v
   -- Weak clauses use the same bit for disabled and taken. Strong
   -- clauses use the following bit for taken. Compute both once per clause.
   let clauses := c.fairness.clauses.zipIdx.map fun (k, n) =>
@@ -127,12 +142,12 @@ def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.s
     (k, idle, if k.strong then idle <<< 1 else idle)
   let next ← sorted.mapIdxM fun i v => do
     -- The first edge is the stutter at the rank just assigned to v.
-    let ws := i :: (← (step v).mapM (number.get? ·))
+    let ws := i :: (← (step v).mapM target)
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
     let moves ← clauses.mapM fun (k, idle, taken) => do
       let .ok xs := c.fairness.changes k v | none
       -- Check whether the action is disabled before filtering out missing targets.
-      pure (if xs.isEmpty then idle else 0, taken, xs.filterMap (number.get? ·))
+      pure (if xs.isEmpty then idle else 0, taken, xs.filterMap target)
     pure (ws.map fun w => (w, moves.foldl (init := 0) fun marks (idle, taken, xs) =>
       marks ||| (if xs.contains w then taken else idle))).toArray
   pure ⟨sorted, number, next⟩
