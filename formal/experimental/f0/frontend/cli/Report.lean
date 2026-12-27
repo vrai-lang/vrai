@@ -582,8 +582,8 @@ inductive Evidence where
   | edge
   /-- `map.json`: a trace that ends where a request of `refines` fails. The kernel replays it. -/
   | map
-  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. No closed set of states goes
-      with it. -/
+  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. A watched view
+      also requires a closed set of states. -/
   | lasso
   /-- `miss.json`: the same for a property of the past or a deadline, with the place where it fails. -/
   | miss
@@ -591,7 +591,8 @@ inductive Evidence where
   | exit
   /-- `round.json`: the same for a property that fails on a behavior within the constraints. -/
   | round
-  /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it. -/
+  /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it.
+      A view in either fairness also requires a closed set of states. -/
   | clause
   /-- `orbit.json`: representatives of a closure or a trace, with the renamings between them. -/
   | orbit
