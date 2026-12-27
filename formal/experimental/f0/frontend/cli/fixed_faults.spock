@@ -1,0 +1,36 @@
+// Each operation fits at n = 0 and faults at n = 1.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+
+    fn add(self) -> Bool { 127i8 + self.n.to_i8() == 127i8 }
+    fn sub(self) -> Bool { 0u8 - self.n.to_u8() == 0u8 }
+    fn mul(self) -> Bool {
+        let top = 18446744073709551615u64;
+        top * (1u64 + self.n.to_u64()) == top
+    }
+    fn negate(self) -> Bool { -(0 - 127 - self.n).to_i8() == 127i8 }
+    fn divide(self) -> Bool { (0 - 127 - self.n).to_i8() / -1 == 127i8 }
+    fn residue(self) -> Bool { (0 - 127 - self.n).to_i8() % -1 == 0i8 }
+    fn narrow(self) -> Bool { (127 + self.n).to_u16().to_i8() == 127i8 }
+    fn negative(self) -> Bool { (0 - self.n).to_u8() == 0u8 }
+    fn to_signed(self) -> Bool {
+        let x = 9223372036854775807u64 + self.n.to_u64();
+        x.to_int() == 9223372036854775807
+    }
+    fn shift(self) -> Bool { (1u8 << (7 + self.n).to_u8()) == 128u8 }
+    fn backwards(self) -> Bool { (1i8 >> (0 - self.n).to_i8()) == 1i8 }
+}
+
+model add { init = State::init; next = State::toggle; invariants = [State::add]; }
+model sub { ..add; invariants = [State::sub]; }
+model mul { ..add; invariants = [State::mul]; }
+model negate { ..add; invariants = [State::negate]; }
+model divide { ..add; invariants = [State::divide]; }
+model residue { ..add; invariants = [State::residue]; }
+model narrow { ..add; invariants = [State::narrow]; }
+model negative { ..add; invariants = [State::negative]; }
+model to_signed { ..add; invariants = [State::to_signed]; }
+model shift { ..add; invariants = [State::shift]; }
+model backwards { ..add; invariants = [State::backwards]; }
