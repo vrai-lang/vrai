@@ -181,6 +181,8 @@ under Lean's default heartbeat limit.
 | `FamilySeen` | the common witness and call rules for Boolean and set expressions |
 | `FamilyAvailable` | when removing workers can only enlarge the right side of a subset test |
 | `FamilyRanges` | how a bounded loop can keep its exact interval when a view has fewer workers |
+| `FamilyMembers` | which workers to retain to keep one flat member and how to lift a view member |
+| `FamilyTests` | when a comparison always gives a Boolean on related inputs |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
 | `FamilyWrites` | when an omitted worker's writes leave a view unchanged |
@@ -363,6 +365,27 @@ Lean checks this whenever a set is built or restricted. It checks
 each tuple field against the erased type in order, then proves the
 evaluator's bounds test for the entire set. The `prove-cutoff`
 recipe also tries a stamp below and above the interval.
+
+### Testing members of a stored set
+
+In [tags](controls/tags.spock), a worker may sign an empty slot or
+repeat a signature already there. The tests inspect the two fields
+of each pair. The set relation preserves membership but allows the
+view to visit entries in another order.
+
+For a flat element type, Lean proves that each entry in the view
+comes from an original member. To retain a particular original
+member it suffices to keep its worker fields. The bound adds the
+field counts of a record and takes the maximum across variants.
+
+A separate check requires the test to return the same Boolean on
+every related pair. It covers conditionals, equality and inequality
+on literals, variables and projections from a single constructor.
+If every entry lets the loop continue, every entry in the view does
+too. Otherwise the view can keep one deciding entry. Even if another
+entry stops the loop earlier it gives the same Boolean, since every
+test in the view returns a Boolean. Evaluating the domain can still
+fail, and the original fault and gap rules apply there.
 
 ### Maps indexed by a fixed enumeration
 
