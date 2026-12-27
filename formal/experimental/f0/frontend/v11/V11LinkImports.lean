@@ -203,8 +203,8 @@ def Env.callable (s : Env) (p : Path) : Check Unit := do
   ensure (!s.names.any (·.2 == x.text) || s.scope.unit.symbols.any fun a => a.key == x.text && a.target == x.text)
     ("ambiguous callee " ++ x.text)
 
-/-- A value, or a type in front of a member. -/
-def Env.value (s : Env) (p : Path) : Check Path := do
+/-- A value, or a type in front of a member. A pattern has no `calls`: nothing there is a function. -/
+def Env.value (s : Env) (p : Path) (calls : Bool := true) : Check Path := do
   match p.segments with
   | [x] =>
     if s.locals.contains x.text then return p
@@ -215,11 +215,11 @@ def Env.value (s : Env) (p : Path) : Check Path := do
   | [x, m] =>
     if x.text == "Self" then
       let some owner := s.receiver | throw "unbound Self"
-      return { p with segments := [x, ← s.member owner m true] }
+      return { p with segments := [x, ← s.member owner m calls] }
     if s.params.contains x.text then return p
     if ← s.keepsOwner x.text then return p
   | _ => pure ()
-  s.path (fun a => a.kind == .const || a.kind == .ctor || a.kind == .fn) p
+  s.path (fun a => a.kind == .const || a.kind == .ctor || (calls && a.kind == .fn)) p
 
 /-- What stands in front of `{ .. }`: a struct, or a constructor with named fields. -/
 def Env.record (s : Env) (p : Path) : Check Path := do
@@ -264,10 +264,10 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
         if s.builtin values x.text then return (.mk k a, [])
         if x.text.toList.head?.any Char.isLower then return (.mk k a, [x.text])
         throw ("unresolved name " ++ x.text)
-      return (.mk (.path (← s.value p)) a, [])
+      return (.mk (.path (← s.value p false)) a, [])
     | .positional p ps =>
       let (ps, xs) ← all ps
-      return (.mk (.positional (← s.value p) ps) a, xs)
+      return (.mk (.positional (← s.value p false) ps) a, xs)
     | .named p fs rest =>
       let rs ← fs.mapM fun (x, q) => match q with
         | none => do
