@@ -51,6 +51,18 @@ case in [bound_properties](../../formal/experimental/f0/frontend/cli/exercises/b
 The stranded route preserves the same property while removing one state's exit.
 The same delivery duty is requested in both unmodified retry models.
 
+### Flagged pairs outside the snapshot
+
+The [generic function](generic.spock) pair passes the reached number through
+`keep<T>`. The [ghost field](ghost.spock) pair stores it in `#n`. The
+`_ok` models alternate between 0 and 1. Each `_bad` model reaches 2 on its
+first step, breaking the same invariant.
+
+Both pairs require the flagged build. The default dumper rejects generic
+functions and ghost fields. The matrix validator currently expects a default
+rejection only for the struct let fixture, so these pairs stay outside the
+snapshot. Neither rejection is a counterexample.
+
 ## Refresh
 
 **Language coverage** runs the offline check on pull requests and merge groups.
@@ -67,8 +79,10 @@ requiring a replacement snapshot in advance.
 
 Fixture edits select pairs by entry and imported files.
 Shared harness edits affect every pair. A changed implementation outside this
-directory only gets the fast inventory and controls. The fixture graph has
-one qualified import and both dump profiles must agree on the entire file list.
+directory only gets the fast inventory and controls. Both dump profiles
+must agree on the entire file list, including the second import in the chain
+from `indirect` through `bridge` to `limits`. The shared limit also supplies
+the individual, wildcard, list and renamed imports.
 
 The owner runs the complete matrix on demand with **Run workflow** on
 [Language coverage](../../.github/workflows/language-coverage.yml). There is

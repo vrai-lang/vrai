@@ -1,0 +1,17 @@
+use bridge;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn indirect_bound(self) -> Bool { bridge::allows(self.n) }
+}
+
+model indirect_bound_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::indirect_bound];
+}
+model indirect_bound_bad { ..indirect_bound_ok; next = State::jump; }

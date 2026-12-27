@@ -1,0 +1,29 @@
+fn accept(n: Int) -> Result<Int, Int> { if n <= 1 { Ok(n) } else { Err(n) } }
+fn increment(n: Int) -> Result<Int, Int> { Ok(1 + accept(n)?) }
+
+fn select(n: Int) -> Option<Int> { if n <= 1 { Some(n) } else { None } }
+fn forward(n: Int) -> Option<Int> { let value = select(n)?; Some(value) }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn propagated(self) -> Bool { increment(self.n) == Ok(self.n + 1) }
+    fn optional(self) -> Bool { forward(self.n) == Some(self.n) }
+}
+
+model propagated_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::propagated];
+}
+model propagated_bad { ..propagated_ok; next = State::jump; }
+
+model optional_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::optional];
+}
+model optional_bad { ..optional_ok; next = State::jump; }
