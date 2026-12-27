@@ -2326,3 +2326,117 @@ fn temporal_binders_contribute_to_collection_length_bounds() {
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+#[test]
+fn exact_recursive_counts_preserve_values_eager_errors_and_refusals() {
+    let check = |count: &str, value: &str, expected: i64| {
+        let source = format!(
+            r#"
+            type Item;
+            const N: Int;
+            fn add(x: Int, n: Int) -> Int {{
+                if n == 0 {{ 0 }} else {{ x + add(x, n - 1) }}
+            }}
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 2 }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.x == 2 && add({value}, {count}) == {expected} }}
+            }}
+            model m {{ type Item = {{a, b, c}}; const N = 3; init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() });
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() });
+        (pr.outcome, sym.outcome)
+    };
+    assert_eq!(check("N", "self.x", 6), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let size = "{ i for i: Item }.len()";
+    assert_eq!(check(size, "self.x", 6), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check(size, "self.x", 5);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for (count, value) in [("0", "1 / 0"), ("2", "9223372036854775807")] {
+        let (pr, sym) = check(count, value, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    for count in ["self.x", "-1", "1000000"] {
+        let (pr, sym) = check(count, "0", 0);
+        assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
+
+#[test]
+fn recursive_set_removal_requires_the_chosen_member() {
+    let check = |input: &str, remove: &str, expected: i64| {
+        let source = format!(
+            r#"
+            type Item;
+            const INPUT: Set<Item>;
+            const OTHER: Item;
+            fn count(s: Set<Item>) -> Int {{
+                if s.is_empty() {{ 0 }} else {{
+                    let x = choose i in s {{ true }};
+                    1 + count(s - {{{remove}}})
+                }}
+            }}
+            struct State {{ items: Set<Item> }}
+            impl State {{
+                action init() -> State {{ State {{ items: INPUT }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ count(self.items) == {expected} }}
+            }}
+            model m {{ type Item = {{a,b,c}}; const INPUT = {input}; const OTHER = a; init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() });
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() });
+        (pr.outcome, sym.outcome)
+    };
+    for (set, size) in [("{}", 0), ("{a,c}", 2), ("{a,b,c}", 3)] {
+        assert_eq!(check(set, "x", size), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check("{a,c}", "x", 1);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("{b}", "OTHER", 3);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
+
+#[test]
+fn recursive_range_removal_counts_the_initial_members() {
+    for expected in [3, 2] {
+        let source = format!(
+            r#"
+            type Id = 1..=3;
+            fn count(s: Set<Id>) -> Int {{
+                if s.is_empty() {{ 0 }} else {{
+                    let x = choose i in s {{ true }};
+                    1 + count(s - {{x}})
+                }}
+            }}
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: count(1..=3) }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.x == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        if expected == 3 {
+            assert_eq!((pr, sym), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+        } else {
+            assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+            assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+        }
+    }
+}

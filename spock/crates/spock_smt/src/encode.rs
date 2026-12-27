@@ -431,6 +431,7 @@ struct Encoder<'p> {
     const_checks: Vec<ConstCheck>,
     init_instances: Option<FxHashMap<String, InitInstance>>,
     fresh_id: u32,
+    recursive_calls_left: usize,
     /// Whether `enabled(a)` owes the bounds of the arithmetic `a` evaluates (F0017 §7, VC 4):
     /// set while the obligations of `rankings` are encoded.
     enabled_owes_bounds: bool,
@@ -547,6 +548,7 @@ impl<'p> Encoder<'p> {
             const_checks: Vec::new(),
             init_instances: None,
             fresh_id: 0,
+            recursive_calls_left: 128,
             enabled_owes_bounds: false,
         }
     }
@@ -2907,9 +2909,16 @@ enum ValOrigin {
     TotalMapOnType(Ty),
 }
 
+#[derive(Clone, Copy)]
+enum Countdown {
+    Integer { function: FnId, value: i64 },
+    Set { function: FnId, max_size: usize },
+}
+
 struct ExprCtx<'a, 'p> {
     enc: &'a mut Encoder<'p>,
     locals: &'p [spock_ir::Local],
+    countdown: Option<Countdown>,
     env: FxHashMap<LocalId, String>,
     scope: Vec<ScopeFrame>,
     skolems: Vec<Skolem>,
@@ -2951,6 +2960,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         ExprCtx {
             enc,
             locals,
+            countdown: None,
             env,
             scope: Vec::new(),
             skolems: Vec::new(),
@@ -2978,6 +2988,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         ExprCtx {
             enc,
             locals,
+            countdown: None,
             env,
             scope: Vec::new(),
             skolems: Vec::new(),
@@ -3847,6 +3858,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Builtin(b, args) => self.builtin(*b, args, e.ty, e.span),
             ExprKind::Call(fid, args) => {
                 let callee = &self.enc.p.fns[fid.index()];
+                if callee.recursive
+                    && !self.enc.fn_defined.contains(fid)
+                    && let Some((countdown, arm)) = self.countdown_arm(*fid, args)
+                {
+                    self.enc.recursive_calls_left -= 1;
+                    // Evaluate every actual, even on the base case, and carry its checks.
+                    return self.inline_call_with(*fid, args, |inner, _| {
+                        inner.countdown = Some(countdown);
+                        inner.expr(arm)
+                    });
+                }
                 let mut evaled = Vec::with_capacity(args.len());
                 let mut arg_tok = Vec::with_capacity(args.len());
                 let mut arg_origins = Vec::with_capacity(args.len());
@@ -6257,6 +6279,101 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         Ok(format!("(+ 0 {})", terms.join(" ")))
     }
 
+    /// Specialize a countdown at function entry. The exact
+    /// parameter belongs to this call frame, never to an arbitrary local with
+    /// the same ID in a helper. No approximation at the expansion limit:
+    /// unresolved calls still go through the recursive-function refusal.
+    fn countdown_arm(&self, fid: FnId, args: &[Expr]) -> Option<(Countdown, &'p Expr)> {
+        if self.enc.recursive_calls_left == 0 {
+            return None;
+        }
+        let f = &self.enc.p.fns[fid.index()];
+        let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+        let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return None };
+        if let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind
+            && matches!(rhs.kind, ExprKind::Int(0))
+            && let ExprKind::Local(param) = xs.first()?.kind
+        {
+            let max_size = self.set_countdown(fid, param, args.get(param.index())?, otherwise)?;
+            // Only the last call is known to have an empty input. On earlier
+            // calls keep the actual emptiness test and its evaluation checks.
+            return Some((
+                Countdown::Set { function: fid, max_size },
+                if max_size == 0 { then } else { &f.body },
+            ));
+        }
+        let ExprKind::Local(param) = lhs.kind else { return None };
+        let base = self.eval_const_int(rhs)?;
+        let arg = args.get(param.index())?;
+        let n = if let Some(countdown) = self.countdown {
+            let Countdown::Integer { function, value } = countdown else { return None };
+            let ExprKind::Binary(BinOp::Sub, a, b) = &arg.kind else { return None };
+            if function != fid
+                || !matches!(a.kind, ExprKind::Local(l) if l == param)
+                || !matches!(b.kind, ExprKind::Int(1))
+            {
+                return None;
+            }
+            value.checked_sub(1)?
+        } else if let ExprKind::Builtin(Builtin::Len, xs) = &arg.kind
+            && let ExprKind::SetOf { binders, filter: None, value } = &xs.first()?.kind
+            && let [(id, Domain::Type(t))] = binders.as_slice()
+            && matches!(value.kind, ExprKind::Local(l) if l == *id)
+            && let Type::Def(tid) = self.enc.p.tys[t.index()]
+            && let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind
+        {
+            i64::try_from(names.len()).ok()?
+        } else {
+            self.eval_const_int(arg)?
+        };
+        if !(0..=16).contains(&n.checked_sub(base)?) {
+            return None;
+        }
+        Some((
+            Countdown::Integer { function: fid, value: n },
+            if n == base { then } else { otherwise },
+        ))
+    }
+
+    /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
+    /// A successful choice removes exactly one member. An unsuccessful
+    /// choice still owes the ordinary witness check at that call.
+    fn set_countdown(&self, fid: FnId, param: LocalId, arg: &Expr, step: &Expr) -> Option<usize> {
+        let ExprKind::Let { local, value, .. } = &step.kind else { return None };
+        let ExprKind::Choose { domain, body, .. } = &value.kind else { return None };
+        let Domain::Set(source) = domain.as_ref() else { return None };
+        if !matches!(source.kind, ExprKind::Local(l) if l == param)
+            || !matches!(body.kind, ExprKind::Bool(true))
+        {
+            return None;
+        }
+        if let Some(countdown) = self.countdown {
+            let Countdown::Set { function, max_size } = countdown else { return None };
+            let ExprKind::Binary(BinOp::Diff, s, removed) = &arg.kind else { return None };
+            let ExprKind::Set(items) = &removed.kind else { return None };
+            if function != fid
+                || !matches!(s.kind, ExprKind::Local(l) if l == param)
+                || !matches!(items.as_slice(), [item] if matches!(item.kind, ExprKind::Local(l) if l == *local))
+            {
+                return None;
+            }
+            return max_size.checked_sub(1);
+        }
+        // Only count an exact sort. A declared Range alone is no bound
+        // on an intermediate value. A literal range has exact endpoints.
+        let Type::Set(elem) = self.enc.p.tys[arg.ty.index()] else { return None };
+        if let ExprKind::Builtin(Builtin::RangeSet, endpoints) = &arg.kind {
+            let [lo, hi] = endpoints.as_slice() else { return None };
+            let size =
+                (i128::from(self.eval_const_int(hi)?) - i128::from(self.eval_const_int(lo)?) + 1)
+                    .max(0);
+            return usize::try_from(size).ok().filter(|n| *n <= 8);
+        }
+        let Type::Def(tid) = self.enc.p.tys[elem.index()] else { return None };
+        let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind else { return None };
+        (names.len() <= 8).then_some(names.len())
+    }
+
     fn inline_call_with<F>(
         &mut self,
         fid: FnId,
@@ -6302,6 +6419,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut inner = ExprCtx {
             enc: self.enc,
             locals: &f.locals,
+            countdown: None,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
@@ -6379,6 +6497,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let mut inner = ExprCtx {
             enc: self.enc,
             locals: &f.locals,
+            countdown: None,
             env: inner_env,
             scope: inner_scope,
             skolems: Vec::new(),
