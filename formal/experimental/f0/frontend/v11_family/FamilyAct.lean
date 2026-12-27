@@ -143,6 +143,7 @@ mutual
 def fieldShapes : Sh → List Sh
   | .data rs => .data rs :: rowShapes rs
   | .table s => fieldShapes s
+  | .keyed m s => .data (List.replicate m []) :: fieldShapes s
   | .set s => .set s :: fieldShapes s
   | .bool | .atom => []
 def rowShapes : List (List Sh) → List Sh

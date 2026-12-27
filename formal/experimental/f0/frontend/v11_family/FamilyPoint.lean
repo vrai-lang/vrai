@@ -43,7 +43,7 @@ theorem instance_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     obtain ⟨t, vs, rfl, r⟩ := fields_rel (N := N) at_ (a := 0) h m
     rw [Nat.zero_add]
     exact ⟨t, _, _, rfl, rfl, r⟩
-  | .table _, _, h, _ | .set _, _, h, _ => by cases h
+  | .table _, _, h, _ | .keyed _ _, _, h, _ | .set _, _, h, _ => by cases h
 theorem fields_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     ∀ {rs : List (List Sh)} {a v}, Sh.flatRows rs = true → v ∈ valuesAt 1 a rs →
       ∃ t vs, v = .con (a + t) vs ∧ RelAt N is rs t (fieldsAt i rs t vs) (fieldsAt j rs t vs)
@@ -69,6 +69,7 @@ end
 mutual
 def point (i : Nat) : Sh → V → V
   | .data rs, .con t vs => .con t (pointAt i rs t vs)
+  | .keyed m s, .list xs => .list (tab m fun j => point i s ((find (atomV j) xs).getD default))
   | .table s, .list xs => point i s ((find (atomV i) xs).getD default)
   | .set s, .list xs => .list ((values 1 s).filter fun x => mem (instanceAt i s x) xs)
   | _, v => v
@@ -89,6 +90,15 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
   | .data rs, _, _, o, h => by
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     exact congrArg (V.con t) (pointAt_view W at_ o h)
+  | .keyed m s, _, _, o, h => by
+    obtain ⟨f, g, rfl, rfl, h⟩ := h
+    simp only [point]
+    apply congrArg V.list
+    apply List.map_congr_left
+    intro k hk
+    have hk := List.mem_range.mp hk
+    simp only [tab_from, find_tab (Nat.zero_le k) (by omega : k < 0 + m), Option.getD]
+    rw [point_view W at_ (s := s) o (h k hk)]
   | .table s, _, _, o, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
     have hi := W.small _ (List.mem_of_getElem? at_)

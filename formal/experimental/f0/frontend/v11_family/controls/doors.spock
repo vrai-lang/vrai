@@ -1,0 +1,45 @@
+// Doors are fixed. Guards vary. Any guard may open a door,
+// but each guard needs their own clearance to enter.
+type Guard;
+type Door;
+
+struct State {
+    open: Map<Door, Bool>,
+    clearance: Map<Guard, Bool>,
+    inside: Map<Guard, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            open: { d -> false for d: Door },
+            clearance: { g -> false for g: Guard },
+            inside: { g -> false for g: Guard },
+        }
+    }
+
+    action next(self) -> State {
+        any g: Guard, d: Door {
+            any {
+                Self { ..self, open: self.open.update(d, true) },
+                Self { ..self, clearance: self.clearance.update(g, true) },
+                {
+                    require self.open[d] && self.clearance[g];
+                    Self { ..self, inside: self.inside.update(g, true) }
+                },
+            }
+        }
+    }
+
+    fn cleared(self) -> Bool {
+        all g: Guard { self.inside[g] ==> self.clearance[g] }
+    }
+}
+
+model doors {
+    type Door = {north, south};
+    type Guard = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::cleared];
+}

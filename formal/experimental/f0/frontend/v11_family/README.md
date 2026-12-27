@@ -153,6 +153,25 @@ The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
 
+### Maps indexed by a fixed enumeration
+
+A map keyed by the worker type loses the entries of workers omitted
+from a view. A map keyed by a fixed enumeration keeps every key, in
+constructor order. Lean restricts each entry instead. A one-worker
+view takes the same entry at each fixed key, then takes that worker's
+view of the entry. Extending a view extends the existing entries and
+adds no keys to this map.
+
+The cutoff checker accepts total maps over constructors without
+payloads. It checks the initial list of keys against exactly those
+constructors. For lookups and updates, the key must have the same tag
+in both states and the tag must be in range. Keys of the varying type
+continue to use the worker rule, even if both types have the same size
+in the source.
+
+The CLI recipe `prove-cutoff` varies the number of guards at two doors.
+It rejects a copy in which one guard's clearance lets another through.
+
 ### Choosing from a fixed list
 
 An `any` over a literal list can choose the same value in every view. The

@@ -45,6 +45,9 @@ def main(binary: Path, group: str = "") -> None:
              "require exists k: Job { k in self.issued };"),
             (stages.with_name("palette.spock"), "batch", "Station", "2", "certified",
              "require Base in colors;", "require Base in colors || exists j: Station { self.ready[j] && j != i };"),
+            (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
+             "require self.open[d] && self.clearance[g];",
+             "require self.open[d] && exists h: Guard { self.clearance[h] };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

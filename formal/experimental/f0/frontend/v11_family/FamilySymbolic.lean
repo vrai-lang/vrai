@@ -218,6 +218,7 @@ partial def kdOf : Sh → MetaM Kd
   | .bool => pure .bool
   | .atom => pure .name
   | .table s => return .map (← kdOf s)
+  | .keyed _ _ => throwError "a map with fixed keys has no kind here"
   | .data rows => do
     if rows.all (·.isEmpty) then return .enum rows.length
     let [row] := rows | return .variant
@@ -310,7 +311,7 @@ def layoutOf (new : Parts) (T : String) : MetaM Control.Layout := do
     | _ => []
   return ⟨new.env, new.rows, d, typed.state, integers⟩
 
-/-- Resolve the shape only after checking for fixed keys, which shapeOf rejects. -/
+/-- Resolve the shape after routing fixed keys to the collection checker. -/
 def stateShape (layout : Control.Layout) : MetaM (Sh × Ty) := do
   let shape ← shapeOf layout.env layout.varying 32 layout.state
   return (shape, layout.state)

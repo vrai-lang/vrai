@@ -34,8 +34,11 @@ def shapeOf (env : Env) (d : Nat) : Nat → Ty → MetaM Sh
     | .opt t => return .data [[], [← shapeOf env d n t]]
     | .set t => return .set (← shapeOf env d n t)
     | .map k v => do
-      unless sameTy depth k (.data d) do throwError "a map from another type than the one that varies"
-      pure (.table (← shapeOf env d n v))
+      if sameTy depth k (.data d) then return .table (← shapeOf env d n v)
+      let .data i := k | throwError "a map key outside the worker or fixed enum types"
+      let rows ← ofM "key constructors" (signature env i)
+      unless rows.all List.isEmpty do throwError "a map key with a payload"
+      return .keyed rows.length (← shapeOf env d n v)
     | _ => throwError "the state holds a type that has no shape here"
 
 mutual
@@ -46,6 +49,7 @@ partial def quoteSh : Sh → Lean.Expr
       rows.map fun r => listExpr (mkConst ``Sh) (r.map quoteSh)
   | .set s => mkApp (mkConst ``Sh.set) (quoteSh s)
   | .table s => mkApp (mkConst ``Sh.table) (quoteSh s)
+  | .keyed m s => mkApp2 (mkConst ``Sh.keyed) (mkRawNatLit m) (quoteSh s)
 partial def listExpr (t : Lean.Expr) (es : List Lean.Expr) : Lean.Expr :=
   es.foldr (fun e l => mkApp3 (mkConst ``List.cons [0]) t e l) (mkApp (mkConst ``List.nil [0]) t)
 end
