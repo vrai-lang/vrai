@@ -171,7 +171,9 @@ even when the replay is incomplete. The `prove-cutoff` recipe tests
 this on a registry that publishes after all workers have checked in.
 The checker can also project individual views from the three-worker
 replay. It uses the smaller cutoff only if Lean proves that every
-combination it admits satisfies the same checks.
+combination it admits satisfies the same checks. Lean also checks that
+a tree lookup can accept a worker's view only if that view occurs in
+the tree. This holds regardless of how the proposer ordered the tree.
 
 Lean checks the effect of each alternative separately. For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource

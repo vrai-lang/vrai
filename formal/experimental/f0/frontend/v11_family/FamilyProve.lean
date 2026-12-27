@@ -115,14 +115,14 @@ private def peerTree (entries : Array (V × Nat × Nat)) (start : Nat) : Nat →
 termination_by n => n
 decreasing_by all_goals omega
 
-/-- Project the three-worker replay. A pair can be observed while a third
-worker acts, even when that pair cannot occur in a two-worker execution. -/
-private def pairViews (S : Sh) (states : List V) : Peers := Id.run do
-  let samples := states.map fun s => (List.range 3).map fun i => point i S s
+/-- Index the individual views of a replay. On a larger replay, also
+record which pairs can be observed while another worker acts. -/
+private def indexViews (S : Sh) (k : Nat) (states : List V) : Peers := Id.run do
+  let samples := states.map fun s => (List.range k).map fun i => point i S s
   let mut bits : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for x in xs do
-      unless bits.contains x do bits := bits.insert x (1 <<< bits.size)
+      unless bits.contains x do bits := bits.insert x (if k == 1 then 1 else 1 <<< bits.size)
   let mut masks : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for (x, i) in xs.zipIdx do
@@ -137,7 +137,7 @@ private def quotePeers : Peers → Lean.Expr
 
 private def quoteReplay : Replay → Lean.Expr
   | .invariants => mkConst ``Replay.invariants
-  | .workers xs => mkApp (mkConst ``Replay.workers) (toExpr xs)
+  | .workers rows => mkApp (mkConst ``Replay.workers) (quotePeers rows)
   | .pairs rows => mkApp (mkConst ``Replay.pairs) (quotePeers rows)
 
 /-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/
@@ -310,19 +310,19 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     -- Try the one-worker execution graph. Only the values enter the proof.
     -- Lean still checks all starts, all combinations and all successors.
     let some states := replay 1 | throw id
-    let rows := Replay.workers (states.map (point 0 shape))
+    let rows := Replay.workers (indexViews shape 1 states)
     let some b := width rows | throw id
     let retry := candidate rows
     if let some (count, _) := retry.fails new.init b then
       let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
       let some samples := replay 3 | throw reason
-      let peers := pairViews shape samples
+      let peers := indexViews shape 3 samples
       let pairs := Replay.pairs peers
       let some limit := width pairs | throw reason
       -- A worker can observe an action by a different worker. Try the
       -- individual views from this same replay if they save a witness.
       if b < limit then
-        let singles := Replay.workers peers.keys
+        let singles := Replay.workers peers
         let projected := candidate singles
         if (projected.fails new.init b).isNone then return (singles, b, projected)
       let paired := candidate pairs
