@@ -84,3 +84,13 @@ def linked_parameters(exercise: Exercise) -> None:
             f"const K: Int = {value};\nuse level as inner {{ type T = Int; }}\n"
             "fn bound() -> Int { inner::keep(K) }\n")
     check_bounds()
+
+    # Each Tag and Full belongs to its own parent, just as each T belongs
+    # to a particular instance of level.
+    level.write_text("type T;\nfn keep(x: T) -> T { x }\n")
+    for value, name in enumerate(("low", "high")):
+        (folder / f"{name}.spock").write_text(
+            f"type Tag = Empty | Full;\nconst K: Int = {value};\n"
+            "use level as inner { type T = Tag; }\n"
+            "fn bound() -> Int { if inner::keep(Full) == Full { K } else { 4 } }\n")
+    check_bounds()
