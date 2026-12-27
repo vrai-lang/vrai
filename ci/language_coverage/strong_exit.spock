@@ -1,0 +1,19 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action leave(self) -> State { require self.n == 0; State { n: 1 } }
+    action run(self) -> State { any { self.leave(), self } }
+    fn strong_exit() -> Temporal { strongly_fair(State::leave) }
+}
+
+model strong_exit_ok {
+    init = State::init;
+    next = State::run;
+    fairness = [weakly_fair(State::leave)];
+    properties = [State::strong_exit];
+}
+model strong_exit_bad {
+    init = State::init;
+    next = State::run;
+    properties = [State::strong_exit];
+}
