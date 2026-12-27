@@ -4491,6 +4491,22 @@ theorem verified""").encode()
         lied, _ = self.job("lied", FAIRLY, "cycle", engine=dict(self.exported(FAIRLY, "cycle"), fair=["holds"]))
         assert json.loads((lied / "packet.json").read_text())["failure"] == {
             "fairnessFalse": dict(position=3, index=0, clause=0)}
+        # Split two fair requests. The middle way is the map's root, so it
+        # belongs to neither subtree. It must still be checked exactly as a leaf is.
+        job, inputs = self.job("split-fair", PROCS, "every", engine=self.exported(PROCS, "every"))
+        plan = json.loads((job / "plan.json").read_text())
+        write(job, "plan.json", dict(plan, fairPieces=True, ms=2 * check.PART_SECONDS / check.KERNEL_RATE))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        fair = json.loads((job / "fair.json").read_text())
+        ways = fair["requests"][plan["keeping"][1]]["proof"]["ways"]
+        root = ways[len(ways) // 2]
+        root[1] = [0, root[0]]  # No step can decrease zero.
+        write(job, "fair.json", fair)
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        (job / "Fair1.olean").unlink()
+        self.rejected("invalid way at the split", "Fair1 failed", check.compile_module, self.lean, self.lib, job, "Fair1")
+        assert "(kernel)" in (job / "Fair1.log").read_text()
 
     def fair_corpus(self) -> None:
         """The checks of a closure with many states are modules of their own, one of the corpus here."""

@@ -928,29 +928,28 @@ def keepings(plan: dict) -> dict[str, str]:
 
 
 def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
-    """Check the same lists in pieces. The last piece includes the entire remaining tail."""
+    """Check the full lists in pieces, splitting the maps before flattening them."""
     parts: dict[str, str] = {}
     join = ""
-    width = (plan["states"] + 2**depth - 1) // 2**depth
 
     def split(name: str, rows: str, test: str, d: int, path: str) -> str:
         if not d:
             part = name + "At" + path
             module = "Fair" + path
-            parts[module] = parts.get(module, "") + f"theorem {part} : ({rows}).all ({test}) = true := kernel_rfl%\n"
+            parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := kernel_rfl%\n"
             return part
-        n = width * 2**(d - 1)
-        left = split(name, f"({rows}).take {n}", test, d - 1, path + "0")
-        right = split(name, f"({rows}).drop {n}", test, d - 1, path + "1")
-        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {n} {left} {right})"
+        left = split(name, f"{rows}.split.1", test, d - 1, path + "0")
+        right = split(name, f"{rows}.split.2", test, d - 1, path + "1")
+        return f"(FairPieces.halves (xs := {rows}) (test := {test}) {left} {right})"
 
     for i in range(len(plan["keeping"])):
         for name in ("Here", "Covers", "Images"):
             parts[f"{name}{i}"] = f"theorem {name.lower()}{i} : {KEEPS[name].format(i=i)} := kernel_rfl%\n"
         p = f"kept{i}"
-        ways = split(f"Way{i}", f"{p}.ways.toList", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
-        stations = split(f"Station{i}", f"{p}.stations.toList", f"stationOk fairly entry{i}", depth, "")
-        edges = split(f"Edge{i}", f"{p}.stations.toList", f"FairPieces.edges fairly entry{i} {p}", depth, "")
+        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2", depth, "")
+        rows = f"(FairPieces.rows {p}.stations)"
+        stations = split(f"Station{i}", rows, f"stationOk fairly entry{i}", depth, "")
+        edges = split(f"Edge{i}", rows, f"FairPieces.edges fairly entry{i} {p}", depth, "")
         join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
   exact ⟨kernel_rfl%, {ways}⟩
