@@ -246,11 +246,24 @@ def chkMem (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bo
     | some (.set s) => c a s
     | _ => false
 
+/-- Use a projected field or an operand as a candidate. The full expression
+still has to check at the inferred set shape. -/
+def setHint (i : Core → Option Sh) (a : Core) : Option Sh :=
+  i a <|> match a with
+    | .op _ [x, y] => i x <|> i y
+    | _ => none
+
 def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o : Op) (es : List Core) (S : Sh) : Bool :=
   match o, es, S with
   | .put, [m, k, x], .table s => c m (.table s) && (c k .atom && c x s)
   | .union, [a, b], .set s => c a (.set s) && c b (.set s)
   | .toSet, [a], .set s => c a (.set s)
+  | .isEmpty, [a], .bool => match setHint i a with
+    | some (.set s) => s.whole && c a (.set s)
+    | _ => false
+  | .subset, [a, b], .bool => match setHint i a <|> setHint i b with
+    | some (.set s) => s.whole && (c a (.set s) && c b (.set s))
+    | _ => false
   | .not, [a], .bool => c a .bool
   | .eq, [a, b], .bool | .ne, [a, b], .bool => chkEq c i a b
   | .mem, [a, b], .bool => chkMem c i a b
@@ -402,13 +415,32 @@ private theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
     rw [cmp_eq.mpr rfl] at this
     cases this
 
-private theorem normalized {k s xs} (h : s = Sh.atom → ∀ v ∈ xs, v ∈ atoms k) :
-    ValidSet k s (toSet xs) :=
-  fun e => ⟨distinct_values (toSet_ascending xs), fun v m => h e v (mem_toSet.mp m)⟩
+private theorem fixed_mem (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
+    (a : FixedMembers s xs) (b : FixedMembers s ys)
+    (h : ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)) : ∀ x, x ∈ xs ↔ x ∈ ys :=
+  fun x => ⟨fun m => (h x x (still_rel W (a o x m))).mp m, fun m => (h x x (still_rel W (b o x m))).mpr m⟩
+
+private theorem fixed_lists {s : Sh} (f : s.flat = true) : ∀ {es : List Core} {vs ws},
+    RelAll N is (es.map fun _ => s) vs ws → FixedMembers s vs ∧ FixedMembers s ws
+  | [], _, _, h => by obtain ⟨rfl, rfl⟩ := h; simp [FixedMembers]
+  | _ :: es, _, _, h => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, r, rest⟩ := h
+    obtain ⟨a, b⟩ := fixed_lists f (es := es) rest
+    constructor
+    · intro o
+      exact List.forall_mem_cons.mpr ⟨(rel_still f o r).1, a o⟩
+    · intro o
+      exact List.forall_mem_cons.mpr ⟨(rel_still f o r).2, b o⟩
+
+private theorem normalized {k s xs} (h : s = Sh.atom → ∀ v ∈ xs, v ∈ atoms k)
+    (fixed : FixedMembers s xs) : ValidSet k s (toSet xs) :=
+  ⟨fun e => ⟨distinct_values (toSet_ascending xs), fun v m => h e v (mem_toSet.mp m)⟩,
+   fun o x m => fixed o x (mem_toSet.mp m)⟩
 
 private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s ys) :
     ValidSet k s (toSet (xs ++ ys)) :=
-  normalized fun e v m => (List.mem_append.mp m).elim ((a e).2 v) ((b e).2 v)
+  normalized (fun e v m => (List.mem_append.mp m).elim ((a.1 e).2 v) ((b.1 e).2 v))
+    (fun o v m => (List.mem_append.mp m).elim (a.2 o v) (b.2 o v))
 
 theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
     (ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
@@ -470,8 +502,29 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
   · rename_i a s
     refine one a _ (see h) ?_
     rintro _ _ ⟨xs, ys, rfl, rfl, vx, vy, r⟩
-    exact ⟨_, _, rfl, rfl, normalized (fun e => (vx e).2), normalized (fun e => (vy e).2),
+    exact ⟨_, _, rfl, rfl, normalized (fun e => (vx.1 e).2) vx.2, normalized (fun e => (vy.1 e).2) vy.2,
       fun x y e => by rw [mem_toSet, mem_toSet, r x y e]⟩
+  · rename_i a
+    split at h <;> try cases h
+    have h := Bool.and_eq_true_iff.mp h
+    refine one a _ (see h.2) ?_
+    rintro _ _ ⟨xs, ys, rfl, rfl, vx, vy, r⟩
+    have mem := fixed_mem W h.1 vx.2 vy.2 r
+    have eq : xs.isEmpty = ys.isEmpty := by
+      rw [Bool.eq_iff_iff]
+      simp only [List.isEmpty_iff, List.eq_nil_iff_forall_not_mem, mem]
+    exact ⟨_, rfl, congrArg V.bool eq.symm⟩
+  · rename_i a b
+    split at h <;> try cases h
+    simp only [Bool.and_eq_true] at h
+    refine two a b _ _ (see h.2.1) (see h.2.2) ?_
+    rintro _ _ _ _ ⟨xs, ys, rfl, rfl, vx, vy, r⟩ ⟨xs', ys', rfl, rfl, vx', vy', r'⟩
+    have left := fixed_mem W h.1 vx.2 vy.2 r
+    have right := fixed_mem W h.1 vx'.2 vy'.2 r'
+    have eq : xs.all (mem · xs') = ys.all (mem · ys') := by
+      rw [Bool.eq_iff_iff]
+      simp only [List.all_eq_true, mem_iff, left, right]
+    exact ⟨_, rfl, congrArg V.bool eq.symm⟩
   · rename_i a
     refine one a _ (see h) ?_
     rintro _ _ ⟨b, rfl, rfl⟩
@@ -611,7 +664,8 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
         cases evals (fun e => eval prog k env (fill M e)) es <;> rfl
       rw [run, run]
       refine (evals_each see).bind fun vs ws r => ?_
-      refine ⟨_, _, rfl, rfl, normalized ?_, normalized ?_, fun x y e => ?_⟩
+      obtain ⟨vx, vy⟩ := fixed_lists h.1 r
+      refine ⟨_, _, rfl, rfl, normalized ?_ vx, normalized ?_ vy, fun x y e => ?_⟩
       · rintro rfl; exact (atom_lists W r).1
       · rintro rfl; exact (atom_lists W r).2
       · rw [mem_toSet, mem_toSet, relAll_mem W h.1 r x y e]
@@ -631,7 +685,8 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
       simp only [fill, evalAt, evalStep, evals_fills]
       have items := Bool.and_eq_true_iff.mp h.2
       refine (evals_each fun e he => see (List.all_eq_true.mp items.1 e he)).bind fun vs ws r => ?_
-      refine ⟨vs, ws, rfl, rfl, ?_, ?_, relAll_mem W h.1 r⟩
+      obtain ⟨vx, vy⟩ := fixed_lists h.1 r
+      refine ⟨vs, ws, rfl, rfl, ⟨?_, vx⟩, ⟨?_, vy⟩, relAll_mem W h.1 r⟩
       · rintro rfl; exact ⟨(short_lists items.2 r rfl).1, (atom_lists W r).1⟩
       · rintro rfl; exact ⟨(short_lists items.2 r rfl).2, (atom_lists W r).2⟩
     · simp only [Bool.and_eq_true] at h

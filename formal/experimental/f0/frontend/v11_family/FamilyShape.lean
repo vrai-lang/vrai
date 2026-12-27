@@ -81,12 +81,62 @@ end
 /-- The map with the entry `f i` for each of `n` atoms. -/
 def tab (n : Nat) (f : Nat → V) : List V := (List.range n).map fun i => pairOf (atomV i) (f i)
 
+mutual
+/-- No map and no set inside: a kept value and its view determine each other. -/
+def Sh.flat : Sh → Bool
+  | .bool | .atom => true
+  | .data rows => Sh.flatRows rows
+  | _ => false
+def Sh.flatRows : List (List Sh) → Bool
+  | [] => true
+  | r :: rs => Sh.flatAll r && Sh.flatRows rs
+def Sh.flatAll : List Sh → Bool
+  | [] => true
+  | s :: ss => s.flat && Sh.flatAll ss
+end
+
+mutual
+/-- A value of this shape that mentions no atom, so that it is its own view. A set must be of a flat shape. -/
+def Sh.still : Sh → V → Bool
+  | .bool, v => match v with | .bool _ => true | _ => false
+  | .data rows, v => match v with | .con t vs => Sh.stillAt rows t vs | _ => false
+  | .set s, v => match v with | .list xs => s.flat && xs.all (Sh.still s) | _ => false
+  | _, _ => false
+def Sh.stillAt : List (List Sh) → Nat → List V → Bool
+  | [], _, _ => false
+  | r :: _, 0, vs => Sh.stillAll r vs
+  | _ :: rs, t + 1, vs => Sh.stillAt rs t vs
+def Sh.stillAll : List Sh → List V → Bool
+  | [], vs => vs.isEmpty
+  | s :: ss, vs => match vs with | v :: vs => Sh.still s v && Sh.stillAll ss vs | [] => false
+end
+
+mutual
+/-- A value of this shape has a view whatever atoms are kept: single atoms occur in it only inside a set. -/
+def Sh.whole : Sh → Bool
+  | .bool => true
+  | .atom => false
+  | .data rows => Sh.wholeRows rows
+  | .set s => s.flat
+  | .table s => s.whole
+def Sh.wholeRows : List (List Sh) → Bool
+  | [] => true
+  | r :: rs => Sh.wholeAll r && Sh.wholeRows rs
+def Sh.wholeAll : List Sh → Bool
+  | [] => true
+  | s :: ss => s.whole && Sh.wholeAll ss
+end
+
 /-! ## The view -/
 
+def FixedMembers (s : Sh) (xs : List V) : Prop :=
+  s.whole = true → ∀ x ∈ xs, s.still x = true
+
 /-- Membership alone cannot justify a bound on the length of a set. An atom set
-contains only atoms of this instance, each at most once. -/
+contains only atoms of this instance, each at most once. Fixed sets
+must not contain junk that membership at a related pair would miss. -/
 def ValidSet (N : Nat) (s : Sh) (xs : List V) : Prop :=
-  s = .atom → xs.Nodup ∧ ∀ v ∈ xs, v ∈ atoms N
+  (s = .atom → xs.Nodup ∧ ∀ v ∈ xs, v ∈ atoms N) ∧ FixedMembers s xs
 
 mutual
 def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
@@ -125,20 +175,6 @@ theorem Win.all (N : Nat) : Win N (List.range N) :=
 
 theorem atomV_inj {i j} : atomV i = atomV j ↔ i = j := by
   rw [← cmp_eq, atomV, atomV, Elems.order, ncmp_eq]
-
-mutual
-/-- No map and no set inside: a kept value and its view determine each other. -/
-def Sh.flat : Sh → Bool
-  | .bool | .atom => true
-  | .data rows => Sh.flatRows rows
-  | _ => false
-def Sh.flatRows : List (List Sh) → Bool
-  | [] => true
-  | r :: rs => Sh.flatAll r && Sh.flatRows rs
-def Sh.flatAll : List Sh → Bool
-  | [] => true
-  | s :: ss => s.flat && Sh.flatAll ss
-end
 
 mutual
 theorem rel_eq {N is} (W : Win N is) : ∀ {s : Sh} {x y x' y'}, s.flat = true → Rel N is s x y → Rel N is s x' y' →
@@ -184,20 +220,42 @@ end
 /-! ## Values without atoms -/
 
 mutual
-/-- A value of this shape that mentions no atom, so that it is its own view. A set must be of a flat shape. -/
-def Sh.still : Sh → V → Bool
-  | .bool, v => match v with | .bool _ => true | _ => false
-  | .data rows, v => match v with | .con t vs => Sh.stillAt rows t vs | _ => false
-  | .set s, v => match v with | .list xs => s.flat && xs.all (Sh.still s) | _ => false
-  | _, _ => false
-def Sh.stillAt : List (List Sh) → Nat → List V → Bool
-  | [], _, _ => false
-  | r :: _, 0, vs => Sh.stillAll r vs
-  | _ :: rs, t + 1, vs => Sh.stillAt rs t vs
-def Sh.stillAll : List Sh → List V → Bool
-  | [], vs => vs.isEmpty
-  | s :: ss, vs => match vs with | v :: vs => Sh.still s v && Sh.stillAll ss vs | [] => false
+/-- A flat element with a view for every restriction has no varying fields. -/
+theorem rel_still {N is} : ∀ {s : Sh} {x y}, s.flat = true → s.whole = true → Rel N is s x y →
+    s.still x = true ∧ s.still y = true
+  | .bool, _, _, _, _, h => by obtain ⟨b, rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
+  | .atom, _, _, _, h, _ => by cases h
+  | .table _, _, _, h, _, _ | .set _, _, _, h, _, _ => by cases h
+  | .data rs, _, _, f, o, h => by
+    obtain ⟨t, xs, ys, rfl, rfl, r⟩ := h
+    exact relAt_still (rs := rs) f o r
+theorem relAt_still {N is} : ∀ {rs : List (List Sh)} {t xs ys},
+    Sh.flatRows rs = true → Sh.wholeRows rs = true → RelAt N is rs t xs ys →
+      Sh.stillAt rs t xs = true ∧ Sh.stillAt rs t ys = true
+  | [], _, _, _, _, _, h => h.elim
+  | r :: _, 0, _, _, f, o, h =>
+    relAll_still (ss := r) (Bool.and_eq_true_iff.mp f).1 (Bool.and_eq_true_iff.mp o).1 h
+  | _ :: rs, t + 1, _, _, f, o, h =>
+    relAt_still (rs := rs) (t := t) (Bool.and_eq_true_iff.mp f).2 (Bool.and_eq_true_iff.mp o).2 h
+theorem relAll_still {N is} : ∀ {ss : List Sh} {xs ys},
+    Sh.flatAll ss = true → Sh.wholeAll ss = true → RelAll N is ss xs ys →
+      Sh.stillAll ss xs = true ∧ Sh.stillAll ss ys = true
+  | [], _, _, _, _, h => by obtain ⟨rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
+  | s :: ss, _, _, f, o, h => by
+    obtain ⟨x, y, xs, ys, rfl, rfl, h, t⟩ := h
+    have f := Bool.and_eq_true_iff.mp f
+    have o := Bool.and_eq_true_iff.mp o
+    obtain ⟨a, b⟩ := rel_still (s := s) f.1 o.1 h
+    obtain ⟨c, d⟩ := relAll_still (ss := ss) f.2 o.2 t
+    exact ⟨Bool.and_eq_true_iff.mpr ⟨a, c⟩, Bool.and_eq_true_iff.mpr ⟨b, d⟩⟩
 end
+
+/-- Every fixed element of a set in a view is valid in the full state too. -/
+theorem fixed_members {N is s} {xs : List V} (f : Sh.flat s = true) {ys : List V}
+    (h : ∀ y ∈ ys, ∃ x ∈ xs, Rel N is s x y) : FixedMembers s ys := by
+  intro o y m
+  obtain ⟨x, _, r⟩ := h y m
+  exact (rel_still f o r).2
 
 mutual
 theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true → Rel N is s v v
@@ -211,7 +269,9 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
     rename_i xs
     have h := Bool.and_eq_true_iff.mp h
     have valid : ∀ k, ValidSet k s xs := by
-      rintro k rfl
+      intro k
+      refine ⟨?_, fun _ => List.all_eq_true.mp h.2⟩
+      rintro rfl
       cases xs with
       | nil => simp
       | cons => have := h.2; cases this
@@ -240,22 +300,6 @@ theorem stillAll_rel {N is} (W : Win N is) : ∀ {ss : List Sh} {vs}, Sh.stillAl
 end
 
 /-! ## Every state has a view -/
-
-mutual
-/-- A value of this shape has a view whatever atoms are kept: single atoms occur in it only inside a set. -/
-def Sh.whole : Sh → Bool
-  | .bool => true
-  | .atom => false
-  | .data rows => Sh.wholeRows rows
-  | .set s => s.flat
-  | .table s => s.whole
-def Sh.wholeRows : List (List Sh) → Bool
-  | [] => true
-  | r :: rs => Sh.wholeAll r && Sh.wholeRows rs
-def Sh.wholeAll : List Sh → Bool
-  | [] => true
-  | s :: ss => s.whole && Sh.wholeAll ss
-end
 
 def subs {α} : List α → List (List α)
   | [] => [[]]
@@ -345,8 +389,8 @@ theorem tab_inj {n f g} (h : tab n f = tab n g) : ∀ i, i < n → f i = g i := 
   have := congrArg (·[i]?) h
   simpa [tab, List.getElem?_map, List.getElem?_range hi, pairOf] using this
 
-theorem valid_filter (k : Nat) (s : Sh) (p : V → Bool) : ValidSet k s ((values k s).filter p) := by
-  rintro rfl
+private theorem atom_filter (k : Nat) (p : V → Bool) :
+    ((atoms k).filter p).Nodup ∧ ∀ v ∈ (atoms k).filter p, v ∈ atoms k := by
   have nd : (atoms k).Nodup :=
     List.nodup_range.map atomV fun _ _ ne e => ne (atomV_inj.mp e)
   exact ⟨nd.filter _, fun _ m => (List.mem_filter.mp m).1⟩
@@ -367,9 +411,12 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
     obtain ⟨xs, _, rfl, _, vx, _⟩ := h
     classical
     refine ⟨.list ((values is.length s).filter fun y => decide (∃ x ∈ xs, Rel N is s x y)), ?_,
-      xs, _, rfl, rfl, vx, valid_filter _ _ _, ?_⟩
+      xs, _, rfl, rfl, vx, ⟨?_, ?_⟩, ?_⟩
     · simp only [values, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
+    · rintro rfl; exact atom_filter _ _
+    · exact fixed_members (N := N) (is := is) (xs := xs) o fun _ m =>
+        of_decide_eq_true (List.mem_filter.mp m).2
     · intro x y r
       simp only [List.mem_filter, decide_eq_true_eq]
       constructor
@@ -505,11 +552,18 @@ theorem mem_entries {f : V → List V} {g h : Nat → V} : ∀ {js : List Nat}, 
     simp only [List.map_cons, pairOf, entries, List.mem_flatMap, List.mem_map]
     exact ⟨g j, k j (by simp), _, mem_entries fun j m => k j (List.mem_cons_of_mem _ m), rfl⟩
 
-private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool) :
+private theorem valid_ext {k s ys} (h : ValidSet k s ys) (p : V → Bool)
+    (fixed : ∀ y, p y = true → s.whole = true → s.still y = true) :
     ValidSet (k + 1) s (ys.filter (s.holds k) ++ ((values (k + 1) s).filter (!s.holds k ·)).filter p) := by
+  refine ⟨?_, ?_⟩
+  case refine_2 =>
+    intro o v m
+    rcases List.mem_append.mp m with old | new
+    · exact h.2 o _ (List.mem_filter.mp old).1
+    · exact fixed _ (List.mem_filter.mp new).2 o
   rintro rfl
-  obtain ⟨old, ho⟩ := h rfl
-  obtain ⟨new, hn⟩ := valid_filter (k + 1) .atom (!Sh.holds k .atom ·) rfl
+  obtain ⟨old, ho⟩ := h.1 rfl
+  obtain ⟨new, hn⟩ := atom_filter (k + 1) (!Sh.holds k .atom ·)
   constructor
   · refine List.nodup_append.mpr ⟨old.filter _, new.filter _, ?_⟩
     rintro a ha _ hb rfl
@@ -543,7 +597,9 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
     · simp only [ext, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
     · rw [List.length_append, List.length_singleton]
-      exact valid_ext vy _
+      refine valid_ext vy _ fun y e whole => ?_
+      obtain ⟨x, _, rel⟩ := of_decide_eq_true e
+      exact (rel_still (s := s) o whole rel).2
     · have old := fun b => h x y (holds_rel r b)
       have val := rel_values o r
       rw [List.length_append] at val

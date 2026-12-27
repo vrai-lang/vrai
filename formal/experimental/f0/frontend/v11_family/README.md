@@ -169,6 +169,19 @@ The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
 
+### Testing sets of fixed values
+
+A terminal can hold a set of badges whose type stays fixed as terminals
+vary. Lean checks that every member of each set has a valid fixed shape.
+Each such member relates to itself, so the view of a retained terminal
+has exactly the same members. Emptiness and subset tests therefore need
+no extra worker. This argument uses membership only, independently of
+order and duplicates. It does not apply to sets of terminals.
+
+The CLI recipe `prove-cutoff` checks the invariant that every badge used
+at a terminal was issued there. Letting one terminal use a badge issued
+at another breaks that invariant with two terminals.
+
 ### Matching a local enum
 
 A view keeps the constructor tag of an enum with no payloads. For an expression
