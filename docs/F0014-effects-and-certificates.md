@@ -75,6 +75,11 @@ For both effects and plain traits, a declared `&self` read borrows the current i
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
 
+The experimental f0 reader accepts a plain trait method call through an
+`if` or `match` receiver when all arms move the same unkeyed instance.
+It checks each arm from the incoming state and records one move. The
+arms must return the receiver directly, without statements or new bindings.
+
 A client action in experimental f0 can bind the state returned by another
 action, alone or paired with data. Binding the whole state moves every
 instance to the new name. Earlier names can still supply data fields. Only
