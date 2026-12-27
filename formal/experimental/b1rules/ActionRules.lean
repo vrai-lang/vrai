@@ -254,6 +254,28 @@ theorem chooseFlags {x : Ident} {p q r i j k a b u sp}
     · exact (one false).join ((one true).join (empty false))
     · exact (one true).join (empty false)
 
+theorem drawFlag {x : Ident} {p q r i k u sp} {a : Bool}
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.flag⟩ = some (⟨x.text,x.span,.flag⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.flag⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [setBinder x p q r k [.mk (.bool a) i]] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.singleton (Flat.raw (.mk (.bool a) i))) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
+    have lit : Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.bool a) i)) .bool :=
+      .piece (.raw (t := .scalar .bool) rfl rfl (.bool a (.inl rfl)))
+    exact ⟨.over _ (.singleton lit) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one := go (rel.enter step (.flag a) .flag (.inl rfl) []) (n+3) (by omega) depth
+    cases a <;> exact one.join (empty false)
+
 theorem drawInteger {x : Ident} {p q r i k u sp} {a : Int} (fit : Lex.fits a = true)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
     (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))

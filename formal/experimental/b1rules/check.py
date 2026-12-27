@@ -75,6 +75,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "flagDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any allow in {true} { require self.on && allow || 7 / 0 < 1; self }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

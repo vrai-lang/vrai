@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def flagDraw : Graph := graph% "flagDraw"
+def flagDrawCtx := ((ready flagDraw "toggle").get (by decide +kernel)).1
+
+theorem flagDraw_translates : Translates flagDraw "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagDraw "toggle").get (by decide +kernel)) (by rfl')
+theorem flagDraw_masked : SourceSem.step flagDrawCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem flagDraw_fault : SourceSem.step flagDrawCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def intChoice : Graph := graph% "intChoice"
 def intChoiceCtx := ((ready intChoice "toggle").get (by decide +kernel)).1
 
