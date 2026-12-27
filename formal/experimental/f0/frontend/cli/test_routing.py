@@ -877,11 +877,17 @@ class Imports(unittest.TestCase):
 
 class SlotBatching(unittest.TestCase):
     def test_split_keeps_every_slice_and_step_in_the_final_imports(self) -> None:
+        self.check_split(temporal=False)
+
+    def test_split_keeps_product_data_and_joins_only_successful_closure_parts(self) -> None:
+        self.check_split(temporal=True)
+
+    def check_split(self, temporal: bool) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         plan = dict(route="slots", depth=4, safe=True, composed=False, steps=True, listedSteps=True,
-                    maps=False, past=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    maps=temporal, past=False, constrained=False, behavior=False, fair=False, temporal=temporal,
                     branching=False, chances=False, confined=False, forked=False, unlikely=False,
-                    forks=[], odds=[], holding=[], within=[], recalled=[])
+                    forks=[], odds=[], holding=["4.0"] if temporal else [], within=[], recalled=[])
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp)
             (job / "plan.json").write_text(json.dumps(plan))
@@ -890,7 +896,7 @@ class SlotBatching(unittest.TestCase):
 
             def compile_part(lean: Path, lib: Path, where: Path, name: str, *, charge: None = None) -> float:
                 text = (where / f"{name}.lean").read_text()
-                if 'slots_0001.json' in text and text.count("heldslice") > 1:
+                if 'slots_0001.json' in text and text.count("alongslice" if temporal else "heldslice") > 1:
                     refused.add(name)
                     raise check["Refusal"]("resource limit")
                 return 0.5
@@ -904,10 +910,18 @@ class SlotBatching(unittest.TestCase):
             for name in refused:
                 self.assertNotIn(name, imports)
                 self.assertNotIn(f"{name}.lean", inputs)
+            if temporal:
+                joined = [line.split()[1] for line in inputs["Product0.lean"].decode().splitlines()
+                          if line.startswith("import Part")]
+                self.assertCountEqual(joined, imports)
+                for part in joined:
+                    self.assertIn(b"import Product0Data\n", inputs[f"{part}.lean"])
             bodies = "".join(inputs[f"{name}.lean"].decode() for name in imports)
             for path in check["turns"](4):
-                self.assertEqual(bodies.count(f'slice "slots_{path}.json" "{path}"'), 1)
-                self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
+                verb = "alongslice paired" if temporal else "slice"
+                self.assertEqual(bodies.count(f'{verb} "slots_{path}.json" "{path}"'), 1)
+                if not temporal:
+                    self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
 
 
 class AssumptionBatching(unittest.TestCase):

@@ -3771,9 +3771,33 @@ theorem verified""").encode()
         self.rejected("a copy of holdsT_each", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
         assert "missing proof dependency F0.V11.holdsT_each" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
+        # The joined reduction must still inspect the final successor and way.
+        slots = job / "slots_11.json"
+        original = slots.read_bytes()
+        hints = json.loads(original)
+        hints["slots"][-1].pop()
+        slots.write_text(json.dumps(hints))
+        (job / "Part11.olean").unlink()
+        self.rejected("missing final successor", "Part11 failed",
+                      check.compile_module, self.lean, self.lib, job, "Part11")
+        assert "(kernel)" in (job / "Part11.log").read_text() and not (job / "Part11.olean").exists()
+        slots.write_bytes(original)
+        check.compile_module(self.lean, self.lib, job, "Part11")
+
+        proof["nodes"] = nodes
+        ways = proof["ways"]
+        assert len(ways) == plan["states"]
+        proof["ways"] = ways[:-1]
+        (job / "temporal.json").write_text(json.dumps(temporal))
+        check.compile_module(self.lean, self.lib, job, "Product0Data")
+        (job / "Part11.olean").unlink()
+        self.rejected("missing final way", "Part11 failed",
+                      check.compile_module, self.lean, self.lib, job, "Part11")
+        assert "(kernel)" in (job / "Part11.log").read_text() and not (job / "Part11.olean").exists()
+        proof["ways"] = ways
+
         # A failed arc can only be ignored for an impossible target guess.
         # Keep every start and deny every arc, including the viable ones.
-        proof["nodes"] = nodes
         proof["empty"] = ["done"]
         (job / "temporal.json").write_text(json.dumps(temporal))
         check.compile_module(self.lean, self.lib, job, "Product0Data")
