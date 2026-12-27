@@ -63,8 +63,9 @@ Every number is in `policy.py`, the same for each request, and `DIGEST` binds th
 1. The declared invariants, as they are.
 2. Try an immediate proof first. Every start, or every triggering state for a recurring obligation, must
    already be at the goal if its premise holds. Otherwise try ranks over the whole invariant.
-   For a conditional eventuality or `leads_to`, also try its premise when every atom in it
-   names a source predicate. Predicates written inline have indices local to the property, outside the source table.
+   For a conditional eventuality or `leads_to`, also try its premise. For an inline atom the writer
+   copies the predicate body from that property's table. Both the predicate and the proposed region
+   take the state in variable 0. Calls in the body must still link in the hint.
 3. The rank is zero, then each quantity that the guards and updates suggest, then sums of two of them (`terms.py` has the rules). With the
    weight 16 the sum is an ordered pair: the second quantity may rise by up to 15 when the first one falls.
 4. For each rank and region, try each clause of the fairness. When rank zero fails enabledness, drop that clause
@@ -79,6 +80,10 @@ The premise is a guess. The writer links the predicates of the selected property
 The kernel checks entry against the original formula at starts for an implication, or at every invariant state for
 `leads_to`. Every step before the goal must either reach it or preserve the region and the rank order. A premise that
 can become false before the goal may fail this check even when the property is true.
+
+In [the timer control](controls/parked.spock), the first inline predicate of one property asks whether
+the timer is running and the first of another asks whether it is parked. The two slots have the same
+number. Both proofs must work together. A timer that can pause before finishing breaks the response.
 
 A branch that rational arithmetic leaves open may be impossible over the integers. For instance, a terminal state
 can force twice a quotient to be one. After other attempts fail, `ProgressSplit.lean` uses the interval bounds of
@@ -306,4 +311,3 @@ These run in `..`. Hosted they are the suites `progress_auto`, which measures an
 - `ddmin` does not need more time. Its `best` starts as `[0, 1, 2, 3]`, and the certificate writer has cells only for the integers 1 to 8 in a
   sequence, so the start does not fit. The writer asked for ever whether 0 is at least 1, until `landing` in `v11_sym/SymHint.lean` was
   repaired. Now it stops there. A cell for 0 would change existing certificates, so there is none for now.
-- Inline premises have property-local slots. To use those as regions the writer would have to link their bodies as well.

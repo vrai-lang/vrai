@@ -105,14 +105,17 @@ theorem eq_ok {p : Prog} {n env a b} (h : eval p (n + 1) env (.op .eq [a, b]) = 
 
 /-! ## Formulas about one state -/
 
-/-- The formula as an expression over the program of its atoms, on the state in variable `i`. -/
-def coreAt (i : Nat) : Form Nat → Core
-  | .atom a => .call a [.var i]
-  | .not p => .op .not [coreAt i p]
-  | .and p q => .ite (coreAt i p) (coreAt i q) (.lit (.bool false))
-  | .or p q => .ite (coreAt i p) (.lit (.bool true)) (coreAt i q)
-  | .implies p q => .ite (coreAt i p) (coreAt i q) (.lit (.bool true))
+/-- The expression for a state formula, given the expression for each atom. -/
+def coreWith (atom : Nat → Core) : Form Nat → Core
+  | .atom a => atom a
+  | .not p => .op .not [coreWith atom p]
+  | .and p q => .ite (coreWith atom p) (coreWith atom q) (.lit (.bool false))
+  | .or p q => .ite (coreWith atom p) (.lit (.bool true)) (coreWith atom q)
+  | .implies p q => .ite (coreWith atom p) (coreWith atom q) (.lit (.bool true))
   | .always _ | .eventually _ | .leadsTo _ _ => .unused
+
+/-- The formula as an expression over the program of its atoms, on the state in variable `i`. -/
+def coreAt (i : Nat) : Form Nat → Core := coreWith fun a => .call a [.var i]
 
 /-- The formula holds at a state. An atom that faults is not true, as in `JudgedT.Sat`. -/
 def At (j : JudgedT) (p : Form Nat) (v : V) : Prop := p.Sat (fun i v => j.truth i v = .ok true) (fun _ => v) 0

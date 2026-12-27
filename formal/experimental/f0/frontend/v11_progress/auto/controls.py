@@ -57,7 +57,7 @@ def guarded(paths: dict[str, Path], file: str, entry: str, model: str) -> str:
     """Ask only the source, including for queue, which also has a hand-written proposal elsewhere."""
     label = f"{file}::{model}"
     run, record = attempt(paths, entry, model, file)
-    if model == "holds":
+    if model in ("holds", "inline"):
         need(record["outcome"] == "won", f"{label}: {record}")
         return f"won\t{label} after {record['guesses']} guesses"
     need(record["outcome"] == "open" and record["blame"] in ("enabledness", "descent"), f"{label}: {record}")
@@ -273,7 +273,7 @@ def main() -> None:
     for file, entry, models in (
         ("queue", f"{HERE.parent.relative_to(auto['prove']['ROOT'])}/controls/queue.spock",
          ("holds", "escaping", "blocked", "raising", "unfair")),
-        ("parked", f"{PLACE}/parked.spock", ("holds", "escaping")),
+        ("parked", f"{PLACE}/parked.spock", ("holds", "escaping", "inline", "interrupted")),
         ("stride", f"{PLACE}/stride.spock", ("holds", "escaping")),
         ("shipment", f"{PLACE}/shipment.spock", ("holds", "stalled", "initially")),
     ):
