@@ -1177,11 +1177,12 @@ fn build_tasks(
         enc.abstract_sorts.is_empty() && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
     // Save the typed pre-state before adding constraints and induction hypotheses.
     // Bound this extra attempt. Session::reset restores the ordinary query timeout.
-    let fast_pre =
+    let fast_limit =
         (options.solver == Solver::Z3 && !options.timeout.is_zero() && type_pre).then(|| {
             let ms = options.timeout.as_millis().clamp(1, 500);
-            format!("(set-option :timeout {ms})\n{pre_block}")
+            format!("(set-option :timeout {ms})\n")
         });
+    let fast_pre = fast_limit.as_ref().map(|limit| format!("{limit}{pre_block}"));
     // `pre_block` without the constraints, for the `relaxed` queries.
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
@@ -1595,6 +1596,16 @@ fn build_tasks(
         {
             let goal = ev.simple_smt.as_ref().unwrap_or(&ev.smt);
             bodies.insert(0, format!("{pre}{step}(assert (not {goal}))\n"));
+        }
+        // A defined pre-state read establishes key presence. Dropping those
+        // facts can leave Z3 searching for a quantified array model before
+        // it sees an immediate contradiction. Try the complete evaluation
+        // first, with the same short cap. Only UNSAT can discharge it here.
+        if has_pre_wd
+            && ev.reason == crate::encode::MAP_KEY_MISSING
+            && let Some(limit) = &fast_limit
+        {
+            bodies.insert(0, format!("{limit}{full}(assert (not {}))\n", ev.smt));
         }
         bodies
     };

@@ -147,6 +147,38 @@ model partial { init = State::partial; next = State::next; invariants = [State::
 }
 
 #[test]
+fn pre_state_map_reads_do_not_establish_post_state_membership() {
+    let spec = r#"
+struct State { data: Map<Int, Int> }
+impl State {
+    action init() -> State { State { data: {1 -> 7, 2 -> 7} } }
+    action keep(self) -> State { State { data: {1 -> self.data[2], 2 -> self.data[1]} } }
+    action drop_key(self) -> State { State { data: {1 -> self.data[1]} } }
+    action change(self) -> State { State { data: {1 -> self.data[1], 2 -> 8} } }
+    fn equal(self) -> Bool { all k in 1..=2 { self.data[k] == 7 } }
+}
+model good { init = State::init; next = State::keep; invariants = [State::equal]; deadlock = false; }
+model missing { ..good; next = State::drop_key; }
+model changed { ..good; next = State::change; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(spec, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    for (model, kind) in
+        [("missing", ObligationKind::WellDefined), ("changed", ObligationKind::StepInductive)]
+    {
+        let report = prove(&load_inline(spec, Some(model)), &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind
+                    && f.label.contains("State::equal")
+                    && f.cti.pre.is_some() && f.cti.post.is_some())),
+            "{model} {report:?}"
+        );
+    }
+}
+
+#[test]
 fn record_payload_can_require_a_noninitial_atom() {
     let source = r#"
 type Key;

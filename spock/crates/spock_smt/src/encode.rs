@@ -53,7 +53,7 @@ impl Skolem {
     }
 }
 
-const MAP_KEY_MISSING: &str = "the key isn't in the map";
+pub(crate) const MAP_KEY_MISSING: &str = "the key isn't in the map";
 
 /// A well-definedness obligation emitted for a partial operation (`div`, `rem`, `slice`, etc.).
 #[derive(Debug, Clone)]
