@@ -43,7 +43,7 @@ structure Env where
   disordered : List Nat := []
   /-- The source declares `Ok` or `Err`. Then there is no built-in `Result`. See `unreserved`. -/
   ownOk : Bool := false
-  /-- The source has its own type `Char`. Then there are no characters or strings. -/
+  /-- The source alias owns the name `Char`, including in qualified calls. -/
   ownChar : Bool := false
   /-- The source has its own struct `Rational`. Then there are no built-in rationals. -/
   ownRational : Bool := false
@@ -236,7 +236,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "Nat" => pure .nat
         | "Rational" => pure .rat
         | "Char" => pure .char
-        | "String" => if env.ownChar then no "reserved name" s else pure .text
+        | "String" => pure .text
         | "f8" => pure (.float 8)
         | "f16" => pure (.float 16)
         | "f32" => pure (.float 32)
@@ -1180,7 +1180,6 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     if env.ownChar then no "reserved name" s
     return (TextCore.fromCode (← r.check ls .int a), .opt .char)
   | ["String", "from_chars"], [a] => do
-    if env.ownChar then no "reserved name" s
     return (← r.check ls (.seq .char) a, .text)
   | ["Rational", "new"], [a, b] => do
     if env.ownRational then no "reserved name" s
@@ -1679,11 +1678,9 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       | some (.float w) => floatLit raw (some w) s
       | _ => if env.ownRational then no "reserved name" s else floatLit raw none s
     | .charLit c =>
-      if env.ownChar then no "reserved name" s
-      else pure (.lit (.int (Int.ofNat c.toNat)), .char)
+      pure (.lit (.int (Int.ofNat c.toNat)), .char)
     | .strLit x =>
-      if env.ownChar then no "reserved name" s
-      else pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
+      pure (.lit (.list (x.toList.map fun c => .int (Int.ofNat c.toNat))), .text)
     | .selfValue => match position (· == "self") (ls.map (·.1)) with
       | some i => match nth ls i with
         | some (_, t) => pure (.var i, t)
@@ -1932,9 +1929,9 @@ def builtinNames : List String :=
 that no lookup has to decide between the two.
 
 A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
-both meanings then live side by side: the expected type decides, and `Rational::new` is always the
-built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
-string or a built-in rational is refused where it does. -/
+a declared type owns its namespace. A local `Char` alias does not change the types of character
+or string literals. Here a source that also reaches a `Result` beside its own constructors or a
+built-in rational beside its own `Rational` is refused where it does. -/
 def unreserved (env : Env) (consts : List String) : M Env := do
   let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)

@@ -686,6 +686,12 @@ internal list order compares lengths first. Only the byte operations encode
 UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
 including surrogates.
 
+In the experimental reader, an alias such as `type Char = 0..SIZE;` names
+the range in type annotations. Character literals remain Unicode scalars
+and indexing a string still produces a character. `String::from_chars`
+takes a sequence of those characters. The alias owns the qualified name
+`Char`, so the reader refuses `Char::from_code` in that scope.
+
 In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
 the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
 zero for the empty string. Each recursive call drops one scalar. This
