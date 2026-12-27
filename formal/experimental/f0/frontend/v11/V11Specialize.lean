@@ -1159,7 +1159,13 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .index a b => do pure (.index (← sub a) (← sub b))
       | .unary o e => do pure (.unary o (← sub e))
       | .binary o a b => do
-        let h := match o with | .and | .or | .implies => some Ty.bool | _ => none
+        -- As in Rec.binary, subtraction and intersection can discard
+        -- negative elements before the result crosses a Nat boundary.
+        let h := match o, hint with
+          | .and, _ | .or, _ | .implies, _ => some Ty.bool
+          | .concat, some (.seq _) | .union, some (.set _) => hint
+          | .sub, some (.set _) | .intersect, some (.set _) => hint.map probe
+          | _, _ => none
         pure (.binary o (← go c ls h a) (← go c ls h b))
       | .range a b i => do pure (.range (← sub a) (← sub b) i)
       | .if_ a t e => do pure (.if_ (← go c ls (some .bool) a) (← body go c ls hint t) (← e.mapM (go c ls hint)))

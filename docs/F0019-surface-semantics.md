@@ -682,6 +682,11 @@ For example, appending `missing<T>() -> Option<T>` to a sequence of
 optional integers determines `T` as `Int`. The ordinary argument and
 storage checks still apply.
 
+The result type of sequence concatenation or a set operation also
+guides generic calls in its operands. For a result of type `Set<Nat>`,
+difference and intersection can discard negative elements. The result
+must still contain only natural numbers.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
