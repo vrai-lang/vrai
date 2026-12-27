@@ -807,6 +807,26 @@ def Rec.arguments (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnIt
 
 def result (env : Env) (owner : String) (f : FnItem) : M Ty := typeOf { env with owner } depth f.ret
 
+/-- A declared self occupies the first argument of a qualified call. -/
+private def Rec.pathArgs (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnItem)
+    (args : List Expr) (s : Span) (why : String) : M (List Core) := do
+  if f.selfParam.isSome then
+    let some d := declAt env owner | no why s
+    let recv :: rest := args | no why s
+    let c ← r.check ls (.data d) recv
+    pure (c :: (← r.arguments env owner ls f rest s))
+  else r.arguments env owner ls f args s
+
+/-- With no self, a dot receiver fills the first explicit parameter.
+Spock's method_args checks its exact type before the trailing arguments. -/
+private def Rec.dotArgs (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnItem)
+    (t : Ty) (args : List Expr) (s : Span) (why : String) : M (List Core) := do
+  let trailing ← if f.selfParam.isSome then pure f else do
+    let .mk _ ty _ :: rest := f.params | no why s
+    unless sameTy depth t (← typeOf { env with owner } depth ty) do no why s
+    pure { f with params := rest }
+  r.arguments env owner ls trailing args s
+
 /-- An action call: a method, an associated action or a free action. -/
 def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act × Ty))
   | .mk (.method recv m args) s => do
@@ -815,13 +835,7 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     let .data d := t | return none
     let some (owner, _) := nth env.decls d | return none
     let some (i, f) := callable env.acts owner m.text | return none
-    -- In dot syntax the receiver can fill the first explicit parameter
-    -- instead of a declared self. Rust's method_args checks its exact type.
-    let trailing ← if f.selfParam.isSome then pure f else do
-      let .mk _ ty _ :: rest := f.params | no "action receiver" s
-      unless sameTy depth t (← typeOf { env with owner } depth ty) do no "action receiver" s
-      pure { f with params := rest }
-    let vs ← r.arguments env owner ls trailing (← plain args s) s
+    let vs ← r.dotArgs env owner ls f t (← plain args s) s "action receiver"
     return some (.call i (c :: vs), ← result env owner f)
   | .mk (.call (.mk (.path p) _) args) s => do
     let target := match p.segments with
@@ -834,13 +848,7 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     let some (owner, m) := target | return none
     let some (i, f) := callable env.acts owner m.text | return none
     let args ← plain args s
-    -- A qualified call supplies a declared self as argument zero.
-    let vs ← if f.selfParam.isSome then do
-      let some d := declAt env owner | no "action receiver" s
-      let recv :: rest := args | no "action receiver" s
-      let c ← r.check ls (.data d) recv
-      pure (c :: (← r.arguments env owner ls f rest s))
-    else r.arguments env owner ls f args s
+    let vs ← r.pathArgs env owner ls f args s "action receiver"
     return some (.call i vs, ← result env owner f)
   | _ => return none
 
@@ -1125,8 +1133,7 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
 def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
-    unless f.selfParam.isNone do no "function receiver" s
-    pure (Core.call i (← r.arguments env owner ls f args s), ← result env owner f)
+    pure (Core.call i (← r.pathArgs env owner ls f args s "function receiver"), ← result env owner f)
   let construct := fun (d, j, (load : Payload)) => do
     let .positional ts := load | no "constructor arguments" s
     unless ts.length == args.length do no "constructor arguments" s
@@ -1448,8 +1455,8 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   let one := fun (o : Op) (t : Ty) => pure (mkOp o [c], t)
   let declared := fun (owner : String) => do
     let some (i, f) := callable env.funcs owner m.text | no "method" s
-    unless f.selfParam.isSome do no "method receiver" s
-    pure (Core.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+    let vs ← r.dotArgs env owner ls f t args s "method receiver"
+    pure (Core.call i (c :: vs), ← result env owner f)
   match t, m.text, args with
   | .data d, _, _ => do
     let some (owner, _) := nth env.decls d | no "method" s
