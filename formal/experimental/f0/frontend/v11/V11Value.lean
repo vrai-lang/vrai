@@ -324,6 +324,17 @@ def dedup : List V → List V
   | [] => []
   | v :: vs => v :: (dedup vs).filter fun w => !v.same w
 
+/-- The same first-occurrence order for a long list of repeated starts. -/
+private def dedupTR (vs : List V) : List V :=
+  vs.foldr (fun v rest => v :: rest.filter fun w => !v.same w) []
+
+@[csimp] private theorem dedup_eq_dedupTR : dedup = dedupTR := by
+  funext vs
+  unfold dedupTR
+  induction vs with
+  | nil => rfl
+  | cons v vs ih => rw [dedup, List.foldr_cons, ih]
+
 /-- The `k`-element subsets of an ascending list, in lexicographic order. -/
 def ofSize : Nat → List V → List (List V)
   | 0, _ => [[]]

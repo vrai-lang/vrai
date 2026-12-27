@@ -13,3 +13,7 @@ mutations build out lean dump:
 # A large set comprehension and a fault in its last element. The build needs V11Search.
 comprehension build lean dump:
     "{{dump}}" comprehension.spock | LEAN_PATH="{{build}}/lib" "{{lean}}" -s65536 --run Starts.lean 131073
+
+# Repeated starts in first-seen order and a fault in the final choice.
+choice build lean dump:
+    "{{dump}}" choice.spock | LEAN_PATH="{{build}}/lib" "{{lean}}" -s65536 --run Starts.lean 1 0 2

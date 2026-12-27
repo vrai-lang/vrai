@@ -569,6 +569,18 @@ def runs {α} (f : α → Run) : List α → Run
   | [] => .done [] false
   | x :: xs => (f x).join (runs f xs)
 
+/-- A large choice need not put one pending join per candidate on the stack.
+Keep the right association so the first gap wins and states stay in order. -/
+private def runsTR {α} (f : α → Run) (xs : List α) : Run :=
+  xs.foldr (fun x tail => (f x).join tail) (.done [] false)
+
+@[csimp] private theorem runs_eq_runsTR : @runs = @runsTR := by
+  funext α f xs
+  unfold runsTR
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => rw [runs, List.foldr_cons, ih]
+
 /-- Continue with a value. A fault in a guard or binding is a fault of its branch. -/
 def Run.after {α} (r : Res α) (k : α → Run) : Run :=
   match r with

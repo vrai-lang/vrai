@@ -1,0 +1,12 @@
+// Repeated starts must keep their first occurrence, including the last new state.
+const D: Int;
+struct State { n: Int }
+impl State {
+    action init() -> State {
+        let x = one_of(0..=262144);
+        State { n: (if x == 262144 { 2 } else { 1 - x % 2 }) + 0 / (D - x) }
+    }
+    action next(self) -> State { self }
+}
+model complete { const D = 262145; init = State::init; next = State::next; }
+model last_fault { const D = 262144; init = State::init; next = State::next; }
