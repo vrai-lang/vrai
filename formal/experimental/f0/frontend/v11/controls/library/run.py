@@ -170,7 +170,25 @@ fn pass(opt: Option<Int>) -> Option<Int> {
     Some(x)
 }
 """
+SEQ_CALLBACKS = """struct Test { a: Int }
+impl Test {
+    fn positive(x: Int) -> Bool { 12 / x > 0 }
+}
+fn positive(x: Int) -> Bool { false }
+"""
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("sequence map keeps duplicates and order", SEQ_CALLBACKS,
+     "[self.n, -1, self.n].map(Test::positive) == [true, false, true]", SAFE, None),
+    ("sequence map changes element type", SEQ_CALLBACKS,
+     "[self.n, -1].map(Test::positive) == [true, true]", FALSE, None),
+    ("sequence map visits every position", SEQ_CALLBACKS,
+     "[self.n, 0].map(Test::positive).len() == 2", FAULT, None),
+    ("sequence all stops at false", SEQ_CALLBACKS, "![self.n, -1, 0].all(Test::positive)", SAFE, None),
+    ("sequence any stops at true", SEQ_CALLBACKS, "[-1, self.n, 0].any(Test::positive)", SAFE, None),
+    ("sequence any reaches a fault", SEQ_CALLBACKS, "[-1, 0, self.n].any(Test::positive)", FAULT, None),
+    ("sequence empty callbacks", SEQ_CALLBACKS,
+     "let xs: Seq<Int> = []; xs.all(Test::positive) && !xs.any(Test::positive) && xs.map(Test::positive).is_empty()",
+     SAFE, None),
     ("try ignores local None on absence", SHADOW_NONE, "pass(None) == None", SAFE, None),
     ("try cannot return a local Some for absence", SHADOW_NONE, "pass(None) == Some(42)", FALSE, None),
     ("try ignores constructor names bound by parameters", """
