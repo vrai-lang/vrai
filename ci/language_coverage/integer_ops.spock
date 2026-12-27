@@ -1,0 +1,39 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn incremented(self) -> Bool { self.n + 1 <= 2 }
+    fn remaining(self) -> Bool { 1 - self.n >= 0 }
+    fn negated(self) -> Bool { -self.n >= -1 }
+    fn minimum(self) -> Bool { -9223372036854775808 + self.n <= -9223372036854775807 }
+}
+
+model incremented_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::incremented];
+}
+model incremented_bad { ..incremented_ok; next = State::jump; }
+
+model remaining_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::remaining];
+}
+model remaining_bad { ..remaining_ok; next = State::jump; }
+
+model negated_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::negated];
+}
+model negated_bad { ..negated_ok; next = State::jump; }
+
+model minimum_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::minimum];
+}
+model minimum_bad { ..minimum_ok; next = State::jump; }

@@ -1,0 +1,2 @@
+const limit: Int;
+fn allows(n: Int) -> Bool { n <= limit }

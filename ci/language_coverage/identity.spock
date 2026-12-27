@@ -1,0 +1,2 @@
+type Value;
+fn keep(x: Value) -> Value { x }

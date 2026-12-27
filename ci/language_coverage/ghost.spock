@@ -1,0 +1,15 @@
+struct State { #n: Int }
+
+impl State {
+    action init() -> State { State { #n: 0 } }
+    action toggle(self) -> State { State { #n: 1 - self.#n } }
+    action jump(self) -> State { State { #n: 2 - self.#n } }
+    fn tracked(self) -> Bool { self.#n <= 1 }
+}
+
+model tracked_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::tracked];
+}
+model tracked_bad { ..tracked_ok; next = State::jump; }

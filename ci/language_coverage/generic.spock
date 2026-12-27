@@ -1,0 +1,17 @@
+fn keep<T>(x: T) -> T { x }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn specialized(self) -> Bool { keep(self.n) <= 1 }
+}
+
+model specialized_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::specialized];
+}
+model specialized_bad { ..specialized_ok; next = State::jump; }
