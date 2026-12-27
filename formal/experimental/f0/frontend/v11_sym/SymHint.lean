@@ -817,9 +817,15 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
   match rows.find? fun r => r.ts.isEmpty && r.k > 0 with
   | some r => some r.weights
   | none =>
-    let rows := (rows.filter (!·.ts.isEmpty)).foldl (init := ([] : List Row)) fun kept r =>
-      if kept.any fun s => sameTerms s.ts r.ts && s.k ≥ r.k then kept
-      else r :: kept.filter fun s => !(sameTerms s.ts r.ts && s.k ≤ r.k)
+    -- Keep one row per term list, preserving the first witness on ties.
+    -- A new term list can share the whole tail. Only a stronger bound
+    -- needs to remove the old row before moving to the front.
+    let rows := rows.foldl (init := ([] : List Row)) fun kept r =>
+      if r.ts.isEmpty then kept else
+      let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
+      match kept.find? matchesRow with
+      | none => r :: kept
+      | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
     -- and keep first occurrence order, which breaks ties between equal costs.
     let (cells, counts) := Id.run do

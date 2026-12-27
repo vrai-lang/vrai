@@ -24,6 +24,16 @@ private def alternatives (j : Job) : IO Unit := do
   if Case.check j.T (fun _ _ => false) deep x t then
     throw (.userError "the refutation survived removing its assumption")
 
+-- Of several upper bounds on x, only x ≤ 0 contradicts x ≥ 1.
+-- Both copies work. The first one's position determines the certificate.
+private def repeatedBounds (j : Job) : IO Unit := do
+  let bounds := fun (k : Int) => (⟨k, [(1, 0)]⟩ : Atom)
+  let x : Ctx := ⟨⟨[.int], [bounds (-1), bounds 0, bounds 0, bounds (-1), ⟨1, [(-1, 0)]⟩]⟩, []⟩
+  let some t@(.move (.absurd ws) []) ← (refute (← IO.mkRef 0) x).run j
+    | throw (.userError "missed the contradiction between repeated bounds")
+  unless ws == [0, 1, 0, 0, 1] && Case.check j.T (fun _ _ => false) deep x t do
+    throw (.userError "the first strongest bound did not supply the refutation")
+
 -- After its first child the wider split ties on live children, but it wins
 -- if both remaining children close. Its certificate must include all three.
 private def wider (j : Job) : IO Unit := do
@@ -78,6 +88,7 @@ def main : IO Unit := do
   splitBeforeBinding j
   clauses c
   alternatives j
+  repeatedBounds j
   wider j
   let both : Ctx := ⟨cube, []⟩
   let one := both.assume ⟨.model, budget, [.cell 0], .var 0, true⟩
