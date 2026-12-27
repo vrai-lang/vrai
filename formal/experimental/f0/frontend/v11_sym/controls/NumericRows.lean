@@ -7,6 +7,9 @@ def main (args : List String) : IO Unit := do
   let row := fun (xs : Array Float) => FloatArray.mk xs
   unless support 2 #[row #[1, 0, 1], row #[1, 1, 3]] == some [0, 1] do
     throw (.userError "lost a column in a two-pivot system")
+  let wide := (Array.replicate 256 (0 : Float)).push 2 |>.push 4
+  unless support 257 #[row wide] == some [256] do
+    throw (.userError "lost the last column of a wide row")
   unless support 1 #[row #[1, 1], row #[1, 2]] == none do
     throw (.userError "found support for inconsistent right-hand sides")
   let [dump] := args | throw (.userError "expected surface_ast_dump")

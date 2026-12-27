@@ -879,25 +879,32 @@ partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Opti
         go rows' rhs' (less cost[j]! cost) (total - cost[j]! * q) (basis.set! i j)
   go rows rhs cost (rhs.foldl (· + ·) 0) ((List.range m).toArray.map (n + ·))
 
-private theorem floatSet_size (a : FloatArray) (k : Nat) (v : Float) (h : k < a.size) :
-    (a.set k v h).size = a.size := by
+private theorem floatSet_size (a : FloatArray) (k : USize) (v : Float) (h : k.toNat < a.size) :
+    (a.uset k v h).size = a.size := by
   obtain ⟨data⟩ := a
-  exact Array.size_set (xs := data) (i := k) (v := v) h
+  exact Array.size_uset (xs := data) (i := k) (v := v) h
 
 /-- The columns that such numbers use, found with floating point numbers. Each row ends with its right-hand side. -/
 def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
   let less := fun (f : Float) (p r : FloatArray) => Id.run do
-    -- Check both row widths once, including the right-hand side.
-    if hp : n + 1 ≤ p.size then
-      if hr : n + 1 ≤ r.size then
-        let rec go (k : Nat) (a : FloatArray) (ha : n + 1 ≤ a.size) : FloatArray :=
-          if h : k < n + 1 then
-            have hk := Nat.lt_of_lt_of_le h ha
-            let v := a.get k hk - f * p.get k (Nat.lt_of_lt_of_le h hp)
-            go (k + 1) (a.set k v hk) (by rw [floatSet_size]; exact ha)
-          else a
-        termination_by n + 1 - k
-        return go 0 r hr
+    -- Use native indices only when the full width, including the
+    -- right-hand side, fits and both arrays contain that many entries.
+    let width := (n + 1).toUSize
+    if h : width.toNat = n + 1 ∧ width.toNat ≤ p.size ∧ width.toNat ≤ r.size then
+      let rec go (k : USize) (a : FloatArray) (ha : width.toNat ≤ a.size) : FloatArray :=
+        if lt : k < width then
+          have hk := USize.lt_iff_toNat_lt.mp lt
+          have ix := Nat.lt_of_lt_of_le hk ha
+          let v := a.uget k ix - f * p.uget k (Nat.lt_of_lt_of_le hk h.2.1)
+          go (k + 1) (a.uset k v ix) (by rw [floatSet_size]; exact ha)
+        else a
+      termination_by width.toNat - k.toNat
+      decreasing_by
+        have smaller := USize.lt_iff_toNat_lt.mp lt
+        have next := Nat.lt_of_le_of_lt (Nat.succ_le_of_lt smaller) width.toNat_lt_size
+        rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt next]
+        omega
+      return go 0 r h.2.2
     let mut r := r
     for k in [0:n + 1] do r := r.set! k (r.get! k - f * p.get! k)
     return r
