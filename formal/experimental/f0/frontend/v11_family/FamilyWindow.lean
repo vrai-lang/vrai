@@ -1,5 +1,6 @@
 import FamilyAvailable
 import FamilyRanges
+import FamilyTests
 
 /-!
 # Quantifiers and actions on a view
@@ -266,10 +267,10 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       | 0 => none
     | .all d b => match inf n Γ d with
       | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w => boundedWidth true w cap
-      | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else none
+      | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ true) else Flat.plan true n Γ d b
     | .exists_ d b => match inf n Γ d with
       | some (.ordered cap s) => (wid fs n (s :: Γ) b).map fun w => boundedWidth false w cap
-      | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else none
+      | _ => if quantDomain n Γ d then (wid fs n (.atom :: Γ) b).bind (widQ false) else Flat.plan false n Γ d b
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
@@ -440,6 +441,123 @@ private theorem list_seen (b : Bool) {n Γ vs body w s} (choice : ∀ v ∈ vs, 
         exact ⟨c, rfl, rfl⟩
       · trivial
       · trivial
+
+namespace Flat
+
+private theorem decide_list {b : Bool} {f : V → Res V} {xs x}
+    (m : x ∈ xs) (stop : f x = .ok (.bool (!b)))
+    (all : ∀ v ∈ xs, ∃ c, f v = .ok (.bool c)) :
+    quant b f xs = .ok (.bool (!b)) := by
+  rcases quant_members (b := b) (f := f) xs with ⟨_, go⟩ | ⟨v, mv, notGo, e, _⟩
+  · rw [go x m] at stop
+    cases b <;> cases stop
+  · obtain ⟨c, ec⟩ := all v mv
+    rw [e, ec]
+    rw [ec] at notGo
+    cases b <;> cases c <;> first | rfl | exact (notGo rfl).elim
+
+private theorem all_go {b : Bool} {f : V → Res V} {xs}
+    (h : ∀ v ∈ xs, f v = .ok (.bool b)) : quant b f xs = .ok (.bool b) := by
+  rcases quant_members (b := b) (f := f) xs with ⟨e, _⟩ | ⟨v, m, stop, _⟩
+  · exact e
+  · exact (stop (h v m)).elim
+
+private theorem decide_cost {b s r} (no : r ≠ Res.ok (V.bool b)) :
+    (cost b s).lim (stopped r) = some s.slots := by
+  cases r with
+  | ok v => cases v <;> try (cases b <;> rfl)
+            rename_i c
+            cases c <;> cases b <;> first | rfl | exact (no rfl).elim
+  | _ => cases b <;> rfl
+
+theorem seen {n Γ d body w k} (b : Bool) (h : plan b n Γ d body = some w)
+    (le : n ≤ k) (env) :
+    let run := fun (M : Nat) (e : List V) => (elements (eval (P M) k e (fill M d))).bind
+      (quant b (fun v => eval (P M) k (v :: e) (fill M body)))
+    Seen N Γ env (w.lim (run N env)) fun is env' => SameR (Rel N is .bool) (run N env) (run is.length env') := by
+  unfold plan at h
+  split at h <;> try cases h
+  rename_i s hint
+  split at h <;> cases h
+  rename_i good
+  simp only [Bool.and_eq_true] at good
+  let f := fun M e v => eval (P M) k (v :: e) (fill M body)
+  let items := fun M e => elements (eval (P M) k e (fill M d))
+  have agree : ∀ is env', Win N is → RelAll N is Γ env env' →
+      SameR (fun xs ys => Rel N is (.set s) (.list xs) (.list ys)) (items N env) (items is.length env') := by
+    intro is env' W R
+    have t := inf_rel (p := P N) (q := P is.length) W hint k le env env' R
+    unfold items
+    generalize eval (P N) k env (fill N d) = u at t ⊢
+    generalize eval (P is.length) k env' (fill is.length d) = v at t ⊢
+    cases u <;> cases v <;> first | exact t.elim | exact True.intro | skip
+    obtain ⟨xs, ys, rfl, rfl, r⟩ := t
+    exact ⟨xs, ys, rfl, rfl, r⟩
+  have check : ∀ {is env' x y}, Win N is → RelAll N is Γ env env' → Rel N is s x y →
+      ∃ c, f N env x = .ok (.bool c) ∧ f is.length env' y = .ok (.bool c) :=
+    fun W R r => test (Γ := s :: Γ) W ⟨_, _, _, _, rfl, rfl, r, R⟩ good.2.1 good.2.2 le
+  change Seen N Γ env ((cost b s).lim ((items N env).bind (quant b (f N env)))) fun is env' =>
+    SameR _ ((items N env).bind (quant b (f N env))) ((items is.length env').bind (quant b (f is.length env')))
+  generalize items N env = r at agree ⊢
+  cases r with
+  | fault | gap =>
+    all_goals
+      cases b <;> refine .always fun is env' W R => ?_
+      all_goals
+        have t := agree is env' W R
+        generalize items is.length env' = z at t ⊢
+        cases z <;> first | exact t.elim | trivial
+  | ok xs =>
+    have members : ∀ is env', Win N is → RelAll N is Γ env env' → ∃ ys,
+        items is.length env' = .ok ys ∧ ValidSet N s xs ∧ ValidSet is.length s ys ∧
+        ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys) := by
+      intro is env' W R
+      have t := agree is env' W R
+      generalize items is.length env' = z at t ⊢
+      cases z <;> try exact t.elim
+      obtain ⟨_, _, e, e', vx, vy, m⟩ := t
+      cases e
+      cases e'
+      exact ⟨_, rfl, vx, vy, m⟩
+    simp only [Res.bind]
+    rcases quant_members (b := b) (f := f N env) xs with ⟨e, go⟩ | ⟨x, mx, no, e, _⟩
+    · have pass : (cost b s).lim (.ok (.bool b)) = some 0 := by cases b <;> rfl
+      rw [e, pass]
+      refine .always fun is env' W R => ?_
+      obtain ⟨ys, view, _, valid, mem⟩ := members is env' W R
+      have all : ∀ y ∈ ys, f is.length env' y = .ok (.bool b) := by
+        intro y my
+        obtain ⟨x, xy⟩ := original W good.1 ((valid.2 y my).2 _ (Nat.le_refl _))
+        obtain ⟨c, ex, ey⟩ := check W R xy
+        rw [go x ((mem x y xy).mpr my)] at ex
+        cases ex
+        exact ey
+      rw [view]
+      change SameR _ _ (quant b _ _)
+      rw [all_go all]
+      exact ⟨b, rfl, rfl⟩
+    · rw [e, decide_cost no]
+      by_cases fits : Fits N s x
+      · refine (retain (Γ := Γ) (env := env) good.1 fits).mono (.refl _) ?_
+        rintro is env' W R ⟨y, xy⟩
+        obtain ⟨ys, view, _, valid, mem⟩ := members is env' W R
+        obtain ⟨c, ex, ey⟩ := check W R xy
+        have diff : c = !b := by rw [ex] at no; cases b <;> cases c <;> first | rfl | exact (no rfl).elim
+        subst c
+        have all : ∀ z ∈ ys, ∃ d, f is.length env' z = .ok (.bool d) := by
+          intro z mz
+          obtain ⟨u, uz⟩ := original W good.1 ((valid.2 z mz).2 _ (Nat.le_refl _))
+          obtain ⟨d, _, ed⟩ := check W R uz
+          exact ⟨d, ed⟩
+        rw [view, ex]
+        change SameR _ _ (quant b _ _)
+        rw [decide_list ((mem x y xy).mp mx) ey all]
+        exact ⟨!b, rfl, rfl⟩
+      · refine .always fun is env' W R => ?_
+        obtain ⟨_, _, valid, _⟩ := members is env' W R
+        exact (fits ((valid.2 x mx).2 _ (Nat.le_refl _))).elim
+
+end Flat
 
 private theorem ordered_agree {n Γ d s cap k is env env'} {p q : Prog}
     (hint : inf n Γ d = some (.ordered cap s)) (le : n ≤ k)
@@ -961,28 +1079,34 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         intro k le env
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         exact bounded_seen true (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
-      · split at h <;> try cases h
-        rename_i dom
-        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-        intro k le env
-        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-          have : n ≠ 0 := by rintro rfl; cases h
-          omega⟩
-        exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
+      · split at h
+        · rename_i dom
+          obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+          intro k le env
+          obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+            have : n ≠ 0 := by rintro rfl; cases h
+            omega⟩
+          exact quant_seen true dom (wid_seen T h) q (k := k) (by omega) env
+        · intro k le env
+          obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+          exact Flat.seen true h (k := k) (by omega) env
     · split at h
       · rename_i cap s hint
         obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
         intro k le env
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         exact bounded_seen false (fun W R => ordered_agree hint (by omega) W R) (wid_seen T hu) (k := k) (by omega) env
-      · split at h <;> try cases h
-        rename_i dom
-        obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
-        intro k le env
-        obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
-          have : n ≠ 0 := by rintro rfl; cases h
-          omega⟩
-        exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
+      · split at h
+        · rename_i dom
+          obtain ⟨u, h, q⟩ := Option.bind_eq_some_iff.mp h
+          intro k le env
+          obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by
+            have : n ≠ 0 := by rintro rfl; cases h
+            omega⟩
+          exact quant_seen false dom (wid_seen T h) q (k := k) (by omega) env
+        · intro k le env
+          obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+          exact Flat.seen false h (k := k) (by omega) env
     · rename_i f es
       split at h <;> try cases h
       rename_i ss b e1 e2

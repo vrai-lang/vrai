@@ -258,6 +258,9 @@ also shrink in a branch whose guard excludes one endpoint.
 A [group selected from a fixed list](../formal/experimental/f0/frontend/v11_family/README.md#iterating-over-a-group-from-a-fixed-choice)
 can pass through a call and supply the domain of another quantifier.
 The proof keeps its exact order so early failures remain visible.
+For [stored sets of tuples](../formal/experimental/f0/frontend/v11_family/README.md#testing-members-of-a-stored-set),
+Lean instead checks that each test returns a Boolean before it uses
+one deciding member as a witness.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
