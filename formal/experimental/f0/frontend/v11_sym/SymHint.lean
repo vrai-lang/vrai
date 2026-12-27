@@ -3227,6 +3227,11 @@ def withSources (h : Hint) (labels : List String) (fs : List Nat) : Hint × List
   ({ h with preds := h.preds ++ fs.map fun f => (Table.model, f) },
    labels ++ fs.map fun f => s!"{f}: whole declaration")
 
+private partial def hasTaggedQueue : Sv → Bool
+  | .pick _ xs => (queueWidth xs).isSome || xs.any hasTaggedQueue
+  | .con _ xs | .list xs => xs.any hasTaggedQueue
+  | _ => false
+
 def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
   | .ok c => pure { c with base := { c.base with starts := [] } }
@@ -3409,7 +3414,17 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
   let h := adjust h
   let sources := fun () => splitSources c.base q.base h places
-  let (h, labels) := if retry.isNone then withSources h labels (sources ()) else (h, labels)
+  -- Reassembling a quantifier over a tagged sequence can require sorting
+  -- every permutation of its symbolic payloads. Try the existing whole
+  -- declarations first there, with the split-only proof as the fallback.
+  let preferred := if hasTaggedQueue shape then sources () else []
+  let wholeFirst := !preferred.isEmpty
+  if wholeFirst then
+    if let some again := retry then again.set true
+  let (h, labels) := match retry, wholeFirst with
+    | some _, true => withSources h labels preferred
+    | none, false => withSources h labels (sources ())
+    | _, _ => (h, labels)
   let missing : Nat → IO Unit := fun f => do
     if let some again := retry then
       if (sources ()).contains f then again.set true
