@@ -1,0 +1,42 @@
+effect Left {
+    action start() -> Self;
+    action flip(self) -> (Self, Bool);
+}
+effect Right {
+    action start() -> Self;
+    action flip(self) -> (Self, Bool);
+}
+
+struct Switch { on: Bool }
+impl Left for Switch {
+    action start() -> Switch { Switch { on: false } }
+    action flip(self) -> (Switch, Bool) { (Switch { on: !self.on }, !self.on) }
+}
+
+struct Panel { a: any Left, b: any Right, x: Bool, y: Bool }
+impl Panel {
+    action init() -> Panel {
+        let a = Left::start();
+        let b = Right::start();
+        Panel { a, b, x: false, y: false }
+    }
+    action both(self) -> Panel {
+        let (a, x) = self.a.flip();
+        let (b, y) = self.b.flip();
+        Panel { ..self, a, b, x, y }
+    }
+    action right(self) -> Panel {
+        let (b, y) = self.b.flip();
+        Panel { ..self, b, y }
+    }
+    fn agree(self) -> Bool { self.x == self.y }
+}
+
+model together {
+    type Left = Switch;
+    type Right = Switch;
+    init = Panel::init;
+    next = Panel::both;
+    invariants = Panel::agree;
+}
+model apart { ..together; next = Panel::right; }

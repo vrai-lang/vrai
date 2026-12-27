@@ -1,0 +1,55 @@
+// The carrier may lose the tracking label before delivery. While the
+// label remains, a fair step must decrease the remaining distance.
+const DISTANCE: Int;
+
+struct Shipment {
+    miles: 0..=DISTANCE,
+    tracked: Bool,
+}
+
+impl Shipment {
+    action send() -> Shipment {
+        Shipment { miles: DISTANCE, tracked: true }
+    }
+
+    action carry(self) -> Shipment {
+        require self.tracked;
+        require self.miles > 0;
+        any tracked: Bool {
+            Self { miles: self.miles - 1, tracked }
+        }
+    }
+
+    fn visible(self) -> Bool { self.tracked }
+
+    fn delivered(self) -> Bool { self.miles == 0 }
+
+    fn promised() -> Temporal {
+        always(Shipment::visible) ==> eventually(Shipment::delivered)
+    }
+
+    fn unconditional() -> Temporal {
+        Shipment::visible ==> eventually(Shipment::delivered)
+    }
+}
+
+model holds {
+    const DISTANCE = 6000;
+    init = Shipment::send;
+    next = Shipment::carry;
+    fairness = [weakly_fair(Shipment::carry)];
+    properties = [Shipment::promised];
+    deadlock = false;
+}
+
+model stalled {
+    ..holds;
+    const DISTANCE = 2;
+    fairness = [];
+}
+
+model initially {
+    ..holds;
+    const DISTANCE = 2;
+    properties = [Shipment::unconditional];
+}

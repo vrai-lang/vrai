@@ -40,9 +40,9 @@ def SafeI g m route scope := ∃ n, flatten g m = .ok n ∧ SafeQ n.graph m rout
   aliases and looks for `C` among that type's constructors. This leaves the scope of other expressions unchanged.
 - **Inheritance** as in `merge_models`, but each `type I = H;` is an entry of its own. `type Net = Fifo;` replaces the
   inherited binding of `Net` and no other, also if another unit has a `Net`.
-- **A handler for two effects** has one copy for each, `H as I`, with the `impl` of that effect alone. So an instance
-  of one effect is never one of the other. Two effects that name an operation alike on one struct are refused, as by
-  the engine ("is defined twice").
+- **A handler for two effects** has one copy for each, `H as I`. When the effects declare the same operation
+  names, one implementation can serve both copies. Each copy must conform to its own effect. Defining a method
+  twice on the same handler still fails before copying.
 - **Nothing to do.** One file, no inherited handler and no shared one: the source stays as it is (`flatten_plain`,
   `safeI_plain`, `import_plain`).
 

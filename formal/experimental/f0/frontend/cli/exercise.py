@@ -2118,19 +2118,29 @@ print(json.dumps(result))
         head, tail = cert["hint"][:4], cert["hint"][5:]
         for name, edit in [("barriers without predicates", dict(cert, hint=[*head, [], *tail])),
                            ("barriers with another model's step", dict(cert, step=foreign["step"])),
-                           ("barriers with another map", dict(cert, map0=[]))]:
+                           ("barriers with an empty map", dict(cert, map0=[])),
+                           ("barriers with another map constructor", dict(cert, map0=[1, *cert["map0"][1:]]))]:
             broken = self.home / "jobs" / name.replace(" ", "-")
             shutil.copytree(job, broken)
             (broken / "sym.json").write_text(json.dumps(edit))
             try:
                 check.prove(self.lean, self.lib, broken, dict(inputs))
+            except ValueError as error:
+                # Splitting the proof reads the map fields before Lean sees the constructor.
+                if edit["map0"] != []:
+                    raise
+                assert check.stopped(error) == "checker unavailable or malformed evidence"
+                print(name, "rejected:", check.stopped(error), flush=True)
             except check.Refusal as error:
+                if edit["map0"] and edit["map0"][0] == 1:
+                    assert "MapCert has no such constructor" in (broken / "Subject.log").read_text(), error
                 print(name, "rejected:", error, flush=True)
             else:
                 raise AssertionError(name)
             assert not (broken / "Verify.olean").exists(), name
 
         eight = self.added(SIMPLE)
+        model_offset = (self.home / eight).read_bytes().index(b"model eight")
         request = dict(graph=self.graph(eight, self.home), model="eight", consent=True, limit=2000, engine=PAST)
         assert self.finite(request)["status"] == "verified-full"
         true = check.writer
@@ -2175,7 +2185,7 @@ print(json.dumps(result))
                 ("a writer that is watched for a moment", dict(PS=str(brief)), "exec sleep 600",
                  f"no limit of memory: {brief} does not say what a process holds"),
                 ("a proof that takes too long", dict(ATTEMPT_SECONDS=0), '"$REAL" "$@"',
-                 f"no symbolic proof: {check.OVERSPENT}")]:
+                 f"no symbolic proof: {check.OVERSPENT} before Subject (model setup) for model eight at {eight} byte {model_offset}")]:
             program.write_text(f"#!/bin/sh\nREAL='{true(self.lean, self.lib)}'\n{script}\n")
             kept, asked = {k: getattr(check, k) for k in limit}, []
             check.writer = lambda *_: program
@@ -4159,7 +4169,8 @@ theorem verified""").encode()
                                       engine=None))
         finally:
             check.JOB_MEMORY = kept
-        assert (answer["status"], answer["reason"]) == ("unverified", "resource limit"), answer
+        assert answer["status"] == "unverified" and answer["reason"].startswith("resource limit during "), answer
+        assert answer["reason"].endswith(" for model endless at endless.spock byte 66"), answer
         # What the engine says saves work and proves nothing. Lean says the same without it, or if it is wrong.
         graph = self.graph(ASSUMED)
         for engine in (None, {"assumptions": "checked"}, {"assumptions": "undefined", "index": 3}, {"assumptions": "false", "index": 0}):

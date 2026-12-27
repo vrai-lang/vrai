@@ -30,9 +30,39 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
   | d+1,env,e => match e with
     | .mk (.block (.mk ss b _)) _ => do
       return (← statements read (fun env => action read calls d env b) env ss) + 1
+    | .mk (.if_ test (.mk ss a _) (some b)) _ => do
+      let (v,q) ← read env test
+      guard (v.kind == .flag)
+      let left ← statements read (fun env => action read calls d env a) env ss
+      let right ← action read calls d env b
+      return max (2*q.expanded) (max left right) + 1
     | .mk (.any [] (.arms es)) _ => do
       guard (!es.isEmpty)
       return most (← es.mapM (action read calls d env)) + 1
+    | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
+        (.in_ (.mk (.set [.mk (.bool _) _,.mk (.bool _) _]) _)) _] (.block (.mk ss b _))) _ => do
+      let bs ← Lex.extend env.vars ⟨x.text,x.span,.flag⟩
+      return max 3 (← statements read (fun env => action read calls d env b)
+        {env with vars := bs} ss) + 1
+    | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
+        (.in_ (.mk (.set [.mk (.bool _) _]) _)) _] (.block (.mk ss b _))) _ => do
+      let bs ← Lex.extend env.vars ⟨x.text,x.span,.flag⟩
+      return max 3 (← statements read (fun env => action read calls d env b)
+        {env with vars := bs} ss) + 1
+    | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
+        (.in_ (.mk (.set [.mk (.int a) _]) _)) _] (.block (.mk ss b _))) _ => do
+      guard (Lex.fits a)
+      let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
+      return max 3 (← statements read (fun env => action read calls d env b)
+        {env with vars := bs} ss) + 1
+    | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
+        (.in_ (.mk (.set [.mk (.int a) _,.mk (.int z) _]) _)) _] (.block (.mk ss b _))) _ => do
+      guard (Lex.fits a)
+      guard (Lex.fits z)
+      let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
+      return max 3 (← statements read (fun env => action read calls d env b)
+        {env with vars := bs} ss) + 1
+    | .mk .selfValue _ => some 2
     | .mk (.method (.mk .selfValue _) m []) _ => do return max ((← calls m.text)+1) 2
     | .mk (.struct ⟨[id],p⟩ [] fs base) sp => do
       return 2 * (← literal read env ⟨id,p,fs,base,sp⟩) + 1
@@ -86,12 +116,49 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
     · simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨m,first,rfl⟩ := hit
       exact block (sequence S (fun g h hit => ih g h hit) g h first)
+    · simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨⟨v,q⟩,first,_,flag,left,yes,right,no,rfl⟩ := hit
+      obtain ⟨t,em⟩ := S.compile g h first (some .bool) (by decide)
+      rw [show v.kind = .flag from eq_of_beq flag] at em
+      refine branch em (Nat.le_max_left ..) ?_ ?_
+      · exact mono (sequence S (fun g h hit => ih g h hit) g h yes) (by omega)
+      · exact mono (ih g h no) (by omega)
     · next es sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨_,ne,ns,all,rfl⟩ := hit
       refine any (by intro bad; simp [bad] at ne) fun e mem => ?_
       obtain ⟨m,mem,one⟩ := mapped all e mem
       exact mono (ih g h one) (underMost mem)
+    · next x p q a i b j r k ss tail u sp =>
+      simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨bs,step,n,body,rfl⟩ := hit
+      cases (step_eq step).1
+      have seed := h.enter step (.flag false) .flag (.inl rfl) []
+      exact chooseFlags h step (sequence S (fun g h hit => ih g h hit)
+        (S.under g ⟨x.text,x.span,.flag⟩ none) seed body)
+    · next x p q a i r k ss tail u sp =>
+      simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨bs,step,n,body,rfl⟩ := hit
+      cases (step_eq step).1
+      have seed := h.enter step (.flag a) .flag (.inl rfl) []
+      exact drawFlag h step (sequence S (fun g h hit => ih g h hit)
+        (S.under g ⟨x.text,x.span,.flag⟩ none) seed body)
+    · next x p q a i r k ss tail u sp =>
+      simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨_,fit,bs,step,n,body,rfl⟩ := hit
+      cases (step_eq step).1
+      have seed := h.enter step (.int a) .int (.inl rfl) []
+      exact drawInteger fit h step (sequence S (fun g h hit => ih g h hit)
+        (S.under g ⟨x.text,x.span,.int⟩ none) seed body)
+    · next x p q a i z j r k ss tail u sp =>
+      simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+      obtain ⟨_,ha,_,hz,bs,step,n,body,rfl⟩ := hit
+      cases (step_eq step).1
+      have seed := h.enter step (.int a) .int (.inl rfl) []
+      exact chooseIntegers ha hz h step (sequence S (fun g h hit => ih g h hit)
+        (S.under g ⟨x.text,x.span,.int⟩ none) seed body)
+    · cases hit
+      exact stutter (S.schema g).nonempty
     · simp only [bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at hit
       obtain ⟨m,known,rfl⟩ := hit
       obtain ⟨_,_,_,k⟩ := table _ _ known
