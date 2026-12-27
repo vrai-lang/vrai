@@ -121,7 +121,7 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
     (defs_ : defsOf env = .ok defs) (defsBlank : nth defs d = some row)
     (distinct_ : distinct ls = true) (free : ∀ x ∈ ls, builtinNames.contains x = false)
     (count : ls.length = N)
-    (compiled : assemble (Wide.link (domain d N) (reenv T ls env))
+    (compiled : assemble (Wide.linkModel (domain d N) (reenv T ls env))
       (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d))) plan
       (fs.map fun f => (f.kind, f.name)) (entriesOf model) (reenv T ls env)
       (setRow (List.replicate N []) defs d) = .ok (p, init, more, asms))
@@ -133,8 +133,8 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
   have none : ∀ r ∈ List.replicate ls.length ([] : List Ty), r = [] := fun r hr => (List.mem_replicate.mp hr).2
   have table := defsOf_atoms rowsOld (blank ▸ rowsNow) rowOld rowBlank defs_
   have alike := alike_setRow none defsBlank rowBlank
-  have linked : Wide.link domainOf (reenv T ls env) = Wide.link (domain d ls.length) (reenv T ls env) :=
-    link_domain fun owner => domain_eq (env := { reenv T ls env with owner }) place
+  have linked : Wide.linkModel domainOf (reenv T ls env) = Wide.linkModel (domain d ls.length) (reenv T ls env) :=
+    linkModel_domain fun owner => domain_eq (env := { reenv T ls env with owner }) place
   have parts := load_parts (dom := domainOf) (extra := fs.map fun f => (f.kind, f.name)) unit items selected entries
     (environment_atoms given_ decls apart names plain (Wide.constants.same ▸ consts) distinct_ free) table bounded
   have shape : (fun e => (erase (setRow (List.replicate ls.length []) defs d) depth (.data e),

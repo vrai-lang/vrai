@@ -463,7 +463,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
     | _ => throw (.frame "refinement map")
   let more ← Load.of (extra.mapM fun (kind, name) => predicateNamed env owner name kind)
   let linked ← Load.of <|
-    link env ([(true, init), (true, next)] ++
+    linkModel env ([(true, init), (true, next)] ++
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   let prog := { linked with defs }
   assumptions prog 0 asms

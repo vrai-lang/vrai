@@ -970,6 +970,18 @@ locals are invisible. A helper may call another function. If computing
 the bound faults or needs a further bound call during elaboration, the
 reader refuses the model before search.
 
+A bound is evaluated in 64-bit signed integers, as the engine evaluates
+the constant it lowers each bound to. Every operand and every result on
+the way must fit, so `(MAX + 1) - MAX` is refused and not read as 1. The
+engine evaluates the bounds of all aliases, declared types and functions
+without type parameters at load, whether or not the model reaches them.
+The reader compiles only what the model reaches, so it checks the other
+bounds apart (`linkModel`) and refuses the model if one has no value.
+Types of constants, fields and constructor payloads, aliases and
+signatures admit no calls in their bounds. The engine lowers the types
+before it knows a function, and a signature before the functions after
+it, so there the reader refuses some signatures that the engine takes.
+
 ### Inlined functions, an action table
 
 `elab` inlines non-recursive `fn`s and methods by `letIn`-bound substitution (`letIn` is strict,

@@ -101,7 +101,7 @@ theorem load_parts {dom plan m extra x all model gs env defs}
     (h6 : defsOf env = .ok defs)
     (h7 : constBounds defs gs env.consts = .ok ()) :
     Wide.loadWith dom plan m extra =
-      (assemble (Wide.link dom env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
+      (assemble (Wide.linkModel dom env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
         plan extra (entriesOf model) env defs >>= fun (p, init, more, asms) => do
           assumptions p.prog 0 asms
           launch p init more) := by
