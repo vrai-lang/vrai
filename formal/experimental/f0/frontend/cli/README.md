@@ -199,9 +199,13 @@ with its `effect`, its `handler` and the `position` of the binding. The proof is
 Every position is one of the source, also those of step properties and refinements. A model may have handlers, generic
 functions, steps and refinements at once: [`V11Compose`](../v11/TASKS_COMPOSE.md) makes one normal form of all.
 
-If the source has generic functions or closures, the result has their copies under `generics`: each has the generic
-`function` and the `name` of the copy with its types, such as `map_seq<Int, Int>`. `idle` lists the generic functions that
-nothing calls, and the claim says nothing about those. The proof is about the first-order form that
+For generic functions, `generics` lists each copied `function` and the `name` of its copy with its types,
+such as `map_seq<Int, Int>`. The claim says nothing about the uncalled functions listed in `idle`.
+When only callbacks generate declarations, both lists are empty and `generated` lists the closure types,
+application functions and any folds in declaration order, for example `["Fn?0", "apply?0"]`.
+A callback applied in place may generate nothing. If handlers or imports account for the composition
+and there are no copies or idle functions, the receipt then omits `generics`.
+The proof is about the first-order form that
 [`V11Specialize`](../v11/TASKS_GENERIC.md) computes, and the theorem is about the source. Settings keep their positions.
 The fairness of such a model, and of one with handlers, is read by `PlacedBehaviorStatementV11`, below. The Rust front end reads generic functions
 only with `experimental-generic-functions`, and a struct pattern in a `let` only with `experimental-struct-lets`. Each is a feature of
