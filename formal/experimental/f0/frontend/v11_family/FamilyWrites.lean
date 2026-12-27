@@ -1,4 +1,5 @@
 import FamilyAct
+import FamilyPoint
 
 /-!
 # A worker whose writes vanish when it leaves the view
@@ -40,27 +41,29 @@ def localField (Γ : List Slot) (j : Nat) : Sh → Core → Bool
     | _, _ => false
   | _, _ => false
 
-def localFields (Γ : List Slot) : Nat → List Sh → List Core → Bool
+abbrev FieldCheck := List Slot → Nat → Sh → Core → Bool
+
+def checkFields (check : FieldCheck) (Γ : List Slot) : Nat → List Sh → List Core → Bool
   | _, [], [] => true
-  | j, s :: ss, e :: es => localField Γ j s e && localFields Γ (j+1) ss es
+  | j, s :: ss, e :: es => check Γ j s e && checkFields check Γ (j+1) ss es
   | _, _, _ => false
 
-def localReturn (Γ : List Slot) (ss : List Sh) : Core → Bool
-  | .con 0 es => localFields Γ 0 ss es
+def checkReturn (check : FieldCheck) (Γ : List Slot) (ss : List Sh) : Core → Bool
+  | .con 0 es => checkFields check Γ 0 ss es
   | e => match slot Γ e with
     | .state => true
     | _ => false
 
-def localWrites (ts : List Act) (ss : List Sh) : Nat → List Slot → Act → Bool
+def writes (check : FieldCheck) (ts : List Act) (ss : List Sh) : Nat → List Slot → Act → Bool
   | 0, _, _ => false
   | n + 1, Γ, a => match a with
-    | .ret e => localReturn Γ ss e
-    | .require _ a => localWrites ts ss n Γ a
-    | .let_ _ a | .any _ a => localWrites ts ss n (.other :: Γ) a
-    | .ite _ a b => localWrites ts ss n Γ a && localWrites ts ss n Γ b
-    | .arms bs => bs.all (localWrites ts ss n Γ)
+    | .ret e => checkReturn check Γ ss e
+    | .require _ a => writes check ts ss n Γ a
+    | .let_ _ a | .any _ a => writes check ts ss n (.other :: Γ) a
+    | .ite _ a b => writes check ts ss n Γ a && writes check ts ss n Γ b
+    | .arms bs => bs.all (writes check ts ss n Γ)
     | .call f es => match nth ts f with
-      | some b => localWrites ts ss n (pass Γ es []) b
+      | some b => writes check ts ss n (pass Γ es []) b
       | _ => false
     | _ => false
 
@@ -109,6 +112,24 @@ private theorem Tracks.pass (t : Tracks v i Γ env) {k} :
     have rest := Tracks.pass t hy (.cons (t.read hx) r)
     exact rest
 
+private theorem projected {k j e fields x z}
+    (t : Tracks (.con 0 fields) i Γ env) (a : nth fields j = some x)
+    (src : slot Γ e = .state) (eq : eval p k env (fill N (.op (.proj j) [e])) = .ok z) : z = x := by
+  cases k with
+  | zero => cases eq
+  | succ k =>
+    change (evals (eval p k env) [fill N e]).bind (apply (.proj j)) = _ at eq
+    rw [evals_cons] at eq
+    generalize hb : eval p k env (fill N e) = b at eq
+    cases b <;> try cases eq
+    have value := t.read hb
+    rw [src] at value
+    change _ = V.con 0 fields at value
+    subst value
+    change opProj j [.con 0 fields] = _ at eq
+    simp only [opProj, a, Res.ok.injEq] at eq
+    exact eq.symm
+
 private theorem field_rel {k j s e fields x y u} (hi : i < N) (miss : i ∉ is)
     (t : Tracks (.con 0 fields) i Γ env) (a : nth fields j = some x)
     (r : Rel N is s x y) (h : localField Γ j s e = true)
@@ -116,29 +137,12 @@ private theorem field_rel {k j s e fields x y u} (hi : i < N) (miss : i ∉ is)
   obtain ⟨k, rfl⟩ : ∃ n, k = n + 1 := by cases k with
     | zero => cases eq
     | succ n => exact ⟨_, rfl⟩
-  have proj : ∀ {k e z}, slot Γ e = .state →
-      eval p k env (fill N (.op (.proj j) [e])) = .ok z → z = x := by
-    intro k e z src eq
-    cases k with
-    | zero => cases eq
-    | succ k =>
-      change (evals (eval p k env) [fill N e]).bind (apply (.proj j)) = _ at eq
-      rw [evals_cons] at eq
-      generalize hb : eval p k env (fill N e) = b at eq
-      cases b <;> try cases eq
-      have value := t.read hb
-      rw [src] at value
-      change _ = V.con 0 fields at value
-      subst value
-      change opProj j [.con 0 fields] = _ at eq
-      simp only [opProj, a, Res.ok.injEq] at eq
-      exact eq.symm
   unfold localField at h
   split at h
   · split at h <;> try cases h
     rename_i src
     cases beq_iff_eq.mp h
-    rw [proj src eq]
+    rw [projected t a src eq]
     exact r
   · split at h <;> try cases h
     cases beq_iff_eq.mp h
@@ -151,7 +155,7 @@ private theorem field_rel {k j s e fields x y u} (hi : i < N) (miss : i ∉ is)
     cases l <;> try cases eq
     generalize eval p k env (fill N b) = z at eq
     cases z <;> try cases eq
-    have val := proj src hq
+    have val := projected t a src hq
     have who := t.read hl
     rw [act] at who
     change _ = atomV i at who
@@ -169,7 +173,7 @@ private theorem field_rel {k j s e fields x y u} (hi : i < N) (miss : i ∉ is)
 
 private theorem fields_rel {fields k} (hi : i < N) (miss : i ∉ is) (t : Tracks (.con 0 fields) i Γ env) :
     ∀ {j ss es xs ys us}, (∀ l, nth fields (j + l) = nth xs l) → RelAll N is ss xs ys →
-      localFields Γ j ss es = true → evals (eval p k env) (fills N es) = .ok us →
+      checkFields localField Γ j ss es = true → evals (eval p k env) (fills N es) = .ok us →
       RelAll N is ss us ys
   | _, [], [], _, _, _, _, r, _, e => by cases e; exact ⟨rfl, r.2⟩
   | _, [], _ :: _, _, _, _, _, _, h, _ | _, _ :: _, [], _, _, _, _, _, h, _ => by cases h
@@ -187,9 +191,9 @@ private theorem fields_rel {fields k} (hi : i < N) (miss : i ∉ is) (t : Tracks
 
 private theorem returned {ss k e u} (hi : i < N) (miss : i ∉ is)
     (r : Rel N is (.data [ss]) v w) (t : Tracks v i Γ env)
-    (h : localReturn Γ ss e = true) (eq : eval p k env (fill N e) = .ok u) :
+    (h : checkReturn localField Γ ss e = true) (eq : eval p k env (fill N e) = .ok u) :
     Rel N is (.data [ss]) u w := by
-  unfold localReturn at h
+  unfold checkReturn at h
   split at h
   · rename_i es
     obtain ⟨tag, xs, ys, rfl, rfl, r⟩ := r
@@ -210,6 +214,72 @@ private theorem returned {ss k e u} (hi : i < N) (miss : i ∉ is)
     change u = v at val
     exact val.symm ▸ r
 
+/-- A shared-field action may compute any new values for other fields.
+Every table must be projected from the same position of the tracked input. -/
+private def copies (Γ : List Slot) (j : Nat) : Sh → Core → Bool
+  | .table _, .op (.proj l) [e] => match slot Γ e with
+    | .state => j == l
+    | _ => false
+  | .table _, _ => false
+  | _, _ => true
+
+def sameTables (S : Sh) (v u : V) : Prop :=
+  ∀ i, tableKey S (point i S v) = tableKey S (point i S u)
+
+private theorem copy_fields {fields k} (t : Tracks (.con 0 fields) i Γ env) :
+    ∀ {j ss es xs ys us}, (∀ l, nth fields (j+l) = nth xs l) → RelAll N is ss xs ys →
+      checkFields copies Γ j ss es = true → evals (eval p k env) (fills N es) = .ok us →
+      ∀ a, tableEntries ss (points a ss xs) = tableEntries ss (points a ss us)
+  | _, [], [], _, _, _, _, _, _, _, _ => by simp [points]
+  | _, [], _ :: _, _, _, _, _, _, h, _, _ | _, _ :: _, [], _, _, _, _, _, h, _, _ => by cases h
+  | j, s :: ss, b :: es, _, _, _, off, r, h, e, a => by
+    obtain ⟨x, y, xs, ys, rfl, rfl, r, tail⟩ := r
+    obtain ⟨head, rest⟩ := Bool.and_eq_true_iff.mp h
+    rw [fills, evals_cons] at e
+    generalize hx : eval p k env (fill N b) = x' at e
+    generalize ht : evals (eval p k env) (fills N es) = us at e
+    cases x' <;> cases us <;> cases e
+    have ih := copy_fields t (j := j+1) (fun l => by
+      rw [show j + 1 + l = j + (l + 1) by omega, off]
+      rfl) tail rest ht a
+    simp only [points, tableEntries, ih]
+    unfold copies at head
+    split at head
+    · split at head <;> try cases head
+      rename_i src
+      cases beq_iff_eq.mp head
+      rw [projected t (off 0) src hx]
+    · cases head
+    · rename_i noTable _
+      cases s <;> try rfl
+      exact (noTable _ rfl).elim
+
+private theorem tables_returned {ss k e u}
+    (fits : Fits N (.data [ss]) v) (t : Tracks v i Γ env)
+    (h : checkReturn copies Γ ss e = true) (eq : eval p k env (fill N e) = .ok u) :
+    sameTables (.data [ss]) v u := by
+  unfold checkReturn at h
+  split at h
+  · rename_i es
+    obtain ⟨tag, xs, ys, rfl, _, r⟩ := fits
+    cases tag with
+    | succ n => exact False.elim r
+    | zero =>
+      cases k with
+      | zero => cases eq
+      | succ k =>
+        change (evals (eval p k env) (fills N es)).bind (fun vs => .ok (V.con 0 vs)) = _ at eq
+        generalize ev : evals (eval p k env) (fills N es) = result at eq
+        cases result <;> cases eq
+        exact fun j => congrArg V.list (copy_fields t (fun l => by rw [Nat.zero_add]) r h ev j)
+  · split at h <;> cases h
+    rename_i src
+    have val := t.read eq
+    rw [src] at val
+    change u = v at val
+    subst u
+    exact fun _ => rfl
+
 private theorem after {α} {a : Res α} {f : α → Run} {u} (e : Has (Run.after a f) (.to u)) :
     ∃ x, a = .ok x ∧ Has (f x) (.to u) := by
   cases a with
@@ -228,48 +298,49 @@ private theorem guard_to {a : Res V} {yes no : Unit → Run} {u}
     · exact .inl e
   | _ => cases e
 
-private theorem unchanged {ts ss} (ta : p.acts = fillAs N ts) (hi : i < N) (miss : i ∉ is)
-    (r : Rel N is (.data [ss]) v w) :
-    ∀ {n Γ a k env u}, localWrites ts ss n Γ a = true → Tracks v i Γ env →
-      Has (run p k env (fillA N a)) (.to u) → Rel N is (.data [ss]) u w
+private theorem writes_sound {ts ss check} {Q : V → Prop} (ta : p.acts = fillAs N ts)
+    (ok : ∀ {Γ env k e u}, Tracks v i Γ env → checkReturn check Γ ss e = true →
+      eval p k env (fill N e) = .ok u → Q u) :
+    ∀ {n Γ a k env u}, writes check ts ss n Γ a = true → Tracks v i Γ env →
+      Has (run p k env (fillA N a)) (.to u) → Q u
   | 0, _, _, _, _, _, h, _, _ => by cases h
   | _+1, _, _, 0, _, _, _, _, e => by cases e
   | n+1, Γ, a, k+1, env, u, h, t, e => by
-    unfold localWrites at h
+    unfold writes at h
     split at h
     · rename_i b
       change Has (Run.after (eval p k env (fill N b)) fun x => .done [x] false) (.to u) at e
       obtain ⟨x, ev, mem⟩ := after e
       cases List.mem_singleton.mp mem
-      exact returned hi miss r t h ev
+      exact ok t h ev
     · rename_i b a
       change Has (onBool (eval p k env (fill N b)) (fun _ => run p k env (fillA N a))
         (fun _ => .done [] false) (.done [] true) .gap) (.to u) at e
       rcases guard_to e with e | e
-      · exact unchanged ta hi miss r h t e
+      · exact writes_sound ta ok h t e
       · cases e
     · rename_i b a
       change Has (Run.after (eval p k env (fill N b)) fun x => run p k (x :: env) (fillA N a)) (.to u) at e
       obtain ⟨x, _, run⟩ := after e
-      exact unchanged ta hi miss r h (.cons trivial t) run
+      exact writes_sound ta ok h (.cons trivial t) run
     · rename_i d a
       change Has (Run.after (elements (eval p k env (fill N d)))
         (runs fun x => run p k (x :: env) (fillA N a))) (.to u) at e
       obtain ⟨_, _, run⟩ := after e
       obtain ⟨_, _, H⟩ := has_runs run
-      exact unchanged ta hi miss r h (.cons trivial t) H
+      exact writes_sound ta ok h (.cons trivial t) H
     · rename_i c a b
       obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp h
       change Has (onBool (eval p k env (fill N c)) (fun _ => run p k env (fillA N a))
         (fun _ => run p k env (fillA N b)) (.done [] true) .gap) (.to u) at e
       rcases guard_to e with e | e
-      · exact unchanged ta hi miss r ha t e
-      · exact unchanged ta hi miss r hb t e
+      · exact writes_sound ta ok ha t e
+      · exact writes_sound ta ok hb t e
     · rename_i bs
       change Has (runs (run p k env) (fillAs N bs)) (.to u) at e
       obtain ⟨_, m, H⟩ := has_runs e
       obtain ⟨b, mb, rfl⟩ := mem_fillAs m
-      exact unchanged ta hi miss r (List.all_eq_true.mp h b mb) t H
+      exact writes_sound ta ok (List.all_eq_true.mp h b mb) t H
     · rename_i f es
       split at h <;> try cases h
       rename_i b src
@@ -277,7 +348,7 @@ private theorem unchanged {ts ss} (ta : p.acts = fillAs N ts) (hi : i < N) (miss
       change Has (Run.after (evals (eval p k env) (fills N es)) fun vs =>
         run p k (frame vs []) (fillA N b)) (.to u) at e
       obtain ⟨_, ev, H⟩ := after e
-      exact unchanged ta hi miss r h (t.pass ev .nil) H
+      exact writes_sound ta ok h (t.pass ev .nil) H
     · cases h
 
 /-- Only the tracked input state can certify an unchanged return. -/
@@ -401,7 +472,7 @@ private def changeCost (fs : List Core) (ts : List Act) (S : Sh) (n : Nat) (a : 
 private def singleCost (fs : List Core) (n : Nat) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
   match a, S with
   | .any everyAtom b, .data [ss] =>
-    if localWrites ts ss n [.actor, .state] b then changeCost fs ts S n b (w.to - 1) else w.to
+    if writes localField ts ss n [.actor, .state] b then changeCost fs ts S n b (w.to - 1) else w.to
   | _, _ => w.to
 
 /-- A retained actor gives the usual transition. An omitted actor gives
@@ -456,26 +527,43 @@ private theorem single {n : Nat} {P : Nat → Prog} {fs ts S a w k u} {Γ : List
     exact shown_runs (List.mem_map.mpr ⟨j, List.mem_range.mpr (List.getElem?_eq_some_iff.mp at_).1, rfl⟩) see
   · obtain ⟨_, y, _, _, e, rfl, r, _, rfl⟩ := R
     cases e
-    exact .inr ⟨y, List.mem_cons_self, unchanged (ta N) hi has r writes (.cons rfl (.cons rfl .nil)) H⟩
+    exact .inr ⟨y, List.mem_cons_self, writes_sound (ta N) (fun t h e => returned hi has r t h e) writes (.cons rfl (.cons rfl .nil)) H⟩
+
+/-- A failure of a check on table entries alone cannot have come from
+an alternative that copies all those tables. Other checks still pay
+for this alternative, including any changes to shared fields. -/
+private def preservesTables (ts : List Act) (a : Act) : Sh → Bool
+  | .data [ss] => writes copies ts ss 999 [.state] a
+  | _ => false
+
+private theorem preserved {ts a S k u}
+    (ta : p.acts = fillAs N ts) (fits : Fits N S v) (h : preservesTables ts a S = true)
+    (step : Has (run p k [v] (fillA N a)) (.to u)) : sameTables S v u := by
+  unfold preservesTables at h
+  split at h <;> try cases h
+  exact writes_sound (i := 0) ta (fun t hr eq => tables_returned fits t hr eq) h (.cons rfl .nil) step
 
 /-- Each alternative has its own actor and write check. Other
 alternatives still pay their full cost for a successor. -/
-private def alternative (fs : List Core) (ts : List Act) (S : Sh) (a : Act) : Option Wa :=
-  (widA fs ts S 999 [S] a).map fun w => { w with to := singleCost fs 998 ts S a w }
+private def alternative (tables : Bool) (fs : List Core) (ts : List Act) (S : Sh) (a : Act) : Option Wa :=
+  (widA fs ts S 999 [S] a).map fun w => { w with
+    to := if tables && preservesTables ts a S then 0 else singleCost fs 998 ts S a w }
 
-def cost (fs : List Core) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
+def cost (tables : Bool) (fs : List Core) (ts : List Act) (S : Sh) (a : Act) (w : Wa) : Nat :=
   match a with
-  | .arms bs => match widArms (alternative fs ts S) bs with
+  | .arms bs => match widArms (alternative tables fs ts S) bs with
     | some u => u.to
     | none => w.to
   | a => singleCost fs 999 ts S a w
 
-theorem successor {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
+theorem successor {tables : Bool} {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
     (T : Text P fs) (ta : ∀ n, (P n).acts = fillAs n ts)
     (hw : widA fs ts S 1000 Γ a = some w) (le : 1000 ≤ k)
     (input : (∃ e, a = .ret e) ∨ ∃ v, Γ = [S] ∧ env = [v])
+    (different : tables = true → ∀ v ∈ env, Fits N S v → ¬ sameTables S v u)
+    (own : RelAll N (List.range N) Γ env env)
     (step : Has (run (P N) k env (fillA N a)) (.to u)) :
-    Seen N Γ env (some (cost fs ts S a w)) fun is vs =>
+    Seen N Γ env (some (cost tables fs ts S a w)) fun is vs =>
       Shown N is S (run (P is.length) k vs (fillA is.length a)) (.to u) ∨
       ∃ y ∈ vs, Rel N is S u y := by
   unfold cost
@@ -491,6 +579,15 @@ theorem successor {P : Nat → Prog} {fs ts S a w k u} {Γ : List Sh}
       obtain ⟨a, ma, rfl⟩ := mem_fillAs m
       obtain ⟨_, wa, lim⟩ := widArms_mem h ma
       obtain ⟨w', body, rfl⟩ := Option.map_eq_some_iff.mp wa
+      have off : (tables && preservesTables ts a S) = false := by
+        apply Bool.eq_false_iff.mpr
+        intro both
+        obtain ⟨h, copies⟩ := Bool.and_eq_true_iff.mp both
+        obtain ⟨_, _, _, _, left, right, r, _⟩ := own
+        cases left
+        cases right
+        exact different h v List.mem_cons_self r (preserved (ta N) r copies act)
+      simp only [off, Bool.false_eq_true, ite_false] at lim
       have seen := single (n := 997) T ta body (by omega) (.inr ⟨v, rfl, rfl⟩) act
       refine seen.mono (.nat (lim (.to u))) fun is vs _ _ result => ?_
       exact result.imp_left (shown_runs (f := run (P is.length) k vs) (fillAs_mem ma))

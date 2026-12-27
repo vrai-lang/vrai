@@ -164,7 +164,25 @@ predicate for all small states as before. A missing pair needs at most
 two witnesses. The projection lemma preserves both workers' views and
 whether the indices are equal. The replay size is independent of the cutoff.
 
-Both checks use a search tree of individual views. The one-worker
+The checker can also combine full individual views with pairs of entries
+from the record's top-level worker tables. A missing individual view
+costs one worker plus the witnesses for the step. A missing pair costs
+two workers plus the witnesses for an alternative that can change those
+entries. Lean checks every return before excluding an alternative. Each
+table must come from the same position in the input record. A shared
+update can still break the individual check.
+
+This combination can admit more states than full pairs. The checker
+tries it only for a smaller cutoff and checks closure and the authored
+invariants again. In [floor](controls/floor.spock), only one nominee may
+speak and the chair can open a session after a nomination. Two candidates
+suffice. Enabling discussion after adjournment lets two candidates speak
+together then. Losing the session field would allow that pair during
+the session too. The checker falls back to full pairs at cutoff three.
+The CLI recipe `prove-cutoff` checks both and rejects two nominations
+in both variants.
+
+The replay checks use a search tree of individual views. The one-worker
 check requires a nonzero entry. Lean proves that a successful lookup
 implies membership even for an unsorted tree. An omitted or misplaced
 entry can still block the checks of starts and successor closure.
@@ -217,7 +235,7 @@ under Lean's default heartbeat limit.
 | `FamilyTotal` | when a test always returns a Boolean in a restricted view |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
-| `FamilyWrites` | when an omitted worker's writes leave a view unchanged |
+| `FamilyWrites` | when a worker's writes leave a view unchanged and which alternatives preserve worker tables |
 | `FamilyCover` | how to preserve every disabled choice by retaining an owner of each fixed resource |
 | `FamilyIdle` | share witnesses for repeated failed guards on the same state |
 | `FamilyPoint` | retained workers have the same views and pair test |
@@ -295,11 +313,12 @@ it needs.
 In [two-phase commit with a backup](../../../../../spock/specs/two_phase_btm.spock),
 each resource manager writes only its own entries. A failed attempt to
 become the first failed manager returns the input. The two transaction
-managers can update shared state. A successor needs at most one
-witness besides the two for a failed pair check. With the shared
-guard and short-circuit rules, only two managers are needed for
-the deadlock check. If both decision guards fail, the common test
-for a committed manager must be false. The CLI recipe `prove-cutoff` checks fault freedom,
+managers can update shared state but copy both worker tables.
+The two witnesses for a failed pair check therefore suffice. For
+a missing individual view, one other manager can witness the decision
+guard. If both decision guards fail, the common test for a committed
+manager must be false. Two managers also suffice for the deadlock
+check. The CLI recipe `prove-cutoff` checks fault freedom,
 deadlock freedom and `State::consistency` at every positive size and
 keeps `fairness@6` open. It also rejects a copy in which a resource
 manager can commit before the transaction manager decides.

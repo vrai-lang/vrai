@@ -184,7 +184,12 @@ broken return that changes the winner.
 For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
 managers update their own entries, while a transaction manager can
-write shared fields. With `--vary RM` the cutoff of three covers fault
+write shared fields. The checker keeps all fields in individual views
+and pairs just the resource managers' map entries. Lean verifies that
+each transaction manager copies both maps unchanged. The `floor` and
+`discussion` controls check when these pairs suffice and when the
+session field must stay in the pair. With `--vary RM` the cutoff of
+two for `two_phase_btm` covers fault
 freedom, deadlock freedom and the declared `State::consistency` for
 every positive size. The [deadlock check](../formal/experimental/f0/frontend/v11_family/README.md#repeated-guards)
 needs only two managers because the decision guards test for a

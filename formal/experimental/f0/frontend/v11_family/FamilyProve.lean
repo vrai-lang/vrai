@@ -117,8 +117,8 @@ decreasing_by all_goals omega
 
 /-- Index the individual views of a replay. On a larger replay, also
 record which pairs can be observed while another worker acts. -/
-private def indexViews (S : Sh) (k : Nat) (states : List V) : Peers := Id.run do
-  let samples := states.map fun s => (List.range k).map fun i => point i S s
+private def indexViews (S : Sh) (k : Nat) (states : List V) (key : V → V := id) : Peers := Id.run do
+  let samples := states.map fun s => (List.range k).map fun i => key (point i S s)
   let mut bits : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for x in xs do
@@ -139,6 +139,7 @@ private def quoteReplay : Replay → Lean.Expr
   | .invariants => mkConst ``Replay.invariants
   | .workers rows => mkApp (mkConst ``Replay.workers) (quotePeers rows)
   | .pairs rows => mkApp (mkConst ``Replay.pairs) (quotePeers rows)
+  | .split workers tables => mkApp2 (mkConst ``Replay.split) (quotePeers workers) (quotePeers tables)
 
 /-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/
 structure Model where
@@ -325,6 +326,13 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
         let singles := Replay.workers peers
         let projected := candidate singles
         if (projected.fails new.init b).isNone then return (singles, b, projected)
+        -- Separating shared fields from worker pairs admits more states.
+        -- Try this only when it reduces the bound. Keep full pairs as fallback.
+        let split := Replay.split peers (indexViews shape 3 samples (tableKey shape))
+        if let some smaller := width split then
+          if smaller < limit then
+            let separate := candidate split
+            if (separate.fails new.init smaller).isNone then return (split, smaller, separate)
       let paired := candidate pairs
       if let some (k, _) := paired.fails new.init limit then
         throw fun why => m!"{reason why}. The pair views do not suffice with {someAtoms k}"
