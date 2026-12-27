@@ -671,6 +671,9 @@ divides its payload by zero, that fault precedes the second call.
 The same order applies inside a fallible call. In `f(g(n)?)?`, an
 error from `g` skips `f`. In `read(n)??` each question mark unwraps
 one layer, so either layer can return a missing value.
+An earlier `Ok` or `Err` keeps the type supplied by its position.
+In `f(Err(8 / n), read(n)?)`, the division still runs first. Only
+the constructor stays in the argument list for type checking.
 
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
