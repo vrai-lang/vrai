@@ -36,10 +36,33 @@ def pairSize := node [leaf,leaf]
 -- A local can carry a range type. The source needs identical element
 -- types to infer the set type, so only use forms that cannot return a range.
 def plainInt : Expr → Bool
+  | .mk (.if_ _ (.mk [] a _) (some _)) _ => plainInt a
   | .mk (.int _) _ | .mk (.unary .neg _) _ => true
   | .mk (.binary .add ..) _ | .mk (.binary .sub ..) _ | .mk (.binary .mul ..) _
   | .mk (.binary .div ..) _ | .mk (.binary .rem ..) _ => true
   | _ => false
+
+-- A conditional can retain a range only from its first arm. Empty statements
+-- leave the environment of that arm unchanged.
+private theorem notRange {ctx : SourceSem.Ctx} {s : SourceSem.Env} {e : Expr} {n : Nat} {lo hi}
+    (ok : plainInt e = true) : SourceSem.tyOf ctx n s.tys e ≠ some (.range lo hi) := by
+  induction n generalizing e with
+  | zero => intro eq; cases eq
+  | succ n ih =>
+    intro eq
+    unfold plainInt at ok
+    split at ok <;> try contradiction
+    next g a p b sp =>
+      have first := ih ok
+      simp only [SourceSem.tyOf,List.foldl_nil] at eq
+      by_cases same : (SourceSem.tyOf ctx n s.tys b == SourceSem.tyOf ctx n s.tys a) = true
+      · simp only [same,ite_true] at eq
+        repeat' first | contradiction | split at eq | cases eq
+      · simp only [same] at eq
+        repeat' first | contradiction | split at eq | cases eq
+    all_goals
+      simp only [SourceSem.tyOf] at eq
+      repeat' first | cases eq | split at eq
 
 theorem intType {ctx : SourceSem.Ctx} {s : SourceSem.Env} {e : Expr} {n : Nat} (ok : plainInt e = true)
     (ty : HasType .int (SourceSem.tyOf ctx (n+1) s.tys e)) :
@@ -47,12 +70,7 @@ theorem intType {ctx : SourceSem.Ctx} {s : SourceSem.Env} {e : Expr} {n : Nat} (
   generalize eq : SourceSem.tyOf ctx (n+1) s.tys e = t at ty ⊢
   cases ty with
   | int => rfl
-  | range lo hi =>
-    unfold plainInt at ok
-    split at ok <;> try contradiction
-    all_goals
-      simp only [SourceSem.tyOf] at eq
-      repeat' first | cases eq | split at eq
+  | range lo hi => exact False.elim (notRange (s := s) ok eq)
 
 def membership (left right : Expr) (x y z : Option Reading) : Option Reading := do
   let a ← x
