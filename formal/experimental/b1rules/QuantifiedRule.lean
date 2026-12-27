@@ -666,6 +666,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
     Extension.membership b c (arg a)
       (operand (n+2) item env b) (operand (n+2) item env c)
   | .mk (.binary .lt a b) _ => Extension.binary .int .flag (arg a) (arg b)
+  | .mk (.binary .gt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -802,6 +803,10 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       rw [eq_of_beq kx] at pa
       rw [eq_of_beq ky] at pb
       first
+      | refine ⟨.lt tb ta,?_,
+        fun scope Φ => (Extension.comparisonResult (sp := sp) .gt
+          (pa.uniform h) (pb.uniform h)).infer scope Φ,
+        fun rel => Extension.comparisonResult .gt (pa.uniform rel) (pb.uniform rel)⟩
       | refine ⟨.disj ta tb,?_,
         fun scope Φ => (Extension.shortCircuitResult (sp := sp) .or
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
