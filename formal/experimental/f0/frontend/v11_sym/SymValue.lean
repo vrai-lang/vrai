@@ -497,6 +497,68 @@ theorem picked_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {gs xs ss}, picked c
     simp only [List.map_cons, insts, pickOf, bit_known sat e, picked_sound sat k]
     cases b <;> rfl
 
+/-- Look up a membership bit in the suffix starting at its cell. Marks still
+refer to the original cube, as do disjunctions of cells. -/
+private def bitAt (c : Cube) (ds : List Dom) : Bit → Option Bool
+  | .cell i => match nth ds 0 with
+    | some (.fin [v]) => some (isYes v)
+    | some (.mark ..) => Bit.known c (.cell i)
+    | _ => none
+  | g => g.known c
+
+private def position (off : Nat) : Bit → Nat
+  | .cell i => i
+  | _ => off
+
+private theorem bitAt_drop (c : Cube) (off : Nat) (g : Bit) :
+    bitAt c (c.doms.drop (position off g)) g = g.known c := by
+  cases g with
+  | cell i =>
+    simp only [position, bitAt, Bit.known, Cube.value, nth_get, List.getElem?_drop, Nat.add_zero]
+    cases c.doms[i]? with
+    | none => rfl
+    | some d =>
+      cases d with
+      | fin vs => cases vs with
+        | nil => rfl
+        | cons _ vs => cases vs <;> rfl
+      | _ => rfl
+  | _ => rfl
+
+/-- A row of successive cells needs one traversal of the domains. Keep the
+suffix at the last index so repeated indices also work. Restart for an
+earlier cell, and stop as soon as membership is unknown. -/
+private def pickedFrom (c : Cube) (off : Nat) (ds : List Dom) : List Bit → List Sv → Option (List Sv)
+  | g :: gs, x :: xs => do
+    let i := position off g
+    let rest := if off ≤ i then ds.drop (i - off) else c.doms.drop i
+    let b ← bitAt c rest g
+    let ss ← pickedFrom c i rest gs xs
+    return if b then x :: ss else ss
+  | _, _ => some []
+
+private theorem pickedFrom_drop (c : Cube) (off : Nat) (gs : List Bit) (xs : List Sv) :
+    pickedFrom c off (c.doms.drop off) gs xs = picked c gs xs := by
+  induction gs generalizing xs off with
+  | nil => rfl
+  | cons g gs ih =>
+    cases xs with
+    | nil => rfl
+    | cons x xs =>
+      have rest : (if off ≤ position off g then (c.doms.drop off).drop (position off g - off)
+          else c.doms.drop (position off g)) = c.doms.drop (position off g) := by
+        split
+        · rw [List.drop_drop, show off + (position off g - off) = position off g by omega]
+        · rfl
+      simp only [pickedFrom, rest, bitAt_drop, ih, picked]
+      cases g.known c <;> cases picked c gs xs <;> rfl
+
+def pickedScan (c : Cube) := pickedFrom c 0 c.doms
+
+@[csimp] theorem picked_scan : @picked = @pickedScan := by
+  funext c gs xs
+  exact (pickedFrom_drop c 0 gs xs).symm
+
 /-- The elements of a list whose length is known. -/
 def Sv.elems (c : Cube) (s : Sv) : Option (List Sv) :=
   match s.head c with
