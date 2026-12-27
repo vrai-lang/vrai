@@ -2472,3 +2472,39 @@ fn set_recursion_counts_variants_and_payloads_without_narrowing_ranges() {
     let unbounded = check("0..=1", "{Stop, Data(0)}", 2);
     assert!(matches!(unbounded, ProveOutcome::Error { .. }), "{unbounded:?}");
 }
+
+#[test]
+fn constant_majority_uses_the_checked_length_comparison() {
+    let check = |votes: &str| {
+        let source = format!(
+            r#"
+            type Node;
+            type Reply = (Node, Node, Node, Node);
+            const MAJORITY: Int = {{ n for n: Node }}.len() / 2 + 1;
+            const VOTES: Set<Reply>;
+            struct State {{ votes: Set<Reply> }}
+            impl State {{
+                action init() -> State {{ State {{ votes: VOTES }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.votes.len() >= MAJORITY }}
+            }}
+            model m {{
+                type Node = {{a,b,c}};
+                const VOTES = {votes};
+                init = State::init;
+                next = State::next;
+                invariants = [State::ok];
+                deadlock = false;
+            }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("{(a,a,a,a),(a,a,a,b)}"), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("{(a,a,a,a)}");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+}

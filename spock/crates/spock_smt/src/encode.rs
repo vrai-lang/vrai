@@ -1089,10 +1089,25 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    fn concrete_atom_count(&self, e: &Expr) -> Option<i64> {
+        let ExprKind::Builtin(Builtin::Len, xs) = &e.kind else { return None };
+        let ExprKind::SetOf { binders, filter: None, value } = &xs.first()?.kind else {
+            return None;
+        };
+        let [(id, Domain::Type(t))] = binders.as_slice() else { return None };
+        if !matches!(value.kind, ExprKind::Local(l) if l == *id) {
+            return None;
+        }
+        let Type::Def(tid) = self.p.tys[t.index()] else { return None };
+        let TypeDefKind::Atoms(names) = &self.p.types[tid.index()].kind else { return None };
+        i64::try_from(names.len()).ok()
+    }
+
     fn eval_int_expr(&self, e: &Expr) -> Option<i64> {
         match &e.kind {
             ExprKind::Int(n) => Some(*n),
             ExprKind::Const(id) => self.const_ints.get(id).copied(),
+            ExprKind::Builtin(Builtin::Len, _) => self.concrete_atom_count(e),
             ExprKind::Unary(UnOp::Neg, inner) => self.eval_int_expr(inner)?.checked_neg(),
             ExprKind::Binary(op, a, b) => {
                 let (a, b) = (self.eval_int_expr(a)?, self.eval_int_expr(b)?);
@@ -5802,16 +5817,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExactlyOne,
             NotOne,
         }
-        fn extract<'e>(lhs: &'e Expr, rhs: &Expr) -> Option<(&'e Expr, i64)> {
-            if let (ExprKind::Builtin(Builtin::Len, args), ExprKind::Int(n)) =
-                (&lhs.kind, &rhs.kind)
-            {
-                Some((&args[0], *n))
-            } else {
-                None
-            }
+        fn extract<'e>(
+            lhs: &'e Expr,
+            rhs: &Expr,
+            ints: &FxHashMap<ConstId, i64>,
+        ) -> Option<(&'e Expr, i64)> {
+            let ExprKind::Builtin(Builtin::Len, args) = &lhs.kind else { return None };
+            // Constant definitions still owe their own evaluation checks.
+            // Never discard an unevaluated expression on the other side.
+            Some((args.first()?, const_int_of(ints, rhs)?))
         }
-        let (coll, cmp) = if let Some((c, n)) = extract(a, b) {
+        let (coll, cmp) = if let Some((c, n)) = extract(a, b, &self.enc.const_ints) {
             match (op, n) {
                 (BinOp::Eq | BinOp::Le, 0) | (BinOp::Lt, 1) => (c, LenCmp::Empty),
                 (BinOp::Ne | BinOp::Gt, 0) | (BinOp::Ge, 1) => (c, LenCmp::NonEmpty),
@@ -5821,7 +5837,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 (BinOp::Ne, 1) => (c, LenCmp::NotOne),
                 _ => return Ok(None),
             }
-        } else if let Some((c, n)) = extract(b, a) {
+        } else if let Some((c, n)) = extract(b, a, &self.enc.const_ints) {
             match (op, n) {
                 (BinOp::Eq | BinOp::Ge, 0) | (BinOp::Gt, 1) => (c, LenCmp::Empty),
                 (BinOp::Ne | BinOp::Lt, 0) | (BinOp::Le, 1) => (c, LenCmp::NonEmpty),
@@ -6315,14 +6331,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 return None;
             }
             value.checked_sub(1)?
-        } else if let ExprKind::Builtin(Builtin::Len, xs) = &arg.kind
-            && let ExprKind::SetOf { binders, filter: None, value } = &xs.first()?.kind
-            && let [(id, Domain::Type(t))] = binders.as_slice()
-            && matches!(value.kind, ExprKind::Local(l) if l == *id)
-            && let Type::Def(tid) = self.enc.p.tys[t.index()]
-            && let TypeDefKind::Atoms(names) = &self.enc.p.types[tid.index()].kind
-        {
-            i64::try_from(names.len()).ok()?
+        } else if let Some(n) = self.enc.concrete_atom_count(arg) {
+            n
         } else {
             self.eval_const_int(arg)?
         };
