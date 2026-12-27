@@ -215,6 +215,7 @@ theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
   obtain ⟨_, h⟩ := ensure_bind h
   obtain ⟨_, h⟩ := ensure_bind h
   obtain ⟨_, h⟩ := ensure_bind h
+  obtain ⟨⟨_, _⟩, _, h⟩ := bind_ok h
   obtain ⟨_, h⟩ := ensure_bind h
   obtain ⟨bs, bindings, h⟩ := bind_ok h
   obtain ⟨once, h⟩ := ensure_bind h

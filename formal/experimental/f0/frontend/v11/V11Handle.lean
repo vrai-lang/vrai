@@ -208,6 +208,8 @@ structure World where
   /-- The struct of the state, and the action that makes the first one. -/
   owner : String
   init : String
+  /-- The local spec supplying only this model's init and next paths. -/
+  behavior : Option String
   /-- State fields in declaration order, including data between slots. -/
   stateFields : List String
   slots : List Slot
@@ -974,6 +976,7 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
   | .use _ => throw "effects with imports"
   -- The state of a spec, its actions and its functions are declarations like any other.
   | .spec s => do
+    if w.behavior == some s.name.text then return
     ensure (s.entries.all fun | .set .. | .const .. | .atoms .. => true | _ => false) s!"a binding in {s.name.text}"
     clean s!"spec {s.name.text}" w.outside <| s.entries.flatMap fun
       | .set _ e _ | .const _ e _ => [.expr e]
@@ -1071,6 +1074,25 @@ private def inhabitedDomain (items : List Item) (es : List ModelEntry) (t : Type
   let .ok n := size env depth ty | return false
   return n != 0
 
+/-- Use the same two endpoints for the action walk as the linker. Keep the spec
+reference in the model, with its original position. Refinement specs and specs
+with further settings do not get this exception to handler isolation. -/
+def behaviorOf (items : List Item) (es : List ModelEntry) : Check (Option String × List ModelEntry) := do
+  let refs := es.filterMap fun | .spec p _ => some (texts p) | _ => none
+  if refs.isEmpty then return (none, es)
+  let [[name]] := refs | throw "a spec of another file"
+  ensure (es.all fun
+    | .set k _ _ => !["init", "next", "fairness"].contains k.text
+    | .refines .. => false
+    | _ => true) "conflicting spec"
+  let [s] := items.filterMap (fun
+    | .spec s => if s.name.text == name then some s else none
+    | _ => none) | throw "a spec of another file"
+  ensure (s.entries.length == 2 && s.entries.all fun
+    | .set k _ _ => k.text == "init" || k.text == "next"
+    | _ => false) "expected init and next in spec"
+  return (some name, es ++ s.entries)
+
 /-- What the file declares, as this model reads it. -/
 def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let traits := traitsOf items
@@ -1087,7 +1109,8 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let single := handlers.filter fun h => Nat.beq (impls.countP (·.2 == h)) 1
   ensure (handlers.all fun h => structs.any (·.name.text == h)) "a handler that is no struct"
   ensure x.base.isNone "a model with a base"
-  ensure (x.entries.all fun | .spec .. => false | .refines rs _ => rs.all (isLocal items) | _ => true)
+  let (behavior, settings) ← behaviorOf items x.entries
+  ensure (x.entries.all fun | .refines rs _ => rs.all (isLocal items) | _ => true)
     "a spec of another file"
   let bindings ← bindingsOf x.entries
   ensure (distinct (bindings.map (·.effect))) "an effect bound twice"
@@ -1095,8 +1118,8 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   ensure (effects.all fun e => bindings.any (·.effect == e.name)) "an effect is not bound"
   ensure (bindings.all fun b => effects.any (·.name == b.effect)) "a binding of no effect"
   ensure (bindings.all fun b => Nat.beq (impls.countP (· == ([b.effect], b.handler))) 1) "a binding to no handler"
-  let (owner, init) ← pathAt x.entries "init"
-  let (owner', next) ← pathAt x.entries "next"
+  let (owner, init) ← pathAt settings "init"
+  let (owner', next) ← pathAt settings "next"
   ensure (owner == owner' && init != next) "init and next"
   let some state := structs.find? (·.name.text == owner) | throw "the state is no struct"
   ensure (!handlers.contains owner) "the state is a handler"
@@ -1129,7 +1152,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let inhabited := inhabitedDomain items x.entries
   let steps := stepsOf owner items
   return {
-    effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
+    effects, handlers, single, bindings, owner, init, behavior, stateFields, slots, actions, steps
     freeActions, staticActions, methodActions
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
@@ -1150,7 +1173,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
       allActions.any (·.name.text == name) && allActions.all fun f =>
         outside.contains f.name.text || every (noStop inhabited) deep (.expr (.mk (.block f.body) f.span))
     unreferenced := fun name =>
-      let nodes := methods.flatMap ofFn ++ x.entries.flatMap fun
+      let nodes := methods.flatMap ofFn ++ settings.flatMap fun
         | .set _ e _ | .const _ e _ => [Node.expr e]
         | _ => []
       let maps := x.entries.flatMap fun
@@ -1163,7 +1186,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
           then some (h, t) else none
       | _ => none
     observers := observersOf methods (actions ++ steps)
-    unused := unusedActions methods x.entries
+    unused := unusedActions methods settings
     dormant := dormantOf items owner handlers
     inhabited }
 

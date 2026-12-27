@@ -71,6 +71,12 @@ contribute no F0014 operations. A wrapper may hold a concrete implementation of 
 same plain trait. The reader requires each moved instance back in its original field
 and refuses unpinned expansion.
 
+A model with handler slots can name a local behavior spec in experimental
+f0. The spec must supply just the `init` and `next` paths. The reader uses
+those paths to check which actions the model can call and keeps the spec
+reference in place. It refuses a missing spec, a second behavior setting,
+inline fairness or a refinement alongside that reference.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
