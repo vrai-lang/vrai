@@ -595,8 +595,10 @@ For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of
 couriers and a fixed set of possible badges per courier. Delivery depends
-on collection by the same courier. A change to the badges can leave their
-membership bits symbolic.
+on collection by the same courier. Each action updates only the acting
+courier’s set membership or badge entry, so one courier suffices. A change
+to the badges can leave their membership bits symbolic. The weakened
+guard lets one courier deliver a parcel collected by another.
 
 The evaluator can request a membership test of an unknown value, or a
 comparison involving several cells. In [the readings model](controls/readings.spock),

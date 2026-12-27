@@ -348,7 +348,7 @@ model m {
             (stages.with_name("roster.spock"), "roster", "Worker", "2", "admission",
              "require self.invited[w];", "require exists v: Worker { self.invited[v] };", 2),
             (stages.with_name("parcels.spock"), "parcels", "Courier", "2", "collected_first",
-             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 2),
+             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 1),
             (stages.with_name("readings.spock"), "readings", "Node", "2", "ready",
              "require self.connected[n];", "require exists m: Node { self.connected[m] };", 2),
             (stages.with_name("shifts.spock"), "shifts", "Operator", "2", "qualified",
