@@ -1,0 +1,17 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // method.seq.map
+    fn increment_each(self) -> Bool { [3, self.n].map(fn(x) { x + 1 }) == [4, self.n % 2 + 1] }
+}
+
+model increment_each_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::increment_each];
+}
+model increment_each_bad { ..increment_each_ok; next = State::jump; }

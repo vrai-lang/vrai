@@ -1,0 +1,36 @@
+struct State { n: Int }
+
+impl State {
+    action start() -> State { State { n: 0 } }
+    action finish(self) -> State {
+        require self.n == 0;
+        State { n: 1 }
+    }
+    action overshoot(self) -> State {
+        require self.n == 0;
+        State { n: 2 }
+    }
+    fn finished(self) -> Bool { self.n != 0 }
+    fn within_limit(self) -> Bool { self.n <= 1 }
+    fn no_overshoot(self) -> Bool { self.n != 2 }
+}
+
+// Both steps end in a state without successors. Disabling the deadlock
+// check must still leave the destination subject to the invariant.
+model within_limit_ok {
+    init = State::start;
+    next = State::finish;
+    invariants = [State::within_limit];
+    deadlock = false;
+}
+model within_limit_bad { ..within_limit_ok; next = State::overshoot; }
+
+// Here the deadlock check stays on. The terminal predicate exempts both
+// destinations from needing an exit. Only one satisfies the invariant.
+model no_overshoot_ok {
+    init = State::start;
+    next = State::finish;
+    invariants = [State::no_overshoot];
+    terminal = State::finished;
+}
+model no_overshoot_bad { ..no_overshoot_ok; next = State::overshoot; }

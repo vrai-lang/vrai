@@ -637,17 +637,32 @@ Spock, `any` and `all` stop at the first decisive entry. An inline predicate
 can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
+Spock does not check the elements of a sequence or the keys of a map
+against such an annotation. The reader has no term for an unchecked
+value, so it gives no verdict where the annotation has `Nat` there and
+the argument has `Int`, or the other way round.
 
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
 a binding of `left` to a constant of type `Role` selects the `Role` atom.
-Without a known domain, the shared label remains ambiguous.
+Without a known domain, the shared label remains ambiguous. In such a
+value an atom comes before a variant's constructor of the same name.
+Only a value that the model gives can name an atom. Constants of the
+spec, values given to an import, functions and the bodies of callbacks
+cannot, even if one domain alone has the label.
 
 The experimental f0 reader resolves a bare pattern as a constructor
 only when matching a variant. On other types the name binds a value,
 unless it names a declared uppercase constructor. Qualified paths
 cannot introduce bindings.
+
+The experimental f0 reader resolves a generic type alias by reading the
+arguments in the caller's scope, then the alias body with its own parameter
+bindings. For example, `type Reversed<A, B> = (B, A);` gives `(Bool, Int)`
+at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
+arity and recursive expansion. Generic structs and variants still need
+their own constructor and field resolution.
 
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
@@ -739,6 +754,13 @@ reader matches each argument to its declared parameter. In `s.write(k, v)`,
 first argument. Either spelling gives `v` the declared value type when
 specializing a generic call in that position.
 
+For a map comprehension with a tuple binder, experimental f0 follows
+[Spock's map lowering](../spock/crates/spock_types/src/lower.rs).
+The key tuple lists the bound names in order. The reader forms the set
+of distinct keys before binding their components for the value expression.
+For example, two different inputs to `(x, _)` can contribute the same
+`x` to a key. The resulting map has one entry for that key.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
@@ -801,6 +823,12 @@ An earlier `Ok` or `Err` keeps the type supplied by its position.
 In `f(Err(8 / n), read(n)?)`, the division still runs first. Only
 the constructor stays in the argument list for type checking.
 
+For records, Spock evaluates the spread base first. In
+`Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
+`None` before computing the fee. Without a spread, the reader follows
+the first explicit initializer in source order, skipping shorthand
+names. It leaves a later `?` unsupported to preserve evaluation order.
+
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
 produces a successful false result without evaluating `b`. A true `b`
@@ -829,11 +857,16 @@ Following Spock's `try_op` and `compatible`,
 convert), `Result` types do not implicitly coerce in either parameter, and
 an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
 payload type; explicit `Err(...)` still coerces its argument.
+A `?` in an argument of `enabled` or `steps_to` is an error in Spock, and
+the reader gives no verdict on it.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
-use the declared width. A checked shift faults for negative counts and
+use the declared width. On a fixed-width operand, `!` flips every bit
+and keeps the signedness and width. The reader uses XOR with the
+all-ones value of that type. On a Boolean, `!` negates the truth value.
+A checked shift faults for negative counts and
 counts at least the width. A wrapping shift reduces the raw count modulo
 the width. Left shift discards high bits and signed right shift extends
 the sign, following Spock's `BitVec::bitwise`.
@@ -852,14 +885,33 @@ surrogates.
 In the experimental reader, an alias such as `type Char = 0..SIZE;` names
 the range in type annotations. Character literals remain Unicode scalars
 and indexing a string still produces a character. `String::from_chars`
-takes a sequence of those characters. The alias owns the qualified name
-`Char`, so the reader refuses `Char::from_code` in that scope.
+takes a sequence of those characters. Character and string patterns match
+such built-in values. A value annotated with the alias is an integer in its
+range, so the reader refuses a character or string pattern against it. The
+alias owns the qualified name `Char`, so the reader also refuses
+`Char::from_code` in that scope.
+
+The experimental f0 reader compares character and string patterns by
+the same scalar values as their literals. An arm must match the scrutinee
+type exactly. The pinned surface syntax has one raw pattern literal field
+(`bitVec`). The [JSON codec](../formal/Surface/Surface/Json.lean) uses a
+leading single quote for a character, double quote for a string and
+`F` for a decimal. It rejects those prefixes on a `BitVec` input and
+restores the original tag on output. The static checker matches the
+literal type against the scrutinee, using its width or rational context
+for decimals. The Pipeline model checker refuses these tagged patterns.
 
 In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
 the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
 zero for the empty string. Each recursive call drops one scalar. This
 keeps the existing SMT alphabet and does not require a byte sequence.
 A solver can still return unknown on symbolic strings.
+
+In a match arm the experimental reader interprets a decimal pattern at the
+scrutinee’s type. A float suffix must agree with its width. Patterns match
+the stored bits, so `-0.0` and `0.0` select different arms. This differs
+from scalar float equality. A `Rational` pattern uses the same exact
+conversion as a decimal expression.
 
 If a source declares a struct named `Rational`, type annotations and record
 literals use that declaration. So do `Rational::new` and `Rational::from_int`
@@ -882,6 +934,10 @@ beside the reduced pair. The offset covers the smallest signed 64-bit numerator.
 Two unequal fractions differ by at least the reciprocal of their denominator
 product, which is greater than `2^-126`. Thus comparing tags gives the same
 order as cross multiplication (`ratTag_lt`). The fields retain the exact pair.
+
+When matching a `Rational`, an integer pattern denotes that integer over
+one. For example, `-1` matches `Rational::new(-2, 2)` and `0` does not
+match `Rational::new(1, 2)`. The reader compares normalized values directly.
 
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie
@@ -913,6 +969,19 @@ A source variant can declare constructors named `Some` and `None` beside an
 `Option`. In the experimental reader, `Reply::Some(x)` and `Reply::None`
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
 constructs an `Option`, as in Spock.
+
+The same holds when another file declares or imports the name. The three
+linkers of the experimental reader share one list of the names that Spock
+reads itself, in `ModuleWalk.lean`. A bare `Some` or `None` stays as written,
+and the elaborator picks the constructor from the expected type. The callees
+that Spock knows by their text, such as `maps` and `one_of`, stay as written
+too. A bare `u8` is the integer even beside `type u8 = | Start | Stop`, while
+`u8::Start` is that variant's constructor. A file's own `Char`, `String`,
+`Rational`, `Result` or float type hides the built-in one in that file only.
+An item import, such as `use flag::{Flag as Int}`, comes before every built-in
+type. The reader refuses the uses that it cannot tell apart, such as a constant
+or a function `Some` in sight of a call to `Some`. The `prelude_names` group of
+`just exercise-some` compares these with Spock.
 
 A qualified constructor can name a variant declared as `type Self`.
 The experimental reader resolves `Self::Open` against that declaration.
@@ -981,6 +1050,9 @@ Types of constants, fields and constructor payloads, aliases and
 signatures admit no calls in their bounds. The engine lowers the types
 before it knows a function, and a signature before the functions after
 it, so there the reader refuses some signatures that the engine takes.
+The engine reads the body of a generic alias only where a type uses it. The
+reader checks the bounds in every such body, so it also refuses an unused one
+that the engine takes.
 
 ### Inlined functions, an action table
 
@@ -1241,6 +1313,8 @@ For a single named integer binder, the source image keeps each selected body
 value in order. A failed filter or selected body fails the image. Sets sort
 and deduplicate the result. A map comprehension with the binder as key pairs
 each distinct key with its own unfiltered value, including repeated values.
+In the experimental f0 reader the binder has the declared key type, so with
+`Nat` keys a method of `Nat` applies to it, and a negative literal is refused.
 An integer sequence literal evaluates every element and retains positions
 and duplicates. Indexing starts at zero. Missing keys, negative positions
 and positions at or beyond the length give evaluation errors.

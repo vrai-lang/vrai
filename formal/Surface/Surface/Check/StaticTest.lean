@@ -1,3 +1,4 @@
+import Surface.Json
 import Surface.Check.Expr
 
 /-! Check the differential's additional typing rules on both sides of the proof boundary. -/
@@ -95,5 +96,35 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
     match check [(n, some sub)] with
     | .error d => unless d.msg == "field n is matched twice" do throw (IO.userError d.msg)
     | .ok _ => throw (IO.userError "accepted a repeated variant field")
+
+-- Exercise the actual wire tags before checking both sides of the proof boundary.
+#eval show IO Unit from do
+  let u8 := Ty.bv false 8
+  let cases : List (String × String × Ty × Bool × Bool) := [
+    ("Str", "u8", u8, false, false),
+    ("Str", "foo_u8", u8, false, false),
+    ("Str", "hi64", .bv true 64, false, false),
+    ("Str", "u8", .str, true, false),
+    ("Char", "λ", .char, true, false),
+    ("Char", "λ", .str, false, false),
+    ("Float", "-0.0", .float 32, true, false),
+    ("Float", "1e-1f32", .float 32, true, false),
+    ("Float", "1e-1f32", .float 64, false, false),
+    ("Float", "0.1", .rational, true, false),
+    ("BitVec", "0u8", u8, true, true),
+    ("BitVec", "-1_0i16", .bv true 16, true, true),
+    ("BitVec", "foo_u8", u8, false, false)]
+  let mut failures := #[]
+  for (tag, raw, ty, staticOK, modelOK) in cases do
+    let kind ← IO.ofExcept (decodePatternKind tag (.str raw))
+    let p := Pattern.mk kind default
+    let encoded ← IO.ofExcept ((encPattern p).getObjVal? "kind")
+    unless encoded == Lean.Json.mkObj [(tag, .str raw)] do
+      throw (IO.userError s!"pattern did not round-trip: {tag} {raw}")
+    for (wide, expected) in [(true, staticOK), (false, modelOK)] do
+      let result := (pattern p ty none).run { model := default, units := #[default], staticOnly := wide }
+      unless result.isOk == expected do
+        failures := failures.push s!"{tag} {raw} against {repr ty}, staticOnly={wide}, accepted={result.isOk}"
+  unless failures.isEmpty do throw (IO.userError (String.intercalate "\n" failures.toList))
 
 end Surface.Check.StaticTest

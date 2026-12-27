@@ -1,0 +1,227 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    // BinaryOp.Add
+    fn successor(self) -> Bool { self.n + 1 <= 2 }
+
+    // BinaryOp.And
+    fn both_bounds(self) -> Bool { self.n >= 0 && self.n < 2 }
+
+    // BinaryOp.Concat
+    fn append_last(self) -> Bool { ([3] ++ [self.n]) == [3, self.n % 2] }
+
+    // BinaryOp.Diff
+    fn left_over(self) -> Bool { ({0, 1, 2} - {self.n}) in {{1, 2}, {0, 2}} }
+
+    // BinaryOp.Eq
+    fn same_parity(self) -> Bool { self.n == self.n % 2 }
+
+    // BinaryOp.Ge
+    fn at_least(self) -> Bool { 1 >= self.n }
+
+    // BinaryOp.Gt
+    fn greater_than(self) -> Bool { 2 > self.n }
+
+    // BinaryOp.Implies
+    fn nonzero_is_one(self) -> Bool { self.n != 0 ==> self.n == 1 }
+
+    // BinaryOp.In
+    fn member_of_pair(self) -> Bool { self.n in {0, 1} }
+
+    // BinaryOp.Intersect
+    fn common(self) -> Bool { ({self.n, 3} & {2, 3}) == {3} }
+
+    // BinaryOp.Le
+    fn at_most(self) -> Bool { self.n <= 1 }
+
+    // BinaryOp.Lt
+    fn less_than(self) -> Bool { self.n < 2 }
+
+    // BinaryOp.Ne
+    fn different(self) -> Bool { self.n != 2 }
+
+    // BinaryOp.Or
+    fn either_value(self) -> Bool { self.n == 0 || self.n == 1 }
+
+    // BinaryOp.Shl
+    fn shift_left(self) -> Bool { (1u8 << self.n.to_u8()) <= 2u8 }
+
+    // BinaryOp.Shr
+    fn shift_right(self) -> Bool { (2u8 >> self.n.to_u8()) != 0u8 }
+
+    // BinaryOp.Sub
+    fn remaining(self) -> Bool { 1 - self.n >= 0 }
+
+    // BinaryOp.Subset
+    fn contained(self) -> Bool { {0, self.n} <= {0, 1} }
+
+    // BinaryOp.Union
+    fn combined(self) -> Bool { ({0, 1} | {self.n}) == {0, 1} }
+
+    // BinaryOp.Xor
+    fn flip_low(self) -> Bool { (self.n.to_u8() ^ 1u8) < 2u8 }
+
+    // UnaryOp.Neg
+    fn negated(self) -> Bool { -self.n >= -1 }
+
+    // UnaryOp.Not
+    fn not_two(self) -> Bool { !(self.n == 2) }
+}
+
+model successor_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::successor];
+}
+model successor_bad { ..successor_ok; next = State::jump; }
+
+model both_bounds_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::both_bounds];
+}
+model both_bounds_bad { ..both_bounds_ok; next = State::jump; }
+
+model append_last_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::append_last];
+}
+model append_last_bad { ..append_last_ok; next = State::jump; }
+
+model left_over_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::left_over];
+}
+model left_over_bad { ..left_over_ok; next = State::jump; }
+
+model same_parity_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::same_parity];
+}
+model same_parity_bad { ..same_parity_ok; next = State::jump; }
+
+model at_least_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::at_least];
+}
+model at_least_bad { ..at_least_ok; next = State::jump; }
+
+model greater_than_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::greater_than];
+}
+model greater_than_bad { ..greater_than_ok; next = State::jump; }
+
+model nonzero_is_one_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::nonzero_is_one];
+}
+model nonzero_is_one_bad { ..nonzero_is_one_ok; next = State::jump; }
+
+model member_of_pair_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::member_of_pair];
+}
+model member_of_pair_bad { ..member_of_pair_ok; next = State::jump; }
+
+model common_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::common];
+}
+model common_bad { ..common_ok; next = State::jump; }
+
+model at_most_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::at_most];
+}
+model at_most_bad { ..at_most_ok; next = State::jump; }
+
+model less_than_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::less_than];
+}
+model less_than_bad { ..less_than_ok; next = State::jump; }
+
+model different_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::different];
+}
+model different_bad { ..different_ok; next = State::jump; }
+
+model either_value_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::either_value];
+}
+model either_value_bad { ..either_value_ok; next = State::jump; }
+
+model shift_left_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::shift_left];
+}
+model shift_left_bad { ..shift_left_ok; next = State::jump; }
+
+model shift_right_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::shift_right];
+}
+model shift_right_bad { ..shift_right_ok; next = State::jump; }
+
+model remaining_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::remaining];
+}
+model remaining_bad { ..remaining_ok; next = State::jump; }
+
+model contained_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::contained];
+}
+model contained_bad { ..contained_ok; next = State::jump; }
+
+model combined_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::combined];
+}
+model combined_bad { ..combined_ok; next = State::jump; }
+
+model flip_low_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::flip_low];
+}
+model flip_low_bad { ..flip_low_ok; next = State::jump; }
+
+model negated_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::negated];
+}
+model negated_bad { ..negated_ok; next = State::jump; }
+
+model not_two_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::not_two];
+}
+model not_two_bad { ..not_two_ok; next = State::jump; }

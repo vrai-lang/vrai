@@ -1,5 +1,5 @@
-// The source names one atom, so a renaming changes what it means. The Rust engine refuses such a file: "a
-// spec can't name atoms". The v1.1 reader accepts it, so here the checker has to notice.
+// The source names one atom, so a renaming would change what it means. A spec cannot name an atom, and the
+// v1.1 reader refuses this as the Rust engine does.
 
 type Person;
 

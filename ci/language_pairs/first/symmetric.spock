@@ -1,0 +1,18 @@
+// symmetry.property
+type Node;
+struct State { seen: Set<Node> }
+impl State {
+    action init() -> State { State { seen: {} } }
+    action single(self) -> State { any i: Node { State { seen: {i} } } }
+    action accumulate(self) -> State { any i: Node { State { seen: self.seen | {i} } } }
+    fn small(self) -> Bool { self.seen.len() <= 1 }
+    fn safe() -> Temporal { always(eventually(State::small)) }
+}
+model symmetric_ok {
+    type Node = {a, b};
+    init = State::init;
+    next = State::single;
+    symmetry = [Node];
+    properties = [State::safe];
+}
+model symmetric_bad { ..symmetric_ok; next = State::accumulate; }

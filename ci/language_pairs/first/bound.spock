@@ -1,0 +1,19 @@
+// fairness.bound
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action put(self, i: Int) -> State { State { n: i } }
+    action next(self) -> State { any i in 1..=2 { self.put(i) } }
+    fn done(self) -> Bool { self.n == 2 }
+    fn visit() -> Temporal { eventually(State::done) }
+}
+model bound_ok {
+    init = State::init;
+    next = State::next;
+    fairness = [all i in 1..=2 { weakly_fair(fn(s: State) { s.put(i) }) }];
+    properties = [State::visit];
+}
+model bound_bad {
+    ..bound_ok;
+    fairness = [all i in 1..=1 { weakly_fair(fn(s: State) { s.put(i) }) }];
+}

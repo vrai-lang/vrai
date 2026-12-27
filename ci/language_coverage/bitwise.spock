@@ -1,0 +1,90 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn complement(self) -> Bool {
+        let signed = (self.n - 128).to_i8();
+        let unsigned = self.n.to_u64();
+        !signed >= 126i8 && !unsigned >= 18446744073709551614u64
+    }
+    fn masked(self) -> Bool {
+        (self.n.to_u8() & 2u8) == 0u8
+    }
+    fn filled(self) -> Bool {
+        (self.n.to_u8() | 1u8) == 1u8
+    }
+    fn flipped(self) -> Bool {
+        (self.n.to_u8() ^ 1u8) <= 1u8
+    }
+    fn discarded(self) -> Bool {
+        ((self.n + 128).to_u8() << 1u8) <= 2u8
+    }
+    fn extended(self) -> Bool {
+        ((self.n - 4).to_i8() >> 1i8) == -2
+    }
+    fn reduced(self) -> Bool {
+        (self.n.to_u16().wrapping_shl(17u16)) <= 2u16
+    }
+    fn negative_count(self) -> Bool {
+        let count: i8 = -7;
+        (self.n - 2).to_i8().wrapping_shr(count) == -1
+    }
+}
+
+model complement_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::complement];
+}
+model complement_bad { ..complement_ok; next = State::jump; }
+
+model masked_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::masked];
+}
+model masked_bad { ..masked_ok; next = State::jump; }
+
+model filled_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::filled];
+}
+model filled_bad { ..filled_ok; next = State::jump; }
+
+model flipped_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::flipped];
+}
+model flipped_bad { ..flipped_ok; next = State::jump; }
+
+model discarded_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::discarded];
+}
+model discarded_bad { ..discarded_ok; next = State::jump; }
+
+model extended_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::extended];
+}
+model extended_bad { ..extended_ok; next = State::jump; }
+
+model reduced_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reduced];
+}
+model reduced_bad { ..reduced_ok; next = State::jump; }
+
+model negative_count_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::negative_count];
+}
+model negative_count_bad { ..negative_count_ok; next = State::jump; }

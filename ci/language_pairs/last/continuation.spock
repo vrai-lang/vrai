@@ -1,0 +1,25 @@
+// Both graphs can reach 1. In the second graph the outstanding exit
+// stays enabled there, but next can never take it.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action exit(self) -> State { require self.n == 1; State { n: 2 } }
+    action advance(self) -> State {
+        if self.n == 1 { self.exit() } else { State { n: 1 } }
+    }
+    action park(self) -> State { State { n: 1 } }
+    fn goal(self) -> Bool { self.n == 1 }
+    fn extendible() -> Temporal { possibly_fair(State::goal) }
+    fn prompt() -> Temporal { within(1) { possibly_fair(State::goal) } }
+}
+model open {
+    init = State::init;
+    next = State::advance;
+    fairness = [weakly_fair(State::exit)];
+    deadlock = false;
+}
+model blocked { ..open; next = State::park; }
+model extendible_ok { ..open; properties = [State::extendible]; }
+model extendible_bad { ..blocked; properties = [State::extendible]; }
+model prompt_ok { ..open; properties = [State::prompt]; }
+model prompt_bad { ..blocked; properties = [State::prompt]; }

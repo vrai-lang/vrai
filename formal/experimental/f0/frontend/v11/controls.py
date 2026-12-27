@@ -157,6 +157,8 @@ SOURCES = [
           ("a set in a named payload", "Set<0..=(2 + 2)>", "Set<0..=(MAX + 2)>"),
           ("an alias", "(-MAX - 1)..=(-MAX)", "(-MAX - 2)..=(-MAX)"),
           ("an alias that nothing names", "0..=(6 - 1)", "0..=(MAX + 1)"),
+          ("a generic alias that only an unnamed alias uses", "type NotNamed = 0..=(6 - 1);",
+           "type Held<T> = (T, 0..=(MAX + 1));\ntype NotNamed = Held<Int>;"),
           ("a parameter of a function that nothing calls", "0..=(1 + 1)", "0..=(MAX + 1)"),
           ("the result of a function that nothing calls", "0..=(1 * 4)", "0..=(MAX * 4)"),
           ("the body of a function that nothing calls", "0..(5 - 2)", "0..(MAX - -2)"),
@@ -172,7 +174,9 @@ SOURCES = [
           ("a set in a field", "Set<0..=(4 - 1)>", "Set<0..=three()>"),
           ("a payload", "One(0..=(1 + 2))", "One(0..=three())"),
           ("an alias", "(-MAX - 1)..=(-MAX)", "(-top())..=(-top())"),
-          ("an alias that nothing names", "0..=(6 - 1)", "0..=three()"))),
+          ("an alias that nothing names", "0..=(6 - 1)", "0..=three()"),
+          ("a generic alias", "type NotNamed = 0..=(6 - 1);",
+           "type Held<T> = (T, 0..=three());\ntype NotNamed = Held<Int>;"))),
     ("a range bound of another width", CONTROLS / "bound_overflow.spock", "within",
      "0..=(6 - 1)", "0..=BYTE", "range bound type"),
     ("two imported constructors without a type", CONTROLS / "left_ctor.spock", "at_cs",
@@ -344,6 +348,16 @@ SOURCES += [
     own_ok("a match without the own Ok", "answered", "        Ok => true,\n", "", "match is not exhaustive"),
     own_char("an alias value compared with a character", SMALL, "self.word[i] != 'a'", "operand types"),
     own_char("a builtin constructor through an alias", SMALL, "Char::from_code(97) == None", "reserved name"),
+    own_char("a character pattern on an alias value", SMALL, "match self.word[i] { 'a' => true, _ => false }",
+             "pattern type"),
+    own_char("a string pattern on an alias value", SMALL, 'match self.word[i] { "a" => true, _ => false }',
+             "pattern type"),
+    own_char("a qualified pattern through an alias", SMALL, "match self.word[i] { Char::A => true, _ => false }",
+             "unknown constructor"),
+    own_char("a builtin constructor beside a character pattern", SMALL,
+             "match 'a' { 'a' => Char::from_code(97) == None, _ => false }", "reserved name"),
+    own_char("a matched character with the alias as its type", SMALL,
+             "let c: Char = 'a'; match c { 'a' => true, _ => false }", "type mismatch"),
     ("a bare Some for a source variant", CONTROLS / "option_names.spock", "paired",
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
@@ -476,6 +490,8 @@ SOURCES += [
     unseen("a let that takes a constructor apart", "let Full(a, b) = self.box; true",
            "modules: unsupported destructuring"),
     unseen("None in a tuple", "match self.pair { (None, _) => true, _ => false }", "modules: expected Option"),
+    unseen("a record literal of an undeclared Some", "Some { at: 1 } == Some { at: 1 }",
+           "modules: unresolved name Some"),
     unseen("a local outside its arm", "match self.pair { (a, 1) => true, (_, b) => a > 0 }",
            "modules: unresolved name a"),
     unseen("a local in its own initializer", "let (a, b) = (a, 1); b > 0", "modules: unresolved name a"),
@@ -595,6 +611,50 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
+
+def expects(name: str, file: str, model: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / f"{file}.spock", model, old, new, why
+
+
+CHOICE, PROBE = "(choose x in {left, right} { true }) == left", "Some(enabled(self.bump(d)))"
+HALF = f"let d = half(self.n)?;\n        {PROBE}"
+SOURCES += [
+    # Only the model names atoms, also where a label belongs to one domain.
+    expects("a function names an atom", "typed_atom", "typed", "fn still(self) -> Bool { Source == Source }",
+            "fn still(self) -> Bool { Source != alone }", "alone"),
+    expects("a constant of the spec names an atom", "typed_atom", "typed", "const Same: Bool = Source == Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("a constant of a linked spec names an atom", "spec_atom", "linked", "const Same: Bool = Source != Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("an import is given an atom", "spec_atom", "linked", "const Flag = Source == Source;",
+            "const Flag = Source == alone;", "alone"),
+    # The body of a callback is a function, so `left` is the constructor there.
+    expects("a callback in a value of the model names an atom", "atom_order", "in_order", CHOICE,
+            "{left, right}.any(fn(x) { x == left })", "operand types"),
+    # The keys of a map are read against its declared type.
+    expects("a negative key for a Nat", "map_domain", "natural", "for k in {1} }", "for k in {-1} }", "a negative Nat"),
+    expects("a negative key for a Nat beside another", "map_domain", "natural", "for k in {1} }",
+            "for k in {1, self.n, -1} }", "a negative Nat"),
+    # Spock takes some of these and checks no element. The reader has no such conversion, so it takes none.
+    expects("a callback reads the integers of a value as naturals", "callback_types", "parameters",
+            "fn(k, v: Seq<Int>) { k == 1 }", "fn(k, v: Seq<Nat>) { k == 1 }", "callback parameter type"),
+    expects("a callback reads the naturals of a value as integers", "callback_types", "parameters",
+            "fn(k, v: Seq<Nat>)", "fn(k, v: Seq<Int>)", "callback parameter type"),
+    expects("a callback reads a key at another type", "callback_types", "parameters",
+            "fn(k: Seq<Int>, v)", "fn(k: Seq<Nat>, v)", "callback parameter type"),
+    expects("a callback reads the integers of an element as naturals", "callback_types", "parameters",
+            "fn(v: Seq<Int>) { v[0]", "fn(v: Seq<Nat>) { v[0]", "callback parameter type"),
+    expects("a named callback reads integers as naturals", "callback_types", "parameters",
+            "fn whole(v: Seq<Int>)", "fn whole(v: Seq<Nat>)", "callback parameter type"),
+    # An action is no value, so it cannot move out of the call with its argument.
+    expects("a question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a guarded question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(self.n != 3 && enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a question mark inside steps_to", "enabled_try", "probed", HALF,
+            "Some(steps_to(self.bump(half(self.n)?), State { n: self.n + 1 }))", "expression"),
+]
+
 # Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
@@ -606,6 +666,10 @@ SAFE_EDITS = [
      "fn same(c: parts::Color) -> parts::Color { c }\nfn more() -> Bool { same(Black) == parts::Color::White }\n"
      "fn dark() ->", 17, ".full"),
     ("a string beside an own Char", CONTROLS / "own_char.spock", "words", SMALL, '"ab".len() == 2', 13, ".full"),
+    ("character and string patterns beside an own Char", CONTROLS / "own_char.spock", "words", SMALL,
+     """match "aλ" { "a" => false, "aλ" => match "aλ"[1] { 'λ' => true, _ => false }, _ => false }""", 13, ".full"),
+    ("a range bound in a generic alias", CONTROLS / "bound_overflow.spock", "within", "type NotNamed = 0..=(6 - 1);",
+     "type Held<T> = (T, 0..=(6 - 1));\ntype NotNamed = Held<Int>;", 2, ".full"),
     ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
      "struct Box { r: Rational }", 1, ".full"),
     ("a set of structs that hold a string", TYPES, "elements", "struct Box { r: Int }",
@@ -644,7 +708,9 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
-                                           "some_keys", "deep", "wrapped", "boxed", "near"))]
+                                           "some_keys", "deep", "wrapped", "boxed", "near")),
+                 ("atom_order", "in_order"), ("typed_atom", "typed"), ("spec_atom", "linked"), ("map_domain", "natural"),
+                 ("callback_types", "parameters"), ("enabled_try", "probed")]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 # `runaway` never ends. The search stops for want of a stack.
@@ -703,6 +769,9 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("queued", "taken", "violation", ["false", 0]),
         ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        # The expected type picks the atom, and the type that the binder has.
+        ("atom_order", "reversed", "violation", ["false", 0]), ("map_domain", "builtin", "violation", ["false", 0]),
+        ("map_domain", "below", "violation", ["fault", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
         ("linked", "theirs", "violation", ["deadlock"]),
@@ -753,7 +822,7 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts", "given")]
     for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)

@@ -1,0 +1,17 @@
+// The first excluded successor is still checked. Cutting at 1 leaves 2
+// unreachable, while admitting 1 allows a step to 2 inside the wider cut.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: (self.n + 1) % 3 } }
+    fn small(self) -> Bool { self.n < 2 }
+    fn at_start(self) -> Bool { self.n == 0 }
+    fn in_cycle(self) -> Bool { self.n < 3 }
+    fn descending(self, after: State) -> Bool { after.n < self.n }
+    fn successor(self, after: State) -> Bool { after.n == (self.n + 1) % 3 }
+}
+model base { init = State::init; next = State::next; invariants = [State::small]; }
+model state_cut_ok { ..base; constraints = [State::at_start]; }
+model state_cut_bad { ..base; constraints = [State::in_cycle]; }
+model step_cut_ok { ..base; step_constraints = [State::descending]; }
+model step_cut_bad { ..base; step_constraints = [State::successor]; }

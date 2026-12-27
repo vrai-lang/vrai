@@ -23,6 +23,21 @@ models. See [shared names](../canonical/README.md#shared-names-v101).
 * The 47 ledger outcomes hold. The ledger's constant and import counts, and
   the `cohort` evidence, come from v1.0 and were not regenerated.
 
+### Names that Spock reads itself
+
+A later change to the reader moved the same pins again. In an imported file
+that declares a constructor `Some` or `None`, a type named like a built-in
+one, or a function such as `maps`, the linker read the built-in name as the
+declaration. It now keeps the built-in names as
+[prelude names](../modules/README.md#names-that-spock-reads-itself) says.
+
+* One source pin changed, [ModuleWalk.lean](../modules/ModuleWalk.lean). The
+  D1 inventory hash and the constant counts follow from it.
+* The seven printed statements, their imports and the axioms did not change.
+* `packet.py` reproduced the earlier pins byte for byte from the earlier
+  reader, against the reference tree of `43f931c65f`. The compiled reference
+  of a later tree gives another `legacy` hash and inventory hash.
+
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),
