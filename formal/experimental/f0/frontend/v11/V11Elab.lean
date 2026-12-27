@@ -1519,14 +1519,16 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let test := Core.match_ (.var 0) [(.con 1 [.bind], none, body), (.con 0 [], none, .lit (.bool true))]
     pure (.choose (.op .concat [xs, .list [.con 0 []]]) test, .opt u)
   | .set u, "all", [f] | .set u, "any", [f] => do
-    -- Assumptions without states bypass closure specialization. Bind each element
-    -- at local 0, as for a payload. Spock can fuse a closure over a comprehension
-    -- into the original domain, whose order can differ from the materialized set.
-    if let .op .toSet [.collect ..] := c then
-      unless (match f with | .mk (.path _) _ => true | _ => false) do no "fused set predicate" s
+    -- Assumptions without states bypass closure specialization. As in hofs.rs,
+    -- fuse only an inline predicate on an unfiltered, single-binder identity.
+    -- A sequence's elements() can have the same Core shape but needs set order.
+    let domain := match recv, f, c with
+      | .mk (.setOf ..) _, .mk (.path _) _, _ => c
+      | .mk (.setOf ..) _, _, .op .toSet [.collect d (.list [.var 0])] => d
+      | _, _, _ => c
     let (body, _) ← r.callback env ls u (some .bool) f
     let quant := if m.text == "all" then Core.all else Core.exists_
-    pure (quant c body, .bool)
+    pure (quant domain body, .bool)
   | .map k _, "keys", [] => one .keys (.set k)
   | .map k v, "map_values", [f] => do
     -- A map is already the list of distinct entries in key order. Bind

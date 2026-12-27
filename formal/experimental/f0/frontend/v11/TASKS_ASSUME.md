@@ -44,7 +44,8 @@ def readA (g : Graph) (m : String) : Except Refusal AssumeContext
   declaration compiles to, in the one environment that the source gives.
 - A set's `all` or `any` may take a named predicate or a function literal. Each element binds a fresh
   local inside any captured locals. The first decisive element stops evaluation, including before
-  a later fault. A literal over a set comprehension can fuse in Spock and is refused here.
+  a later fault. For an inline predicate on `{x for x in s}` or `{x for x: T}`, traversal uses
+  the original domain. Projections, filters and sequence conversions build the set first.
 - Beside the list a model may have atoms, constants and `expect`. Anything else refuses it, before projection:
   `no states for KEY`. So does an empty or missing list: `no assumptions`.
 - `expect` may be `ok`, `deadlock`, `invariant`, `assumption` or `assumption(f)` for a listed `f`, as in Rust.

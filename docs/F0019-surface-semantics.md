@@ -586,8 +586,10 @@ evaluates a collection once before applying its predicate. Following Spock's `lo
 matters only when evaluation reaches that element.
 For [assumptions without states](../formal/experimental/f0/frontend/v11/TASKS_ASSUME.md),
 the elaborator binds the set element directly in a named predicate or function literal.
-It refuses a literal on a set comprehension where Spock can iterate the source domain
-in a different order.
+For a function literal on an unfiltered set comprehension that returns its sole
+binder, Spock and the reader both traverse the source domain directly. Otherwise
+the set is built first, so filtering faults precede predicate calls and projected
+values are visited in set order.
 
 The experimental reader keeps sequence order and duplicates through
 `filter` and `flat_map`. A sequence `find` stops at the first match, so a
