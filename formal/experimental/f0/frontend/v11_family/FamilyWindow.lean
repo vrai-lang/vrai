@@ -174,6 +174,22 @@ def widIte (c a b : Wd) : Wd where
   f := lmax (lplus c.t a.f) (lplus c.f b.f)
   x := max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))
 
+/-- For `c || e` to hold, either operand can witness true. For
+`c && e` to fail, either can witness false. A change to the left
+operand is harmless only if that operand still returns a Boolean. -/
+private def shortcut (d : Bool) (c e old : Wd) (total : Unit → Bool) : Wd :=
+  if (c.lim (.ok (.bool (!d)))).getD 0 > 0 && total () then
+    let lim := lmax (c.lim (.ok (.bool d))) (e.lim (.ok (.bool d)))
+    if d then { old with t := lim } else { old with f := lim }
+  else old
+
+private def branchWidth (a b : Core) (wc wa wb : Wd) (total : Unit → Bool) : Wd :=
+  let old := widIte wc wa wb
+  match a, b with
+  | .lit (.bool true), _ => shortcut true wc wb old total
+  | _, .lit (.bool false) => shortcut false wc wa old total
+  | _, _ => old
+
 private def cardWidth (cap : Nat) : Wd := ⟨some 0, some (cap + 1), 0⟩
 
 /-- On a fixed list each visited element can cost witnesses, even when
@@ -264,7 +280,7 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
       | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
     | .ite c a b => match wid fs n Γ c, underGuard Γ c (fun Δ => wid fs n Δ a), wid fs n Γ b with
-      | some c, some a, some b => some (widIte c a b)
+      | some wc, some wa, some wb => some (branchWidth a b wc wa wb (fun _ => Total.check fs n Γ c))
       | _, _, _ => none
     | .all (.lit (.list vs)) b => widFixed true Γ vs
         (fun s => Total.check fs n (s :: Γ) b) fun s => wid fs n (s :: Γ) b
@@ -874,6 +890,78 @@ theorem ite_seen {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc)
     refine hc.mono this fun is env' W R s => ?_
     rcases y s with ⟨a, b⟩ | ⟨g, g', a, b⟩ <;> rw [a, b] <;> trivial
 
+private def shortExpr (d : Bool) (c e : Core) : Core :=
+  if d then .ite c (.lit (.bool true)) e else .ite c e (.lit (.bool false))
+
+private theorem short_result {p : Prog} {k M env c e} {d : Bool} (pos : 0 < k) :
+    eval p (k+1) env (fill M (shortExpr d c e)) = .ok (.bool d) ↔
+      eval p k env (fill M c) = .ok (.bool d) ∨
+      eval p k env (fill M c) = .ok (.bool (!d)) ∧ eval p k env (fill M e) = .ok (.bool d) := by
+  have lit : eval p k env (fill M (.lit (.bool d))) = .ok (.bool d) := by
+    cases k <;> first | rfl | omega
+  have step : ∀ a b, eval p (k+1) env (fill M (.ite c a b)) =
+      onBool (eval p k env (fill M c)) (fun _ => eval p k env (fill M a))
+        (fun _ => eval p k env (fill M b)) .fault .gap := fun _ _ => by simp only [fill]; rfl
+  cases d <;> simp only [shortExpr, Bool.false_eq_true, ↓reduceIte, step, lit] <;>
+    generalize eval p k env (fill M c) = r <;>
+    cases r with
+    | ok v => cases v <;> first | (rename_i b; cases b <;> simp [onBool]) | simp [onBool]
+    | _ => simp [onBool]
+
+private theorem shortcut_seen (T : Text P fs) {n Γ c e wc we old} (d : Bool)
+    (hc : Shows P N Γ n c wc)
+    (he : ∀ {k env}, n ≤ k → eval (P N) k env (fill N c) = .ok (.bool (!d)) →
+      Seen N Γ env (we.lim (eval (P N) k env (fill N e))) fun is env' =>
+        SameR (Rel N is .bool) (eval (P N) k env (fill N e)) (eval (P is.length) k env' (fill is.length e)))
+    (base : Shows P N Γ (n+1) (shortExpr d c e) old) :
+    Shows P N Γ (n+1) (shortExpr d c e) (shortcut d wc we old (fun _ => Total.check fs n Γ c)) := by
+  unfold shortcut
+  split
+  · rename_i gate
+    have good := (Bool.and_eq_true_iff.mp gate).2
+    intro k le env
+    obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+    have lt : n ≤ k := by omega
+    have pos : 0 < k := by
+      have : n ≠ 0 := by rintro rfl; cases good
+      omega
+    by_cases eq : eval (P N) (k+1) env (fill N (shortExpr d c e)) = .ok (.bool d)
+    · rw [eq]
+      have lim : (if d then {old with t := lmax (wc.lim (.ok (.bool d))) (we.lim (.ok (.bool d)))}
+                  else {old with f := lmax (wc.lim (.ok (.bool d))) (we.lim (.ok (.bool d)))}).lim (.ok (.bool d)) =
+          lmax (wc.lim (.ok (.bool d))) (we.lim (.ok (.bool d))) := by cases d <;> rfl
+      rw [lim]
+      rcases (short_result pos).mp eq with left | ⟨cont, right⟩
+      · have seen := hc _ lt env
+        rw [left] at seen
+        refine seen.mono .left fun is env' _ _ r => ?_
+        rw [(short_result pos).mpr (.inl (same_bool r))]
+        exact ⟨d, rfl, rfl⟩
+      · have seen := he lt cont
+        rw [right] at seen
+        refine seen.mono .right fun is env' W R r => ?_
+        obtain ⟨b, val⟩ := Total.returns T good lt W R
+        have choice : b = d ∨ b = !d := by cases b <;> cases d <;> decide
+        rw [(short_result pos).mpr (choice.imp (fun h => h ▸ val) fun h => ⟨h ▸ val, same_bool r⟩)]
+        exact ⟨d, rfl, rfl⟩
+    · apply (base _ le env).mono _ fun _ _ _ _ h => h
+      generalize eval (P N) (k+1) env (fill N (shortExpr d c e)) = r at eq ⊢
+      cases d <;> cases r with
+      | ok v => cases v <;> first | exact .refl _ | (rename_i b; cases b <;> first | exact .refl _ | exact (eq rfl).elim)
+      | _ => exact .refl _
+  · exact base
+
+private theorem branch_seen (T : Text P fs) {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc)
+    (ha : Shows P N Γ n a wa ∨ ∃ Δ, Guard.branch Γ c = some Δ ∧ Shows P N Δ n a wa)
+    (hb : Shows P N Γ n b wb) :
+    Shows P N Γ (n+1) (.ite c a b) (branchWidth a b wc wa wb (fun _ => Total.check fs n Γ c)) := by
+  have old := ite_seen hc ha hb
+  simp only [branchWidth]
+  split
+  · exact shortcut_seen T true hc (fun le _ => hb _ le _) old
+  · exact shortcut_seen T false hc (fun le yes => guarded_seen ha le yes) old
+  · exact old
+
 /-- Distinct members with distinct images cannot outnumber the target list. -/
 private theorem count_images (r : V → V → Prop)
     (inj : ∀ {x x' y}, r x y → r x' y → x = x') :
@@ -1132,7 +1220,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       exact ⟨!b, rfl, rfl⟩
     · split at h <;> cases h
       rename_i check guard other
-      refine ite_seen (wid_seen T check) ?_ (wid_seen T other)
+      refine branch_seen T (wid_seen T check) ?_ (wid_seen T other)
       rcases underGuard_some guard with plain | ⟨Δ, cond, narrowed⟩
       · exact .inl (wid_seen T plain)
       · exact .inr ⟨Δ, cond, wid_seen T narrowed⟩

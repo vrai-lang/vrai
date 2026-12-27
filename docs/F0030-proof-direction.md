@@ -272,6 +272,12 @@ keeping the witnesses for that test would require the fault to
 agree with a Boolean in the view, a contradiction. Evaluating the
 domain can still fail.
 
+For [short-circuit tests](../formal/experimental/f0/frontend/v11_family/README.md#short-circuit-tests),
+one true operand witnesses a true disjunction. One false operand
+witnesses a false conjunction. Both rules require a Boolean result
+for the left operand in every related view. A fault there still
+takes precedence over the right operand.
+
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive

@@ -16,6 +16,7 @@ set_option linter.unusedSectionVars false
 variable [Elems] {P : Nat → Prog} {N : Nat} {fs : List Core}
 
 private def arg (Γ : List Sh) : Nat → Core → Bool
+  | _+1, .lit _ => true
   | n+1, .con _ es => (infs (inf n Γ) es).isSome
   | n, e => (inf n Γ e).isSome
 
@@ -24,6 +25,8 @@ private theorem arg_ok {q : Prog} {n Γ e k is env env'} (h : arg Γ n e = true)
     ∃ v, eval q k env' (fill is.length e) = .ok v := by
   unfold arg at h
   split at h
+  · obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+    exact ⟨_, rfl⟩
   · rename_i n t es
     obtain ⟨ss, hint⟩ := Option.isSome_iff_exists.mp h
     obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
@@ -148,6 +151,8 @@ private theorem quant_ok (b : Bool) (f : V → Res V) :
 def check (fs : List Core) : Nat → List Sh → Core → Bool
   | 0, _, _ => false
   | n+1, Γ, e => match e with
+    | .op .eq [a, b] | .op .ne [a, b] => arg Γ n a && arg Γ n b
+    | .op .mem [x, .lit (.list _)] => arg Γ n x
     | .op .mem [x, y] => match inf n Γ y with
       | some (.set _) => arg Γ n x
       | _ => false
@@ -188,6 +193,29 @@ theorem returns (T : Text P fs) : ∀ {n Γ e}, check fs n Γ e = true →
     unfold check at h
     split at h
     · rename_i x y
+      obtain ⟨l, r⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨_, a⟩ := arg_ok (q := q) l lt W R
+      obtain ⟨_, b⟩ := arg_ok (q := q) r lt W R
+      change ∃ c, (evals (eval q k env') [fill is.length x, fill is.length y]).bind (apply .eq) = .ok (.bool c)
+      rw [evals_cons, a, evals_cons, b]
+      exact ⟨_, rfl⟩
+    · rename_i x y
+      obtain ⟨l, r⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨_, a⟩ := arg_ok (q := q) l lt W R
+      obtain ⟨_, b⟩ := arg_ok (q := q) r lt W R
+      change ∃ c, (evals (eval q k env') [fill is.length x, fill is.length y]).bind (apply .ne) = .ok (.bool c)
+      rw [evals_cons, a, evals_cons, b]
+      exact ⟨_, rfl⟩
+    · rename_i x xs
+      obtain ⟨v, a⟩ := arg_ok (q := q) h lt W R
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by
+        have : n ≠ 0 := by rintro rfl; cases h
+        omega⟩
+      refine ⟨mem v xs, ?_⟩
+      change (evals (eval q (k+1) env') [fill is.length x, .lit (.list xs)]).bind (apply .mem) = _
+      rw [evals_cons, a]
+      rfl
+    · rename_i x y _
       split at h <;> try cases h
       rename_i s hint
       obtain ⟨v, a⟩ := arg_ok (q := q) h lt W R
