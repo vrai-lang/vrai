@@ -1107,6 +1107,29 @@ model outside { ..universal; invariants = [State::outside]; }
 }
 
 #[test]
+fn a_singleton_sort_does_not_make_a_local_set_nonempty() {
+    let source = r#"
+type Item;
+struct State { items: Set<Item> }
+impl State {
+    action init() -> State { State { items: {} } }
+    action next(self) -> State { self }
+    fn present(self) -> Bool { let xs = self.items; exists x in xs { true } }
+}
+model m { type Item = {only}; init = State::init; next = State::next; invariants = [State::present]; deadlock = false; }
+"#;
+    let p = load_inline(source, Some("m"));
+    let report = prove(&p, &ProveOptions { no_cache: true, ..Default::default() });
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::InitInductive)),
+        "{report:#?}"
+    );
+    let check = check_symbolic(&p, &SymbolicOptions { depth: 0, ..Default::default() });
+    assert!(matches!(check.outcome, SymbolicOutcome::InvariantViolated { .. }), "{check:#?}");
+}
+
+#[test]
 fn empty_sequence_prestate_exposes_partial_operations() {
     let program = load_spec("history_read_index.spock", Some("flat"));
     let opts = ProveOptions {

@@ -408,7 +408,7 @@ Estimates are [guess] unless a measurement is cited.
 
 **Small finite quantifiers in Z3**
 
-For a single binder over a bounded integer type or a locally bound set of booleans or atoms, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. An integer type domain supplies its own bounds. For a set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms.
+For a single binder over a bounded integer type or a locally bound set of booleans or atoms, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. An integer type domain supplies its own bounds. For a set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms. For a local set over a singleton atom sort it also keeps the quantified membership guard. The set can still be empty.
 
 **Sequence folds in experimental SMT**
 

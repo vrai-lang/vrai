@@ -2826,7 +2826,10 @@ impl<'p> Encoder<'p> {
                         if matches!(self.p.types[id.index()].kind, TypeDefKind::Atoms(_)) => {}
                     _ => return None,
                 }
-                self.exact_sort_elements(ty, LIMIT)
+                // On a singleton sort, the guard still decides whether the
+                // set is empty. Keep the quantified guard so Z3 can match it
+                // against the other quantified premises of an induction step.
+                self.exact_sort_elements(ty, LIMIT).filter(|values| values.len() != 1)
             }
             _ => None,
         }
