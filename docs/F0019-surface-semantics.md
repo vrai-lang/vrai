@@ -622,7 +622,12 @@ there faults only on those branches.
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
-no verdict. In a function returning `Option`, a top-level `let p = e?;`
+no verdict. For concrete actions, `State::step(s, x)` supplies `s` for
+a declared `self`. Conversely, `s.step(x)` can fill the first explicit
+parameter of an associated action when its type matches the receiver
+exactly. Both forms evaluate the receiver once, before the remaining arguments.
+
+In a function returning `Option`, a top-level `let p = e?;`
 runs the remaining statements only for `Some` and returns `None` otherwise.
 The qualified constructor `Option::Some(x)` can infer its type from `x`.
 In a function returning `Option` or `Result`, the reader can also propagate
