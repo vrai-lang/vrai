@@ -121,6 +121,13 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+UNPACK_NET = [("let n = h.count();", "let (_, g) = (true, h); let n = g.count();"), ("net: h", "net: g")]
+UNPACK_BOTH = [
+    CLIENT_TRAIT, ("net: any Net", "net: any Net, spare: any Net"),
+    ("State { n: 0, net }", "let spare = Net::new(); State { n: 0, net, spare }"),
+    ("let n = h.count();", "let (k, _) = self.spare.send(0); let (k, h) = (h, k); let n = k.count();"),
+    ("net: h", "net: k, spare: h"),
+]
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -141,6 +148,16 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("trait unpack beside data", "client", "m", [CLIENT_TRAIT, *UNPACK_NET], "safe 2", None),
+    ("trait unpack binds both names together", "client", "m", [
+        *UNPACK_BOTH, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("trait unpack cannot move one local twice", "client", "m", [
+        *UNPACK_BOTH, ("= (h, k)", "= (h, h)")], "refused pair: h is stale", None),
+    ("trait unpack cannot reuse the old name", "client", "m", [
+        CLIENT_TRAIT, *UNPACK_NET, ("let n = g.count();", "let (k, _) = h.send(1); let n = g.count();")],
+     "refused pair: h is stale", None),
+    ("trait unpack leaves effects restricted", "client", "m", UNPACK_NET,
+     "refused pair: a value reads a handler, a state or an action", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),
