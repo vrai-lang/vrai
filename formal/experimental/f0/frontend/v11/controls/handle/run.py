@@ -88,6 +88,11 @@ PLAIN_CLOCK = [
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn ready(&self) -> Bool { self.t < 3 }\n"
      "    spec fn reading(&self) -> Int { self.t }"),
 ]
+VALUE_SPEC = [
+    *PLAIN_CLOCK,
+    ("spec fn reading(&self) -> Int;", "spec fn reading(self) -> Int;"),
+    ("spec fn reading(&self) -> Int {", "spec fn reading(self) -> Int {"),
+]
 NOW = "let (c, t) = self.clock.now();"
 PEEK = [
     ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
@@ -384,6 +389,14 @@ SOURCES = [
         *PLAIN_CLOCK, (NOW, f"let ready = self.clock.ready(); require ready; {NOW}")], "safe 32", None),
     ("trait read in a guard", "post", "slot", [
         *PLAIN_CLOCK, (NOW, f"require self.clock.ready(); {NOW}")], "safe 32", None),
+    ("trait spec by value in an invariant", "post", "slot", [
+        *VALUE_SPEC, ("self.sent <= 2", "self.clock.reading() < 3")], "safe 32", None),
+    ("trait spec by value sees the initial tick", "post", "slot", [
+        *VALUE_SPEC, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
+    ("trait spec by value in a guard", "post", "slot", [
+        *VALUE_SPEC, (NOW, f"require self.clock.reading() < 3; {NOW}")], f"refused stamp: a guard {READS}", None),
+    ("trait spec by value exposed by another method", "post", "slot", [
+        *VALUE_SPEC, ("self.t < 3", "self.reading() < 3")], "refused Wrap exposes a spec method", "safe 32"),
     ("trait spec in an invariant", "post", "slot", [
         *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
     ("trait spec in a guard", "post", "slot", [

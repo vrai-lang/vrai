@@ -178,6 +178,11 @@ def opOf (m : TraitMethod) : Check Op := do
     ensure (s.mode == .move && plain? t == some "Self") s!"operation {m.name.text} returns no Self"
     return ⟨m.name.text, false, false⟩
 
+/-- A spec function of a plain trait can observe the value directly.
+The client walk still rejects every spec read in an action. -/
+def isRead (t : TraitItem) (m : TraitMethod) : Bool :=
+  m.selfParam.any fun r => r.mode == .borrow || (t.keyword == .trait && m.isSpec && m.kind == .fn)
+
 def effectOf (t : TraitItem) : Check Effect := do
   ensure t.typeParams.isEmpty s!"generic effect {t.name.text}"
   ensure t.laws.isEmpty s!"laws of effect {t.name.text}"
@@ -185,7 +190,7 @@ def effectOf (t : TraitItem) : Check Effect := do
   -- Reads do not commit. A plain trait has move rules but no operation marks.
   let mut ops := []
   for m in t.items do
-    if m.selfParam.any (·.mode == .borrow) then
+    if isRead t m then
       ensure (!m.isSpec || m.kind == .fn) s!"spec action {m.name.text}"
     else
       let op ← opOf m
@@ -394,9 +399,9 @@ def Walk.current (s : Walk) : Expr → Bool
   | .mk (.path ⟨[x], _⟩) _ => !s.returned && s.states.head? == some x.text
   | _ => false
 
-/-- Only the current instance can be borrowed. After a move it is the returned
+/-- Only the current instance can be read. After a move it is the returned
 local, never the original field or an earlier local. -/
-def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option TraitMethod := do
+def Walk.readMethod? (w : World) (s : Walk) (r : Expr) (name : String) : Option TraitMethod := do
   let effect ← match r with
     | .mk (.field base f) _ => do
       guard (s.current base)
@@ -408,7 +413,7 @@ def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option Trai
       pure h.effect
     | _ => none
   let t ← w.traits.find? (·.name.text == effect)
-  t.items.find? fun m => m.name.text == name && m.selfParam.any (·.mode == .borrow)
+  t.items.find? fun m => m.name.text == name && isRead t m
 
 /-- An observer may probe a state action or a declared operation on an unkeyed
 instance. The ordinary evaluator tests for a successor and leaves a fault open.
@@ -441,7 +446,7 @@ def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
       w.pure s.hidden x && ((s.current r && s.taken.isEmpty) ||
         (traitsLive && w.dataOnly m.text)) && (parts x).all descend
     | .expr (.mk (.method r m args) _) =>
-      match s.borrow? w r m.text with
+      match s.readMethod? w r m.text with
       | some method =>
         method.kind == .fn && (observer || !method.isSpec) && args.all (descend ∘ ofArg)
       | none => w.pure s.hidden x && (parts x).all descend
@@ -605,7 +610,7 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
           ensure (distinct ys) "a name bound twice"
           return ← ys.foldlM Walk.bind (← s.moveState p)
         return ← s.moveState p
-      if let some read := s.borrow? w r m.text then
+      if let some read := s.readMethod? w r m.text then
         let some ys := irrefutable deep p | throw "a let with a partial pattern"
         if let some t := t then s.pure w "a type" (.type t)
         ensure (!read.isSpec) "a spec read in an action"
@@ -984,7 +989,7 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
   | .type t => unless w.dormant.contains t.name.text do clean t.name.text w.outside (ofType t)
   | .trait t => clean t.name.text (fun x => w.outside x && !(names x).contains "Self") <|
       t.items.flatMap fun m => m.params.map ofParam ++
-        if m.selfParam.any (·.mode == .borrow) then [.type m.ret]
+        if isRead t m then [.type m.ret]
         else match m.ret with
           | .mk (.tuple [_, t]) _ => [.type t]
           | _ => []

@@ -71,6 +71,11 @@ contribute no F0014 operations. A wrapper may hold a concrete implementation of 
 same plain trait. The reader requires each moved instance back in its original field
 and refuses unpinned expansion.
 
+An observer may call a plain trait's declared `spec fn` on the
+current instance by value as well as by reference. Its result must
+stay outside the handler and state types. Client actions still cannot
+call it, even from a guard.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
