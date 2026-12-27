@@ -10,7 +10,7 @@ again and also accepts:
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
 - separate parameters on direct imports of the same leaf module;
-- a bare `expect = ok`, `deadlock`, `empty_init` or `property`, whose word it keeps,
+- a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and `expect = property(f)`, where it links the reference to the property.
 
 Everything else is refused as before, with the pinned text. Most of this file repeats the pinned
@@ -594,7 +594,7 @@ def setting (s : Scope) : ModelEntry → Check ModelEntry
     -- The expectation keyword stays as written. Link only its argument.
     if k.text == "expect" then
       if let .mk (.path ⟨[x], _⟩) _ := v then
-        if ["ok", "deadlock", "empty_init", "property"].contains x.text then return .set k v pos
+        if ["ok", "deadlock", "empty_init", "property", "invariant", "step_property"].contains x.text then return .set k v pos
       if let .mk (.call c [.mk none a]) loc := v then
         if let .mk (.path ⟨[op], _⟩) _ := c then
           if op.text == "property" then

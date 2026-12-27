@@ -19,6 +19,8 @@ model nested {
 }
 
 model dirty { ..nested; invariants = [State::clean]; }
+model single { ..nested; hidden = State::change; }
+model single_dirty { ..single; invariants = [State::clean]; }
 model bad_next { ..nested; hidden = [State::next]; }
 model bad_init { ..nested; hidden = [State::init]; }
 model not_called { ..nested; hidden = [State::unused]; }

@@ -127,6 +127,23 @@ private def expectsProperty (xs : List Expr) : ModelEntry → Bool
   | _ => false
 
 private def validateSettings (items : List Item) (es : List ModelEntry) : Except String Unit := do
+  -- The shared validator expects lists, including when resolving a named expectation.
+  -- Keep the original expressions and positions in the plan.
+  let es := es.map fun entry => match entry with
+    | .set k v@(.mk (.path _) span) pos =>
+      if sets ["invariants", "step_properties", "inductive"] entry then
+        ModelEntry.set k (.mk (.seq [v]) span) pos
+      else entry
+    | _ => entry
+  -- As in Lowerer::expect_setting, a bare invariant can refer to an implicit
+  -- range check. A bare step_property requires an explicit step predicate.
+  let es := match es.filter (sets ["expect"]) with
+    | [.set _ value _] =>
+      let supported := (SourceSem.bare value).any fun word =>
+        word.text == "invariant" || (word.text == "step_property" &&
+          (SourceSem.setting es "step_properties").any fun (v, _) => !(listOf v).isEmpty)
+      if supported then es.filter (!sets ["expect"] ·) else es
+    | _ => es
   match validate items es with
   | .ok _ => return ()
   | .error why =>
