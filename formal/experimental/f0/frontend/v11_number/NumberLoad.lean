@@ -88,7 +88,7 @@ def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given �
     | .error w => .gap w
 
 def constantsK (x : String) (n : Int) : Nat → Env → List Given → Load Env
-  | _, env, [] => pure env
+  | _, env, [] => pure (withBoundCalls env)
   | 0, _, g :: _ => .gap (.name g.name)
   | k + 1, env, gs => do
     let (env, rest) ← constPassK x n env gs []

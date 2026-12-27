@@ -152,8 +152,18 @@ def constPass (env : Env) : List Given → List Given → Load (Env × List Give
       if env.waiting.contains x then constPass env rest (g :: later) else .gap (.name x)
     | .error w => .gap w
 
+/-- A call in a range type is evaluated like an integer constant, with no
+locals from the function that contains the type. A fault is a loading gap. -/
+def withBoundCalls (env : Env) : Env :=
+  { env with boundCall := fun e => do
+      match ← closed env .int e with
+      | .ok (.int n) => pure n
+      | .ok _ => throw (.frame "range bound type")
+      | .fault => throw (.frame "range bound fault")
+      | .gap why => throw why }
+
 def constants : Nat → Env → List Given → Load Env
-  | _, env, [] => pure env
+  | _, env, [] => pure (withBoundCalls env)
   | 0, _, g :: _ => .gap (.name g.name)
   | n + 1, env, gs => do
     let (env, rest) ← constPass env gs []

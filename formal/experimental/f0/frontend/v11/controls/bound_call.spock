@@ -1,0 +1,28 @@
+const LAST: Int = 3;
+struct Limit { LAST: Int }
+fn end_value() -> Int { let b = Limit { LAST }; b.LAST }
+fn past(n: Int) -> Int { end_value() + n }
+fn first() -> Int { let LAST = 1; LAST }
+
+struct State { n: Int }
+impl State {
+    action zero() -> State { State { n: 0 } }
+    action stay(self) -> State { self }
+    fn inside(self) -> Bool {
+        let LAST = 9;
+        all i: first()..past(1) { i > self.n && i <= 3 }
+    }
+    fn misses_last(self) -> Bool {
+        all i: first()..=end_value() { i < 3 }
+    }
+}
+
+model interval {
+    init = State::zero;
+    next = State::stay;
+    invariants = [State::inside];
+}
+model short {
+    ..interval;
+    invariants = [State::misses_last];
+}
