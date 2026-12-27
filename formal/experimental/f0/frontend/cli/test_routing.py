@@ -69,6 +69,35 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("require assertions", run.stderr)
 
+    def test_ranked_map_replay_imports_the_map_and_rank_proofs(self) -> None:
+        folder = HERE.parent / "v11_ranked_map"
+        with mock.patch.object(sys, "path", [str(folder), *sys.path]):
+            proof = runpy.run_path(str(folder / "ranked.py"))["proof"]
+
+        # One unsplit piece for each obligation of a single map and its ranking.
+        piece = [(0, (0, [(0, 0)]))]
+        track = [0, [7], []]
+        cert = dict(startFrames=[], startFrameParts=[], start=[7], startSubs=[], startParts=piece,
+                    step=[0, [], [7], [], [7], []], frameParts=[], ownParts=piece, stepParts=piece,
+                    map0=[0, [0, [], [], [7], [], [7], []], [7], [], [7], [], [7], []],
+                    mapParts=[[piece] * 5])
+        rank = dict(rank=[0, track, track, track], restParts=piece, nearParts=piece, helpParts=piece)
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "sym.json").write_text(json.dumps(cert))
+            (job / "rank.json").write_text(json.dumps(rank))
+            for spec, claim in ((True, "SpecRank.Proved"), (False, "RankedMap.Claim")):
+                with self.subTest(spec=spec):
+                    sources = proof(job, spec=spec)
+                    needs, verify = sources["Verify"]
+                    self.assertIn(claim, verify)
+                    parts = [name for name in needs if name.startswith("Part")]
+                    for name in parts:
+                        self.assertIn(f"import {name}\n", verify)
+                    imported = "".join(sources[name][1] for name in parts)
+                    self.assertIn("movedRun", imported)
+                    self.assertIn("helpRun", imported)
+
     def test_every_model_is_offered_to_the_proposer_and_a_full_proof_ends_there(self) -> None:
         full = said("verified-full", "induction")
         for engine in (None, {"certificate": {}}, {"large": True}):

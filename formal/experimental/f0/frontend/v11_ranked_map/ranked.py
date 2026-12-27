@@ -148,7 +148,8 @@ def proof(job: Path, spec: bool = False) -> dict[str, tuple[set[str], str]]:
         definitions = ("def declaration : SpecRank.Reading := specReading%\n"
                        "def ranked : Ranked := declaration.witness\n"
                        "def hint :" + definitions.split("def hint :", 1)[1])
-    modules = check.symbolic_parts({"maps": True, "past": False}, cert, rank, bound)
+    # Ranked replay compiles whole modules and needs no claims for split retries.
+    modules, _ = check.symbolic_parts({"maps": True, "past": False}, cert, rank, bound)
     own = READING + "".join(REQUEST.format(i=i) for i in range(count))
     subject = (check.HERE / "SymSubject.lean").read_text()
     subject = "import RankedMapInput\n" + subject.replace(check.SYM_HINT, definitions + own)

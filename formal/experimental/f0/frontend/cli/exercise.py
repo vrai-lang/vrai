@@ -2240,21 +2240,34 @@ print(json.dumps(result))
         assert [x for x, _ in older["scope"]["omitted"]] == ["symmetry"], older
 
     def rankings(self) -> None:
-        """One entry of `rankings` proves its property. The claim is projected, and the binary lets no other through."""
-        found = self.run(RINGS, "small_live", "verified-projected", CONSENT)
+        """Matching spec and property rankings settle both. A property proof alone stays projected."""
+        full = self.run(RINGS, "small_live", "verified-full-constrained", keep_receipt=True)
+        assert full["receipt"]["statement"] == "SpecRankStatementV11.Claim", full
+        assert full["spec_rank"]["property"] == [11, [1, "liveness"]], full
+
+        # Change only the spec rank in a temporary copy. The property rank at index 1 still works.
+        source = (ROOT / RINGS).read_text()
+        spec = "ranking(async_termination_detection::main, [(State::rank,"
+        assert spec in source
+        (self.home / "ranking").mkdir()
+        projected = "ranking/ewd998.spock"
+        self.place(projected, source.replace(spec, spec.replace("::rank", "::round"), 1))
+        imported = (ROOT / RINGS).with_name("async_termination_detection.spock")
+        self.place(f"ranking/{imported.name}", imported.read_text())
+        found = self.run(projected, "small_live", "verified-projected", CONSENT, cwd=self.home)
         assert found["engine"] == "induction" and found["ranking"]["property"] == "liveness", found
         assert found["ranking"]["index"] == 1, found
         assert [x for x, _ in found["scope"]["omitted"]] == ["refines", "rankings"], found
         assert found["inductive"] == dict(position=8, names=["type_ok", "inv", "qb"]), found
         assert len(found["scope"]["pending"]) == 1, found
-        denied = self.run(RINGS, "small_live", "unverified")
+        denied = self.run(projected, "small_live", "unverified", cwd=self.home)
         assert denied["reason"].startswith(CONSENT_REQUIRED), denied
         for name, edit, why in [
                 ("a ranking as full", "result['status'] = 'verified-full'; del result['scope']", "refinement drift"),
                 ("the other ranking", "result['ranking']['index'] = 0", "ranking drift"),
                 ("no other ranking open", "result['scope']['omitted'].pop()", "ranking scope drift"),
                 ("the property without its ranking", "del result['ranking']", "swapped statement")]:
-            self.tampered(name, edit, why, RINGS, "small_live")
+            self.tampered(name, edit, why, projected, "small_live", cwd=self.home)
         job, inputs = self.job("ranking", RINGS, "small_live", engine=PAST)
         rank = json.loads((job / "rank.json").read_text())
         # Its three parts say why the property waits, why the helper stays enabled, and why each step of it lowers the rank.
