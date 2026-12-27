@@ -5,6 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import errno
 import fcntl
+from functools import partial
 from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
@@ -296,7 +297,10 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
         if hasattr(error, "process_cost"):
             record(error.process_cost)
         if isinstance(error, MemoryError):
-            raise Refusal("resource limit") from error
+            refusal = Refusal("resource limit")
+            refusal.module = name
+            raise refusal from error
+        error.module = name
         raise
     record(cost)
     if code:
@@ -304,7 +308,9 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
             detail = log.read(8192)
         if any(s in detail for s in (b"heartbeats", b"out of memory", b"excessive memory consumption",
                                      b"recursion depth", b"stack overflow")):
-            raise Refusal("resource limit")
+            refusal = Refusal("resource limit")
+            refusal.module = name
+            raise refusal
         raise Refusal(f"{name} failed")
     return cost["cpu_s"]
 
@@ -2528,16 +2534,49 @@ def check(request: dict, digest: str | None = None) -> dict:
     return hinting(result, request)
 
 
+def resource_note(job: Path, request: dict, error: BaseException) -> str:
+    """Use the failing compiler's own module. Other workers may have finished later."""
+    module = getattr(error, "module", None)
+    if not module:
+        return ""
+    phase = {"Propose": "proposal", "Subject": "model setup", "Bound": "model binding",
+             "Audit": "proof audit", "Verify": "verification"}.get(module, "proof replay")
+    if module.startswith("Slots"):
+        phase = "successor slot construction"
+    if module.startswith("Part"):
+        try:
+            plan = json.loads((job / "plan.json").read_bytes())
+            if plan["route"] in ("slots", "slotsC") or (plan["route"] == "whole" and plan["safe"]):
+                phase = "closure replay"
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+    note = f" during {phase} ({module})"
+    try:
+        graph, model = request["graph"], request["model"]
+        file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+        selected = next(i["Model"] for i in file["ast"]["items"] if "Model" in i and i["Model"]["name"]["text"] == model)
+        return f"{note} for model {model} at {file['path']} byte {selected['span']['lo']}"
+    except (KeyError, TypeError, StopIteration):
+        return note
+
+
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
+    """Retry on the original reasons. Only report the final attempt's note to the caller."""
+    notes: list[str] = []
+    result = finite_attempts(partial(attempt, lean, lib, notes=notes), request, digest)
+    return dict(result, reason=result["reason"] + notes[-1]) if notes else result
+
+
+def finite_attempts(run: Callable[..., dict], request: dict, digest: str | None) -> dict:
     """The finite route: what the engine proposes, or else a search."""
     routes: list[str] = []
-    result = attempt(lean, lib, request, digest, routes=routes)
+    result = run(request, digest, routes=routes)
     # Continuation evidence accompanies the closure, so its route is still whole or slots.
     optional = routes[-1:] == ["orbit"] or "continuation" in routes
     plain = optional and unproved(result, ("resource timeout", "resource limit"))
     if plain:
         # The safety proof can still succeed with the setting left open.
-        result = attempt(lean, lib, request, digest, plain)
+        result = run(request, digest, plain)
     found = request.get("engine")
     retryable = ("resource timeout", "resource limit")
     for words in ("chances", "branching", "past"):
@@ -2546,7 +2585,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
             # A claim that leaves branching time open, then the past and deadlines, may still have a proof.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
-            result = attempt(lean, lib, request, digest, plain)
+            result = run(request, digest, plain)
     if request.get("hint") is None and isinstance(found, dict) and unproved(result, retryable):
         if found.get("fair") is not None and found.get("temporal") is not None:
             # Keep a provable fair refinement first, then a provable temporal property, before dropping both.
@@ -2554,7 +2593,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
                 if not unproved(result, retryable):
                     break
                 reduced = {k: v for k, v in found.items() if k not in omit}
-                result = attempt(lean, lib, dict(request, engine=reduced), digest, plain)
+                result = run(dict(request, engine=reduced), digest, plain)
                 if not unproved(result, retryable) or omit == ("fair", "temporal"):
                     found = reduced
                     request = dict(request, engine=found)
@@ -2563,13 +2602,13 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
                 if found.get(words) is not None and unproved(result, retryable):
                     found = {k: v for k, v in found.items() if k != words}
                     request = dict(request, engine=found)
-                    result = attempt(lean, lib, request, digest, plain)
+                    result = run(request, digest, plain)
     # The engine already established that a history job has too many states for finite replay.
     if found == {"large": True, "history": True}:
         return result
     # What the engine proposed is only a shortcut. Without a proof Lean searches as if there were none.
     if request.get("hint") is None and request.get("engine") is not None and unproved(result):
-        return attempt(lean, lib, dict(request, engine=None), digest, plain)
+        return run(dict(request, engine=None), digest, plain)
     return result
 
 
@@ -2749,13 +2788,15 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
 
 
 def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, plain: bool = False,
-            routes: list[str] | None = None, proposed: Proposed | None = None) -> dict:
+            routes: list[str] | None = None, proposed: Proposed | None = None,
+            notes: list[str] | None = None) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest, plain)
         # A signal can unwind the job before either a result or a refusal reaches us.
         # Only the log in finally sees this value. The interruption still propagates.
         result = dict(status="unverified", reason="attempt interrupted before a result")
+        note = ""
         try:
             try:
                 propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None,
@@ -2773,6 +2814,8 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
         except subprocess.TimeoutExpired as error:
             scope = scope_at(job) if (job / "scope.json").exists() else None
             result = dict(status="unverified", reason=ended(job, "resource timeout", request, error), scope=scope)
+            if notes is not None and result["reason"] == "resource timeout":
+                note = resource_note(job, request, error)
             return result
         except Refusal as error:
             raw = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
@@ -2781,9 +2824,14 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None
             result = dict(status="unverified", reason=reason, scope=scope)
+            if notes is not None and reason == "resource limit":
+                note = resource_note(job, request, error)
             return result
         finally:
-            logged(lambda: attempt_line(job, request, inputs, result, proposed))
+            if notes is not None:
+                notes[:] = [note] if note else []
+            shown = dict(result, reason=result["reason"] + note) if note else result
+            logged(lambda: attempt_line(job, request, inputs, shown, proposed))
 
 
 # The processes of a job by what they are for. All others replay the proof.

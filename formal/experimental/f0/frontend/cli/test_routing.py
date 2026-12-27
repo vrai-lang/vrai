@@ -317,6 +317,36 @@ class FiniteFallback(unittest.TestCase):
                 self.assertIs(result, temporal_kept)
                 self.assertEqual(tried, [(True, True), (True, False), (False, True)])
 
+    def test_resource_messages_follow_the_failed_module_across_retries(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        model = dict(name=dict(text="bag"), span=dict(lo=53, hi=129))
+        entry = dict(path="queue.spock", ast=dict(items=[dict(Model=model)]))
+        request = dict(REQUEST, graph=dict(entry=entry["path"], files=[entry]),
+                       engine=dict(certificate={}, temporal=dict(answers=["holds"])))
+        plan = dict(route="slots", depth=1, composed=False, constrained=False, steps=False, maps=False,
+                    behavior=False, past=False, branching=False, chances=False, confined=False, fair=False,
+                    temporal=False, listedSteps=False, forked=False, unlikely=False, safe=True,
+                    within=[], recalled=[], odds=[], forks=[], holding=[], keeping=[], states=3, ms=1)
+
+        def limited(cmd, seconds, timeout, log: Path, cwd: Path, env, memory) -> tuple:
+            if log.stem == "Propose":
+                if "temporal" in json.loads((cwd / "engine.json").read_bytes()):
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                (cwd / "plan.json").write_text(json.dumps(plan))
+            if log.stem == "Part0":
+                raise MemoryError()
+            return 0, dict(cpu_s=1.0, peak_mb=10.0)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(check["searched"].__globals__, limited=limited):
+            log = Path(tmp) / "attempts.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                result = check["searched"](Path("lean"), Path(tmp), request, "x")
+            rows = [json.loads(line) for line in log.read_text().splitlines()]
+        where = " for model bag at queue.spock byte 53"
+        expected = "resource limit during closure replay (Part0)" + where
+        self.assertEqual([row["reason"] for row in rows], ["resource timeout during proposal (Propose)" + where, expected])
+        self.assertEqual(result, dict(status="unverified", reason=expected, scope=None))
+
     def test_plain_safety_runs_only_after_both_fair_and_temporal_fail(self) -> None:
         engine = dict(certificate=dict(nodes=[]), fair=["holds"], temporal=dict(answers=["holds"]))
         failed = dict(status="unverified", reason="resource timeout", scope=None)
