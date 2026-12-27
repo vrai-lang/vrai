@@ -7558,6 +7558,39 @@ fn integers_confined_to_literals(p: &Program) -> bool {
         }
         true
     };
+    // Lifted predicates and actions receive values from expressions stored
+    // on the model, outside the function and action bodies scanned below.
+    let mut pending: Vec<_> = p.model.properties.iter().map(|prop| &prop.formula).collect();
+    while let Some(formula) = pending.pop() {
+        match formula {
+            Temporal::State(_, args) | Temporal::Step(_, args) => {
+                if !args.iter().all(&mut confined) {
+                    return false;
+                }
+            }
+            Temporal::Not(t) | Temporal::Always(t) | Temporal::Eventually(t) => pending.push(t),
+            Temporal::And(ts) | Temporal::Or(ts) => pending.extend(ts),
+            Temporal::Implies(a, b) | Temporal::LeadsTo(a, b) => {
+                pending.push(a);
+                pending.push(b);
+            }
+            Temporal::All(_, domain, t) | Temporal::Any(_, domain, t) => {
+                if !matches!(domain, Domain::Set(e) if confined(e)) {
+                    return false;
+                }
+                pending.push(t);
+            }
+            Temporal::Branch(_) | Temporal::Past(_) | Temporal::Probability(..) => return false,
+        }
+    }
+    let spec_fairness = p.model.refinements.iter().flat_map(|spec| &spec.fairness);
+    for fair in p.model.fairness.iter().chain(spec_fairness) {
+        if !fair.binders.iter().all(|(_, d)| matches!(d, Domain::Set(e) if confined(e)))
+            || !fair.args.iter().all(&mut confined)
+        {
+            return false;
+        }
+    }
     p.consts.iter().all(|c| c.value.as_ref().is_some_and(&mut confined))
         && p.fns.iter().all(|f| confined(&f.body))
         && p.actions.iter().all(|a| {

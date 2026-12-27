@@ -2277,3 +2277,52 @@ fn symbolic_compound_sizes_at_the_last_fitting_exponent() {
         );
     }
 }
+
+#[test]
+fn temporal_binders_contribute_to_collection_length_bounds() {
+    let wide = "(0..=5000000000000000000) | (-5000000000000000000..=-1)";
+    let singleton = format!("{{ {wide} }}");
+    let subsets = format!("({wide}).subsets()");
+    let maps = format!("maps({wide}, {{true}})");
+    let tautology = "a.len() == 0 || a.len() > 0";
+    let always = format!("always(fn(s: State) {{ {tautology} }})");
+    let initial = format!("fn(s: State) {{ {tautology} }}");
+    let step = format!("always(fn(s: State, t: State) {{ {tautology} }})");
+    let mut missed = Vec::new();
+    for (domain, body) in [
+        (singleton.as_str(), always.as_str()),
+        (&subsets, &always),
+        (&maps, &always),
+        (&singleton, "always(fn(s: State) { !a.is_empty() })"),
+        (&singleton, "!eventually(fn(s: State) { a.is_empty() })"),
+        (
+            "{5000000000000000000}, y in {-5000000000000000000}",
+            "always(fn(s: State) { ((1..=a) | (y..=0)).len() > 0 })",
+        ),
+        (&singleton, &initial),
+        (&singleton, &step),
+    ] {
+        let src = format!(
+            r#"
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0 }} }}
+                action next(self) -> State {{ State {{ x: 1 }} }}
+                fn prop() -> Temporal {{ all a in {domain} {{ {body} }} }}
+            }}
+            model m {{ init = State::init; next = State::next; properties = [State::prop]; deadlock = false; }}
+        "#
+        );
+        let p = load(&src, "m");
+        let engine = engine_check(&p, &EngineOptions { workers: 1, ..Default::default() }).outcome;
+        assert!(matches!(engine, EngineOutcome::Error { .. }), "{src}: {engine:?}");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        if !prove_rejected_soundly(&pr)
+            || !matches!(&sym, SymbolicOutcome::Error { message, .. } if message.contains("not supported in SMT"))
+        {
+            missed.push(format!("{domain} {body}: {pr:?} {sym:?}"));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
