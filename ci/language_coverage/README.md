@@ -67,8 +67,10 @@ requiring a replacement snapshot in advance.
 
 Fixture edits select pairs by entry and imported files.
 Shared harness edits affect every pair. A changed implementation outside this
-directory only gets the fast inventory and controls. The fixture graph has
-one qualified import and both dump profiles must agree on the entire file list.
+directory only gets the fast inventory and controls. Both dump profiles
+must agree on the entire file list, including the second import in the chain
+from `indirect` through `bridge` to `limits`. The shared limit also supplies
+the individual, wildcard, list and renamed imports.
 
 The owner runs the complete matrix on demand with **Run workflow** on
 [Language coverage](../../.github/workflows/language-coverage.yml). There is

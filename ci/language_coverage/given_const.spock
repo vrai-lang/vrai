@@ -1,0 +1,17 @@
+use threshold { const limit = 1; }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn configured(self) -> Bool { threshold::allows(self.n) }
+}
+
+model configured_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::configured];
+}
+model configured_bad { ..configured_ok; next = State::jump; }
