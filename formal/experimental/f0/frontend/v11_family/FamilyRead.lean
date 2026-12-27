@@ -181,7 +181,7 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
   let (program, init, more, asms) ← ofLoad "functions" <|
-    assemble (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
+    assemble (linkModel env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
       plan (filters.map fun f => (f.kind, f.name)) es env defs
   let () ← ofLoad "functions" (assumptions program.prog 0 asms)
   pure { plan, filters, all, model, env, rows, defs, program, init, more, asms }
