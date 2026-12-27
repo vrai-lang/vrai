@@ -1,0 +1,26 @@
+trait Cap {
+    fn cap(self) -> Int;
+}
+
+impl Cap for Int {
+    fn cap(self) -> Int { if self <= 1 { self } else { 1 } }
+}
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn capped(self) -> Bool {
+        self.n.cap() == self.n
+    }
+}
+
+model capped_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::capped];
+}
+model capped_bad { ..capped_ok; next = State::jump; }

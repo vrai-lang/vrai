@@ -68,11 +68,111 @@ def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl
 def aliasesOf (items : List Item) : List (String × TypeExpr) :=
   items.filterMap fun | .type ⟨n, [], .alias t, _⟩ => some (n.text, t) | _ => none
 
+namespace Handle
+
+abbrev Check := Except String
+
+def ensure (ok : Bool) (why : String) : Check Unit := if ok then .ok () else .error why
+
+def texts (p : Path) : List String := p.segments.map (·.text)
+
+def deep : Nat := depth
+
+/-! ## Conformance -/
+
+/-- A bound of a range type, as written. -/
+def sameBound : Nat → Expr → Expr → Bool
+  | 0, _, _ => false
+  | n + 1, .mk a _, .mk b _ => match a, b with
+    | .int x, .int y => decide (x = y)
+    | .path p, .path q => texts p == texts q
+    | .unary o a, .unary o' b => o == o' && sameBound n a b
+    | .binary o a b, .binary o' a' b' => o == o' && sameBound n a a' && sameBound n b b'
+    | _, _ => false
+
+/-- The same type as written, where `self` spells `Self` on either side. -/
+def sameType (self : String) : Nat → TypeExpr → TypeExpr → Bool
+  | 0, _, _ => false
+  | n + 1, .mk a _, .mk b _ =>
+    let spell := fun (p : Path) => (texts p).map fun x => if x == "Self" then self else x
+    let all := fun (xs ys : List TypeExpr) =>
+      xs.length == ys.length && (xs.zip ys).all fun (x, y) => sameType self n x y
+    match a, b with
+    | .path p xs, .path q ys => spell p == spell q && all xs ys
+    | .tuple xs, .tuple ys => all xs ys
+    | .range a b i, .range a' b' j => i == j && sameBound n a a' && sameBound n b b'
+    | _, _ => false
+
+def paramType : Param → TypeExpr
+  | .mk _ t _ => t
+def paramName : Param → String
+  | .mk x _ _ => x.text
+
+/-- The handler has the operation as the effect declares it. -/
+def implements (handler : String) (m : TraitMethod) (f : FnItem) : Bool :=
+  f.isSpec == m.isSpec && f.typeParams.isEmpty && f.kind == m.kind &&
+  f.selfParam.map (·.mode) == m.selfParam.map (·.mode) &&
+  f.params.length == m.params.length &&
+  (f.params.zip m.params).all (fun (a, b) => sameType handler deep (paramType a) (paramType b)) &&
+  sameType handler deep f.ret m.ret
+
+def conforms (t : TraitItem) (i : ImplItem) : Check Unit := do
+  let what := s!"impl {t.name.text} for {i.ty.text}"
+  ensure (i.typeParams.isEmpty && i.bounds.isEmpty && i.traitArgs.isEmpty && i.tyArgs.isEmpty) s!"generic {what}"
+  -- Only effects admit private helpers. The client and commit checks still
+  -- look up operations in the declaration, never in this implementation.
+  ensure (distinct (i.items.map (·.name.text)) &&
+    (t.keyword == .effect || i.items.length == t.items.length)) s!"{what}: other operations"
+  for m in t.items do
+    let some f := i.items.find? (·.name.text == m.name.text) | throw s!"{what}: no {m.name.text}"
+    ensure (implements i.ty.text m f) s!"{what}: signature of {m.name.text}"
+
+end Handle
+
+/-- Like Surface.Pure.lawMethod, bind the first argument to the receiver.
+Other parameters keep their types, since a method signature resolves Self in its owner. -/
+def lawMethod (law : FnItem) : M FnItem := do
+  let .mk x (.mk (.path ⟨[ty], _⟩ []) _) s :: rest := law.params | no "pure trait law" law.span
+  unless ty.text == "Self" do no "pure trait law" law.span
+  let .mk stmts tail span := law.body
+  let bind := Stmt.let_ (.mk (.path ⟨[x], x.span⟩) x.span) none (.mk .selfValue x.span) s
+  return { law with
+    name := ⟨"__law_" ++ law.name.text, law.name.span⟩,
+    isSpec := false, selfParam := some ⟨.move, law.span⟩, params := rest,
+    body := .mk (bind :: stmts) tail span }
+
+/-- Accept first-order pure traits only. Every implementation must supply
+exactly the declared methods, with the same signatures as in the handler reader.
+Selection of models and actions stays on the original source. -/
+def pureMethods (items : List Item) : M (List Item) := do
+  let traits := items.filterMap fun | .trait t => some t | _ => none
+  if traits.isEmpty then return items
+  unless distinct (traits.map (·.name.text)) do throw (.frame "pure trait")
+  for t in traits do
+    unless t.keyword == .trait && t.typeParams.isEmpty && !t.items.isEmpty &&
+        distinct (t.items.map (·.name.text)) &&
+        t.items.all (fun m => m.kind == .fn && m.selfParam.all (·.mode == .move)) do
+      no "pure trait" t.span
+  let mut out : List Item := []
+  for item in items do
+    match item with
+    | .trait _ => continue
+    | .impl i =>
+      let some path := i.traitPath | out := item :: out; continue
+      let [x] := path.segments | no "pure trait" i.span
+      let some t := traits.find? (·.name.text == x.text) | no "pure trait" i.span
+      unless (Handle.conforms t i).isOk do no "pure trait" i.span
+      let methods := i.items ++ (← t.laws.mapM lawMethod)
+      out := .impl { i with traitPath := none, items := methods } :: out
+    | _ => out := item :: out
+  return out.reverse
+
 def callablesOf (action : Bool) (items : List Item) : List Callable :=
   let want := fun (f : FnItem) => match f.kind with
     | .action => action
     | .fn => !action
-  items.flatMap fun
+  let declarations := if action then items else (pureMethods items).toOption.getD []
+  declarations.flatMap fun
     | .impl i => if i.traitPath.isNone && i.typeParams.isEmpty && i.tyArgs.isEmpty then
         (i.items.filter want).map (⟨i.ty.text, ·⟩) else []
     | .struct s => if !action && s.typeParams.isEmpty then
@@ -229,6 +329,13 @@ def ofRes {α} : Res α → M α
   | .gap g => throw g
   | .fault => throw (.frame "setting")
 
+/-- Preserve the ordinary item check. Only a valid pure-trait expansion may
+turn a declaration refusal into a first-order file. -/
+def readableItems (items : List Item) : M Unit := do
+  match SourceSem.itemsRead items with
+  | .gap _ => ofRes (SourceSem.itemsRead (← pureMethods items))
+  | result => ofRes result
+
 def listAt (es : List ModelEntry) (key : String) : M (List Expr) :=
   match SourceSem.settingAt es key with
   | none => pure []
@@ -297,7 +404,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   let (_, all) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
   -- The plan keeps every item, so a claim is still about the graph as written.
   let items := all.filter (!isTest ·)
-  Load.of (ofRes (SourceSem.itemsRead items))
+  Load.of (readableItems items)
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
   let es := entriesOf model
   Load.of (ofRes (SourceSem.entriesRead (es.filter (!isTerminal ·))))

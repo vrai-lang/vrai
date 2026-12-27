@@ -608,6 +608,12 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+The experimental f0 reader checks first-order pure trait implementations
+against their declarations before resolving them as inherent methods.
+A law can be called by its generated method name in an explicit invariant.
+The request still selects a source model. This does not check an implicit
+model of every possible law input.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.

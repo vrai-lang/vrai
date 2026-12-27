@@ -30,10 +30,6 @@ What this file has no reading for is refused, with a reason. A refusal is no ver
 namespace F0.V11.Handle
 open Surface
 
-abbrev Check := Except String
-
-def ensure (ok : Bool) (why : String) : Check Unit := if ok then .ok () else .error why
-
 /-- Every element passes. The first that does not gives the reason. -/
 def checkAll {α} (f : α → Check Unit) : List α → Check Unit
   | [] => .ok ()
@@ -109,8 +105,6 @@ def parts : Node → List Node
     | .lambda _ ps t e => ps.flatMap (fun | .mk p t _ => .pattern p :: t.toList.map .type) ++
         t.toList.map .type ++ [.expr e]
 
-def texts (p : Path) : List String := p.segments.map (·.text)
-
 /-- The names that a node itself writes. A field without a value is a name as well. -/
 def names : Node → List String
   | .type (.mk k _) => match k with
@@ -130,8 +124,6 @@ def names : Node → List String
 def every (rule : Node → Bool) : Nat → Node → Bool
   | 0, _ => false
   | n + 1, x => rule x && (parts x).all (every rule n)
-
-def deep : Nat := depth
 
 /-! ## The declarations of the effects -/
 
@@ -310,55 +302,6 @@ def slotOf (f : FieldDecl) : Option Slot :=
   | .mk (.path ⟨[c], _⟩ [k, .mk (.anyTrait ⟨[x], _⟩ []) _]) _ =>
     if c.text == "Map" then some ⟨f.name.text, x.text, some k⟩ else none
   | _ => none
-
-/-! ## Conformance -/
-
-/-- A bound of a range type, as written. -/
-def sameBound : Nat → Expr → Expr → Bool
-  | 0, _, _ => false
-  | n + 1, .mk a _, .mk b _ => match a, b with
-    | .int x, .int y => decide (x = y)
-    | .path p, .path q => texts p == texts q
-    | .unary o a, .unary o' b => o == o' && sameBound n a b
-    | .binary o a b, .binary o' a' b' => o == o' && sameBound n a a' && sameBound n b b'
-    | _, _ => false
-
-/-- The same type as written, where `self` spells `Self` on either side. -/
-def sameType (self : String) : Nat → TypeExpr → TypeExpr → Bool
-  | 0, _, _ => false
-  | n + 1, .mk a _, .mk b _ =>
-    let spell := fun (p : Path) => (texts p).map fun x => if x == "Self" then self else x
-    let all := fun (xs ys : List TypeExpr) =>
-      xs.length == ys.length && (xs.zip ys).all fun (x, y) => sameType self n x y
-    match a, b with
-    | .path p xs, .path q ys => spell p == spell q && all xs ys
-    | .tuple xs, .tuple ys => all xs ys
-    | .range a b i, .range a' b' j => i == j && sameBound n a a' && sameBound n b b'
-    | _, _ => false
-
-def paramType : Param → TypeExpr
-  | .mk _ t _ => t
-def paramName : Param → String
-  | .mk x _ _ => x.text
-
-/-- The handler has the operation as the effect declares it. -/
-def implements (handler : String) (m : TraitMethod) (f : FnItem) : Bool :=
-  f.isSpec == m.isSpec && f.typeParams.isEmpty && f.kind == m.kind &&
-  f.selfParam.map (·.mode) == m.selfParam.map (·.mode) &&
-  f.params.length == m.params.length &&
-  (f.params.zip m.params).all (fun (a, b) => sameType handler deep (paramType a) (paramType b)) &&
-  sameType handler deep f.ret m.ret
-
-def conforms (t : TraitItem) (i : ImplItem) : Check Unit := do
-  let what := s!"impl {t.name.text} for {i.ty.text}"
-  ensure (i.typeParams.isEmpty && i.bounds.isEmpty && i.traitArgs.isEmpty && i.tyArgs.isEmpty) s!"generic {what}"
-  -- Only effects admit private helpers. The client and commit checks still
-  -- look up operations in the declaration, never in this implementation.
-  ensure (distinct (i.items.map (·.name.text)) &&
-    (t.keyword == .effect || i.items.length == t.items.length)) s!"{what}: other operations"
-  for m in t.items do
-    let some f := i.items.find? (·.name.text == m.name.text) | throw s!"{what}: no {m.name.text}"
-    ensure (implements i.ty.text m f) s!"{what}: signature of {m.name.text}"
 
 /-! ## An action of the client -/
 
