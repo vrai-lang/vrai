@@ -1,0 +1,43 @@
+// Every bound here, and every step on the way to it, fits in 64 signed bits, and some are the last that do.
+// controls.py takes one of them past the end at a time, where Spock reports an integer overflow. See also edges.py.
+
+const MAX: Int = 9223372036854775807;
+const MIN: Int = -9223372036854775807 - 1;
+const BYTE: u8 = 3u8;
+const KEPT: (0 - 1)..=(MAX - 1) = 0;
+
+fn top() -> Int { 9223372036854775807 }
+fn three() -> Int { 3 }
+fn not_called(i: 0..=(1 + 1)) -> 0..=(1 * 4) {
+    if all j: 0..(5 - 2) { j < 3 } { i } else { 0 }
+}
+
+type Lowest = (-MAX - 1)..=(-MAX);
+type NotNamed = 0..=(6 - 1);
+type Pick = One(0..=(1 + 2)) | Two { n: Set<0..=(2 + 2)> } | Neither;
+
+struct S {
+    x: (-2 * 3)..=(2 * 3),
+    seen: Set<0..=(4 - 1)>,
+    kept: Map<0..=1, Option<(-1)..=(0 - -1)>>,
+    pick: Pick,
+}
+
+impl S {
+    action init() -> S { S { x: -6, seen: {}, kept: {}, pick: Neither } }
+    action next(self) -> S {
+        any i: (three() * 2)..=(-(-6)) { S { x: i, seen: {3}, kept: {0 -> Some(-1)}, pick: One(3) } }
+    }
+    action not_taken(self) -> S { any i: 0..=(3 + 3) { S { ..self, x: i } } }
+    fn at_an_end(self) -> Bool { self.x == -6 || self.x == 6 }
+    fn lowest(self) -> Bool { all i: Lowest { i <= -MAX } }
+    fn least(self) -> Bool { all i: MIN..=(MIN + 1) { i < -9223372036854775806 } }
+    fn highest(self) -> Bool { all i: (top() - 1)..=(top()) { i >= MAX - 1 } }
+    fn guarded(self) -> Bool { if self.x == 5 { all i: 0..=(7 - 1) { i > 6 } } else { true } }
+}
+
+model within {
+    init = S::init;
+    next = S::next;
+    invariants = [S::at_an_end, S::lowest, S::least, S::highest, S::guarded];
+}

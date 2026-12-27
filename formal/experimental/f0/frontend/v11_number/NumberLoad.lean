@@ -248,7 +248,7 @@ def front (plan : Loading.Plan) (extra : List (FilterKind × String)) (es : List
     | _ => throw (.frame "refinement map")
   let more ← Load.of (extra.mapM fun (kind, name) => predicateNamed env owner name kind)
   let linked ← Load.of <|
-    link env ([(true, init), (true, next)] ++
+    linkModel env ([(true, init), (true, next)] ++
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   pure ({
       scope := coverageOf plan, prog := { linked with defs }, next, invariants := invs
