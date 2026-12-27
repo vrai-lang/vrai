@@ -580,6 +580,13 @@ uses the declared type for a bare value in a model constant binding. As in Spock
 unbound name can denote a constructor of the declared type, even through an alias
 to an imported type. This gives no other expression access to that constructor.
 
+When two effects bind the same handler and declare the same operation names,
+the experimental linker can copy one implementation for both. Spock looks up
+an operation on the handler by name. The reader checks each copy against
+its own effect signature and keeps each field's state separate. The
+[switch control](../formal/experimental/f0/frontend/cli/shared_ops.spock)
+exercises both fields and then changes just one.
+
 The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
