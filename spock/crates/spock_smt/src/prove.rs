@@ -471,7 +471,8 @@ fn prove_smt_body(
 
     // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let Plan { mut tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope, options);
+    let Plan { mut tasks, statically_proved, required } =
+        build_tasks(&enc, &proved_dom_fns, scope, options);
     // Keep auxiliary liveness queries in their original slots.
     if tasks[..required].iter().any(VcTask::traversal_exit) {
         tasks[..required].sort_by_key(|task| !task.traversal_exit());
@@ -1043,17 +1044,15 @@ fn build_tasks(
     // Field types often follow from just the typed state and the transition.
     // Try that before introducing the model's quantified predicates. Keep
     // abstract queries on their original finite cross-check path.
-    let type_pre = enc.abstract_sorts.is_empty()
-        && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
+    let type_pre =
+        enc.abstract_sorts.is_empty() && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
     // Save the typed pre-state before adding constraints and induction hypotheses.
     // Bound this extra attempt. Session::reset restores the ordinary query timeout.
-    let eval_pre = (options.solver == Solver::Z3
-        && !options.timeout.is_zero()
-        && type_pre)
-    .then(|| {
-        let ms = options.timeout.as_millis().clamp(1, 500);
-        format!("(set-option :timeout {ms})\n{pre_block}")
-    });
+    let eval_pre =
+        (options.solver == Solver::Z3 && !options.timeout.is_zero() && type_pre).then(|| {
+            let ms = options.timeout.as_millis().clamp(1, 500);
+            format!("(set-option :timeout {ms})\n{pre_block}")
+        });
     // `pre_block` without the constraints, for the `relaxed` queries.
     let mut pre_block_relaxed = pre_block.clone();
     let mut pre_wd_asserts = Source::default();
@@ -1556,7 +1555,8 @@ fn build_tasks(
                         label: format!("{act_name} preserves State types"),
                         action: Some(b.action),
                         target: "State types".to_owned(),
-                        fast_bodies: sequence_type_goal(enc, b, fi).or_else(|| set_map_type_goal(enc, fi))
+                        fast_bodies: sequence_type_goal(enc, b, fi)
+                            .or_else(|| set_map_type_goal(enc, fi))
                             .map(|goal| format!("{step_prefix}(assert (not {goal}))\n"))
                             .into_iter()
                             .collect(),
@@ -2450,13 +2450,22 @@ fn check_restarting<'t>(
             samples.push(short_queue_witness(enc));
             samples.push(uniform_record_witness(enc));
         }
-        if matches!(task.kind, ObligationKind::StepInductive | ObligationKind::StepType | ObligationKind::WellDefined) {
+        if matches!(
+            task.kind,
+            ObligationKind::StepInductive | ObligationKind::StepType | ObligationKind::WellDefined
+        ) {
             samples.push(uniform_queue_maps(enc, task.kind));
         }
         if task.kind == ObligationKind::StepInductive {
             samples.push(single_pair_state(enc));
         }
-        if matches!(task.kind, ObligationKind::WellDefined | ObligationKind::StepInductive | ObligationKind::StepProperty) && !task.uncertain_order {
+        if matches!(
+            task.kind,
+            ObligationKind::WellDefined
+                | ObligationKind::StepInductive
+                | ObligationKind::StepProperty
+        ) && !task.uncertain_order
+        {
             samples.push(sparse_relations(enc, task));
         }
         for extra in samples.into_iter().flatten() {
@@ -3308,7 +3317,7 @@ mod tests {
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
         // The other proof obligations are independent and can be expensive.
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|t| t.kind == ObligationKind::StepType);
         assert!(!tasks.is_empty());
         let results = solve_tasks(
@@ -3346,7 +3355,7 @@ mod tests {
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
         // The other proof obligations are independent and can be expensive.
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|t| {
             t.kind == ObligationKind::WellDefined
                 && t.has_post
@@ -3462,7 +3471,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         // The acceptor steps update ballots or votes without changing the proposals.
         tasks.retain(|task| {
             matches!(
@@ -3506,7 +3515,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| task.label == "State::phase2a preserves State::inv3#2");
         assert_eq!(tasks.len(), 1);
         let results = solve_tasks(
@@ -3543,7 +3552,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| task.label == "State::begin_read preserves State types");
         assert_eq!(tasks.len(), 1);
         let results = solve_tasks(
@@ -3581,7 +3590,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| task.kind == ObligationKind::StepType);
         assert!(!tasks.is_empty());
         let results = solve_tasks(
@@ -3620,7 +3629,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| task.label == "State::next preserves State::safety");
         assert_eq!(tasks.len(), 1);
         let results = solve_tasks(
@@ -3657,7 +3666,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             task.label == "State::down_other evaluation well-defined: the key isn't in the map"
         });
@@ -3696,7 +3705,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             task.label.starts_with("State::receive ")
                 && task.kind == ObligationKind::StepInductive
@@ -3737,7 +3746,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             matches!(
                 task.label.as_str(),
@@ -3786,7 +3795,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             task.label == "State::move_elevator preserves State::safety_invariant#2"
         });
@@ -3825,7 +3834,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
-        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
         tasks.retain(|task| {
             task.label.ends_with("_hit preserves ConcreteState::sound#2")
                 && task.kind == ObligationKind::StepInductive

@@ -1870,7 +1870,10 @@ impl<'p> Encoder<'p> {
         let indexed = if f.recursive { indexed_fold_base(self.p, fid, f) } else { None };
         let search = head_search(fid, f);
         let scan = if f.recursive { sequence_scan(self.p, fid, f) } else { None };
-        let fold = indexed.is_some() || scan.is_some() || (f.recursive && (search.is_some() || is_sequence_fold(fid, f) || is_remainder_fold(fid, f)));
+        let fold = indexed.is_some()
+            || scan.is_some()
+            || (f.recursive
+                && (search.is_some() || is_sequence_fold(fid, f) || is_remainder_fold(fid, f)));
         let definition = if f.recursive {
             if !fold && !is_sequence_padding(fid, f) {
                 return Ok(());
@@ -1951,10 +1954,7 @@ impl<'p> Encoder<'p> {
             )
         } else if let Some(base) = fallback {
             let guard = "(and (<= 0 p_1) (<= p_1 (seq.len p_0)))";
-            (
-                format!("(ite {guard} {body} {base})"),
-                format!("(ite {guard} {} false)", checks),
-            )
+            (format!("(ite {guard} {body} {base})"), format!("(ite {guard} {} false)", checks))
         } else {
             (body, checks)
         };
