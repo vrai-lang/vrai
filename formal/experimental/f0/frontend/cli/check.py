@@ -1877,9 +1877,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)
     if plan["behavior"] and plan["holding"]:
-        properties = json.loads((job / "temporal.json").read_bytes())["properties"]
-        plan["suffixes"] = [i for i, key in enumerate(plan["holding"])
-                            if isinstance(properties[key]["proof"], dict) and "suffixes" in properties[key]["proof"]]
+        suffix_keys = set(plan["suffixKeys"])
+        plan["suffixes"] = [i for i, key in enumerate(plan["holding"]) if key in suffix_keys]
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:
