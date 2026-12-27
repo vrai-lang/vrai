@@ -7,7 +7,7 @@ variable {cs : Columns} {ctx : SourceSem.Ctx} {l : Machine.Layout} {env : Lex.En
     {s : SourceSem.Env} {ρ : TypedTLA.ValEnv} {hs : List Machine.Helper}
     {d fuel : Nat} {source : AnyBody}
 
-private def intervalValues (lo hi : Int) :=
+def intervalValues (lo hi : Int) :=
   (List.range (hi + 1 - lo).toNat).map fun (i : Nat) => lo + (i : Int)
 
 open TypedTLA in
@@ -33,7 +33,7 @@ private theorem sortedInts (xs : List Int) (h : xs.Pairwise (· < ·)) :
         exact congrArg (List.cons (.int a)) unique
 
 open TypedTLA in
-private theorem intervalOrder (lo hi : Int) :
+theorem intervalOrder (lo hi : Int) :
     sortVals (makeRangeSet lo hi) = (intervalValues lo hi).map Val.int := by
   have asc : (intervalValues lo hi).Pairwise (· < ·) := by
     unfold intervalValues
@@ -47,7 +47,7 @@ private theorem intervalOrder (lo hi : Int) :
     simp only [List.map_map,Function.comp_def] at *
     rw [sorted,unique,sorted]
 
-private theorem bindAll (xs : List Int) (s : SourceSem.Env) (x : String) (ty : Option SourceSem.VTy) :
+theorem bindAll (xs : List Int) (s : SourceSem.Env) (x : String) (ty : Option SourceSem.VTy) :
     SourceSem.mapM' (fun v => SourceSem.Res.ok [s.bind x v ty]) (xs.map SourceSem.Val.int) =
       .ok (xs.map fun z => [s.bind x (.int z) ty]) := by
   induction xs with
@@ -73,13 +73,13 @@ def lastValue (b : Int) (inc : Bool) := if inc then b else b - 1
 def rangeTerm (i j : Span) (a b : Int) (inc : Bool) :=
   Machine.interval (Flat.raw (.mk (.int a) i)) (Flat.raw (.mk (.int b) j)) inc
 
-private theorem intervalEvidence {Γ i j a b inc} :
-    Nonempty (Machine.ValueIn Machine.Signatures.empty Γ (rangeTerm i j a b inc) (.set .int)) := by
+theorem intervalEvidence {Φ Γ i j a b inc} :
+    Nonempty (Machine.ValueIn Φ Γ (rangeTerm i j a b inc) (.set .int)) := by
   have lit {Γ} (z : Int) (p : Span) :
-      Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int z) p)) .int :=
+      Machine.ValueIn Φ Γ (Flat.raw (.mk (.int z) p)) .int :=
     .piece (.raw (t := .scalar .int) rfl rfl (.int z (.inl rfl)))
   have name {Γ : Machine.Context} {x} (hit : Γ x = some .int) :
-      Machine.ValueIn Machine.Signatures.empty Γ (.name x) .int :=
+      Machine.ValueIn Φ Γ (.name x) .int :=
     .piece (.raw (t := .scalar .int) (by simp [Machine.other,Raw.path,hit,guard,Machine.Shape.scalar?])
       rfl (.localVar ⟨x,default⟩ .int (by simp [Machine.Site.scope,Machine.Context.raw,hit,
         Machine.Shape.scalar?]) (.inl rfl)))
@@ -92,26 +92,26 @@ private theorem intervalEvidence {Γ i j a b inc} :
         (.range lo (.sub hi (lit 1 default)))))⟩
   · exact ⟨.range (lit a i) (lit b j)⟩
 
-private theorem runInterval {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
-    (i j inc depth ρ) : (rangeTerm i j a b inc).eval depth ρ =
+theorem runInterval {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (i j inc depth δ ρ) : (rangeTerm i j a b inc).evalIn depth δ ρ =
       .ok (.set (TypedTLA.makeRangeSet a (lastValue b inc))) := by
   have lit {z : Int} (fit : Lex.fits z = true) (p : Span) (env : TypedTLA.ValEnv) :
-      (Flat.raw (.mk (.int z) p)).evalIn depth (fun _ => none) env = .ok (.int z) := by
+      (Flat.raw (.mk (.int z) p)).evalIn depth δ env = .ok (.int z) := by
     have bounds := of_decide_eq_true fit
     simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,
       Raw.literal,bounds] <;> rfl
   cases inc
   · let inner := (ρ.extend "#lo" (.int a)).extend "#hi" (.int b)
     have low := machine_name (show inner "#lo" = some (.int a) by
-      simp [inner,TypedTLA.ValEnv.extend]) depth (fun _ => none)
+      simp [inner,TypedTLA.ValEnv.extend]) depth δ
     have high := machine_name (show inner "#hi" = some (.int b) by
-      simp [inner,TypedTLA.ValEnv.extend]) depth (fun _ => none)
+      simp [inner,TypedTLA.ValEnv.extend]) depth δ
     have test : (Machine.Term.eq (.name "#hi") (.int (-9223372036854775808))).evalIn
-        depth (fun _ => none) inner = .ok (.bool (decide (b = -9223372036854775808))) := by
+        depth δ inner = .ok (.bool (decide (b = -9223372036854775808))) := by
       rw [Machine.Term.evalIn,high]
       change TypedTLA.EvalRes.ok (.bool (decide (TypedTLA.Val.int b = .int (-9223372036854775808)))) = _
       simp
-    simp only [rangeTerm,Machine.interval,Bool.false_eq_true,ite_false,Machine.Term.eval]
+    simp only [rangeTerm,Machine.interval,Bool.false_eq_true,ite_false]
     rw [Machine.Term.evalIn,lit ha]
     dsimp only
     rw [Machine.Term.evalIn,lit hb]
@@ -125,7 +125,7 @@ private theorem runInterval {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits 
         omega
       rw [TypedTLA.makeRangeSet,ite_eq_left empty]; rfl
     · rw [decide_eq_false edge]
-      have pred : (Machine.Term.sub (.name "#hi") (.int 1)).evalIn depth (fun _ => none) inner =
+      have pred : (Machine.Term.sub (.name "#hi") (.int 1)).evalIn depth δ inner =
           .ok (.int (b-1)) := by
         rw [Machine.Term.evalIn,high]
         change Raw.literal (b-1) = _
@@ -134,8 +134,20 @@ private theorem runInterval {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits 
         rw [ite_eq_left (by omega)]
       dsimp only
       rw [Machine.Term.evalIn,low,pred] <;> rfl
-  · simp only [rangeTerm,Machine.interval,ite_true,Machine.Term.eval]
+  · simp only [rangeTerm,Machine.interval,ite_true]
     rw [Machine.Term.evalIn,lit ha,lit hb] <;> rfl
+
+theorem rangeDomain {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (i j inc r n) : SourceSem.domain (n+2) ctx s
+      (.in_ (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r)) =
+      .ok ((intervalValues a (lastValue b inc)).map SourceSem.Val.int) := by
+  have ok {z} (fit : Lex.fits z = true) : SourceSem.inRange z = true := by
+    have bounds := of_decide_eq_true fit
+    simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+  rw [SourceSem.domain]
+  simp only [SourceSem.eval,SourceSem.support,ok ha,ok hb,ite_true]
+  cases inc <;> simp [SourceSem.ascending,intervalValues,SourceSem.Res.bind,Bind.bind,
+    Pure.pure,Function.comp_def,lastValue]
 
 theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k sp} {a b : Int}
     (ha : Lex.fits a = true) (hb : Lex.fits b = true)
@@ -160,22 +172,14 @@ theorem domainChoice {x : Ident} {inc : Bool} {p q r i j k sp} {a b : Int}
     exact readIteration it hit
   · intro Γ scope
     obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
-    obtain ⟨evidence⟩ := intervalEvidence (Γ := Γ) (i := i) (j := j) (a := a) (b := b) (inc := inc)
+    obtain ⟨evidence⟩ := intervalEvidence (Φ := Machine.Signatures.empty) (Γ := Γ) (i := i) (j := j) (a := a) (b := b) (inc := inc)
     exact ⟨.over _ evidence inner⟩
   · intro s ρ rel n enough depth
     obtain ⟨n,rfl⟩ : ∃ j, n = j+3 := ⟨n-3,by omega⟩
     have one (z : Int) := go (rel.enter step (.int z) .int (.inr rfl) []) (n+2) (by omega) depth
-    have ok {z} (fit : Lex.fits z = true) : SourceSem.inRange z = true := by
-      have bounds := of_decide_eq_true fit
-      simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
-    have domain : SourceSem.domain (n+2) ctx s
-        (.in_ (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r)) =
-        .ok ((intervalValues a (lastValue b inc)).map SourceSem.Val.int) := by
-      rw [SourceSem.domain]
-      simp only [SourceSem.eval,SourceSem.support,ok ha,ok hb,ite_true]
-      cases inc <;> simp [SourceSem.ascending,intervalValues,SourceSem.Res.bind,Bind.bind,
-        Pure.pure,Function.comp_def,lastValue]
-    have target := runInterval ha hb i j inc depth ρ
+    have domain := rangeDomain (ctx := ctx) (s := s) ha hb i j inc r n
+    have target : (rangeTerm i j a b inc).eval depth ρ = _ :=
+      runInterval ha hb i j inc depth (fun _ => none) ρ
     dsimp only
     rw [SourceSem.run,Machine.Step.run,target]
     simp only [rangeBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,

@@ -1,4 +1,4 @@
-import ActionRules
+import RangeRule
 import ScalarCompile
 
 namespace B1.V1.Actions.Rules
@@ -228,6 +228,67 @@ private theorem integerQuant {ex : Bool} {a b : Int} (ha : Lex.fits a = true) (h
       · simp only [ordered,ite_eq_right eq,ite_eq_right lt] at all anyOne ⊢
         first | exact all | exact anyOne
 
+private theorem mappedTests {α β} (vs : List α) (f : β → SourceSem.Res SourceSem.Val)
+    (g : α → β) :
+    SourceSem.allOf f ((vs.map fun v => [g v]).flatten) = SourceSem.allOf (fun v => f (g v)) vs ∧
+    SourceSem.anyOf f ((vs.map fun v => [g v]).flatten) = SourceSem.anyOf (fun v => f (g v)) vs := by
+  induction vs with
+  | nil => exact ⟨rfl,rfl⟩
+  | cons v vs ih =>
+    simp only [List.map_cons,List.flatten_cons,List.singleton_append,SourceSem.allOf,
+      SourceSem.anyOf,ih.1,ih.2,and_self]
+
+private theorem rangeQuant {ex inc : Bool} {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (step : Lex.extend bs ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: bs))
+    (body : Emitted (.method cs) ctx (push l x.text (some .int)) (⟨x.text,x.span,.int⟩ :: bs)
+      e .flag u 255 (some .bool) t)
+    (rel : Runtime (.method cs) bs ctx l s ρ) :
+    Result (.method cs) bs ctx l s ρ
+      (.mk (.quant (if ex then .exists_ else .all)
+        [rangeBinder x p q r i j k a b inc] (.mk [] e m)) sp)
+      .flag (node [Extension.pairSize,u]) (quantTerm ex x.text (rangeTerm i j a b inc) t) := by
+  constructor
+  · intro n hn
+    cases n with
+    | zero => change 2 * (1 + _) ≤ 0 at hn; omega
+    | succ => exact .flag
+  · intro n hn; cases ex <;> rfl
+  · cases ex <;> exact .inl rfl
+  · intro Γ scope Φ
+    obtain ⟨set⟩ := intervalEvidence (a := a) (b := b) (i := i) (j := j) (inc := inc) (Γ := Γ) (Φ := Φ)
+    obtain ⟨_,shape,ev,_⟩ := body.infer (scope.under step (show shapeOf .int = some .int from rfl)) Φ
+    cases Option.some.inj shape
+    cases ex
+    · exact ⟨.bool,rfl,⟨.all _ set ev⟩⟩
+    · exact ⟨.bool,rfl,⟨.negate (.all _ set (.negate ev))⟩⟩
+  · intro xs n hn depth δ
+    simp only [Extension.pairSize,node,leaf,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+      List.foldr_nil] at hn
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have run (v : Int) := (body.uniform (rel.enter step (.int v) .int (.inr rfl) xs)).run
+      [] (n+2) (by omega) depth δ
+    let src := fun v => SourceSem.eval (n+2) ctx (s.bind x.text (.int v) (some .int)) e
+    let dst := fun v => t.evalIn depth δ ((stage ρ xs).extend x.text v)
+    let vs := intervalValues a (lastValue b inc)
+    have all := everyFlag TypedTLA.Val.int vs src dst run
+    have anyOne := someFlag TypedTLA.Val.int vs src dst run
+    have domain := rangeDomain (ctx := ctx) (s := s) ha hb i j inc r (n+1)
+    rw [Nat.add_assoc,show 1 + 2 = 3 from rfl] at domain
+    have machine := runInterval ha hb i j inc depth δ (stage ρ xs)
+    have bound := bindAll (intervalValues a (lastValue b inc)) s x.text (some .int)
+    have mapped := mappedTests vs (fun env => SourceSem.evalBlock (n+3) ctx env (.mk [] e m))
+      (fun v => s.bind x.text (.int v) (some .int))
+    cases ex <;> rw [SourceSem.eval] <;>
+      simp only [rangeBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+        domain,SourceSem.domainTyWith,quantTerm,Bool.false_eq_true,ite_false,ite_true,
+        Machine.Term.evalIn,machine,intervalOrder,bind,SourceSem.Res.bind,bound]
+    · change Related .flag (SourceSem.allOf _ _) _
+      rw [mapped.1]
+      exact all
+    · change Related .flag (SourceSem.anyOf _ _) _
+      rw [mapped.2]
+      exact anyOne
+
 def quantified : Reads := fun env e => match e with
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.set [.mk (.bool _) _,.mk (.bool _) _]) _)) _] (.mk [] body _)) _ => do
@@ -239,6 +300,16 @@ def quantified : Reads := fun env e => match e with
     return (⟨.flag,[]⟩,node [Extension.pairSize,q])
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.set [.mk (.int a) _,.mk (.int b) _]) _)) _] (.mk [] body _)) _ => do
+    guard (quant == .all || quant == .exists_)
+    guard (Lex.fits a)
+    guard (Lex.fits b)
+    let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
+    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    guard (v.kind == .flag)
+    guard (decide (q.height ≤ 255))
+    return (⟨.flag,[]⟩,node [Extension.pairSize,q])
+  | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
+      (.in_ (.mk (.range (.mk (.int a) _) (.mk (.int b) _) _) _)) _] (.mk [] body _)) _ => do
     guard (quant == .all || quant == .exists_)
     guard (Lex.fits a)
     guard (Lex.fits b)
@@ -306,6 +377,42 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     · exact fun scope Φ => (integerQuant (ex := ex) (p := p) (q := q) (r := r) (k := k)
         (m := m) (sp := sp) ha hb step em h).infer scope Φ
     · exact fun rel => integerQuant (ex := ex) ha hb step em rel
+
+  next quant x p q a i b j inc r k e m sp =>
+    simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+    obtain ⟨_,allowed,_,ha,_,hb,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
+      cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
+    cases eq
+    cases (step_eq step).1
+    obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+    have seed := h.enter step (.int 0) .int (.inr rfl) []
+    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+      (env := {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars}) fields seed lex
+      (of_decide_eq_true room) (w := some .bool) (by decide)
+    rw [show v.kind = .flag from eq_of_beq kind] at em
+    refine ⟨quantTerm ex x.text (rangeTerm i j a b inc) t,?_,?_,?_⟩
+    · have it : Machine.iterations (Machine.visit 255) l true (Flat.names env.vars)
+          [rangeBinder x p q r i j k a b inc] = some (push l x.text (some .int),x.text :: Flat.names env.vars,
+            [⟨x.text,rangeTerm i j a b inc,[]⟩]) := by
+        have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
+        have values : Machine.visit 255 l true (Flat.names env.vars) none
+            (.mk (.range (.mk (.int a) i) (.mk (.int b) j) inc) r) =
+            some (rangeTerm i j a b inc) := by rfl
+        cases inc <;> simp [rangeBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
+          Machine.hint,Machine.element,push] <;> rfl
+      have read : Machine.visit 255 (push l x.text (some .int)) true (x.text :: Flat.names env.vars)
+          (some .bool) e = some t := em.read
+      have locals : Machine.localBindings (Machine.visit 255) (push l x.text (some .int)) true
+          (x.text :: Flat.names env.vars) [] =
+          some (push l x.text (some .int),x.text :: Flat.names env.vars,[]) := by rfl
+      unfold rangeBinder at it
+      cases ex <;> rw [Machine.visit] <;>
+        simp only [Mode.recv,beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,it,
+          bind,Option.bind_some,locals,read] <;> rfl
+    · exact fun scope Φ => (rangeQuant (inc := inc) (ex := ex) (p := p) (q := q) (r := r) (k := k)
+        (m := m) (sp := sp) ha hb step em h).infer scope Φ
+    · exact fun rel => rangeQuant (inc := inc) (ex := ex) ha hb step em rel
 
   next quant x p q item r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit

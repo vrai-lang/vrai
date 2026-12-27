@@ -213,6 +213,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantRanges",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in 0..3 { (d == 1 && self.on) || 7 / (2 - d) < 0 }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
