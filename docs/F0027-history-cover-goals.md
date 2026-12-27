@@ -5,8 +5,13 @@ Ghost carriers and the `covers` setting require the `experimental-ghost-carriers
 which `experimental-history-goals` enables. It admits no other upstream syntax; `experimental-upstream` is a
 separate comparison flag (`crates/spock_types/tests/admission.rs`).
 The experimental history family requires the `experimental-history-goals`
-Cargo feature and explicit opt-in with `--experimental-history-goals` and `--cover history`. Ordinary
-cover families, case IDs and models without `covers` keep their behavior.
+Cargo feature and explicit opt-in with `--experimental-history-goals` and `--cover history`.
+When a model declares nonempty `covers`, other local checks and proofs refuse
+it before issuing a verdict (CLI exit 150). This includes symbolic search,
+automatic proof of abstract models, the daemon's check and prove methods,
+the WebAssembly model checker and `spock_trace::check_model`. Compiling
+history support alone does not select it. Models with no goals and ordinary
+families requested alongside history keep their behavior.
 
 ## What a witness means
 

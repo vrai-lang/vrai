@@ -21,6 +21,26 @@ its size and the cost, or as `open` with the reason. The two methods are those o
 - `cutoff-enumeration (bound=k)`: Lean proves that the states of up to `k` elements suffice for every size, computes `k` from the
   source, and goes through them.
 
+## Symbolic sets
+
+For a record containing one set of atoms, `FamilySet` can use a declared invariant
+of the form `self.field.len() <= bound`. The set starts empty. A step chooses
+an arbitrary atom and branches on membership and available space. It may keep
+or clear the set, add the chosen atom while there is space, or remove it.
+The bound limits the contents of the set. It places no limit on the atom count.
+
+The proposal comes from the compiled actions. The kernel checks equality with
+the actual initial run, invariant evaluation and entire transition at variable
+size. In particular, a comparison with a different threshold cannot justify
+an insertion. The proof checks every enabled alternative for preservation.
+For deadlock freedom it uses a member when the set is nonempty and any atom
+when it is empty and the bound is positive.
+
+The CLI recipe `prove-sets` checks an entry and exit protocol and a cache with
+a reset action. It also compares two broken protocols against Spock. Several
+sets with related cardinalities and choices over powersets remain outside
+this rule.
+
 ## The claim
 
 `FamilyStatementV11.FamilyClaim g m T scope constraints pending deadlock` stands beside `SourceStatementV11.Claim` and changes
@@ -64,10 +84,27 @@ distinct and introduces no rival names for visible constructors. If a source qua
 or lists `T` in `symmetry`, admission also checks that `T` has atoms and that their names differ.
 `FamilyEval` evaluates admission with these facts, and `p.admitted` is the result.
 Such settings are not covered by the claim, which names them in its scope.
-Constants are covered if their values do not depend on `T`.
+
+For constants, the original values are candidates. The kernel checks that loading the bindings under
+every fresh list produces those values and passes their bounds. A lookup of a fixed atom scans even
+the varying type for a second match. Fresh names cannot match that atom. A choice that accepts the first
+element can use constructor zero because the domain is nonempty. The rest of the domain stays symbolic.
+A constant that actually counts the elements cannot reuse the original count.
+
+For `p.today`, the list of starts is taken directly from the run of `init`. For an `any` over a nonempty
+domain, `FamilyRead` can prove once for an arbitrary choice that the body returns a nonempty list
+without a fault. Induction over the domain then covers every branch, even for nested choices whose
+product would be too large to write out. If the proof needs particular values (for example, a guard
+filters some choices), the kernel evaluates the enclosing choice. Both paths must establish the same
+successful run, including its full list of starts.
 
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
+
+Both safety methods read a tuple as a product with one constructor, just as the compiler does.
+Its components keep their order and must each have a supported shape. For example,
+[`controls/tuple.spock`](controls/tuple.spock) relates a map entry in `flags.0` to the Boolean in
+`flags.1`. The symbolic and cutoff proofs both check this invariant for every positive node count.
 
 ## The proof by cutoff
 
@@ -140,6 +177,17 @@ source, and gives up at a fixed number of names or steps. If it fails, it says w
 
 It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
 a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
+
+### Partial maps with a varying key type
+
+For a state consisting of an initially empty map from `T`, with no declared invariants or state bounds,
+`FamilyControls` can check the step on an arbitrary list of entries. This case makes no assumption about
+key presence or the values stored. The kernel checks initialization and every successor against the case.
+An undecided Boolean guard such as `contains_key` requires proofs for both alternatives. An alternative
+that can stop prevents the branch from guaranteeing a move. Reading a missing key can fault.
+
+The CLI's `just prove-scopes` exercises insertion, a blocked full map and an undefined read.
+The state proof leaves step properties out of scope.
 
 ## A constant that varies
 
@@ -224,6 +272,19 @@ Each of these is refused, and none is read wrongly:
   writes them, in `inductive` or, for the cutoff, in `invariants`.
 
 The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
+
+For example, `simple_allocator::three_clients` and
+`scheduling_allocator::refinement` both choose a subset of `Resource` in
+`next`. With 21 fresh resources, `readC` returns a binder budget gap before
+the action can run. That one failed load rules out the every-size claim.
+It says nothing about safety at the size in the file. Varying `Client`
+keeps the resource domain fixed.
+
+If the kernel rejects an equation proposed by the reader, the experimental
+command can identify a failed constant-binding equation or a reachable
+binder over `Set<T>` for the varying type `T`. It diagnoses the binder by
+replaying the failed expression with a stop at that enumeration. This
+replay runs only after failure and supplies no evidence for a verdict.
 
 ## Run it
 

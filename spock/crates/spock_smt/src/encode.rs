@@ -366,7 +366,7 @@ fn bitvec_error(span: Option<Span>) -> EncodeError {
     EncodeError::new(BITVEC_UNSUPPORTED, span)
 }
 
-const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types, and no \
+const FOLD_UNSUPPORTED: &str = "SMT supports `sum` (F0012) only over finite types or one bounded set, and no \
      sequence comprehensions; use `spock check`";
 
 /// Most combinations of binder values a `sum` may expand to.
@@ -377,11 +377,12 @@ fn fold_error(span: Option<Span>) -> EncodeError {
 }
 
 pub(crate) fn fold_eligibility(program: &Program) -> Result<(), EncodeError> {
-    // A `sum` over types expands to a finite sum (`Ctx::sum_of`); anything else is declined.
+    // Ctx::sum_of checks enumeration bounds after constants have been resolved.
     let unsupported = |e: &Expr| match &e.kind {
         ExprKind::SeqOf { .. } => true,
         ExprKind::SumOf { binders, .. } => {
-            binders.iter().any(|(_, d)| !matches!(d, Domain::Type(_)))
+            !matches!(binders.as_slice(), [(_, Domain::Set(_))])
+                && binders.iter().any(|(_, d)| !matches!(d, Domain::Type(_)))
         }
         _ => false,
     };
@@ -420,6 +421,7 @@ struct Encoder<'p> {
     p: &'p Program,
     standard_smt: bool,
     preamble: Source,
+    byte_len_defined: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -535,6 +537,7 @@ impl<'p> Encoder<'p> {
             p,
             standard_smt,
             preamble: Source::default(),
+            byte_len_defined: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -3367,11 +3370,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         )
     }
 
-    /// `sum binders { value }` over finite types, expanded to `(+ v_1 .. v_k)` over every
-    /// combination of binder values, the first binder outermost, as the engine's add loop
-    /// visits them. Each partial sum carries the same overflow check as `+`. Declined (as by
-    /// `fold_eligibility`) when a binder ranges over a set or sequence, or the type is not
-    /// finite with known bounds, or there are more than [`SUM_EXPANSION_LIMIT`] combinations.
+    /// Expand in engine order so every checked partial addition has the same operands.
+    /// A set can have holes. Enumerate a covering domain and guard the body by membership.
     fn sum_of(
         &mut self,
         e: &Expr,
@@ -3379,12 +3379,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         value: &Expr,
     ) -> Result<String, EncodeError> {
         let mut combos: Vec<Vec<String>> = vec![Vec::new()];
+        let mut set = None;
         for (_, dom) in binders {
-            let Domain::Type(ty) = dom else { return Err(fold_error(Some(e.span))) };
-            let elems = self
-                .enc
-                .domain_type_elements(*ty, SUM_EXPANSION_LIMIT)
-                .ok_or_else(|| fold_error(Some(e.span)))?;
+            let elems = match dom {
+                Domain::Type(ty) => self.enc.domain_type_elements(*ty, SUM_EXPANSION_LIMIT),
+                Domain::Set(expr) if binders.len() == 1 => {
+                    let Type::Set(elem) = self.enc.p.tys[expr.ty.index()] else {
+                        return Err(fold_error(Some(e.span)));
+                    };
+                    // Evaluate even an empty domain, including its definedness checks.
+                    set = Some(self.expr(expr)?);
+                    self.enc.exact_sort_elements(elem, SUM_EXPANSION_LIMIT).or_else(|| {
+                        let (lo, hi) = self.domain_int_bounds(dom)?;
+                        (hi.abs_diff(lo) < SUM_EXPANSION_LIMIT as u64)
+                            .then(|| (lo..=hi).map(smt_int).collect())
+                    })
+                }
+                _ => None,
+            }
+            .ok_or_else(|| fold_error(Some(e.span)))?;
             if combos.len().saturating_mul(elems.len()) > SUM_EXPANSION_LIMIT {
                 return Err(fold_error(Some(e.span)));
             }
@@ -3401,7 +3414,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
         let mut acc = "0".to_owned();
         for row in combos {
-            let term = self.with_bound(binders, &row, |cx| cx.expr(value))?;
+            let term = if let (Some(set), [item]) = (&set, row.as_slice()) {
+                let present = format!("(select {set} {item})");
+                self.scope.push(ScopeFrame::Guard(present.clone()));
+                let body = self.with_bound(binders, &row, |cx| cx.expr(value));
+                self.scope.pop();
+                format!("(ite {present} {} 0)", body?)
+            } else {
+                self.with_bound(binders, &row, |cx| cx.expr(value))?
+            };
             // The first term is the first partial sum: `0 + term` cannot overflow.
             if acc == "0" {
                 acc = term;
@@ -5213,6 +5234,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn utf8_width(code: &str) -> String {
+        format!("(ite (<= {code} 127) 1 (ite (<= {code} 2047) 2 (ite (<= {code} 65535) 3 4)))")
+    }
+
     fn encode_text_op(
         &mut self,
         op: spock_ir::TextOp,
@@ -5233,7 +5258,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
             T::CharLenUtf8 => {
                 let c = self.expr(&args[0])?;
-                Ok(format!("(ite (<= {c} 127) 1 (ite (<= {c} 2047) 2 (ite (<= {c} 65535) 3 4)))"))
+                Ok(Self::utf8_width(&c))
             }
             T::CharIsAscii => {
                 let c = self.expr(&args[0])?;
@@ -5313,7 +5338,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     })
                 }
             }
-            T::StrByteLen | T::StrChars | T::StrBytes | T::StrFromChars => Err(EncodeError::new(
+            T::StrByteLen => {
+                let s = self.expr(&args[0])?;
+                if !self.enc.byte_len_defined {
+                    // SMT strings count code points. Remove exactly one at each recursive call,
+                    // so this definition determines a unique length for every finite string.
+                    let width = Self::utf8_width("(str.to_code (str.at s 0))");
+                    writeln!(
+                        self.enc.preamble,
+                        "(define-fun-rec spock_byte_len ((s String)) Int \
+                         (ite (= (str.len s) 0) 0 \
+                         (+ {width} (spock_byte_len (str.substr s 1 (- (str.len s) 1))))))"
+                    );
+                    self.enc.byte_len_defined = true;
+                }
+                Ok(format!("(spock_byte_len {s})"))
+            }
+            T::StrChars | T::StrBytes | T::StrFromChars => Err(EncodeError::new(
                 "SMT does not support UTF-8 byte/char-sequence conversions yet",
                 Some(span),
             )),

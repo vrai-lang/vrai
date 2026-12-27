@@ -846,7 +846,34 @@ theorem isEmpty_agrees {ss} (sat : c.Sat ρ) :
           cases l : pickOf (gs.map (Bit.inst ρ)) (insts ρ ys) with
           | nil => exact absurd l this
           | cons => rfl
-        · exact gen_agrees sat
+        · split
+          · rename_i n k
+            have lt := le_tells (a := n) (b := .const 0) sat
+            have len := countBits_sound sat k
+            split
+            · rename_i b h
+              rw [h] at lt
+              simp only [Tells, const_eval] at lt
+              simp only [insts, apply, opList, Agrees]
+              rw [← head_inst sat, e, Sv.inst]
+              have eq : (pickOf (gs.map (Bit.inst ρ)) (insts ρ ys)).isEmpty = b := by
+                cases l : pickOf (gs.map (Bit.inst ρ)) (insts ρ ys) with
+                | nil =>
+                  rw [l] at len
+                  simp only [List.length_nil, Int.ofNat_eq_natCast] at len
+                  have : n.eval ρ ≤ 0 := by omega
+                  exact (lt.mpr this).symm
+                | cons _ _ =>
+                  rw [l] at len
+                  simp only [List.length_cons, Int.ofNat_eq_natCast] at len
+                  have : ¬ n.eval ρ ≤ 0 := by omega
+                  cases b with
+                  | true => exact absurd (lt.mp rfl) this
+                  | false => rfl
+              dsimp only
+              rw [eq]; rfl
+            · exact gen_agrees sat
+          · exact gen_agrees sat
       · exact gen_agrees sat
   · exact gen_agrees sat
 
@@ -1016,6 +1043,423 @@ theorem sDiff_agrees {ss} (sat : c.Sat ρ) :
       exact Agrees.map (k := V.list) (withoutItems_agrees sat) fun _ => itemsSv_inst.symm
     · exact diff_agrees sat
   · exact diff_agrees sat
+
+private theorem cell_bool_num {i} (sat : c.Sat ρ) (h : (Bit.cell i).boolean c = true) :
+    num (ρ i) = if Bit.inst ρ (.cell i) then 1 else 0 := by
+  have v := bit_sv sat h
+  simp only [Bit.sv, Sv.inst] at v
+  rw [v]
+  cases Bit.inst ρ (.cell i) <;> rfl
+
+theorem and_sound (sat : c.Sat ρ) {a b r : Bit} (h : a.and c b = .ok r) :
+    r.inst ρ = (a.inst ρ && b.inst ρ) := by
+  unfold Bit.and at h
+  split at h
+  · cases h; rfl
+  · cases h; simp [Bit.inst]
+  · cases h; rfl
+  · cases h; simp [Bit.inst]
+  · rename_i i j
+    split at h
+    · rename_i e; cases h; cases Nat.eq_of_beq_eq_true e; simp
+    · split at h
+      · rename_i bs
+        simp only [Bool.and_eq_true] at bs
+        have hi := cell_bool_num sat bs.1
+        have hj := cell_bool_num sat bs.2
+        have le := le_tells (a := Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (b := .const 1) sat
+        cases k : c.le (Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (.const 1) with
+        | need => rw [k] at h; cases h
+        | fault => rw [k] at le; exact le.elim
+        | ok x =>
+          rw [k] at h le
+          simp only [Tells] at le
+          rw [add_eval, const_eval] at le
+          simp only [Atom.eval, tsum, hi, hj] at le
+          cases x with
+          | true =>
+            cases h
+            have le := le.mp rfl
+            cases ha : Bit.inst ρ (.cell i) <;> cases hb : Bit.inst ρ (.cell j)
+            · rfl
+            · rfl
+            · rfl
+            · rw [ha, hb] at le; exact absurd le (by decide)
+          | false =>
+            cases h
+            cases ha : Bit.inst ρ (.cell i) <;> cases hb : Bit.inst ρ (.cell j)
+            · rw [ha, hb] at le; exact absurd (le.mpr (by decide)) (by decide)
+            · rw [ha, hb] at le; exact absurd (le.mpr (by decide)) (by decide)
+            · rw [ha, hb] at le; exact absurd (le.mpr (by decide)) (by decide)
+            · rfl
+      · exact absurd h undecided_never
+  all_goals exact absurd h ask_never
+
+theorem and_total (sat : c.Sat ρ) {a b : Bit} : a.and c b ≠ .fault := by
+  unfold Bit.and
+  split
+  · intro h; cases h
+  · intro h; cases h
+  · intro h; cases h
+  · intro h; cases h
+  · rename_i i j
+    split
+    · intro h; cases h
+    · split
+      · have le := le_tells (a := Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (b := .const 1) sat
+        cases k : c.le (Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (.const 1) with
+        | ok x => cases x <;> intro h <;> cases h
+        | fault => rw [k] at le; exact le.elim
+        | need => intro h; cases h
+      · exact undecided_fault
+  all_goals exact ask_fault
+
+theorem withinItems_agrees {ys} (sat : c.Sat ρ) : ∀ {xs},
+    Agrees (there ρ) (.ok ((there ρ xs).filter fun v => mem v (insts ρ ys))) (withinItems c ys xs)
+  | [] => rfl
+  | x :: xs => by
+    have h := anySame_tells (x := x.2.inst ρ) (ss := ys)
+      fun s => same_tells (n := sameDepth) (a := x.2) (b := s) sat
+    unfold withinItems
+    cases k : anySame (c.same sameDepth x.2) ys with
+    | need => trivial
+    | fault => rw [k] at h; exact h.elim
+    | ok keep =>
+      rw [k] at h
+      have m : mem (x.2.inst ρ) (insts ρ ys) = keep := bool_ext h.symm
+      have rest := withinItems_agrees (ys := ys) (xs := xs) sat
+      cases e : withinItems c ys xs with
+      | need => trivial
+      | fault => rw [e] at rest; cases rest
+      | ok zs =>
+        rw [e] at rest
+        have r := Res.ok.inj rest
+        cases keep <;> cases g : x.1.inst ρ <;>
+          simp only [Sx.bind, Agrees, there, g, Bool.false_eq_true, ↓reduceIte, List.filter_cons, m, r] <;> rfl
+
+theorem sInter_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .inter (insts ρ ss)) (sInter c ss) := by
+  unfold sInter
+  split
+  · rename_i a b
+    split
+    · rename_i gs us hs ws _ ha hb
+      obtain ⟨ea, ua⟩ := setOf_sound sat ha
+      obtain ⟨eb, ub⟩ := setOf_sound sat hb
+      let vs := us.filter (mem · ws)
+      have uv : Ascending vs := ascending_filter _ ua
+      change Agrees (Sv.inst ρ) (apply .inter (insts ρ [a, b]))
+        ((bitsBy (fun u => (bitOf u gs us).and c (bitOf u hs ws)) vs).bind fun bs =>
+          .ok (.pick bs (vs.map .val)))
+      cases k : bitsBy (fun u => (bitOf u gs us).and c (bitOf u hs ws)) vs with
+      | ok bs =>
+        have same := bitsBy_sound (ρ := ρ)
+          (g := fun u => (bitOf u gs us).inst ρ && (bitOf u hs ws).inst ρ)
+          (fun u b e => and_sound sat e) k
+        simp only [Sx.bind, Agrees, insts, ea, eb, apply, opLists, Sv.inst, insts_val, same, pickOf_filter]
+        refine congrArg (fun l => Res.ok (V.list l)) (ascending_ext (ascending_filter _ (pickOf_ascending ua))
+          (ascending_filter _ uv) fun v => ?_)
+        have mb : mem v (pickOf (hs.map (Bit.inst ρ)) ws) = (bitOf v hs ws).inst ρ :=
+          bool_ext (mem_iff.trans (bitOf_sound ub))
+        simp only [List.mem_filter, mem_iff, mb, vs, Bool.and_eq_true]
+        constructor
+        · rintro ⟨ha', hb'⟩
+          exact ⟨⟨pickOf_mem ha', pickOf_mem ((bitOf_sound ub).mpr hb')⟩, (bitOf_sound ua).mp ha', hb'⟩
+        · exact fun h => ⟨(bitOf_sound ua).mpr h.2.1, h.2.2⟩
+      | fault => exact absurd k (bitsBy_fault fun u => and_total sat)
+      | need => trivial
+    · split
+      · rename_i hy hx
+        simp only [insts, items_sound sat hx, elems_sound sat hy, apply, opLists]
+        exact Agrees.map (k := V.list) (withinItems_agrees sat) fun _ => itemsSv_inst.symm
+      · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem disjoint_tells (sat : c.Sat ρ) {a b : Bit} :
+    Tells (!(a.inst ρ && b.inst ρ) = true) (a.disjoint c b) := by
+  unfold Bit.disjoint
+  split
+  · simp [Tells, Bit.inst]
+  · simp [Tells, Bit.inst]
+  · simp [Tells, Bit.inst]
+  · exact undecided_tells
+  · exact undecided_tells
+  · rename_i i j
+    split
+    · exact undecided_tells
+    · split
+      · rename_i bs
+        simp only [Bool.and_eq_true] at bs
+        have hi := cell_bool_num sat bs.1
+        have hj := cell_bool_num sat bs.2
+        have le := le_tells (a := Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (b := .const 1) sat
+        cases k : c.le (Atom.add ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩) (.const 1) with
+        | need => trivial
+        | fault => rw [k] at le; exact le.elim
+        | ok x =>
+          rw [k] at le
+          simp only [Tells] at le ⊢
+          rw [add_eval, const_eval] at le
+          simp only [Atom.eval, tsum, hi, hj] at le
+          rw [le]
+          cases ha : Bit.inst ρ (.cell i) <;> cases hb : Bit.inst ρ (.cell j) <;> simp
+      · exact undecided_tells
+  · exact ask_tells
+  · exact ask_tells
+
+theorem bitLe_tells (sat : c.Sat ρ) {a b : Bit} :
+    Tells (a.inst ρ = true → b.inst ρ = true) (a.le c b) := by
+  unfold Bit.le
+  split
+  · simp [Tells, Bit.inst]
+  · simp [Tells, Bit.inst]
+  · simp [Tells, Bit.inst]
+  · exact undecided_tells
+  · exact undecided_tells
+  · rename_i i j
+    split
+    · rename_i e; cases Nat.eq_of_beq_eq_true e; simp [Tells]
+    · split
+      · rename_i bs
+        simp only [Bool.and_eq_true] at bs
+        have hi := cell_bool_num sat bs.1
+        have hj := cell_bool_num sat bs.2
+        have le := le_tells (a := ⟨0, [(1, i)]⟩) (b := ⟨0, [(1, j)]⟩) sat
+        cases k : c.le ⟨0, [(1, i)]⟩ ⟨0, [(1, j)]⟩ with
+        | need => trivial
+        | fault => rw [k] at le; exact le.elim
+        | ok x =>
+          rw [k] at le
+          simp only [Tells, Atom.eval, tsum, hi, hj] at le ⊢
+          rw [le]
+          cases ha : Bit.inst ρ (.cell i) <;> cases hb : Bit.inst ρ (.cell j) <;> simp
+      · exact undecided_tells
+  · exact ask_tells
+  · exact ask_tells
+
+theorem allItems_tells {f : Item → Sx Bool} {p : Item → Prop} (h : ∀ x, Tells (p x) (f x)) :
+    ∀ {xs}, Tells (∀ x ∈ xs, p x) (allItems f xs)
+  | [] => by simp [allItems, Tells]
+  | x :: xs => by
+    have one := h x
+    have rest := allItems_tells h (xs := xs)
+    unfold allItems
+    simp only [List.forall_mem_cons]
+    split
+    · rename_i e
+      rw [e] at one
+      have one := one.mp rfl
+      cases k : allItems f xs <;> rw [k] at rest <;> simp_all [Tells]
+    · rename_i e
+      rw [e] at one
+      simp only [Tells, Bool.false_eq_true, false_iff] at one ⊢
+      exact fun k => one k.1
+    · trivial
+    · split
+      · rename_i k
+        rw [k] at rest
+        simp only [Tells, Bool.false_eq_true, false_iff] at rest ⊢
+        exact fun k => rest k.2
+      · trivial
+
+theorem itemIn_tells {ys} (sat : c.Sat ρ) (x : Item) :
+    Tells (x.1.inst ρ = true → mem (x.2.inst ρ) (insts ρ ys) = true) (itemIn c ys x) := by
+  have h := anySame_tells (x := x.2.inst ρ) (ss := ys)
+    fun s => same_tells (n := sameDepth) (a := x.2) (b := s) sat
+  unfold itemIn
+  split
+  · rename_i k; simp [Tells, bit_known sat k]
+  · rename_i k
+    have hg := bit_known sat k
+    cases e : anySame (c.same sameDepth x.2) ys <;> rw [e] at h <;> simp_all [Tells]
+  · split
+    · rename_i e; rw [e] at h; simp [Tells, h.mp rfl]
+    · exact ask_tells
+
+theorem itemDisjoint_tells {ys} (sat : c.Sat ρ) (x : Item) :
+    Tells (x.1.inst ρ = true → mem (x.2.inst ρ) (insts ρ ys) = false) (itemDisjoint c ys x) := by
+  have h := anySame_tells (x := x.2.inst ρ) (ss := ys)
+    fun s => same_tells (n := sameDepth) (a := x.2) (b := s) sat
+  unfold itemDisjoint
+  split
+  · rename_i k; simp [Tells, bit_known sat k]
+  · rename_i k
+    have hg := bit_known sat k
+    cases e : anySame (c.same sameDepth x.2) ys with
+    | ok b => rw [e] at h; cases b <;> simp_all [Sx.bind, Tells]
+    | fault => rw [e] at h; exact h.elim
+    | need => trivial
+  · split
+    · rename_i e; rw [e] at h
+      have hf : mem (x.2.inst ρ) (insts ρ ys) = false := by
+        cases m : mem (x.2.inst ρ) (insts ρ ys) with
+        | false => rfl
+        | true => cases h.mpr m
+      simp [Tells, hf]
+    · exact ask_tells
+
+theorem there_mem {xs : List Item} {v : V} : v ∈ there ρ xs ↔ ∃ x ∈ xs, x.1.inst ρ = true ∧ x.2.inst ρ = v := by
+  induction xs with
+  | nil => simp [there]
+  | cons x xs ih =>
+    simp only [there, List.mem_cons]
+    cases g : x.1.inst ρ with
+    | true =>
+      simp only [ite_true, List.mem_cons, ih]
+      constructor
+      · rintro (rfl | ⟨y, hy, hg, hv⟩)
+        · exact ⟨x, .inl rfl, g, rfl⟩
+        · exact ⟨y, .inr hy, hg, hv⟩
+      · rintro ⟨y, rfl | hy, hg, rfl⟩
+        · exact .inl rfl
+        · exact .inr ⟨y, hy, hg, rfl⟩
+    | false =>
+      simp only [Bool.false_eq_true, ite_false, ih]
+      constructor
+      · rintro ⟨y, hy, hg, hv⟩; exact ⟨y, .inr hy, hg, hv⟩
+      · rintro ⟨y, rfl | hy, hg, hv⟩
+        · rw [g] at hg; cases hg
+        · exact ⟨y, hy, hg, hv⟩
+
+theorem disjoint_agrees {a b} (sat : c.Sat ρ) :
+    Agrees id (match a.inst ρ, b.inst ρ with
+      | .list xs, .list ys => .ok (xs.filter (mem · ys)).isEmpty
+      | _, _ => bad "operand shape") (sDisjoint c a b) := by
+  unfold sDisjoint
+  cases ha : a.setOf c with
+  | some p =>
+    obtain ⟨gs, us⟩ := p
+    cases hb : b.setOf c with
+    | some q =>
+      obtain ⟨hs, ws⟩ := q
+      obtain ⟨ea, ua⟩ := setOf_sound sat ha
+      obtain ⟨eb, ub⟩ := setOf_sound sat hb
+      have h := allBits_tells (p := fun u => !((bitOf u gs us).inst ρ && (bitOf u hs ws).inst ρ) = true)
+        (fun u => disjoint_tells sat) (us := us.filter (mem · ws))
+      have eq : (∀ u ∈ us.filter (mem · ws), !((bitOf u gs us).inst ρ && (bitOf u hs ws).inst ρ) = true) ↔
+          ((pickOf (gs.map (Bit.inst ρ)) us).filter (mem · (pickOf (hs.map (Bit.inst ρ)) ws))).isEmpty = true := by
+        rw [List.isEmpty_iff, List.filter_eq_nil_iff]
+        constructor
+        · intro all v mv mb
+          have h1 := (bitOf_sound ua).mp mv
+          have h2 := (bitOf_sound ub).mp (mem_iff.mp mb)
+          have hmem : v ∈ us.filter (mem · ws) :=
+            List.mem_filter.mpr ⟨pickOf_mem mv, mem_iff.mpr (pickOf_mem (mem_iff.mp mb))⟩
+          have bad := all v hmem
+          simp [h1, h2] at bad
+        · intro empty u hu
+          obtain ⟨_, _⟩ := List.mem_filter.mp hu
+          cases ha' : (bitOf u gs us).inst ρ with
+          | false => rfl
+          | true =>
+            cases hb' : (bitOf u hs ws).inst ρ with
+            | false => rfl
+            | true =>
+              exact absurd (mem_iff.mpr ((bitOf_sound ub).mpr hb')) (empty u ((bitOf_sound ua).mpr ha'))
+      rw [ea, eb]
+      simp only
+      cases e : allBits (fun u => (bitOf u gs us).disjoint c (bitOf u hs ws)) (us.filter (mem · ws)) with
+      | ok r => rw [e] at h; simp only [Agrees, id]; exact congrArg Res.ok (bool_ext (eq.symm.trans h.symm))
+      | fault => rw [e] at h; exact h.elim
+      | need => trivial
+    | none =>
+      simp only
+      cases hy : b.elems c with
+      | some ys =>
+        cases hx : a.items c with
+        | some xs =>
+          have h := allItems_tells (itemDisjoint_tells (ys := ys) sat) (xs := xs)
+          have eq : (∀ x ∈ xs, x.1.inst ρ = true → mem (x.2.inst ρ) (insts ρ ys) = false) ↔
+              ((there ρ xs).filter (mem · (insts ρ ys))).isEmpty = true := by
+            rw [List.isEmpty_iff, List.filter_eq_nil_iff]
+            constructor
+            · intro all v mv
+              obtain ⟨x, hx', hg, rfl⟩ := there_mem.mp mv
+              simp [all x hx' hg]
+            · intro empty x hx' hg
+              cases m : mem (x.2.inst ρ) (insts ρ ys) with
+              | false => rfl
+              | true => exact absurd m (empty _ (there_mem.mpr ⟨x, hx', hg, rfl⟩))
+          rw [items_sound sat hx, elems_sound sat hy]
+          simp only
+          cases e : allItems (itemDisjoint c ys) xs with
+          | ok r => rw [e] at h; simp only [Agrees, id]; exact congrArg Res.ok (bool_ext (eq.symm.trans h.symm))
+          | fault => rw [e] at h; exact h.elim
+          | need => trivial
+        | none => exact undecided_agrees
+      | none => exact undecided_agrees
+  | none =>
+    simp only
+    cases hy : b.elems c with
+    | some ys =>
+      cases hx : a.items c with
+      | some xs =>
+        have h := allItems_tells (itemDisjoint_tells (ys := ys) sat) (xs := xs)
+        have eq : (∀ x ∈ xs, x.1.inst ρ = true → mem (x.2.inst ρ) (insts ρ ys) = false) ↔
+            ((there ρ xs).filter (mem · (insts ρ ys))).isEmpty = true := by
+          rw [List.isEmpty_iff, List.filter_eq_nil_iff]
+          constructor
+          · intro all v mv
+            obtain ⟨x, hx', hg, rfl⟩ := there_mem.mp mv
+            simp [all x hx' hg]
+          · intro empty x hx' hg
+            cases m : mem (x.2.inst ρ) (insts ρ ys) with
+            | false => rfl
+            | true => exact absurd m (empty _ (there_mem.mpr ⟨x, hx', hg, rfl⟩))
+        rw [items_sound sat hx, elems_sound sat hy]
+        simp only
+        cases e : allItems (itemDisjoint c ys) xs with
+        | ok r => rw [e] at h; simp only [Agrees, id]; exact congrArg Res.ok (bool_ext (eq.symm.trans h.symm))
+        | fault => rw [e] at h; exact h.elim
+        | need => trivial
+      | none => exact undecided_agrees
+    | none => exact undecided_agrees
+
+theorem subset_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .subset (insts ρ ss)) (sSubset c ss) := by
+  unfold sSubset
+  split
+  · rename_i a b
+    split
+    · rename_i gs us hs ws _ ha hb
+      obtain ⟨ea, ua⟩ := setOf_sound sat ha
+      obtain ⟨eb, ub⟩ := setOf_sound sat hb
+      have h := allBits_tells (p := fun u => (bitOf u gs us).inst ρ = true → (bitOf u hs ws).inst ρ = true)
+        (fun u => bitLe_tells sat) (us := us)
+      have eq : (∀ u ∈ us, (bitOf u gs us).inst ρ = true → (bitOf u hs ws).inst ρ = true) ↔
+          (pickOf (gs.map (Bit.inst ρ)) us).all (mem · (pickOf (hs.map (Bit.inst ρ)) ws)) = true := by
+        rw [List.all_eq_true]
+        constructor
+        · intro all v mv
+          exact mem_iff.mpr ((bitOf_sound ub).mpr (all v (pickOf_mem mv) ((bitOf_sound ua).mp mv)))
+        · intro all u _ ha'
+          exact (bitOf_sound ub).mp (mem_iff.mp (all u ((bitOf_sound ua).mpr ha')))
+      simp only [insts, ea, eb, apply, opLists]
+      cases e : allBits (fun u => (bitOf u gs us).le c (bitOf u hs ws)) us with
+      | ok r => rw [e] at h; simp only [Sx.bind, Agrees, bool]
+                exact congrArg (fun x => Res.ok (V.bool x)) (bool_ext (eq.symm.trans h.symm))
+      | fault => rw [e] at h; exact h.elim
+      | need => trivial
+    · split
+      · rename_i ys xs hy hx
+        have h := allItems_tells (itemIn_tells (ys := ys) sat) (xs := xs)
+        have eq : (∀ x ∈ xs, x.1.inst ρ = true → mem (x.2.inst ρ) (insts ρ ys) = true) ↔
+            (there ρ xs).all (mem · (insts ρ ys)) = true := by
+          rw [List.all_eq_true]
+          constructor
+          · intro all v mv
+            obtain ⟨x, hx, hg, rfl⟩ := there_mem.mp mv
+            exact all x hx hg
+          · intro all x hx hg
+            exact all _ (there_mem.mpr ⟨x, hx, hg, rfl⟩)
+        simp only [insts, items_sound sat hx, elems_sound sat hy, apply, opLists]
+        cases e : allItems (itemIn c ys) xs with
+        | ok r => rw [e] at h; simp only [Sx.bind, Agrees, bool, Sv.inst]
+                  exact congrArg (fun x => Res.ok (V.bool x)) (bool_ext (eq.symm.trans h.symm))
+        | fault => rw [e] at h; exact h.elim
+        | need => trivial
+      · exact gen_agrees sat
+  · exact gen_agrees sat
 
 theorem range_sound {s vs} (sat : c.Sat ρ) (h : Sv.range c s = some vs) : s.inst ρ ∈ vs := by
   unfold Sv.range at h
@@ -1327,6 +1771,71 @@ theorem keysOf_agrees (sat : c.Sat ρ) : ∀ {ss},
         fun a => rfl
     · exact undecided_agrees
 
+theorem removeItems_agrees {k} (sat : c.Sat ρ) : ∀ {xs},
+    Agrees (there ρ) (.ok (without (there ρ xs) (k.inst ρ))) (sRemoveItems c k xs)
+  | [] => rfl
+  | x :: xs => by
+    unfold sRemoveItems
+    split
+    · rename_i t u v e
+      have h := same_tells (n := sameDepth) (a := k) (b := u) sat
+      cases eq : c.same sameDepth k u with
+      | need => trivial
+      | fault => rw [eq] at h; exact h.elim
+      | ok hit =>
+        rw [eq] at h
+        have same : (k.inst ρ).same (u.inst ρ) = hit := bool_ext (same_iff.trans h.symm)
+        have rest := removeItems_agrees (k := k) (xs := xs) sat
+        cases r : sRemoveItems c k xs with
+        | need => trivial
+        | fault => rw [r] at rest; cases rest
+        | ok zs =>
+          rw [r] at rest
+          have rz := Res.ok.inj rest
+          unfold without at rz
+          cases hit <;> cases g : x.1.inst ρ
+          · simp only [Sx.bind, Agrees, there, g, Bool.false_eq_true, ↓reduceIte, without, rz]
+          · simp only [Sx.bind, Agrees, there, g, ↓reduceIte, without, List.filter_cons,
+              fields_sound sat e, insts, same, Bool.not_false, Bool.false_eq_true, rz]
+          · simp only [Sx.bind, Agrees, there, g, Bool.false_eq_true, ↓reduceIte, without, rz]
+          · simp only [Sx.bind, Agrees, there, g, ↓reduceIte, without, List.filter_cons,
+              fields_sound sat e, insts, same, Bool.not_true, Bool.false_eq_true, rz]
+    · rename_i p hne e
+      obtain ⟨t, as⟩ := p
+      have rest := removeItems_agrees (k := k) (xs := xs) sat
+      cases r : sRemoveItems c k xs with
+      | need => trivial
+      | fault => rw [r] at rest; cases rest
+      | ok zs =>
+        rw [r] at rest
+        have rz := Res.ok.inj rest
+        unfold without at rz
+        have keep : without (V.con t (insts ρ as) :: there ρ xs) (k.inst ρ) =
+            V.con t (insts ρ as) :: without (there ρ xs) (k.inst ρ) := by
+          cases as with
+          | nil => rfl
+          | cons a as => cases as with
+            | nil => rfl
+            | cons b as => cases as with
+              | nil => exact absurd rfl (hne t a b)
+              | cons _ _ => rfl
+        cases g : x.1.inst ρ
+        · simp only [Sx.bind, Agrees, there, g, Bool.false_eq_true, ↓reduceIte, without, rz]
+        · simp only [Sx.bind, Agrees, there, g, ↓reduceIte, fields_sound sat e, keep]
+          simp only [without, rz]
+    · exact undecided_agrees
+
+theorem remove_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .remove (insts ρ ss)) (sRemove c ss) := by
+  unfold sRemove
+  split
+  · split
+    · rename_i hx
+      simp only [insts, items_sound sat hx, apply, opListWith]
+      exact Agrees.map (k := V.list) (removeItems_agrees sat) fun _ => itemsSv_inst.symm
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
 theorem keys_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .keys (insts ρ ss)) (sKeys c ss) := by
   unfold sKeys
@@ -1504,6 +2013,27 @@ theorem head_agrees {ss} (sat : c.Sat ρ) :
     · exact gen_agrees sat
   · exact gen_agrees sat
 
+theorem min_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .min (insts ρ ss)) (sHead c ss) := head_agrees sat
+
+private theorem insts_getLast? {ρ} : ∀ {ss}, (insts ρ ss).getLast? = ss.getLast?.map (Sv.inst ρ)
+  | [] => rfl
+  | [_] => rfl
+  | _ :: t :: ss => by
+    simp only [insts, List.getLast?_cons_cons]
+    exact insts_getLast? (ss := t :: ss)
+
+theorem max_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .max (insts ρ ss)) (sMax c ss) := by
+  unfold sMax
+  split
+  · split
+    · rename_i xs ha
+      simp only [insts, elems_sound sat ha, apply, opList, insts_getLast?]
+      cases xs.getLast? <;> exact rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
 theorem tail_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .tail (insts ρ ss)) (sTail c ss) := by
   unfold sTail
@@ -1583,10 +2113,15 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact isEmpty_agrees sat
   · exact mem_agrees sat
   · exact sUnion_agrees sat
+  · exact sInter_agrees sat
   · exact sDiff_agrees sat
+  · exact subset_agrees sat
+  · exact min_agrees sat
+  · exact max_agrees sat
   · exact get_agrees sat
   · exact hasKey_agrees sat
   · exact put_agrees sat
+  · exact remove_agrees sat
   · exact keys_agrees sat
   · exact at_agrees sat
   · exact slice_agrees sat
@@ -2178,23 +2713,237 @@ theorem least_agrees (sat : c.Sat ρ) : ∀ {ss},
               simp [ilt, cmp, orFault, form_sound sat hx, form_sound sat hy]
         · exact undecided_agrees
 
+private theorem insert_ne_nil (u : V) : ∀ xs, insert u xs ≠ []
+  | [] => by simp [insert]
+  | x :: xs => by
+    unfold insert
+    cases V.cmp u x <;> simp
+
+private theorem ascending_getLast?_mem : ∀ {xs : List V} {v : V}, xs.getLast? = some v → v ∈ xs
+  | [], _, h => by cases h
+  | [_], _, h => by cases h; exact List.mem_cons_self
+  | _ :: y :: ys, v, h => by
+    simp only [List.getLast?_cons_cons] at h
+    exact List.mem_cons_of_mem _ (ascending_getLast?_mem h)
+
+/-- Insertion changes the last element only if the new value is strictly greater. -/
+private theorem insert_getLast? (u : V) : ∀ {xs : List V} {v : V}, Ascending xs → xs.getLast? = some v →
+    (insert u xs).getLast? = some (match V.cmp v u with | .lt => u | _ => v)
+  | [], _, _, h => by cases h
+  | [w], _, _, h => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h
+    subst h
+    unfold insert
+    have sw := cmp_swap u w
+    cases c1 : V.cmp u w with
+    | lt => rw [c1] at sw; rw [← sw]; rfl
+    | eq => rw [c1] at sw; rw [← sw]; rfl
+    | gt => rw [c1] at sw; rw [← sw]; rfl
+  | w :: x :: xs, v, asc, h => by
+    simp only [List.getLast?_cons_cons] at h
+    have hv : v ∈ x :: xs := ascending_getLast?_mem h
+    have wv : V.cmp w v = .lt := asc.1 v hv
+    have ih := insert_getLast? u asc.2 h
+    unfold insert
+    cases c1 : V.cmp u w with
+    | lt =>
+      have uv : V.cmp u v = .lt := cmp_trans c1 wv
+      have vu : V.cmp v u = .gt := by rw [← cmp_swap u v, uv]; rfl
+      simp [vu, h]
+    | eq =>
+      cases cmp_eq.mp c1
+      have vu : V.cmp v u = .gt := by rw [← cmp_swap u v, wv]; rfl
+      simp [vu, h]
+    | gt =>
+      cases e : insert u (x :: xs) with
+      | nil => exact absurd e (insert_ne_nil u (x :: xs))
+      | cons y ys =>
+        rw [List.getLast?_cons_cons, ← e]
+        exact ih
+
+theorem greatest_agrees (sat : c.Sat ρ) : ∀ {ss},
+    Agrees (Sv.inst ρ) (orFault (toSet (insts ρ ss)).getLast?) (sGreatest c ss)
+  | [] => rfl
+  | [_] => rfl
+  | s :: t :: ss => by
+    have tail := greatest_agrees sat (ss := t :: ss)
+    have asc := toSet_ascending (insts ρ (t :: ss))
+    rw [insts, toSet]
+    unfold sGreatest
+    cases k : sGreatest c (t :: ss) with
+    | need => trivial
+    | fault =>
+      rw [k] at tail
+      cases e : (toSet (insts ρ (t :: ss))).getLast? with
+      | none =>
+        have h := mem_toSet.mpr (show t.inst ρ ∈ insts ρ (t :: ss) from List.mem_cons_self)
+        cases l : toSet (insts ρ (t :: ss)) with
+        | nil => rw [l] at h; cases h
+        | cons _ _ => rw [l, List.getLast?_cons] at e; cases e
+      | some _ => rw [e] at tail; cases tail
+    | ok best =>
+      rw [k] at tail
+      cases e : (toSet (insts ρ (t :: ss))).getLast? with
+      | none => rw [e] at tail; cases tail
+      | some v =>
+        rw [e] at tail
+        have eq : v = best.inst ρ := Res.ok.inj tail
+        subst v
+        simp only [Sx.bind]
+        split
+        · rename_i x y hx hy
+          have lt := lt_agrees (a := y) (b := x) sat
+          cases h : c.lt y x with
+          | need => trivial
+          | fault => rw [h] at lt; cases lt
+          | ok b =>
+            rw [h] at lt
+            have hb : ilt (y.eval ρ) (x.eval ρ) = b := Res.ok.inj lt
+            subst b
+            rw [insert_getLast? (s.inst ρ) asc e]
+            simp only [Agrees, form_sound sat hx, form_sound sat hy, V.cmp]
+            cases cmp : icmp (y.eval ρ) (x.eval ρ) <;>
+              simp [ilt, cmp, orFault, form_sound sat hx, form_sound sat hy]
+        · exact undecided_agrees
+
+private theorem list_same_nil (xs : List V) : (V.list xs).same (.list []) = xs.isEmpty := by
+  cases xs <;> rfl
+
+private theorem nil_same_list (xs : List V) : (V.list []).same (.list xs) = xs.isEmpty := by
+  cases xs <;> rfl
+
 theorem operator_agrees {f : List V → Core → Res V} {g : List Sv → Core → Sr} {env o args} (sat : c.Sat ρ)
     (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) (ops : Operands f) :
     Agrees (Sv.inst ρ) ((evals (f (insts ρ env)) args).bind (apply o)) (sOperator c (g env) o args) := by
   unfold sOperator
   split
-  · split <;> try trivial
-    rename_i es _
-    split <;> try trivial
-    rename_i t s k
-    split
-    · rename_i ss hs
-      have tuple := h env (.con 0 es)
+  · split
+    · rename_i es _
+      split <;> try trivial
+      rename_i t s k
+      split
+      · rename_i ss hs
+        have tuple := h env (.con 0 es)
+        rw [k] at tuple
+        have set := ops _ .toSet _ _ _ tuple
+        simp only [insts, elems_sound sat hs, apply, opList] at set
+        simp only [evals, set, Res.bind, apply, opList]
+        exact least_agrees sat
+      · trivial
+    · rename_i es _
+      split <;> try trivial
+      rename_i t s k
+      split
+      · rename_i ss hs
+        have tuple := h env (.con 0 es)
+        rw [k] at tuple
+        have set := ops _ .toSet _ _ _ tuple
+        simp only [insts, elems_sound sat hs, apply, opList] at set
+        simp only [evals, set, Res.bind, apply, opList]
+        exact greatest_agrees sat
+      · trivial
+    · rename_i a b _
+      split <;> try trivial
+      rename_i t sa sb k
+      have tuple := h env (.con 0 [a, b])
       rw [k] at tuple
-      have set := ops _ .toSet _ _ _ tuple
-      simp only [insts, elems_sound sat hs, apply, opList] at set
-      simp only [evals, set, Res.bind, apply, opList]
-      exact least_agrees sat
+      have inter := ops _ .inter _ _ _ tuple
+      simp only [insts, apply, opLists] at inter
+      have dj := disjoint_agrees (a := sa) (b := sb) sat
+      cases d : sDisjoint c sa sb with
+      | need => trivial
+      | fault =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj <;> cases dj
+      | ok r =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj inter
+        all_goals try cases dj
+        simp only [evals, inter, Res.bind, apply, opList, Sx.bind, Agrees, bool, Sv.inst]; rfl
+    · rename_i a b _
+      split <;> try trivial
+      rename_i t sa sb k0 k
+      have empty := h env (.lit (.list []))
+      rw [k0] at empty
+      have tuple := h env (.con 0 [a, b])
+      rw [k] at tuple
+      have inter := ops _ .inter _ _ _ tuple
+      simp only [insts, apply, opLists] at inter
+      have dj := disjoint_agrees (a := sa) (b := sb) sat
+      cases d : sDisjoint c sa sb with
+      | need => trivial
+      | fault =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj <;> cases dj
+      | ok r =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj inter
+        all_goals try cases dj
+        simp only [evals, inter, show f (insts ρ env) (.lit (.list [])) = .ok (.list []) from empty,
+          Res.bind, apply, opTwo, list_same_nil, Sx.bind, Agrees, bool, Sv.inst]; rfl
+    · rename_i a b _
+      split <;> try trivial
+      rename_i t sa sb k0 k
+      have empty := h env (.lit (.list []))
+      rw [k0] at empty
+      have tuple := h env (.con 0 [a, b])
+      rw [k] at tuple
+      have inter := ops _ .inter _ _ _ tuple
+      simp only [insts, apply, opLists] at inter
+      have dj := disjoint_agrees (a := sa) (b := sb) sat
+      cases d : sDisjoint c sa sb with
+      | need => trivial
+      | fault =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj <;> cases dj
+      | ok r =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj inter
+        all_goals try cases dj
+        simp only [evals, inter, show f (insts ρ env) (.lit (.list [])) = .ok (.list []) from empty,
+          Res.bind, apply, opTwo, nil_same_list, Sx.bind, Agrees, bool, Sv.inst]; rfl
+    · rename_i a b _
+      split <;> try trivial
+      rename_i t sa sb k0 k
+      have empty := h env (.lit (.list []))
+      rw [k0] at empty
+      have tuple := h env (.con 0 [a, b])
+      rw [k] at tuple
+      have inter := ops _ .inter _ _ _ tuple
+      simp only [insts, apply, opLists] at inter
+      have dj := disjoint_agrees (a := sa) (b := sb) sat
+      cases d : sDisjoint c sa sb with
+      | need => trivial
+      | fault =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj <;> cases dj
+      | ok r =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj inter
+        all_goals try cases dj
+        simp only [evals, inter, show f (insts ρ env) (.lit (.list [])) = .ok (.list []) from empty,
+          Res.bind, apply, opTwo, list_same_nil, Sx.bind, Agrees, bool, Sv.inst]; rfl
+    · rename_i a b _
+      split <;> try trivial
+      rename_i t sa sb k0 k
+      have empty := h env (.lit (.list []))
+      rw [k0] at empty
+      have tuple := h env (.con 0 [a, b])
+      rw [k] at tuple
+      have inter := ops _ .inter _ _ _ tuple
+      simp only [insts, apply, opLists] at inter
+      have dj := disjoint_agrees (a := sa) (b := sb) sat
+      cases d : sDisjoint c sa sb with
+      | need => trivial
+      | fault =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj <;> cases dj
+      | ok r =>
+        rw [d] at dj
+        cases ha : sa.inst ρ <;> cases hb : sb.inst ρ <;> rw [ha, hb] at dj inter
+        all_goals try cases dj
+        simp only [evals, inter, show f (insts ρ env) (.lit (.list [])) = .ok (.list []) from empty,
+          Res.bind, apply, opTwo, nil_same_list, Sx.bind, Agrees, bool, Sv.inst]; rfl
     · trivial
   · exact (evals_agrees (h env)).bind fun _ => apply_agrees sat
 

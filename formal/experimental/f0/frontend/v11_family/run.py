@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilyControls FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
@@ -113,7 +113,8 @@ run_meta do
   let load (path : String) : MetaM Asked := do
     let g ← graphAt path
     let (n, parts) ← markedParts g "three_rms" "RM"
-    taskOf g "three_rms" "RM" n parts
+    let (shape, state) ← stateShape (← layoutOf parts "RM")
+    taskOf g "three_rms" "RM" n parts shape state
   let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
   let certs ← whole.prove "three_rms" "RM"
   let closes (t : Asked) (g : Goal) (c : Cert) : MetaM Bool := do
@@ -432,6 +433,35 @@ def proof_of(family: Family, name: str, run: str, request: Request, said: Said) 
     return family.proved(run, family.count(name, request, "count_read", "count_symbolic") + counts(name, request, said), roots, COUNT)
 
 
+def initial_choices(family: Family) -> None:
+    """Large products stay symbolic. Even a later fault invalidates the entire start."""
+    family.graph("product", Path("spock/specs/elevator.spock"))
+    family.proved("ProductStart", family.read("product", "safety_large", "Elevator"),
+                  ["product.today", "product.claimed"])
+    text = (HERE / "controls/plain.spock").read_text()
+    start = "State { on: { rm -> false for rm: RM } }"
+    for name, guard in (("someChoices", "n == 0"), ("badChoice", "1 / (1 - n) == 1")):
+        family.changed(name, text, start, f"any n in {{0, 1}} {{ require {guard}; {start} }}")
+    family.proved("FilteredStart", family.read("someChoices", "three", "RM"), ["someChoices.today"])
+    family.refused("FaultingStart", family.read("badChoice", "three", "RM"), "nonempty, fault-free start")
+
+
+def fixed_cardinality(family: Family) -> None:
+    """A legal resize can make a source assumption false before init runs."""
+    for file, model, kind, size in (("tcp", "two_peers", "Peer", 1), ("disruptor_spmc", "spmc", "Writer", 2)):
+        family.graph(file, Path(f"spock/specs/{file}.spock"))
+        family.refused("Resize_" + file, family.read(file, model, kind), "assumption 0 is false")
+        witness = family.compile("Witness_" + file, HEADER + f"""
+open Surface FamilyStatementV11
+def original : Graph := inputGraph% "{file}.json"
+def names : List Ident := (List.range {size}).map fun i => ⟨s!"atom{{i}}", default⟩
+example : fresh original "{kind}" names = true := rfl
+example : readC (withAtoms original "{model}" "{kind}" names) "{model}" =
+    .error (.stop (.assumptionFalse 0)) := rfl
+""")
+        need(witness.code == 0, witness.log[:2000])
+
+
 def asked(family: Family, request: Request) -> None:
     """Answer one request."""
     name, model, kind = "request", request.model, request.kind
@@ -497,6 +527,12 @@ example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three
 
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
+    family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
+    family.refused("CacheCollision", family.read("cache", "two_procs", "Adr"),
+                   "fresh Adr atom Rd at size 1 fails with modules: ambiguous name Rd")
+    family.graph("entry", HERE / "controls/entry.spock")
+    entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
+    need(entry.code == 0, entry.log[:4000])
     # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
     # Check the reader's conditional result, leaving safety as a hypothesis.
     family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))
@@ -507,6 +543,34 @@ def linker_controls(family: Family) -> None:
     family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
     family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
                   [f"allocator.{p}" for p in READ])
+    # Returning a kernel type error here used to hide the binder budget.
+    # The same model just proved above has Set<Resource> fields when Client varies.
+    family.refused("AllocatorSets", family.read("allocator", "three_clients", "Resource"),
+                   "Set<Resource> binder exceeds the binder budget")
+    family.proved("AllocatorBudget", """
+open Surface FamilyStatementV11
+def sourceGraph : Graph := inputGraph% "allocator.json"
+def resources : List Ident := (List.range 21).map fun i => ⟨"fresh" ++ toString i, default⟩
+theorem noFamily (scope ks pending dl) :
+    ¬ FamilyClaim sourceGraph "three_clients" "Resource" scope ks pending dl := by
+  have free : fresh sourceGraph "Resource" resources = true := rfl
+  have blocked : readC (withAtoms sourceGraph "three_clients" "Resource" resources) "three_clients" =
+      .error (.gap (.frame "binder budget")) := rfl
+  intro h
+  obtain ⟨_, _, _, c, ⟨load, _⟩, _⟩ := h.every 21 (by decide) resources rfl free
+  rw [blocked] at load
+  contradiction
+""", ["noFamily"])
+    # Several admission paths link this graph. Share the work, but never
+    # substitute the original three-node program for the whole family.
+    family.graph("replicated", Path("spock/specs/replicated_log.spock"))
+    text = family.read("replicated", "mc", "Node")
+    family.proved("ReplicatedRead", text, [f"replicated.{p}" for p in READ])
+    family.refused("FrozenNodes", text + """
+attribute [local irreducible] ReadsAs in
+example : ReadsAs replicated.graph "mc" "Node" (fun _ => replicated.program 3)
+    replicated.constraints replicated.start := replicated.reads
+""", "Type mismatch")
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
@@ -524,6 +588,20 @@ def linker_controls(family: Family) -> None:
             edits += [("    fn known", "    fn identity(self) -> State { self }\n    fn known"),
                       ("    deadlock", "    refines = [main via State::identity];\n    deadlock")]
         family.edited(name, text, edits)
+    # The same binding stays fixed when RM varies and loses its referent when Site varies.
+    family.edited("fixed", text, [
+        ("type RM;", "type RM;\ntype Site;\nconst HOME: Site;"),
+        ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    type Site = {east, west};\n    const HOME = west;"),
+        ("rm -> false", "rm -> HOME != HOME"),
+    ])
+    family.edited("chosen", text, [
+        ("type RM;", "type RM;\nconst FIRST: RM = choose p: RM { true };"),
+        ("rm -> false", "rm -> FIRST != FIRST"),
+    ])
+    family.edited("sized", text, [
+        ("type RM;", "type RM;\nconst SIZE: Int = { p for p: RM }.len();"),
+        ("rm -> false", "rm -> SIZE == 3"),
+    ])
     family.proved("RefinedRead", family.read("refined", "three", "RM"), [f"refined.{p}" for p in READ])
     checks = family.compile("Free", HEADER + """
 open Surface FamilyStatementV11
@@ -547,10 +625,28 @@ example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
 example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
 """)
     need(checks.code == 0, checks.log[:2000])
-    for name in ("linked", "shared"):
+    family.refused("Moving", family.read("fixed", "three", "Site"), "environment: renaming Site atom west to")
+    family.refused("Sized", family.read("sized", "three", "RM"), "constants: bindings change when resizing RM")
+    for name in ("linked", "shared", "fixed", "chosen"):
         family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
                       [f"{name}.every", f"{name}.source"])
-    family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
+    family.refused("Dependent", family.read("dependent", "three", "RM"), "renaming RM atom r1 to ")
+    # An unresolved name in the original graph is not caused by varying the domain.
+    family.changed("unbound", (family.out / "dependent.spock").read_text(), "const LEADER = r1;", "const LEADER = typo;")
+    family.refused("Unbound", family.read("unbound", "three", "RM"), "admission: modules: unresolved name typo")
+
+
+def map_controls(family: Family) -> None:
+    """Step judge controls at the source size. These give no family credit."""
+    source = Path("spock/examples/seat_reservations.spock")
+    family.graph("reservations", source)
+    text = (ROOT / source).read_text().replace("bookings_kept", "retained").replace("first_booking_wins", "guarded_insert")
+    family.edited("renamed", text, [("{ada, bea}", "{ada, bea, cam}")])
+    ran = family.compile("FamilyMapSteps", (HERE / "FamilyMapSteps.lean").read_text(), olean=True)
+    need(ran.code == 0 and not ran.log.strip(), ran.log[:4000])
+    family.proved("MapControls", (HERE / "MapControls.lean").read_text(),
+                  [f"F0.V11.Family.MapControls.{p}" for p in ("guardedSteps", "renamedSteps", "replaced")], header="")
+    print("checked guarded insertions and replayed a binding replacement at source size", flush=True)
 
 
 def main() -> None:
@@ -567,6 +663,7 @@ def main() -> None:
     if request:
         return asked(family, request)
 
+    map_controls(family)
     pinned = {r["entry"]: r for r in csv.DictReader((FRONTEND.parent / "census/files.tsv").open(), delimiter="\t")}
     for row in csv.DictReader((HERE / "targets.tsv").open(), delimiter="\t"):
         entry, proof, base = row["entry"], row["proof"], row["base"]
@@ -613,6 +710,8 @@ def main() -> None:
             print(f"refused  the domain {domain}: {why}", flush=True)
         else:
             raise SystemExit(f"the domain {domain} was accepted")
+    initial_choices(family)
+    fixed_cardinality(family)
     # Without the guard, two atoms are enough to break the invariant. The trace is replayed on the three of the source.
     entry, model, kind = COMMIT
     text = (ROOT / entry).read_text()
@@ -633,13 +732,17 @@ def main() -> None:
         family.graph(name, HERE / f"controls/{name}.spock")
     family.proved("Plain", family.safe("plain", "three", kind) + stated("plain", "three", kind), ["plain.every", "plain.source"])
     print("safe     controls/plain.spock", flush=True)
+    # Exercise cutoff directly, even when the driver closes the tuple by symbolic preservation.
+    family.graph("flags", HERE / "controls/tuple.spock")
+    family.proved("TupleCutoff", family.safe("flags", "pair", "Node") + stated("flags", "pair", "Node"),
+                  ["flags.every", "flags.source"])
     # Admission looks at the names of the atoms here, and the claim says that symmetry is not covered.
     family.proved("Symmetric", family.safe("symmetric", "three", kind) + stated("symmetric", "three", kind, scope="symmetry@4"),
                   ["symmetric.every", "symmetric.source"])
     print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
-    family.refused("Sized", family.read("sized", "three", kind), "(kernel) application type mismatch")
+    family.refused("Sized", family.read("sized", "three", kind), "constants: bindings change when resizing RM")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")

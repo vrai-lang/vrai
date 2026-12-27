@@ -283,6 +283,12 @@ a carrier, and a valid model was refused (rev 2.18).
   at declarations a model reaches by name (`effects/reach.rs`): a carrier or interface type
   named only in an unused function, constant, variant or action is not refused (Josh, Dec 10).
 
+The experimental f0 reader follows names from every model and spec for this check.
+It also treats all state and handler methods, struct fields, derived fields and constant
+initializers as reachable. An unused function, method of another type, constant or
+variant may mention a protected type. Constants still evaluate, so the reader substitutes
+the selected handler inside their type annotations and keeps their initializers.
+
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
 that accepts only listed forms and refuses everything else. A *tainted* type is a handler or
@@ -310,6 +316,23 @@ The experimental f0 reader allows a state method to read a single handler's fiel
 method names and paths from all such roots in the file, even unused actions. Unrelated
 methods with the same name can therefore cause a refusal. Whole handlers and keyed
 instances remain opaque to this reader.
+
+Linearity holds separately on each path. The JIT and VM share a compiler that may
+store a handler directly in the next state. Reusing that slot requires a single use
+across all paths that run. At a bound call, arguments are evaluated once, but every
+result runs the continuation with the same incoming locals. Unless the callee is
+known to yield at most once, a handler used in the continuation must survive
+[each result](research/handler-choice/README.md), even for a call on a different field.
+
+This optimization also applies to ordinary flattened structs. A live value reserves
+its whole slot range, including nested fields. A later choice arm cannot rely on
+those slots surviving an earlier arm's emission, even when only the later arm
+reads the value. Renames and the handler half of a pair follow the original
+binding. Other struct projections are saved when bound. Within one yield, reads
+of the old receiver (including a pair's result and map reads in later fields)
+must finish before writes to overlapping slots. A map with a key outside its slots
+is held whole beside them. A step that copies the field from the current state
+discards that map along with the rest of the placed value.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and

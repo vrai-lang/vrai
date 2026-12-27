@@ -1,3 +1,4 @@
+import Std.Data.TreeSet
 import NumberCount
 import SymHint
 
@@ -15,7 +16,7 @@ There is one policy, `options`, and nothing here looks at a name.
 A model with step properties, or with a type that ends at the number, gets the certificate that `safe_for` takes.
 
 If the invariant is not enough, a loss is looked for: a trace that fails for every number of the domain. It is found
-at one number, by breadth first search over terms, and then followed on the whole domain.
+at one number, by breadth first search and symbolic replay, and then followed on the whole domain.
 -/
 
 namespace F0.V11.Number.Make
@@ -24,7 +25,7 @@ open F0.V11.Sym F0.V11.Sym.Make
 open SourceSem (Failure)
 open NumberStatementV11
 
-/-- The one policy. Numbers are terms with bounds and never listed. -/
+/-- The one policy. Induction uses a single integer term with bounds. -/
 def options : Make.Options :=
   { cap := 128, span := 1, single := 0, drawn := 1, sets := 1, seq := 8, marks := 128, guards := 256, own := 4096, limit := 4000,
     piece := 1000 }
@@ -44,7 +45,11 @@ partial def draws : Act → Bool
 
 /-- A bound that is the marker is the number, which cell 0 is. -/
 def atNumber (a : Atom) : Atom :=
-  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩ else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩ else a
+  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩
+  else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩
+  -- A half-open upper bound gives the fact x + 1 - n ≤ 0.
+  else if a.k == 1 - marker then ⟨1, (-1, 0) :: a.ts⟩
+  else a
 
 /-- The elements of a list of the source. -/
 def elementsOf_ : Surface.Expr → List Surface.Expr
@@ -71,6 +76,37 @@ def ofExcept {α} : Except String α → IO α
   | .ok a => pure a
   | .error e => throw (.userError e)
 
+/-- Before sampling init, check whether its first required call can ever reach its
+equality base case. With checked addition or subtraction, successful recursive
+arguments are exactly start + k * stride until the function returns or faults.
+No conclusion about the model follows from declining this sample. -/
+private def missedBase (p : Prog) (init : Nat) : Option (Int × Int × Int) := do
+  let some action := nth p.acts init | none
+  let first ← match action with
+    | .any e _ | .let_ e _ | .ret e | .require e _ | .ite e _ _ => some e
+    | _ => none
+  let .call f [.lit (.int start)] := first | none
+  let some (.ite (.op op args) yes no) := nth p.funcs f | none
+  let target ← match args with
+    | [.var 0, .lit (.int z)] | [.lit (.int z), .var 0] => some z
+    | _ => none
+  let branch ← match op with
+    | .eq => some no
+    | .ne => some yes
+    | _ => none
+  -- Only a direct call or the demanded value of a let, never a conditional use.
+  let call := match branch with | .let_ e _ => e | e => e
+  let .call g [arg] := call | none
+  guard (f == g)
+  let stride ← match arg with
+    | .op (.arith .add _ _) [.var 0, .lit (.int k)] => some k
+    | .op (.arith .sub _ _) [.var 0, .lit (.int k)] => some (-k)
+    | .var 0 => some 0
+    | _ => none
+  let distance := target - start
+  guard (distance != 0 && (stride == 0 || distance * stride < 0 || distance % stride != 0))
+  return (start, stride, target)
+
 /-- The case of each question that holds of this number. -/
 def Cube.refine (c : Cube) (n : Int) (w : Want) : Option Cube := match w with
   | .ask a => some (c.know (if decide (a.eval (fun _ => .int n) ≤ 0) then a else a.neg))
@@ -88,34 +124,48 @@ def bare : Sv → Option Sv
   | .val (.con 0 [_, v]) => some (.val v)
   | _ => none
 
-/-- A trace to a first failure at the number `n`, as terms over the number. -/
-def traceAt (l : Lifted) (dom : Cube) (n : Int) (p : Program) : Option (List Sv × Failure) := do
+/-- Recover terms only for the concrete path to a failure. At each step use the
+first term with the requested value, as in breadth-first insertion order. -/
+private def termsAt (l : Lifted) (dom : Cube) (n : Int) (starts : List Sv) (path : List V) :
+    Option (List Sv) := do
   let c := l.wrapped
-  let key := fun (s : Sv) => (enc (s.inst fun _ => .int n)).compress
-  let (starts, _) ← stepsNear c n dom [.cell 0] (.call l.start [.var 0])
-  let mut seen : Std.HashSet String := {}
-  let mut row : List (List Sv) := []
+  let mut tr := []
+  for v in path.reverse do
+    let ss ← match tr with
+      | [] => pure starts
+      | s :: _ => Prod.fst <$> stepsNear c n dom [numbered_ s] (.call c.base.next [.var 0])
+    let s ← ss.findSome? fun t => do
+      let s ← bare t
+      guard ((s.inst fun _ => .int n).same v)
+      return s
+    tr := s :: tr
+  return tr
+
+/-- Search the concrete successors already returned by `look`. Only a path that
+also replays symbolically can become a candidate for the whole interval. -/
+def traceAt (l : Lifted) (dom : Cube) (n : Int) (p : Program) : Option (List Sv × Failure) := do
+  let (starts, _) ← stepsNear l.wrapped n dom [.cell 0] (.call l.start [.var 0])
+  let mut seen : Std.TreeSet V V.cmp := ∅
+  let mut row := #[]
   for s in starts do
-    let s ← bare s
-    if !seen.contains (key s) then
-      seen := seen.insert (key s)
-      row := row ++ [[s]]
+    let v := (← bare s).inst fun _ => .int n
+    unless seen.contains v do
+      seen := seen.insert v
+      row := row.push [v]
   let mut count := 0
   while !row.isEmpty do
-    let mut next : Array (List Sv) := #[]
+    let mut next := #[]
     for tr in row do
-      let s ← tr.head?
+      let v ← tr.head?
       count := count + 1
       if count > most then failure
-      let .ok (_, f) := p.look (s.inst fun _ => .int n) | failure
-      if let some f := f then return (tr, f)
-      let (ss, _) ← stepsNear c n dom [numbered_ s] (.call c.base.next [.var 0])
-      for t in ss do
-        let t ← bare t
-        if !seen.contains (key t) then
-          seen := seen.insert (key t)
-          next := next.push (t :: tr)
-    row := next.toList
+      let .ok (ws, f) := p.look v | failure
+      if let some f := f then return (← termsAt l dom n starts tr, f)
+      for w in ws do
+        unless seen.contains w do
+          seen := seen.insert w
+          next := next.push (w :: tr)
+    row := next
   failure
 
 /-- What `traced` decides, with the question that keeps it from an answer. -/
@@ -143,6 +193,81 @@ def replayed (graph model : String) (tr : List Sv) (ns : List Int) : IO Unit := 
     let seen ← engineTrace g model s!"at_{n}.json"
     unless show_ seen == show_ (statesAt tr n) do
       throw (.userError s!"the engine has another trace at {n}: {show_ seen}, and not {show_ (statesAt tr n)}")
+
+/-- Where the truth of an unanswered comparison with the input changes.
+The number is the only cell on a path through init. -/
+private def cutAt : Want → Option Int
+  | .ask ⟨k, [(a, 0)]⟩ =>
+    if a > 0 then some ((-k) / a)
+    else if a < 0 then some ((k - 1) / (-a))
+    else none
+  | _ => none
+
+/-- Explain a stalled first map choice without materializing its value range.
+Follow only unconditional bindings. A range in a let may supply the values,
+but the keys must be known independently of it. -/
+private def mapRange (p : Prog) (c : Cube) : Nat → List Sv → Act → Option (Nat × Atom × Atom)
+  | m + 1, env, .let_ e a => do
+    match sev p c m env e with
+    | .ok v => mapRange p c m (v :: env) a
+    | .need _ =>
+      let .any (.op .maps [keys, .var 0]) _ := a | none
+      let ks ← match keys with
+        | .var (i + 1) => (nth env i).bind (Sym.values c)
+        | .lit (.list ks) => some ks
+        | _ => none
+      return (ks.length, ← rangeOf p c m env e)
+    | .fault => none
+  | m + 2, env, .any (.op .maps [keys, vals]) _ => do
+    let .ok k := sev p c m env keys | none
+    let ks ← Sym.values c k
+    return (ks.length, ← rangeOf p c m env vals)
+  | _, _, _ => none
+
+private def mapGap (l : Lifted) (lo hi : Int) : Option String := do
+  let a ← nth l.base.prog.acts l.init
+  let (keys, x, y) ← mapRange l.base.prog (domain lo hi) budget [.cell 0] a
+  for n in [lo, hi] do
+    let ρ := fun (_ : Nat) => V.int n
+    let size := (y.eval ρ - x.eval ρ + 1).toNat
+    if size ^ keys > mostMaps then
+      return s!"init at {n}: {size} values for {keys} keys exceed the map set budget of {mostMaps}"
+  none
+
+/-- If an operation needs the value itself, try the finite cell view on
+a small span. Only a request to split that cell justifies singleton pieces.
+This probe writes no evidence: each piece has to pass startCheck. -/
+private def needsValue (find : Cube → IO (Option (List Pick))) (wants : IO.Ref (List Want))
+    (lo hi : Int) : IO Bool := do
+  if lo ≥ hi || hi > listed || (hi - lo + 1).toNat > spanMost then return false
+  let vs := (intsFrom lo (hi - lo + 1).toNat).map V.int
+  let _ ← find { domain lo hi with doms := [.fin vs] }
+  return (← wants.get).any fun | .split 0 => true | _ => false
+
+/-- First try one witness. If that fails, separate the cases asked for by the
+initial search. All pieces share the path budget and induction hypothesis. -/
+private def initial (j : Job) (l : Lifted) (lo hi : Int) : IO (List StartPiece) := do
+  let left ← IO.mkRef 100000
+  let wants ← IO.mkRef []
+  let act := Act.call l.start [.var 0]
+  let find := fun c => path j.c.base.prog c wants left (fun _ => .ok true) [] budget [.cell 0] act true
+  let pick ← find (startDomain lo hi)
+  let questions ← wants.get
+  let cuts ← if pick.isSome then pure []
+    else if questions.any (fun | .stuck => true | _ => false) && (← needsValue find wants lo hi) then
+      pure (intsFrom lo (hi - lo).toNat)
+    else pure ((questions.filterMap cutAt).filter (fun k => lo ≤ k && k < hi))
+  let mut first := lo
+  let mut out := []
+  for last in cuts.eraseDups.mergeSort (· ≤ ·) ++ [hi] do
+    let c := startDomain first last
+    let some ps ← (if cuts.isEmpty then pure pick else find c)
+      | throw (.userError ((mapGap l first last).getD s!"init has no path for {first}..{last} in the {j.phase} obligation"))
+    let run ← (acting entering ⟨c, []⟩ [] budget [.cell 0] act).run j
+    let (cert, subs, _) := inPieces Land.weight options.piece run
+    out := (last, ps, cert, subs) :: out
+    first := last + 1
+  return out.reverse
 
 /-- `<graph> <model> <constant> <lo> <hi> <out>` writes a certificate of safety, or of a loss if there is none. With `<graph> <model>` once
 more, the invariants of that model are what `init` requires, and they are tried if the declared ones are not enough. -/
@@ -174,6 +299,8 @@ def main (args : List String) : IO UInt32 := do
   let dom := domain lo hi
   let begin_ ← IO.monoMsNow
   unless l.assumed lo hi do throw (.userError "an assumption does not hold on the whole domain")
+  if let some (start, stride, target) := missedBase p.prog l.init then
+    throw (.userError s!"init at {x}={lo}: recursion from {start} by {stride} cannot reach base {target}")
   -- One state gives the shape of all.
   let (_, v) ← firstStart ⟨p, []⟩ l.init true
   let (shape, sk) ← ofExcept do
@@ -192,14 +319,12 @@ def main (args : List String) : IO UInt32 := do
   -- The driver writes other numbers at this place of the source, for the engine.
   let origin : List (String × Json) := [("owner", o), ("place", enc [place.lo, place.hi])]
   let write := fun (parts : List (String × Json)) => IO.FS.writeFile out ((Json.mkObj (origin ++ parts)).compress ++ "\n")
-  let safe := fun (q : Lifted) (derived : List Json) => show IO Unit from do
-    let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
+  let prepare := fun (q : Lifted) => hintOf c.base q.wrapped.base shape sk options.marks
+  let safe := fun (h : Hint) (labels : List String) (derived : List Json) => show IO Unit from do
     let h := if steps then { h with steps := t.judging.prog } else h
     let start_ := start_ labels
-    let some pick ← path c.base.prog dom (← IO.mkRef []) (← IO.mkRef 100000) (fun _ => .ok true) [] budget [.cell 0]
-      (.call l.start [.var 0]) true | throw (.userError "init has no path that is one for the whole domain")
     let first ← start_ "start" h (← IO.mkRef none)
-    let start ← (acting entering ⟨dom, []⟩ [] budget [.cell 0] (.call l.start [.var 0])).run first
+    let start ← initial first l lo hi
     let mut h := h
     let mut result := none
     while result.isNone do
@@ -208,8 +333,10 @@ def main (args : List String) : IO UInt32 := do
         let second ← start_ "step" h divided
         let y := source c h
         if let some m ← (dead y).run second then throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-        let run ← (acting entering y [] (stepFuel c) [h.shape] (stepAct c)).run second
+        -- These obligations depend only on the source state. A missing range
+        -- or deadlock proof can rule out this hint before expanding every step.
         let own ← (owning y).run { second with phase := "own" }
+        let run ← (acting entering y [] (stepFuel c) [h.shape] (stepAct c)).run second
         let edges ← if !steps then pure none else
           try some <$> (acting judging y [] (budget + 1) [h.shape] (paired c.base.next)).run { second with phase := "edges" }
           catch e =>
@@ -226,34 +353,30 @@ def main (args : List String) : IO UInt32 := do
       | none => pure []
       | some run => do
         -- The table has an `init` of its own.
-        let some pick ← path t.wrapped.base.prog dom (← IO.mkRef []) (← IO.mkRef 100000) (fun _ => .ok true) [] budget [.cell 0]
-          (.call t.start [.var 0]) true | throw (.userError "the init of the table has no path")
         let third := { ← start_ "table" anything (← IO.mkRef none) with c := t.wrapped }
-        let table ← (acting entering ⟨dom, []⟩ [] budget [.cell 0] (.call t.start [.var 0])).run third
-        let (table, tableSubs, _) := inPieces Land.weight options.piece table
+        let table ← initial third t lo hi
         let (run, subs, _) := inPieces Keep.weight options.piece run
-        pure [("tablePick", enc pick), ("table", enc table), ("tableSubs", enc tableSubs), ("edges", enc (⟨run, subs⟩ : EdgeCert))]
+        pure [("table", enc table), ("edges", enc (⟨run, subs⟩ : EdgeCert))]
     h := { h with steps := ⟨[], [], []⟩ }
     let frames := (← second.frames.get).toList
     let (run, subs, stepParts) := inPieces Land.weight options.piece run
     let (own, ownSubs, ownParts) := inPieces Own.weight options.piece (.arms (own.map ownCases))
-    let (start, startSubs, startParts) := inPieces Land.weight options.piece start
     let framed := fun (rs : List Frame) => bunches options.piece (rs.map fun r => Case.weight (fun _ => 3) r.tree)
     let startFrames := (← first.frames.get).toList
     let whole : List (String × Json) := [("outcome", "safe"), ("derived", .arr derived.toArray), ("hint", enc h), ("startFrames", enc startFrames), ("startFrameParts", enc (framed startFrames)),
-      ("frameParts", enc (framed frames)), ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts),
-      ("pick", enc pick), ("step", enc (⟨frames, run, subs, own, ownSubs⟩ : StepCert)), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
+      ("frameParts", enc (framed frames)), ("start", enc start),
+      ("step", enc (⟨frames, run, subs, own, ownSubs⟩ : StepCert)), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
     write (judged_ ++ whole)
     IO.println s!"safe\t{(← IO.monoMsNow) - begin_} ms\tcells {h.cube.doms.length}\tpredicates {h.preds.length}"
-  let why := fun (q : Lifted) => do
-    let (h, labels, places) := hintOf c.base q.wrapped.base shape sk options.marks
+  let why := fun (h : Hint) (labels : List String) (places : List (Nat × Nat)) => do
     if let some (branch, x) ← failed.get then
       let j ← start_ labels (((branch.getObjValAs? String "phase").toOption).getD "step") h (← IO.mkRef none)
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
-  try safe q []; return 0
+  let (h, labels, places) := prepare q
+  try safe h labels []; return 0
   catch e =>
     IO.println s!"no proof of safety: {e}"
-    why q
+    why h labels places
   if let [graph, more] := suggested then
     let added : IO (Lifted × List Json) := do
       let g := withNumber (← readGraph graph) o x marker
@@ -269,15 +392,14 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.println s!"what init requires is no invariant here: {e}"
     | .ok (q, guards) =>
       failed.set none
-      try safe q guards; return 0
+      let (h, labels, places) := prepare q
+      try safe h labels guards; return 0
       catch e =>
         IO.println s!"nor with what init requires: {e}"
-        why q
+        why h labels places
   if l.types.isSome then
     IO.println "a loss is not looked for: a type ends at the number"
     return 3
-  let c := l.wrapped
-  let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
   -- A loss, found at one number and then followed at all.
   for n in [lo, (lo + hi) / 2, hi].eraseDups do
     if n > listed && l.base.prog.acts.any draws then continue

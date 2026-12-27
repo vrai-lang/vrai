@@ -613,6 +613,12 @@ with no type arguments. A local closure captures its values when it is
 bound. Application uses the same generated variants and dispatch as
 generic callbacks. An escaping closure still gives no verdict.
 
+The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
+for `unwrap_or`. It checks the default against the payload type even when
+the receiver is `Some` or `Ok`. At runtime the match evaluates the receiver
+once. Only `None` and `Err` evaluate the default, so a division by zero
+there faults only on those branches.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
@@ -621,7 +627,9 @@ runs the remaining statements only for `Some` and returns `None` otherwise.
 The qualified constructor `Option::Some(x)` can infer its type from `x`.
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from the first operand of a call, unary or binary expression in a
-top-level binding or return. It never moves a later operand ahead of an
+top-level binding or return. It follows the receiver through method
+calls, field and tuple projections, and indexing. In `read(n)?.push(x)[i]`,
+only success evaluates `x` and `i`. It never moves a later operand ahead of an
 earlier one or out of a short-circuit branch. The generated match uses
 the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
@@ -664,6 +672,12 @@ comes first. The reader keeps strings out of sets and map keys, whose
 internal list order compares lengths first. Only the byte operations encode
 UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
 including surrogates.
+
+In the SMT backend, `String.len()` counts scalars. For `String.byte_len()`
+the encoder sums the UTF-8 widths used by `Char.len_utf8()`, starting at
+zero for the empty string. Each recursive call drops one scalar. This
+keeps the existing SMT alphabet and does not require a byte sequence.
+A solver can still return unknown on symbolic strings.
 
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie
@@ -823,11 +837,24 @@ Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
-position. A function returning `Fairness` in that list asks for a proof. Only
-the model's `fairness` setting can restrict the behaviors under consideration.
-Spock checks the request as a temporal formula. f0 leaves it open and can
-still check neighboring formulas. A `log` path selects a decoder for trace
-checking. Source safety uses `next` and records the decoder as an omission.
+position, including repeated names. A single expression has index zero and
+a one-state function literal tests the initial state. The behavior reader
+tries finite quantifier expansion independently for each open formula.
+
+A function returning `Fairness` in that list asks for a proof. Only the
+model's `fairness` setting can restrict the behaviors under consideration.
+Spock's weak fairness formula asks for infinitely many disabled states or
+infinitely many changing steps of the action. If each changing result
+disables that same action instance, every such step gives a disabled state
+one step later. The experimental behavior reader checks the first alternative
+with this premise guarded at every state used in a proof or lasso
+(`V11BehaviorAgree.weakAtom_keeps`). Two consecutive changes, a strong clause,
+an empty family or a view in the request prevent this reading from answering.
+The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
+compare the answers with Spock.
+
+A `log` path selects a decoder for trace checking. Source safety uses `next`
+and records the decoder as an omission.
 
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or
@@ -1667,11 +1694,17 @@ inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
 first component even if `Wrap` is also a constructor. Match arms and
 `require let` still test constructors.
 
-Spock gates struct `let` patterns on `experimental-struct-lets` (the CLI's
-`experimental-compat-profile` feature; `experimental-upstream` implies it). The profile prints a warning
-that execution under it is unverified, and the default build is unchanged. Both default
-checkers refuse the whole `order_pipeline` file because one action uses
-that feature. The experimental `pipeline verdict --experimental-struct-lets`
+Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
+`experimental-compat-profile` combines that flag with generic functions and
+ghost fields so a standalone VM can run the order, generic and escrow examples.
+It warns that execution is unverified. Admitting ghost fields also lets the
+loader read `covers`. A model with nonempty goals requires an explicit
+[history search](F0027-history-cover-goals.md). The CLI refuses other checks
+before selecting an engine, including automatic proofs of abstract models.
+The default build is unchanged.
+
+Both default checkers refuse the whole `order_pipeline` file because one action uses
+a struct `let`. The experimental `pipeline verdict --experimental-struct-lets`
 enables the same binding form for a safety comparison. `just result-patterns-test`
 compares both `order_pipeline` models with the opted-in VM and checks ordinary match
 patterns, error propagation and refusals against the default build.
