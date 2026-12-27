@@ -1170,6 +1170,8 @@ structure Job where
   fresh : Nat
   /-- So does every domain of integers, but for the ranges in `named`. -/
   drawn : Bool := false
+  /-- Abandon a speculative numeric choice as soon as it needs cases. -/
+  trial : Bool := false
   /-- The ranges of keys and of other parts whose values are fixed one by one. An integer from such a range is a name. -/
   named : List (Int × Int) := []
   log : Bool
@@ -1221,6 +1223,7 @@ def job : Make Job := MonadReader.read
 everything about it is looked for again. -/
 def moveFor (w : Want) : Make (Option Move) := do
   let j ← job
+  if j.trial then throw (.userError "a symbolic choice needs cases")
   if let .quot d a := w then
     if ["step", "own", "edges", "seen", "moved"].contains j.phase && a.ts.all (·.2 < j.h.cube.doms.length) &&
         !j.h.quots.any (fun (e, b) => d == e && a.k == b.k && sameTerms a.ts b.ts) then
@@ -2415,10 +2418,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
                 restore
                 return finite
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
-        if !j.opening || vs.length < 2 then return ← listed
-        -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
+        -- A number with the same range as the map keys can still be data.
+        -- Try it symbolically under the numeric policy. A real indexed
+        -- access can ask for cases, in which case use the original list.
+        let trial := j.drawn && (j.phase == "step" || j.phase == "edges") && amounts [] vs
+        if (!j.opening && !trial) || vs.length < 2 then return ← listed
+        if j.trial then return ← whole
         let reset ← saveStart
-        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
+        let attempt := if trial then
+            withReader (fun j : Job => { j with trial := true, limit := 0, guards := 0 }) whole
+          else whole
+        let found ← (try some <$> attempt catch _ => pure none : Make (Option (Cert (Case δ))))
         if let some t := found then if !t.splits cell then return t
         reset
         listed
