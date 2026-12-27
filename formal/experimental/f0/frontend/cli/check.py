@@ -2066,6 +2066,25 @@ def proposable(request: dict) -> bool:
     return "trace" not in found and not (isinstance(words, dict) and "lasso" in words)
 
 
+def proposal_reason(request: dict, receipt: dict) -> str:
+    """The last reported obligation is context. A later stop can have a different cause."""
+    reason = f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"
+    if receipt["outcome"] == "open":
+        try:
+            graph, model = request["graph"], request["model"]
+            file = next(f for f in graph["files"] if f["path"] == graph["entry"])
+            selected = next(i["Model"] for i in file["ast"]["items"]
+                            if "Model" in i and i["Model"]["name"]["text"] == model)
+            if f" at {file['path']} byte" not in reason:
+                reason += f" for model {model} at {file['path']} byte {selected['span']['lo']}"
+        except (KeyError, TypeError, StopIteration):
+            pass
+        last = receipt.get("last_failed")
+        if isinstance(last, str) and last and last != "-" and last not in reason:
+            reason += f", last reported obligation: {last}"
+    return reason[:600]
+
+
 def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Proposed | None, str, str, dict]:
     """What the proposer makes of the request: a proposal or none, its outcome, why there is none, and what it cost.
     Whatever goes wrong here leaves the request to the finite route."""
@@ -2090,8 +2109,7 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
             cost = dict(cpu_s=max(cost["cpu_s"], float(receipt.get("discovery_cpu_s", 0))),
                         peak_mb=max(cost["peak_mb"], float(receipt.get("peak_mb", 0))))
             if receipt["outcome"] != "proposed":
-                return (None, receipt["outcome"],
-                        f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"[:600], cost)
+                return None, receipt["outcome"], proposal_reason(request, receipt), cost
             found = json.loads((job / "proposal/proposal.json").read_bytes())
             if "keyReplay" in found:
                 proof = found["keyReplay"]

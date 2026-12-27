@@ -415,8 +415,13 @@ class Proposer(unittest.TestCase):
 
     def test_no_end_of_the_proposer_is_a_proof(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
+        model = dict(name=dict(text="bag"), span=dict(lo=53, hi=129))
+        entry = dict(path="queue.spock", ast=dict(items=[dict(Model=model)]))
+        request = dict(REQUEST, graph=dict(entry=entry["path"], files=[entry]))
         receipts = dict(
-            open=dict(outcome="open", kind="no-witness", detail="a predicate is lost"),
+            open=dict(outcome="open", kind="no-witness", detail="a predicate is lost", last_failed="-"),
+            budget=dict(outcome="open", kind="budget", detail="discovery stopped at its limit of 120 CPU s",
+                        last_failed="step: result faults (unknown, no step is known)"),
             violation=dict(outcome="violation", detail="violation 4"),
             garbage="{",
         )
@@ -434,19 +439,28 @@ class Proposer(unittest.TestCase):
 
             return limited
 
-        for how in ("crash", "open", "violation", "garbage", subprocess.TimeoutExpired("lean", 1), MemoryError()):
+        for how in ("crash", "open", "budget", "violation", "garbage", subprocess.TimeoutExpired("lean", 1), MemoryError()):
             check["induced"].__globals__.update(limited=stopped(how), writer=lambda *_: Path("/bin/true"),
                                                 attempt=lambda *_, **__: self.fail("a proof was tried"))
             with self.subTest(how=str(how)), tempfile.TemporaryDirectory() as tmp:
                 log = Path(tmp) / "costs.jsonl"
                 with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
-                    result, violated = check["induced"](Path("lean"), Path(tmp), REQUEST, "0" * 64)
+                    result, violated = check["induced"](Path("lean"), Path(tmp), request, "0" * 64)
                 self.assertEqual(result["status"], "unverified")
                 self.assertTrue(result["reason"].startswith("no symbolic proof: "), result)
                 self.assertEqual(violated, how == "violation")
+                if how == "budget":
+                    self.assertEqual(result["reason"], "no symbolic proof: budget: discovery stopped at its limit of "
+                                     "120 CPU s for model bag at queue.spock byte 53, last reported obligation: "
+                                     "step: result faults (unknown, no step is known)")
+                elif how == "open":
+                    self.assertEqual(result["reason"], "no symbolic proof: no-witness: a predicate is lost "
+                                     "for model bag at queue.spock byte 53")
+                elif how == "violation":
+                    self.assertEqual(result["reason"], "no symbolic proof: -: violation 4")
                 (line,) = [json.loads(x) for x in log.read_text().splitlines()]
                 self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
-                self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
+                self.assertEqual(line["reason"], result["reason"])
                 self.assertIn("wall_s", line)
                 self.assertIn("discovery_cpu_s", line)
                 self.assertNotIn("proof_cpu_s", line)
