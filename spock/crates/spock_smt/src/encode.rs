@@ -476,6 +476,7 @@ struct Encoder<'p> {
     range_count_defined: bool,
     search_definition: Option<usize>,
     constants_ready: bool,
+    multiplicities_defined: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -835,6 +836,7 @@ impl<'p> Encoder<'p> {
             range_count_defined: false,
             search_definition: None,
             constants_ready: false,
+            multiplicities_defined: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -4487,6 +4489,40 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::Builtin(b, args) => self.builtin(*b, args, e.ty, e.span),
             ExprKind::Call(fid, args) => {
                 let callee = &self.enc.p.fns[fid.index()];
+
+                if callee.recursive
+                    && let [seq] = args.as_slice()
+                    && let Type::Seq(elem) = self.enc.p.tys[seq.ty.index()]
+                    && matches!(self.enc.p.tys[elem.index()], Type::Int)
+                    && is_sequence_permutation(*fid, callee)
+                {
+                    let input = self.expr(seq)?;
+                    // The first 0..len is the largest range materialized.
+                    // Each i+1 is at most len and each slice is in bounds.
+                    self.emit_eval_check(INT_OVERFLOW, in_i64(&format!("(seq.len {input})")));
+                    if !self.enc.multiplicities_defined {
+                        writeln!(
+                            self.enc.preamble,
+                            "(define-fun-rec spock_counts ((s (Seq Int)) (n Int)) (Array Int Int) \
+                             (ite (<= n 0) ((as const (Array Int Int)) 0) \
+                             (let ((a (spock_counts s (- n 1))) (x (seq.nth s (- n 1)))) \
+                             (store a x (+ 1 (select a x))))))"
+                        );
+                        self.enc.multiplicities_defined = true;
+                    }
+                    let q = self.enc.fresh("perm");
+                    let counts = |s: &str| format!("(spock_counts {s} (seq.len {s}))");
+                    return Ok(self.emit_array_lambda(
+                        &self.enc.sort(seq.ty),
+                        "Bool",
+                        &q,
+                        format!(
+                            "(and (= (seq.len {input}) (seq.len {q})) (= {} {}))",
+                            counts(&input),
+                            counts(&q)
+                        ),
+                    ));
+                }
                 if callee.recursive
                     && let [set] = args.as_slice()
                     && let Type::Set(elem) = self.enc.p.tys[set.ty.index()]
@@ -8111,6 +8147,49 @@ fn is_permutation_generator(fid: FnId, f: &spock_ir::Function) -> bool {
         && matches!(&removed.kind, ExprKind::Set(items) if singleton(items))
         && matches!(&prefix.kind, ExprKind::Seq(items) if singleton(items))
         && local(suffix, *tail)
+}
+
+/// Each alternative prepends the element at i and recurses on the
+/// prefix and suffix excluding exactly that occurrence. Inductively
+/// this generates all and only sequences with the same multiplicities.
+fn is_sequence_permutation(fid: FnId, f: &spock_ir::Function) -> bool {
+    let local = |e: &Expr, id| matches!(e.kind, ExprKind::Local(l) if l == id);
+    let input = LocalId(0);
+    let len = |e: &Expr| {
+        matches!(&e.kind, ExprKind::Builtin(Builtin::Len, xs)
+        if matches!(xs.as_slice(), [s] if local(s, input)))
+    };
+    let zero = |e: &Expr| matches!(e.kind, ExprKind::Int(0));
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return false };
+    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return false };
+    let ExprKind::Set(base) = &then.kind else { return false };
+    let ExprKind::SetOf { binders, filter: None, value } = &otherwise.kind else { return false };
+    let [(i, Domain::Set(range)), (tail, Domain::Set(call))] = binders.as_slice() else {
+        return false;
+    };
+    let ExprKind::Builtin(Builtin::RangeSetExcl, bounds) = &range.kind else { return false };
+    let ExprKind::Call(id, args) = &call.kind else { return false };
+    let [rest] = args.as_slice() else { return false };
+    let ExprKind::Binary(BinOp::Concat, prefix, suffix) = &rest.kind else { return false };
+    let ExprKind::Builtin(Builtin::Slice, left) = &prefix.kind else { return false };
+    let ExprKind::Builtin(Builtin::Slice, right) = &suffix.kind else { return false };
+    let [s, start, end] = right.as_slice() else { return false };
+    let ExprKind::Binary(BinOp::Add, index, one) = &start.kind else { return false };
+    let ExprKind::Binary(BinOp::Concat, head, after) = &value.kind else { return false };
+    let ExprKind::Seq(items) = &head.kind else { return false };
+    len(lhs)
+        && zero(rhs)
+        && matches!(base.as_slice(), [empty] if matches!(&empty.kind, ExprKind::Seq(es) if es.is_empty()))
+        && matches!(bounds.as_slice(), [lo, hi] if zero(lo) && len(hi))
+        && *id == fid
+        && matches!(left.as_slice(), [x,lo,hi] if local(x,input) && zero(lo) && local(hi,*i))
+        && local(s, input)
+        && local(index, *i)
+        && matches!(one.kind, ExprKind::Int(1))
+        && len(end)
+        && matches!(items.as_slice(), [x] if matches!(&x.kind, ExprKind::Index(xs,j)
+            if local(xs,input) && local(j,*i)))
+        && local(after, *tail)
 }
 
 fn is_uninhabited_apply_fn(p: &Program, f: &spock_ir::Function) -> bool {

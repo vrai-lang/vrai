@@ -419,6 +419,8 @@ For a helper that returns its sequence once the length meets a target and otherw
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
+Experimental SMT recognizes a recursive permutation of an integer sequence that prepends each indexed item to every ordering of the sequence with that occurrence sliced out. The empty sequence has just the empty permutation. For membership, the candidate must have the same length and the same occurrence count at every integer. The input and the largest index range still owe their evaluation checks.
+
 Experimental SMT can count pairs drawn from two concrete integer ranges with a product of at most 64 candidates. Filters may remove any candidates. The encoder tests membership in the actual set and carries the coordinate bounds through a filter only when the projection preserves both coordinates in order.
 
 Experimental SMT can count a filtered set of records when an integer field must equal an outer binding. The other fields must have at most 64 combinations across their full SMT sorts. Each combination can contribute at most one member, including after a further filter.
