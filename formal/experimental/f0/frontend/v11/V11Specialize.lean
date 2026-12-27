@@ -48,6 +48,7 @@ def ofBinder : Binder → List Node
   | .mk p (.type t) _ => [.pattern p, .type t]
 
 def ofStmt : Stmt → List Node
+  | .let_ p (some t@(.mk (.fnType ..) _)) e _ => [.pattern p, .type t, .localClosure e]
   | .let_ p none e@(.mk (.lambda .fn ..) _) _
   | .let_ p none e@(.mk (.closure ..) _) _ => [.pattern p, .localClosure e]
   | .let_ p t e _ => .pattern p :: t.toList.map .type ++ [.expr e]
@@ -480,7 +481,7 @@ def register (s : Span) (k : Nat) (site : Site) : T Unit := do
 
 /-! ## Copies of a generic function -/
 
-/-- The type of a parameter of a copy. Only a parameter has a type of function. -/
+/-- The type of a parameter of a copy. A function parameter becomes a closure variant. -/
 def Ctx.paramType (c : Ctx) (t : TypeExpr) : T TypeExpr := match t with
   | .mk (.fnType ps r) s => do
     let k ← intern s (← ps.mapM c.known) (← c.known r)
@@ -839,9 +840,15 @@ def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
     let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth (← c.infer ls none e) p)
     return (.requireLet p e s, bindAll bs ls)
   | .let_ p t e s => do
-    if t.isNone && literal e then
-      let (value, k) ← callback go c ls none none e
+    let signature ← match t with
+      | some (.mk (.fnType ps r) _) => pure (some (← ps.mapM c.known, ← c.known r))
+      | _ => pure none
+    if signature.isSome || (t.isNone && literal e) then
+      let (value, k) ← callback go c ls (signature.map Prod.fst) (signature.map Prod.snd) e
       let some f := nth (← get).fnTypes k | throw "an unknown type of function"
+      -- A named callback already has a signature. Check it before replacing the annotation.
+      if let some (ps, r) := signature then
+        need (sameTys (r :: ps) (f.ret :: f.params)) "a local function of another type"
       return (.let_ p none value s, ← c.pattern ls p (.data f.place))
     let want ← t.mapM c.known
     let e ← go c ls want e

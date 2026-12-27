@@ -610,7 +610,9 @@ A call on a `Nat` must resolve to a declared method.
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
 with no type arguments. A local closure captures its values when it is
-bound. Application uses the same generated variants and dispatch as
+bound. A local `let` with a function type supplies parameter and result
+types to the closure. A named function bound this way must match the
+declared signature. Application uses the same generated variants and dispatch as
 generic callbacks. An escaping closure still gives no verdict.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
