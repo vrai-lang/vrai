@@ -143,17 +143,7 @@ private theorem quantDomain_rel {N is n Γ d env env' k} {p q : Prog}
       (elements (eval p (k+1) env (fill N d))) (elements (eval q (k+1) env' (fill is.length d))) := by
   unfold quantDomain at h
   split at h
-  · change Rel N is (.set .atom) (.list (atoms N)) (.list (atoms is.length))
-    have valid : ∀ M, ValidSet M .atom (atoms M) := by
-      intro M
-      refine ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, fun v m => ⟨rfl, fun n le => ?_⟩⟩
-      obtain ⟨i, hi, rfl⟩ := List.mem_map.mp m
-      have lt := Nat.lt_of_lt_of_le (List.mem_range.mp hi) le
-      exact ⟨i, i, List.getElem?_range lt, rfl, rfl⟩
-    refine ⟨_, _, rfl, rfl, valid _, valid _, ?_⟩
-    rintro _ _ ⟨j, i, at_, rfl, rfl⟩
-    exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)
-      (List.mem_map.mpr ⟨j, List.mem_range.mpr (List.getElem?_eq_some_iff.mp at_).1, rfl⟩)
+  · exact population_rel W
   · have r := chk_rel (p := p) (q := q) W h (k+1) le env env' R
     generalize eval p (k+1) env (fill N d) = x at r ⊢
     generalize eval q (k+1) env' (fill is.length d) = y at r ⊢
@@ -307,6 +297,14 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
+    | .op .eq [a, b] =>
+      if chk (n + 1) Γ (.op .eq [a, b]) .bool then some ⟨some 0, some 0, 0⟩
+      else if chk n Γ a (.set .atom) && chk n Γ b (.set .atom) then some (Availability.eqWidth true)
+      else none
+    | .op .ne [a, b] =>
+      if chk (n + 1) Γ (.op .ne [a, b]) .bool then some ⟨some 0, some 0, 0⟩
+      else if chk n Γ a (.set .atom) && chk n Γ b (.set .atom) then some (Availability.eqWidth false)
+      else none
     | .op .subset [a, b] =>
       if chk (n + 1) Γ (.op .subset [a, b]) .bool then some ⟨some 0, some 0, 0⟩
       else match setHint (inf n Γ) a with
@@ -1320,6 +1318,24 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         have args := args is env' W R
         generalize evals (eval (P is.length) k env') (fills is.length es) = r' at args ⊢
         cases r' <;> first | exact args.elim | trivial
+    · split at h
+      · cases h
+        exact chk_shows (by assumption)
+      split at h <;> cases h
+      rename_i ok
+      obtain ⟨left, right⟩ := Bool.and_eq_true_iff.mp ok
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+      exact Availability.equality_seen true left right (by omega) env
+    · split at h
+      · cases h
+        exact chk_shows (by assumption)
+      split at h <;> cases h
+      rename_i ok
+      obtain ⟨left, right⟩ := Bool.and_eq_true_iff.mp ok
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+      exact Availability.equality_seen false left right (by omega) env
     · split at h
       · cases h
         exact chk_shows (by assumption)

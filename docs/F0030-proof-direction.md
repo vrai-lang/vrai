@@ -178,6 +178,11 @@ Each retained worker must have the same membership on both sides.
 Keeping a chosen worker preserves a branch. In the other direction,
 a deadlock must leave every choice on the smaller view disabled.
 
+For [equality of worker sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-worker-sets),
+a difference needs only one worker, including when one set is
+the entire population. The proof uses the checked order of both
+sets to turn agreement on membership into equality of lists.
+
 For [quantifiers over sets of workers](../formal/experimental/f0/frontend/v11_family/README.md#quantifying-over-a-set-of-workers),
 the cutoff proof preserves the first member that stops evaluation.
 The kernel checks order as well as membership so a later answer cannot
