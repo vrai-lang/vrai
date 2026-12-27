@@ -93,8 +93,8 @@ PEEK = [
     ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { any { self.t, self.t + 3 } }"),
 ]
-WRAPPED_CLOCK = [
-    ("effect Clock {", "trait Clock {\n    action peek(&self) -> Int;"),
+CLOCK_WRAPPER = [
+    ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
     ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { self.t }"),
     ("struct State {", """struct Outer { inner: Wrap }
 impl Clock for Outer {
@@ -108,9 +108,16 @@ impl Clock for Outer {
 }
 
 struct State {"""),
-    ("model slot {\n    type Net = Slot;\n    type Clock = Wrap;",
-     "model slot {\n    type Net = Slot;\n    type Clock = Outer;"),
 ]
+ALTERNATE_CLOCK = [*CLOCK_WRAPPER, (
+    "type Clock = Wrap;\n    next = State::next;\n    type Net = Bag;",
+    "type Clock = Outer;\n    next = State::next;\n    type Net = Bag;",
+)]
+SELECT_OUTER = (
+    "model slot {\n    type Net = Slot;\n    type Clock = Wrap;",
+    "model slot {\n    type Net = Slot;\n    type Clock = Outer;",
+)
+WRAPPED_CLOCK = [*CLOCK_WRAPPER, ("effect Clock {", "trait Clock {"), SELECT_OUTER]
 
 
 # Nothing calls these helpers until a model names the predicate.
@@ -353,6 +360,16 @@ SOURCES = [
            # The reader also forbids indirect effect reads on a stale receiver.
            ("effect", "a handler", "self.net.count()", HELPER_REFUSED, "safe 3"),
        ]),
+    ("unselected effect wrapper", "post", "slot", ALTERNATE_CLOCK, "safe 32", None),
+    ("unselected effect wrapper leaves a failing invariant", "post", "slot_loses",
+     ALTERNATE_CLOCK, 'violation ["false",2]', None),
+    ("wildcard alone leaves an unbound effect wrapper", "post", "slot", [
+        *ALTERNATE_CLOCK, ("type Clock = Outer;", "type Clock = any Clock;")],
+     "refused Outer names a handler, an effect or the state", None),
+    ("unbound effect wrapper", "post", "slot", CLOCK_WRAPPER,
+     "refused Outer names a handler, an effect or the state", None),
+    ("selected effect wrapper", "post", "slot", [*CLOCK_WRAPPER, SELECT_OUTER],
+     "refused Outer names a handler, an effect or the state", "safe 32"),
     ("borrowed action on a wrapper", "post", "slot", [
         *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}")], "safe 32", None),
     ("borrowed action and the pair returned by a wrapper disagree", "post", "slot", [

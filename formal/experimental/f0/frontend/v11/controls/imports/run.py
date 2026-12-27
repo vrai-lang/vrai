@@ -101,6 +101,20 @@ def receipt(value: str, extra: str = "") -> list[Edit]:
 
 
 SOURCES: list[Change] = [
+    ("imported effect wrapper", BOX, "slot", [
+        ("wire", "struct Bag {", """struct Relay { slot: Slot }
+impl Net for Relay {
+    action new() -> Self { let slot = Slot::new(); Relay { slot } }
+    action send(self, to: Id) -> (Self, Sent) {
+        let (slot, result) = self.slot.send(to);
+        (Relay { slot }, result)
+    }
+    action recv(self) -> (Self, Id) {
+        let (slot, id) = self.slot.recv();
+        (Relay { slot }, id)
+    }
+}
+struct Bag {""")], "safe 17", None),
     # inherited bindings and substituted constants
     ("the declared type supplies the constructor", BOX, "slot", receipt("Delivered"), "safe 17", None),
     ("another constructor of the same type", BOX, "slot", receipt("Full"), 'state ["false",1]', None),

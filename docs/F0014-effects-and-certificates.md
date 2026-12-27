@@ -71,6 +71,13 @@ contribute no F0014 operations. A wrapper may hold a concrete implementation of 
 same plain trait. The reader requires each moved instance back in its original field
 and refuses unpinned expansion.
 
+When an effect has several implementations, an unselected one can
+wrap the selected one if both implement only that effect. A local
+wrapper must be bound explicitly by another model. An imported module
+can declare the effect and both handlers together. For example,
+a model pinned to `Mem` can share a file with `Flaky` holding a `Mem`.
+Selecting the wrapper still fails the reader's isolation check.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.

@@ -200,6 +200,8 @@ structure World where
   /-- A concrete implementation of exactly one plain trait can wrap another
   concrete implementation of the same trait. Neither is an effect slot. -/
   plainImpls : List (String × String)
+  /-- Unselected effect implementations paired with the concrete handler in use. -/
+  unselected : List (String × String)
   /-- Every struct that implements an effect, also one that this model does not bind. -/
   handlers : List String
   /-- Those that implement one effect only. Their operations keep their names apart without it. -/
@@ -259,11 +261,12 @@ def World.handler? (w : World) (effect : String) : Option String :=
 def World.outside (w : World) (x : Node) : Bool := (names x).all (!w.secret.contains ·)
 
 /-- Plain implementations of the same trait may use each other as concrete
-values. An effect handler can only name itself. -/
+values. Only an unselected effect implementation may wrap the selected one.
+The reverse direction would let a client reach a second implementation. -/
 def World.peer (w : World) (own other : String) : Bool :=
   match w.plainImpls.lookup own with
   | some t => w.plainImpls.lookup other == some t
-  | none => false
+  | none => w.unselected.lookup own == some other
 
 def World.inside (w : World) (own : String) (x : Node) : Bool :=
   (names x).all fun y => y == own || !w.secret.contains y || w.peer own y
@@ -1161,6 +1164,22 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
     plainImpls := impls.filterMap fun
       | ([t], h) => if single.contains h && traits.any (fun x => x.name.text == t && x.keyword == .trait)
           then some (h, t) else none
+      | _ => none
+    unselected := impls.filterMap fun
+      | ([t], h) => do
+        guard (single.contains h && traits.any fun x => x.name.text == t && x.keyword == .effect)
+        let b ← bindings.find? (·.effect == t)
+        guard (h != b.handler && single.contains b.handler)
+        -- Rust's file-local carrier check recognizes concrete bindings anywhere in
+        -- the file. A module imported as a unit has no client binding in that file.
+        -- Import.nameOf qualifies each declaration there with the module path.
+        let moduleOf := fun (x : String) => x.toList.reverse.dropWhile (· != ':')
+        let path := moduleOf t
+        let imported := !path.isEmpty && moduleOf h == path && moduleOf b.handler == path
+        guard (imported || items.any fun
+          | .model m => m.entries.any fun e => e.handler?.any fun (i, y) => i.text == t && y.text == h
+          | _ => false)
+        return (h, b.handler)
       | _ => none
     observers := observersOf methods (actions ++ steps)
     unused := unusedActions methods x.entries
