@@ -36,6 +36,11 @@ model expected { ..single; expect = invariant; }
 model expected_bad { ..expected; next = State::jump; }
 model expected_step { ..step; expect = step_property; }
 model expected_step_bad { ..expected_step; next = State::jump; }
+model named { ..single; expect = invariant(State::safe); }
+model named_bad { ..named; next = State::jump; }
+model named_step { ..step; expect = step_property(State::unit); }
+model named_step_bad { ..named_step; next = State::jump; }
+model wrong { ..single; expect = invariant(State::unit); }
 """)
 
     for model in ("single", "assume", "step", "lemma"):
@@ -58,10 +63,15 @@ model expected_step_bad { ..expected_step; next = State::jump; }
     exercise.run(str(source), "blocked", "unverified", room=())
 
     # An expectation can change the ordinary exit code. It never supplies evidence.
-    for model, failure in (("expected", SLOT), ("expected_step", STEP_SLOT)):
+    for model, failure in (("expected", SLOT), ("expected_step", STEP_SLOT),
+                           ("named", SLOT), ("named_step", STEP_SLOT)):
         denied = exercise.run(str(source), model, "unverified", room=())
         assert denied["reason"].startswith(CONSENT_REQUIRED), denied
         ok = exercise.run(str(source), model, "verified-projected", CONSENT, room=())
         bad = exercise.run(str(source), model + "_bad", "refuted", CONSENT, room=())
         assert ok["scope"]["omitted"] == bad["scope"]["omitted"] == [["expect", 3]], (ok, bad)
         assert bad["failure"] == failure and bad["states"] == 2, bad
+
+    # The linker resolves the argument. The validator must still check membership.
+    wrong = exercise.finite(dict(graph=exercise.graph(str(source)), model="wrong", consent=True, limit=4200))
+    assert wrong["status"] == "unverified" and "invalid or unsupported: expect" in wrong["reason"], wrong
