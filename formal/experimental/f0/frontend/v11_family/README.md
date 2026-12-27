@@ -253,8 +253,11 @@ subtree sizes are outside the trust boundary.
 
 The command estimates the state product with zero workers and with
 the first two workers (one if the direct bound is one). If either
-exceeds the replay budget, it tries replay first and falls back to
-the direct check if replay fails to close. This only orders attempts.
+exceeds the replay budget and the shape supports replay, it tries
+replay before grouped checks. A successful replay can lower the bound
+even when grouped checks would also close. If replay fails, grouped
+checks still run before explicit enumeration. A shape with stored
+worker IDs still requires grouped checks. This only orders attempts.
 The CLI recipe `prove-cutoff` checks a [registry](controls/registry.spock)
 with thirteen shared channels and [stations](controls/stations.spock)
 with no shared fields. Two stations have 10,201 possible pairs of

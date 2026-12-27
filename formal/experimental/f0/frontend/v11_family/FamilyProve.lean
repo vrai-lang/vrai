@@ -417,52 +417,56 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     return states
   let code := candidate .invariants full
   let some extra := Cells.slots shape | no "the state has no fixed bound on stored atoms"
-  let (code, checked) ← if let some groups := code.groups new.init (full.size + extra) then do
+  -- Attach the same replay diagnostics whichever check ran first.
+  let replayProof (_ : Unit) : Except (MessageData → MessageData) (Model × List Grown) := do
+    -- Try the one-worker execution graph. Only the values enter the proof.
+    -- Lean still checks all starts, all combinations and all successors.
+    let some states := replay 1 | throw id
+    let rows := Replay.workers (indexViews shape 1 states)
+    let some one := width rows | throw id
+    let retry := candidate rows one
+    match retry.trial new.init with
+    | .ok result => return result
+    | .error (count, _) =>
+      let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+      let some samples := replay 3 | throw reason
+      let peers := indexViews shape 3 samples
+      let pairs := Replay.pairs peers
+      let some both := width pairs | throw reason
+      -- A worker can observe an action by a different worker. Try the
+      -- individual views from this same replay if they save a witness.
+      if one.size < both.size then
+        let singles := Replay.workers peers
+        let projected := candidate singles one
+        if let .ok result := projected.trial new.init then return result
+        -- Separating shared fields from worker pairs admits more states.
+        -- Try this only when it reduces the bound. Keep full pairs as fallback.
+        let split := Replay.split peers (indexViews shape 3 samples (tableKey shape))
+        if let some smaller := width split then
+          if smaller.size < both.size then
+            let separate := candidate split smaller
+            if let .ok result := separate.trial new.init then return result
+      let paired := candidate pairs both
+      (paired.trial new.init).mapError fun (k, _) why =>
+        m!"{reason why}. The pair views do not suffice with {someAtoms k}"
+  -- A replay can lower the bound even when grouped checks succeed.
+  -- Estimate only sizes the direct check would visit. Stored workers
+  -- still require grouped checks, regardless of the product size.
+  let large := valueCount 0 shape > replayBudget || valueCount (min full.size 2) shape > replayBudget
+  let early := if shape.whole && large then some (replayProof ()) else none
+  let plan := match early with
+    | some (.ok _) => none
+    | _ => code.groups new.init (full.size + extra)
+  let (code, checked) ← if let some groups := plan then do
     let (proof, _) ← (code.cellProof init invs uniform full.size extra groups).run 0
     pure (code, proof)
   else do
     unless shape.whole do no "the grouped checks with stored atoms did not close"
-    -- Attach the same replay diagnostics whichever check ran first.
-    let replayProof (_ : Unit) : Except (MessageData → MessageData) (Model × List Grown) := do
-      -- Try the one-worker execution graph. Only the values enter the proof.
-      -- Lean still checks all starts, all combinations and all successors.
-      let some states := replay 1 | throw id
-      let rows := Replay.workers (indexViews shape 1 states)
-      let some one := width rows | throw id
-      let retry := candidate rows one
-      match retry.trial new.init with
-      | .ok result => return result
-      | .error (count, _) =>
-        let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
-        let some samples := replay 3 | throw reason
-        let peers := indexViews shape 3 samples
-        let pairs := Replay.pairs peers
-        let some both := width pairs | throw reason
-        -- A worker can observe an action by a different worker. Try the
-        -- individual views from this same replay if they save a witness.
-        if one.size < both.size then
-          let singles := Replay.workers peers
-          let projected := candidate singles one
-          if let .ok result := projected.trial new.init then return result
-          -- Separating shared fields from worker pairs admits more states.
-          -- Try this only when it reduces the bound. Keep full pairs as fallback.
-          let split := Replay.split peers (indexViews shape 3 samples (tableKey shape))
-          if let some smaller := width split then
-            if smaller.size < both.size then
-              let separate := candidate split smaller
-              if let .ok result := separate.trial new.init then return result
-        let paired := candidate pairs both
-        (paired.trial new.init).mapError fun (k, _) why =>
-          m!"{reason why}. The pair views do not suffice with {someAtoms k}"
     let direct (_ : Unit) := (code.trial new.init).mapError Prod.snd
-    -- Even a small shared product can grow sharply when adding the first
-    -- pair of workers. Count only sizes that the direct check would visit.
-    let preferReplay := valueCount 0 shape > replayBudget || valueCount (min full.size 2) shape > replayBudget
-    let attempt : Except MessageData (Model × List Grown) := if preferReplay then
-        match replayProof () with
-        | .ok a => .ok a
-        | .error explain => (direct ()).mapError explain
-      else
+    let attempt : Except MessageData (Model × List Grown) := match early with
+      | some (.ok a) => .ok a
+      | some (.error explain) => (direct ()).mapError explain
+      | none =>
         match direct () with
         | .ok a => .ok a
         | .error why => (replayProof ()).mapError (· why)
