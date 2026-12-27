@@ -1223,6 +1223,54 @@ fn queue_map_induction_recovers_a_concrete_counterexample() {
 }
 
 #[test]
+fn a_counterexample_can_require_long_queues_and_distinct_record_payloads() {
+    let source = r#"
+type Peer;
+const FIRST: Peer;
+struct Item { peer: Peer, flag: Bool }
+struct State { mail: Map<Peer, Seq<Int>>, items: Set<Item>, bad: Bool }
+impl State {
+    action init() -> State {
+        State {
+            mail: { p -> [1, 2] for p: Peer },
+            items: { Item { peer: p, flag: p == FIRST } for p: Peer },
+            bad: false
+        }
+    }
+    action fail(self) -> State {
+        require self.mail[FIRST].len() >= 2;
+        require exists x in self.items, y in self.items { x.flag != y.flag };
+        Self { ..self, bad: true }
+    }
+    fn safe(self) -> Bool { !self.bad }
+}
+model both {
+    type Peer = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::fail;
+    invariants = [State::safe];
+    deadlock = false;
+}
+"#;
+    let program = load_inline(source, None);
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::safe")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
 fn a_counterexample_can_require_every_queue_to_be_nonempty() {
     let source = r#"
 type Peer;

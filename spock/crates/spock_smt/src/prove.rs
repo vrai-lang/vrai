@@ -2402,7 +2402,7 @@ fn branch_smt(enc: &Encoded<'_>, b: &Branch, _has_pre: bool) -> String {
     out.into_string()
 }
 
-fn try_sparse_early(task: &VcTask) -> bool {
+fn try_witness_early(task: &VcTask) -> bool {
     !task.traversal_exit() && !task.body.contains("(spock_has_int ")
 }
 
@@ -2421,7 +2421,7 @@ fn sparse_counterexample(
     if !task.has_pre
         || options.solver != Solver::Z3
         || enc.has_abstract_model()
-        || !try_sparse_early(task)
+        || !try_witness_early(task)
     {
         return None;
     }
@@ -2575,8 +2575,8 @@ const RESTART_SLICES: [Duration; 3] =
 /// `unknown` to one they decide. Slices over a quarter of the timeout are not run, nor any
 /// under a solver other than z3. An undecided integer sequence search can also
 /// try the equivalent native encoding once, for at most one second.
-/// After an unknown on the complete query, a restricted pre-state
-/// can still supply a counterexample to that query.
+/// After an unknown on the first complete query, a restricted pre-state
+/// can supply a counterexample before spending the remaining slices.
 fn check_restarting<'t>(
     enc: &Encoded<'_>,
     session: &mut Session,
@@ -2630,21 +2630,13 @@ fn check_restarting<'t>(
         }
         result
     };
-    for (seed, &s) in slices.enumerate() {
-        match full(session, &slice(seed, s)) {
-            Ok(CheckSat::Unknown(_)) => {}
-            answer => return (answer, &task.body),
+    // Give the complete obligation one slice before trying a restricted
+    // counterexample. Only SAT transfers. Each trial uses a separate session
+    // so an inconclusive sample cannot affect the remaining full queries.
+    let witness = || {
+        if !task.has_pre || options.solver != Solver::Z3 || enc.has_abstract_model() {
+            return None;
         }
-    }
-    let result = full(session, "");
-    // Restrict the complete counterexample query only after it was undecided.
-    // Only SAT transfers. UNSAT on a sample cannot prove the obligation or
-    // enter the proof cache. Keep the original session on any failed trial.
-    if matches!(result, Ok(CheckSat::Unknown(_)))
-        && task.has_pre
-        && options.solver == Solver::Z3
-        && !enc.has_abstract_model()
-    {
         let limit = sample_timeout(options);
         let restrict = |extra: String| format!("{}{extra}", task.body);
         let mut samples = Vec::new();
@@ -2666,17 +2658,42 @@ fn check_restarting<'t>(
         if task.kind == ObligationKind::StepInductive {
             samples.push(single_pair_state(enc).map(restrict));
         }
-        if !try_sparse_early(task) {
+        if !try_witness_early(task) {
             samples.push(sparse_relations(enc, task).map(restrict));
         }
         for query in samples.into_iter().flatten() {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
                 && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query, &enc.preamble)
             {
+                return Some(trial);
+            }
+        }
+        None
+    };
+
+    let mut sampled = false;
+    for (seed, &s) in slices.enumerate() {
+        match full(session, &slice(seed, s)) {
+            Ok(CheckSat::Unknown(_)) => {}
+            answer => return (answer, &task.body),
+        }
+        if seed == 0 && try_witness_early(task) {
+            sampled = true;
+            if let Some(trial) = witness() {
                 *session = trial;
                 return (Ok(CheckSat::Sat), &task.body);
             }
         }
+    }
+    let result = full(session, "");
+    // Short budgets have no slices. Keep the late trial for them, traversal
+    // exits and sequence searches that go through the native retry.
+    if !sampled
+        && matches!(result, Ok(CheckSat::Unknown(_)))
+        && let Some(trial) = witness()
+    {
+        *session = trial;
+        return (Ok(CheckSat::Sat), &task.body);
     }
     (result, &task.body)
 }
