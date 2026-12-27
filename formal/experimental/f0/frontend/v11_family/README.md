@@ -203,6 +203,11 @@ An extension adds the highest index. The checker visits indices in
 descending order, so a missing new view can rule out the extension
 before checking old pairs again. A pair filter still checks every
 ordered pair in each accepted state, including a worker with itself.
+During a trial the proposer keeps each worker's bit and mask for
+the duration of one state. It requires a nonzero bit and tests both
+directions against each earlier lookup. Two different workers with the
+same point still need a matching mask bit. The kernel recomputes the
+ordered pairs without this cache.
 The `prove-cutoff` recipe checks [posters](controls/posters.spock),
 where each artist can hold any subset of five colors.
 
