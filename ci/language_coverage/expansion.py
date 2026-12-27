@@ -3,6 +3,7 @@ from cases import HERE
 
 # Stable ID, file stem, source predicate, source dependence.
 EXERCISES = {
+    "setting.properties": ("property_visits", "visits", "The same fair cycle visits both requested values, 0 and 2. Changing the requested target to 1 exposes the missing visit."),
     "Item.Const": ("values", "permitted", "The declared ceiling accepts both 0 and 1 but rejects 2."),
     "ExprKind.If": ("values", "branch", "The toggle uses both arms. At 2 the nonzero arm fails."),
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),

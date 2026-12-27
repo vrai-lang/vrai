@@ -1,0 +1,22 @@
+const TARGET: Int;
+
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn visits() -> Temporal {
+        all i in {0, TARGET} { eventually(fn(s: State) { s.n == i }) }
+    }
+}
+
+model visits_ok {
+    init = State::init;
+    next = State::jump;
+    fairness = [weakly_fair(State::jump)];
+    properties = [State::visits];
+    const TARGET = 2;
+}
+model visits_bad {
+    ..visits_ok;
+    const TARGET = 1;
+}
