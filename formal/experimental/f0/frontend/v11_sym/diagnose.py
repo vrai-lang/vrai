@@ -199,6 +199,26 @@ def set_records(paths: dict[str, Path]) -> str:
     return "set records\tsymbolic member proved, missing key refused"
 
 
+def numeric_choice(paths: dict[str, Path]) -> str:
+    """A range can supply either data or a map key. Only the latter needs a listing."""
+    row = dict(entry=str((HERE / "controls/numeric_choice.spock").relative_to(prove["ROOT"])), adds="-",
+               exclusions="-", constraints="-", states="-", hint="-", options="span=1 drawn=1", each="8")
+    broken = prove["Model"]({**row, "model": "last"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "last", [])
+    need(found["phase"] == "step" and found["lost"] is not None, f"last lamp: {found}")
+    for name in ("address", "setting"):
+        model = prove["Model"]({**row, "model": name}, paths)
+        result = model.attempt()
+        need(result["outcome"] == "safe" and result["audit_roots"] == 1, f"{name}: {result['detail']}")
+        run = json.loads((model.dir / "cert.json").read_text())["step"][2]
+        if name == "address":
+            need(run[0] == 2 and len(run[1]) == 5, "the indexed update must cover all five addresses")
+        else:
+            need(run[0] == 3 and run[1][0] == 7, "the setting should use one symbolic return for all five values")
+    return "numeric choice\tsetting stays symbolic, all addresses checked, final broken address refused"
+
+
 def sequence_frame(paths: dict[str, Path]) -> str:
     """Preserve the quantified predicate only across the unrelated write."""
     row = dict(entry=str((HERE / "controls/sequence_frame.spock").relative_to(prove["ROOT"])), adds="-",
@@ -372,6 +392,7 @@ def main() -> None:
     lines.append(counters(paths))
     lines.append(slot_values(paths))
     lines.append(set_records(paths))
+    lines.append(numeric_choice(paths))
     lines.append(sequence_frame(paths))
     lines.append(split_assertion(paths))
     lines.append(assertion_retry(paths, "retry_whole", "log=1", ["start", "step", "whole", "start", "step"]))
