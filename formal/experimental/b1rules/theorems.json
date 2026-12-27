@@ -1,6 +1,8 @@
 {
   "p2": {
     "ScalarExtension": [
+      "B1.V1.Receiver.Extension.computed.induct",
+      "B1.V1.Receiver.Extension.computedShared",
       "B1.V1.Receiver.Extension.notRange",
       "B1.V1.Receiver.Extension.intType",
       "B1.V1.Receiver.Extension.arithmeticResult",
@@ -510,6 +512,9 @@
       "B1.V1.Actions.Rules.Controls.nestedFirst_fault",
       "B1.V1.Actions.Rules.Controls.nestedFirst_masked",
       "B1.V1.Actions.Rules.Controls.nestedFirst_translates",
+      "B1.V1.Actions.Rules.Controls.nestedSelect_fault",
+      "B1.V1.Actions.Rules.Controls.nestedSelect_masked",
+      "B1.V1.Actions.Rules.Controls.nestedSelect_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",
