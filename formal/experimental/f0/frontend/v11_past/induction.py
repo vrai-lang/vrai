@@ -13,11 +13,14 @@ MUTATIONS = (
          "fun _ => .ok true", "stutter_sound"),
     Rule("direct step uses destination for previous", "V11PastSym", "f.first a.atom)))",
          "f.first b.atom)))", "advance_sound"),
+    Rule("assume destination stutter", "V11PastSym", "!a.diagonal f || b.allows",
+         "!a.diagonal f || !b.diagonal f || b.allows", "advance_sound"),
     Rule("late update", "V11PastSym", "f.next b.atom d m", "f.next a.atom d m", "advance_sound"),
 )
 
 # Expected results are test oracles only. The proposer reads one exported graph and its model name.
 CASES = (
+    ("stays", "low_levels", 5),
     ("previous", "steady", 5),
     ("induction", "switch_history", 6),
     ("induction", "nested_history", 5),
@@ -29,6 +32,8 @@ CASES = (
     ("previous", "stutter_distinct", 1),
 )
 REJECT = (
+    ("stays", "high_start", "low_levels"),
+    ("stays", "high_step", "low_levels"),
     ("induction", "stutter_breaks", "switch_history"),
     ("induction", "repeated_stutter_breaks", "switch_history"),
     ("induction", "dark_start", "nested_history"),

@@ -1,0 +1,38 @@
+// No declared invariant. Every move writes a safe level, even from unreachable inputs.
+struct State { level: Int }
+
+impl State {
+    action init() -> State { State { level: 0 } }
+    action next(self) -> State { State { level: if self.level == 0 { 1 } else { 2 } } }
+    action too_high() -> State { State { level: 3 } }
+    action overshoot(self) -> State { State { level: if self.level == 0 { 3 } else { 2 } } }
+
+    fn low(self) -> Bool { self.level <= 2 }
+    fn start(self) -> Bool { self.level == 0 }
+
+    fn after_start() -> Temporal { always(State::start || previously(State::low)) }
+    fn safe_before() -> Temporal { always(weak_previously(State::low)) }
+    fn safe_two_back() -> Temporal { always(weak_previously(weak_previously(State::low))) }
+    fn safe_prefix() -> Temporal { always(historically(weak_previously(State::low))) }
+
+    // All explicit moves satisfy this. Stuttering at level 3 breaks it.
+    fn just_high() -> Temporal { always(!State::low ==> weak_previously(State::low)) }
+}
+
+model low_levels {
+    init = State::init;
+    next = State::next;
+    properties = [State::after_start, State::safe_before, State::safe_two_back, State::safe_prefix, State::just_high];
+}
+
+model high_start {
+    ..low_levels;
+    init = State::too_high;
+    properties = [State::just_high];
+}
+
+model high_step {
+    ..low_levels;
+    next = State::overshoot;
+    properties = [State::just_high];
+}

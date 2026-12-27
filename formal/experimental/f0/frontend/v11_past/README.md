@@ -56,15 +56,17 @@ when all properties are about the past and Spock concurs. The proof form audit r
 - When the only temporal operators inside `always` are `previously` and `weak_previously` of state predicates,
   [V11PastSym](V11PastSym.lean) uses the two predicate valuations without splitting history bits or comparing states.
   At a start the strong reading is false and the weak reading true. On a move both read the source.
-  A separate invariant checks each state as its own predecessor. The theorem `local_next` shows that
+  The check establishes the property with the state as its own predecessor at each start and
+  preserves that condition at each destination. Only a source satisfying it needs to pass the step check.
+  The theorem `local_next` shows that
   initializing a temporary memo at the source gives the same update as every admissible history.
 - For other formulas the checker reconstructs Boolean nodes from history bits and current predicates.
   For `once`, `historically` and `since`, it keeps only results possible for at least one prior bit.
   For example, if `p` holds now, `once(p)` must hold now, even under `weak_previously`. This costs up to two cases per temporal node multiplied together.
   It uses `Past.first` at starts and `Past.next` with the **destination** predicates on a move.
   Only program values enter the equality test for `prev_distinct`.
-- At nesting depth `d > 1` of strong or weak previous operators, the invariant also requires the root to
-  hold through the next `d - 1` stutters. These expose bits already stored below the root.
+- At nesting depth `d ≥ 1` of strong or weak previous operators, the invariant also requires the root to
+  hold through the next `d` stutters. These expose bits already stored below the root.
   For example, checking `previously(previously(p)) ==> p` one stutter ahead requires
   `previously(p) ==> p` now. Starts must establish the whole invariant and both kinds of step must
   preserve it. This proves the property for arbitrarily many stutters.
@@ -93,6 +95,11 @@ It does not classify the proof form or issue a driver verdict.
 The CLI group `history_induction` of `just exercise-some` checks the switch with 16,384 initial choices
 and checks a counterexample on a single ID. After the first toggle, two stutters leave the light on
 for three consecutive positions.
+
+The same group checks [a level](controls/stays.spock) with 16,384 initial choices and no declared
+invariant. Each reachable level is at most two. Stuttering at a higher level would break the property
+even though every explicit move satisfies it. In two small controls level three is reachable, once
+at the start and once after a step. Both refutations must show the stutter at three.
 
 ## Finite results
 
