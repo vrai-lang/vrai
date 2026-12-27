@@ -1,6 +1,6 @@
 # Language coverage of the experimental source checker
 
-**Provisional Boat diagnostics on 2026-12-27 at [`91c56f7ba`](https://github.com/vrai-lang/vrai/tree/91c56f7ba9ff55e658ea09e2326072d6ca1335fb).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
+**Provisional Boat diagnostics on 2026-12-27 at [`37f326c71`](https://github.com/vrai-lang/vrai/tree/37f326c71534ba1ef0a45021b34b3185dcc8d783).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
 
 Checked / catalogued by set · Combinations 4/13 · Core 311/434 · Extensions 1/8.
 
@@ -51,7 +51,7 @@ All 599 extracted symbols mapped, 0 unclassified within the scan. 89 crosswalk e
 
 See the [method and exclusions](../../ci/language_coverage/README.md) and [compact evidence](../../ci/language_coverage/snapshot.json). The examples vary context with source declarations only. These checks give no credit for Pipeline, the fixed 294, blind or large instances, scale, every-size families or invariant discovery. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.
 
-Boat collection took 2562.1 seconds after the Rust builds. Peak child RSS was 1274.4 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
+Boat collection took 2684.2 seconds after the Rust builds. Peak child RSS was 1250.1 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
 
 ## Paired requests
 
