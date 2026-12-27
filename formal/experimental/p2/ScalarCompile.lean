@@ -32,6 +32,19 @@ private theorem children {k u v}
   obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safe a)
   exact ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩
 
+private theorem visitSingle {d : Nat} {l recv names w a ta i p r sp}
+    (safe : w ≠ some Shape.nat) (hint : Hint .int (Machine.hint l a))
+    (lhs : visit (d+2) l recv names none a = some ta) :
+    visit (d+3) l recv names w (.mk (.binary .in_ a (single i p r)) sp) =
+      some (.member ta (singleTerm i p)) := by
+  have rhs : visit (d+2) l recv names (operandHint l a) (single i p r) =
+      some (singleTerm i p) := by
+    unfold operandHint
+    rcases hint with h | h <;> rw [h] <;> rfl
+  rw [visit]
+  simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
+    show operandHint l (single i p r) = none from rfl,lhs,rhs] <;> rfl
+
 private theorem visitMember {d : Nat} {l recv names w a ta i j p q r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint .int (Machine.hint l a))
     (lhs : visit (d+2) l recv names none a = some ta) :
@@ -84,7 +97,7 @@ private theorem derive
     try dsimp only at ok
     split at ok
     -- Handle special forms first, then the binary operators together.
-    rotate_right 5
+    rotate_right 6
     · split at ok <;> try contradiction
       next bounds =>
         cases ok
@@ -132,6 +145,20 @@ private theorem derive
       refine ⟨.negate ta,?_,negateResult pa⟩
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra] <;> rfl
+    · split at ok <;> try contradiction
+      simp only [singleMembership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at ok
+      obtain ⟨⟨x,u⟩,hx,_,kx,_,hi,eq⟩ := ok
+      cases eq
+      have ax := ih n (by omega) hx
+      have kx := eq_of_beq kx
+      rw [kx] at ax
+      intro d hd w nw
+      simp only [singletonSize,leaf,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+        List.foldr_nil] at hd
+      obtain ⟨j,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
+      obtain ⟨ta,ra,pa⟩ := ax (j+2) (by omega) none (by decide)
+      exact ⟨_,visitSingle nw pa.hint ra,singleResult pa hi⟩
     · split at ok <;> try contradiction
       simp only [membership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
         Option.some.injEq] at ok

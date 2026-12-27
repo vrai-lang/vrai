@@ -10,7 +10,7 @@ P1 installed driver. The two Lean checks have distinct roles.
   Addition, subtraction, multiplication, division, remainder,
   integer comparisons (`<`, `>`, `>=`, `<=`), same-type equality and inequality,
   Boolean negation, short-circuit conjunction, disjunction and implication, and
-  membership in two written integer literals compose over those operands.
+  membership in sets of one or two written integer literals compose over those operands.
   A scalar `if` consumes flat permission and charges both empty blocks.
   The else expression also consumes the extra lexical step for its wrapper.
   A computed condition or arm selects the producer's direct conditional route.

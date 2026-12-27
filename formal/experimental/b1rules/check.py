@@ -172,6 +172,11 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("7 % self.a in {0, 1}", "self.a / -1 > -3"),
     ),
     (
+        "singletonGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 % self.a in {1}"),
+    ),
+    (
         "calls_order",
         HERE / "calls.spock",
         (CALLS, "any { self.flip(), self.bump(), self.bump() }"),

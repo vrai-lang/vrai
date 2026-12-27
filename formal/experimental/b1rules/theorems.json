@@ -21,11 +21,13 @@
     "ScalarPair": [
       "B1.V1.Receiver.Extension.canon",
       "B1.V1.Receiver.Extension.literal",
+      "B1.V1.Receiver.Extension.literalSetResult",
       "B1.V1.Receiver.Extension.machineLiteral",
       "B1.V1.Receiver.Extension.machinePair",
       "B1.V1.Receiver.Extension.memberResult",
       "B1.V1.Receiver.Extension.pairEvidence",
       "B1.V1.Receiver.Extension.restored",
+      "B1.V1.Receiver.Extension.singleResult",
       "B1.V1.Receiver.Extension.sourcePair"
     ],
     "ScalarCompile": [
@@ -34,6 +36,7 @@
       "B1.V1.Receiver.Extension.derive",
       "B1.V1.Receiver.Extension.safeHint",
       "B1.V1.Receiver.Extension.separate",
+      "B1.V1.Receiver.Extension.visitSingle",
       "B1.V1.Receiver.Extension.visitMember",
       "B1.V1.Receiver.Extension.visitSub"
     ]
@@ -260,6 +263,10 @@
       "B1.V1.Actions.Rules.Controls.productGuard_translates",
       "B1.V1.Actions.Rules.Controls.recursive_refused",
       "B1.V1.Actions.Rules.Controls.related",
+      "B1.V1.Actions.Rules.Controls.singletonGuard_fault",
+      "B1.V1.Actions.Rules.Controls.singletonGuard_hit",
+      "B1.V1.Actions.Rules.Controls.singletonGuard_miss",
+      "B1.V1.Actions.Rules.Controls.singletonGuard_translates",
       "B1.V1.Actions.Rules.Controls.sumGuard_enabled",
       "B1.V1.Actions.Rules.Controls.sumGuard_fault",
       "B1.V1.Actions.Rules.Controls.sumGuard_overflow",
