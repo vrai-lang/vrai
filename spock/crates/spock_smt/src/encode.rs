@@ -593,7 +593,6 @@ impl<'p> Encoder<'p> {
         // Compute static constant integers and TypeOK flags before emitting constants so
         // constant comprehensions like `{ n for n: Node }` see `typeok_*`.
         self.eval_const_ints();
-
         // Declare all constant symbols, emit TypeOK predicates referencing range bounds,
         // then assert each constant's defining value.
         self.declare_consts();
@@ -2807,9 +2806,10 @@ fn step_may_eval_error_or_choose(p: &Program, step: &Step) -> bool {
                 todo.push(then);
             }
             Step::OneOf { domain, then, .. } => {
-                if let Domain::Set(e) = domain
-                    && expr_risky(e)
-                {
+                if match domain {
+                    Domain::Set(e) => expr_risky(e),
+                    _ => true,
+                } {
                     return true;
                 }
                 todo.push(then);
@@ -2888,13 +2888,17 @@ enum ScopeFrame {
     ShortCircuitGuard(String),
 }
 
-/// Abstract provenance of an expression for sound static map-key totality discharge.
+/// Provenance for map-key totality and collection length checks.
 #[derive(Clone)]
 enum ValOrigin {
     /// The verified `State` parameter (`s_cur` or `s_next`).
     StateParam,
     /// Top-level field `fi` of the verified `State` parameter (`s_cur.<fi>` or `s_next.<fi>`).
     StateField(u32),
+    /// An element of a top-level state set.
+    StateElement(u32),
+    /// A collection obtained without increasing a checked cardinality.
+    BoundedCollection,
     /// Inner map obtained by indexing top-level 2D `State` map field `fi` with an in-range key.
     StateField2D(u32),
     /// A struct value whose fields carry known origins (e.g. `as_lock(self)`).
@@ -3194,8 +3198,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let saved_axiom_len = self.axioms.len();
         let scope_len = self.scope.len();
         self.eval_mode = EvalCheckMode::None;
+        let mut saved_env = Vec::with_capacity(binders.len());
         let dom_res = (|| -> Result<bool, EncodeError> {
-            for (i, ((_, dom), (&bty, bname))) in
+            for (i, ((lid, dom), (&bty, bname))) in
                 binders.iter().zip(btys.iter().zip(bnames.iter())).enumerate()
             {
                 let y = self.enc.fresh("qs");
@@ -3215,14 +3220,29 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     eq_prefix.push(format!("(= {y} {bname})"));
                 }
                 y_decls.push(format!("({y} {ysort})"));
+                saved_env.push((*lid, self.env.insert(*lid, y.clone())));
                 y_names.push(y);
             }
             Ok(true)
         })();
+        let restore_env = |env: &mut FxHashMap<LocalId, String>,
+                           saved: Vec<(LocalId, Option<String>)>| {
+            for (lid, prev) in saved.into_iter().rev() {
+                match prev {
+                    Some(old) => {
+                        env.insert(lid, old);
+                    }
+                    None => {
+                        env.remove(&lid);
+                    }
+                }
+            }
+        };
         let dom_ok = match dom_res {
             Ok(ok) => ok,
             Err(err) => {
                 self.scope.truncate(scope_len);
+                restore_env(&mut self.env, saved_env);
                 self.eval_mode = saved_mode;
                 self.choose_defined.truncate(saved_choose_len);
                 self.skolems.truncate(saved_skolem_len);
@@ -3232,6 +3252,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         };
         if !dom_ok {
             self.scope.truncate(scope_len);
+            restore_env(&mut self.env, saved_env);
             self.eval_mode = saved_mode;
             self.choose_defined.truncate(saved_choose_len);
             self.skolems.truncate(saved_skolem_len);
@@ -3239,22 +3260,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             return Ok(None);
         }
         let lex_lt = smt_or(&lt_parts);
-        let mut saved_env = Vec::with_capacity(binders.len());
-        for ((lid, _), y) in binders.iter().zip(y_names.iter()) {
-            saved_env.push((*lid, self.env.insert(*lid, y.clone())));
-        }
         let body_y_res = self.expr(body);
         self.scope.truncate(scope_len);
-        for (lid, prev) in saved_env.into_iter().rev() {
-            match prev {
-                Some(old) => {
-                    self.env.insert(lid, old);
-                }
-                None => {
-                    self.env.remove(&lid);
-                }
-            }
-        }
+        restore_env(&mut self.env, saved_env);
         self.eval_mode = saved_mode;
         self.choose_defined.truncate(saved_choose_len);
         let has_new_skolems = self.skolems.len() > saved_skolem_len;
@@ -3285,9 +3293,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         domain: &Domain,
         body: &Expr,
     ) -> Result<(), EncodeError> {
-        if self.eval_mode == EvalCheckMode::None
-            || !expr_may_eval_error(self.enc.p, body, self.eval_mode)
-        {
+        if self.eval_mode == EvalCheckMode::None {
             return Ok(());
         }
         let q = self.enc.fresh("chq");
@@ -3326,13 +3332,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         } else {
             self.in_unordered_short_circuit = true;
         }
-        let saved_skolem_len = self.skolems.len();
-        let saved_axiom_len = self.axioms.len();
-        let saved_choose_len = self.choose_defined.len();
+        // Retain any witnesses and axioms referenced by these checks.
         let res = self.expr(body);
-        self.skolems.truncate(saved_skolem_len);
-        self.axioms.truncate(saved_axiom_len);
-        self.choose_defined.truncate(saved_choose_len);
         self.in_unordered_short_circuit = saved_unordered;
         self.scope.truncate(scope_len);
         if had_tok {
@@ -3711,6 +3712,16 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
             ExprKind::Binary(BinOp::In, a, b) => {
                 let sa = self.expr(a)?;
+                // Bare `x in (lo..=hi)` / `x in (lo..hi)` does not materialize the range in
+                // `spock_engine/src/compile.rs`; every other consumer does.
+                if let ExprKind::Builtin(
+                    range @ (Builtin::RangeSet | Builtin::RangeSetExcl),
+                    args,
+                ) = &b.kind
+                {
+                    return Ok(RangeTerms::new(self.expr(&args[0])?, self.expr(&args[1])?, *range)
+                        .contains(&sa));
+                }
                 self.encode_set_member(&sa, a.ty, b)
             }
             ExprKind::Binary(BinOp::And, a, b) => {
@@ -3735,8 +3746,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(format!("(=> {sa} {})", sb?))
             }
             ExprKind::Binary(op, a, b) => {
-                // Fast exact emptiness check: `s.is_empty()` lowers to `s.len() == 0`, which works
-                // on any `Set<T>` / `Map<K, V>` (including unbounded `Set<Int>`) without `.len()`.
+                // `is_empty()` lowers to a checked comparison with `len()`.
                 if let Some(empty_smt) = self.try_encode_len_zero_cmp(*op, a, b)? {
                     return Ok(empty_smt);
                 }
@@ -4052,15 +4062,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 // nested single-binder quantifiers, matching `spock_engine`'s `nest()` order:
                 // each later domain sees the earlier binders and is covered by the outer
                 // short-circuit guard.
-                if self.eval_mode != EvalCheckMode::None
-                    && binders.len() > 1
-                    && (binders[1..].iter().any(|(_, d)| {
-                        matches!(
-                            d,
-                            Domain::Set(s) if expr_may_eval_error(self.enc.p, s, self.eval_mode)
-                        )
-                    }) || expr_may_eval_error(self.enc.p, body, self.eval_mode))
-                {
+                if self.eval_mode != EvalCheckMode::None && binders.len() > 1 {
                     let inner = Expr {
                         kind: ExprKind::Quant {
                             exists: *exists,
@@ -4124,7 +4126,13 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     };
                     saved_tok.push((*lid, had_tok));
                     saved_bounds.push((*lid, prev_bounds));
-                    saved.push((*lid, self.env.insert(*lid, bname)));
+                    let old_origin = self.origins.remove(lid);
+                    if let Domain::Set(set) = dom
+                        && let Some(ValOrigin::StateField(field)) = self.val_origin(set)
+                    {
+                        self.origins.insert(*lid, ValOrigin::StateElement(field));
+                    }
+                    saved.push((*lid, self.env.insert(*lid, bname), old_origin));
                 }
                 let saved_unordered = self.in_unordered_short_circuit;
                 if self.eval_mode != EvalCheckMode::None
@@ -4158,7 +4166,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         self.typeok_locals.remove(&lid);
                     }
                 }
-                for (lid, prev) in saved.into_iter().rev() {
+                for (lid, prev, origin) in saved.into_iter().rev() {
+                    self.origins.remove(&lid);
+                    if let Some(old) = origin {
+                        self.origins.insert(lid, old);
+                    }
                     match prev {
                         Some(old) => {
                             self.env.insert(lid, old);
@@ -4480,6 +4492,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     && matches!(&value.kind, ExprKind::Local(v) if v == lid)
                     && !self.enc.ty_needs_typeok(*dty)
                 {
+                    self.checked_domain_size(*dty)?;
                     let sort = self.enc.sort(e.ty);
                     return Ok(format!("((as const {sort}) true)"));
                 }
@@ -4749,10 +4762,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         binders: &[(LocalId, Domain)],
         filter: Option<&Expr>,
     ) -> Result<(), EncodeError> {
-        let needs_dom_scan = binders
-            .iter()
-            .any(|(_, d)| matches!(d, Domain::Set(s) if matches!(&s.kind, ExprKind::SetOf { .. })));
-        if filter.is_none() && !needs_dom_scan {
+        // A single unfiltered identity projection already evaluates its entire
+        // domain. Later binders must run for every prefix, even on a miss.
+        if binders.len() == 1 && filter.is_none() {
             return Ok(());
         }
         let scope_len = self.scope.len();
@@ -5095,55 +5107,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let cv = self.enc.canon(vt).0;
                 Ok(format!("(store {m} {k} OptNone_{cv})"))
             }
-            Builtin::RangeSet => {
-                if let (Some(lo_i), Some(hi_i)) =
+            Builtin::RangeSet | Builtin::RangeSetExcl => {
+                // A checked constant fold proves both endpoints and the small size.
+                if let (Some(lo), Some(hi)) =
                     (self.eval_const_int(&args[0]), self.eval_const_int(&args[1]))
                 {
-                    if lo_i > hi_i {
-                        return Ok("((as const (Array Int Bool)) false)".to_owned());
-                    }
-                    if hi_i.checked_sub(lo_i).is_some_and(|d| d < 16) {
+                    let count = (i128::from(hi) - i128::from(lo)
+                        + i128::from(b == Builtin::RangeSet))
+                    .max(0);
+                    if count <= 16 {
                         let mut acc = "((as const (Array Int Bool)) false)".to_owned();
-                        for n in lo_i..=hi_i {
+                        for n in (lo..=hi).take(count as usize) {
                             acc = format!("(store {acc} {} true)", smt_int(n));
                         }
                         return Ok(acc);
                     }
                 }
-                let lo = self.expr(&args[0])?;
-                let hi = self.expr(&args[1])?;
+                let range = self.materialize_range(b, args)?;
                 let v = self.enc.fresh("r");
-                Ok(self.emit_array_lambda(
-                    "Int",
-                    "Bool",
-                    &v,
-                    format!("(and (<= {lo} {v}) (<= {v} {hi}))"),
-                ))
-            }
-            Builtin::RangeSetExcl => {
-                if let (Some(lo_i), Some(hi_i)) =
-                    (self.eval_const_int(&args[0]), self.eval_const_int(&args[1]))
-                {
-                    if lo_i >= hi_i {
-                        return Ok("((as const (Array Int Bool)) false)".to_owned());
-                    }
-                    if hi_i.abs_diff(lo_i) <= 16 {
-                        let mut acc = "((as const (Array Int Bool)) false)".to_owned();
-                        for n in lo_i..hi_i {
-                            acc = format!("(store {acc} {} true)", smt_int(n));
-                        }
-                        return Ok(acc);
-                    }
-                }
-                let lo = self.expr(&args[0])?;
-                let hi = self.expr(&args[1])?;
-                let v = self.enc.fresh("r");
-                Ok(self.emit_array_lambda(
-                    "Int",
-                    "Bool",
-                    &v,
-                    format!("(and (<= {lo} {v}) (< {v} {hi}))"),
-                ))
+                Ok(self.emit_array_lambda("Int", "Bool", &v, range.contains(&v)))
             }
             Builtin::UnionAll => {
                 let ss = self.expr(&args[0])?;
@@ -5830,6 +5812,24 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         } else {
             return Ok(None);
         };
+        // This rewrite discards the integer result. Require a positive proof that
+        // it fits. Otherwise the ordinary Len encoder must compute and check it
+        // exactly, or report unsupported. Never infer safety from missing builders.
+        let need_typeok = match self.enc.p.tys[coll.ty.index()] {
+            Type::Set(k) | Type::Map(k, _) if !self.length_fits(coll, k) => {
+                // A narrowed type on an intermediate value is only a candidate
+                // bound. Require a VC for the actual value before using it.
+                if !self.enc.ty_needs_typeok(coll.ty)
+                    || type_size(self.enc.p, &self.enc.const_ints, k, true, &mut Vec::new()).max
+                        >= I64_CARD_CAP
+                {
+                    return Ok(None);
+                }
+                true
+            }
+            Type::Set(_) | Type::Map(..) | Type::Seq(_) => false,
+            _ => return Ok(None),
+        };
         // Keep quantifier-free exact summation when a small finite domain is already available
         // for `1`/`2` comparisons; only lower to first-order quantifiers when unbounded.
         if !matches!(cmp, LenCmp::Empty | LenCmp::NonEmpty) {
@@ -5855,6 +5855,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
         }
         let sc = self.expr(coll)?;
+        if need_typeok {
+            self.emit_eval_check(
+                "collection length requires a finite key domain",
+                format!("(typeok_{} {sc})", coll.ty.0),
+            );
+        }
         let ty = self.enc.p.tys[coll.ty.index()].clone();
         match ty {
             Type::Set(et) => {
@@ -5984,15 +5990,18 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             });
         }
         // 1b. Integer ranges `(lo..=hi).len()` and `(lo..hi).len()`: exact arithmetic length.
-        if let ExprKind::Builtin(Builtin::RangeSet, args) = &target.kind {
-            let lo = self.expr(&args[0])?;
-            let hi = self.expr(&args[1])?;
-            return Ok(format!("(ite (<= {lo} {hi}) (+ (- {hi} {lo}) 1) 0)"));
+        if let ExprKind::Builtin(b @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) =
+            &target.kind
+        {
+            return Ok(self.materialize_range(*b, args)?.size());
         }
-        if let ExprKind::Builtin(Builtin::RangeSetExcl, args) = &target.kind {
-            let lo = self.expr(&args[0])?;
-            let hi = self.expr(&args[1])?;
-            return Ok(format!("(ite (< {lo} {hi}) (- {hi} {lo}) 0)"));
+        // An identity comprehension has the exact cardinality of its domain.
+        if let ExprKind::SetOf { binders, filter: None, value } = &target.kind
+            && let [(lid, Domain::Type(dty))] = binders.as_slice()
+            && matches!(&value.kind, ExprKind::Local(v) if v == lid)
+            && let Some(len) = self.checked_domain_size(*dty)?
+        {
+            return Ok(len);
         }
         // 2. `base | {e1, ..., ek}` or `{e1, ..., ek} | base`: exact `len(base) + new_elems`.
         if let ExprKind::Binary(BinOp::Union, a, b) = &target.kind {
@@ -6024,9 +6033,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         });
         let Some(elems) = elems else {
             return Err(EncodeError::new(
-                "Set::len on an unbounded or out-of-range set is not supported in SMT \
-                 (hint: `len() == 0`, `<= 1`, `== 1`, `>= 2` work directly; other cardinalities \
-                 can be written with `all`/`any` quantifiers)",
+                "Set::len on an unbounded or out-of-range set is not supported in SMT",
                 Some(span),
             ));
         };
@@ -6047,10 +6054,11 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         adding: bool,
         span: Span,
     ) -> Result<String, EncodeError> {
-        let mut acc_len = self.encode_set_len(base, span)?;
+        let base_len = self.encode_set_len(base, span)?;
         if elems.is_empty() {
-            return Ok(acc_len);
+            return Ok(base_len);
         }
+        let mut acc_len = base_len.clone();
         let mut acc_set = self.expr(base)?;
         for el in elems {
             let se = self.expr(el)?;
@@ -6061,6 +6069,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 acc_len = format!("(- {acc_len} (ite (select {acc_set} {se}) 1 0))");
                 acc_set = format!("(store {acc_set} {se} false)");
             }
+        }
+        if adding {
+            self.emit_int_overflow_check(&[&base_len], &acc_len);
         }
         Ok(acc_len)
     }
@@ -6106,9 +6117,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             let dom_len = match domain.as_ref() {
                 Domain::Seq(_) => return Err(fold_error(Some(span))),
                 Domain::Set(dom) => Some(self.encode_set_len(dom, span)?),
-                Domain::Type(dty) => {
-                    self.enc.domain_type_elements(*dty, 64).map(|keys| keys.len().to_string())
-                }
+                Domain::Type(dty) => self.checked_domain_size(*dty)?,
             };
             if let Some(len_smt) = dom_len {
                 let dom_tok = self.domain_binds_typeok(*local, domain);
@@ -6191,7 +6200,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if let ExprKind::Update { base, updates } = &target.kind
             && updates.iter().all(|(p, _)| matches!(p.as_slice(), [PathStep::Index(_)]))
         {
-            let mut acc_len = self.encode_map_len(base, span)?;
+            let base_len = self.encode_map_len(base, span)?;
+            let mut acc_len = base_len.clone();
             let mut acc_map = self.expr(base)?;
             for (path, val_expr) in updates {
                 let [PathStep::Index(k_expr)] = path.as_slice() else { unreachable!() };
@@ -6201,6 +6211,9 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     "(+ {acc_len} (ite ((_ is OptSome_{cv}) (select {acc_map} {sk})) 0 1))"
                 );
                 acc_map = format!("(store {acc_map} {sk} (OptSome_{cv} {sv}))");
+            }
+            if !updates.is_empty() {
+                self.emit_int_overflow_check(&[&base_len], &acc_len);
             }
             return Ok(acc_len);
         }
@@ -6393,10 +6406,67 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn materialize_range(&mut self, op: Builtin, args: &[Expr]) -> Result<RangeTerms, EncodeError> {
+        let range = RangeTerms::new(self.expr(&args[0])?, self.expr(&args[1])?, op);
+        self.emit_int_overflow_check(&[&range.lo, &range.hi], &range.size());
+        Ok(range)
+    }
+
+    /// Materializing a type checks its components too. A zero factor must not
+    /// mask overflow in the domain being enumerated. Abstract atom counts are
+    /// bounded but have no exact integer term in the array encoding.
+    fn checked_domain_size(&mut self, ty: Ty) -> Result<Option<String>, EncodeError> {
+        let mut checks = Vec::new();
+        let size = type_size(self.enc.p, &self.enc.const_ints, ty, true, &mut checks);
+        for check in checks {
+            let Some(term) = check else {
+                return Err(EncodeError::new(
+                    "unbounded type cardinality is not supported in SMT",
+                    self.cur_span,
+                ));
+            };
+            self.emit_eval_check(INT_OVERFLOW, in_i64(&term));
+        }
+        Ok(size.term)
+    }
+
+    fn length_fits(&mut self, coll: &Expr, key: Ty) -> bool {
+        let typeok = self.expr_is_typeok(coll);
+        let size = type_size(self.enc.p, &self.enc.const_ints, key, typeok, &mut Vec::new());
+        if size.max < I64_CARD_CAP {
+            return true;
+        }
+        if matches!(self.enc.p.tys[key.index()], Type::Int | Type::Nat | Type::Range { .. })
+            && integers_confined_to_literals(self.enc.p)
+        {
+            return true;
+        }
+        match self.val_origin(coll) {
+            Some(ValOrigin::BoundedCollection | ValOrigin::TotalMapOnType(_)) => return true,
+            Some(origin @ (ValOrigin::StateField(_) | ValOrigin::StateElement(_)))
+                if bounded_state_collection(self.enc.p, &self.enc.const_ints, &origin) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        // A symbolic range bound can be discharged under the actual guards
+        // and assumptions of this use, never under an assumed future conjunct.
+        if typeok
+            && size.dynamic
+            && let Some(term) = size.term
+        {
+            self.emit_eval_check(INT_OVERFLOW, in_i64(&term));
+            return true;
+        }
+        false
+    }
+
     fn in_domain(&mut self, var: &str, ty: Ty, dom: &Domain) -> Result<String, EncodeError> {
         match dom {
             Domain::Seq(seq) => Err(fold_error(Some(seq.span))),
             Domain::Type(t) => {
+                self.checked_domain_size(*t)?;
                 let check_ty = if self.enc.ty_needs_typeok(*t) { *t } else { ty };
                 if self.enc.ty_needs_typeok(check_ty) {
                     Ok(format!("(typeok_{} {var})", check_ty.0))
@@ -6454,15 +6524,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             ExprKind::SetOf { binders, filter, value } => {
                 self.encode_setof_member(var, false, binders, filter.as_deref(), value)
             }
-            ExprKind::Builtin(Builtin::RangeSet, args) => {
-                let lo = self.expr(&args[0])?;
-                let hi = self.expr(&args[1])?;
-                Ok(format!("(and (<= {lo} {var}) (<= {var} {hi}))"))
-            }
-            ExprKind::Builtin(Builtin::RangeSetExcl, args) => {
-                let lo = self.expr(&args[0])?;
-                let hi = self.expr(&args[1])?;
-                Ok(format!("(and (<= {lo} {var}) (< {var} {hi}))"))
+            ExprKind::Builtin(range @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) => {
+                Ok(self.materialize_range(*range, args)?.contains(var))
             }
             ExprKind::Builtin(Builtin::Maps, args) => {
                 let dom_s = self.expr(&args[0])?;
@@ -6883,7 +6946,48 @@ fn val_origin_in(
         return None;
     }
     let p = enc.p;
+    // A projection, filter, difference or intersection cannot increase
+    // cardinality. Carry that fact through the existing let/call environment.
+    // Every range and type domain still owes its own materialization checks.
+    let bounded = |x: &Expr| {
+        let key = match p.tys[x.ty.index()] {
+            Type::Set(t) | Type::Map(t, _) => t,
+            _ => return false,
+        };
+        type_size(
+            p,
+            &enc.const_ints,
+            key,
+            expr_is_typeok_in(p, &enc.const_ints, locals, x, tok),
+            &mut Vec::new(),
+        )
+        .max < I64_CARD_CAP
+            || matches!(
+                val_origin_in(enc, locals, tok, bounds, x, origins, depth + 1),
+                Some(ValOrigin::BoundedCollection | ValOrigin::TotalMapOnType(_))
+            )
+    };
+    let bounded_domain = |dom: &Domain| match dom {
+        Domain::Type(_) => true,
+        Domain::Set(x) => bounded(x),
+        Domain::Seq(_) => false,
+    };
     match &e.kind {
+        ExprKind::Set(_)
+        | ExprKind::Map(_)
+        | ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _) => {
+            Some(ValOrigin::BoundedCollection)
+        }
+        ExprKind::Builtin(Builtin::Keys | Builtin::Remove, args) if bounded(&args[0]) => {
+            Some(ValOrigin::BoundedCollection)
+        }
+        ExprKind::Binary(BinOp::Diff, a, _) if bounded(a) => Some(ValOrigin::BoundedCollection),
+        ExprKind::Binary(BinOp::Intersect, a, b) if bounded(a) || bounded(b) => {
+            Some(ValOrigin::BoundedCollection)
+        }
+        ExprKind::SetOf { binders, .. } if matches!(binders.as_slice(),[(_,dom)] if bounded_domain(dom)) => {
+            Some(ValOrigin::BoundedCollection)
+        }
         ExprKind::Local(lid) => origins.get(lid).cloned(),
         ExprKind::Field(base, fi) => {
             match val_origin_in(enc, locals, tok, bounds, base, origins, depth + 1)? {
@@ -6912,6 +7016,7 @@ fn val_origin_in(
         )),
         ExprKind::MapOf { domain, .. } => match domain.as_ref() {
             Domain::Type(dty) => Some(ValOrigin::TotalMapOnType(*dty)),
+            Domain::Set(x) if bounded(x) => Some(ValOrigin::BoundedCollection),
             Domain::Set(_) | Domain::Seq(_) => None,
         },
         ExprKind::Let { local, value, body } => {
@@ -7225,6 +7330,512 @@ fn expr_is_typeok_in(
     }
 }
 
+fn const_int_smt(const_ints: &FxHashMap<ConstId, i64>, cid: ConstId) -> String {
+    match const_ints.get(&cid) {
+        Some(&n) => smt_int(n),
+        None => format!("c_{}", cid.0),
+    }
+}
+
+/// Saturated threshold `i64::MAX + 1` (`2^63`): any cardinality `>= I64_CARD_CAP` exceeds signed
+/// 64-bit `Int`.
+const I64_CARD_CAP: u128 = (i64::MAX as u128) + 1;
+
+fn pow_cap(base: u128, exp: u128) -> u128 {
+    if exp == 0 {
+        return 1;
+    }
+    if base <= 1 {
+        return base;
+    }
+    if base >= I64_CARD_CAP {
+        return I64_CARD_CAP;
+    }
+    let mut acc: u128 = 1;
+    let mut i: u128 = 0;
+    while i < exp {
+        acc = acc.saturating_mul(base);
+        if acc >= I64_CARD_CAP {
+            return I64_CARD_CAP;
+        }
+        i += 1;
+    }
+    acc
+}
+
+struct RangeTerms {
+    lo: String,
+    hi: String,
+    inclusive: bool,
+}
+
+impl RangeTerms {
+    fn new(lo: String, hi: String, op: Builtin) -> Self {
+        Self { lo, hi, inclusive: op == Builtin::RangeSet }
+    }
+    fn contains(&self, var: &str) -> String {
+        let cmp = if self.inclusive { "<=" } else { "<" };
+        format!("(and (<= {} {var}) ({cmp} {var} {}))", self.lo, self.hi)
+    }
+    fn size(&self) -> String {
+        range_size(&self.lo, &self.hi, self.inclusive)
+    }
+}
+
+fn range_size(lo: &str, hi: &str, inclusive: bool) -> String {
+    if inclusive {
+        format!("(ite (<= {lo} {hi}) (+ (- {hi} {lo}) 1) 0)")
+    } else {
+        format!("(ite (< {lo} {hi}) (- {hi} {lo}) 0)")
+    }
+}
+
+/// An upper bound and, where expressible, a cardinality term. Both can
+/// saturate at 2^63: the term is only used after checking it fits.
+struct Size {
+    max: u128,
+    term: Option<String>,
+    dynamic: bool,
+}
+
+enum SizeOp {
+    Sum,
+    Product,
+    Power,
+}
+
+impl Size {
+    fn fixed(n: u128) -> Self {
+        let max = n.min(I64_CARD_CAP);
+        Self { max, term: Some(max.to_string()), dynamic: false }
+    }
+
+    fn combine(self, other: Self, op: SizeOp) -> Self {
+        let max = match op {
+            SizeOp::Sum => self.max + other.max,
+            SizeOp::Product => self.max * other.max,
+            SizeOp::Power => pow_cap(self.max, other.max),
+        }
+        .min(I64_CARD_CAP);
+        let dynamic = self.dynamic || other.dynamic;
+        let term = self.term.zip(other.term).map(|(a, b)| {
+            if !dynamic {
+                return max.to_string();
+            }
+            match op {
+                SizeOp::Sum => return format!("(+ {a} {b})"),
+                SizeOp::Product => return format!("(* {a} {b})"),
+                SizeOp::Power => {}
+            }
+            // Sets and partial maps have base >= 1. For base >= 2,
+            // exponents >= 63 overflow. Six squarings cover the rest
+            // without relying on nonstandard SMT exponentiation.
+            let mut result = "1".to_owned();
+            for bit in 0..6 {
+                let mask = 1 << bit;
+                result = format!("(* {result} (ite (= (mod (div n {mask}) 2) 1) p{bit} 1))");
+            }
+            for bit in (1..6).rev() {
+                let prev = bit - 1;
+                result = format!("(let ((p{bit} (* p{prev} p{prev}))) {result})");
+            }
+            format!(
+                "(let ((p0 {a}) (n {b})) (ite (= p0 1) 1 (ite (>= n 63) {I64_CARD_CAP} {result})))"
+            )
+        });
+        Self { max, term, dynamic }
+    }
+}
+
+fn type_size(
+    p: &Program,
+    ints: &FxHashMap<ConstId, i64>,
+    ty: Ty,
+    typeok: bool,
+    checks: &mut Vec<Option<String>>,
+) -> Size {
+    fn go(
+        p: &Program,
+        ints: &FxHashMap<ConstId, i64>,
+        ty: Ty,
+        typeok: bool,
+        checks: &mut Vec<Option<String>>,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> Size {
+        let mut child = |t| go(p, ints, t, typeok, checks, seen);
+        let size = match &p.tys[ty.index()] {
+            Type::Bool => Size::fixed(2),
+            Type::Char => Size::fixed(1_112_064),
+            Type::Float(spock_ir::float::FloatType::F8) => Size::fixed(256),
+            Type::Float(spock_ir::float::FloatType::F16) => Size::fixed(1 << 16),
+            Type::Float(spock_ir::float::FloatType::F32) => Size::fixed(1 << 32),
+            Type::BitVec(w) => Size::fixed(pow_cap(2, u128::from(w.width.bits()))),
+            Type::Range { lo, hi } if typeok => {
+                if let (Some(&l), Some(&h)) = (ints.get(lo), ints.get(hi)) {
+                    Size::fixed((i128::from(h) - i128::from(l) + 1).max(0) as u128)
+                } else {
+                    Size {
+                        max: I64_CARD_CAP,
+                        term: Some(range_size(
+                            &const_int_smt(ints, *lo),
+                            &const_int_smt(ints, *hi),
+                            true,
+                        )),
+                        dynamic: true,
+                    }
+                }
+            }
+            Type::Int
+            | Type::Nat
+            | Type::String
+            | Type::Rational
+            | Type::Seq(_)
+            | Type::Float(_)
+            | Type::Range { .. } => Size::fixed(I64_CARD_CAP),
+            Type::Tuple(ts) => {
+                ts.iter().fold(Size::fixed(1), |a, &t| a.combine(child(t), SizeOp::Product))
+            }
+            Type::Set(t) => Size::fixed(2).combine(child(*t), SizeOp::Power),
+            Type::Map(k, v) => {
+                Size::fixed(1).combine(child(*v), SizeOp::Sum).combine(child(*k), SizeOp::Power)
+            }
+            Type::Def(id) => {
+                if !seen.insert(*id) {
+                    return Size { max: I64_CARD_CAP, term: None, dynamic: false };
+                }
+                let mut product = |fields: &[spock_ir::Field]| {
+                    fields.iter().fold(Size::fixed(1), |a, f| {
+                        a.combine(go(p, ints, f.ty, typeok, checks, seen), SizeOp::Product)
+                    })
+                };
+                let size = match &p.types[id.index()].kind {
+                    TypeDefKind::Atoms(names) => Size::fixed(names.len() as u128),
+                    TypeDefKind::Abstract => Size { max: 1u128 << 32, term: None, dynamic: false },
+                    TypeDefKind::Struct(fields) => product(fields),
+                    TypeDefKind::Variant(cs) => cs
+                        .iter()
+                        .fold(Size::fixed(0), |a, c| a.combine(product(&c.fields), SizeOp::Sum)),
+                };
+                seen.remove(id);
+                size
+            }
+        };
+        if size.max >= I64_CARD_CAP {
+            checks.push(size.term.clone());
+        }
+        size
+    }
+    go(p, ints, ty, typeok, checks, &mut FxHashSet::default())
+}
+
+/// In a closed program that only copies integers, every integer key, even
+/// inside nested collections, lies in the hull of the integer literals.
+/// Ranges fill gaps in that hull. Lengths may be observed in comparisons
+/// but must not feed back into the data. Reject any other source of integers,
+/// including abstract inputs and enumerations of types.
+fn integers_confined_to_literals(p: &Program) -> bool {
+    let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+    let mut confined = |root: &Expr| {
+        let mut todo = vec![(root, false)];
+        while let Some((e, compared)) = todo.pop() {
+            let mut comparison = false;
+            match &e.kind {
+                ExprKind::Int(n) => {
+                    lo = lo.min(*n);
+                    hi = hi.max(*n);
+                }
+                ExprKind::Bool(_)
+                | ExprKind::Atom(..)
+                | ExprKind::Const(_)
+                | ExprKind::Local(_)
+                | ExprKind::Field(..)
+                | ExprKind::Component(..)
+                | ExprKind::Index(..)
+                | ExprKind::Call(..)
+                | ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Let { .. }
+                | ExprKind::Struct(..)
+                | ExprKind::Ctor(..)
+                | ExprKind::Tuple(_)
+                | ExprKind::Set(_)
+                | ExprKind::Map(_)
+                | ExprKind::Update { .. }
+                | ExprKind::Enabled(..)
+                | ExprKind::Unary(UnOp::Not, _)
+                | ExprKind::Binary(
+                    BinOp::And
+                    | BinOp::Or
+                    | BinOp::Implies
+                    | BinOp::Union
+                    | BinOp::Intersect
+                    | BinOp::Diff
+                    | BinOp::In
+                    | BinOp::Subset,
+                    ..,
+                )
+                | ExprKind::Builtin(
+                    Builtin::Keys
+                    | Builtin::HasKey
+                    | Builtin::Remove
+                    | Builtin::RangeSet
+                    | Builtin::RangeSetExcl
+                    | Builtin::UnionAll
+                    | Builtin::Subsets
+                    | Builtin::Maps
+                    | Builtin::Min
+                    | Builtin::Max
+                    | Builtin::ToNat,
+                    _,
+                ) => {}
+                ExprKind::Binary(
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
+                    ..,
+                ) => comparison = true,
+                ExprKind::Builtin(Builtin::Len, _) if compared => {}
+                ExprKind::Quant { binders, .. } | ExprKind::SetOf { binders, .. }
+                    if binders.iter().all(|(_, d)| matches!(d, Domain::Set(_))) => {}
+                ExprKind::Choose { domain, .. } | ExprKind::MapOf { domain, .. }
+                    if matches!(domain.as_ref(), Domain::Set(_)) => {}
+                _ => return false,
+            }
+            e.children(&mut |child| todo.push((child, comparison)));
+        }
+        true
+    };
+    // Lifted predicates and actions receive values from expressions stored
+    // on the model, outside the function and action bodies scanned below.
+    let mut pending: Vec<_> = p.model.properties.iter().map(|prop| &prop.formula).collect();
+    while let Some(formula) = pending.pop() {
+        match formula {
+            Temporal::State(_, args) | Temporal::Step(_, args) => {
+                if !args.iter().all(&mut confined) {
+                    return false;
+                }
+            }
+            Temporal::Not(t) | Temporal::Always(t) | Temporal::Eventually(t) => pending.push(t),
+            Temporal::And(ts) | Temporal::Or(ts) => pending.extend(ts),
+            Temporal::Implies(a, b) | Temporal::LeadsTo(a, b) => {
+                pending.push(a);
+                pending.push(b);
+            }
+            Temporal::All(_, domain, t) | Temporal::Any(_, domain, t) => {
+                if !matches!(domain, Domain::Set(e) if confined(e)) {
+                    return false;
+                }
+                pending.push(t);
+            }
+            Temporal::Branch(_) | Temporal::Past(_) | Temporal::Probability(..) => return false,
+        }
+    }
+    let spec_fairness = p.model.refinements.iter().flat_map(|spec| &spec.fairness);
+    for fair in p.model.fairness.iter().chain(spec_fairness) {
+        if !fair.binders.iter().all(|(_, d)| matches!(d, Domain::Set(e) if confined(e)))
+            || !fair.args.iter().all(&mut confined)
+        {
+            return false;
+        }
+    }
+    p.consts.iter().all(|c| c.value.as_ref().is_some_and(&mut confined))
+        && p.fns.iter().all(|f| confined(&f.body))
+        && p.actions.iter().all(|a| {
+            a.body.nodes().all(|step| match step {
+                Step::Stop | Step::Any(_) => true,
+                Step::Yield(e)
+                | Step::Let { value: e, .. }
+                | Step::If { cond: e, .. }
+                | Step::Match { scrutinee: e, .. } => confined(e),
+                Step::Bind { args, .. } => args.iter().all(&mut confined),
+                Step::OneOf { domain: Domain::Set(e), .. } => confined(e),
+                _ => false,
+            })
+        })
+        && i128::from(hi) - i128::from(lo) < i128::from(i64::MAX)
+}
+
+/// Induction on the actual init/next actions. Either every write replaces
+/// the field with finitely many literal entries (or preserves it), or every
+/// inserted key belongs to one interval whose width fits in i64. Include all
+/// branches in the same interval, even mutually exclusive ones: later steps
+/// can accumulate keys from both. Unknown writes invalidate the proof.
+fn bounded_state_collection(
+    p: &Program,
+    ints: &FxHashMap<ConstId, i64>,
+    origin: &ValOrigin,
+) -> bool {
+    let (field, nested) = match *origin {
+        ValOrigin::StateField(i) => (i, false),
+        ValOrigin::StateElement(i) => (i, true),
+        _ => return false,
+    };
+    struct Support<'a> {
+        p: &'a Program,
+        ints: &'a FxHashMap<ConstId, i64>,
+        field: u32,
+        nested: bool,
+        growing: bool,
+        lo: i64,
+        hi: i64,
+        keys: FxHashMap<LocalId, (i64, i64)>,
+        visiting: FxHashSet<ActionId>,
+    }
+    impl Support<'_> {
+        fn current(&self, e: &Expr) -> bool {
+            matches!(&e.kind, ExprKind::Field(s, i)
+                if *i == self.field && matches!(s.kind, ExprKind::Local(LocalId(0))))
+        }
+        fn include(&mut self, key: &Expr) {
+            // ToNat either preserves the integer or fails its own evaluation check.
+            if let ExprKind::Builtin(Builtin::ToNat, args) = &key.kind {
+                return self.include(&args[0]);
+            }
+            let bounds = match key.kind {
+                ExprKind::Local(l) => self.keys.get(&l).copied(),
+                _ => const_int_of(self.ints, key).map(|n| (n, n)),
+            };
+            let (lo, hi) = bounds.unwrap_or((i64::MIN, i64::MAX));
+            self.lo = self.lo.min(lo);
+            self.hi = self.hi.max(hi);
+        }
+
+        fn collection(&mut self, e: &Expr, next: bool, empty: bool) -> bool {
+            if next && self.current(e) {
+                return true;
+            }
+            if self.nested {
+                let ExprKind::Set(xs) = &e.kind else {
+                    return false;
+                };
+                return xs.iter().all(|x| matches!(x.kind, ExprKind::Set(_) | ExprKind::Map(_)));
+            }
+            // A Set<Int> to Set<Nat> coercion lowers to a pointwise
+            // checked identity. It cannot introduce any new integer.
+            if let ExprKind::SetOf { binders, filter: None, value } = &e.kind
+                && let [(id, Domain::Set(source))] = binders.as_slice()
+                && let ExprKind::Builtin(Builtin::ToNat, args) = &value.kind
+                && matches!(args[0].kind, ExprKind::Local(l) if l == *id)
+            {
+                return self.collection(source, next, empty);
+            }
+            match &e.kind {
+                ExprKind::Set(xs) => {
+                    for x in xs {
+                        self.include(x);
+                    }
+                }
+                ExprKind::Map(xs) => {
+                    for (k, _) in xs {
+                        self.include(k);
+                    }
+                }
+                ExprKind::Binary(BinOp::Union, a, b) => {
+                    self.growing |= next && !empty;
+                    return self.collection(a, next, empty) && self.collection(b, next, empty);
+                }
+                ExprKind::Update { base, updates } => {
+                    self.growing |= next && !empty;
+                    for (path, _) in updates {
+                        let Some(PathStep::Index(k)) = path.first() else {
+                            return false;
+                        };
+                        self.include(k);
+                    }
+                    return self.collection(base, next, empty);
+                }
+                _ => return false,
+            }
+            true
+        }
+
+        fn tests_empty(&self, cond: &Expr) -> bool {
+            let ExprKind::Binary(BinOp::Eq, a, b) = &cond.kind else {
+                return false;
+            };
+            matches!(b.kind, ExprKind::Int(0))
+                && matches!(&a.kind, ExprKind::Builtin(Builtin::Len,args) if self.current(&args[0]))
+        }
+
+        fn action(&mut self, id: ActionId, next: bool) -> bool {
+            if !self.visiting.insert(id) {
+                return false;
+            }
+            let act = &self.p.actions[id.index()];
+            let saved = std::mem::take(&mut self.keys);
+            let ok = act.params == u32::from(next) && self.step(&act.body, next, false);
+            self.keys = saved;
+            self.visiting.remove(&id);
+            ok
+        }
+        fn step(&mut self, s: &Step, next: bool, empty: bool) -> bool {
+            match s {
+                Step::Stop => true,
+                Step::Yield(e) => match &e.kind {
+                    ExprKind::Local(LocalId(0)) => next,
+                    ExprKind::Struct(_, xs) => {
+                        xs.get(self.field as usize).is_some_and(|x| self.collection(x, next, empty))
+                    }
+                    ExprKind::Update { base, updates }
+                        if next && matches!(base.kind, ExprKind::Local(LocalId(0))) =>
+                    {
+                        updates.iter().all(|(path, x)| match path.as_slice() {
+                            [PathStep::Field(i), ..] if *i != self.field => true,
+                            [PathStep::Field(_)] => self.collection(x, next, empty),
+                            _ => false,
+                        })
+                    }
+                    _ => false,
+                },
+                Step::Any(bs) => bs.iter().all(|b| self.step(b, next, empty)),
+                Step::If { cond, then, otherwise } => {
+                    let is_empty = next && self.tests_empty(cond);
+                    self.step(then, next, empty || is_empty) && self.step(otherwise, next, empty)
+                }
+                Step::OneOf { local, domain, then } => {
+                    if let Domain::Set(set) = domain
+                        && let ExprKind::Builtin(
+                            op @ (Builtin::RangeSet | Builtin::RangeSetExcl),
+                            args,
+                        ) = &set.kind
+                    {
+                        let lo = const_int_of(self.ints, &args[0]).unwrap_or(i64::MIN);
+                        let end = const_int_of(self.ints, &args[1]).unwrap_or(i64::MAX);
+                        let hi = end.saturating_sub(i64::from(*op == Builtin::RangeSetExcl));
+                        self.keys.insert(*local, (lo, hi));
+                    }
+                    let ok = self.step(then, next, empty);
+                    self.keys.remove(local);
+                    ok
+                }
+                Step::Bind { local, action, args, then }
+                    if next
+                        && matches!(
+                            args.as_slice(),
+                            [Expr { kind: ExprKind::Local(LocalId(0)), .. }]
+                        )
+                        && matches!(then.as_ref(), Step::Yield(Expr {kind: ExprKind::Local(l), ..}) if l == local) =>
+                {
+                    self.action(*action, true)
+                }
+                _ => false,
+            }
+        }
+    }
+    let mut proof = Support {
+        p,
+        ints,
+        field,
+        nested,
+        growing: false,
+        lo: i64::MAX,
+        hi: i64::MIN,
+        keys: FxHashMap::default(),
+        visiting: FxHashSet::default(),
+    };
+    proof.action(p.model.init, false)
+        && proof.action(p.model.next, true)
+        && (!proof.growing || proof.hi < proof.lo || proof.hi.abs_diff(proof.lo) < i64::MAX as u64)
+}
+
 fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
     let checked = mode != EvalCheckMode::None;
     fn go(p: &Program, e: &Expr, checked: bool, seen: &mut FxHashSet<FnId>) -> bool {
@@ -7254,6 +7865,7 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
             ) => true,
             ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)
             | ExprKind::Unary(UnOp::Neg, _)
+            | ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl | Builtin::Len, _)
                 if checked =>
             {
                 true
@@ -7339,21 +7951,13 @@ fn expr_may_eval_error(p: &Program, e: &Expr, mode: EvalCheckMode) -> bool {
                         false
                     })
             }
-            ExprKind::Quant { binders, body, .. } => {
-                binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if go(p, s, checked, seen)))
-                    || go(p, body, checked, seen)
-            }
-            ExprKind::SetOf { binders, filter, value } => {
-                binders.iter().any(|(_, d)| matches!(d, Domain::Set(s) if go(p, s, checked, seen)))
-                    || filter.as_deref().is_some_and(|f| go(p, f, checked, seen))
-                    || go(p, value, checked, seen)
-            }
-            // Declined by `fold_eligibility`; a sum can overflow.
-            ExprKind::SeqOf { .. } | ExprKind::SumOf { .. } => true,
-            ExprKind::MapOf { domain, value, .. } => {
-                matches!(domain.as_ref(), Domain::Set(s) if go(p, s, checked, seen))
-                    || go(p, value, checked, seen)
-            }
+            // Binding a domain is itself an evaluation. Never use expression-only
+            // analysis to elide its checks, even when the body is total.
+            ExprKind::Quant { .. }
+            | ExprKind::SetOf { .. }
+            | ExprKind::MapOf { .. }
+            | ExprKind::SeqOf { .. }
+            | ExprKind::SumOf { .. } => true,
         }
     }
     go(p, e, checked, &mut FxHashSet::default())

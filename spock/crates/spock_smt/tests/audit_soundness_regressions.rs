@@ -1047,3 +1047,1282 @@ model m {
         rep.distinct
     );
 }
+
+#[test]
+fn tuple_setof_membership_checks_all_inner_binder_domains() {
+    // Bijective tuple-projection membership (`x in { (a, b) for a in D1, b in D2 }`) with no
+    // filter previously skipped `emit_setof_all_elem_checks` unless a domain was literally a
+    // `SetOf`. Any fault in `D2` (or `D3`, ...) was dropped when `x.0` missed `D1` or hit a
+    // non-faulting `a` in `D1`.
+    let failing_cases: &[(&str, &str)] = &[
+        (
+            "div0_miss",
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { !((99, 0) in { (a, b) for a in {1}, b in { 1 / 0 } }) }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "dependent_other_elem",
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 2 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { (self.x, 1) in { (a, b) for a in {1, 2}, b in { 1 / (a - 1) } } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "empty_set_min",
+            r#"
+struct State { s: Set<Int> }
+impl State {
+    action init() -> State { State { s: {} } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { !((99, 0) in { (a, b) for a in {1}, b in { self.s.min() } }) }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "empty_set_max",
+            r#"
+struct State { s: Set<Int> }
+impl State {
+    action init() -> State { State { s: {} } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { !((99, 0) in { (a, b) for a in {1}, b in { self.s.max() } }) }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "missing_map_key",
+            r#"
+struct State { m: Map<Int, Set<Int>> }
+impl State {
+    action init() -> State { State { m: { 2 -> {10} } } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { (2, 10) in { (a, b) for a in {1, 2}, b in self.m[a] } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "empty_seq_head",
+            r#"
+struct State { xs: Seq<Int> }
+impl State {
+    action init() -> State { State { xs: [] } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { !((99, 0) in { (a, b) for a in {1}, b in { self.xs.head() } }) }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "dup_map_keys",
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        !((99, 0) in { (a, b) for a in {1}, b in ({ a -> 10, 1 -> 20 }).keys() })
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "i64_overflow",
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        !((99, 0) in { (a, b) for a in {1}, b in { 9223372036854775807 + a } })
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "triple_binder_div0",
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        !((99, 99, 0) in { (a, b, c) for a in {1}, b in {2}, c in { 1 / 0 } })
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "type_outer_binder_div0",
+            r#"
+type K = 1..=2;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        !((99, 0) in { (a, b) for a: K, b in { 1 / (a - 1) } })
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "next_guard_div0",
+            r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State {
+        require !((99, 0) in { (a, b) for a in {1}, b in { 1 / 0 } });
+        self
+    }
+    fn ok(self) -> Bool { self.x == 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+    ];
+
+    for (name, src) in failing_cases {
+        let prog = load(src, "m");
+        let eng = engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() });
+        assert!(
+            matches!(eng.outcome, EngineOutcome::Error { .. }),
+            "{name}: engine must error, got {:?}",
+            eng.outcome
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        assert!(
+            matches!(pr.outcome, ProveOutcome::Failed { .. }),
+            "{name}: prove must fail well-definedness, got {:?}",
+            pr.outcome
+        );
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 2, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { .. }),
+            "{name}: check_symbolic must error, got {:?}",
+            sym.outcome
+        );
+    }
+
+    // Constant evaluation with a faulting bijective tuple comprehension must also fail.
+    let const_src = r#"
+const BAD: Bool = !((99, 0) in { (a, b) for a in {1}, b in { 1 / 0 } });
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { BAD }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let const_prog = load(const_src, "m");
+    assert!(matches!(
+        engine_check(&const_prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+            .outcome,
+        EngineOutcome::Error { .. }
+    ));
+    let const_pr = prove(&const_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+    assert!(
+        !matches!(const_pr.outcome, ProveOutcome::Proved),
+        "const_div0 must not prove: {:?}",
+        const_pr.outcome
+    );
+
+    // Parameterized (`--vary P` and `--vary N`) controls must fail too.
+    let vary_p_src = r#"
+type P;
+struct State { m: Map<P, Set<P>>, p0: P }
+impl State {
+    action init() -> State {
+        any p: P { State { m: { p -> {p} }, p0: p } }
+    }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        (self.p0, self.p0) in { (a, b) for a: P, b in self.m[a] }
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let vary_p_prog = load_abstract(vary_p_src, "m");
+    let vary_p_pr =
+        prove(&vary_p_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+    assert!(
+        matches!(vary_p_pr.outcome, ProveOutcome::Failed { .. }),
+        "vary P tuple SetOf missing map key must fail, got {:?}",
+        vary_p_pr.outcome
+    );
+
+    let vary_n_src = r#"
+const N: Nat;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        !((-1, 0) in { (a, b) for a in (1..=N), b in { 1 / (a - 1) } })
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let vary_n_prog = load_abstract(vary_n_src, "m");
+    let vary_n_pr =
+        prove(&vary_n_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+    assert!(
+        matches!(vary_n_pr.outcome, ProveOutcome::Failed { .. }),
+        "vary N tuple SetOf div0 must fail, got {:?}",
+        vary_n_pr.outcome
+    );
+
+    // Positive controls: an empty outer domain never evaluates the inner domain, and a safe
+    // multi-binder tuple comprehension still proves cleanly.
+    let ok_src = r#"
+struct State { empty: Set<Int> }
+impl State {
+    action init() -> State { State { empty: {} } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        !((99, 0) in { (a, b) for a in self.empty, b in { 1 / 0 } })
+            && (2, 1) in { (a, b) for a in {2, 3}, b in { 1 / (a - 1) } }
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let ok_prog = load(ok_src, "m");
+    assert_eq!(
+        engine_check(&ok_prog, &EngineOptions { workers: 1, ..EngineOptions::default() }).outcome,
+        EngineOutcome::Ok
+    );
+    assert_eq!(
+        prove(&ok_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+        ProveOutcome::Proved
+    );
+}
+
+fn prove_rejected_soundly(outcome: &ProveOutcome) -> bool {
+    match outcome {
+        ProveOutcome::Failed { .. } => true,
+        ProveOutcome::Error { message, .. } => message.contains("not supported in SMT"),
+        _ => false,
+    }
+}
+
+#[test]
+fn range_set_and_len_overflow_checks_i64_bounds() {
+    // Materialized ranges and arithmetic `.len()` shortcuts (`RangeSet`, `RangeSetExcl`,
+    // `Set` union delta, `Map` update delta, `MapOf` over a range, and `try_encode_len_zero_cmp`)
+    // must check that their cardinality fits in signed 64-bit `Int` (`i64`).
+    let failing_cases: &[(&str, &str)] = &[
+        ("incl_len_gt_zero", "(-1..=9223372036854775807).len() > 0"),
+        ("incl_len_gt_i64max", "(-1..=9223372036854775807).len() > 9223372036854775807"),
+        ("excl_len_gt_zero", "(-9223372036854775808..1).len() > 0"),
+        (
+            "union_delta_i64max_plus1",
+            "((0..=9223372036854775806) | { -1 }).len() > 9223372036854775807",
+        ),
+        (
+            "map_update_delta_i64max_plus1",
+            "({ k -> 0 for k in (0..=9223372036854775806) }).update(-1, 0).len() > 9223372036854775807",
+        ),
+        (
+            "diff_from_overflow_range",
+            "((-1..=9223372036854775807) - { 0, 1 }).len() == 9223372036854775807",
+        ),
+        ("mapof_overflow_range_len", "({ k -> 0 for k in (-1..=9223372036854775807) }).len() > 0"),
+        ("let_bound_overflow_range_len", "{ let s = -1..=9223372036854775807; s.len() > 0 }"),
+        ("overflow_range_is_empty", "!(-1..=9223372036854775807).is_empty()"),
+        ("overflow_range_min", "(-1..=9223372036854775807).min() == -1"),
+        (
+            "overflow_range_inter_len",
+            "((-1..=9223372036854775807) & (-1..=9223372036854775807)).len() > 0",
+        ),
+    ];
+
+    for (name, expr) in failing_cases {
+        let src = format!(
+            "struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load(&src, "m");
+        assert!(
+            matches!(
+                engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+                    .outcome,
+                EngineOutcome::Error { .. }
+            ),
+            "{name}: engine must error"
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        if matches!(*name, "let_bound_overflow_range_len" | "overflow_range_inter_len") {
+            assert!(
+                prove_rejected_soundly(&pr.outcome),
+                "{name}: prove must reject i64 cardinality overflow, got {:?}",
+                pr.outcome
+            );
+        } else {
+            assert!(
+                matches!(pr.outcome, ProveOutcome::Failed { .. }),
+                "{name}: prove must fail i64 cardinality overflow, got {:?}",
+                pr.outcome
+            );
+        }
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")),
+            "{name}: check_symbolic must reject i64 cardinality overflow, got {:?}",
+            sym.outcome
+        );
+    }
+
+    // Parameterized `--vary N` (`N: Nat`, up to `i64::MAX`): `(0..=N).len()` overflows at
+    // `N == i64::MAX`, whereas `(1..=N).len()` and `(0..N).len()` stay within `i64`.
+    let vary_overflow_src = r#"
+const N: Nat;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { (0..=N).len() >= 1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let vary_overflow_prog = load_abstract(vary_overflow_src, "m");
+    let vary_overflow_pr =
+        prove(&vary_overflow_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+    assert!(
+        matches!(vary_overflow_pr.outcome, ProveOutcome::Failed { .. }),
+        "vary N `(0..=N).len()` must fail at N = i64::MAX, got {:?}",
+        vary_overflow_pr.outcome
+    );
+
+    let vary_ok_src = r#"
+const N: Nat;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        (1..=N).len() == N
+            && (0..N).len() == N
+            && 0 in (-1..=9223372036854775807)
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let vary_ok_prog = load_abstract(vary_ok_src, "m");
+    assert_eq!(
+        prove(&vary_ok_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+        ProveOutcome::Proved
+    );
+}
+
+#[test]
+fn range_materialization_and_domain_type_overflow_controls() {
+    // 1. Every non-bare-membership consumer of `RangeSet` / `RangeSetExcl` (`MapOf`, `in` over
+    // `|`/`&`/`-`, `SetOf`, `Quant`, `Choose`, `Step::OneOf`) materializes the range and must
+    // fail `i64` cardinality checks rather than silently dropping them in `set_member`.
+    let materialized_fail_cases: &[(&str, &str)] = &[
+        ("mapof_index", "({ k -> 0 for k in (-1..=9223372036854775807) })[0] == 0"),
+        ("mapof_contains_key", "({ k -> 0 for k in (-1..=9223372036854775807) }).contains_key(0)"),
+        ("mapof_keys_len", "({ k -> 0 for k in (-1..=9223372036854775807) }).keys().len() > 0"),
+        ("mapof_in_keys", "0 in ({ k -> 0 for k in (-1..=9223372036854775807) }).keys()"),
+        ("mapof_excl_index", "({ k -> 0 for k in (-9223372036854775808..1) })[0] == 0"),
+        ("in_union_range", "0 in ((-1..=9223372036854775807) | { 0 })"),
+        ("in_inter_range", "0 in ((-1..=9223372036854775807) & { 0 })"),
+        ("in_diff_range", "0 in ((-1..=9223372036854775807) - { 1 })"),
+        ("in_setof_id_range", "0 in { a for a in (-1..=9223372036854775807) }"),
+        ("in_setof_union_range", "0 in { a for a in ((-1..=9223372036854775807) | { 0 }) }"),
+        ("in_setof_filtered_range", "0 in { x for x in (-1..=9223372036854775807) if x == 0 }"),
+        (
+            "in_setof_tuple_range",
+            "(0, 0) in { (a, b) for a in (-1..=9223372036854775807), b in { 0 } }",
+        ),
+        ("quant_exists_range", "exists x in (-1..=9223372036854775807) { x == -1 }"),
+        ("choose_range", "(choose x in (-1..=9223372036854775807) { x == 0 }) == 0"),
+    ];
+
+    for (name, expr) in materialized_fail_cases {
+        let src = format!(
+            "struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load(&src, "m");
+        assert!(
+            matches!(
+                engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+                    .outcome,
+                EngineOutcome::Error { .. }
+            ),
+            "{name}: engine must error"
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        if *name == "mapof_keys_len" {
+            assert!(
+                prove_rejected_soundly(&pr.outcome),
+                "{name}: prove must reject materialized overflowing range, got {:?}",
+                pr.outcome
+            );
+        } else {
+            assert!(
+                matches!(pr.outcome, ProveOutcome::Failed { .. }),
+                "{name}: prove must fail materialized overflowing range, got {:?}",
+                pr.outcome
+            );
+        }
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")),
+            "{name}: check_symbolic must reject materialized overflowing range, got {:?}",
+            sym.outcome
+        );
+    }
+
+    // `Step::OneOf` over an overflowing range must also be rejected.
+    let oneof_range_src = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { any v in (-1..=9223372036854775807) { State { x: v } } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.x >= -1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let oneof_prog = load(oneof_range_src, "m");
+    assert!(matches!(
+        engine_check(&oneof_prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+            .outcome,
+        EngineOutcome::Error { .. }
+    ));
+    assert!(matches!(
+        prove(&oneof_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+        ProveOutcome::Failed { .. }
+    ));
+    assert!(matches!(
+        check_symbolic(&oneof_prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() })
+            .outcome,
+        SymbolicOutcome::Error { .. }
+    ));
+
+    // 2. Wrapping an `i64::MAX + 1` collection in `let`, non-literal `|`, `if`, `.keys()`,
+    // filtered `SetOf`, helper parameters, state fields, or product `SetOf` must never bypass
+    // `i64` cardinality overflow checks via `try_encode_len_zero_cmp`.
+    let len_bypass_cases: &[(&str, &str)] = &[
+        (
+            "setof_filtered_range_len",
+            "({ x for x in (-1..=9223372036854775807) if x == 0 }).len() > 0",
+        ),
+        ("let_union_len_gt0", "{ let s = (0..=9223372036854775806) | { -1 }; s.len() > 0 }"),
+        ("let_union_is_empty", "{ let s = (0..=9223372036854775806) | { -1 }; !s.is_empty() }"),
+        ("let_union_swapped_lt", "{ let s = (0..=9223372036854775806) | { -1 }; 0 < s.len() }"),
+        ("let_base_then_union", "{ let s = 0..=9223372036854775806; (s | { -1 }).len() > 0 }"),
+        (
+            "let_map_update_len_gt0",
+            "{ let m = ({ k -> 0 for k in (0..=9223372036854775806) }).update(-1, 0); m.len() > 0 }",
+        ),
+        ("nonlit_union_range", "((0..=9223372036854775806) | (-1..=-1)).len() > 0"),
+        (
+            "if_wrapped_union",
+            "(if true { (0..=9223372036854775806) | { -1 } } else { {} }).len() > 0",
+        ),
+        (
+            "map_update_keys_len",
+            "({ k -> 0 for k in (0..=9223372036854775806) }).update(-1, 0).keys().len() > 0",
+        ),
+        (
+            "setof_over_union_len",
+            "({ x for x in ((0..=9223372036854775806) | { -1 }) if true }).len() > 0",
+        ),
+        (
+            "product_setof_overflow_len",
+            "({ (a, b) for a in (0..=4000000000), b in (0..=4000000000) }).len() > 0",
+        ),
+    ];
+
+    for (name, expr) in len_bypass_cases {
+        let src = format!(
+            "struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load(&src, "m");
+        assert!(
+            matches!(
+                engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+                    .outcome,
+                EngineOutcome::Error { .. }
+            ),
+            "{name}: engine must error"
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        assert!(
+            prove_rejected_soundly(&pr.outcome),
+            "{name}: prove must reject overflowing .len() (not Z3 missing), got {:?}",
+            pr.outcome
+        );
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")),
+            "{name}: check_symbolic must reject overflowing .len(), got {:?}",
+            sym.outcome
+        );
+    }
+
+    // Helper parameter and state field wrappers over `i64::MAX + 1` sets.
+    let helper_src = r#"
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn nonempty(s: Set<Int>) -> Bool { s.len() > 0 }
+    fn ok(self) -> Bool { State::nonempty((0..=9223372036854775806) | { -1 }) }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let helper_prog = load(helper_src, "m");
+    assert!(matches!(
+        engine_check(&helper_prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+            .outcome,
+        EngineOutcome::Error { .. }
+    ));
+    assert!(prove_rejected_soundly(
+        &prove(&helper_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome
+    ));
+    assert!(matches!(
+        check_symbolic(&helper_prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() })
+            .outcome,
+        SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")
+    ));
+
+    let state_field_src = r#"
+struct State { s: Set<Int> }
+impl State {
+    action init() -> State { State { s: (0..=9223372036854775806) | { -1 } } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.s.len() > 0 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let state_field_prog = load(state_field_src, "m");
+    assert!(matches!(
+        engine_check(&state_field_prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+            .outcome,
+        EngineOutcome::Error { .. }
+    ));
+    assert!(prove_rejected_soundly(
+        &prove(&state_field_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() })
+            .outcome
+    ));
+    assert!(matches!(
+        check_symbolic(
+            &state_field_prog,
+            &SymbolicOptions { depth: 1, ..SymbolicOptions::default() }
+        )
+        .outcome,
+        SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")
+    ));
+
+    // 3. `Domain::Type` over a `Range` type with `> i64::MAX` elements must check cardinality
+    // in `SetOf`, `MapOf`, `Quant`, `Choose`, and `Step::OneOf`.
+    let domain_type_cases: &[(&str, &str)] = &[
+        ("big_type_setof_len", "({ x for x: Big }).len() > 0"),
+        ("big_type_mapof_len", "({ k -> 0 for k: Big }).len() > 0"),
+        ("big_type_mapof_index", "({ k -> 0 for k: Big })[0] == 0"),
+        ("big_type_setof_in", "0 in { x for x: Big }"),
+        ("big_type_quant", "exists x: Big { x == 0 }"),
+        ("big_type_choose", "(choose x: Big { x == 0 }) == 0"),
+        ("big_type_inner_tuple", "!((99, 0) in { (a, b) for a in { 1 }, b: Big })"),
+    ];
+
+    for (name, expr) in domain_type_cases {
+        let src = format!(
+            "type Big = -1..=9223372036854775807;\n\
+             struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load(&src, "m");
+        assert!(
+            matches!(
+                engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+                    .outcome,
+                EngineOutcome::Error { .. }
+            ),
+            "{name}: engine must error"
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        assert!(
+            matches!(pr.outcome, ProveOutcome::Failed { .. }),
+            "{name}: prove must fail on overflowing Domain::Type range, got {:?}",
+            pr.outcome
+        );
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { .. }),
+            "{name}: check_symbolic must error on overflowing Domain::Type range, got {:?}",
+            sym.outcome
+        );
+    }
+
+    // 4. `--vary N` controls (`N: Nat` up to `i64::MAX`) that overflow `i64` at `N == i64::MAX`.
+    let vary_fail_cases: &[(&str, &str)] = &[
+        ("vary_mapof_0_to_n", "({ k -> 0 for k in (0..=N) })[0] == 0"),
+        ("vary_setof_0_to_n_len", "({ x for x in (0..=N) if x == 0 }).len() >= 1"),
+        ("vary_let_1_to_n_union_0_len", "{ let s = (1..=N) | { 0 }; s.len() > 0 }"),
+    ];
+
+    for (name, expr) in vary_fail_cases {
+        let src = format!(
+            "const N: Nat;\n\
+             struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load_abstract(&src, "m");
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        if *name == "vary_mapof_0_to_n" {
+            assert!(
+                matches!(pr.outcome, ProveOutcome::Failed { .. }),
+                "{name}: --vary N must fail at N = i64::MAX, got {:?}",
+                pr.outcome
+            );
+        } else {
+            assert!(
+                prove_rejected_soundly(&pr.outcome),
+                "{name}: --vary N must reject at N = i64::MAX, got {:?}",
+                pr.outcome
+            );
+        }
+    }
+
+    // 5. Positive controls: bare `in` on an overflowing range, `1..=N` and `0..N` in `MapOf`,
+    // `SetOf`, `Quant`, and `Set<1..=N>` / `Set<Node>` `.is_empty()` continue to prove cleanly.
+    let vary_positive_src = r#"
+const N: Nat;
+type Node;
+type Id = 1..=N;
+struct State { ids: Set<Id>, nodes: Set<Node> }
+impl State {
+    action init() -> State { State { ids: {}, nodes: {} } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool {
+        0 in (-1..=9223372036854775807)
+            && self.ids.is_empty()
+            && self.nodes.is_empty()
+            && (1..=N).len() == N
+            && (0..N).len() == N
+            && ({ k -> 0 for k in (1..=N) }).len() == N
+            && ({ k -> 0 for k: Id }).len() == N
+            && ({ x for x: Id }).len() == N
+    }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let vary_pos_prog = load_abstract(vary_positive_src, "m");
+    assert_eq!(
+        prove(&vary_pos_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+        ProveOutcome::Proved
+    );
+}
+
+#[test]
+fn compound_domain_type_overflow_and_is_empty_regression_controls() {
+    // 1. Failing controls: compound `Domain::Type` exceeding `i64::MAX` (`Set<0..=62>`,
+    // `Set<B6>`, `HugeBool`, `Map<0..=39, Bool>`, 7-tuples and 7-field structs of `0..=1023`)
+    // must fail `prove` and `check_symbolic` rather than falsely proving.
+    let compound_decls = r#"
+type S63 = Set<0..=62>;
+type B6 = (Bool, Bool, Bool, Bool, Bool, Bool);
+type S64 = Set<B6>;
+type B10 = (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool);
+type HugeBool = (B10, B10, B10, B10, B10, B10, Bool, Bool, Bool);
+type M40 = Map<0..=39, Bool>;
+type Small = 0..=1023;
+type Huge = (Small, Small, Small, Small, Small, Small, Small);
+struct HugeStruct { a: Small, b: Small, c: Small, d: Small, e: Small, f: Small, g: Small }
+"#;
+    let compound_fail_cases: &[(&str, &str)] = &[
+        ("s63_setof_len", "({ x for x: S63 }).len() > 0"),
+        ("s63_mapof_index", "({ k -> 0 for k: S63 })[{}] == 0"),
+        ("s63_in_setof", "{} in { x for x: S63 }"),
+        ("s63_quant", "exists x: S63 { x == {} }"),
+        ("s64_setof_len", "({ x for x: S64 }).len() > 0"),
+        ("s64_mapof_index", "({ k -> 0 for k: S64 })[{}] == 0"),
+        ("s64_in_setof", "{} in { x for x: S64 }"),
+        ("s64_quant", "exists x: S64 { x == {} }"),
+        ("huge_bool_setof_len", "({ x for x: HugeBool }).len() > 0"),
+        ("huge_bool_mapof_len", "({ k -> 0 for k: HugeBool }).len() > 0"),
+        ("huge_bool_quant", "exists x: HugeBool { x.6 }"),
+        ("m40_setof_len", "({ x for x: M40 }).len() > 0"),
+        ("m40_mapof_index", "({ k -> 0 for k: M40 })[{}] == 0"),
+        ("m40_quant", "exists x: M40 { x == {} }"),
+        ("huge_tuple_setof_len", "({ x for x: Huge }).len() > 0"),
+        ("huge_tuple_mapof_len", "({ k -> 0 for k: Huge }).len() > 0"),
+        ("huge_tuple_mapof_index", "({ k -> 0 for k: Huge })[(0, 0, 0, 0, 0, 0, 0)] == 0"),
+        ("huge_tuple_in_setof", "(0, 0, 0, 0, 0, 0, 0) in { x for x: Huge }"),
+        ("huge_tuple_quant", "exists x: Huge { x.0 == 0 }"),
+        ("huge_struct_setof_len", "({ x for x: HugeStruct }).len() > 0"),
+        ("huge_struct_quant", "exists x: HugeStruct { x.a == 0 }"),
+        (
+            "huge_bool_inner_tuple",
+            "!((99, ((false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), false, false, false)) in { (a, b) for a in { 1 }, b: HugeBool })",
+        ),
+    ];
+
+    for (name, expr) in compound_fail_cases {
+        let src = format!(
+            "{compound_decls}\n\
+             struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load(&src, "m");
+        assert!(
+            matches!(
+                engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+                    .outcome,
+                EngineOutcome::Error { .. }
+            ),
+            "{name}: engine must error"
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        assert!(
+            matches!(pr.outcome, ProveOutcome::Failed { .. }),
+            "{name}: prove must fail on compound Domain::Type exceeding i64::MAX, got {:?}",
+            pr.outcome
+        );
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")),
+            "{name}: check_symbolic must error on compound Domain::Type exceeding i64::MAX, got {:?}",
+            sym.outcome
+        );
+    }
+
+    // Symbolic product type `(1..=N, 1..=N)` can exceed `i64::MAX` at `N >= 4_000_000_000`.
+    let vary_pair_src = r#"
+const N: Nat;
+fn pos() -> Bool { N >= 1 }
+type Id = 1..=N;
+type Pair = (Id, Id);
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { ({ p for p: Pair }).len() > 0 }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    assumptions = [pos];
+    invariants = [State::ok];
+    deadlock = false;
+}
+"#;
+    let vary_pair_prog = load_abstract(vary_pair_src, "m");
+    assert!(prove_rejected_soundly(
+        &prove(&vary_pair_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() })
+            .outcome
+    ));
+
+    // 2. Positive regression controls: valid models using `.is_empty()` or `.len() == 0 / 1`
+    // alongside ranges, `Subsets`, or 2-binder `SetOf` must continue to prove and check cleanly.
+    // A finite compound type, an intermediate received-message map, and
+    // nested mailboxes whose integer ids are copied from the input graph.
+    for (spec, name) in
+        [("paxos", "three_ballots"), ("bcast_folklore", "four"), ("yo_yo", "five_nodes")]
+    {
+        let path = format!("{}/../../specs/{spec}.spock", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        let prog = spock_types::load_all(&path, &src, Some(name)).unwrap();
+        let sym = check_symbolic(&prog, &SymbolicOptions { depth: 1, ..Default::default() });
+        assert_eq!(sym.outcome, SymbolicOutcome::Ok, "{spec}::{name}");
+    }
+
+    let msg_with_ballot_src = r#"
+type Acceptor;
+type Value;
+const MAX_BALLOT: Int;
+type Ballot = 0..=MAX_BALLOT;
+struct Msg { acc: Acceptor, bal: Ballot, val: Value }
+struct State { msgs: Set<Msg> }
+impl State {
+    action init() -> State { State { msgs: {} } }
+    action next(self) -> State {
+        any a: Acceptor, b: Ballot, v: Value {
+            require all c in 0..b { c >= 0 };
+            if self.msgs.is_empty() {
+                State { msgs: self.msgs | { Msg { acc: a, bal: b, val: v } } }
+            } else { self }
+        }
+    }
+    fn ok(self) -> Bool { self.msgs.is_empty() || exists m in self.msgs { m.bal >= 0 } }
+}
+model m {
+    type Acceptor = {a1, a2, a3};
+    type Value = {v1, v2, v3};
+    const MAX_BALLOT = 10;
+    init = State::init; next = State::next; invariants = [State::ok]; deadlock = false;
+}
+"#;
+    let msg_prog = load(msg_with_ballot_src, "m");
+    assert_eq!(
+        prove(&msg_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+        ProveOutcome::Proved
+    );
+    assert_eq!(
+        check_symbolic(&msg_prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() })
+            .outcome,
+        SymbolicOutcome::Ok
+    );
+
+    let positive_abstract_cases: &[(&str, &str)] = &[
+        (
+            "vary_set_int_len_eq_1_with_2binder_setof",
+            r#"
+type Client;
+struct State { nums: Set<Int>, pairs: Set<(Client, Client)> }
+impl State {
+    action init() -> State {
+        State { nums: { 42 }, pairs: { (a, b) for a: Client, b: Client } }
+    }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.nums.len() == 1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_set_set_node_is_empty_with_subsets",
+            r#"
+type Node;
+struct State { quorums: Set<Set<Node>> }
+impl State {
+    action init() -> State { State { quorums: {} } }
+    action next(self) -> State {
+        any q in ({ n for n: Node }).subsets() {
+            if self.quorums.is_empty() { State { quorums: self.quorums | { q } } } else { self }
+        }
+    }
+    fn ok(self) -> Bool { self.quorums.is_empty() || exists q in self.quorums { q <= { n for n: Node } } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_set_int_is_empty",
+            r#"
+const N: Nat;
+struct State { s: Set<Int> }
+impl State {
+    action init() -> State { State { s: {} } }
+    action next(self) -> State {
+        any i in 1..=N { State { s: self.s | { i } } }
+    }
+    fn ok(self) -> Bool { self.s.is_empty() || exists x in self.s { x >= 1 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_map_int_is_empty",
+            r#"
+const N: Nat;
+struct State { m: Map<Int, Bool> }
+impl State {
+    action init() -> State { State { m: {} } }
+    action next(self) -> State {
+        any i in 1..=N { State { m: self.m.update(i, true) } }
+    }
+    fn ok(self) -> Bool { self.m.is_empty() || all k in self.m.keys() { self.m[k] } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_set_nat_is_empty",
+            r#"
+const N: Nat;
+struct State { s: Set<Nat> }
+impl State {
+    action init() -> State { State { s: {} } }
+    action next(self) -> State {
+        any i in 1..=N { State { s: self.s | { i } } }
+    }
+    fn ok(self) -> Bool { self.s.is_empty() || exists x in self.s { x >= 0 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_set_0_to_n_is_empty_with_range_use",
+            r#"
+const N: Nat;
+type Ticket = 0..=N;
+fn bounded() -> Bool { N <= 100 }
+struct State { tickets: Set<Ticket> }
+impl State {
+    action init() -> State { State { tickets: {} } }
+    action next(self) -> State {
+        any t in 0..=N { State { tickets: self.tickets | { t } } }
+    }
+    fn ok(self) -> Bool { self.tickets.is_empty() || exists t in self.tickets { t <= N } }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    assumptions = [bounded];
+    invariants = [State::ok];
+    deadlock = false;
+}
+"#,
+        ),
+    ];
+
+    for (name, src) in positive_abstract_cases {
+        let prog = load_abstract(src, "m");
+        assert_eq!(
+            prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+            ProveOutcome::Proved,
+            "{name}: valid abstract model must prove cleanly"
+        );
+    }
+}
+
+#[test]
+fn checked_domains_survive_body_and_length_optimizations() {
+    let mut missed = Vec::new();
+    let mut reject = |name: &str, src: &str, varying: bool| {
+        let p = if varying { load_abstract(src, "m") } else { load(src, "m") };
+        if !varying {
+            assert!(
+                matches!(
+                    engine_check(&p, &EngineOptions { workers: 1, ..Default::default() }).outcome,
+                    EngineOutcome::Error { .. }
+                ),
+                "{name}"
+            );
+        }
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        if !prove_rejected_soundly(&pr)
+            || !matches!(&sym,SymbolicOutcome::Error{message,..} if !message.contains("z3"))
+        {
+            missed.push(format!("{name}: {pr:?} {sym:?}"));
+        }
+    };
+    let model = |decl: &str, expr: &str, assumptions: &str| {
+        format!(
+            r#"
+        {decl}
+        struct State {{ x: Int }}
+        impl State {{
+            action init() -> State {{ State {{ x: 0 }} }}
+            action next(self) -> State {{ self }}
+            fn ok(self) -> Bool {{ {expr} }}
+        }}
+        model m {{ init = State::init; next = State::next; {assumptions} invariants = [State::ok]; deadlock = false; }}
+    "#
+        )
+    };
+    let types = "type Big = -1..=9223372036854775807; type S = Set<0..=62>;
+        type B = (Bool,Bool,Bool,Bool,Bool,Bool,Bool,Bool,Bool,Bool);
+        type Huge = (B,B,B,B,B,B,Bool,Bool,Bool);";
+    for expr in [
+        "(choose x in {1} { exists y: Big { y == 0 } }) == 1",
+        "(choose x in {1} { exists y: S { y == {} } }) == 1",
+        "(choose x in {1} { {} in { y for y: S } }) == 1",
+        "(choose x in {1} { ({ k -> 0 for k: S }).contains_key({}) }) == 1",
+        "(choose x in 0..=100 { exists y: Big { y == 0 } }) == 0",
+        "(choose x in 0..=100 { exists y: Huge { y.6 } }) == 0",
+    ] {
+        reject(expr, &model(types, expr, ""), false);
+    }
+    for (decl, expr) in [
+        (
+            "fn hi(x: Small) -> Set<Int> { 0..=x } fn lo(x: Small) -> Set<Int> { x..=-1 }",
+            "(hi(5000000000000000000) | lo(-5000000000000000000)).len() > 0",
+        ),
+        ("fn pow(x: Small) -> Bool { (0..=x).subsets().len() > 0 }", "pow(62)"),
+        (
+            "fn prod(x: Small) -> Bool { ({ (a,b) for a in 0..=x, b in 0..=x }).len() > 0 }",
+            "prod(4000000000)",
+        ),
+    ] {
+        reject(expr, &model(&format!("type Small = 0..=10; {decl}"), expr, ""), false);
+    }
+    let wide = "((0..=5000000000000000000) | (-5000000000000000000..=-1))";
+    let tautology = "s.len() == 0 || s.len() > 0";
+    for expr in [
+        format!("all s in {wide}.subsets() {{ {tautology} }}"),
+        format!("all m in maps({wide}, {{true}}) {{ m.len() > 0 }}"),
+    ] {
+        reject(&expr, &model("", &expr, ""), false);
+    }
+    let split = r#"
+        any a in (0..=5000000000000000000).subsets() {
+            any b in (-5000000000000000000..=-1).subsets() { State { s: a | b } }
+        }
+    "#;
+    for (ty, init) in [
+        ("Set<Int>", format!("any s in {wide}.subsets() {{ State {{ s }} }}")),
+        ("Map<Int,Bool>", format!("any s in maps({wide}, {{true}}) {{ State {{ s }} }}")),
+        ("Set<Int>", split.to_owned()),
+    ] {
+        let src = format!(
+            r#"
+            struct State {{ s: {ty} }}
+            impl State {{
+                action init() -> State {{ {init} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.s.len() == 0 || self.s.len() > 0 }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        reject(&init, &src, false);
+    }
+    for (body, assumes) in [
+        ("((0..=N).subsets()).len() > 0 && N <= 10", "a"),
+        ("((0..=N).subsets()).len() > 0", "a,b"),
+        ("({ (x,y) for x in 1..=N, y in 1..=N }).len() > 0 && N <= 10", "a"),
+    ] {
+        reject(
+            body,
+            &model(
+                &format!("const N: Nat; fn a() -> Bool {{ {body} }} fn b() -> Bool {{ N <= 10 }}"),
+                "true",
+                &format!("assumptions = [{assumes}];"),
+            ),
+            true,
+        );
+    }
+    for (ty, n, expr) in [
+        ("(Id,Id)", 1, "exists p: T { p.0 == 1 }"),
+        ("(Id,Id)", 1, "(1,1) in { p for p: T }"),
+        ("(Id,Id)", 1, "({ k -> 0 for k: T })[(1,1)] == 0"),
+        ("Set<Id>", 63, "exists s: T { s == {} }"),
+        ("Map<Id,Bool>", 40, "exists m: T { m == {} }"),
+        ("(Id,Id)", 4000000000_i64, "exists p: T { p.0 == 1 }"),
+    ] {
+        reject(
+            expr,
+            &model(
+                &format!(
+                    "const N: Nat; type Id = 1..=N; type T = {ty}; fn big() -> Bool {{ N >= {n} }}"
+                ),
+                expr,
+                "assumptions = [big];",
+            ),
+            true,
+        );
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+#[test]
+fn repeated_insertions_need_a_bound_on_the_whole_reachable_support() {
+    // At 3,037,000,500 atoms, the set of pairs can contain more than MAX
+    // distinct values. A single insertion per step doesn't bound its length.
+    let pairs = r#"
+type Node;
+struct State { edges: Set<(Node, Node)> }
+impl State {
+    action init() -> State { State { edges: {} } }
+    action next(self) -> State {
+        any p in { (a, b) for a: Node, b: Node } {
+            State { edges: self.edges | { p } }
+        }
+    }
+    fn ok(self) -> Bool { self.edges.is_empty() || exists p in self.edges { p.0 == p.0 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#;
+    let fixed = load(&pairs.replace("model m {", "model m { type Node = {a,b,c};"), "m");
+    assert_eq!(
+        prove(&fixed, &ProveOptions { no_cache: true, ..Default::default() }).outcome,
+        ProveOutcome::Proved
+    );
+    let mut cases = vec![load_abstract(pairs, "m")];
+    for (ty, update) in
+        [("Set<Int>", "self.s | {self.c}"), ("Map<Int,Bool>", "self.s.update(self.c,true)")]
+    {
+        let src = format!(
+            r#"
+            struct State {{ s: {ty}, c: Int }}
+            impl State {{
+                action init() -> State {{ State {{ s: {{}}, c: -9223372036854775808 }} }}
+                action next(self) -> State {{
+                    if self.c < 9223372036854775807 {{
+                        State {{ s: {update}, c: self.c + 1 }}
+                    }} else {{ self }}
+                }}
+                fn ok(self) -> Bool {{ self.s.len() == 0 || self.s.len() > 0 }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        cases.push(load(&src, "m"));
+    }
+    let split = r#"
+        struct State { s: Set<Int> }
+        impl State {
+            action init() -> State { State { s: {} } }
+            action next(self) -> State {
+                any {
+                    any i in 0..=5000000000000000000 { State { s: self.s | {i} } },
+                    any j in -5000000000000000000..=-1 { State { s: self.s | {j} } }
+                }
+            }
+            fn ok(self) -> Bool { self.s.len() == 0 || self.s.len() > 0 }
+        }
+        model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+    "#;
+    cases.push(load(split, "m"));
+    for p in cases {
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        assert!(
+            matches!(pr, ProveOutcome::Error{ref message,..} if message.contains("not supported in SMT")),
+            "{pr:?}"
+        );
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        assert!(
+            matches!(sym, SymbolicOutcome::Error{ref message,..} if message.contains("not supported in SMT")),
+            "{sym:?}"
+        );
+    }
+}
+
+#[test]
+fn symbolic_compound_sizes_at_the_last_fitting_exponent() {
+    for (domain, n, size) in [
+        ("Set<Id>", 62, 1_i64 << 62),
+        ("Map<Id,Bool>", 39, 3_i64.pow(39)),
+        ("(Id,Id)", 3_037_000_499_i64, 3_037_000_499_i64.pow(2)),
+    ] {
+        let src = format!(
+            r#"
+            const N: Nat;
+            type Id = 1..=N;
+            type T = {domain};
+            fn bound() -> Bool {{ N == {n} }}
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0 }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ ({{ x for x: T }}).len() == {size} }}
+            }}
+            model m {{ init = State::init; next = State::next; assumptions = [bound]; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        let p = load_abstract(&src, "m");
+        assert_eq!(
+            prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome,
+            ProveOutcome::Proved,
+            "{domain}"
+        );
+        assert_eq!(
+            check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome,
+            SymbolicOutcome::Ok,
+            "{domain}"
+        );
+    }
+}
+
+#[test]
+fn temporal_binders_contribute_to_collection_length_bounds() {
+    let wide = "(0..=5000000000000000000) | (-5000000000000000000..=-1)";
+    let singleton = format!("{{ {wide} }}");
+    let subsets = format!("({wide}).subsets()");
+    let maps = format!("maps({wide}, {{true}})");
+    let tautology = "a.len() == 0 || a.len() > 0";
+    let always = format!("always(fn(s: State) {{ {tautology} }})");
+    let initial = format!("fn(s: State) {{ {tautology} }}");
+    let step = format!("always(fn(s: State, t: State) {{ {tautology} }})");
+    let mut missed = Vec::new();
+    for (domain, body) in [
+        (singleton.as_str(), always.as_str()),
+        (&subsets, &always),
+        (&maps, &always),
+        (&singleton, "always(fn(s: State) { !a.is_empty() })"),
+        (&singleton, "!eventually(fn(s: State) { a.is_empty() })"),
+        (
+            "{5000000000000000000}, y in {-5000000000000000000}",
+            "always(fn(s: State) { ((1..=a) | (y..=0)).len() > 0 })",
+        ),
+        (&singleton, &initial),
+        (&singleton, &step),
+    ] {
+        let src = format!(
+            r#"
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0 }} }}
+                action next(self) -> State {{ State {{ x: 1 }} }}
+                fn prop() -> Temporal {{ all a in {domain} {{ {body} }} }}
+            }}
+            model m {{ init = State::init; next = State::next; properties = [State::prop]; deadlock = false; }}
+        "#
+        );
+        let p = load(&src, "m");
+        let engine = engine_check(&p, &EngineOptions { workers: 1, ..Default::default() }).outcome;
+        assert!(matches!(engine, EngineOutcome::Error { .. }), "{src}: {engine:?}");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        if !prove_rejected_soundly(&pr)
+            || !matches!(&sym, SymbolicOutcome::Error { message, .. } if message.contains("not supported in SMT"))
+        {
+            missed.push(format!("{domain} {body}: {pr:?} {sym:?}"));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
