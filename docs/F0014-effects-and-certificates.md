@@ -110,7 +110,9 @@ The reader treats each bound state action and each consuming operation
 as a possible commit. For plain traits, it checks subsequent action calls
 (state actions, trait operations and constructors, top-level actions, and
 helper method or associated actions) in the source before substitution
-erases the move. A guard or a potentially empty choice in a callee can
+erases the move. Either call spelling (`T::f(x)` or `x.f()`) can name
+an action with a declared receiver or a first parameter of type `T`.
+A guard or a potentially empty choice in a callee can
 disable the step. This check follows references by name across
 implementations, so it can refuse an unrelated method with the same name.
 The compiled progress check for effects remains in force.

@@ -215,10 +215,8 @@ structure World where
   actions : List String
   /-- Top-level actions without `self`. -/
   freeActions : List String
-  /-- Associated actions on types without `self`. -/
-  staticActions : List String
-  /-- Method actions on types with `self`. -/
-  methodActions : List String
+  /-- Qualified and dot calls can both invoke actions with or without a declared self. -/
+  implActions : List String
   /-- Client actions returning the next state with a separate value. -/
   paired : List String
   /-- This method and every method it can reach avoid handler fields. -/
@@ -566,9 +564,9 @@ def Walk.followCall (w : World) (s : Walk) : Expr → Check Unit
   | .mk (.call (.mk (.path ⟨[f], _⟩) _) _) _ =>
     if f.text != "one_of" && w.freeActions.contains f.text then s.follow w f else .ok ()
   | .mk (.call (.mk (.path ⟨[_, f], _⟩) _) _) _ =>
-    if w.staticActions.contains f.text then s.follow w f else .ok ()
+    if w.implActions.contains f.text then s.follow w f else .ok ()
   | .mk (.method _ m _) _ =>
-    if w.methodActions.contains m.text then s.follow w m else .ok ()
+    if w.implActions.contains m.text then s.follow w m else .ok ()
   | _ => .ok ()
 
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
@@ -1117,10 +1115,6 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let implActions := (items.flatMap fun
     | .impl i => i.items
     | _ => []).filter (·.kind == .action)
-  let staticActions := implActions.filterMap fun f =>
-    if f.selfParam.isNone then some f.name.text else none
-  let methodActions := implActions.filterMap fun f =>
-    if f.selfParam.isSome then some f.name.text else none
   let allActions := (items.flatMap fun
     | .impl i => i.items
     | .fn f => [f]
@@ -1130,7 +1124,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let steps := stepsOf owner items
   return {
     effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
-    freeActions, staticActions, methodActions
+    freeActions, implActions := implActions.map (·.name.text)
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
       | _, _ => none

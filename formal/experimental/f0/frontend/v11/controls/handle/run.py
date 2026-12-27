@@ -186,6 +186,17 @@ SOURCES = [
                        "struct State {"),
         (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = Helper::gate(self.n); State { ..self, net: h, n: y }")],
      "refused step: gate may stop after a trait move", None),
+    *((f"plain trait calls a guarded {kind} after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {",
+                       "struct Helper { v: Int }\n"
+                       f"impl Helper {{ action gate({param}) -> Int {{ require {x}.v == 0; {x}.v }} }}\n"
+                       "struct State {"),
+        (CLIENT_STEP, f"let (h, r) = self.net.send(1); let y = {call}; State {{ ..self, net: h, n: y }}")],
+       "refused step: gate may stop after a trait move", None)
+      for kind, param, x, call in [
+          ("qualified method", "self", "self", "Helper::gate(Helper { v: self.n })"),
+          ("positional dot action", "value: Helper", "value", "Helper { v: self.n }.gate()"),
+      ]),
     ("plain trait calls a guarded variant method action after a move", "client", "m", [
         CLIENT_TRAIT, ("struct State {",
                        "impl Sent { action gate(self) -> Int { require self == Sent::Delivered; 1 } }\n"
