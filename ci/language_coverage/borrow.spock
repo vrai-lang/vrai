@@ -1,0 +1,24 @@
+struct Reading { value: Int }
+impl Reading {
+    fn allowed(&self) -> Bool { self.value <= 1 }
+}
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn borrowed(self) -> Bool {
+        let reading = Reading { value: self.n };
+        reading.allowed()
+    }
+}
+
+model borrowed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::borrowed];
+}
+model borrowed_bad { ..borrowed_ok; next = State::jump; }
