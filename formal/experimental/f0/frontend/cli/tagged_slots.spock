@@ -1,0 +1,29 @@
+type Item;
+type Slot = 1..=2;
+
+struct State {
+    slots: Map<Slot, Option<Item>>,
+    slot: Slot,
+}
+
+impl State {
+    action init() -> State {
+        State { slots: { s -> None for s: Slot }, slot: 1 }
+    }
+
+    action next(self) -> State {
+        any item: Item {
+            let slot = match self.slots[1] {
+                None => 1,
+                Some(_) => 2,
+            };
+            Self { slots: self.slots.update(slot, Some(item)), slot }
+        }
+    }
+}
+
+model tagged {
+    type Item = {a, b};
+    init = State::init;
+    next = State::next;
+}

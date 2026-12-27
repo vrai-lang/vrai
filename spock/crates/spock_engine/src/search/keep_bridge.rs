@@ -75,7 +75,7 @@ fn session(search: &mut Search<'_, '_>) {
         assert_eq!(search.initial(Mode::Check), None);
     }
     let mut workers = [search.crew.take().unwrap(), Worker::new(shared, 1)];
-    let frontier: Arc<[StateId]> = if roots { Arc::from([]) } else { search.frontiers[0].clone() };
+    let frontier: Arc<[StateId]> = if roots { Arc::from([]) } else { search.frontiers[0].ids() };
     assert_eq!(frontier.len(), if roots { 0 } else { 2 });
     let parents = |s: &Search| frontier.iter().map(|&id| stored(s, id)).collect::<Vec<_>>();
     publish(json!({
@@ -88,7 +88,7 @@ fn session(search: &mut Search<'_, '_>) {
     let mut found = [Found::default(), Found::default()];
     let level = Level {
         index: 0,
-        frontier: frontier.clone(),
+        frontier: Frontier::list(frontier.clone()),
         watermarks,
         claim: AtomicUsize::new(frontier.len()),
         cut: AtomicUsize::new(usize::MAX),
@@ -166,7 +166,7 @@ fn session(search: &mut Search<'_, '_>) {
             // V1 pairs still exercise the entire expansion, one parent at a time.
             let part = Level {
                 index: 0,
-                frontier: frontier[..=p].into(),
+                frontier: Frontier::list(frontier[..=p].into()),
                 watermarks: level.watermarks.clone(),
                 claim: AtomicUsize::new(p),
                 cut: AtomicUsize::new(usize::MAX),
@@ -209,7 +209,7 @@ fn session(search: &mut Search<'_, '_>) {
     assert_eq!(input.next().unwrap().unwrap(), "finish");
     search.walk.predicate_log = Some(Vec::new());
     assert!(yields.is_empty());
-    search.keep(&mut found, if roots { None } else { Some(&frontier) });
+    search.keep(&mut found, if roots { None } else { Some(&level.frontier) });
     let rechecks = checks(search, search.walk.predicate_log.clone().unwrap());
     search.walk.predicate_log = None;
     // Snapshot every new id, including rows after a violation. Order only
@@ -293,7 +293,7 @@ pub(super) fn record_barrier(search: &Search, found: &[Found], level: Option<&Le
     ids.sort_by_key(|id| seen.mark(*id));
     for id in ids {
         let pos = position(seen.mark(id));
-        let parent = level.map(|l| search.values(l.frontier[pos[0] as usize]).fields);
+        let parent = level.map(|l| search.values(l.frontier.at(pos[0] as usize)).fields);
         rows.push(json!({"pos": pos, "parent": parent, "state": search.values(id).fields,
                          "issue": issues.remove(&id)}));
     }

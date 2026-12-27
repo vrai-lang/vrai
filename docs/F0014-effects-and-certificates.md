@@ -75,6 +75,30 @@ For both effects and plain traits, a declared `&self` read borrows the current i
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
 
+A client action in experimental f0 can bind the state returned by another
+action, alone or paired with data. Binding the whole state moves every
+instance to the new name. Earlier names can still supply data fields. Only
+the current name can supply an instance, serve as an update base or return
+the state. A move requires all instances back in place. Returning a pair
+moves the state before checking the data, so the second component cannot
+borrow a returned instance.
+
+In a full state literal, Spock checks plain trait moves in field declaration
+order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
+moves `h` before the borrow even though the borrow is written first.
+Shorthand fields follow the same rule. An update with `..base` checks
+explicit fields in written order. Writing `net: self.net` moves a plain
+trait instance immediately, so
+`n: self.net.count()` can precede that field but cannot follow it. Omitted
+fields move last. An effect permits either order for this borrow.
+Calling a method on `self` passes every plain trait field, so each must
+still be live. After a move, the reader only
+allows helpers that cannot reach a handler read. Direct data projections
+remain available. The reader treats each bound action as a possible commit
+and still checks compiled progress.
+A parameterless function returning `self` directly can remain in the file
+if no state method or selected model setting references it.
+
 In experimental f0, an observer can use `enabled` to test a state action or
 an operation on one unkeyed instance. The probe leaves the instance in place.
 An action or step predicate cannot reach this probe through a helper.
@@ -269,6 +293,12 @@ a carrier, and a valid model was refused (rev 2.18).
   at declarations a model reaches by name (`effects/reach.rs`): a carrier or interface type
   named only in an unused function, constant, variant or action is not refused (Josh, Dec 10).
 
+The experimental f0 reader follows names from every model and spec for this check.
+It also treats all state and handler methods, struct fields, derived fields and constant
+initializers as reachable. An unused function, method of another type, constant or
+variant may mention a protected type. Constants still evaluate, so the reader substitutes
+the selected handler inside their type annotations and keeps their initializers.
+
 **Typed check (rev 2.7, `effects/typed.rs`).** The rules above are a walk over syntax, and a
 walk only refuses the forms it knows. Lowering then runs a second check on the IR, by type,
 that accepts only listed forms and refuses everything else. A *tainted* type is a handler or
@@ -296,6 +326,23 @@ The experimental f0 reader allows a state method to read a single handler's fiel
 method names and paths from all such roots in the file, even unused actions. Unrelated
 methods with the same name can therefore cause a refusal. Whole handlers and keyed
 instances remain opaque to this reader.
+
+Linearity holds separately on each path. The JIT and VM share a compiler that may
+store a handler directly in the next state. Reusing that slot requires a single use
+across all paths that run. At a bound call, arguments are evaluated once, but every
+result runs the continuation with the same incoming locals. Unless the callee is
+known to yield at most once, a handler used in the continuation must survive
+[each result](research/handler-choice/README.md), even for a call on a different field.
+
+This optimization also applies to ordinary flattened structs. A live value reserves
+its whole slot range, including nested fields. A later choice arm cannot rely on
+those slots surviving an earlier arm's emission, even when only the later arm
+reads the value. Renames and the handler half of a pair follow the original
+binding. Other struct projections are saved when bound. Within one yield, reads
+of the old receiver (including a pair's result and map reads in later fields)
+must finish before writes to overlapping slots. A map with a key outside its slots
+is held whole beside them. A step that copies the field from the current state
+discards that map along with the rest of the placed value.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and

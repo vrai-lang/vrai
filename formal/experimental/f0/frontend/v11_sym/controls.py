@@ -114,6 +114,7 @@ def ranging(low: tuple[int, int], high: tuple[int, int], e: str, want: str = "tr
 
 # The list under toSet is the result of a comprehension. Its first two members may coincide.
 MINIMUM = "(.op .min [.op .toSet [.list [.var 0, .var 1, .var 0]]])"
+MAXIMUM = "(.op .max [.op .toSet [.list [.var 0, .var 1, .var 0]]])"
 LESS = "[⟨1, [(1, 0), (-1, 1)]⟩]"
 MORE = "[⟨1, [(-1, 0), (1, 1)]⟩]"
 
@@ -166,6 +167,97 @@ CHECKS = [
     ("minimum needs the order", f"yields [] {MINIMUM} (.cell 0)", False),
     ("minimum of an empty set faults", "faults [] (.op .min [.op .toSet [.list []]])", True),
     ("minimum still evaluates a later fault", "faults [] (.op .min [.op .toSet [.list [.var 0, half (int 1) 0]]])", True),
+    ("min of a symbolic list takes its head", "yields [] (.op .min [.list [.var 0, .var 1]]) (.cell 0)", True),
+    ("max of a symbolic list takes its last entry", "yields [] (.op .max [.list [.var 0, .var 1]]) (.cell 1)", True),
+    ("max of an empty list faults", "faults [] (.op .max [.list []])", True),
+    ("maximum keeps the larger second entry", f"yields {LESS} {MAXIMUM} (.cell 1)", True),
+    ("maximum ignores a repeated smaller entry", f"yields {MORE} {MAXIMUM} (.cell 0)", True),
+    ("maximum is not the smaller entry", f"yields {LESS} {MAXIMUM} (.cell 0)", False),
+    ("maximum needs the order", f"yields [] {MAXIMUM} (.cell 0)", False),
+    ("maximum of an empty set faults", "faults [] (.op .max [.op .toSet [.list []]])", True),
+    ("maximum still evaluates a later fault", "faults [] (.op .max [.op .toSet [.list [.var 0, half (int 1) 0]]])", True),
+    ("a maximum need not order the smaller members",
+     "yields [⟨-9, [(1, 0)]⟩, ⟨-9, [(1, 1)]⟩] "
+     "(.op .max [.op .toSet [.list [.var 1, .var 0, int 10]]]) (val 10)", True),
+    # Set intersection, disjointness, subset, count-based emptiness, and map key removal.
+    ("intersection of bit sets with non-nested universes",
+     "gives .inter [some12, .pick [.lit true, .cell 2] (items [2, 4])] (.pick [.cell 1] (items [2]))", True),
+    ("intersection of disjoint bit sets is empty",
+     "gives .inter [some12, .pick [.cell 2] (items [4])] (.pick [] [])", True),
+    ("intersection drops elements excluded by a linear fact",
+     "turns disjointPair .inter [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.pick [.lit false] (items [1]))", True),
+    ("intersection cannot drop overlapping bits without the fact",
+     "turns loose .inter [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.pick [.lit false] (items [1]))", False),
+    ("intersection with a symbolic element keeps it when equal",
+     f"yields {AT_ONE} (.op .inter [.list [int 1, int 2], .op .toSet [.list [.var 0]]]) (.list [val 1])", True),
+    ("intersection with a symbolic element drops it when unequal",
+     "yields [⟨3, [(-1, 0)]⟩] (.op .inter [.list [int 1, int 2], .op .toSet [.list [.var 0]]]) (.list [])", True),
+    ("intersection with an unknown element cannot assume absence",
+     "yields [] (.op .inter [.list [int 1, int 2], .op .toSet [.list [.var 0]]]) (.list [])", False),
+    ("intersection still evaluates a faulting operand",
+     "faults [] (.op .inter [.list [], .op .toSet [.list [half (int 1) 0]]])", True),
+    ("disjoint bit sets by linear exclusion, is_empty",
+     "evals disjointPair [.pick [.cell 0, .cell 2] (items [1, 2]), .pick [.cell 1, .lit false] (items [1, 2])] "
+     "(.op .isEmpty [.op .inter [.var 0, .var 1]]) (.val (.bool true))", True),
+    ("disjoint bit sets by linear exclusion, eq empty",
+     "evals disjointPair [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.op .eq [.op .inter [.var 0, .var 1], .lit (.list [])]) (.val (.bool true))", True),
+    ("disjoint bit sets by linear exclusion, empty eq inter",
+     "evals disjointPair [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.op .eq [.lit (.list []), .op .inter [.var 0, .var 1]]) (.val (.bool true))", True),
+    ("disjoint bit sets by linear exclusion, ne empty",
+     "evals disjointPair [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.op .ne [.op .inter [.var 0, .var 1], .lit (.list [])]) (.val (.bool false))", True),
+    ("overlapping bit sets short-circuit with an undecided sibling",
+     "evals loose [.pick [.cell 0, .lit true] (items [1, 2]), .pick [.cell 1, .lit true] (items [1, 2])] "
+     "(.op .isEmpty [.op .inter [.var 0, .var 1]]) (.val (.bool false))", True),
+    ("overlapping bit sets are not equal to empty",
+     "evals loose [.pick [.cell 0, .lit true] (items [1, 2]), .pick [.cell 1, .lit true] (items [1, 2])] "
+     "(.op .ne [.op .inter [.var 0, .var 1], .lit (.list [])]) (.val (.bool true))", True),
+    ("bit sets without exclusion are not known disjoint",
+     "evals loose [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.op .isEmpty [.op .inter [.var 0, .var 1]]) (.val (.bool true))", False),
+    ("subset of bit sets by linear implication",
+     "turns subsetPair .subset [.pick [.cell 0, .lit false] (items [1, 2]), .pick [.cell 1] (items [1])] "
+     "(.val (.bool true))", True),
+    ("subset fails when a bit lacks its implication",
+     "turns loose .subset [.pick [.cell 0] (items [1]), .pick [.cell 1] (items [1])] "
+     "(.val (.bool true))", False),
+    ("subset short-circuits on a missing witness with an undecided sibling",
+     "turns loose .subset [.pick [.cell 0, .lit true] (items [1, 2]), .pick [.cell 1] (items [1])] "
+     "(.val (.bool false))", True),
+    ("symbolic element subset when equal to a member",
+     f"yields {AT_ONE} (.op .subset [.list [.var 0], .list [int 1, int 2]]) (.val (.bool true))", True),
+    ("symbolic element subset is false when unequal to all members",
+     "yields [⟨3, [(-1, 0)]⟩] (.op .subset [.list [.var 0], .list [int 1, int 2]]) (.val (.bool false))", True),
+    ("symbolic element subset needs bounds",
+     "yields [] (.op .subset [.list [.var 0], .list [int 1, int 2]]) (.val (.bool true))", False),
+    ("bit set with zero count bound is empty",
+     "turns emptyBits .isEmpty [.pick [.cell 0, .cell 1] (items [1, 2])] (.val (.bool true))", True),
+    ("bit set with positive count bound is not empty",
+     "turns nonemptyBits .isEmpty [.pick [.cell 0, .cell 1] (items [1, 2])] (.val (.bool false))", True),
+    ("bit set without count bound is not known empty",
+     "turns loose .isEmpty [.pick [.cell 0, .cell 1] (items [1, 2])] (.val (.bool true))", False),
+    ("map remove drops a concrete key and keeps symbolic values",
+     "yields [] (.op .remove [.list [.con 0 [int 1, .var 0], .con 0 [int 2, .var 1]], int 1]) "
+     "(.list [.con 0 [val 2, .cell 1]])", True),
+    ("map remove does not keep the removed key",
+     "yields [] (.op .remove [.list [.con 0 [int 1, .var 0], .con 0 [int 2, .var 1]], int 1]) "
+     "(.list [.con 0 [val 1, .cell 0], .con 0 [val 2, .cell 1]])", False),
+    ("map remove of a missing key leaves the map unchanged",
+     "yields [] (.op .remove [.list [.con 0 [int 1, .var 0]], int 2]) (.list [.con 0 [val 1, .cell 0]])", True),
+    ("map remove of a symbolic key with bounds",
+     f"yields {AT_ONE} (.op .remove [.list [.con 0 [int 1, .var 1], .con 0 [int 2, int 9]], .var 0]) "
+     "(.list [.con 0 [val 2, val 9]])", True),
+    ("map remove of an unknown key cannot assume absence",
+     "yields [] (.op .remove [.list [.con 0 [int 1, .var 1]], .var 0]) "
+     "(.list [.con 0 [val 1, .cell 1]])", False),
+    ("map remove on a partial map preserves the other entry bit and payload",
+     "turns ⟨[.int, bools], " + AT_ONE + "⟩ .remove "
+     "[.pick [.cell 1, .cell 1] [.con 0 [val 1, .cell 0], .con 0 [val 2, .cell 0]], .cell 0] "
+     "(.pick [.cell 1] [.con 0 [val 2, .cell 0]])", True),
     # Fuel.
     ("literal ite at fuel 2", total("[]", 2, "[]", LITERAL, CONDS), True),
     ("literal ite at fuel 1", total("[]", 1, "[]", LITERAL, CONDS), False),
@@ -304,6 +396,16 @@ CHECKS = [
     ("fault in the last element", "minimum (bool true) [.done (), .done (), .done ()] "
      "[.var 0, .var 1, .call 1 [int 0]]", False),
     ("minimum without fuel for its elements", "minimum (bool true) [.done (), .done ()] (fuel := 4)", False),
+    # A maximum can be attained by either input, including a tie.
+    ("maximum at least the first", "maximum (rel .ge (.var 0) (.var 1)) [.done (), .done ()]", True),
+    ("maximum at least the second", "maximum (rel .ge (.var 0) (.var 2)) [.done (), .done ()]", True),
+    ("maximum strictly above the first", "maximum (rel .gt (.var 0) (.var 1)) [.done (), .done ()]", False),
+    ("missing maximum case", "maximum (bool true) [.done ()]", False),
+    ("extra maximum case", "maximum (bool true) [.done (), .done (), .done ()]", False),
+    ("maximum of an empty set", "maximum (bool true) [] []", False),
+    ("maximum fault in the last element", "maximum (bool true) [.done (), .done (), .done ()] "
+     "[.var 0, .var 1, .call 1 [int 0]]", False),
+    ("maximum without fuel for its elements", "maximum (bool true) [.done (), .done ()] (fuel := 4)", False),
     # An integer of a range with unknown ends.
     ("a pick is at most the last integer", "picked [] (rel .le (.var 0) (.var 2)) (.range (.done ()))", True),
     ("a pick is below the last integer, which skips it", "picked [] (rel .lt (.var 0) (.var 2)) (.range (.done ()))", False),
@@ -458,6 +560,13 @@ CHECKS = [
     ("maps past what the engine goes over",
      "runs (ctx []) [] (maps (many 20) (many 10)) (.maps (.done (.case (.leaf ()))))", False),
     # Frames.
+    ("reuse a quantified hypothesis with symbolic sequence membership and payloads", "maskedHistory", True),
+    ("reuse a quantified hypothesis across an unrelated write",
+     "preserved (int 0) (pair (.list [.con 1 [val 1]]) (val 2))", True),
+    ("a sequence gains an invalid element",
+     "preserved (int 0) (pair (.list [.con 1 [val 1], .con 0 []]) (val 0))", False),
+    ("a match arm reads the changed bound through three binders",
+     "preserved (.op (.proj 1) [.var 3]) (pair (.list [.con 1 [val 1]]) (val 2))", False),
     ("a frame that reads what it shows", "Frame.decides fields shown", True),
     ("a frame that hides what it reads", "Frame.decides fields (frame .any ints)", False),
     ("a frame with a case left out",

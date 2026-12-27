@@ -115,9 +115,12 @@ compared with `--ir`).
 ## Backends
 
 The machine-code and VM backends compile `SeqOf` with the set comprehension's build loop and
-`SumOf` as an add loop; `tests/seq_sum.rs` runs both. The SMT encoder and the GPU backend
-decline programs that use either (`Program::uses_folds`), with an error, rather than
-approximate them. Derived fields are calls, which those backends already handle.
+`SumOf` as an add loop; `tests/seq_sum.rs` runs both. The SMT encoder (F0017) expands sums over finite
+types or a single set with an enumerable element sort or a proven integer interval. It visits
+candidates in order, guards body checks by membership and adds zero for absent candidates.
+The existing 4096 combination budget applies to candidates before filtering. Sequence domains
+and sequence comprehensions remain unsupported in SMT. The GPU backend declines both folds.
+Derived fields are calls, which those backends already handle.
 
 ## Alternatives
 

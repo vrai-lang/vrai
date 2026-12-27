@@ -199,11 +199,11 @@
   },
   "formal/experimental/f0/frontend/v11/V11Admit.lean": {
    "group": "new",
-   "sha256": "d6d7f0e878e40168f9541461a053e7c5abd412e315025d9ebd24a0854043a645"
+   "sha256": "57640654ef1bbd80029adeaecc6f94918305299d673072c38e8a796630cd38e2"
   },
   "formal/experimental/f0/frontend/v11/V11Behavior.lean": {
    "group": "new",
-   "sha256": "64318b835eac14aacc9ee5d6a07c7b701352126725dd977bbfcb0b670423318f"
+   "sha256": "18a128e448c00325a07a9929cf572afa3b3f9184d97bd4de2867aecf16a6a2d1"
   },
   "formal/experimental/f0/frontend/v11/V11Compose.lean": {
    "group": "new",
@@ -219,7 +219,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Elab.lean": {
    "group": "new",
-   "sha256": "196d79150bd656b3fd39c5462720e2065f5d10dd31302f6e2fef37fb6abff4ba"
+   "sha256": "82f43d317f64f031a3ca4979ade165461541e4c76b5c81e37f63c64fb23e2eb4"
   },
   "formal/experimental/f0/frontend/v11/V11FairRefine.lean": {
    "group": "new",
@@ -247,7 +247,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Handle.lean": {
    "group": "new",
-   "sha256": "a3bd8185249cdcb81bcc044d62b8acbdd4a2e2b11dd5e168b559e0061363bcc1"
+   "sha256": "4a09a570ef53a1ac660ebf2c98e4cada0e002695873a928de7b48d890a0bd4a2"
   },
   "formal/experimental/f0/frontend/v11/V11HandleCommit.lean": {
    "group": "new",
@@ -255,11 +255,11 @@
   },
   "formal/experimental/f0/frontend/v11/V11HandleRead.lean": {
    "group": "new",
-   "sha256": "94d9f0e1d09d1dc9ff30ac7c34bafe2f8c5542e7a983b149783db22788b2c7f3"
+   "sha256": "3514a7dad1b0e803295cb73504cbff6c08c1a5c472c5a1737d53f1d3492a107c"
   },
   "formal/experimental/f0/frontend/v11/V11Link.lean": {
    "group": "new",
-   "sha256": "7aa4efdd9d9546491ec83a1c6082caa91951f25a4debae6bfb95ce43ee6a3bae"
+   "sha256": "b80d111160ee88e6699fc173f1ecbcfef28f987a05e219a40a941a33d4ebee15"
   },
   "formal/experimental/f0/frontend/v11/V11LinkImports.lean": {
    "group": "new",
@@ -287,7 +287,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Temporal.lean": {
    "group": "new",
-   "sha256": "3aab7d37ab5c53d36236f36ca30f5c7c8579acb3fa84e1208070ac19df868a7e"
+   "sha256": "fc1850e22469f2914913b92fa5a5303239626452fcaeb5b5fa1bec9fd96932d3"
   },
   "formal/experimental/f0/frontend/v11/V11Value.lean": {
    "group": "new",

@@ -223,6 +223,18 @@ class AttemptReasons(unittest.TestCase):
         self.assertIn("nested binder", reason)
         self.assertIn("State::view", reason)
 
+    def test_a_partial_certificate_keeps_only_a_matching_product_note(self) -> None:
+        result = said("verified-projected", "finite", "properties")
+        closed = dict(position=0, index=0, standing="selected", open=False)
+        remaining = dict(position=0, index=1, standing="selected", open=True)
+        result["behavior"] = dict(properties=[closed, remaining])
+        for entry in (remaining, closed):
+            note = json.dumps(dict(why="product exceeds budget", properties=[entry]))
+            reason = self.line(result, note)["reason"]
+            self.assertEqual("product exceeds budget" in reason, entry["open"])
+            self.assertIn("properties@0[1]", reason)
+            self.assertNotIn("properties@0[0]", reason)
+
     def test_a_ranking_has_a_property_position_instead_of_a_list_of_open_properties(self) -> None:
         result = said("verified-projected", "induction", "rankings", "refines")
         result["ranking"] = dict(position=0, index=1, properties=3, property="responds", helper="answer", fairness=4)
@@ -251,6 +263,31 @@ class AttemptReasons(unittest.TestCase):
             line = json.loads(log.read_text())
             self.assertEqual(line["status"], "unverified")
             self.assertIn("interrupted", line["reason"])
+
+    def test_progress_reports_its_own_failure_and_never_logs_a_stale_success(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        progress = check["progress"]
+        request = REQUEST | dict(progress=dict(constrained=False, properties=1, strong=[False]))
+        previous = said("verified-projected", "induction", "properties", "fairness")
+        stale = dict(status="verified-full", receipt=dict(request="other", statement="ProgressStatementV11.Claim"))
+
+        def selector(lean: Path, lib: Path, job: Path, asked: dict, digest: str) -> dict[str, bytes]:
+            if digest == "open":
+                (job / "progress.log").write_text("reader: a part of a property has no rule\n")
+            else:
+                (job / "audited.json").write_text(json.dumps(stale))
+            return {"request": digest.encode()}
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(progress.__globals__, progress_job=selector):
+            log = Path(tmp) / "attempts.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                self.assertIs(progress(Path("lean"), Path(tmp), request, "open", previous), previous)
+                with self.assertRaisesRegex(check["Refusal"], "stale receipt"):
+                    progress(Path("lean"), Path(tmp), request, "stale", previous)
+            rows = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual([row["reason"] for row in rows], ["reader: a part of a property has no rule", "stale receipt"])
+            for row in rows:
+                self.assertEqual((row["route"], row["status"], row["statement"]), ("progress", "unverified", "-"))
 
     def test_completed_attempts_keep_their_existing_reason(self) -> None:
         for status in ("verified-full", "verified-full-constrained", "refuted", "assumptions-checked"):

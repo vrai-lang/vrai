@@ -208,9 +208,17 @@ structure World where
   /-- The struct of the state, and the action that makes the first one. -/
   owner : String
   init : String
+  /-- State fields in declaration order, including data between slots. -/
+  stateFields : List String
   slots : List Slot
   /-- The actions of the state. -/
   actions : List String
+  /-- Client actions returning the next state with a separate value. -/
+  paired : List String
+  /-- This method and every method it can reach avoid handler fields. -/
+  dataOnly : String → Bool
+  /-- No state method or model setting names this method. -/
+  unreferenced : String → Bool
   /-- The functions of the state that a model of the file lists in `step_properties` or
   `step_constraints`. -/
   steps : List String
@@ -218,6 +226,8 @@ structure World where
   observers : List String
   /-- Actions that no setting or function of this model can reach. -/
   unused : List String
+  /-- Outside declarations whose types no model or spec can reach. -/
+  dormant : List String
   /-- Whether a named choice domain is known to contain a value in this model. -/
   inhabited : TypeExpr → Bool
 
@@ -354,6 +364,10 @@ structure Held where
   home : Option Home
 
 structure Walk where
+  /-- The latest name owns the state. Older names can still project data. -/
+  states : List String := []
+  /-- The state has moved into a return value, leaving no current owner. -/
+  returned : Bool := false
   held : List Held := []
   /-- Locals whose instance has moved on. -/
   spent : List String := []
@@ -365,13 +379,19 @@ structure Walk where
   ownership and the static restrictions on guards still apply. -/
   unused : Bool := false
 
-def Walk.hidden (s : Walk) : List String := s.held.map (·.name) ++ s.spent
+def Walk.hidden (s : Walk) : List String := s.held.map (·.name) ++ s.spent ++ s.states
+
+def Walk.current (s : Walk) : Expr → Bool
+  | .mk .selfValue _ => !s.returned && s.states.isEmpty
+  | .mk (.path ⟨[x], _⟩) _ => !s.returned && s.states.head? == some x.text
+  | _ => false
 
 /-- Only the current instance can be borrowed. After a move it is the returned
 local, never the original field or an earlier local. -/
 def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option TraitMethod := do
   let effect ← match r with
-    | .mk (.field (.mk .selfValue _) f) _ => do
+    | .mk (.field base f) _ => do
+      guard (s.current base)
       let slot ← w.slot? f.text
       guard (slot.key.isNone && !s.taken.any (·.1 == f.text))
       pure slot.effect
@@ -401,6 +421,17 @@ def Walk.reads (w : World) (s : Walk) (observer : Bool) : Nat → Node → Bool
         [.mk none (.mk (.method r m args) _)]) _) =>
       if f.text == "enabled" then observer && w.probe m.text r && args.all (descend ∘ ofArg)
       else w.pure s.hidden x && (parts x).all descend
+    | .expr (.mk (.field (.mk (.path ⟨[y], _⟩) _) f) _) =>
+      if s.states.contains y.text then (w.slot? f.text).isNone
+      else w.pure s.hidden x && (parts x).all descend
+    | .expr (.mk (.method (r@(.mk .selfValue _)) m _) _) =>
+      -- Passing self also passes every plain trait field, even when
+      -- the helper only projects data. Spock checks these at the call.
+      let traitsLive := w.slots.all fun slot =>
+        (w.plainTrait? slot.effect).isNone ||
+          (s.current r && !s.taken.any (·.1 == slot.field))
+      w.pure s.hidden x && ((s.current r && s.taken.isEmpty) ||
+        (traitsLive && w.dataOnly m.text)) && (parts x).all descend
     | .expr (.mk (.method r m args) _) =>
       match s.borrow? w r m.text with
       | some method =>
@@ -416,6 +447,7 @@ def Walk.pure (w : World) (s : Walk) (what : String) (x : Node) : Check Unit :=
 /-- Bind a name to something that is no instance. It may not hide an instance that is still held, nor a key
 to which one has to go back, and no source name begins with `?`. -/
 def Walk.bind (s : Walk) (x : String) : Check Walk := do
+  ensure (!s.states.contains x) s!"{x} already names a state"
   ensure (!s.held.any (·.name == x)) s!"{x} hides an instance"
   ensure (!s.taken.any (·.2 == some x)) s!"{x} hides the key of an instance"
   ensure (x.toList.head? != some '?' && x != "self") s!"name {x}"
@@ -464,16 +496,18 @@ def Walk.receiver (w : World) (s : Walk) : Expr → Check (Option (String × Opt
       let (h, s) ← s.use x.text
       return some (h.effect, h.home, s)
     else return none
-  | .mk (.field (.mk .selfValue _) f) _ => match w.slot? f.text with
+  | .mk (.field base f) _ => match w.slot? f.text with
     | none => return none
     | some slot => do
+      if !s.current base then return none
       ensure slot.key.isNone s!"{f.text} has one instance for each key"
       ensure (!s.taken.any (·.1 == f.text)) s!"the instance of {f.text} is used twice"
       let home := (f.text, none)
       return some (slot.effect, some home, { s with taken := home :: s.taken })
-  | .mk (.index (.mk (.field (.mk .selfValue _) f) _) k) _ => match w.slot? f.text with
+  | .mk (.index (.mk (.field base f) _) k) _ => match w.slot? f.text with
     | none => return none
     | some slot => do
+      if !s.current base then return none
       ensure slot.key.isSome s!"{f.text} has no keys"
       ensure (!s.taken.any (·.1 == f.text)) s!"an instance of {f.text} is used twice"
       let some x := local? k | throw s!"the key of {f.text} is no name"
@@ -487,6 +521,14 @@ def World.maker? (w : World) : Expr → Option (String × Ident × List Arg)
   | .mk (.call (.mk (.path ⟨[i, c], _⟩) _) xs) _ =>
     if w.effects.any (·.name == i.text) then some (i.text, c, xs) else none
   | _ => none
+
+/-- Move a complete state, never a state whose instance is still in hand. -/
+def Walk.moveState (s : Walk) (p : Pattern) : Check Walk := do
+  ensure (s.held.isEmpty && s.taken.isEmpty) "a step while an instance is out"
+  let some x := name? p | throw "a state needs a name"
+  ensure (!s.spent.contains x) s!"{x} already names an instance"
+  let s ← s.bind x
+  return { s with states := x :: s.states }
 
 private def nonemptyLiteral : Expr → Bool
   | .mk (.set (_ :: _)) _ => true
@@ -503,6 +545,9 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
     s.pure w "a pattern" (.pattern p)
     (written deep p).foldlM Walk.bind s
   | .let_ p t e _ => do
+    if !init && s.current e then
+      ensure t.isNone "the type of a state"
+      return ← s.moveState p
     if let some (effect, c, xs) := w.maker? e then
       ensure (init && t.isNone) "a constructor outside init"
       let some op := w.op? effect c.text | throw s!"{effect} has no {c.text}"
@@ -511,6 +556,16 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
       let some x := name? p | throw "a constructor's result binds a name"
       return ← s.hold ⟨x, effect, none⟩
     if let .mk (.method r m xs) _ := e then
+      if !init && s.current r && w.actions.contains m.text then
+        ensure (m.text != w.init && t.isNone) "a state action"
+        for .mk _ x in xs do s.pure w "an argument" (.expr x)
+        let s := { s with after := true }
+        if w.paired.contains m.text then
+          let .mk (.tuple [p, q]) _ := p | throw "the action returns two values"
+          let some ys := irrefutable deep q | throw "a partial match after an action"
+          ensure (distinct ys) "a name bound twice"
+          return ← ys.foldlM Walk.bind (← s.moveState p)
+        return ← s.moveState p
       if let some read := s.borrow? w r m.text then
         let some ys := irrefutable deep p | throw "a let with a partial pattern"
         if let some t := t then s.pure w "a type" (.type t)
@@ -567,7 +622,8 @@ def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
     let some h := s.held.find? (·.name == x) | throw s!"{x} holds no instance"
     if h.home.isNone && h.effect == slot.effect then return (← s.use x).2
     put x none
-  | some _, .mk (.method (.mk (.field (.mk .selfValue _) f) _) u [.mk _ k, .mk _ h]) _ => do
+  | some _, .mk (.method (.mk (.field base f) _) u [.mk _ k, .mk _ h]) _ => do
+    ensure (s.current base) "a stale state"
     let (some k, some x) := (local? k, local? h) | throw s!"{slot.field} takes an instance"
     ensure (f.text == slot.field && u.text == "update") s!"another field in {slot.field}"
     put x (some k)
@@ -586,18 +642,28 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
   ensure (distinct (fs.map (·.1.text))) "a field given twice"
   ensure (match base with
     | none => init
-    | some (.mk .selfValue _) => !init
-    | _ => false) "a step changes self, and init does not"
+    | some r => !init && s.current r) "a step changes self, and init does not"
+  -- Spock checks plain trait moves on the lowered expression. A full
+  -- literal is positional there, but an update retains written order.
+  -- The effect-only source walk checks the fields as written.
+  let fields ← if base.isNone && w.slots.any (fun slot => (w.plainTrait? slot.effect).isSome) then do
+      ensure (fs.length == w.stateFields.length) "a state literal needs every field"
+      w.stateFields.mapM fun name => do
+        let some field := fs.find? (·.1.text == name) | throw s!"missing field {name}"
+        return field
+    else Pure.pure fs
   let mut s := s
-  for (f, e) in fs do
+  for (f, e) in fields do
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
     | some slot =>
-      -- Explicitly carrying a field forward is the same as omitting it
-      -- from an update. This also covers a whole map of keyed instances.
-      if let .mk (.field (.mk .selfValue _) src) _ := value then
-        ensure (!init && src.text == slot.field) s!"{slot.field} takes an instance"
+      if let .mk (.field r src) _ := value then
+        ensure (!init && s.current r && src.text == slot.field) s!"{slot.field} takes an instance"
         ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
+        -- A plain trait moves at its explicit field, before later fields
+        -- are checked. Omitted fields move last. Effects allow this borrow.
+        if (w.plainTrait? slot.effect).isSome then
+          s := { s with taken := (slot.field, none) :: s.taken }
       else s ← s.give slot value
     | none => s.pure w "a field" (.expr value)
   for slot in w.slots do
@@ -606,24 +672,29 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
       ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
   ensure s.held.isEmpty "an instance is dropped"
 
+/-- Every successful path transfers all instances to the result. Only the
+names in scope on entry survive the branch, all as former owners. -/
+def Walk.transferred (s : Walk) : Walk :=
+  { s with returned := true, held := [], spent := s.held.map (·.name) ++ s.spent }
+
 /-- What a step ends with. Each branch is a path of its own. -/
-def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
+def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Walk
   | 0, _, _ => throw "depth"
-  | n + 1, s, .mk k _ =>
+  | n + 1, s, .mk k loc => do
     let block := fun (s : Walk) => fun
-      | Block.mk ss e _ => do Walk.tail w init n (← ss.foldlM (Walk.stmt w init) s) e
+      | Block.mk ss e _ => do discard <| Walk.tail w init n (← ss.foldlM (Walk.stmt w init) s) e
     let idle := ensure (!init && s.held.isEmpty && s.taken.isEmpty) "a step while an instance is out"
     match k with
     | .block b => block s b
     | .if_ c t (some e) => do
       s.pure w "a condition" (.expr c)
       block s t
-      Walk.tail w init n s e
+      discard <| Walk.tail w init n s e
     | .match_ e as => do
       s.pure w "a match" (.expr e)
       for .mk p b _ in as do
         s.pure w "a pattern" (.pattern p)
-        Walk.tail w init n (← (written deep p).foldlM Walk.bind s) b
+        discard <| Walk.tail w init n (← (written deep p).foldlM Walk.bind s) b
     | .any bs body => do
       -- Match Spock's restriction on set syntax. For named types, also
       -- discharge the dynamic commit check before erasing the effect.
@@ -640,15 +711,22 @@ def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Unit
       match body with
       | .arms es => do
         ensure (!es.isEmpty) "a choice of nothing"
-        for e in es do Walk.tail w init n s e
+        for e in es do discard <| Walk.tail w init n s e
       | .block b => block s b
-    | .method (.mk .selfValue _) m xs => do
-      ensure (w.actions.contains m.text && m.text != w.init) s!"{m.text} is no step"
+    | .tuple [state, value] => do
+      ensure (!init) "init returns a pair"
+      let moved ← Walk.tail w init n s state
+      moved.pure w "an action result" (.expr value)
+    | .method r m xs => do
+      ensure (s.current r && w.actions.contains m.text && m.text != w.init) s!"{m.text} is no step"
       idle
       for .mk _ x in xs do s.pure w "an argument" (.expr x)
-    | .selfValue => idle
+    | .selfValue | .path _ => do
+      ensure (s.current (.mk k loc)) "a step gives a state"
+      idle
     | .struct p ts fs base => s.finish w init p ts fs base
     | _ => throw "a step gives a state"
+    return s.transferred
 
 /-! ## The whole file -/
 
@@ -712,6 +790,60 @@ def World.formula (w : World) : Nat → Node → Bool
 
 def ofDecls (fs : List FieldDecl) : List Node := fs.map (.type ·.ty)
 
+def ofType (t : TypeItem) : List Node := match t.def_ with
+  | .atoms => []
+  | .alias t => [.type t]
+  | .variant cs => cs.flatMap fun c => match c.payload with
+    | .none => []
+    | .positional ts => ts.map .type
+    | .named fs => ofDecls fs
+
+def entryNodes : ModelEntry → List Node
+  | .set _ e _ => [.expr e]
+  | .const x e s => [.expr (.mk (.path ⟨[x], s⟩) s), .expr e]
+  | .atoms x _ s => [.type (.mk (.path ⟨[x], s⟩ []) s)]
+  | .type p ts t s => [.type (.mk (.path p ts) s), .type t]
+  | .spec p s => [.expr (.mk (.path p) s)]
+  | .refines rs s => rs.flatMap fun r => [.expr (.mk (.path r.spec) s), .expr (.mk (.path r.map) s)]
+
+/-- F0014 rev 2.12. Follow references from every model and spec. Keep the state,
+handlers, field types and constant initializers as roots too. A method name reaches
+every owner, a constructor reaches its variant and an incomplete walk excuses nothing. -/
+def dormantOf (items : List Item) (owner : String) (handlers : List String) : List String := Id.run do
+  let mut roots : List Node := []
+  let mut pending : List (String × List Node) := []
+  let mut constructors : List (String × List String) := []
+  for item in items do
+    match item with
+    | .model m => roots := m.entries.flatMap entryNodes ++ roots
+    | .spec s => roots := s.entries.flatMap entryNodes ++ roots
+    | .struct s => roots := ofDecls s.fields ++ s.derived.flatMap ofFn ++ roots
+    | .trait t =>
+      roots := t.laws.flatMap ofFn ++ roots
+      for m in t.items do roots := m.params.map ofParam ++ .type m.ret :: roots
+    | .impl i =>
+      roots := (i.tyArgs ++ i.traitArgs).map Node.type ++ roots
+      for f in i.items do
+        if i.traitPath.isSome || i.ty.text == owner || handlers.contains i.ty.text then
+          roots := ofFn f ++ roots
+        else
+          pending := (f.name.text, .type (.mk (.path ⟨[i.ty], i.span⟩ []) i.span) :: ofFn f) :: pending
+    | .fn f => pending := (f.name.text, ofFn f) :: pending
+    | .const c =>
+      roots := c.value.toList.map Node.expr ++ roots
+      pending := (c.name.text, [.type c.ty]) :: pending
+    | .type t =>
+      pending := (t.name.text, ofType t) :: pending
+      if let .variant cs := t.def_ then
+        for c in cs do constructors := (c.name.text, [t.name.text]) :: constructors
+    | .test _ | .use _ | .interface _ => pure ()
+  let some refs := roots.mapM (references deep) | return []
+  let some edges := pending.mapM (fun (x, ns) => do
+    let names ← ns.mapM (references deep)
+    pure (x, names.flatten)) | return []
+  let edges := constructors ++ edges
+  return unreached (edges.length + 1) refs.flatten edges
+
 /-- The name of the second state, if `f` is `fn(self, next: State) -> Bool` and a model lists it as a step
 predicate. No other function takes a second state. -/
 def World.second? (w : World) (f : FnItem) : Option String :=
@@ -730,6 +862,10 @@ def World.client (w : World) (f : FnItem) : Check Unit := do
   for p in f.params do s.pure w s!"a parameter of {x}" (ofParam p)
   match f.kind with
   | .fn => do
+    -- An unused identity has no call at which a handler can escape.
+    if f.selfParam.isSome && f.params.isEmpty &&
+        (plain? f.ret == some w.owner || plain? f.ret == some "Self") && w.unreferenced x then
+      if let .mk [] (.mk .selfValue _) _ := f.body then return
     s.pure w x (.type f.ret)
     if f.selfParam.isSome && w.observers.contains x then
       ensure ((ofBlock f.body).all (s.reads w true deep)) s!"{x} reads a handler, a state or an action"
@@ -741,7 +877,13 @@ def World.client (w : World) (f : FnItem) : Check Unit := do
   | .action => do
     let init := x == w.init
     ensure (f.selfParam.isSome != init && f.selfParam.all (·.mode == .move)) s!"signature of {x}"
-    ensure (plain? f.ret == some "Self" || plain? f.ret == some w.owner) s!"signature of {x}"
+    let state ← match f.ret with
+      | .mk (.tuple [t, value]) _ => do
+        ensure (!init) "init returns a pair"
+        s.pure w "an action result" (.type value)
+        Pure.pure t
+      | t => Pure.pure t
+    ensure (plain? state == some "Self" || plain? state == some w.owner) s!"signature of {x}"
     match Walk.tail w init deep { s with unused := w.unused.contains x } (.mk (.block f.body) f.span) with
     | .ok _ => return
     | .error e => throw s!"{x}: {e}"
@@ -756,14 +898,9 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
       | .set _ e _ | .const _ e _ => [.expr e]
       | _ => []
   | .interface i => throw s!"interface {i.name.text}"
-  | .const c => clean c.name.text w.outside (.type c.ty :: c.value.toList.map .expr)
-  | .type t => clean t.name.text w.outside <| match t.def_ with
-    | .atoms => []
-    | .alias t => [.type t]
-    | .variant cs => cs.flatMap fun c => match c.payload with
-      | .none => []
-      | .positional ts => ts.map .type
-      | .named fs => ofDecls fs
+  | .const c => clean c.name.text w.outside <| c.value.toList.map .expr ++
+      if w.dormant.contains c.name.text then [] else [.type c.ty]
+  | .type t => unless w.dormant.contains t.name.text do clean t.name.text w.outside (ofType t)
   | .trait t => clean t.name.text (fun x => w.outside x && !(names x).contains "Self") <|
       t.items.flatMap fun m => m.params.map ofParam ++
         if m.selfParam.any (·.mode == .borrow) then [.type m.ret]
@@ -800,9 +937,11 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
           b.handler == i.ty.text && w.traits.any fun t =>
             t.name.text == b.effect && (t.keyword == .trait || t.items.any (·.isSpec)))
           s!"inherent methods beside a trait or spec read on {i.ty.text}"
-        clean i.ty.text (if w.handlers.contains i.ty.text then w.inside i.ty.text else w.outside)
-          (i.items.flatMap ofFn)
-  | .fn f => clean f.name.text w.outside (ofFn f)
+        if w.handlers.contains i.ty.text then
+          clean i.ty.text (w.inside i.ty.text) (i.items.flatMap ofFn)
+        else
+          clean i.ty.text w.outside ((i.items.filter (!w.dormant.contains ·.name.text)).flatMap ofFn)
+  | .fn f => unless w.dormant.contains f.name.text do clean f.name.text w.outside (ofFn f)
 
 def isBinding : ModelEntry → Bool
   | .type .. => true
@@ -883,14 +1022,35 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let slots := state.fields.filterMap slotOf
   ensure (slots.all fun s => traits.any fun t =>
     t.name.text == s.effect && (s.key.isNone || t.keyword == .effect)) "a field of no effect"
-  ensure (distinct (state.fields.map (·.name.text))) "a field declared twice"
+  let stateFields := state.fields.map (·.name.text)
+  ensure (distinct stateFields) "a field declared twice"
   let methods := items.flatMap fun
     | .impl i => if i.traitPath.isNone && i.ty.text == owner then i.items else []
     | _ => []
   let actions := (methods.filter (·.kind == .action)).map (·.name.text)
   let steps := stepsOf owner items
   return {
-    effects, handlers, single, bindings, owner, init, slots, actions, steps
+    effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
+    paired := methods.filterMap fun f => match f.kind, f.ret with
+      | .action, .mk (.tuple [_, _]) _ => some f.name.text
+      | _, _ => none
+    dataOnly := fun name =>
+      -- Reuse the conservative call graph. Even an indirect read of a
+      -- handler requires an intact receiver.
+      let outside := observersOf methods [name]
+      let data := fun
+        | Node.expr (.mk (.field (.mk .selfValue _) f) _) => !slots.any (·.field == f.text)
+        | _ => true
+      methods.any (·.name.text == name) && methods.all fun f =>
+        outside.contains f.name.text || (ofFn f).all (every data deep)
+    unreferenced := fun name =>
+      let nodes := methods.flatMap ofFn ++ x.entries.flatMap fun
+        | .set _ e _ | .const _ e _ => [Node.expr e]
+        | _ => []
+      let maps := x.entries.flatMap fun
+        | .refines rs _ => rs.flatMap fun r => texts r.map
+        | _ => []
+      !maps.contains name && nodes.all fun node => (references deep node).any fun ns => !ns.contains name
     traits
     plainImpls := impls.filterMap fun
       | ([t], h) => if single.contains h && traits.any (fun x => x.name.text == t && x.keyword == .trait)
@@ -898,6 +1058,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
       | _ => none
     observers := observersOf methods (actions ++ steps)
     unused := unusedActions methods x.entries
+    dormant := dormantOf items owner handlers
     inhabited := inhabitedDomain items x.entries }
 
 /-! ## The substitution -/
@@ -907,11 +1068,17 @@ def pairName : String := "?t"
 
 def World.place (w : World) (effect : String) : String := (w.handler? effect).getD effect
 
-def World.fieldType (w : World) : TypeExpr → TypeExpr
-  | .mk (.anyTrait ⟨[x], a⟩ []) s => .mk (.path ⟨[{ x with text := w.place x.text }], a⟩ []) s
-  | .mk (.path c [k, .mk (.anyTrait ⟨[x], a⟩ []) s]) u =>
-    .mk (.path c [k, .mk (.path ⟨[{ x with text := w.place x.text }], a⟩ []) s]) u
-  | t => t
+/-- State fields and constant annotations are read eagerly. Resolve a bound
+instance also inside collection and tuple types. Leave unknown types to the reader. -/
+def World.fieldType (w : World) : Nat → TypeExpr → TypeExpr
+  | 0, t => t
+  | n + 1, .mk (.path p ts) s => .mk (.path p (ts.map (w.fieldType n))) s
+  | n + 1, .mk (.tuple ts) s => .mk (.tuple (ts.map (w.fieldType n))) s
+  | _ + 1, t@(.mk (.anyTrait ⟨[x], a⟩ []) s) =>
+    match w.handler? x.text with
+    | some h => .mk (.path ⟨[{ x with text := h }], a⟩ []) s
+    | none => t
+  | _ + 1, t => t
 
 /-- `I::new(..)` becomes `H::new(..)`. -/
 def World.maker (w : World) : Expr → Expr
@@ -920,7 +1087,7 @@ def World.maker (w : World) : Expr → Expr
   | e => e
 
 def World.returnsPair (w : World) (op : String) : Bool :=
-  w.effects.any fun e => (w.op? e.name op).any (·.pair)
+  w.paired.contains op || w.effects.any fun e => (w.op? e.name op).any (·.pair)
 
 /-- An action's result binds one name. So `let (h, r) = x.op(..);` binds the pair, and then takes it apart
 with a match that covers every pair. -/
@@ -957,8 +1124,9 @@ model does not bind stays as well, and no step reaches it. The linker of a file 
 `impl I for H`, so that one also stops being about the effect. -/
 def World.image (w : World) (m : String) : Item → Option Item
   | .trait _ => none
+  | .const c => some (.const { c with ty := w.fieldType deep c.ty })
   | .struct s => some <| .struct <| if s.name.text == w.owner then
-      { s with fields := s.fields.map fun f => { f with ty := w.fieldType f.ty } } else s
+      { s with fields := s.fields.map fun f => { f with ty := w.fieldType deep f.ty } } else s
   | .impl i => some <| .impl <| match i.traitPath with
     | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
         w.single.contains i.ty.text then

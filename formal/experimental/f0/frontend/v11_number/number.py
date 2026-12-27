@@ -45,9 +45,8 @@ set_option maxRecDepth 65536
 open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
 """
 CERTIFICATES = {
-    "safe": {"hint": "Hint", "startFrames": "List Frame", "start": "Cert Landing", "startSubs": "Subs Landing",
-             "pick": "List Pick", "step": "StepCert"},
-    "steps": {"tablePick": "List Pick", "table": "Cert Landing", "tableSubs": "Subs Landing", "edges": "EdgeCert"},
+    "safe": {"hint": "Hint", "startFrames": "List Frame", "start": "List StartPiece", "step": "StepCert"},
+    "steps": {"table": "List StartPiece", "edges": "EdgeCert"},
     "violation": {"trace": "List Sv", "failure": "SourceSem.Failure", "cases": "Case Unit"},
 }
 KINDS = {0: "step_fault", 2: "invariant", 3: "deadlock"}  # what the engine calls a failure, by its place in the type
@@ -94,6 +93,7 @@ class Result:
     derived: int = 0  # how many predicates of the invariant come from `init`, and not from the author
     cpu: float = 0.0
     peak: float = 0.0
+    binder_gap: bool = False  # writer exit 4: readC refused a number in this interval
 
 
 class Lab:
@@ -138,7 +138,7 @@ class Lab:
         wrote = self.process(["-s65536", "--run", self.out / "write.lean", "graph.json", request.model, request.constant,
                               str(request.lo), str(request.hi), "cert.json", *required(work, request.model)], work, work / "write.log")
         if wrote.code:
-            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak)
+            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak, binder_gap=wrote.code == 4)
         cert = json.loads((work / "cert.json").read_text())
         counted, spent = "edges" in cert, 0.0
         proof = self.compile("Proof", proof_of(request, cert["outcome"], counted), work, work / "Proof.olean")
@@ -228,9 +228,9 @@ def proof_of(request: Request, outcome: str, counted: bool = False) -> str:
 count_lift {what}
 {data}{quoted(CERTIFICATES["steps"])}noncomputable def judged : Hint := {{ hint with steps := r.table.judging.prog }}
 theorem shaped : (r.lifted.shaped && (r.table.shaped && r.table.judges r.properties)) = true := kernel_rfl%
-theorem starts : Number.startCheck r.lifted judged {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
+theorem starts : Number.startChecks r.lifted judged {request.hi} startFrames {request.lo} start = true := kernel_rfl%
 theorem steps : stepCheck r.lifted.wrapped judged step = true := kernel_rfl%
-theorem tabled : Number.startCheck r.table anything {request.lo} {request.hi} [] table tableSubs tablePick = true := kernel_rfl%
+theorem tabled : Number.startChecks r.table anything {request.hi} [] {request.lo} table = true := kernel_rfl%
 theorem followed : edgeCheck r.lifted.wrapped judged (r.table.overPairs r.properties) edges = true := kernel_rfl%
 theorem safe : ∀ n, {request.lo} ≤ n → n ≤ {request.hi} → Count.SafeFor r.context r.start n :=
   safe_for r.matched shaped starts steps tabled rfl followed
@@ -239,7 +239,7 @@ theorem result : type_of% (r.claimed safe) := r.claimed safe
 """
     shared = "domain r.owned r.once r.reads r.lifts r.described covers shaped rfl assumed"
     if outcome == "safe":
-        body = f"""theorem starts : Number.startCheck r.lifted hint {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
+        body = f"""theorem starts : Number.startChecks r.lifted hint {request.hi} startFrames {request.lo} start = true := kernel_rfl%
 theorem steps : stepCheck r.lifted.wrapped hint step = true := kernel_rfl%
 theorem result : {statement(request, outcome)} :=
   safe_claim {shared} starts steps
@@ -249,7 +249,7 @@ theorem result : {statement(request, outcome)} :=
 theorem result : {statement(request, outcome)} :=
   loss_claim {shared} lost
 """
-    return HEADER + f"""number_read r "graph.json" "{request.model}" "{request.constant}"
+    return HEADER + f"""number_read r "graph.json" "{request.model}" "{request.constant}" {request.lo} {request.hi}
 theorem domain : domainOk {request.lo} {request.hi} = true := kernel_rfl%
 theorem shaped : r.lifted.shaped = true := kernel_rfl%
 theorem covers : r.lifted.base.scope = r.coverage := kernel_rfl%
@@ -332,8 +332,72 @@ def changed(lab: Lab, name: str, request: Request, old: str, new: str) -> Reques
     return Request(path, request.model, request.constant, request.lo, request.hi)
 
 
+def recursion_controls(lab: Lab) -> None:
+    """A recursive initializer may be valid for some arguments and miss its base for others."""
+    source = lab.out / "Recursive.spock"
+    source.write_text(TWIN.replace("struct Twin", """fn descend(n: Int) -> Set<Int> {
+    if n == 2 { {n} } else { descend(n - 2) }
+}
+
+struct Twin""").replace("Twin { left: STOCK }", "any x in descend(STOCK) { Twin { left: x } }"))
+    for start in (0, 5):
+        bad = lab.attempt(f"miss{start}", Request(source, "lost_unit", "STOCK", start, TOP))
+        need(bad.outcome == "open" and f"init at STOCK={start}:" in bad.said and "cannot reach base 2" in bad.said,
+             f"unreachable recursion base at {start}: {bad.said[:300]}")
+    # Keep the recursive argument concrete while the model's separate stock varies.
+    finite = changed(lab, "Finite", Request(source, "lost_unit", "STOCK", 0, TOP),
+                     "descend(STOCK) { Twin { left: x }", "descend(6) { Twin { left: STOCK }")
+    good = lab.attempt("reachesBase", finite)
+    need(good.outcome == "safe", f"recursion reaches its base after two calls: {good.said[:300]}")
+
+
+def binder_controls(lab: Lab) -> None:
+    """The same oversized probe can rule out a full interval but not a smaller one."""
+    source = Path("spock/specs/barrier.spock")
+    wide = lab.attempt("wideBinder", Request(source, "six", "N", 1, TOP))
+    need(wide.outcome == "open" and "binder budget at N=" in wide.said and wide.binder_gap,
+         f"missing in-domain reader refusal: {wide.said}")
+    small = lab.attempt("smallBinder", Request(source, "six", "N", 1, 16777216))
+    need(small.outcome == "open" and not small.binder_gap,
+         f"an out-of-domain probe blocked the count proof: {small.said}")
+
+
+def trace_controls(lab: Lab) -> None:
+    """A nonlinear sibling of a failing state need not occur in its proof."""
+    source = lab.out / "Branch.spock"
+    source.write_text("""const N: Int;
+struct State { x: Int, n: Int }
+
+impl State {
+    action init() -> State { State { x: 0, n: N } }
+    action next(self) -> State {
+        if self.x == 0 {
+            any { Self { ..self, x: 1 }, Self { ..self, x: 2 } }
+        } else {
+            if self.x == 1 { Self { ..self, x: self.n * self.n } } else { self }
+        }
+    }
+    fn ok(self) -> Bool { self.x != 2 || self.n == 0 }
+}
+
+model branch {
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}
+""")
+    loss = lab.attempt("sibling", Request(source, "branch", "N", 1, 1000))
+    need(loss.outcome == "violation" and loss.cert["length"] == 2, f"missed the direct loss: {loss.said}")
+    mixed = lab.attempt("mixed", Request(source, "branch", "N", 0, 1000))
+    need(mixed.outcome == "open", f"a sample became a uniform result: {mixed.outcome}")
+
+
 def controls(lab: Lab) -> None:
     """What must not be proved. First by the search, and then by the kernel, which is given a good certificate for something else."""
+    trace_controls(lab)
+    binder_controls(lab)
+    recursion_controls(lab)
     wide = {"a loss from 0": Request(STOCK, "lost_unit", "STOCK", 0, TOP),
             "no place at all": Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP),
             "an open door for two": Request(MUSEUM, "open_door", "CAPACITY", 2, TOP),
@@ -341,6 +405,21 @@ def controls(lab: Lab) -> None:
             "a negative stock": Request(STOCK, "conserved", "STOCK", -1, TOP),
             "a can for no beans": Request(BEANS.source, "hundred_beans", "MAX_BEAN_COUNT", 0, MOST),
             "a can whose beans no Int counts": Request(BEANS.source, "hundred_beans", "MAX_BEAN_COUNT", 1, MOST + 1)}
+    paths = HERE / "initial_paths.spock"
+    selected = Request(paths, "selected", "SIZE", 0, TOP)
+    padded = Request(paths, "padded", "SIZE", 0, 1)
+    missing = Request(paths, "missing", "SIZE", 0, TOP)
+    wide["a start at both ends but none at 1"] = missing
+    maps = HERE / "map_values.spock"
+    bounded = Request(maps, "bounded", "LIMIT", 0, 3)
+    missed = Request(maps, "missed", "LIMIT", 0, 3)
+    wide["the first map passes but another map fails"] = missed
+    over = Request(maps, "bounded", "LIMIT", 0, TOP)
+    wide["the map product exceeds the set budget"] = over
+    for name, request in (("selected", selected), ("padded", padded), ("bounded", bounded)):
+        result = lab.attempt(name, request)
+        need(result.outcome == "safe" and result.omitted == "-", f"{request}: {result.outcome} {result.omitted}\n{result.said}")
+        print(f"safe     {request}", flush=True)
     weak = {"a false invariant": ("Weak", WHOLE, "{ self.free >= 0 && self.held >= 0 }", "{ self.free >= 1 && self.held >= 0 }"),
             "an invariant that is not inductive": ("Loose", WHOLE, "inductive = [State::conservation, State::nonnegative];",
                                                    "inductive = [State::within_stock];"),
@@ -371,7 +450,11 @@ def controls(lab: Lab) -> None:
     for what, name, request in requests:
         result = lab.attempt(name, request)
         need(result.outcome == "open", f"{what}: {result.outcome}")
+        if request == over:
+            need("exceed the map set budget" in result.said, result.said)
         print(f"refused  {what}: {' '.join(result.said.split('init requires:')[-1].split())[:400]}", flush=True)
+
+    half_open_controls(lab)
 
     # A step to an equal state owes no step property, however the source writes that state.
     idle = changed(lab, "Idle", BEANS, "== 1;\n        self\n", "== 1;\n        Self { ..self }\n")
@@ -383,9 +466,16 @@ def controls(lab: Lab) -> None:
     good = {"safe": lab.out / "whole", "tickets": lab.out / "tickets", "loss": lab.out / "loss", "beans": lab.out / "beans"}
     for name, request in zip(good.values(), (WHOLE, TICKETS, LOST, BEANS)):
         need(lab.attempt(name.name, request).outcome != "open", f"{request}: open")
+    good["selected"] = lab.out / "selected"
+    good["padded"] = lab.out / "padded"
+    good["bounded"] = lab.out / "bounded"
+    doubled = changed(lab, "Doubled", bounded, "m[1]", "m[1] + m[1]")
     held = changed(lab, "HeldAgain", WHOLE, "require self.held > 0;\n", "\n")
     cases = [("a certificate of another source", "steps", "safe", held, "safe"),
              ("a certificate of another model", "steps", "safe", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "safe"),
+             ("a missing interior start", "starts", "safe", missing, "selected"),
+             ("a doubled map value", "starts", "safe", doubled, "bounded"),
+             ("an uncovered upper endpoint", "starts", "safe", Request(paths, "padded", "SIZE", 0, 2), "padded"),
              ("a capacity of 0 as well", "starts", "safe", Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP), "tickets"),
              ("a loss at 0 as well", "lost", "violation", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "loss"),
              ("a loss with the credit", "lost", "violation", Request(STOCK, "conserved", "STOCK", 1, TOP), "loss"),
@@ -402,13 +492,47 @@ def controls(lab: Lab) -> None:
         work.mkdir()
         (work / "graph.json").write_bytes(subprocess.check_output([lab.dump, request.source], cwd=ROOT, timeout=60))
         (work / "cert.json").write_bytes((good[cert] / "cert.json").read_bytes())
-        text = proof_of(request, outcome, cert == "beans")
+        text = proof_of(request, outcome, cert in ("beans", "padded"))
         run = lab.compile("Proof", text, work)
         line = next(k for k, s in enumerate(text.splitlines(), 1) if s.startswith(f"theorem {theorem} "))
         first = re.search(r"Proof\.lean:(\d+):\d+: error: (.*)", run.log)
         need(run.code == 1 and first is not None and int(first[1]) == line and "(kernel)" in first[2],
              f"{what}: expected the kernel to refuse {theorem}\n{run.log[:3000]}")
         print(f"refused  {what}: the kernel, at {theorem}", flush=True)
+
+
+def recursive_starts(lab: Lab) -> None:
+    """The argument can reach 2 from zero with step one, but skips it with step three."""
+    old = "impl State {\n    action init() -> State { State { free: STOCK, held: 0 } }"
+    for step in (1, 3):
+        new = f"""fn offsets(n: Int) -> Set<Int> {{
+    if n == 2 {{ {{0}} }} else {{ let rest = offsets(n + {step}); rest }}
+}}
+impl State {{
+    action init() -> State {{
+        any k in offsets(STOCK) {{ State {{ free: STOCK, held: k }} }}
+    }}"""
+        name = f"Recursive{step}"
+        request = changed(lab, name, Request(STOCK, "conserved", "STOCK", 0, 0), old, new)
+        result = lab.attempt(name, request)
+        if step == 1:
+            need(result.outcome == "safe", f"reachable base: {result.said[:400]}")
+        else:
+            need(result.outcome == "open" and "cannot reach base 2" in result.said,
+                 f"skipped base: {result.said[:400]}")
+
+
+def half_open_controls(lab: Lab) -> None:
+    """The last member of 0..STOCK is STOCK - 1, even at the smallest positive stock."""
+    source = lab.out / "HalfOpen.spock"
+    source.write_text(TWIN.replace("left: Int", "left: 0..STOCK"))
+    outside = Request(source, "lost_unit", "STOCK", 1, TOP)
+    inside = changed(lab, "LastMember", outside, "left: STOCK", "left: STOCK - 1")
+    good = lab.attempt("lastMember", inside)
+    need(good.outcome == "safe", f"the last member of a half-open type: {good.said}")
+    bad = lab.attempt("excludedEnd", outside)
+    need(bad.outcome == "open" and "a type ends at the number" in bad.said,
+         f"the excluded endpoint of a half-open type: {bad.outcome} {bad.said}")
 
 
 def main() -> None:
@@ -452,6 +576,7 @@ def main() -> None:
                 print(result.said)
     if alone:
         raise SystemExit(result.outcome == "open")
+    recursive_starts(lab)
     controls(lab)
 
 
