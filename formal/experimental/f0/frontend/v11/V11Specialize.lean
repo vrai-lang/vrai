@@ -820,20 +820,20 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
 
 /-- The type of what a `let` binds. `one_of`, an action call and `?` give something else than their value. -/
 def Ctx.given (c : Ctx) (ls : Locals) (e : Expr) : T Ty := do
-  match e with
-  | .mk (.try_ e) _ => match ← c.infer ls none e with
+  if let .mk (.try_ x) _ := e then
+    match ← c.infer ls none x with
     | .res t _ | .opt t => return t
     | _ => throw "? on no result"
-  | .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) _ =>
-    if f.text == "one_of" then match ← c.infer ls none x with
+  if let .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) _ := e then
+    if f.text == "one_of" then
+      match ← c.infer ls none x with
       | .set t => return t
       | _ => throw "one_of on no set"
-    else c.infer ls none e
-  | e => do
-    let env ← c.env
-    match ← lift "untyped" ((elaborator elabFuel env).action? env ls e) with
-    | some (_, t) => return t
-    | none => c.infer ls none e
+  -- A unary free action has the same call shape as one_of.
+  let env ← c.env
+  match ← lift "untyped" ((elaborator elabFuel env).action? env ls e) with
+  | some (_, t) => return t
+  | none => c.infer ls none e
 
 /-- Select a direct call returning a callback only at a local binding. -/
 def Ctx.returned? (c : Ctx) (ls : Locals) (e : Expr) : Option (FnItem × List Arg × Span) := do
