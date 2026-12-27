@@ -178,6 +178,10 @@ def observation(case, entry, model):
     return r
 
 
+def source_expression(name: str) -> str:
+    return {"free_goal": "free_goal", "inline_goal": "eventually(State::done)"}.get(name, f"State::{name}")
+
+
 def source_target(entry, model, key):
     """Read just the flat model bodies used here. Reject unfamiliar syntax."""
     text = re.sub(r"//[^\n]*", "", Path(entry).read_text())
@@ -197,7 +201,7 @@ def source_target(entry, model, key):
         position = 2
     field = {"invariant": "invariants", "step_property": "step_properties", "property": "properties"}[kind]
     settings = models[model]
-    expression = {"free_goal": "free_goal", "inline_goal": "eventually(State::done)"}.get(name, f"State::{name}")
+    expression = source_expression(name)
     require(list(settings)[position] == field and settings[field] == f"[{expression}]", "wrong source target")
     return kind, name, position
 
