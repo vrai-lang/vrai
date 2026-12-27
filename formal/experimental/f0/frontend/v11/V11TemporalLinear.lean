@@ -284,21 +284,24 @@ def layers (c : TemporalContext) (s : Space) : Option (Array Nat × Map Way) := 
   let entries ← (s.states.toList.zip ways.toList).mapM fun (v, way) => way.map (v, ·)
   pure (height, treeOf entries)
 
+/-- Together with spaceOf this checks answered on every concrete state.
+A fault is not a false atom, even in a non-representative state. -/
+private def truthRow (j : JudgedT) (atoms : List Nat) (v : V) : Option (List Bool) :=
+  atoms.mapM fun a => do
+    let .ok b := j.truth a v | none
+    pure b
+
 /-- Group states with a common label that agree on every atom. Include every marked
     transition from every member, even when two members have different successors.
     The overapproximation can lose proofs. It never supplies a counterexample. -/
-def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
-    Option (Space × Array Nat) := do
+private def groupRows (s : Space) (labels : Array Nat) (limit : Nat)
+    (read : Nat → V → Option (List Bool)) : Option (Space × Array Nat) := do
   let mut classes : Std.HashMap (Nat × List Bool) Nat := ∅
   let mut reps : Array V := #[]
   let mut ids : Array Nat := #[]
   for i in [0:s.states.size] do
     let v := s.states[i]!
-    -- Together with spaceOf this checks answered on every concrete state.
-    -- A fault is not a false atom, even in a non-representative state.
-    let values ← j.form.atoms.mapM fun a => do
-      let .ok b := j.truth a v | none
-      pure b
+    let values ← read i v
     let key := (labels[i]!, values)
     let k := classes.getD key reps.size
     if k == reps.size then
@@ -324,6 +327,10 @@ def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
         seen := seen.insert (a, b, marks)
         next := next.modify a (·.push (b, marks))
   pure (⟨reps, number, next⟩, ids)
+
+def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) :
+    Option (Space × Array Nat) :=
+  groupRows s labels limit fun _ v => truthRow j j.form.atoms v
 
 /-- Label the reply-free graph, from the bottom components up. Each
 level picks one fairness clause in source order. A component can stay at
@@ -401,11 +408,19 @@ def responseProduct (c : TemporalContext) (s : Space) (ways : Map Way) (j : Judg
     (part : Form Nat) (limit : Nat) : Option (Nat × Proof) := do
   let goal ← responseGoal part
   let .always body := part.plain | none
+  -- The reply uses atoms of this same part. Evaluate each occurrence
+  -- once, retaining the checked rows in concrete state order for grouping.
+  let atoms := part.atoms
+  let rows ← s.states.mapM (truthRow j atoms)
   let waiting := s.states.mapIdx fun i v =>
-    if goal.plain.value (j.reads · v) [] [] then #[] else s.next[i]!
+    let row := atoms.zip rows[i]!
+    let read := fun a => match row.lookup a with
+      | some b => b
+      | none => j.reads a v
+    if goal.plain.value read [] [] then #[] else s.next[i]!
   let labels := responseLevels (fairConds 0 c.fairness.clauses).toArray waiting
   let one := { j with form := part }
-  let (q, ids) ← quotient s labels one limit
+  let (q, ids) ← groupRows s labels limit fun i _ => rows[i]?
   let p ← judge c { q with next := q.next.map combineMarks } ways one body q.states.toList
   pure (q.states.size, expand s q ids p)
 
