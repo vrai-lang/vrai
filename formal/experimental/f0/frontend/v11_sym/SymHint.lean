@@ -2106,6 +2106,16 @@ private def saveStart : Make (IO Unit) := do
     j.known.set known
     j.failed.set failed
 
+/-- A binding such as a union may ask for an old membership bit only
+because the new set is still symbolic. Prefer the fresh cell when each
+choice decides the binding without asking about the old state. -/
+private def choiceFirst (p : Prog) (y : Ctx) (cell : Nat) (args : List Sv) (vs : List V)
+    (fuel : Nat) (a : Act) : Bool := Id.run do
+  let (m + 1, .let_ e _) := (fuel, a) | return false
+  let bind := fun c => sev p c m args e
+  let .need (.split i) := bind y.cube | return false
+  return i < cell && vs.all (fun v => bind (y.cube.fix cell v) matches .ok _)
+
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     (saved : Option (Cube → Sr) := none) : Make (Cert (Case δ)) := do
   let j ← job
@@ -2212,7 +2222,18 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
         let cell := x.cube.doms.length
-        let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
+        let whole : Make (Cert (Case δ)) := do
+          let y := x.add [.fin vs]
+          let args := Sv.cell cell :: env
+          if j.phase == "step" && vs.length > 1 && choiceFirst (T .model) y cell args vs k a then
+            let reset ← saveStart
+            let divided ← IO.mkRef none
+            try
+              let kids ← withReader (fun j : Job => { j with divided }) do
+                ((Move.split cell).cases T y).mapM fun z => acting z s k args a
+              return .fresh (.move (.split cell) kids)
+            catch _ => reset
+          .fresh <$> acting y s k args a
         let listed := .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
         -- Keep a single finite cell when possible: general replay understands
         -- that certificate. Only replace a split on this choice itself.

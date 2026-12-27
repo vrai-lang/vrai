@@ -56,6 +56,23 @@ private def clauses (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved that an unconstrained flag must be set")
 
+-- A fresh subset is one finite cell. After taking that choice, reading
+-- membership in the union can need just one bit of the old set.
+private def unionChoice (j : Job) : IO Unit := do
+  let keys := [V.int 1, .int 2, .int 3, .int 4]
+  let cube : Cube := ⟨keys.map fun _ => .fin [.bool false, .bool true], []⟩
+  let x : Ctx := ⟨cube, []⟩
+  let old := Sv.pick ((List.range keys.length).map Bit.cell) (keys.map Sv.val)
+  let domain := Core.lit (.list (F0.V11.subsets keys))
+  let action := fun fallback => Act.any domain (.let_ (.op .union [.var 1, .var 0])
+    (.ite (.op .mem [.lit (.int 1), .var 0]) (.ret yes) (.ret fallback)))
+  let t ← (acting entering x [] budget [old] (action no)).run j
+  let replay := fun e => check j.T (lands j.c j.h []) noHoles deep x [] budget [old] (action e) t
+  unless replay no do throw (.userError "the union choice did not replay")
+  if replay (.op .head [.list []]) then throw (.userError "lost a choice with an absent member")
+  let questions := (Cert.asks Land.asks t).length
+  if questions > 9 then throw (.userError s!"asked {questions} questions for a single member of a union")
+
 -- A later case on x moves ahead of the binding in replay. The fact x ≤ y
 -- decides the guard on x - y, but need not decide it on 1 - y.
 private def splitBeforeBinding (j : Job) : IO Unit := do
@@ -79,6 +96,7 @@ def main : IO Unit := do
   clauses c
   alternatives j
   wider j
+  unionChoice j
   let both : Ctx := ⟨cube, []⟩
   let one := both.assume ⟨.model, budget, [.cell 0], .var 0, true⟩
   for (x, cost) in [(both, 3), (one, 2)] do
