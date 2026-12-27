@@ -4,10 +4,18 @@ CP1 through CP3 exercise the strict B1 source compiler against its frozen
 419-object library without issuing certificates. CP4 uses the integrated
 P1 installed driver. The two Lean checks have distinct roles.
 
-* ScalarExtension reads receiver fields, checked literals and addition
-  through the prefix-independent B1 rules. Division, remainder, conjunction and
-  membership in two written integer literals compose over those operands.
-  Both literals are charged even when equal. No general set carrier is
+* ScalarExtension reads receiver fields, local bindings, Boolean literals and
+  checked integer literals through the prefix-independent B1 rules.
+  A unary minus on a nonnegative signed 64-bit literal charges both nodes.
+  Addition, subtraction, multiplication, division, remainder,
+  integer comparisons (`<`, `>`, `>=`, `<=`), same-type equality and inequality,
+  Boolean negation, short-circuit conjunction, disjunction and implication, and
+  membership in a same-type Boolean or integer singleton or a pair of integer literals compose over
+  those operands. A singleton element can itself compute or fault.
+  A scalar `if` consumes flat permission and charges both empty blocks.
+  The else expression also consumes the extra lexical step for its wrapper.
+  A computed condition or arm selects the producer's direct conditional route.
+  Both membership literals are charged even when equal. No general set carrier is
   added. The caller must still enforce aggregate B1 limits.
 * ScalarPair relates source canonicalization to machine membership,
   including duplicates. ScalarCompile targets the existing Emitted

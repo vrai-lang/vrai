@@ -65,11 +65,169 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ("self.p != self.c", "self.p == self.c"),
     ),
     ("hour_clock", SPECS / "hour_clock.spock", None),
+    ("toggle", HERE / "toggle.spock", None),
+    (
+        "intChoice",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in {2, 0} { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "flagDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any allow in {true} { require self.on && allow || 7 / 0 < 1; self }",
+        ),
+    ),
+    (
+        "intDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any divisor in {0} { require self.on || 7 / divisor < 1; self }",
+        ),
+    ),
+    (
+        "sameFlag",
+        HERE / "toggle.spock",
+        ("Self { ..self, on: self.on }", "any chosen in {true, true} { Self { ..self, on: chosen } }"),
+    ),
+    (
+        "flagChoice",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any chosen in {true, false} { require !chosen || self.on || 7 / 0 < 1; "
+            "Self { ..self, on: chosen } }",
+        ),
+    ),
+    (
+        "stutter",
+        HERE / "toggle.spock",
+        ("Self { ..self, on: self.on }", "self"),
+    ),
+    (
+        "flagSet",
+        HERE / "toggle.spock",
+        ("self.on || 7 / 0 < 1", "self.on in {self.on || 7 / 0 < 1}"),
+    ),
     ("calls", HERE / "calls.spock", None),
+    (
+        "actionIf",
+        HERE / "calls.spock",
+        (
+            CALLS,
+            "if 7 / self.b > 1 { let n = self.b; require n == 3; "
+            "any { self.bump(), self.bump() } } else { self.flip() }",
+        ),
+    ),
     (
         "division",
         HERE / "calls.spock",
         ("7 % self.a in {0, 1}", "self.b in {0, 1} && 7 / self.a in {0, 1}"),
+    ),
+    (
+        "comparison",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 / self.a < 7 % self.b"),
+    ),
+    (
+        "disjunction",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.b < 1 || 7 / self.a < 1"),
+    ),
+    (
+        "greater",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 / self.a > 7 % self.b"),
+    ),
+    (
+        "atLeastGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 / self.a >= 7 % self.b"),
+    ),
+    (
+        "atMostGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 / self.a <= 7 % self.b"),
+    ),
+    (
+        "equalGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 / self.a == 7 % self.b"),
+    ),
+    (
+        "unequalGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 / self.a != 7 % self.b"),
+    ),
+    (
+        "negatedGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "!(7 / self.a < 1)"),
+    ),
+    (
+        "implication",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.b < 1 ==> 7 / self.a < 1"),
+    ),
+    (
+        "productGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.a * 9223372036854775807 > 0"),
+    ),
+    (
+        "sumGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "9223372036854775807 + 1 / self.a > 0"),
+    ),
+    (
+        "differenceGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "9223372036854775807 - 1 / self.a > 0"),
+    ),
+    (
+        "localGuard",
+        HERE / "calls.spock",
+        ("require 7 % self.a in {0, 1}", "let divisor = self.a; require 7 / divisor > 1"),
+    ),
+    (
+        "literalGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "(false && 7 / 0 < 1) || (true && 7 / self.a < 1)"),
+    ),
+    (
+        "branchGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "if self.b < 1 { 7 / self.a > 1 } else { 7 % self.b == 1 }"),
+    ),
+    (
+        "flagEq",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "(7 / self.a > 1) == self.on"),
+    ),
+    (
+        "flagNe",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "(7 / self.a > 1) != self.on"),
+    ),
+    (
+        "negativeGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "self.a / -1 > -3"),
+    ),
+    (
+        "singletonGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "7 % self.a in {1}"),
+    ),
+    (
+        "computedSetGuard",
+        HERE / "calls.spock",
+        ("7 % self.a in {0, 1}", "6 / self.a in {6 / self.b}"),
     ),
     (
         "calls_order",

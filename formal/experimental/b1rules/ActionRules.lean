@@ -134,6 +134,48 @@ theorem block {p sp : Span}
   | zero => omega
   | succ j => exact run r j (by omega) depth
 
+/-- The producer emits two complementary guards for an action conditional.
+A fault in the test leaves both branches empty and the combined fault set. -/
+theorem branch {test : Expr} {p sp : Span} {t}
+    (guarded : Emitted (.method cs) ctx l env.vars test .flag q 256 (some .bool) t)
+    (bound : 2*q.expanded ≤ fuel)
+    (yes : Sequence cs ctx l env fuel (fun c ys => Machine.walk hs true d c ys a) ss a)
+    (no : Walks cs ctx hs l env.vars d fuel b) :
+    Walks cs ctx hs l env.vars (d+1) (fuel+1) (.mk (.if_ test (.mk ss a p) (some b)) sp) := by
+  obtain ⟨x,rx,tx,runX⟩ := yes
+  obtain ⟨y,ry,ty,runY⟩ := no
+  have read : Machine.expression l true (Flat.names env.vars) (some .bool) test = some t :=
+    guarded.read
+  refine ⟨Machine.chooseBranch t x y,?_,?_,?_⟩
+  · rw [Machine.walk]
+    simp only [read,rx,ry,bind,Option.bind_some] <;> rfl
+  · intro Γ scope
+    obtain ⟨_,shape,ev,_⟩ := guarded.infer scope Machine.Signatures.empty
+    cases Option.some.inj shape
+    obtain ⟨left⟩ := tx scope
+    obtain ⟨right⟩ := ty scope
+    exact ⟨.either (.require ev left) (.require (.negate ev) right)⟩
+  · intro s ρ rel j enough depth
+    obtain _ | j := j
+    · omega
+    have seen := (guarded.uniform rel).run [] j (by omega) depth (fun _ => none)
+    change Related .flag _ (t.evalIn depth (fun _ => none) ρ) at seen
+    dsimp only
+    rw [SourceSem.run]
+    simp only [Machine.chooseBranch,Machine.Step.run,Machine.Term.eval,Machine.Term.evalIn]
+    generalize SourceSem.eval j ctx s test = src,
+      t.evalIn depth (fun _ => none) ρ = dst at seen ⊢
+    cases seen with
+    | fault => exact empty true
+    | ok same =>
+      cases same with
+      | flag f =>
+        cases f
+        · exact runY rel j (by omega) depth
+        · change Agrees cs ctx (execute ctx ss a j s) (Machine.together (x.run depth ρ) ([],false))
+          simp only [Machine.together,List.append_nil,Bool.or_false]
+          exact runX rel j (by omega) depth
+
 /-- Alternatives keep source order and repetitions. Every arm runs, also
 beside an arm that faults. -/
 theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])
@@ -152,6 +194,222 @@ theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])
     cases j with
     | zero => omega
     | succ j => exact (run r j (by omega) depth).finish
+
+def setBinder (x : Ident) (p q r k : Span) (items : List Expr) : Binder :=
+  .mk (.mk (.path ⟨[x],p⟩) q) (.in_ (.mk (.set items) r)) k
+
+def flagDomain (x : Ident) (p q r i j k : Span) (a b : Bool) :=
+  setBinder x p q r k [.mk (.bool a) i,.mk (.bool b) j]
+
+def flagValues (i j : Span) (a b : Bool) : Machine.Term :=
+  .insert (Flat.raw (.mk (.bool a) i)) (.singleton (Flat.raw (.mk (.bool b) j)))
+
+private theorem iterations {x : Ident} {p q r k items t}
+    (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false)
+    (values : Machine.expression l true (Flat.names bs) none (.mk (.set items) r) = some t) :
+    Machine.iterations Machine.expression l true (Flat.names bs) [setBinder x p q r k items] =
+      some (push l x.text none,x.text :: Flat.names bs,[⟨x.text,t,[]⟩]) := by
+  have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
+  simp [setBinder,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
+    Machine.hint,Machine.element,push] <;> rfl
+
+private theorem readOver {x : Ident} {p q r k items t u sp code}
+    (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false)
+    (values : Machine.expression l true (Flat.names bs) none (.mk (.set items) r) = some t)
+    (hit : Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
+      ss (push l x.text none) (x.text :: Flat.names bs) = some code) :
+    Machine.walk hs true (d+1) l (Flat.names bs)
+      (.mk (.any [setBinder x p q r k items] (.block (.mk ss e u))) sp) =
+      some (.over x.text t code) := by
+  rw [Machine.walk]
+  simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,iterations valid ne values,
+    bind,Option.bind_some,hit] <;> rfl
+
+/-- The two written Booleans form a set. Equal entries run once and
+distinct entries run false first, regardless of the written order. -/
+theorem chooseFlags {x : Ident} {p q r i j k a b u sp}
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.flag⟩ = some (⟨x.text,x.span,.flag⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.flag⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [flagDomain x p q r i j k a b] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (flagValues i j a b) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
+    have lit (f : Bool) (p : Span) :
+        Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.bool f) p)) .bool :=
+      .piece (.raw (t := .scalar .bool) rfl rfl (.bool f (.inl rfl)))
+    exact ⟨.over _ (.insert (lit a i) (.singleton (lit b j))) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one (v : Bool) := go (rel.enter step (.flag v) .flag (.inl rfl) []) (n+3) (by omega) depth
+    cases a <;> cases b
+    · exact (one false).join (empty false)
+    · exact (one false).join ((one true).join (empty false))
+    · exact (one false).join ((one true).join (empty false))
+    · exact (one true).join (empty false)
+
+theorem drawFlag {x : Ident} {p q r i k u sp} {a : Bool}
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.flag⟩ = some (⟨x.text,x.span,.flag⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.flag⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [setBinder x p q r k [.mk (.bool a) i]] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.singleton (Flat.raw (.mk (.bool a) i))) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
+    have lit : Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.bool a) i)) .bool :=
+      .piece (.raw (t := .scalar .bool) rfl rfl (.bool a (.inl rfl)))
+    exact ⟨.over _ (.singleton lit) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one := go (rel.enter step (.flag a) .flag (.inl rfl) []) (n+3) (by omega) depth
+    cases a <;> exact one.join (empty false)
+
+theorem drawInteger {x : Ident} {p q r i k u sp} {a : Int} (fit : Lex.fits a = true)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [setBinder x p q r k [.mk (.int a) i]] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.singleton (Flat.raw (.mk (.int a) i))) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
+    have lit : Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int a) i)) .int :=
+      .piece (.raw (t := .scalar .int) rfl rfl (.int a (.inl rfl)))
+    exact ⟨.over _ (.singleton lit) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one := go (rel.enter step (.int a) .int (.inl rfl) []) (n+3) (by omega) depth
+    have bounds := of_decide_eq_true fit
+    have ok : SourceSem.inRange a = true := by
+      simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run]
+    simp only [setBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+      SourceSem.domain,SourceSem.eval,SourceSem.support,SourceSem.mapM',ok,ite_true,
+      Machine.Term.eval,Machine.Term.evalIn,Flat.raw,Machine.Site.eval,Raw.observeRaw,
+      Raw.literal,bounds]
+    exact one.join (empty false)
+
+private def ordered (a b : Int) :=
+  if a = b then [a] else if a < b then [a,b] else [b,a]
+
+private theorem orderPair (a b : Int) :
+    SourceSem.canon [.int a,.int b] = some ((ordered a b).map SourceSem.Val.int) ∧
+    TypedTLA.sortVals (TypedTLA.canonSet [.int a,.int b]) =
+      (ordered a b).map TypedTLA.Val.int := by
+  have lt (x y : Int) : TypedTLA.Val.lt (.int x) (.int y) ↔ x < y := by
+    change compare x y = .lt ↔ x < y
+    by_cases h : x < y <;> by_cases e : x = y <;> simp [compare,compareOfLessAndEq,h,e]
+  rcases Int.lt_trichotomy a b with h | rfl | h
+  all_goals
+    simp [ordered,SourceSem.canon,SourceSem.insert,SourceSem.before,SourceSem.scalarKey,
+      TypedTLA.canonSet,TypedTLA.sortVals,TypedTLA.insertSorted,TypedTLA.dedupSorted,lt]
+  · simp [h,Int.ne_of_lt h,TypedTLA.dedupSorted,TypedTLA.sortVals,TypedTLA.insertSorted,lt]
+  · have notLt : ¬ a < b := by omega
+    simp [h,notLt,Int.ne_of_lt h,Ne.symm (Int.ne_of_lt h),TypedTLA.dedupSorted,
+      TypedTLA.sortVals,TypedTLA.insertSorted,lt]
+
+private theorem integerDomain {a b : Int} (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (n i j r) :
+    SourceSem.domain (n+3) ctx s (.in_ (.mk (.set [.mk (.int a) i,.mk (.int b) j]) r)) =
+      .ok ((ordered a b).map SourceSem.Val.int) := by
+  have ok {z} (fit : Lex.fits z = true) : SourceSem.inRange z = true := by
+    have bounds := of_decide_eq_true fit
+    simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
+  have vals : SourceSem.eval (n+2) ctx s (.mk (.set [.mk (.int a) i,.mk (.int b) j]) r) =
+      .ok (.set (.ofList ((ordered a b).map SourceSem.Val.int))) := by
+    rw [SourceSem.eval]
+    simp only [SourceSem.support,SourceSem.mapM',SourceSem.eval,ok ha,ok hb,ite_true]
+    change (match SourceSem.canon [.int a,.int b] with
+      | some c => SourceSem.Res.ok (SourceSem.Val.set (.ofList c))
+      | none => .gap (.construct "set element" r)) = _
+    rw [(orderPair a b).1]
+  rw [SourceSem.domain]
+  simp only [vals]
+  unfold ordered
+  split <;> first | rfl | split <;> rfl
+  intro lo hi inc span eq
+  cases eq
+
+theorem chooseIntegers {x : Ident} {p q r i j k u sp} {a b : Int}
+    (ha : Lex.fits a = true) (hb : Lex.fits b = true)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.int⟩ = some (⟨x.text,x.span,.int⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [setBinder x p q r k [.mk (.int a) i,.mk (.int b) j]] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (.insert (Flat.raw (.mk (.int a) i))
+    (.singleton (Flat.raw (.mk (.int b) j)))) code,?_,?_,?_⟩
+  · exact readOver valid ne rfl hit
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .int = some .int from rfl))
+    have lit (z : Int) (p : Span) :
+        Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.int z) p)) .int :=
+      .piece (.raw (t := .scalar .int) rfl rfl (.int z (.inl rfl)))
+    exact ⟨.over _ (.insert (lit a i) (.singleton (lit b j))) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one (z : Int) := go (rel.enter step (.int z) .int (.inl rfl) []) (n+3) (by omega) depth
+    have lit {z} (fit : Lex.fits z = true) (p) :
+        (Flat.raw (.mk (.int z) p)).evalIn depth (fun _ => none) ρ = .ok (.int z) := by
+      have bounds := of_decide_eq_true fit
+      simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,Raw.literal,bounds] <;> rfl
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run]
+    simp only [setBinder,SourceSem.bindersWith,SourceSem.binderParts,SourceSem.patternName,
+      integerDomain ha hb,Machine.Term.eval,Machine.Term.evalIn,lit ha,lit hb,(orderPair a b).2]
+    by_cases eq : a = b
+    · simp only [ordered,ite_eq_left eq]
+      exact (one a).join (empty false)
+    by_cases lt : a < b
+    · simp only [ordered,ite_eq_right eq,ite_eq_left lt]
+      exact (one a).join ((one b).join (empty false))
+    · simp only [ordered,ite_eq_right eq,ite_eq_right lt]
+      exact (one b).join ((one a).join (empty false))
+
+/-- A bare receiver contributes one unchanged candidate, even among duplicates. -/
+theorem stutter {sp : Span} (nonempty : cs ≠ []) :
+    Walks cs ctx hs l bs (d+1) 2 (.mk .selfValue sp) := by
+  refine ⟨.give (.name "self"),rfl,?_,?_⟩
+  · intro Γ scope
+    have term : Nonempty (Machine.ValueIn Machine.Signatures.empty Γ (.name "self") (packed cs)) := by
+      match cs with
+      | [] => contradiction
+      | [c] => exact Receiver.evidence (show Scope [c] bs Γ from scope) 0
+      | c :: e :: rest =>
+        have h := Scope.self scope
+        refine ⟨.piece (.ref "self" ?_)⟩
+        simp [Machine.other,Raw.path,h,packed,tuple,Machine.Shape.scalar?,guard]
+    obtain ⟨ev⟩ := term
+    exact ⟨.give ev⟩
+  · intro s ρ rel j enough depth
+    obtain ⟨σ,r⟩ := rel
+    obtain ⟨j,rfl⟩ : ∃ i, j = i+2 := ⟨j-2,by omega⟩
+    dsimp only
+    rw [SourceSem.run,Machine.Step.run,Machine.Term.eval,machine_name r.target]
+    simp only [SourceSem.eval,SourceSem.support,r.source]
+    exact ⟨[σ],by simpa using r.same,rfl,rfl⟩
 
 def selfCall (m : Ident) (recv site : Span) : Expr :=
   .mk (.method (.mk .selfValue recv) m []) site
