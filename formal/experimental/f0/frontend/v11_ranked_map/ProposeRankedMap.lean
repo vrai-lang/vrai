@@ -1,3 +1,4 @@
+import SpecRank
 import RankedMapCert
 import RankHint
 
@@ -20,15 +21,30 @@ def proposeRankedMap (args : List String) : IO UInt32 := do
   let (adjust, args) := match args with
     | "declared" :: rest => (declaredIntervals, rest)
     | _ => (id, args)
-  if let "rank" :: rest := args then return ← rankWith rest adjust
+  let (spec, args) := match args with
+    | "spec" :: rest => (true, rest)
+    | _ => (false, args)
+  if let "rank" :: rest := args then
+    if spec then
+      return ← rankWith rest adjust fun g m k => do
+        let some d := SpecRank.read g m | throw (.admission "spec ranking")
+        unless k == d.index do throw (.admission "spec index")
+        -- Only writer metadata. The kernel reads the optional property independently.
+        return (⟨d.fairness, d.witness.source.helper, 0, [], d.position, [d.entry]⟩, d.witness)
+    return ← rankWith rest adjust
   let graph :: model :: _ := args | throw (.userError "expected a graph and a model")
   let g ← graphFile graph
   let some a := WithinRank.read g model | throw (.userError "no fair reading")
-  let .ok (p, _) := prepare g model | throw (.userError "no plan")
-  let .ok rs := rankingsOf p model | throw (.userError "no rankings")
-  let some k := (List.range rs.entries.length).find? (fun i => (rankSource p model rs i).isOk)
-    | throw (.userError "no leads-to ranking")
-  let .ok (_, r) := rankedOf g model k | throw (.userError "ranking does not load")
+  let (k, r) ← if spec then do
+    let some d := SpecRank.read g model | throw (.userError "no matching spec ranking")
+    pure (d.index, d.witness)
+  else do
+    let .ok (p, _) := prepare g model | throw (.userError "no plan")
+    let .ok rs := rankingsOf p model | throw (.userError "no rankings")
+    let some k := (List.range rs.entries.length).find? (fun i => (rankSource p model rs i).isOk)
+      | throw (.userError "no leads-to ranking")
+    let .ok (_, r) := rankedOf g model k | throw (.userError "ranking does not load")
+    pure (k, r)
   writeWith id (fun _ _ _ j => do
     let j := { j with h := { j.h with steps := r.table }, phase := "fairness" }
     let ts ← a.judged.mapM fun f => (connecting r f (source j.c j.h)).run j

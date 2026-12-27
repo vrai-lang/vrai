@@ -205,7 +205,8 @@ def breachMain (args : List String) : IO UInt32 := do
   return 0
 
 /-- The ranking must use the same invariant as the safety writer. -/
-def rankWith (args : List String) (adjust : Hint → Hint) : IO UInt32 := do
+def rankWith (args : List String) (adjust : Hint → Hint)
+    (reader : Graph → String → Nat → Except Refusal (Rankings × Ranked) := rankedOf) : IO UInt32 := do
   if let "breach" :: rest := args then return ← breachMain rest
   let graph :: model :: hintGraph :: hintModel :: cert :: number :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel cert ranking out [option=number ...]")
@@ -216,7 +217,7 @@ def rankWith (args : List String) (adjust : Hint → Hint) : IO UInt32 := do
   let g ← graphFile graph
   let c ← stubOf g model
   let q ← stubOf (← graphFile hintGraph) hintModel
-  let (rs, r) ← match rankedOf g model place with
+  let (rs, r) ← match reader g model place with
     | .ok e => pure e
     | .error (.admission w) => throw (.userError s!"ranking: {w}")
     | .error (.gap (.name w)) => throw (.userError s!"ranking: no {w}")

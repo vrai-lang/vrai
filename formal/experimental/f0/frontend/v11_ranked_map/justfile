@@ -7,3 +7,6 @@ prove build out dump source model:
 
 controls build out spock dump:
     python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}}
+
+spec-controls build out dump:
+    python3 -B spec_controls.py {{quote(build)}} {{quote(out)}} {{quote(dump)}}
