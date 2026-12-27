@@ -1,0 +1,20 @@
+const DEST: Int;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action advance(self) -> State { require self.n == 0; State { n: DEST } }
+    action next(self) -> State { any { self.advance(), self } }
+    fn done(self) -> Bool { self.n == 1 }
+    fn distance(self) -> Int { if self.done() { 0 } else { 1 } }
+    fn finishes() -> Temporal { eventually(State::done) }
+}
+model ranked_ok {
+    const DEST = 1;
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::advance)];
+    properties = [State::finishes];
+    rankings = [ranking(State::finishes, [(State::distance, State::advance)])];
+}
+model ranked_bad { ..ranked_ok; const DEST = 2; }

@@ -1,0 +1,32 @@
+// The trace settings name the actions taken on the path under test.
+// The invariant checks their state effects. It does not certify trace replay.
+const DELTA: Int;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action send(self) -> State { require self.n == 0; State { n: DELTA } }
+    action reset(self) -> State { require self.n != 0; State { n: 0 } }
+    action line(self, sending: Bool) -> State {
+        if sending { self.send() } else { self.reset() }
+    }
+    action next(self) -> State { any { self.line(true), self.line(false) } }
+    fn small(self) -> Bool { self.n < 2 }
+}
+model base {
+    const DELTA = 1;
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+}
+model hidden_ok { ..base; hidden = [State::send]; }
+model hidden_bad { ..hidden_ok; const DELTA = 2; }
+model inputs_ok { ..base; inputs = [State::send]; }
+model inputs_bad { ..inputs_ok; const DELTA = 2; }
+model environment_ok {
+    ..hidden_ok;
+    inputs = [State::reset];
+    environment = [State::send];
+}
+model environment_bad { ..environment_ok; const DELTA = 2; }
+model log_ok { ..base; log = State::line; }
+model log_bad { ..log_ok; const DELTA = 2; }

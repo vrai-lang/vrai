@@ -1,0 +1,26 @@
+type Seat;
+struct State { occupied: Set<Seat> }
+impl State {
+    action init() -> State { State { occupied: {} } }
+    action add(self) -> State {
+        any s: Seat { State { occupied: self.occupied | {s} } }
+    }
+    action replace(self) -> State {
+        any s: Seat { State { occupied: {s} } }
+    }
+    fn fits(self) -> Bool { self.occupied.len() <= 1 }
+}
+
+model seats_ok {
+    type Seat = {window};
+    init = State::init;
+    next = State::add;
+    deadlock = false;
+    invariants = [State::fits];
+}
+model seats_bad { ..seats_ok; type Seat = {window, aisle}; }
+
+// Both singleton choices are equivalent under renaming. Two occupied
+// seats form a different orbit, reachable only with accumulating updates.
+model orbit_ok { ..seats_bad; next = State::replace; symmetry = [Seat]; }
+model orbit_bad { ..orbit_ok; next = State::add; }
