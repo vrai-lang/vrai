@@ -190,7 +190,10 @@ can suffice without choosing its value. This also works for negation
 when the operand provably returns a Boolean. If a `require` returns a
 Boolean and the body is safe on all admitted states, Lean can discharge
 safety for the guarded action without deciding the guard. No successor
-is guaranteed by this rule. The method remains `cutoff-enumeration`.
+is guaranteed by this rule. For membership or emptiness of a union,
+intersection or difference, Lean can prove the guard returns a Boolean
+by checking that both operands return lists and any membership key
+evaluates successfully. The method remains `cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
