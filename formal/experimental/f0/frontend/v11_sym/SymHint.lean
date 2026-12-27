@@ -798,7 +798,9 @@ def declaredFacts (h : Hint) : Hint := Id.run do
 structure Row where
   k : Int
   ts : List (Int × Nat)
-  weights : List Nat
+  /-- Only a positive constant row needs its derivation. Share the
+  weights of a parent used more than once in that derivation. -/
+  weights : Thunk (List Nat)
 
 def Row.join (p q : Row) (i : Nat) : Option Row := do
   let coef := fun (r : Row) => (r.ts.find? (·.2 == i)).map (·.1)
@@ -809,13 +811,14 @@ def Row.join (p q : Row) (i : Nat) : Option Row := do
   let g := Nat.gcd m n
   let (m, n) := (m / g, n / g)
   let s := (Atom.scale m ⟨p.k, p.ts⟩).add (Atom.scale n ⟨q.k, q.ts⟩)
-  some ⟨s.k, s.ts, List.zipWith (fun x y => m * x + n * y) p.weights q.weights⟩
+  let (left, right) := (p.weights, q.weights)
+  some ⟨s.k, s.ts, ⟨fun _ => List.zipWith (fun x y => m * x + n * y) left.get right.get⟩⟩
 
 /-- Fourier and Motzkin's elimination. The bounds of a finite cell need no weight, because
 `Cube.refutes` takes them into account. -/
 partial def eliminate (rows : List Row) : Option (List Nat) :=
   match rows.find? fun r => r.ts.isEmpty && r.k > 0 with
-  | some r => some r.weights
+  | some r => some r.weights.get
   | none =>
     let rows := (rows.filter (!·.ts.isEmpty)).foldl (init := ([] : List Row)) fun kept r =>
       if kept.any fun s => sameTerms s.ts r.ts && s.k ≥ r.k then kept
@@ -993,9 +996,9 @@ def contradiction (c : Cube) : Option (List Nat) :=
       | some (.fin [v]) => (k + a * num v, keep)
       | _ => (k, (a, j) :: keep)
     if ts.isEmpty && k ≤ 0 then none else
-      some (Row.mk k ts ((List.range n).map fun j => if i == j then 1 else 0))
+      some (Row.mk k ts ⟨fun _ => (List.range n).map fun j => if i == j then 1 else 0⟩)
   let cells := (rows.flatMap fun f => f.ts.map (·.2)).eraseDups
-  let zero := List.replicate n 0
+  let zero : Thunk (List Nat) := ⟨fun _ => List.replicate n 0⟩
   let finite := cells.flatMap fun i => match nth c.doms i with
     | some (.fin vs) => [(overDomain 1 vs).map fun h => Row.mk (-h) [(1, i)] zero,
         (overDomain (-1) vs).map fun h => Row.mk (-h) [(-1, i)] zero].filterMap id

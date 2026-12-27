@@ -41,3 +41,12 @@ def main (args : List String) : IO Unit := do
   unless fits level slots (.list [pairOf (.int (-3)) (.int 30)]) &&
       !fits level slots (.list [pairOf (.int (-1)) (.int 30)]) do
     throw (.userError "an initially empty map did not use its key range")
+  -- 2x ≤ y, x ≥ 1 and y ≤ 1 require two eliminations. The unused
+  -- bound on z keeps its slot in the middle of the witness.
+  let system := fun (lo : Int) => (⟨[.int, .int, .int],
+    [⟨0, [(2, 0), (-1, 1)]⟩, ⟨0, [(1, 2)]⟩, ⟨lo, [(-1, 0)]⟩, ⟨-1, [(1, 1)]⟩]⟩ : Cube)
+  let some ws := contradiction (system 1) | throw (.userError "missed incompatible bounds")
+  unless ws == [1, 0, 2, 1] && (system 1).refutes ws do
+    throw (.userError "the weights lost a coefficient or shifted a fact")
+  if (contradiction (system 0)).isSome || (system 0).refutes ws then
+    throw (.userError "refuted compatible bounds")
