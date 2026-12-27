@@ -1,24 +1,24 @@
 # Language coverage of the experimental source checker
 
-**Provisional Boat diagnostics on 2026-12-27 at [`a2cf1d2ca`](https://github.com/vrai-lang/vrai/tree/a2cf1d2cafd48a980d968ff2e3df808869e7e154).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
+**Provisional Boat diagnostics on 2026-12-27 at [`e636baa83`](https://github.com/vrai-lang/vrai/tree/e636baa83870cc553c2429bb42ca0e514679a498).** Reviews of the measured revision and harness are pending. No current coverage or proof credit.
 
-Checked / catalogued by set · Combinations 2/13 · Core 46/434 · Extensions 1/8.
+Checked / catalogued by set · Combinations 2/13 · Core 16/434 · Extensions 1/8.
 
 Each checked cell requires both a complete proof and a checked counterexample to the same duty. Counts describe fixed examples only. Each link below opens the pair and its first blocker.
 
 | Set | Area | Checked / catalogued | Unsupported | Partial | Resource | Unknown | Untested | Examples |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| Core | Actions | 2 / 21 | 0 | 0 | 0 | 0 | 19 | [Stmt.Let](#stmtlet) (checked), [step.change](#stepchange) (checked) |
+| Core | Actions | 1 / 21 | 0 | 0 | 0 | 0 | 20 | [step.change](#stepchange) (checked) |
 | Core | Declarations | 1 / 24 | 0 | 0 | 0 | 0 | 23 | [Item.Const](#itemconst) (checked) |
-| Core | Expressions | 2 / 48 | 0 | 0 | 0 | 0 | 46 | [ExprKind.If](#exprkindif) (checked), [ExprKind.Rational](#exprkindrational) (checked) |
+| Core | Expressions | 3 / 48 | 0 | 0 | 0 | 0 | 45 | [ExprKind.BitVec](#exprkindbitvec) (checked), [ExprKind.If](#exprkindif) (checked), [ExprKind.Rational](#exprkindrational) (checked) |
 | Core | Imports | 1 / 8 | 0 | 0 | 0 | 0 | 7 | [UseImports.Path](#useimportspath) (checked) |
-| Core | Library | 31 / 106 | 0 | 0 | 0 | 0 | 75 | [Builtin.HasKey](#builtinhaskey) (checked), [Builtin.Keys](#builtinkeys) (checked), [Builtin.Max](#builtinmax) (checked), [Builtin.Min](#builtinmin) (checked), [Builtin.Remove](#builtinremove) (checked), [Builtin.Subsets](#builtinsubsets) (checked), [Builtin.UnionAll](#builtinunionall) (checked), [RationalOp.Mul](#rationalopmul) (checked), [map.is_empty](#mapis_empty) (checked), [map.len](#maplen) (checked), [map.update](#mapupdate) (checked), [method.map.all](#methodmapall) (checked), [method.map.any](#methodmapany) (checked), [method.map.filter](#methodmapfilter) (checked), [method.map.map_values](#methodmapmap_values) (checked), [method.set.all](#methodsetall) (checked), [method.set.any](#methodsetany) (checked), [method.set.closure](#methodsetclosure) (checked), [method.set.count](#methodsetcount) (checked), [method.set.domain](#methodsetdomain) (checked), [method.set.filter](#methodsetfilter) (checked), [method.set.flat_map](#methodsetflat_map) (checked), [method.set.join](#methodsetjoin) (checked), [method.set.map](#methodsetmap) (checked), [method.set.range](#methodsetrange) (checked), [method.set.rclosure](#methodsetrclosure) (checked), [method.set.reachable](#methodsetreachable) (checked), [method.set.transpose](#methodsettranspose) (checked), [option.present](#optionpresent) (checked), [set.is_empty](#setis_empty) (checked), [set.len](#setlen) (checked) |
+| Core | Library | 2 / 106 | 0 | 0 | 0 | 0 | 104 | [RationalOp.Mul](#rationalopmul) (checked), [option.present](#optionpresent) (checked) |
 | Core | Numbers | 1 / 65 | 0 | 0 | 0 | 0 | 64 | [ArithMode.Wrapping](#arithmodewrapping) (checked) |
 | Core | Operators | 3 / 29 | 0 | 0 | 0 | 0 | 26 | [BinaryOp.Div](#binaryopdiv) (checked), [BinaryOp.Mul](#binaryopmul) (checked), [BinaryOp.Rem](#binaryoprem) (checked) |
-| Core | Patterns | 1 / 17 | 0 | 0 | 0 | 0 | 16 | [PatternKind.Int](#patternkindint) (checked) |
+| Core | Patterns | 2 / 17 | 0 | 0 | 0 | 0 | 15 | [PatternKind.BitVec](#patternkindbitvec) (checked), [PatternKind.Int](#patternkindint) (checked) |
 | Core | Settings | 0 / 37 | 1 | 0 | 0 | 0 | 36 | [constraint.edge](#constraintedge) (unsupported) |
 | Core | Temporal | 1 / 52 | 0 | 2 | 0 | 0 | 49 | [branch.recover](#branchrecover) (checked), [chance.retry](#chanceretry) (partial), [fair.property](#fairproperty) (partial) |
-| Core | Types | 3 / 27 | 0 | 0 | 0 | 0 | 24 | [Type.Tuple](#typetuple) (checked), [TypeDef.Alias](#typedefalias) (checked), [TypeExprKind.Path](#typeexprkindpath) (checked) |
+| Core | Types | 1 / 27 | 0 | 0 | 0 | 0 | 26 | [Type.Tuple](#typetuple) (checked) |
 | Extensions | Flagged | 1 / 8 | 0 | 0 | 0 | 0 | 7 | [flag.experimental-struct-lets](#flagexperimental-struct-lets) (checked) |
 | Combinations | Interactions | 2 / 13 | 0 | 1 | 0 | 0 | 10 | [constrained.fair.visits](#constrainedfairvisits) (checked), [fair.moves](#fairmoves) (partial), [fair.visits](#fairvisits) (checked) |
 
@@ -26,11 +26,11 @@ Each checked cell requires both a complete proof and a checked counterexample to
 
 No cleared reference yet. Comparison uses the provisional pilot of 2026-12-27 at `2687d745a`. Both observations are historical. Neither establishes coverage of a later head.
 
-409 unchanged. Added IDs constrained.fair.visits, fair.visits.
+439 unchanged. Added IDs constrained.fair.visits, fair.visits.
 Retired IDs none.
 Lost checked pairs none.
 
-- untested → checked (44) · ArithMode.Wrapping, BinaryOp.Div, BinaryOp.Mul, BinaryOp.Rem, Builtin.HasKey, Builtin.Keys, Builtin.Max, Builtin.Min, Builtin.Remove, Builtin.Subsets, Builtin.UnionAll, ExprKind.If, ExprKind.Rational, Item.Const, PatternKind.Int, RationalOp.Mul, Stmt.Let, Type.Tuple, TypeDef.Alias, TypeExprKind.Path, UseImports.Path, flag.experimental-struct-lets, map.is_empty, map.len, map.update, method.map.all, method.map.any, method.map.filter, method.map.map_values, method.set.all, method.set.any, method.set.closure, method.set.count, method.set.domain, method.set.filter, method.set.flat_map, method.set.join, method.set.map, method.set.range, method.set.rclosure, method.set.reachable, method.set.transpose, set.is_empty, set.len
+- untested → checked (14) · ArithMode.Wrapping, BinaryOp.Div, BinaryOp.Mul, BinaryOp.Rem, ExprKind.BitVec, ExprKind.If, ExprKind.Rational, Item.Const, PatternKind.BitVec, PatternKind.Int, RationalOp.Mul, Type.Tuple, UseImports.Path, flag.experimental-struct-lets
 
 ## Open requests by cause
 
@@ -51,7 +51,7 @@ All 599 extracted symbols mapped, 0 unclassified within the scan. 89 crosswalk e
 
 See the [method and exclusions](../../ci/language_coverage/README.md) and [compact evidence](../../ci/language_coverage/snapshot.json). The examples vary context with source declarations only. These checks give no credit for Pipeline, the fixed 294, blind or large instances, scale, every-size families or invariant discovery. The [fragment census](https://github.com/vrai-lang/vrai/issues/606) measures eligibility separately.
 
-Boat collection took 768.5 seconds after the Rust builds. Peak child RSS was 1249.3 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
+Boat collection took 655.5 seconds after the Rust builds. Peak child RSS was 1275.4 MiB. The hosted job reports its own runner minutes. No forecast from this observation.
 
 ## Paired requests
 
@@ -134,325 +134,6 @@ Fair toggling leaves both 0 and 1 infinitely often. Fair jumps between 0 and 2 n
 | [`moving`](../../ci/language_coverage/pilot.spock#L55) | yes / yes | ok | verified-projected · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) · omitted `fairness@2`, `properties@3` |
 | [`missing`](../../ci/language_coverage/pilot.spock#L61) | yes / yes | property | verified-projected · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) · omitted `fairness@2`, `properties@3` |
 
-### Builtin.Max
-
-**checked**. Set.max (`State::largest`). Both duties answered.
-
-The maximum is n, which exceeds one at 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`largest_ok`](../../ci/language_coverage/sets.spock#L57) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`largest_bad`](../../ci/language_coverage/sets.spock#L62) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Builtin.Min
-
-**checked**. Set.min (`State::smallest`). Both duties answered.
-
-The filter leaves n as the minimum. Only 2 exceeds one.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`smallest_ok`](../../ci/language_coverage/sets.spock#L64) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`smallest_bad`](../../ci/language_coverage/sets.spock#L69) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Builtin.Subsets
-
-**checked**. Set.subsets (`State::power_set`). Both duties answered.
-
-The singleton and full set are subsets. The pair containing 2 is absent.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`power_set_ok`](../../ci/language_coverage/sets.spock#L71) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`power_set_bad`](../../ci/language_coverage/sets.spock#L76) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Builtin.UnionAll
-
-**checked**. Set.flatten (`State::flattened`). Both duties answered.
-
-Flattening removes overlap at 0 and 1 but adds 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`flattened_ok`](../../ci/language_coverage/sets.spock#L78) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`flattened_bad`](../../ci/language_coverage/sets.spock#L83) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### set.is_empty
-
-**checked**. Set.is_empty (`State::empty_set`). Both duties answered.
-
-Only 2 survives the difference.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`empty_set_ok`](../../ci/language_coverage/sets.spock#L85) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`empty_set_bad`](../../ci/language_coverage/sets.spock#L90) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### set.len
-
-**checked**. Set.len (`State::set_size`). Both duties answered.
-
-Repeating either member preserves the size. Adding 2 raises it to three.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`set_size_ok`](../../ci/language_coverage/sets.spock#L92) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`set_size_bad`](../../ci/language_coverage/sets.spock#L97) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.all
-
-**checked**. set.all (`State::every_member`). Both duties answered.
-
-All members are below two until 2 joins the set.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`every_member_ok`](../../ci/language_coverage/sets.spock#L99) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`every_member_bad`](../../ci/language_coverage/sets.spock#L104) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.any
-
-**checked**. set.any (`State::some_member`). Both duties answered.
-
-A different member matches each toggle state. Neither matches 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`some_member_ok`](../../ci/language_coverage/sets.spock#L106) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`some_member_bad`](../../ci/language_coverage/sets.spock#L111) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.count
-
-**checked**. set.count (`State::member_count`). Both duties answered.
-
-The predicate counts one, two and then three members.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`member_count_ok`](../../ci/language_coverage/sets.spock#L113) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`member_count_bad`](../../ci/language_coverage/sets.spock#L118) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.filter
-
-**checked**. set.filter (`State::kept_members`). Both duties answered.
-
-The filter keeps 1 on both toggle states and also 2 after the jump.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`kept_members_ok`](../../ci/language_coverage/sets.spock#L120) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`kept_members_bad`](../../ci/language_coverage/sets.spock#L125) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.flat_map
-
-**checked**. set.flat_map (`State::expanded`). Both duties answered.
-
-The overlapping images stay within the bound until 2 contributes 3.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`expanded_ok`](../../ci/language_coverage/sets.spock#L127) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`expanded_bad`](../../ci/language_coverage/sets.spock#L132) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.map
-
-**checked**. set.map (`State::images`). Both duties answered.
-
-Shifting by 0 or 1 stays in bounds. Shifting by 2 produces 3.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`images_ok`](../../ci/language_coverage/sets.spock#L134) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`images_bad`](../../ci/language_coverage/sets.spock#L139) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Builtin.HasKey
-
-**checked**. Map.contains_key (`State::has_key`). Both duties answered.
-
-Both toggle values are keys. The jump lands on a missing key.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`has_key_ok`](../../ci/language_coverage/maps.spock#L49) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`has_key_bad`](../../ci/language_coverage/maps.spock#L54) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Builtin.Keys
-
-**checked**. Map.keys (`State::key_set`). Both duties answered.
-
-The keys include 3 and n. Only 2 falls outside the allowed set.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`key_set_ok`](../../ci/language_coverage/maps.spock#L56) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`key_set_bad`](../../ci/language_coverage/maps.spock#L61) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Builtin.Remove
-
-**checked**. Map.remove (`State::removed`). Both duties answered.
-
-Removing either existing key leaves one entry. Removing 2 leaves both.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`removed_ok`](../../ci/language_coverage/maps.spock#L63) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`removed_bad`](../../ci/language_coverage/maps.spock#L68) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### map.is_empty
-
-**checked**. Map.is_empty (`State::empty_map`). Both duties answered.
-
-Removing both allowed keys leaves an entry only at 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`empty_map_ok`](../../ci/language_coverage/maps.spock#L70) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`empty_map_bad`](../../ci/language_coverage/maps.spock#L75) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### map.len
-
-**checked**. Map.len (`State::map_size`). Both duties answered.
-
-Replacing a value preserves two entries. Inserting key 2 adds a third.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`map_size_ok`](../../ci/language_coverage/maps.spock#L77) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`map_size_bad`](../../ci/language_coverage/maps.spock#L82) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### map.update
-
-**checked**. Map.update (`State::replaced`). Both duties answered.
-
-The overwritten value stays below two on the toggle and reaches 2 on the jump.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`replaced_ok`](../../ci/language_coverage/maps.spock#L84) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`replaced_bad`](../../ci/language_coverage/maps.spock#L89) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.map.all
-
-**checked**. map.all (`State::every_entry`). Both duties answered.
-
-Both values are bounded by their keys until key 1 holds 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`every_entry_ok`](../../ci/language_coverage/maps.spock#L91) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`every_entry_bad`](../../ci/language_coverage/maps.spock#L96) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.map.any
-
-**checked**. map.any (`State::some_entry`). Both duties answered.
-
-A matching entry exists for each toggle state but no entry has key 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`some_entry_ok`](../../ci/language_coverage/maps.spock#L98) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`some_entry_bad`](../../ci/language_coverage/maps.spock#L103) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.map.filter
-
-**checked**. map.filter (`State::kept_entries`). Both duties answered.
-
-Only key 0 survives until the value at key 1 rises to 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`kept_entries_ok`](../../ci/language_coverage/maps.spock#L105) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`kept_entries_bad`](../../ci/language_coverage/maps.spock#L110) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.map.map_values
-
-**checked**. map.map_values (`State::shifted`). Both duties answered.
-
-The shifted value at key 4 is 2 or 3 on the toggle and 4 after the jump.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`shifted_ok`](../../ci/language_coverage/maps.spock#L112) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`shifted_bad`](../../ci/language_coverage/maps.spock#L117) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.closure
-
-**checked**. set.closure (`State::transitive`). Both duties answered.
-
-A two-edge path connects 3 to 4 through either 0 or 1. Node 2 has no exit.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`transitive_ok`](../../ci/language_coverage/relations.spock#L37) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`transitive_bad`](../../ci/language_coverage/relations.spock#L42) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.domain
-
-**checked**. set.domain (`State::sources`). Both duties answered.
-
-Only the jump adds source 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`sources_ok`](../../ci/language_coverage/relations.spock#L44) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`sources_bad`](../../ci/language_coverage/relations.spock#L49) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.join
-
-**checked**. set.join (`State::composed`). Both duties answered.
-
-Either toggle value links the two relations. At 2 the join is empty.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`composed_ok`](../../ci/language_coverage/relations.spock#L51) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`composed_bad`](../../ci/language_coverage/relations.spock#L56) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.range
-
-**checked**. set.range (`State::destinations`). Both duties answered.
-
-The destinations stay in bounds until 2 appears.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`destinations_ok`](../../ci/language_coverage/relations.spock#L58) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`destinations_bad`](../../ci/language_coverage/relations.spock#L63) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.rclosure
-
-**checked**. set.rclosure (`State::reflexive`). Both duties answered.
-
-The declared nodes gain diagonal edges. Node 2 has none.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`reflexive_ok`](../../ci/language_coverage/relations.spock#L65) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`reflexive_bad`](../../ci/language_coverage/relations.spock#L70) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.reachable
-
-**checked**. set.reachable (`State::connected`). Both duties answered.
-
-Both 0 and 1 reach 4 via 3. Starting at 2 cannot reach 4.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`connected_ok`](../../ci/language_coverage/relations.spock#L72) | yes / yes | ok | verified-full · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`connected_bad`](../../ci/language_coverage/relations.spock#L77) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### method.set.transpose
-
-**checked**. set.transpose (`State::reversed`). Both duties answered.
-
-The reversed edges connect 4 to both toggle values but never to 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`reversed_ok`](../../ci/language_coverage/relations.spock#L79) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`reversed_bad`](../../ci/language_coverage/relations.spock#L84) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
 ### Item.Const
 
 **checked**. Item / Const (`State::permitted`). Both duties answered.
@@ -508,6 +189,28 @@ Integer halves of 0 and 1 are zero. The half of 2 is one.
 | [`residue_ok`](../../ci/language_coverage/values.spock#L49) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`residue_bad`](../../ci/language_coverage/values.spock#L54) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
+### ExprKind.BitVec
+
+**checked**. ExprKind / BitVec (`State::offset`). Both duties answered.
+
+Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`offset_ok`](../../ci/language_coverage/fixed.spock#L18) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`offset_bad`](../../ci/language_coverage/fixed.spock#L23) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
+### PatternKind.BitVec
+
+**checked**. PatternKind / BitVec (`State::endpoints`). Both duties answered.
+
+The signed patterns match -128 and -127. At 2 the value -126 falls through.
+
+| Source | Rust default / experimental | Ordinary | f0 |
+|---|---|---|---|
+| [`endpoints_ok`](../../ci/language_coverage/fixed.spock#L25) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+| [`endpoints_bad`](../../ci/language_coverage/fixed.spock#L30) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
+
 ### PatternKind.Int
 
 **checked**. PatternKind / Int (`State::matched`). Both duties answered.
@@ -518,39 +221,6 @@ Integer halves of 0 and 1 are zero. The half of 2 is one.
 |---|---|---|---|
 | [`matched_ok`](../../ci/language_coverage/values.spock#L56) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 | [`matched_bad`](../../ci/language_coverage/values.spock#L61) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### Stmt.Let
-
-**checked**. Stmt / Let (`State::single`). Both duties answered.
-
-An action binds Pending<Int> to Some(1) or None to alternate 0 and 1. Binding Some(2) breaks the bound.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`single_ok`](../../ci/language_coverage/alias_action.spock#L21) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`single_bad`](../../ci/language_coverage/alias_action.spock#L26) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### TypeDef.Alias
-
-**checked**. TypeDef / Alias (`State::reversed`). Both duties answered.
-
-Reversed<Int, Bool> puts the counter second. The bound accepts 0 and 1 and fails at 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`reversed_ok`](../../ci/language_coverage/aliases.spock#L23) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`reversed_bad`](../../ci/language_coverage/aliases.spock#L28) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-
-### TypeExprKind.Path
-
-**checked**. TypeExprKind / Path (`State::tagged`). Both duties answered.
-
-Tagged resolves through Reversed at Int and Bool. The Boolean tag records equality to 1 and fails at 2.
-
-| Source | Rust default / experimental | Ordinary | f0 |
-|---|---|---|---|
-| [`tagged_ok`](../../ci/language_coverage/aliases.spock#L30) | yes / yes | ok | verified-full · induction [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
-| [`tagged_bad`](../../ci/language_coverage/aliases.spock#L35) | yes / yes | invariant | refuted · finite [`SourceStatementV11.Claim`](../../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean) |
 
 ### Type.Tuple
 

@@ -190,6 +190,13 @@ imports and claim. Count a family, domain and claim once across methods,
 apart from the 294. Keep ranges separate from unbounded claims. Authored
 variants such as the strengthened two-phase examples are benchmarks only.
 
+For a type that varies, the experimental [cutoff checker](../formal/experimental/f0/frontend/v11_family/README.md#the-proof-by-cutoff)
+can use the execution graph of one worker to restrict the small states it checks.
+Lean verifies that the views cover all starts, stay closed under every step,
+and satisfy the original duties in combination. For the published `two_phase`,
+the bound is two and the original three-manager claim follows by specialization.
+The CLI recipe `prove-cutoff` checks this route and its negative controls.
+
 For experimental requests, syntax errors exit 2. Invalid input, checker
 errors or evidence mismatch exit 150. A reachable violation with a witness
 exits 1. An incomplete proof exits 15 with the blocking obligation, missing
