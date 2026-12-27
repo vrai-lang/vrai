@@ -4,7 +4,7 @@ import FamilyPath
 /-!
 # Symbolic preservation for finite controls and arbitrary data
 
-Each control case fixes ranged integers and concrete flags and tags, copying
+Each control case fixes ranged integers and concrete flags, tags or key presence, copying
 remaining payloads from an arbitrary state. Each choice over the open domain
 binds a new variable. No cardinality is sampled.
 The cases need not exhaust the state type: initialization must enter their union
@@ -112,6 +112,98 @@ private def payload (i : Nat) : V → V
   | _ => .bool false
 
 open Lean Meta
+
+private def entryAt (key : V) : V → V
+  | .list vs => (find key vs).getD (.bool false)
+  | _ => .bool false
+
+structure Layout where
+  env : Env
+  rows : Defs
+  varying : Nat
+  state : Ty
+  integers : List V
+
+/-- Check the raw declaration graph before erasure, including nested records. -/
+def Layout.depends (l : Layout) (test : Ty → Bool) : Nat → Ty → Bool
+  | 0, _ => true
+  | n + 1, t => test t || match t with
+    | .data i => ((nth l.rows i).getD []).any (·.any (l.depends test n))
+    | .opt a | .seq a | .set a => l.depends test n a
+    | .tuple ts => ts.any (l.depends test n)
+    | .map a b | .res a b => l.depends test n a || l.depends test n b
+    | _ => false
+
+def Layout.fixed (l : Layout) (k : Ty) : Bool :=
+  !l.depends (fun | .data i => i == l.varying | _ => false) depth k
+
+def Layout.hasFixedMap (l : Layout) : Bool :=
+  l.depends (fun | .map k _ => l.fixed k | _ => false) depth l.state
+
+/-- Each subset in key order, including the empty and total maps. Each
+entry has its own arbitrary value. Closure checks the actual key order,
+presence guards, reads and writes, including insertions into partial maps. -/
+private def mapCases (l : Layout) (x : Expr) (k : Ty) : MetaM (List Expr) := do
+  unless l.fixed k do throwError "a map also needs keys from the varying domain"
+  let keys ← match k with
+    | .int | .nat => pure l.integers
+    | _ => do
+      let .lit (.list keys) ← ofM "fixed map keys" (domainOf l.env k)
+        | throwError "no finite key domain"
+      pure keys
+  let mut maps := [[]]
+  for key in (toSet keys).reverse do
+    let v := mkApp2 (mkConst ``entryAt) (toExpr key) x
+    let pair := mkApp2 (mkConst ``pairOf) (toExpr key) v
+    let mut more := []
+    for rest in maps do
+      Core.checkSystem "map cases"
+      more := (pair :: rest) :: more
+    maps := maps ++ more
+  maps.mapM fun pairs => do return mkApp (mkConst ``V.list) (← mkListLit (mkConst ``V) pairs)
+
+/-- Enumerate only the declared controls, checking the normal heartbeat
+budget while constructing the product. Erased fields carry arbitrary data. -/
+private def valuesOf (l : Layout) (x : Expr) : Nat → Ty → MetaM (List Expr)
+  | 0, _ => throwError "the control type is recursive or too deep"
+  | _ + 1, .never => pure [x]
+  | _ + 1, .range lo hi => do
+    let mut vs := []
+    for i in [0:(hi - lo + 1).toNat] do
+      Core.checkSystem "control cases"
+      vs := toExpr (V.int (lo + i)) :: vs
+    return vs
+  | n + 1, t => do
+    match t with
+    | .data d => if d == l.varying then return [x]
+    | .tuple _ => pure ()
+    | .map k _ => return ← mapCases l x k
+    | .bool => return [toExpr (V.bool false), toExpr (V.bool true)]
+    | .set _ => throwError "the state also holds a set outside the map cases"
+    | _ => return [x]
+    let rows ← match t with
+      | .data d => match nth l.rows d with
+        | some rows => pure rows
+        | none => throwError "no constructors for the control type"
+      | .tuple ts => pure [ts]
+      | _ => throwError "bounded state is not a product of scalar controls"
+    let mut vs := []
+    for (row, tag) in rows.zipIdx do
+      let mut choices := []
+      for (field, i) in row.zipIdx do
+        let arg := mkApp2 (mkConst ``payload) (mkRawNatLit i) x
+        choices := (← valuesOf l arg n field) :: choices
+      let mut args := [[]]
+      for options in choices do
+        let mut next := []
+        for v in options do
+          for rest in args do
+            Core.checkSystem "control cases"
+            next := (v :: rest) :: next
+        args := next
+      for fields in args do
+        vs := mkApp2 (mkConst ``V.con) (mkRawNatLit tag) (← mkListLit (mkConst ``V) fields) :: vs
+    return vs
 
 private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do
   Core.checkSystem "control elements"
@@ -277,7 +369,8 @@ private def entries : V → List V
 
 private def collection (x : V) : V := .con 0 [.list (entries x)]
 
-def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit) (mapCase : Bool := false) : MetaM Unit := do
+def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit)
+    (layout : Option Layout := none) (mapCase : Bool := false) : MetaM Unit := do
   let (P, K, init) := (mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
   let ty := mkConst ``V
   let fn ← mkArrow ty ty
@@ -286,16 +379,20 @@ def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit) (mapCase 
       let p := mkApp P N
       let start ← mkAppM ``Act.call #[init, toExpr ([] : List Core)]
       let runInit ← mkAppM ``run #[mkApp (mkConst ``Program.prog) p, mkConst ``budget, toExpr ([] : List V), start]
-      let cases ← if mapCase then pure #[mkConst ``collection] else do
-        let mut cases ← collect program onBlockedInit N runInit #[]
-        let mut i := 0
-        while h : i < cases.size do
-          Core.checkSystem "control cases"
-          let f := cases[i]
-          cases ← withLocalDeclD `x ty fun x =>
-            collect program (pure ()) N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
-          i := i + 1
-        pure cases
+      let cases ← match layout with
+        | some l => withLocalDeclD `x ty fun x => do
+          let vs ← valuesOf l x depth l.state
+          vs.toArray.mapM fun v => mkLambdaFVars #[x] v
+        | none => if mapCase then pure #[mkConst ``collection] else do
+          let mut cases ← collect program onBlockedInit N runInit #[]
+          let mut i := 0
+          while h : i < cases.size do
+            Core.checkSystem "control cases"
+            let f := cases[i]
+            cases ← withLocalDeclD `x ty fun x =>
+              collect program (pure ()) N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
+            i := i + 1
+          pure cases
       let cs ← mkListLit fn cases.toList
       let (live, first) ← close cs N pos runInit
       unless live do throwError "no initial state for every size"

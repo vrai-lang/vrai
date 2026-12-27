@@ -113,7 +113,7 @@ run_meta do
   let load (path : String) : MetaM Asked := do
     let g ← graphAt path
     let (n, parts) ← markedParts g "three_rms" "RM"
-    let (shape, state) ← stateShape parts "RM"
+    let (shape, state) ← stateShape (← layoutOf parts "RM")
     taskOf g "three_rms" "RM" n parts shape state
   let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
   let certs ← whole.prove "three_rms" "RM"

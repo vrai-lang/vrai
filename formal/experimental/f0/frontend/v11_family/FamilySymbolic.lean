@@ -282,14 +282,35 @@ structure Asked where
   about : List String
   say : Hyp → String
 
-/-- Recover the state shape and type for symbolic dispatch and clause checking. -/
-def stateShape (new : Parts) (T : String) : MetaM (Sh × Ty) := do
+/-- The compiler can fold an entire record or map to one literal. -/
+private partial def integerValues : V → List V
+  | .int i => [.int i]
+  | .con _ vs | .list vs => vs.flatMap integerValues
+  | _ => []
+
+/-- Integer keys have no finite type domain. Use just the literal integers
+in a direct initializer as candidate slots. Any other write must fail closure. -/
+private partial def literals : Core → List V
+  | .lit v => integerValues v
+  | .op _ es | .con _ es | .list es => es.flatMap literals
+  | _ => []
+
+def layoutOf (new : Parts) (T : String) : MetaM Control.Layout := do
+  -- The kind of a state.
   let d ← ofOption "type" (declAt new.env T)
   let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
     | .ok r => pure r
     | _ => throwError "state type"
-  let shape ← shapeOf new.env d 32 typed.state
-  return (shape, typed.state)
+
+  let integers := match nth new.program.prog.acts new.init with
+    | some (.ret e) => literals e
+    | _ => []
+  return ⟨new.env, new.rows, d, typed.state, integers⟩
+
+/-- Resolve the shape only after checking for fixed keys, which shapeOf rejects. -/
+def stateShape (layout : Control.Layout) : MetaM (Sh × Ty) := do
+  let shape ← shapeOf layout.env layout.varying 32 layout.state
+  return (shape, layout.state)
 
 /-- Read the obligations of a model, or say why there are none. -/
 def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) (shape : Sh) (state : Ty) : MetaM Asked := do
@@ -436,10 +457,14 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   else if partialMap new T then
     Control.prove ns new.program (pure ()) (mapCase := true)
   else
-    let (shape, state) ← stateShape new T
-    match shape with
-    | .data [[.set .atom]] => Sets.prove ns new.program
-    | _ => proveClauses ns m T (← taskOf g m T n new shape state)
+    let layout ← layoutOf new T
+    if layout.hasFixedMap then
+      Control.prove ns new.program (pure ()) (some layout)
+    else
+      let (shape, state) ← stateShape layout
+      match shape with
+      | .data [[.set .atom]] => Sets.prove ns new.program
+      | _ => proveClauses ns m T (← taskOf g m T n new shape state)
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true
