@@ -156,6 +156,17 @@ def widIte (c a b : Wd) : Wd where
   f := lmax (lplus c.t a.f) (lplus c.f b.f)
   x := max c.x (max (c.t.getD 0 + a.x) (c.f.getD 0 + b.x))
 
+/-- One retained key can witness inequality. Equality survives every view. -/
+private def mapWidth (equal : Bool) : Wd :=
+  if equal then ⟨some 0, some 1, 0⟩ else ⟨some 1, some 0, 0⟩
+
+private def mapTest (n : Nat) (Γ : List Sh) (equal : Bool) (a b : Core) : Option Wd :=
+  match inf n Γ a <|> inf n Γ b with
+  | some (.table s) =>
+    if s.comparable && chk n Γ a (.table s) && chk n Γ b (.table s) then some (mapWidth equal)
+    else none
+  | _ => none
+
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
   | n + 1, Γ, e => match e with
@@ -170,7 +181,10 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => wid fs n ss.reverse b
       | _, _ => none
-    | e => if chk (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else none
+    | e => if chk (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else match e with
+      | .op .eq [a,b] => mapTest n Γ true a b
+      | .op .ne [a,b] => mapTest n Γ false a b
+      | _ => none
 
 /-- The programs of a family: one text, filled with each number of atoms. -/
 structure Text (P : Nat → Prog) (fs : List Core) : Prop where
@@ -384,6 +398,66 @@ theorem ite_seen {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc) (ha : Shows P 
     refine hc.mono this fun is env' W R s => ?_
     rcases y s with ⟨a, b⟩ | ⟨g, g', a, b⟩ <;> rw [a, b] <;> trivial
 
+private def compared (equal : Bool) (x y : Res V) : Res V :=
+  x.bind fun a => y.bind fun b => .ok (.bool (if equal then a.same b else !a.same b))
+
+private theorem compared_seen {s : Sh} {Γ env x y} {u v : List Nat → List V → Res V}
+    (equal : Bool) (c : s.comparable = true)
+    (left : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.table s)) x (u is env'))
+    (right : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.table s)) y (v is env')) :
+    Seen N Γ env ((mapWidth equal).lim (compared equal x y)) fun is env' =>
+      SameR (Rel N is .bool) (compared equal x y) (compared equal (u is env') (v is env')) := by
+  cases x with
+  | fault | gap =>
+    refine Seen.always (k := (mapWidth equal).x) fun is env' W R => ?_
+    have t := left is env' W R
+    generalize u is env' = z at t ⊢
+    cases z <;> first | exact t.elim | trivial
+  | ok a =>
+    cases y with
+    | fault | gap =>
+      refine Seen.always (k := (mapWidth equal).x) fun is env' W R => ?_
+      have l := left is env' W R
+      generalize u is env' = val at l ⊢
+      cases val <;> try exact l.elim
+      have t := right is env' W R
+      generalize v is env' = z at t ⊢
+      cases z <;> first | exact t.elim | trivial
+    | ok b =>
+      obtain ⟨ids, len, see⟩ := compare_tables (N := N) c a b
+      refine ⟨if a.same b then 0 else 1, ids, ?_, len, fun is W sub env' R => ?_⟩
+      · cases equal <;> simp only [mapWidth, compared, Res.bind] <;> cases a.same b <;> rfl
+      · dsimp only
+        have l := left is env' W R
+        have r := right is env' W R
+        generalize u is env' = z at l ⊢
+        generalize v is env' = t at r ⊢
+        cases z <;> try exact l.elim
+        cases t <;> try exact r.elim
+        simp only [compared, Res.bind, see is W sub _ _ l r]
+        exact ⟨_, rfl, rfl⟩
+
+private theorem mapTest_seen {n Γ a b w} (equal : Bool) (h : mapTest n Γ equal a b = some w) :
+    Shows P N Γ (n + 1) (.op (if equal then .eq else .ne) [a, b]) w := by
+  unfold mapTest at h
+  split at h <;> try cases h
+  rename_i s _
+  split at h <;> cases h
+  rename_i good
+  simp only [Bool.and_eq_true] at good
+  intro k le env
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+  have step : ∀ M e, eval (P M) (k + 1) e (fill M (.op (if equal then .eq else .ne) [a, b])) =
+      compared equal (eval (P M) k e (fill M a)) (eval (P M) k e (fill M b)) := by
+    intro M e
+    change (evals (eval (P M) k e) [fill M a, fill M b]).bind (apply (if equal then .eq else .ne)) = _
+    rw [evals_cons, evals_cons]
+    cases eval (P M) k e (fill M a) <;> cases eval (P M) k e (fill M b) <;> cases equal <;> rfl
+  simp only [step]
+  exact compared_seen equal good.1.1
+    (fun _ _ W R => chk_rel W good.1.2 k (by omega) _ _ R)
+    (fun _ _ W R => chk_rel W good.2 k (by omega) _ _ R)
+
 theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Shows P N Γ n e w
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, w, h => by
@@ -468,7 +542,13 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         have args := args is env' W R
         generalize evals (eval (P is.length) k env') (fills is.length es) = r' at args ⊢
         cases r' <;> first | exact args.elim | trivial
-    · split at h <;> cases h
+    · split at h
+      case isFalse =>
+        split at h
+        · exact mapTest_seen true h
+        · exact mapTest_seen false h
+        · cases h
+      cases h
       rename_i c
       intro k le env
       have : Wd.lim ⟨some 0, some 0, 0⟩ (eval (P N) k env (fill N e)) = some 0 := by

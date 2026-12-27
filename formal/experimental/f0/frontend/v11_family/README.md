@@ -177,9 +177,18 @@ It rejects a copy in which one guard's clearance lets another through.
 A difference at a fixed key survives a view if equality at that key
 survives in both directions. `comparable_eq` proves this for maps with
 fixed keys, recursively down to flat values. The proof uses the map's
-total constructor order. A worker map can lose its only differing
-entry, so it cannot use this rule. Neither can a set, whose relation
-describes membership.
+total constructor order. A set's relation describes membership and
+does not justify this equality check.
+
+A map indexed by workers can lose its only differing entry. In a guard
+or invariant, `compare_tables` keeps one worker where the two maps
+differ. Equal maps need no extra worker. Lean checks both expressions
+at the same map shape, including faults and gaps, and requires that
+equality at each retained row survives restriction in both directions.
+In [relays](controls/relays.spock), the two maps record delivery and
+receipt. Marking every message as delivered while recording only one
+receipt first breaks agreement at a different relay. The `prove-cutoff`
+recipe checks both versions.
 
 In `controls/panel.spock` an inspector can seal a panel if it equals the
 all-off map. Resetting checks inequality. The `prove-cutoff` recipe also

@@ -166,7 +166,9 @@ a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
 constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
 when each fixed key leads to a value whose equality survives restriction
-in both directions.
+in both directions. For maps indexed by the varying workers, Lean can
+prove equality on every view and preserve inequality by keeping one
+differing key, with the same requirement on the values.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
