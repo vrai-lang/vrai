@@ -10,7 +10,10 @@ P1 installed driver. The two Lean checks have distinct roles.
   integer comparisons (`<`, `>`, `>=`, `<=`, `==`, `!=`),
   Boolean negation, short-circuit conjunction, disjunction and implication, and
   membership in two written integer literals compose over those operands.
-  Both literals are charged even when equal. No general set carrier is
+  A scalar `if` consumes flat permission and charges both empty blocks.
+  The else expression also consumes the extra lexical step for its wrapper.
+  A computed condition or arm selects the producer's direct conditional route.
+  Both membership literals are charged even when equal. No general set carrier is
   added. The caller must still enforce aggregate B1 limits.
 * ScalarPair relates source canonicalization to machine membership,
   including duplicates. ScalarCompile targets the existing Emitted

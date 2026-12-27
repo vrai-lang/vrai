@@ -63,23 +63,57 @@ private theorem visitSub {d recv names w ta tb sp z}
   rcases hint with eq | eq <;> rw [eq] <;> simp only [shapeOf] <;>
     split <;> first | rfl | exact False.elim (notSet _ _ rfl)
 
+private theorem separate {g a b p q r sp} (l : Machine.Layout) (xs : List String)
+    (h : (computed g || computed a || computed b) = true) :
+    Machine.shared l xs (Flat.branch g a b p q r sp) = false := by
+  have no {e} (hit : computed e = true) : Machine.shared l xs e = false := by
+    unfold computed at hit
+    split at hit <;> first | rfl | contradiction
+  simp only [Bool.or_eq_true] at h
+  rcases h with (h | h) | h <;> simp [Flat.branch,Machine.shared,no h]
+
 private theorem derive
     (fields : mode.accepts env.fields env.receiver) (seed : Runtime mode env.vars ctx l s ρ)
     (ok : read env table flat n e = some (v,q)) :
     Good mode env.vars ctx l s ρ e v.kind q := by
-  induction n generalizing e v q with
-  | zero => contradiction
-  | succ n ih =>
+  induction n using Nat.strongRecOn generalizing flat e v q with
+  | ind n ih =>
+    obtain _ | n := n
+    · contradiction
     unfold read at ok
     try dsimp only at ok
     split at ok
-    -- Handle negation, membership and the B1 core separately, then the shared
-    -- operand hints and recursive reads.
-    rotate_right 3
+    -- Handle special forms first, then the binary operators together.
+    rotate_right 4
+    · split at ok <;> try contradiction
+      next cond =>
+        have sep := (Bool.and_eq_true_iff.mp cond).2
+        cases n with
+        | zero => contradiction
+        | succ i =>
+          simp only [conditional,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+            Option.some.injEq] at ok
+          obtain ⟨⟨g,c⟩,hg,_,kg,⟨x,u⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := ok
+          cases eq
+          have guardRead := ih (i+1) (by omega) hg
+          have yes := ih (i+1) (by omega) hx
+          have no := ih i (by omega) hy
+          rw [eq_of_beq kg] at guardRead
+          rw [← eq_of_beq kind] at no
+          intro d hd w nw
+          simp only [Flat.price,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,
+            List.foldr_nil] at hd
+          obtain ⟨j,rfl⟩ : ∃ j, d = j+1 := ⟨d-1,by omega⟩
+          obtain ⟨tg,rg,pg⟩ := guardRead j (by omega) none (by decide)
+          obtain ⟨ta,ra,pa⟩ := yes j (by omega) w nw
+          obtain ⟨tb,rb,pb⟩ := no j (by omega) w nw
+          refine ⟨.select tg ta tb,?_,conditionalResult pg pa pb hx⟩
+          erw [Flat.branch_read nw rg ra rb]
+          simp [Flat.useInline,separate l _ sep]
     · simp only [negate,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
       obtain ⟨⟨x,u⟩,hx,_,kind,eq⟩ := ok
       cases eq
-      have ax := ih hx
+      have ax := ih n (by omega) hx
       rw [eq_of_beq kind] at ax ⊢
       intro d hd w nw
       simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
@@ -93,7 +127,7 @@ private theorem derive
         Option.some.injEq] at ok
       obtain ⟨⟨x,u⟩,hx,_,kx,_,hi,_,hj,eq⟩ := ok
       cases eq
-      have ax := ih hx
+      have ax := ih n (by omega) hx
       have kx := eq_of_beq kx
       rw [kx] at ax
       intro d hd w nw
@@ -110,8 +144,8 @@ private theorem derive
       simp only [binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at ok
       obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
       cases eq
-      have ax := ih hx
-      have right := ih hy
+      have ax := ih n (by omega) hx
+      have right := ih n (by omega) hy
       have kx := eq_of_beq kx
       have ky := eq_of_beq ky
       rw [kx] at ax

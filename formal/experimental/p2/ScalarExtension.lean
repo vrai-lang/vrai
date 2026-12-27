@@ -46,6 +46,20 @@ theorem coreDerives {e} (ok : core e = true) : Derives e := by
   · exact Derives.project _ _ _
   · contradiction
 
+-- At least one computed child keeps the producer on its select route.
+-- All-shared branches remain with the existing B1 reader.
+def computed : Expr → Bool
+  | .mk (.binary ..) _ | .mk (.unary .not _) _ | .mk (.field ..) _ => true
+  | _ => false
+
+def conditional (g a b : Option Reading) : Option Reading := do
+  let c ← g
+  guard (c.1.kind == .flag)
+  let x ← a
+  let y ← b
+  guard (x.1.kind == y.1.kind)
+  return (⟨x.1.kind,c.1.uses ++ x.1.uses ++ y.1.uses⟩,Flat.price c.2 x.2 y.2)
+
 -- Spend the same depth on the two B1 passes. The finite set is consumed
 -- only here. It cannot escape into state, helpers or another scalar term.
 def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option Reading
@@ -64,6 +78,13 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
     | .mk (.binary .and a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .or a b) _ => binary .flag .flag (child a) (child b)
     | .mk (.binary .implies a b) _ => binary .flag .flag (child a) (child b)
+    | .mk (.if_ g (.mk [] a _) (some (.mk (.block (.mk [] b _)) _))) _ =>
+      if flat && (computed g || computed a || computed b) then
+        match n with
+        | 0 => none
+        | j+1 => conditional (read env table false (j+1) g)
+            (read env table false (j+1) a) (read env table false j b)
+      else none
     | .mk (.unary .not a) _ => negate (child a)
     | .mk (.binary .in_ a (.mk (.set [.mk (.int i) _, .mk (.int j) _]) _)) _ =>
       if n ≥ 2 then membership (child a) i j else none
@@ -79,6 +100,56 @@ private theorem room {n} (hn : 2 * (node [u,v]).expanded ≤ n) :
     ∃ m, n = m+1 ∧ 2 * u.expanded ≤ m ∧ 2 * v.expanded ≤ m := by
   simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hn
   exact ⟨n-1,by omega,by omega,by omega⟩
+
+private theorem joined {k x y} (left : HasType k x) (right : HasType k y) :
+    HasType k (match (generalizing := false) x with
+      | some t => if !t.intLike then x else if y == x then x
+        else if (y.map SourceSem.VTy.intLike).getD false then some .int else none
+      | none => none) := by
+  cases left <;> cases right <;> simp only [SourceSem.VTy.intLike,Option.map_some,
+    Option.getD_some,Bool.not_false,Bool.not_true,Bool.false_eq_true,ite_true,ite_false]
+  all_goals first | constructor | split <;> constructor
+
+-- With flat permission consumed, an arm cannot be a block, an if, or
+-- a collection literal needing contextual typing.
+private theorem closedArm {env table n v} (hit : read env table false n a = some v) (i) :
+    SourceSem.needsContext i a = false := by
+  cases i with
+  | zero => rfl
+  | succ =>
+    cases n with
+    | zero => contradiction
+    | succ =>
+      unfold read at hit
+      dsimp only at hit
+      split at hit <;> first | rfl | contradiction | skip
+      simp only [bind,Option.bind_eq_some_iff,guard_ok] at hit
+      obtain ⟨_,ok,_⟩ := hit
+      unfold core at ok
+      split at ok <;> first | rfl | contradiction
+
+theorem conditionalResult {g c tg k p q r env table n z}
+    (guarded : Result mode bs ctx l s ρ g .flag c tg)
+    (yes : Result mode bs ctx l s ρ a k u ta)
+    (no : Result mode bs ctx l s ρ b k v tb)
+    (hit : read env table false n a = some z) :
+    Result mode bs ctx l s ρ (Flat.branch g a b p q r sp) k (Flat.price c u v)
+      (.select tg ta tb) := by
+  refine ⟨?_,fun _ _ => rfl,.inl rfl,?_,
+    fun xs => Flat.select_runs (guarded.run xs) (yes.run xs) (no.run xs)⟩
+  · intro fuel room
+    simp only [Flat.price,node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at room
+    obtain ⟨fuel,rfl⟩ : ∃ i, fuel = i+2 := ⟨fuel-2,by omega⟩
+    rw [Flat.branch,SourceSem.tyOf]
+    simp only [closedArm hit (fuel+1),Bool.false_eq_true,ite_false,List.foldl_nil]
+    exact joined (yes.known (fuel+1) (by omega)) (no.known fuel (by omega))
+  · intro Γ scope Φ
+    obtain ⟨_,eg,⟨pg⟩⟩ := guarded.proof scope Φ
+    obtain ⟨t,ea,⟨pa⟩⟩ := yes.proof scope Φ
+    obtain ⟨_,eb,⟨pb⟩⟩ := no.proof scope Φ
+    cases Option.some.inj eg
+    cases Option.some.inj (ea.symm.trans eb)
+    exact ⟨t,ea,⟨.select pg pa pb⟩⟩
 
 private theorem quotient (i j : Int) :
     Related .int (SourceSem.div i j)

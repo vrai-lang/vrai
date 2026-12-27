@@ -33,6 +33,11 @@ may call only methods declared before it, which is also what the producer accept
 | `Models` | `die_hard`, `two_phase_handshake` and `hour_clock` from the exporter's output for the unchanged corpus files, and one changed guard for each of the first two, which is refused. |
 | `Controls` | `calls.spock`: nested calls, a repeated call, a fault beside four candidates, and a caller's local with the callee's name. Another order, a missing repetition and a removed fault are refused. A forward call and a recursive call are not admitted, also not by the producer. |
 
+The extended reader also accepts a scalar `if` with statement-free arms of
+the same type and a computed condition or arm. It uses the existing rule
+for evaluating only the selected arm. The simple reader still handles
+conditionals whose three children are all literals or local names.
+
 The guard variants of `calls.spock` test division by zero, truncation toward zero,
 a strict comparison between quotient and remainder, and an operand fault on the right.
 For disjunction, a true left comparison enables the branch without dividing. A false

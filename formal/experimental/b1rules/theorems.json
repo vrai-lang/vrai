@@ -2,10 +2,13 @@
   "p2": {
     "ScalarExtension": [
       "B1.V1.Receiver.Extension.arithmeticResult",
+      "B1.V1.Receiver.Extension.closedArm",
       "B1.V1.Receiver.Extension.comparisonResult",
+      "B1.V1.Receiver.Extension.conditionalResult",
       "B1.V1.Receiver.Extension.coreDerives",
       "B1.V1.Receiver.Extension.integerEq",
       "B1.V1.Receiver.Extension.integerNe",
+      "B1.V1.Receiver.Extension.joined",
       "B1.V1.Receiver.Extension.negateResult",
       "B1.V1.Receiver.Extension.notLess",
       "B1.V1.Receiver.Extension.quotient",
@@ -28,6 +31,7 @@
       "B1.V1.Receiver.Extension.compile",
       "B1.V1.Receiver.Extension.derive",
       "B1.V1.Receiver.Extension.safeHint",
+      "B1.V1.Receiver.Extension.separate",
       "B1.V1.Receiver.Extension.visitMember",
       "B1.V1.Receiver.Extension.visitSub"
     ]
@@ -106,6 +110,7 @@
       "B1.V1.Actions.Rules.closedAt",
       "B1.V1.Actions.Rules.coreReads",
       "B1.V1.Actions.Rules.extendedReads",
+      "B1.V1.Actions.Rules.branchDirect",
       "B1.V1.Actions.Rules.plain",
       "B1.V1.Actions.Rules.scalarsReads",
       "B1.V1.Actions.Rules.simpleReads"
@@ -174,6 +179,11 @@
       "B1.V1.Actions.Rules.Controls.atMostGuard_fault",
       "B1.V1.Actions.Rules.Controls.atMostGuard_translates",
       "B1.V1.Actions.Rules.Controls.beside",
+      "B1.V1.Actions.Rules.Controls.branchGuard_disabled",
+      "B1.V1.Actions.Rules.Controls.branchGuard_else",
+      "B1.V1.Actions.Rules.Controls.branchGuard_fault",
+      "B1.V1.Actions.Rules.Controls.branchGuard_then",
+      "B1.V1.Actions.Rules.Controls.branchGuard_translates",
       "B1.V1.Actions.Rules.Controls.calm_refused",
       "B1.V1.Actions.Rules.Controls.comparison_admitted",
       "B1.V1.Actions.Rules.Controls.comparison_equal",
