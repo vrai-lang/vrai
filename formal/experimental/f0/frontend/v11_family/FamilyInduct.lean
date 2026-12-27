@@ -120,6 +120,7 @@ mutual
 theorem full_some {N} (pos : 0 < N) : ∀ {k : Kd}, k.full = true → ∃ v, Is N k v
   | .bool, _ => ⟨.bool true, true, rfl⟩
   | .name, _ => ⟨_, 0, pos, rfl⟩
+  | .variant, _ => ⟨_, 0, [], rfl⟩
   | .enum _, h => ⟨_, 0, Nat.blt_eq.mp h, rfl⟩
   | .map k, h => by
     obtain ⟨v, i⟩ := full_some pos (k := k) h

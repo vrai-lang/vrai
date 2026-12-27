@@ -1,0 +1,21 @@
+type Adr;
+
+use address_space {
+    type Adr = Adr;
+}
+
+model base {
+    type Adr = {x, y, z};
+    spec = address_space::main;
+    invariants = [address_space::State::allowed];
+    deadlock = false;
+}
+
+model sample {
+    ..base;
+    type Adr = {one};
+}
+
+model inherited {
+    ..base;
+}

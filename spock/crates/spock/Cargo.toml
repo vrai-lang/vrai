@@ -28,7 +28,7 @@ experimental-source-certificate = [
     "spock_types/experimental-source-certificate",
     "spock_types/experimental-ghost-carriers",
 ]
-# Functions with type parameters. The source certificate has a meaning for them, and no other experiment needs them.
+# Functions with type parameters. The compatibility profile and source certificate can both use them.
 experimental-generic-functions = ["spock_types/experimental-generic-functions"]
 experimental-struct-lets = ["spock_types/experimental-struct-lets"]
 experimental-predicate-patterns = ["spock_types/experimental-predicate-patterns"]
@@ -37,8 +37,12 @@ experimental-p2-capture = ["experimental-rust-evidence", "spock_engine/experimen
 experimental-history-goals = ["spock_types/experimental-ghost-carriers", "spock_engine/experimental-history-goals", "spock_report/experimental-history-goals"]
 experimental-certified-run = ["spock_engine/experimental-certified-run", "spock_types/experimental-certified-run", "spock_report/experimental-evidence"]
 experimental-rust-evidence = ["experimental-certified-run", "spock_engine/experimental-rust-evidence"]
-# Upstream-compatible profile: admits struct patterns in `let`. Execution under it is unverified.
-experimental-compat-profile = ["spock_types/experimental-struct-lets"]
+# Standalone execution of upstream examples. No certification or history search.
+experimental-compat-profile = [
+    "experimental-struct-lets",
+    "experimental-generic-functions",
+    "spock_types/experimental-ghost-carriers",
+]
 experimental-diagnostics = ["spock_report/experimental-diagnostics"]
 
 [dependencies]

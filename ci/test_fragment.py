@@ -23,7 +23,7 @@ class FragmentGate(unittest.TestCase):
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
                  queue: str | None = None, event: str = "merge_group",
                  perf: str | None = None, hit: bool = False, memo: str | None = None,
-                 counts: str | None = None, guard: str | None = None) -> bool:
+                 counts: str | None = None, guard: str | None = None, family: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
@@ -55,6 +55,10 @@ class FragmentGate(unittest.TestCase):
         if guard is not None:
             needs["changes"]["outputs"]["coverage-guard"] = "true"
             needs["coverage-guard"] = {"result": guard}
+        if family is not None:
+            needs["changes"]["outputs"]["f0-family"] = "true"
+            if family:
+                needs["f0-family"] = {"result": family}
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
@@ -91,6 +95,14 @@ class FragmentGate(unittest.TestCase):
                     self.assertFalse(self.required("success", guard=result, queue="success", event=event))
         # Main has only what a pull request or a merge group was checked for, so a push skips the job.
         self.assertTrue(self.required("success", guard="skipped", queue="success", event="push"))
+
+    def test_family_inputs_require_success_before_merge(self):
+        for event in ("pull_request", "merge_group"):
+            self.assertTrue(self.required("success", family="success", queue="success", event=event))
+            for result in ("", "skipped", "failure", "cancelled"):
+                with self.subTest(event=event, result=result):
+                    self.assertFalse(self.required("success", family=result, queue="success", event=event))
+        self.assertTrue(self.required("success", family="skipped", queue="success", event="push"))
 
     def test_queue_groups_that_touch_formal_require_the_lean_build(self):
         self.assertTrue(self.required("success", queue="success"))

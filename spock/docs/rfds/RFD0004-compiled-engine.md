@@ -583,7 +583,10 @@ Reports are deterministic, and in TLC's order:
   its place among the parent's successors. An initial state's position is its unit and its
   place in the unit. The seen set keeps the least position of a state found more than once,
   and each level's new states are sorted by it, so the frontier is in the order one worker
-  would find it, whatever the number of workers.
+  would find it, whatever the number of workers. When every ID in that order is
+  consecutive in one arena, the engine can retain the first ID and the length
+  of the run. All other orders keep the explicit list. Parent positions and
+  trace reconstruction use the same order in either representation.
 - **Assumptions**, functions of the constants alone (TLA+'s `ASSUME`), are evaluated in
   order before the initial states, as TLC evaluates its assumptions. The first false one
   stops the check, with no states; one whose evaluation fails is an error at its place.

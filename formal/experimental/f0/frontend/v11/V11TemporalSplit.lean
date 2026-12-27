@@ -98,10 +98,11 @@ def Product.onward (x : Product) (p : Empty) (v w : V) (there : List (List Bool 
     | .none => false
 
 /-- The same for every node at `v` and every state that may come next. -/
-def Product.tight (x : Product) (ns : Nodes) (p : Empty) (v : V) : Bool :=
+def Product.tight (x : Product) (ns : Nodes) (p : Empty) (v : V)
+    (steps : List V := legal.steps x.context.base v) : Bool :=
   match ns.find v with
   | .none => true
-  | .some rows => (v :: legal.steps x.context.base v).all fun w =>
+  | .some rows => (v :: steps).all fun w =>
     rows.all fun r => x.onward p v w ((ns.find w).getD []) r.1 r.2
 
 /-- **No fair run goes through the product**, by what each of its states passes. -/
@@ -165,10 +166,13 @@ theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Na
 /-! ## Every condition as one about a state -/
 
 /-- The state has a way to a fair loop. -/
-def TemporalContext.goesOn (c : TemporalContext) (ways : Map Way) (v : V) : Bool :=
+def TemporalContext.goesOnWith (c : TemporalContext) (ways : Map Way) (v : V) (steps : List V) : Bool :=
   match ways.find v with
-  | some y => leads c ways v y
+  | some y => leads c ways v y steps
   | none => false
+
+def TemporalContext.goesOn (c : TemporalContext) (ways : Map Way) (v : V) : Bool :=
+  c.goesOnWith ways v (legal.steps c.base v)
 
 /-- A product for a formula over the original property's atoms. -/
 def TemporalContext.forFormula (c : TemporalContext) (j : JudgedT) (f : Plain) : Product :=
@@ -179,13 +183,17 @@ def TemporalContext.forFormula (c : TemporalContext) (j : JudgedT) (f : Plain) :
 def TemporalContext.startsFor (c : TemporalContext) (j : JudgedT) (ns : Nodes) (suffix : Bool) : Bool :=
   if suffix then j.form.plain matches .always _ else (c.product j).begins ns j.form.plain
 
-def TemporalContext.passes (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (suffix : Bool)
-    (v : V) : Bool :=
+def TemporalContext.passesWith (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (suffix : Bool)
+    (v : V) (steps : List V) : Bool :=
   c.answered j v && if suffix then
     match j.form.plain with
-    | .always f => (c.forFormula j f).beginsAt ns f v && (c.forFormula j f).tight ns p v
+    | .always f => (c.forFormula j f).beginsAt ns f v && (c.forFormula j f).tight ns p v steps
     | _ => false
-  else (c.product j).tight ns p v
+  else (c.product j).tight ns p v steps
+
+def TemporalContext.passes (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (suffix : Bool)
+    (v : V) : Bool :=
+  c.passesWith j ns p suffix v (legal.steps c.base v)
 
 theorem goes_on_sound {c : TemporalContext} {ways} (h : ∀ v, Reached c.base v → c.goesOn ways v = true) :
     ∀ n v y, Reached c.base v → ways.find v = some y → y.left ≤ n → c.Continues v := by
@@ -194,7 +202,7 @@ theorem goes_on_sound {c : TemporalContext} {ways} (h : ∀ v, Reached c.base v 
   | zero =>
     intro v y r found le
     have k := h v r
-    simp only [TemporalContext.goesOn, found] at k
+    simp only [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at k
     cases y with
     | loop l =>
       simp only [leads, Bool.and_eq_true] at k
@@ -217,7 +225,7 @@ theorem goes_on_sound {c : TemporalContext} {ways} (h : ∀ v, Reached c.base v 
     | loop l => exact ih v _ r found (Nat.zero_le _)
     | step m w =>
       have k := h v r
-      simp only [TemporalContext.goesOn, found, leads, Bool.and_eq_true] at k
+      simp only [TemporalContext.goesOn, TemporalContext.goesOnWith, found, leads, Bool.and_eq_true] at k
       obtain ⟨go, k⟩ := k
       split at k
       · rename_i z next
@@ -275,7 +283,7 @@ theorem judged_each {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (a
   refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (checks v r).1, fun v r => ?_, ?_⟩
   · have here := on v r
     cases found : ways.find v with
-    | none => simp [TemporalContext.goesOn, found] at here
+    | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
     | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
   · intro σ behaves fair
     apply Form.plain_sat.mp
@@ -291,7 +299,9 @@ theorem judged_each {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (a
       have parts : ∀ v, Reached c.base v →
           (c.forFormula j f).beginsAt ns f v = true ∧ (c.forFormula j f).tight ns p v = true := by
         intro v r
-        simpa only [eq, ↓reduceIte, Bool.and_eq_true] using (checks v r).2
+        have h := (checks v r).2
+        simp only [eq, ↓reduceIte, Bool.and_eq_true] at h
+        exact h
       exact fun n _ => sat_each behaves fair (parts _ (behaves.reached n)).1 fun v r => (parts v r).2
 
 /-- **Safe, and one more property holds.** -/

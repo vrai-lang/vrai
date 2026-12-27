@@ -721,6 +721,9 @@ impl EngineState {
             }
         }
         let (source, program) = load_program(&spec_path, p.model.as_deref(), root_path.as_deref())?;
+        if let Some(message) = spock_report::cover_refusal(&program) {
+            return Err(message.to_owned());
+        }
         let mut opts = spock_engine::Options::default();
         if let Some(max) = p.max_states {
             opts.max_distinct = Some(max);
@@ -795,6 +798,9 @@ impl EngineState {
         };
         let (_source, program) =
             load_program(&spec_path, p.model.as_deref(), root_path.as_deref())?;
+        if let Some(message) = spock_report::cover_refusal(&program) {
+            return Err(message.to_owned());
+        }
         let solver = match p.solver.as_deref().unwrap_or("z3") {
             "z3" => Solver::Z3,
             "cvc5" => Solver::Cvc5,
@@ -1208,8 +1214,8 @@ fn to_val<T: serde::Serialize>(v: T) -> Result<Value, String> {
 mod cache_tests {
     use super::*;
 
-    fn check_limits(limits: [Option<usize>; 3]) {
-        let mut engine = EngineState {
+    fn engine() -> EngineState {
+        EngineState {
             socket: PathBuf::new(),
             max_memory_bytes: None,
             started_at: Instant::now(),
@@ -1223,7 +1229,46 @@ mod cache_tests {
             violations: VecDeque::new(),
             watched_dirs: BTreeSet::new(),
             watcher: None,
-        };
+        }
+    }
+
+    #[cfg(feature = "experimental-compat-profile")]
+    const GOALS: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../spock_engine/tests/fixtures/history_fork.spock");
+
+    #[cfg(feature = "experimental-compat-profile")]
+    #[test]
+    fn daemon_check_refuses_unsearched_covers() {
+        let error = engine()
+            .handle_check(CheckParams {
+                spec: GOALS.into(),
+                model: Some("m".into()),
+                root: None,
+                exact: false,
+                max_states: None,
+                max_memory_bytes: None,
+            })
+            .unwrap_err();
+        assert!(error.contains("covers goals"), "{error}");
+    }
+
+    #[cfg(feature = "experimental-compat-profile")]
+    #[test]
+    fn daemon_prove_refuses_unsearched_covers() {
+        let error = engine()
+            .handle_prove(ProveParams {
+                spec: GOALS.into(),
+                model: Some("m".into()),
+                root: None,
+                solver: None,
+                timeout_secs: None,
+            })
+            .unwrap_err();
+        assert!(error.contains("covers goals"), "{error}");
+    }
+
+    fn check_limits(limits: [Option<usize>; 3]) {
+        let mut engine = engine();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
         let spec = format!("{root}/unchecked.spock");
         // The second observation allows stutter, incr or bump. Exactly three states fit.
