@@ -195,13 +195,30 @@ model m {
         meeting = stages.with_name("meeting.spock")
         reservations = stages.with_name("seats.spock")
         gates = stages.with_name("gates.spock")
+
+        def pair_failure(source: Path, model: str, axis: str, invariant: str, guard: str, weakened: str,
+                         expected: str = "one-worker views do not suffice with 2 atoms") -> None:
+            with tempfile.TemporaryDirectory() as temp:
+                broken = Path(temp) / "unguarded.spock"
+                text = source.read_text()
+                need(text.count(guard) == 1, source)
+                broken.write_text(text.replace(guard, weakened).replace("{r1, r2, r3}", "{r1, r2}"))
+                run = subprocess.run([binary, "check", broken, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+                need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
+                refused = prove(broken, model, axis, exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
+                need(expected in refused["result"]["reason"], refused)
+
         for source, model, axis, anchor, invariant, guard, weakened, bound, *reason in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
-             "require exists k: Job { k in self.issued };", 2),
+             "require exists k: Job { k in self.issued };", 1),
             (stages.with_name("permission.spock"), "hall", "Door", "2", "authorized", "require d in self.permitted;",
-             "require exists other: Door { other in self.permitted };", 2),
+             "require exists other: Door { other in self.permitted };", 1),
             (meeting, "council", "Desk", "3", "one_speaker",
              "require !exists other: Desk { other in self.reserved };", "", 3),
             (stages.with_name("relay.spock"), "relay", "Channel", "2", "certified",
@@ -210,7 +227,7 @@ model m {
              "require Base in colors;", "require Base in colors || exists j: Station { self.ready[j] && j != i };", 1),
             (stages.with_name("access.spock"), "access", "User", "2", "authorized",
              "require i in (self.requests & self.approvals);",
-             "require i in self.requests && exists j: User { j in self.approvals };", 2),
+             "require i in self.requests && exists j: User { j in self.approvals };", 1),
             (stages.with_name("badges.spock"), "badges", "Terminal", "2", "authorized",
              "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 1),
             (stages.with_name("kits.spock"), "kits", "Workshop", "2", "equipped",
@@ -226,7 +243,7 @@ model m {
             (tickets, "tickets", "Ticket", "2", "opened_first", "any t in self.opened {",
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
             (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
-             "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+             "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 1),
             (stages.with_name("admissions.spock"), "admissions", "Holder", "2", "scanned",
              "require i == j;", "require true;", 3),
             (stages.with_name("stamps.spock"), "stamps", "Holder", "2", "scanned",
@@ -273,12 +290,12 @@ model m {
             (stages.with_name("stations.spock"), "stations", "Station", "2", "aligned",
              "require i == j;", "require true;", 3),
             (stages.with_name("registry.spock"), "registry", "Worker", "2", "complete",
-             "require self.ready == {w for w: Worker};", "require !self.ready.is_empty();", 2),
+             "require self.ready == {w for w: Worker};", "require !self.ready.is_empty();", 1),
             (stages.with_name("seals.spock"), "seals", "Worker", "2", "confirmed",
              "require i == j;", "require true;", 3),
             (stages.with_name("roll.spock"), "release", "Worker", "2", "confirmed",
              "require self.ready == {w for w: Worker};",
-             "require !self.ready.is_empty() && self.ready != {w for w: Worker};", 2),
+             "require !self.ready.is_empty() && self.ready != {w for w: Worker};", 1),
             (stages.with_name("bands.spock"), "bands", "Worker", "2", "returned",
              "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
@@ -383,20 +400,14 @@ model m {
             need(not row["omissions"] and row["result"]["detail"] == f"cutoff-enumeration (bound={bound})", row)
             print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
             need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
-            with tempfile.TemporaryDirectory() as temp:
-                broken = Path(temp) / "unguarded.spock"
-                text = source.read_text()
-                need(text.count(guard) == 1, source)
-                broken.write_text(text.replace(guard, weakened).replace("{r1, r2, r3}", "{r1, r2}"))
-                run = subprocess.run([binary, "check", broken, "--model", model, "--json", "--no-cache"],
-                                     capture_output=True, text=True, timeout=60)
-                report = json.loads(run.stdout)
-                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
-                need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
-                refused = prove(broken, model, axis, exit_code=15)
-                need(refused["scope"] == "every" and not refused["checked"], refused)
-                expected = reason[0] if reason else "one-worker views do not suffice with 2 atoms"
-                need(expected in refused["result"]["reason"], refused)
+            pair_failure(source, model, axis, invariant, guard, weakened, *reason)
+        # Changing the source field or intersecting with the singleton can
+        # change the membership of a second user.
+        access = stages.with_name("access.spock")
+        pair_failure(access, "access", "User", "authorized",
+                     "grants: self.grants - {i}", "grants: self.requests - {i}")
+        pair_failure(access, "access", "User", "authorized",
+                     "approvals: self.approvals - {i}", "approvals: self.approvals & {i}")
         # The worker filter needs fewer atoms for a bad transition than
         # for the capacity test. A third signup must still be rejected.
         signup = stages.with_name("signup.spock")

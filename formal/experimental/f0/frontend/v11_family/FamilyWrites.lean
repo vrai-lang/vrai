@@ -93,6 +93,11 @@ private theorem remembers {js c k N p v} (h : EmptyAt v js)
     · exact h tail src at_
   · exact h member src at_
 
+/-- Both operations affect only the members of their right operand. -/
+private def setEdit : Op → Bool
+  | .union | .diff => true
+  | _ => false
+
 /-- A field comes from the same position in the original record, optionally
 with a write to the chosen key. The stored value can be arbitrary. -/
 def localField (js : List Nat) (Γ : List Slot) (j : Nat) : Sh → Core → Bool
@@ -105,6 +110,9 @@ def localField (js : List Nat) (Γ : List Slot) (j : Nat) : Sh → Core → Bool
   | .set .atom, .op .toSet [.list [key]] => match slot Γ key with
     | .actor => js.contains j
     | _ => false
+  | .set .atom, .op op [.op (.proj l) [e], .op .toSet [.list [key]]] => match slot Γ e, slot Γ key with
+    | .state, .actor => j == l && setEdit op
+    | _, _ => false
   | _, _ => false
 
 abbrev FieldCheck := List Slot → Nat → Sh → Core → Bool
@@ -230,6 +238,53 @@ private theorem singleton_rel {k key fields y u} (hi : i < N) (miss : i ∉ is)
       have ne : l ≠ i := fun c => miss (c ▸ List.mem_of_getElem? at_)
       simp [atomV_inj, ne]
 
+private theorem change_rel {op xs ys v u}
+    (edit : setEdit op = true)
+    (r : Rel N is (.set .atom) (.list xs) (.list ys))
+    (one : Rel N is (.set .atom) v (.list []))
+    (eq : apply op [.list xs, v] = .ok u) : Rel N is (.set .atom) u (.list ys) := by
+  obtain ⟨zs, _, rfl, e, vz, _, none⟩ := one
+  cases e
+  obtain ⟨_, _, e, e', vx, vy, same⟩ := r
+  cases e
+  cases e'
+  unfold setEdit at edit
+  split at edit
+  · cases eq
+    refine ⟨_, _, rfl, rfl, valid_union vx vz, vy, fun x y rel => ?_⟩
+    simp only [mem_toSet, List.mem_append, same x y rel, none x y rel, List.not_mem_nil, or_false]
+  · cases eq
+    refine ⟨_, _, rfl, rfl, ValidSet.filter vx _, vy, fun x y rel => ?_⟩
+    have absent : mem x zs = false := Bool.eq_false_iff.mpr fun h =>
+      List.not_mem_nil ((none x y rel).mp (mem_iff.mp h))
+    simp only [List.mem_filter, absent, Bool.not_false, and_true, same x y rel]
+  · cases edit
+
+private theorem set_write {k j e key op fields x y u}
+    (hi : i < N) (miss : i ∉ is) (t : Tracks (.con 0 fields) i Γ env)
+    (a : nth fields j = some x) (r : Rel N is (.set .atom) x y)
+    (src : slot Γ e = .state) (actor : slot Γ key = .actor) (edit : setEdit op = true)
+    (eq : eval p (k+1) env (fill N (.op op [.op (.proj j) [e], .op .toSet [.list [key]]])) = .ok u) :
+    Rel N is (.set .atom) u y := by
+  cases k with
+  | zero => cases eq
+  | succ k =>
+    change (evals (eval p (k+1) env)
+      [fill N (.op (.proj j) [e]), fill N (.op .toSet [.list [key]])]).bind (apply op) = _ at eq
+    rw [evals_cons, evals_cons] at eq
+    generalize hp : eval p (k+1) env (fill N (.op (.proj j) [e])) = orig at eq
+    cases orig <;> try cases eq
+    generalize hk : eval p (k+1) env (fill N (.op .toSet [.list [key]])) = val at eq
+    cases val <;> try cases eq
+    have old := projected t a src hp
+    subst old
+    obtain ⟨_, _, rfl, rfl, _⟩ := id r
+    have empty (n : Nat) : ValidSet n .atom [] := by
+      constructor <;> simp [Ascending]
+    have both : Rel N is (.set .atom) (.list []) (.list []) :=
+      ⟨[], [], rfl, rfl, empty _, empty _, fun _ _ _ => by simp⟩
+    exact change_rel edit r (singleton_rel hi miss t actor both hk) eq
+
 private theorem field_rel {js k j s e fields x y u} (empty : EmptyAt (.con 0 fields) js) (hi : i < N) (miss : i ∉ is)
     (t : Tracks (.con 0 fields) i Γ env) (a : nth fields j = some x)
     (r : Rel N is s x y) (h : localField js Γ j s e = true)
@@ -275,6 +330,11 @@ private theorem field_rel {js k j s e fields x y u} (empty : EmptyAt (.con 0 fie
     have e := empty (List.contains_iff_mem.mp h) rfl a
     subst xs
     exact singleton_rel hi miss t actor r eq
+  · split at h <;> try cases h
+    rename_i src actor
+    obtain ⟨same, edit⟩ := Bool.and_eq_true_iff.mp h
+    cases beq_iff_eq.mp same
+    exact set_write hi miss t a r src actor edit eq
   · cases h
 
 private theorem fields_rel {js fields k} (empty : EmptyAt (.con 0 fields) js) (hi : i < N) (miss : i ∉ is) (t : Tracks (.con 0 fields) i Γ env) :

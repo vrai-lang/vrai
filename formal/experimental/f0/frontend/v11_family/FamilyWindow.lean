@@ -53,19 +53,17 @@ theorem withFixed_spec {α Γ vs} {check : Sh → Option α} {x}
   split at hs <;> try cases hs
   exact ⟨s, by assumption, hs⟩
 
-theorem Seen.literal {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = true)
-    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
-    Seen N Γ env l fun is env' => Q is (v :: env') := by
-  obtain ⟨k, js, e, len, show_⟩ := seen
-  refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp choice v mem), r⟩
-
 theorem Seen.constant {N Γ env s v l Q} (same : Sh.still s v = true)
     (seen : Seen N (s :: Γ) (v :: env) l Q) :
     Seen N Γ env l fun is env' => Q is (v :: env') := by
   obtain ⟨k, js, e, len, show_⟩ := seen
   exact ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _
     ⟨v, v, env, env', rfl, rfl, still_rel W same, r⟩⟩
+
+theorem Seen.literal {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = true)
+    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
+    Seen N Γ env l fun is env' => Q is (v :: env') :=
+  Seen.constant (List.all_eq_true.mp choice v mem) seen
 
 /-! ## Quantifiers -/
 
