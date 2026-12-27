@@ -1,0 +1,23 @@
+// A variant has the labels of the atoms in the other order. A value that the model gives names the atoms.
+type Node;
+type Dir = left | right;
+const Pick: Bool;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 1 - self.n } }
+    fn picked(self) -> Bool { Pick }
+}
+
+// The least atom is `left` here, and `right` in the next model.
+model in_order {
+    type Node = {left, right};
+    const Pick = (choose x in {left, right} { true }) == left;
+    init = State::init;
+    next = State::next;
+    invariants = [State::picked];
+}
+
+model reversed { ..in_order; type Node = {right, left}; }

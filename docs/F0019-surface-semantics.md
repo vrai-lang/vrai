@@ -637,12 +637,20 @@ Spock, `any` and `all` stop at the first decisive entry. An inline predicate
 can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
+Spock does not check the elements of a sequence or the keys of a map
+against such an annotation. The reader has no term for an unchecked
+value, so it gives no verdict where the annotation has `Nat` there and
+the argument has `Int`, or the other way round.
 
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
 a binding of `left` to a constant of type `Role` selects the `Role` atom.
-Without a known domain, the shared label remains ambiguous.
+Without a known domain, the shared label remains ambiguous. In such a
+value an atom comes before a variant's constructor of the same name.
+Only a value that the model gives can name an atom. Constants of the
+spec, values given to an import, functions and the bodies of callbacks
+cannot, even if one domain alone has the label.
 
 The experimental f0 reader resolves a bare pattern as a constructor
 only when matching a variant. On other types the name binds a value,
@@ -829,6 +837,8 @@ Following Spock's `try_op` and `compatible`,
 convert), `Result` types do not implicitly coerce in either parameter, and
 an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
 payload type; explicit `Err(...)` still coerces its argument.
+A `?` in an argument of `enabled` or `steps_to` is an error in Spock, and
+the reader gives no verdict on it.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
@@ -1229,6 +1239,8 @@ For a single named integer binder, the source image keeps each selected body
 value in order. A failed filter or selected body fails the image. Sets sort
 and deduplicate the result. A map comprehension with the binder as key pairs
 each distinct key with its own unfiltered value, including repeated values.
+In the experimental f0 reader the binder has the declared key type, so with
+`Nat` keys a method of `Nat` applies to it, and a negative literal is refused.
 An integer sequence literal evaluates every element and retains positions
 and duplicates. Indexing starts at zero. Missing keys, negative positions
 and positions at or beyond the length give evaluation errors.

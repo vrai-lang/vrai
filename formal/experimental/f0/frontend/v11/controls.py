@@ -558,6 +558,50 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
+
+def expects(name: str, file: str, model: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / f"{file}.spock", model, old, new, why
+
+
+CHOICE, PROBE = "(choose x in {left, right} { true }) == left", "Some(enabled(self.bump(d)))"
+HALF = f"let d = half(self.n)?;\n        {PROBE}"
+SOURCES += [
+    # Only the model names atoms, also where a label belongs to one domain.
+    expects("a function names an atom", "typed_atom", "typed", "fn still(self) -> Bool { Source == Source }",
+            "fn still(self) -> Bool { Source != alone }", "alone"),
+    expects("a constant of the spec names an atom", "typed_atom", "typed", "const Same: Bool = Source == Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("a constant of a linked spec names an atom", "spec_atom", "linked", "const Same: Bool = Source != Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("an import is given an atom", "spec_atom", "linked", "const Flag = Source == Source;",
+            "const Flag = Source == alone;", "alone"),
+    # The body of a callback is a function, so `left` is the constructor there.
+    expects("a callback in a value of the model names an atom", "atom_order", "in_order", CHOICE,
+            "{left, right}.any(fn(x) { x == left })", "operand types"),
+    # The keys of a map are read against its declared type.
+    expects("a negative key for a Nat", "map_domain", "natural", "for k in {1} }", "for k in {-1} }", "a negative Nat"),
+    expects("a negative key for a Nat beside another", "map_domain", "natural", "for k in {1} }",
+            "for k in {1, self.n, -1} }", "a negative Nat"),
+    # Spock takes some of these and checks no element. The reader has no such conversion, so it takes none.
+    expects("a callback reads the integers of a value as naturals", "callback_types", "parameters",
+            "fn(k, v: Seq<Int>) { k == 1 }", "fn(k, v: Seq<Nat>) { k == 1 }", "callback parameter type"),
+    expects("a callback reads the naturals of a value as integers", "callback_types", "parameters",
+            "fn(k, v: Seq<Nat>)", "fn(k, v: Seq<Int>)", "callback parameter type"),
+    expects("a callback reads a key at another type", "callback_types", "parameters",
+            "fn(k: Seq<Int>, v)", "fn(k: Seq<Nat>, v)", "callback parameter type"),
+    expects("a callback reads the integers of an element as naturals", "callback_types", "parameters",
+            "fn(v: Seq<Int>) { v[0]", "fn(v: Seq<Nat>) { v[0]", "callback parameter type"),
+    expects("a named callback reads integers as naturals", "callback_types", "parameters",
+            "fn whole(v: Seq<Int>)", "fn whole(v: Seq<Nat>)", "callback parameter type"),
+    # An action is no value, so it cannot move out of the call with its argument.
+    expects("a question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a guarded question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(self.n != 3 && enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a question mark inside steps_to", "enabled_try", "probed", HALF,
+            "Some(steps_to(self.bump(half(self.n)?), State { n: self.n + 1 }))", "expression"),
+]
+
 # Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
@@ -600,7 +644,9 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
-                                           "some_keys", "deep", "wrapped", "boxed", "near"))]
+                                           "some_keys", "deep", "wrapped", "boxed", "near")),
+                 ("atom_order", "in_order"), ("typed_atom", "typed"), ("spec_atom", "linked"), ("map_domain", "natural"),
+                 ("callback_types", "parameters"), ("enabled_try", "probed")]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 # `runaway` never ends. The search stops for want of a stack.
@@ -659,6 +705,9 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("queued", "taken", "violation", ["false", 0]),
         ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        # The expected type picks the atom, and the type that the binder has.
+        ("atom_order", "reversed", "violation", ["false", 0]), ("map_domain", "builtin", "violation", ["false", 0]),
+        ("map_domain", "below", "violation", ["fault", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
         ("linked", "theirs", "violation", ["deadlock"]),
@@ -709,7 +758,7 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts", "given")]
     for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)

@@ -50,6 +50,14 @@ def type_bindings(exercise: Exercise) -> None:
     denied = exercise.run(outside, "separate_ok", "unverified", room=(), cwd=exercise.home)
     assert "left" in denied["reason"], denied
 
+    # Only the model names atoms, also where a label belongs to a single domain.
+    unique = exercise.mutate("unique.spock", labels,
+                             ("const Source: Node;", "const Source: Node = only_node;"),
+                             ("type Node = {left, right};", "type Node = {only_node, left, right};"),
+                             ("const Source = left;", ""))
+    denied = exercise.run(unique, "separate_ok", "unverified", room=(), cwd=exercise.home)
+    assert "only_node" in denied["reason"], denied
+
     # Leaving the type abstract is a lowering refusal, never a counterexample.
     unbound = exercise.mutate("unbound_node.spock", atoms, ("type Node = {left, right};", ""))
     graph = json.loads(subprocess.check_output([exercise.dump, unbound], cwd=exercise.home))
