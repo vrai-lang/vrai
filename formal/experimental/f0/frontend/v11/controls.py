@@ -656,6 +656,24 @@ def search(d: Path, model: str, *witness: str) -> str:
     return (r.stdout + r.stderr).strip()
 
 
+def refusal_messages() -> None:
+    """The direct reader refuses these before handler normalization. Check the original source locations."""
+    for example, model, text, kind in [
+            ("keyed_log", "mem", "type Log = Mem", "type binding Log"),
+            ("keyed_log", "tail", "type Log = Tail", "type binding Log"),
+            ("token_ring", "fifo", "effect Net {", "effect Net")]:
+        path = f"spock/examples/effects/{example}.spock"
+        offset = (ROOT / path).read_bytes().index(text.encode())
+        job = OUT / model
+        job.mkdir(parents=True)
+        (job / "graph.json").write_bytes(subprocess.check_output([DUMP, path], cwd=ROOT))
+        message = search(job, model)
+        expected = f"{kind} at {path} byte {offset}"
+        if not message.startswith("refused\t") or expected not in message or (job / "cert.json").exists():
+            raise AssertionError(f"{model}: expected refusal with {expected}, got {message}")
+        print(model, message)
+
+
 def data(model: str) -> str:
     return f"""import V11Cert
 import V11Refuse

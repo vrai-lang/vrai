@@ -20,6 +20,10 @@ prove-some build out lean dump spock +models:
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 
+# Exercise the direct reader on source declarations and model bindings.
+refusal-messages build out lean dump:
+    python3 -B -c 'from controls import refusal_messages; refusal_messages()' "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
 # Compare the two linkers on every model of the corpus. Observed evidence.
 links build out lean dump:
     python3 -B link_gate.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
