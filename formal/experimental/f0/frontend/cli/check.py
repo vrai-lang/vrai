@@ -1537,11 +1537,16 @@ def failure : RefineFailure := mapFailure% "map.json"
 
 
 def failed_property(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """A fair behavior that ends in a loop and breaks a property. It needs no closed set of states, and says nothing of
-    the states elsewhere. Again no other statement fits."""
-    return {"Verify": (set(), "def looping : Loop V := failingOn%\n" + bounded(plan, "") + claimed(
-        plan, ".refuted failingAt% looping", "violationB behavior_bound (seesB_plain kernel_rfl%) kernel_rfl%"
-        if plan["behavior"] else "violationT judged_bound kernel_rfl%"))}
+    """A fair loop suffices unless fairness watches a view on the reachable states."""
+    data = "def looping : Loop V := failingOn%\n" + bounded(plan, "")
+    proof = "violationT judged_bound kernel_rfl%"
+    if plan["behavior"]:
+        sees = "seesB_plain kernel_rfl%"
+        if plan.get("viewClosure"):
+            data += 'def t : Tree := tree% "lasso.json"\n'
+            sees = "seesB (all := t) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%"
+        proof = f"violationB behavior_bound ({sees}) kernel_rfl%"
+    return {"Verify": (set(), data + claimed(plan, ".refuted failingAt% looping", proof))}
 
 
 def missed(plan: dict) -> dict[str, tuple[set[str], str]]:

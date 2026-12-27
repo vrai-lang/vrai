@@ -582,8 +582,8 @@ inductive Evidence where
   | edge
   /-- `map.json`: a trace that ends where a request of `refines` fails. The kernel replays it. -/
   | map
-  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. No closed set of states goes
-      with it. -/
+  /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. With fairness views the same file
+      also carries a closure for the view premise. -/
   | lasso
   /-- `miss.json`: the same for a property of the past or a deadline, with the place where it fails. -/
   | miss

@@ -1677,6 +1677,11 @@ counting relation. This is finite validation. It does not prove Rust equivalence
 and scans the corpus, alongside the label comparisons in
 `just experimental-obligations-test`.
 
+The experimental source CLI can refute a property under a `changes:` clause with
+`violationB`. It proves `seesB` on a closed set covering the starts, so a view
+that faults off the loop still prevents that refutation. The `view_lasso` group
+of the frontend CLI's `just exercise-some` checks both cases.
+
 **Failure handling in `Surface/Tr`.** A present fairness list is all-or-error, including
 when an earlier condition translated successfully. A valid expansion over an empty
 domain can still return `.ok []`. Other fallbacks have separate roles:
