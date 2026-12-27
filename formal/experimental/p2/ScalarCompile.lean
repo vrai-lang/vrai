@@ -113,6 +113,7 @@ private theorem derive
         | refine ⟨.negate (.lt tb ta),?_,comparisonResult .le pa pb⟩
         | refine ⟨.eq ta tb,?_,comparisonResult .eq pa pb⟩
         | refine ⟨.negate (.eq ta tb),?_,comparisonResult .ne pa pb⟩
+        | refine ⟨.add ta tb,?_,arithmeticResult .add pa pb⟩
         | refine ⟨.times ta tb,?_,arithmeticResult .mul pa pb⟩
         | refine ⟨.quot ta tb,?_,arithmeticResult .div pa pb⟩
         | refine ⟨.rem ta tb,?_,arithmeticResult .rem pa pb⟩
