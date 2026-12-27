@@ -246,6 +246,20 @@ EXERCISES = {
     "Item.Type": ("type_decl", "valid_tag", "Both declared variants occur on the toggle. The jump carries 2 instead of 1."),
     "Item.Model": ("model_base", "inherited", "Each model inherits initialization and its invariant. Only the jump overrides the transition to reach 2."),
     "recursive-variant": ("recursive", "single", "The head of the one-link chain exceeds 1 after the jump."),
+    "FloatOp.Abs": ("float_math", "float_magnitude", "Both -1 and 1 have magnitude one. The jump gives magnitude three."),
+    "FloatOp.Add": ("float_math", "half_sum", "At 2048 adding one in half precision rounds back to 2048. Adding two changes the sum."),
+    "FloatOp.Sub": ("float_math", "float_difference", "Subtracting 0 or 1 leaves a positive difference. Subtracting 2 yields negative one half."),
+    "FloatOp.Mul": ("float_math", "half_product", "The first two products fit, including 65504. The third overflows half precision to infinity."),
+    "FloatOp.Div": ("float_math", "reciprocal", "The reciprocals of 2 and 1 fit the bound. Dividing by positive zero gives positive infinity."),
+    "FloatOp.Rem": ("float_math", "signed_residue", "The remainders of -5 and -4 are negative. At -3 the remainder is negative zero."),
+    "FloatOp.Neg": ("float_math", "float_negation", "Negating -1 and zero gives one and negative zero. Negating one gives -1."),
+    "FloatOp.Min": ("float_math", "float_minimum", "The minimum with negative zero is negative zero even on a tie with positive zero. At 2 the minimum is -1."),
+    "FloatOp.Max": ("float_math", "float_maximum", "The maximum with positive zero wins the tie with negative zero. At 2 the maximum is one."),
+    "FloatOp.Ceil": ("float_math", "float_ceiling", "Rounding upward takes negative one half and zero to zero. Positive one half becomes one."),
+    "FloatOp.Floor": ("float_math", "float_floor", "Both -1 and negative one half round down to -1. The jump reaches zero."),
+    "FloatOp.Round": ("float_math", "float_even", "The tie at 2.5 rounds to the even value two. The jump reaches three."),
+    "FloatOp.Trunc": ("float_math", "float_truncate", "Truncating negative one half gives negative zero. The jump yields negative one."),
+    "FloatOp.Sqrt": ("float_math", "float_root", "The roots of one and zero are finite. A negative argument produces NaN."),
 }
 
 
