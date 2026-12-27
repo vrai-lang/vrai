@@ -562,6 +562,26 @@ class SymbolicBatching(unittest.TestCase):
         ):
             self.assertIn(expected, part_text)
 
+    def test_large_reduction_can_split_inside_a_padded_range(self) -> None:
+        plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
+                    ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False)
+        # All groups end at 20 for the join, but only the first two entries
+        # need checking here. A split in the padding would save no work.
+        large = [0] * (self.check["SYM_PART_NODES"] // 4)
+        cert = dict(
+            startFrames=[], startFrameParts=[], start=[7], startSubs=[],
+            startParts=[(0, (0, [(0, 0)]))],
+            step=[0, [], [7], [([0], [large, large]), ([0], [[1]] * 20)], [7], []],
+            frameParts=[], ownParts=[(0, (0, [(0, 0)]))],
+            stepParts=[(0, (1, [(0, 20)])), (1, (2, [(0, 20)]))], mapParts=[],
+        )
+        modules, _ = self.check["symbolic"](plan, cert)
+        text = "".join(body for name, (_, body) in modules.items() if name.startswith("Part"))
+        for interval in ("0 1 0 1", "0 1 1 20", "1 2 0 20"):
+            self.assertEqual(text.count(f"stepRun context hint step {interval} = true := kernel_rfl%"), 1)
+        self.assertIn("stepRun_groups (stepRun_parts step0 step1) step2", modules["Verify"][1])
+
     def test_batched_part_splits_on_resource_limit_and_rejects_proof_failure(self) -> None:
         check = self.check
         plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,

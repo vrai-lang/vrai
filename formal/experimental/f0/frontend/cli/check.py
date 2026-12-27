@@ -1278,6 +1278,9 @@ def neighbours(lemma: str, names: list[str]) -> str:
 # Bound the work in each Lean module independently of how its equations share reductions.
 SYM_PART_NODES = 12_000
 SYM_PART_CLAIMS = 12
+# The kernel retains reductions until the declaration ends. Aim for several
+# independent declarations in a large module, even when the writer cut coarsely.
+SYM_REDUCTION_NODES = SYM_PART_NODES // 4
 
 
 def cert_nodes(term: object) -> int:
@@ -1383,6 +1386,27 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> SymbolicParts:
     return symbolic_parts(plan, cert, rank, asking)
 
 
+def reduction_ranges(groups: list, p: int, q: int, top_weight: int) -> Iterator[tuple[int, int, int]]:
+    """Split only between actual parts. Keep the writer's endpoints, including empty tails."""
+    # Each group also checks its own top and the list containing its selected parts.
+    fixed = sum(cert_nodes(top) + 1 for top, _ in groups) or top_weight
+    # One interval applies to every group. Charge each column across all groups
+    # without walking the padding out to the longest group in the certificate.
+    sizes: list[int] = []
+    for _, subs in groups:
+        for i, sub in enumerate(subs[p:q]):
+            if i == len(sizes):
+                sizes.append(0)
+            sizes[i] += cert_nodes(sub)
+    start, weight = p, 0
+    for i, size in enumerate(sizes, p):
+        if weight and weight + size > SYM_REDUCTION_NODES:
+            yield start, i, fixed + weight
+            start, weight = i, 0
+        weight += size
+    yield start, q, fixed + weight
+
+
 def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> SymbolicParts:
     """Generate the proof pieces. The surrounding proof binds the requests to its source reading."""
     mapping = plan["maps"] and not plan["past"]
@@ -1394,30 +1418,31 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
 """ + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
     pending: list[SymbolicClaim] = []
 
-    def theorems(name: str, claims: list[str], weights: list[int], *, share: bool) -> list[str]:
-        for i, (claim, weight) in enumerate(zip(claims, weights, strict=True)):
-            pending.append(SymbolicClaim(name if share else None, f"{name}{i}", claim, weight))
-        return [f"{name}{i}" for i in range(len(claims))]
+    def theorem(name: str, claim: str, weight: int, family: str | None = None) -> str:
+        pending.append(SymbolicClaim(family, name, claim, weight))
+        return name
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
-        weights = [cert_nodes(terms[a:b]) for a, b in ranges]
         # Disjoint frame checks have no common run to share. Release each reduction separately.
-        tests = [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges]
-        names = theorems(name, tests, weights, share=False)
+        names = [theorem(f"{name}{i}", f"decided (tables context.base.prog hint) {of} {a:d} {b:d}",
+                         cert_nodes(terms[a:b])) for i, (a, b) in enumerate(ranges)]
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
         """Ranges of groups, each with ranges of parts."""
         top_weight = cert_nodes(top)
-        weights = [
-            (sum(cert_nodes(groups[g][0]) + cert_nodes(groups[g][1][p:q]) for g in range(a, min(b, len(groups))))
-             or top_weight)
-            for a, (b, parts) in ranges for p, q in parts
-        ]
-        names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
-                                     for a, (b, parts) in ranges for p, q in parts], weights, share=True))
-        return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
-                                            for _, (_, parts) in ranges])
+        joins, i = [], 0
+        for a, (b, parts) in ranges:
+            names = []
+            for p, q in parts:
+                for lo, hi, weight in reduction_ranges(groups[a:b], p, q, top_weight):
+                    test = f"{run} {args} {a:d} {b:d} {lo:d} {hi:d}"
+                    # Pairing the subdivisions would retain the same large reduction cache.
+                    family = name if (lo, hi) == (p, q) else None
+                    names.append(theorem(f"{name}{i}", test, weight, family))
+                    i += 1
+            joins.append(neighbours(f"{run}_parts", names))
+        return neighbours(f"{run}_groups", joins)
 
     _, step_frames, step_top, step_subs, own_top, own_subs = cert["step"]
     begun = (frames("startframe", "startFrames", cert["startFrames"], cert["startFrameParts"]),
