@@ -242,6 +242,9 @@ element, so both can occur in guards and updates on this route.
 For a local operation with an unknown result shape, the checker can use
 an operand to propose one. It checks the full operation at that shape
 before extending the environment for steps and deadlock checks.
+For `all` and `exists` over fixed lists, overlapping constructor tags
+can give several candidate shapes. The checker accepts a candidate only
+when it fits every literal and supports the quantified body.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.
 It also checks an [identity comprehension](../formal/experimental/f0/frontend/v11_family/README.md#collecting-a-set-unchanged)
 over a fixed tool type as the number of workshops varies.

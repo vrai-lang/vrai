@@ -459,6 +459,14 @@ stopping at the head and paying for a continuing head plus the rest of
 the list. Lean follows the original order up to the first deciding element,
 fault or gap. An empty list needs no witness.
 
+If the same constructor tags fit several types, the checker tries each
+candidate until both the domain and the body check at the same shape.
+In [inspections](controls/inspections.spock), the two checkpoint tags
+also fit the first two train phases. Membership of a checkpoint in a
+train's inspection record needs the checkpoint shape. The `prove-cutoff`
+recipe checks the guard and the invariant and rejects a copy that lets
+one train depart on another's record.
+
 In `controls/clearances.spock` the guard asks whether any required code is
 missing. The invariant checks every code for everyone who entered. Letting
 a colleague's clearances count violates the invariant with two employees.

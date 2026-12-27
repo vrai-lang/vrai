@@ -177,23 +177,6 @@ private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
     cases x <;> cases y <;> first | exact r.elim | trivial | skip
     obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
     exact ⟨(vx.1 rfl).2, (vy.1 rfl).2, fun i j at_ => m _ _ ⟨j, i, at_, rfl, rfl⟩⟩
-/-- A literal can fit several shapes. Try another when a candidate
-accepts the literals but does not support the body. -/
-def withFixed {α} (Γ : List Sh) (vs : List V) (check : Sh → Option α) : Option α :=
-  (.bool :: localShapes Γ).findSome? fun s => if vs.all s.still then check s else none
-
-private theorem withFixed_spec {α Γ vs} {check : Sh → Option α} {x}
-    (h : withFixed Γ vs check = some x) : ∃ s, vs.all s.still = true ∧ check s = some x := by
-  obtain ⟨s, _, hs⟩ := List.exists_of_findSome?_eq_some h
-  split at hs <;> try cases hs
-  exact ⟨s, by assumption, hs⟩
-
-theorem Seen.fixed {N Γ env s v vs l Q} (choice : List.all vs (Sh.still s) = true)
-    (mem : v ∈ vs) (seen : Seen N (s :: Γ) (v :: env) l Q) :
-    Seen N Γ env l fun is env' => Q is (v :: env') := by
-  obtain ⟨k, js, e, len, show_⟩ := seen
-  refine ⟨k, js, e, len, fun is W sub env' r => show_ is W sub _ ?_⟩
-  exact ⟨v, v, env, env', rfl, rfl, still_rel W (List.all_eq_true.mp choice v mem), r⟩
 
 /-- Try the inferred shape first. If the argument does not determine its
 shape (e.g. a constructor), try local shapes, checking the whole call at
@@ -413,7 +396,7 @@ theorem widA_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
         omega⟩
       change Has (runs (fun v => run (P N) (k + 1) (v :: env) (fillA N a)) vs) e at H
       obtain ⟨v, m, hv⟩ := has_runs H
-      have seen := Seen.fixed choice m (widA_seen T TA h (k + 1) le (v :: env) e hv)
+      have seen := Seen.literal choice m (widA_seen T TA h (k + 1) le (v :: env) e hv)
       refine seen.mono (.refl _) fun is env' _ _ shown => ?_
       change Shown N is S (runs (fun v => run (P is.length) (k + 1) (v :: env') (fillA is.length a)) vs) e
       exact shown_runs m shown
@@ -689,7 +672,7 @@ theorem widB_seen (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) : ∀ {
       refine (all_idle (Q := fun v is env' =>
         Idle (run (P is.length) (k + 1) (v :: env') (fillA is.length a))) h ?_).mono (.refl _)
         fun _ _ _ _ seen => idle_runs seen
-      exact fun v m _ huv => Seen.fixed choice m (widB_seen T TA huv (k + 1) le (v :: env) (runs_idle H v m))
+      exact fun v m _ huv => Seen.literal choice m (widB_seen T TA huv (k + 1) le (v :: env) (runs_idle H v m))
     · rename_i d a _
       split at h <;> try cases h
       rename_i dom

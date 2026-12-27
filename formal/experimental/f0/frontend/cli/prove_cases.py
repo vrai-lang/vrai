@@ -105,6 +105,9 @@ def main(binary: Path, group: str = "") -> None:
              "require self.permission[p] == grant;", "require exists q: Port { self.permission[q] == grant };"),
             (stages.with_name("invitations.spock"), "invitations", "Guest", "2", "invited_first",
              "require i in self.invited;", "require exists j: Guest { j in self.invited };"),
+            (stages.with_name("inspections.spock"), "inspections", "Train", "2", "inspected",
+             "require !(exists c: Checkpoint { !(c in self.passed[t]) });",
+             "require exists u: Train { all c: Checkpoint { c in self.passed[u] } };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
