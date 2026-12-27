@@ -6335,16 +6335,26 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         ))
     }
 
-    /// Recognize `let x = choose i in s { true }; ... f(s - {x})`.
-    /// A successful choice removes exactly one member. An unsuccessful
-    /// choice still owes the ordinary witness check at that call.
+    /// The removed member must be bound by the nonempty arm itself.
+    /// A later comprehension domain only runs for members of the first.
+    /// An unsuccessful choice still owes the ordinary witness check.
     fn set_countdown(&self, fid: FnId, param: LocalId, arg: &Expr, step: &Expr) -> Option<usize> {
-        let ExprKind::Let { local, value, .. } = &step.kind else { return None };
-        let ExprKind::Choose { domain, body, .. } = &value.kind else { return None };
-        let Domain::Set(source) = domain.as_ref() else { return None };
-        if !matches!(source.kind, ExprKind::Local(l) if l == param)
-            || !matches!(body.kind, ExprKind::Bool(true))
-        {
+        let (local, source) = match &step.kind {
+            ExprKind::Let { local, value, .. } => {
+                let ExprKind::Choose { domain, body, .. } = &value.kind else { return None };
+                if !matches!(body.kind, ExprKind::Bool(true)) {
+                    return None;
+                }
+                (local, domain.as_ref())
+            }
+            ExprKind::SetOf { binders, .. } => {
+                let (local, domain) = binders.first()?;
+                (local, domain)
+            }
+            _ => return None,
+        };
+        let Domain::Set(source) = source else { return None };
+        if !matches!(source.kind, ExprKind::Local(l) if l == param) {
             return None;
         }
         if let Some(countdown) = self.countdown {
