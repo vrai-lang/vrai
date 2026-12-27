@@ -411,6 +411,8 @@ For a helper that returns its sequence once the length meets a target and otherw
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
+Experimental SMT can count a filtered set of records when an integer field must equal an outer binding. The other fields must have at most 64 combinations across their full SMT sorts. Each combination can contribute at most one member, including after a further filter.
+
 Experimental SMT can count distinct components projected from a set of tuples when their finite domain is established. Destructuring introduces local bindings. Each binding inherits type evidence only if the bound expression has that evidence and fits the binding's type.
 
 Experimental SMT counts a named integer set defined by a literal or range with concrete integer operands just as it counts the definition inline. Duplicate elements count once. The original range materialization check still applies.
