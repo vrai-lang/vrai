@@ -862,7 +862,7 @@ partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Opti
       let best := (List.range m).foldl (init := (none : Option (Rat × Nat × Nat))) fun best (i : Nat) =>
         let a : Rat := (rows[i]!)[j]!
         if a ≤ 0 then best else
-        let q : Rat := rhs[i]! / a
+        let q : Rat := if rhs[i]! == 0 then 0 else rhs[i]! / a
         match best with
         | some (p, b, _) => if q < p || q == p && basis[i]! < b then some (q, basis[i]!, i) else best
         | none => some (q, basis[i]!, i)
@@ -870,13 +870,18 @@ partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Opti
       | none => none
       | some (q, _, i) =>
         let a := (rows[i]!)[j]!
-        let pivot := (rows[i]!).map (· / a)
+        let pivot := (rows[i]!).map fun x => if x == 0 then x else x / a
         let less := fun (f : Rat) (r : Array Rat) => if f == 0 then r else r.mapIdx fun k x =>
           let p := pivot[k]!
           if p == 0 then x else x - f * p
         let rows' := rows.mapIdx fun k r => if k == i then pivot else less r[j]! r
+        let cost' := less cost[j]! cost
+        let basis' := basis.set! i j
+        -- A zero ratio changes the basis and costs, but the pivot's
+        -- right-hand side is already zero and every multiple stays zero.
+        if q == 0 then go rows' rhs cost' total basis' else
         let rhs' := rhs.mapIdx fun k b => if k == i then q else b - (rows[k]!)[j]! * q
-        go rows' rhs' (less cost[j]! cost) (total - cost[j]! * q) (basis.set! i j)
+        go rows' rhs' cost' (total - cost[j]! * q) basis'
   go rows rhs cost (rhs.foldl (· + ·) 0) ((List.range m).toArray.map (n + ·))
 
 /-- The columns that such numbers use, found with floating point numbers. Each row ends with its right-hand side. -/

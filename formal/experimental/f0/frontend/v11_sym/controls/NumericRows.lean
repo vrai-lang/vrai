@@ -9,6 +9,11 @@ def main (args : List String) : IO Unit := do
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
   checkModel dump "tlcmc" "graph_7" (steps := 5)
   checkModel dump "btree" "mc" (proposedOnly := true)
+  -- The first pivot has ratio zero. The next fixes y = 1, so
+  -- 3x - 2y = 0 needs a fractional x, and 3x + 2y = 0 is impossible.
+  let solve := fun (a : Rat) => nonneg 2 #[#[3, a], #[0, 1]] #[0, 1]
+  unless solve (-2) == some #[2 / 3, 1] && (solve 2).isNone do
+    throw (.userError "wrong nonnegative solution after a zero ratio pivot")
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let t := Ty.map (.range 1 2) .int
   let (p, sk) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run {})
