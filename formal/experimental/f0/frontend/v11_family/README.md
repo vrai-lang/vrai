@@ -172,6 +172,20 @@ in the source.
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
 
+### Comparing entire maps
+
+A difference at a fixed key survives a view if equality at that key
+survives in both directions. `comparable_eq` proves this for maps with
+fixed keys, recursively down to flat values. The proof uses the map's
+total constructor order. A worker map can lose its only differing
+entry, so it cannot use this rule. Neither can a set, whose relation
+describes membership.
+
+In `controls/panel.spock` an inspector can seal a panel if it equals the
+all-off map. Resetting checks inequality. The `prove-cutoff` recipe also
+tries a copy where an inspector who has yet to seal can switch on a
+panel already sealed by another inspector.
+
 ### Choosing from a fixed list
 
 An `any` over a literal list can choose the same value in every view. The

@@ -164,7 +164,9 @@ to a failed invariant suffice. Lean checks fault freedom and the published
 For a [map indexed by a fixed enumeration](../formal/experimental/f0/frontend/v11_family/README.md#maps-indexed-by-a-fixed-enumeration),
 a cutoff view retains all keys and restricts their values. Lean checks
 that the map is total and that each lookup or update uses the same
-constructor in both views.
+constructor in both views. It also preserves [whole-map comparisons](../formal/experimental/f0/frontend/v11_family/README.md#comparing-entire-maps)
+when each fixed key leads to a value whose equality survives restriction
+in both directions.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.

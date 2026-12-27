@@ -232,12 +232,36 @@ def inf : Nat → List Sh → Core → Option Sh
       | _, _ => none
     | _ => none
 
-/-- Two flat values of one shape. -/
+/-- Equality survives restriction for a fixed list of keys when it
+survives at each entry. A worker map can lose the only differing key. -/
+def Sh.comparable : Sh → Bool
+  | .keyed _ s => s.comparable
+  | s => s.flat
+
+private theorem tab_eq_iff {m : Nat} {f g : Nat → V} :
+    @tab atomElems m f = @tab atomElems m g ↔ ∀ i, i < m → f i = g i := by
+  refine ⟨@tab_inj atomElems m f g, fun h => List.map_congr_left fun i hi => ?_⟩
+  rw [h i (List.mem_range.mp hi)]
+
+private theorem comparable_eq {N is} (W : Win N is) :
+    ∀ {s : Sh} {x y x' y'}, s.comparable = true → Rel N is s x y → Rel N is s x' y' →
+      (x = x' ↔ y = y')
+  | .keyed m s, _, _, _, _, c, r, r' => by
+    obtain ⟨f, g, rfl, rfl, h⟩ := r
+    obtain ⟨f', g', rfl, rfl, h'⟩ := r'
+    rw [V.list.injEq, V.list.injEq, tab_eq_iff, tab_eq_iff]
+    exact forall_congr' fun i => forall_congr' fun hi =>
+      comparable_eq W (s := s) c (h i hi) (h' i hi)
+  | .bool, _, _, _, _, c, r, r' | .atom, _, _, _, _, c, r, r'
+  | .data _, _, _, _, _, c, r, r' => rel_eq W c r r'
+  | .table _, _, _, _, _, c, _, _ | .set _, _, _, _, _, c, _, _ => by cases c
+
+/-- Two values of one shape with equality preserved in both directions. -/
 def chkEq (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bool :=
   match i a with
-  | some s => s.flat && c b s
+  | some s => s.comparable && c b s
   | none => match i b with
-    | some s => s.flat && c a s
+    | some s => s.comparable && c a s
     | none => c a .bool && c b .bool
 
 def chkMem (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bool :=
@@ -421,7 +445,7 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
   have see : ∀ {e s}, chk n Γ e s = true → _ := fun h => ih h k le env env' R
   have say : ∀ {e s}, inf n Γ e = some s → SameR (Rel N is s) (eval p k env (fill N e)) (eval q k env' (fill is.length e)) :=
     fun h => inf_rel W h k le env env' R
-  have equal : ∀ {a b}, chkEq (chk n Γ) (inf n Γ) a b = true → ∃ s : Sh, s.flat = true ∧
+  have equal : ∀ {a b}, chkEq (chk n Γ) (inf n Γ) a b = true → ∃ s : Sh, s.comparable = true ∧
       SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)) ∧
       SameR (Rel N is s) (eval p k env (fill N b)) (eval q k env' (fill is.length b)) := by
     intro a b h
@@ -496,10 +520,10 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
     exact ⟨!b, rfl, rfl⟩
   · rename_i a b
     obtain ⟨s, f, x, y⟩ := equal h
-    exact two a b _ _ x y fun v w v' w' r r' => ⟨v.same v', rfl, by rw [same_eq (rel_eq W f r r')]⟩
+    exact two a b _ _ x y fun v w v' w' r r' => ⟨v.same v', rfl, by rw [same_eq (comparable_eq W f r r')]⟩
   · rename_i a b
     obtain ⟨s, f, x, y⟩ := equal h
-    exact two a b _ _ x y fun v w v' w' r r' => ⟨!v.same v', rfl, by rw [same_eq (rel_eq W f r r')]⟩
+    exact two a b _ _ x y fun v w v' w' r r' => ⟨!v.same v', rfl, by rw [same_eq (comparable_eq W f r r')]⟩
   · rename_i a b
     have done : ∀ s, SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)) →
         SameR (Rel N is (.set s)) (eval p k env (fill N b)) (eval q k env' (fill is.length b)) →
