@@ -1476,6 +1476,10 @@ elab "omissions%" : term => return toExpr (← omissions)
 elab "inductiveListing%" : term => do
   let some (_, listed) ← expanded | throwError "no inductive setting"
   return toExpr listed
+/-- Check each constrained state with the same context as the subject. -/
+elab "slicec_each " path:str at_:str : command =>
+  F0.V11.Fast.perState.slice path.getString at_.getString (some context)
+
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
 private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do
@@ -1806,7 +1810,7 @@ theorem checked {c : TemporalContext} {ways} {all : Tree}
   refine ⟨Fairness.answered_iff.mp (both v r).1, ?_⟩
   have here := on v r
   cases found : ways.find v with
-  | none => simp [TemporalContext.goesOn, found] at here
+  | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
   | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
 
 end ContinuationStatementV11

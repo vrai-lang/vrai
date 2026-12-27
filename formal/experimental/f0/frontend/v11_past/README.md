@@ -53,8 +53,9 @@ when all properties are about the past and Spock concurs. The proof form audit r
 - [V11PastInduct](V11PastInduct.lean) proves `PastContext.Holds` from an invariant on a state and its history.
   Each atom must answer on every reachable state. The invariant must imply the root bit and survive both
   explicit edges and implicit stutters. `memo_sat` connects that bit to the source formula.
-- [V11PastSym](V11PastSym.lean) splits the old temporal bits both ways, reconstructing Boolean nodes
-  from the bits and the current predicates. This costs up to two cases per temporal node multiplied together.
+- [V11PastSym](V11PastSym.lean) reconstructs Boolean nodes from the history bits and current predicates.
+  For `once`, `historically` and `since`, it keeps only results possible for at least one prior bit.
+  For example, if `p` holds now, `once(p)` must hold now, even under `weak_previously`. This costs up to two cases per temporal node multiplied together.
   It uses `Past.first` at starts and `Past.next` with the **destination** predicates on a move.
   Only program values enter the equality test for `prev_distinct`.
 - [V11PastBind](V11PastBind.lean) checks the starts with `AroundC` and a symbolic run of `init`.
