@@ -2256,9 +2256,9 @@ fn check_restarting<'t>(
     (result, &task.body)
 }
 
-/// For a state with a map of queues, try a pre-state where each small
-/// map is total with one symbolic value shared by its keys. A matrix
-/// shares its value across both dimensions. Queue lengths stay symbolic.
+/// Try an empty history for direct sequence fields. Each small map is
+/// total with one symbolic value shared by its keys, including across
+/// both dimensions of a matrix. Sequences in maps keep symbolic lengths.
 fn uniform_queue_maps(enc: &Encoded<'_>) -> Option<String> {
     use spock_ir::{Ty, Type, TypeDefKind};
 
@@ -2293,6 +2293,11 @@ fn uniform_queue_maps(enc: &Encoded<'_>) -> Option<String> {
     let mut rows = Vec::with_capacity(fields.len());
     let mut has_queues = false;
     for (i, field) in fields.iter().enumerate() {
+        if matches!(p.tys[field.ty.index()], Type::Seq(_)) {
+            rows.push(format!("(as seq.empty {})", enc.sort(field.ty)));
+            has_queues = true;
+            continue;
+        }
         let var = format!("uni_{i}");
         if let Type::Map(_, inner) = p.tys[field.ty.index()] {
             let (ty, cell) = if let Type::Map(_, val) = p.tys[inner.index()] {
@@ -2811,6 +2816,43 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
                 panic!("{}: {:?}", task.label, result.progress_outcome());
             };
             assert_eq!(failure.kind, ObligationKind::StepType);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn empty_snapshot_history_exposes_a_failed_safety_step() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/stale_shrink.spock");
+        let source = std::fs::read_to_string(path).expect("read Stale Shrink");
+        let program = spock_types::load_all(path, &source, Some("patient")).expect("Stale Shrink");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(900),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| task.label == "State::recheck preserves State::safety");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
             assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
         }
     }

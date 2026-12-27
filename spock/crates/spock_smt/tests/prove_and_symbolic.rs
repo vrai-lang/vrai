@@ -87,6 +87,37 @@ model mixed { init = State::init; next = State::step; invariants = [State::ok]; 
 }
 
 #[test]
+fn a_nonempty_history_can_be_required_to_refute_an_invariant() {
+    let source = r#"
+struct State { q: Seq<Int>, seen: Bool }
+impl State {
+    action init() -> State {
+        State { q: [1, 2, 3], seen: false }
+    }
+    action step(self) -> State {
+        require self.q.len() == 3;
+        Self { ..self, seen: true }
+    }
+    fn limit(self) -> Bool { self.q.len() <= 4 }
+    fn unseen(self) -> Bool { !self.seen }
+}
+model good { init = State::init; next = State::step; invariants = [State::limit]; deadlock = false; }
+model wrong { init = State::init; next = State::step; invariants = [State::limit, State::unseen]; deadlock = false; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let wrong = prove(&load_inline(source, Some("wrong")), &options);
+    assert!(
+        matches!(&wrong.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unseen")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{wrong:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
