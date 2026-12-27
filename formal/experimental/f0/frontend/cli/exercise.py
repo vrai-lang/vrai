@@ -1584,12 +1584,15 @@ run_cmd do
 
         # Lean has no verdict on the step property, and a request is about the same steps. The claim leaves both out.
         wide = ("    fn capped(self) -> high::State {",
-                "    fn wide(self, next: State) -> Bool { \"a\" < \"b\" }\n"
+                "    fn wide(self, next: State) -> Bool { tried(self.x) == Some(true) }\n"
                 "    fn capped(self) -> high::State {")
         path = self.variant("maps-wide", """
 model wide { ..capped; step_properties = [State::wide]; }
 model wide_illegal { ..illegal; step_properties = [State::wide]; }
 model huge_illegal { ..capped; refines = [high::worded via State::same, high::count via State::capped]; }
+
+fn seen(x: Int) -> Option<Int> { Some(x) }
+fn tried(x: Int) -> Option<Bool> { if seen(x)? == x { Some(true) } else { None } }
 """, wide)
         assert run(path, "wide", "unverified", cwd=home)["reason"].startswith("unsupported step property: ")
         narrow = run(path, "wide", "verified-projected", CONSENT, cwd=home)

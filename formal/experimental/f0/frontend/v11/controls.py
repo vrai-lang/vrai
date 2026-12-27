@@ -33,6 +33,13 @@ CONTROLS = HERE / "controls"
 SPECS = ROOT / "spock/specs"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
 
+HOLDERS = "fn holders(t: Task) -> Result<Set<Key>, Int> {\n    let k = holder(t)?;\n    Ok({k})"
+FLAGGED = """fn flagged(t: Task) -> Result<Key, Bool> {
+    match holder(t) { Ok(k) => Ok(k), Err(_) => Err(false) }
+}
+
+"""
+
 # Name, source, model, text to replace, replacement, reason the reader must give.
 SOURCES = [
     ("grouped match, one alternative missing", VALID, "grouped",
@@ -100,12 +107,11 @@ SOURCES = [
      "fn owner(t: Task) -> Bool {", "ambiguous declaration"),
     ("an Option question mark in a Result set literal", VALID, "early",
      "let k = holder(t)?;\n    Ok({k})", "Ok({owner(t)?})", "unknown constructor"),
-    ("a set literal propagating the wrong error type", VALID, "early",
-     "Result<Set<Key>, Int> {\n    let k = holder(t)?;\n    Ok({k})",
-     "Result<Set<Key>, Bool> {\n    Ok({holder(t)?})", "pattern type"),
-    ("question mark on another error type", VALID, "early",
-     "fn holders(t: Task) -> Result<Set<Key>, Int>", "fn holders(t: Task) -> Result<Set<Key>, Bool>",
-     "pattern type"),
+    # Only the error type of the helper is wrong. `early` still matches on the one that `holders` returns.
+    ("a set literal propagating the wrong error type", VALID, "early", HOLDERS,
+     FLAGGED + HOLDERS.replace("let k = holder(t)?;\n    Ok({k})", "Ok({flagged(t)?})"), "error type"),
+    ("question mark on another error type", VALID, "early", HOLDERS,
+     FLAGGED + HOLDERS.replace("holder(t)?", "flagged(t)?"), "error type"),
     ("match on a Result without Err", VALID, "early",
      "let k = holder(t)?;\n    Ok({k})", "match holder(t) { Ok(k) => Ok({k}) }", "match is not exhaustive"),
     ("a function with a built-in name", VALID, "chosen", "fn quiet(t: Task) -> Bool {",
@@ -307,7 +313,6 @@ SOURCES += [
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
      "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
-    own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "missing field"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
     own_char("an own alias Rational", "type Char = 0..SIZE;",
@@ -322,9 +327,6 @@ SOURCES += [
     own_rational("an Int made rational beside an own Rational",
                  "Rational::from_int(1) == Rational::from_int(1)", "call"),
     own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "call"),
-    own_rational("an own Rational that holds a string",
-                 'den: Int,\n    name: String,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2, name: "a" };',
-                 "missing field", "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
     own_rational("rounding an own Rational", "self.sum.floor() == 0", "method"),
     own_rational("ordering an own Rational", "HALF <= self.sum", "operator"),
     ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
@@ -558,8 +560,15 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
-# Former refusals. Check both the reachable states and the scope of the resulting proof.
+# Former refusals. Check both the reachable states and the scope of the resulting proof. Several edits are two lists.
 SAFE_EDITS = [
+    ("the type String beside an own Char", CONTROLS / "own_char.spock", "words",
+     ["last: Char,", "last: 0 }", "last: c }"],
+     ["last: Char, name: String,", 'last: 0, name: "ab" }', "last: c, name: self.name }"], 13, ".full"),
+    ("an own Rational that holds a string", CONTROLS / "own_rational.spock", "halves",
+     ["den: Int,", "num: 1, den: 2 }", "den: self.den }", "num: 2, den: 4 }", "num: 2, den: 2 }"],
+     ["den: Int,\n    name: String,", 'num: 1, den: 2, name: "a" }', "den: self.den, name: self.name }",
+      'num: 2, den: 4, name: "a" }', 'num: 2, den: 2, name: "a" }'], 3, ".full"),
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
      "type Result = | Fine\ntype Signal =", 5, ".full"),
     ("a decimal beside an own Rational", CONTROLS / "own_rational.spock", "halves", HALVES, "0.5 == 0.5", 3, ".full"),
@@ -813,12 +822,16 @@ def base(source: Path, model: str) -> tuple[str, str, str]:
     return name, "ok" if good else "FAILED", kind
 
 
-def safe_edit(name: str, source: Path, model: str, old: str, new: str, states: int, scope: str) -> tuple[str, str, str]:
+def safe_edit(name: str, source: Path, model: str, old: str | list[str], new: str | list[str], states: int,
+              scope: str) -> tuple[str, str, str]:
     d = OUT / safe_name(name)
     text = source.read_text()
-    if text.count(old) != 1:
-        return name, "BROKEN", f"{text.count(old)} matches"
-    graph(d, source, text.replace(old, new))
+    edits = [(old, new)] if isinstance(old, str) else zip(old, new, strict=True)
+    for before, after in edits:
+        if text.count(before) != 1:
+            return name, "BROKEN", f"{text.count(before)} matches of {before}"
+        text = text.replace(before, after)
+    graph(d, source, text)
     found = search(d, model)
     if found.rpartition("\n")[2].split("\t")[:2] != ["safe", str(states)]:
         return name, "FAILED", found
