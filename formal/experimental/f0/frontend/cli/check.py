@@ -1005,8 +1005,11 @@ def statewise(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
             # With several slices the declarations and leaves come from imported modules.
             parts = "" if depth else declarations + check.leaf("")
         else:
+            # These leaves share a module. Release their transitions in
+            # groups just as for the corresponding imported proofs.
             parts = declarations + "".join(
-                f"theorem {h}_{at} : EachState {good} t{at} := (kernel_rfl% : t{at}.every {good} = true)\n"
+                f"theorem {h}_{at} : EachState {good} t{at} := "
+                + each_state(f"t{at}", good, plan["states"] >> depth, 16) + "\n"
                 for at in turns(depth))
         table = "t_" if sliced else "t"
         return parts + "".join(
