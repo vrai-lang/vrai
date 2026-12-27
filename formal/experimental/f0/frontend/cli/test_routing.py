@@ -298,6 +298,33 @@ class AttemptReasons(unittest.TestCase):
         self.assertIn("inductive@2", reason)
         self.assertEqual(json.dumps(result), before)
 
+    def test_projection_locates_the_effective_setting_and_explains_the_orbit_limit(self) -> None:
+        def setting(key: str, lo: int, size: int) -> dict:
+            return dict(Set=dict(key=dict(text=key), span=dict(lo=lo, hi=lo + 20),
+                                 value=dict(kind=dict(Seq=[{}] * size))))
+
+        base = dict(name=dict(text="parent"), base=None, entries=[
+            setting("properties", 10, 1), setting("symmetry", 40, 1)])
+        child = dict(name=dict(text="bag"), base=dict(text="parent"), entries=[setting("symmetry", 80, 2)])
+        graph = dict(files=[dict(path="model.spock", ast=dict(items=[dict(Model=base), dict(Model=child)]))])
+        result = said("verified-projected", "finite", "properties", "symmetry")
+        reason = self.line(result, graph=graph)["reason"]
+        self.assertIn("properties@0 at model.spock bytes 10..30", reason)
+        self.assertIn("symmetry@1 at model.spock bytes 80..100", reason)
+        self.assertIn("orbit replay requires one symmetric type, got 2", reason)
+        self.assertNotIn("40..60", reason)
+
+        child["entries"].clear()
+        result["refinements"] = [dict(position=2)]
+        reason = self.line(result, graph=graph)["reason"]
+        self.assertIn("symmetry@1 at model.spock bytes 40..60", reason)
+        self.assertIn("orbit replay does not cover refinements", reason)
+        self.assertNotIn("got 2", reason)
+
+    def test_projection_without_source_still_names_the_missing_symmetry_proof(self) -> None:
+        result = said("verified-projected", "induction", "symmetry")
+        self.assertIn("no proof of symmetry under atom renaming", self.line(result)["reason"])
+
     def test_only_the_engine_can_report_that_finite_replay_was_too_large(self) -> None:
         result = said("verified-projected", "induction", "properties", "fairness")
         self.assertNotIn("2000", self.line(result)["reason"])

@@ -2488,12 +2488,43 @@ def selection_note(job: Path, properties: list[dict]) -> tuple[str, list[dict]] 
         return None
 
 
+def setting_sources(request: dict) -> dict[str, dict]:
+    """Best-effort locations for messages only. A replacement keeps its inherited slot but has its own span."""
+    files = request["graph"]["files"]
+    if not files:
+        return {}
+    models = {item["Model"]["name"]["text"]: item["Model"] for item in files[0]["ast"]["items"] if "Model" in item}
+    sources = {}
+    model = request["model"]
+    while current := models.pop(model, None):
+        for entry in current["entries"]:
+            if "Set" in entry:
+                sources.setdefault(entry["Set"]["key"]["text"], entry["Set"])
+            elif "Refines" in entry:
+                sources.setdefault("refines", entry["Refines"])
+        # A new spec clears inherited fairness. Point to the spec selection if it supplies fairness.
+        if spec := next((e["Spec"] for e in current["entries"] if "Spec" in e), None):
+            sources.setdefault("fairness", spec)
+        if not current["base"]:
+            break
+        model = current["base"]["text"]
+    return sources
+
+
+def source_place(request: dict, source: dict) -> str:
+    if span := source.get("span"):
+        return f" at {request['graph']['files'][0]['path']} bytes {span['lo']}..{span['hi']}"
+    return ""
+
+
 def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
     """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
     if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
         return result.get("reason", "-")
     scope = result["scope"]
-    left = ", ".join(f"{name}@{position}" for name, position in scope["omitted"])
+    sources = setting_sources(request)
+    left = ", ".join(f"{name}@{position}" + source_place(request, sources.get(name, {}))
+                     for name, position in scope["omitted"])
     names = {name for name, _ in scope["omitted"]}
     details: list[str] = []
     engine = request.get("engine")
@@ -2529,6 +2560,16 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
         details.append(f"properties@{entry['position']}[{entry['index']}] open ({standing})")
     for position, target, mapping in scope["pending"]:
         details.append(f"refines@{position} pending for {'::'.join(target)} via {'::'.join(mapping)}")
+    if "symmetry" in names:
+        types = sources.get("symmetry", {}).get("value", {}).get("kind", {}).get("Seq")
+        if types is not None and len(types) != 1:
+            details.append(f"orbit replay requires one symmetric type, got {len(types)}")
+        elif result.get("refinements") or scope["pending"]:
+            details.append("orbit replay does not cover refinements")
+        elif result.get("step_properties"):
+            details.append("orbit replay does not cover step properties")
+        else:
+            details.append("no proof of symmetry under atom renaming")
     if "inductive" in names:
         details.append("the proof does not certify the declared predicates as inductive")
     if "expect" in names:
