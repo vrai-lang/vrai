@@ -5,7 +5,7 @@ CP1 through CP3 exercise the strict B1 source compiler against its frozen
 P1 installed driver. The two Lean checks have distinct roles.
 
 * ScalarExtension reads receiver fields, checked literals and addition
-  through the prefix-independent B1 rules. Division, remainder, strict integer comparison,
+  through the prefix-independent B1 rules. Division, remainder, strict integer comparisons (`<`, `>`),
   short-circuit conjunction and disjunction, and membership in two written
   integer literals compose over those operands.
   Both literals are charged even when equal. No general set carrier is

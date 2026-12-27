@@ -92,10 +92,11 @@ private theorem derive
       first
       | obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
           children ax right hd (hint := fun _ => some .int) (by intro; decide)
-        refine ⟨.lt ta tb,?_,lessResult pa pb⟩
+        refine ⟨.lt ta tb,?_,comparisonResult .lt pa pb⟩
       | obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
           children ax right hd (hint := operandHint l) (safeHint l)
         first
+        | refine ⟨.lt tb ta,?_,comparisonResult .gt pa pb⟩
         | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
         | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
         | refine ⟨.conj ta tb,?_,(shortCircuitResult pa pb).1⟩
