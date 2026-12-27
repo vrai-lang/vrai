@@ -197,11 +197,14 @@ mention no worker, even inside a constructor. Starting from these
 views avoids the product of all possible shared fields. Each positive
 size still requires all combinations allowed by the filter.
 
-If the product before adding the first worker exceeds the replay
-budget, the command tries replay first and falls back to the direct
-check if replay fails to close. The size estimate only orders the
-attempts. The CLI recipe `prove-cutoff` exercises this case on a
-[registry](controls/registry.spock) with thirteen channels.
+The command estimates the state product with zero workers and with
+the first two workers (one if the direct bound is one). If either
+exceeds the replay budget, it tries replay first and falls back to
+the direct check if replay fails to close. This only orders attempts.
+The CLI recipe `prove-cutoff` checks a [registry](controls/registry.spock)
+with thirteen shared channels and [stations](controls/stations.spock)
+with no shared fields. Two stations have 10,201 possible pairs of
+readings before filtering. Only the initial reading survives replay.
 
 An invariant can need fewer witnesses than a transition. A failure of any
 clause survives in a view containing its witnesses, so Lean checks the clauses

@@ -229,6 +229,8 @@ model m {
              "require self.sealed[a];", "require exists other: Artist { self.sealed[other] };", 1),
             (stages.with_name("assembly.spock"), "assembly", "Worker", "2", "complete",
              "require self.arrived == {w for w: Worker};", "require !self.arrived.is_empty();", 2),
+            (stages.with_name("stations.spock"), "stations", "Station", "2", "aligned",
+             "require i == j;", "require true;", 3),
             (stages.with_name("registry.spock"), "registry", "Worker", "2", "complete",
              "require self.ready == {w for w: Worker};", "require !self.ready.is_empty();", 2),
             (stages.with_name("seals.spock"), "seals", "Worker", "2", "confirmed",
