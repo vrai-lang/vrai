@@ -1215,18 +1215,10 @@ fn build_tasks(
         let mut axioms: Vec<String> = pred.axioms.iter().map(|a| rename(a)).collect();
         let mut choose_defined: Vec<String> =
             pred.choose_defined.iter().map(|c| rename(c)).collect();
-        let mut eval_checks: Vec<crate::encode::EvalCheck> = pred
-            .eval_checks
-            .iter()
-            .map(|ev| crate::encode::EvalCheck {
-                reason: ev.reason.clone(),
-                smt: rename(&ev.smt),
-                simple_smt: ev.simple_smt.as_deref().map(rename),
-                span: ev.span,
-                uncertain_order: ev.uncertain_order,
-                map_dom_fn: ev.map_dom_fn.clone(),
-            })
-            .collect();
+        let mut eval_checks = pred.eval_checks.clone();
+        for ev in &mut eval_checks {
+            ev.map_formulas(rename);
+        }
         for sk in &pred.skolems {
             let new = format!("{}_post", sk.name);
             smt = replace_ident(&smt, &sk.name, &new);
@@ -1237,10 +1229,7 @@ fn build_tasks(
                 *ch = replace_ident(ch, &sk.name, &new);
             }
             for ev in &mut eval_checks {
-                ev.smt = replace_ident(&ev.smt, &sk.name, &new);
-                if let Some(s) = &mut ev.simple_smt {
-                    *s = replace_ident(s, &sk.name, &new);
-                }
+                ev.map_formulas(|s| replace_ident(s, &sk.name, &new));
             }
         }
         (skolems, axioms, smt, choose_defined, eval_checks)
@@ -1635,8 +1624,14 @@ fn build_tasks(
                     statically_proved += 1;
                     continue;
                 }
-                let fast_bodies = eval_bodies(&eval_prefix_no_wd, &eval_prefix, ev);
-                let mut body = eval_prefix.clone();
+                // Step queries consume the expanded successor under pre_block.
+                // Proving exit only under wd(Ind) or wd(C) would leave other
+                // admitted states free to produce a truncated counterexample.
+                let (fast_bodies, mut body) = if ev.reason == crate::encode::TRAVERSAL_EXIT {
+                    (Vec::new(), eval_prefix_no_wd.clone())
+                } else {
+                    (eval_bodies(&eval_prefix_no_wd, &eval_prefix, ev), eval_prefix.clone())
+                };
                 writeln!(body, "(assert (not {}))", ev.smt);
                 tasks.push(VcTask {
                     kind: ObligationKind::WellDefined,

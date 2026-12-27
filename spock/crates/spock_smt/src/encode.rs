@@ -55,9 +55,19 @@ impl Skolem {
 
 const MAP_KEY_MISSING: &str = "the key isn't in the map";
 
+/// VC 4 also needs the arithmetic part of a check on branches that an
+/// ordinary enabledness test can skip. A recursive call has both kinds.
+#[derive(Clone, Debug)]
+enum Bounds {
+    None,
+    Direct,
+    Fold(String),
+}
+
 /// A well-definedness obligation emitted for a partial operation (`div`, `rem`, `slice`, etc.).
 #[derive(Debug, Clone)]
 pub struct EvalCheck {
+    bounds: Bounds,
     pub reason: String,
     pub smt: String,
     /// Optional stronger form without short-circuit guards. If `Unsat`
@@ -74,6 +84,24 @@ pub struct EvalCheck {
     /// the corresponding totality predicate (`dom_f<fi>` / `dom2_f<fi>`) so `prove` can discharge
     /// it statically whenever that predicate is proved inductively total.
     pub map_dom_fn: Option<String>,
+}
+
+impl EvalCheck {
+    fn arithmetic(&self) -> Option<&str> {
+        match &self.bounds {
+            Bounds::None => None,
+            Bounds::Direct => Some(&self.smt),
+            Bounds::Fold(formula) => Some(formula),
+        }
+    }
+
+    pub(crate) fn map_formulas(&mut self, f: impl Fn(&str) -> String) {
+        self.smt = f(&self.smt);
+        self.simple_smt = self.simple_smt.as_deref().map(&f);
+        if let Bounds::Fold(formula) = &mut self.bounds {
+            *formula = f(formula);
+        }
+    }
 }
 
 /// One symbolic transition branch of an action (a leaf of `Step::Any` / `Step::If` / `Step::Match`).
@@ -374,7 +402,6 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
     enc.run(commits)
 }
 
-/// The reason of a bounds VC, and of `MIN / -1`.
 pub(crate) const TRAVERSAL_EXIT: &str =
     "recursive traversal must reach its exit within the expansion limit";
 const INT_OVERFLOW: &str = "integer overflow";
@@ -495,7 +522,8 @@ struct Encoder<'p> {
     tuple_tys: FxHashSet<Ty>,
     needs_typeok: Vec<bool>,
     fn_defined: FxHashSet<FnId>,
-    checked_folds: FxHashSet<FnId>,
+    /// Checked folds, with the evaluation-order uncertainty of their bodies.
+    checked_folds: FxHashMap<FnId, bool>,
     const_checks: Vec<ConstCheck>,
     init_instances: Option<FxHashMap<String, InitInstance>>,
     fresh_id: u32,
@@ -855,7 +883,7 @@ impl<'p> Encoder<'p> {
             tuple_tys: FxHashSet::default(),
             needs_typeok: typeok_flags(p),
             fn_defined: FxHashSet::default(),
-            checked_folds: FxHashSet::default(),
+            checked_folds: FxHashMap::default(),
             const_checks: Vec::new(),
             init_instances: None,
             fresh_id: 0,
@@ -1904,7 +1932,7 @@ impl<'p> Encoder<'p> {
         // Folds have a separate recursive definedness predicate. Never
         // expose one through the unchecked function shortcut.
         if fold {
-            self.checked_folds.insert(fid);
+            self.checked_folds.insert(fid, false);
         } else if f.recursive {
             self.fn_defined.insert(fid);
         }
@@ -1944,24 +1972,42 @@ impl<'p> Encoder<'p> {
         };
         let body = guarded(body);
         let fallback = indexed.map(|base| ctx.expr(base)).transpose()?;
+        let uncertain_order = ctx.eval_checks.iter().any(|ev| ev.uncertain_order);
+        let arithmetic: Vec<_> =
+            ctx.eval_checks.iter().filter_map(EvalCheck::arithmetic).map(str::to_owned).collect();
+        let mut bounds = smt_and(&arithmetic);
         let checks: Vec<_> = ctx.eval_checks.into_iter().map(|check| check.smt).collect();
         let checks = smt_and(&checks);
         let (body, checks) = if let Some(seq) = search {
-            // Make both definitions total. The out-of-bounds value is
+            // Make the definitions total. The out-of-bounds value is
             // unspecified and cannot be used without failing fold_ok.
             let empty = format!("(= (seq.len p_{}) 0)", seq.0);
+            bounds = format!("(ite {empty} true {bounds})");
             (
                 format!("(ite {empty} (seq.nth (as seq.empty (Seq {ret_sort})) 0) {body})"),
                 format!("(ite {empty} false {checks})"),
             )
         } else if let Some(base) = fallback {
             let guard = "(and (<= 0 p_1) (<= p_1 (seq.len p_0)))";
+            bounds = format!("(ite {guard} {bounds} true)");
             (format!("(ite {guard} {body} {base})"), format!("(ite {guard} {} false)", checks))
         } else {
             (body, checks)
         };
         writeln!(self.preamble, "({definition} fn_{} ({params}) {ret_sort} {body})", fid.0);
         if fold {
+            self.checked_folds.insert(fid, uncertain_order);
+            // Use the same recursion domain for both predicates. An invalid
+            // read stops the fold before any further arithmetic. It still
+            // fails fold_ok wherever the call is actually evaluated.
+            if let Some(guard) = &scan_guard {
+                bounds = format!("(ite {guard} {bounds} true)");
+            }
+            writeln!(
+                self.preamble,
+                "(define-fun-rec fold_bounds_{} ({params}) Bool {bounds})",
+                fid.0
+            );
             writeln!(
                 self.preamble,
                 "(define-fun-rec fold_ok_{} ({params}) Bool {})",
@@ -3374,18 +3420,11 @@ fn guard_choose_defined(prior_guards: &[String], checks: Vec<String>, out: &mut 
 
 fn guard_eval_checks(prior_guards: &[String], checks: Vec<EvalCheck>, out: &mut Vec<EvalCheck>) {
     let g = smt_and(prior_guards);
-    for ev in checks {
-        let smt = if g == "true" { ev.smt } else { format!("(=> {g} {})", ev.smt) };
-        let simple_smt =
-            ev.simple_smt.map(|s| if g == "true" { s } else { format!("(=> {g} {s})") });
-        out.push(EvalCheck {
-            reason: ev.reason,
-            smt,
-            simple_smt,
-            span: ev.span,
-            uncertain_order: ev.uncertain_order,
-            map_dom_fn: ev.map_dom_fn,
-        });
+    for mut ev in checks {
+        if g != "true" {
+            ev.map_formulas(|s| format!("(=> {g} {s})"));
+        }
+        out.push(ev);
     }
 }
 
@@ -3725,10 +3764,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     /// `MIN / -1`, duplicate map keys, slice/index/update bounds, empty
     /// `head`/`tail`/`min`/`max`, map key presence).
     fn emit_eval_check(&mut self, reason: &str, cond: String) {
-        self.emit_eval_check_with_dom(reason, cond, None);
+        self.record_check(reason, cond, Bounds::None, false, None);
+    }
+
+    fn emit_bounds_check(&mut self, reason: &str, cond: String) {
+        self.record_check(reason, cond, Bounds::Direct, false, None);
     }
 
     fn emit_eval_check_with_dom(&mut self, reason: &str, cond: String, map_dom_fn: Option<String>) {
+        self.record_check(reason, cond, Bounds::None, false, map_dom_fn);
+    }
+
+    fn record_check(
+        &mut self,
+        reason: &str,
+        cond: String,
+        bounds: Bounds,
+        uncertain_order: bool,
+        map_dom_fn: Option<String>,
+    ) {
         if self.eval_mode != EvalCheckMode::None {
             let has_sc = self.scope.iter().any(|f| matches!(f, ScopeFrame::ShortCircuitGuard(_)));
             let simple_smt = (has_sc || self.in_unordered_short_circuit)
@@ -3739,7 +3793,8 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 smt: closed,
                 simple_smt,
                 span: self.cur_span,
-                uncertain_order: self.in_unordered_short_circuit,
+                bounds,
+                uncertain_order: self.in_unordered_short_circuit || uncertain_order,
                 map_dom_fn,
             });
         }
@@ -3764,7 +3819,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             hypothesis if hypothesis == "true" => in_i64(result),
             hypothesis => format!("(=> {hypothesis} {})", in_i64(result)),
         };
-        self.emit_eval_check(INT_OVERFLOW, cond);
+        self.emit_bounds_check(INT_OVERFLOW, cond);
     }
 
     /// Builds the short-circuit guard for `any`/`all`/`choose` binders: "no earlier binder tuple
@@ -4570,7 +4625,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                     BinOp::Div => {
                         self.emit_eval_check("division by zero", format!("(not (= {sb} 0))"));
-                        self.emit_eval_check(
+                        self.emit_bounds_check(
                             INT_OVERFLOW,
                             format!("(not (and (= {sa} (- 9223372036854775808)) (= {sb} (- 1))))"),
                         );
@@ -4630,7 +4685,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     let input = self.expr(seq)?;
                     // The first 0..len is the largest range materialized.
                     // Each i+1 is at most len and each slice is in bounds.
-                    self.emit_eval_check(INT_OVERFLOW, in_i64(&format!("(seq.len {input})")));
+                    self.emit_bounds_check(INT_OVERFLOW, in_i64(&format!("(seq.len {input})")));
                     if !self.enc.multiplicities_defined {
                         writeln!(
                             self.enc.preamble,
@@ -5712,16 +5767,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         if b.skolems.iter().any(|sk| !sk.args.is_empty()) {
                             continue;
                         }
-                        for ev in b.eval_checks.iter().filter(|ev| ev.reason == INT_OVERFLOW) {
+                        for ev in &b.eval_checks {
+                            let Some(bounds) = ev.arithmetic() else { continue };
                             let holds = match b.axioms.is_empty() {
-                                true => ev.smt.clone(),
-                                false => format!("(=> {} {})", smt_and(&b.axioms), ev.smt),
+                                true => bounds.to_owned(),
+                                false => format!("(=> {} {bounds})", smt_and(&b.axioms)),
                             };
                             let cond = match decls.is_empty() {
                                 true => holds,
                                 false => format!("(forall ({}) {holds})", decls.join(" ")),
                             };
-                            self.emit_eval_check(INT_OVERFLOW, cond);
+                            self.record_check(
+                                &ev.reason,
+                                cond,
+                                Bounds::Direct,
+                                ev.uncertain_order,
+                                None,
+                            );
                         }
                     }
                 }
@@ -5751,7 +5813,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     // every branch runs unconditionally.
                     let reached_guard = (!exhaustive && !disj.is_empty())
                         .then(|| format!("(not {})", smt_or(&disj)));
-                    let mut emit_branch_check = |reason: &str, formula: &str| {
+                    let mut emit = |reason: &str, formula: &str, uncertain: bool| {
                         let inner = if b.axioms.is_empty() {
                             formula.to_owned()
                         } else {
@@ -5777,20 +5839,17 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                             } else {
                                 ScopeFrame::Guard(guard.clone())
                             });
-                            self.emit_eval_check(reason, closed);
+                        }
+                        self.record_check(reason, closed, Bounds::None, uncertain, None);
+                        if reached_guard.is_some() {
                             self.scope.pop();
-                        } else {
-                            self.emit_eval_check(reason, closed);
                         }
                     };
                     for ev in &b.eval_checks {
-                        emit_branch_check(&ev.reason, &ev.smt);
+                        emit(&ev.reason, &ev.smt, ev.uncertain_order);
                     }
                     for cd in &b.choose_defined {
-                        emit_branch_check(
-                            "choose found no element for which its condition holds",
-                            cd,
-                        );
+                        emit("choose found no element for which its condition holds", cd, false);
                     }
                     let mut parts = Vec::new();
                     if b.guard != "true" {
@@ -6210,7 +6269,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let n = self.expr(&args[0])?;
                 let width = to.width.bits();
                 let max = to.width.mask();
-                self.emit_eval_check(
+                self.emit_bounds_check(
                     "fixed-width conversion out of range",
                     format!("(and (<= 0 {n}) (<= {n} {max}))"),
                 );
@@ -6225,7 +6284,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let sum = format!("(bvadd {a} {b})");
                 if mode == ArithMode::Checked {
                     // An unsigned sum wraps exactly when it is smaller than a.
-                    self.emit_eval_check(
+                    self.emit_bounds_check(
                         "fixed-width integer overflow",
                         format!("(bvuge {sum} {a})"),
                     );
@@ -6970,7 +7029,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let singleton = format!(
             "(forall (({x} {sort}) ({y} {sort})) (=> (and (select {sc} {x}) (select {sc} {y})) (= {x} {y})))"
         );
-        self.emit_eval_check(INT_OVERFLOW, format!("(or {singleton} {fits})"));
+        self.emit_bounds_check(INT_OVERFLOW, format!("(or {singleton} {fits})"));
     }
 
     /// Compare a field of the least matching record, directly or via
@@ -8025,11 +8084,15 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         arg_origins: &[Option<ValOrigin>],
         arg_bounds: &[Option<(i64, i64)>],
     ) -> Result<String, EncodeError> {
-        if self.enc.checked_folds.contains(&fid) {
+        if let Some(&uncertain_order) = self.enc.checked_folds.get(&fid) {
             let actuals = args.join(" ");
-            self.emit_eval_check(
+            let bounds = self.close_in_scope(format!("(fold_bounds_{} {actuals})", fid.0));
+            self.record_check(
                 "recursive fold evaluation",
                 format!("(fold_ok_{} {actuals})", fid.0),
+                Bounds::Fold(bounds),
+                uncertain_order,
+                None,
             );
             return Ok(format!("(fn_{} {actuals})", fid.0));
         }
@@ -8045,7 +8108,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             if let [n] = args.as_slice()
                 && let Some((term, valid)) = multiplicative_countdown(fid, f, n)
             {
-                self.emit_eval_check(INT_OVERFLOW, valid);
+                self.emit_bounds_check(INT_OVERFLOW, valid);
                 return Ok(term);
             }
             return Err(EncodeError::new(
@@ -8178,7 +8241,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     self.cur_span,
                 ));
             };
-            self.emit_eval_check(INT_OVERFLOW, in_i64(&term));
+            self.emit_bounds_check(INT_OVERFLOW, in_i64(&term));
         }
         Ok(size.term)
     }
@@ -8214,7 +8277,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             && size.dynamic
             && let Some(term) = size.term
         {
-            self.emit_eval_check(INT_OVERFLOW, in_i64(&term));
+            self.emit_bounds_check(INT_OVERFLOW, in_i64(&term));
             return true;
         }
         false
