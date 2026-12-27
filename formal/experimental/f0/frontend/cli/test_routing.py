@@ -491,5 +491,103 @@ class Imports(unittest.TestCase):
         self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
+class SymbolicBatching(unittest.TestCase):
+    def setUp(self) -> None:
+        self.check = runpy.run_path(str(HERE / "check.py"))
+
+    def test_pack_claims_respects_weight_and_count_caps(self) -> None:
+        pack_claims = self.check["pack_claims"]
+        cap = self.check["SYM_PART_NODES"]
+        claims = [(f"t{i}\n", cap // 2) for i in range(5)]
+        batches = pack_claims(claims)
+        self.assertEqual([len(b) for b in batches], [2, 2, 1])
+        many = [(f"t{i}\n", 1) for i in range(self.check["SYM_PART_CLAIMS"] + 3)]
+        self.assertEqual([len(b) for b in pack_claims(many)], [self.check["SYM_PART_CLAIMS"], 3])
+        # Split part proof failures remain classified as unproved.
+        self.assertTrue(self.check["unproved"]({"reason": "Part0a failed"}))
+        self.assertTrue(self.check["unproved"]({"reason": "Part12ab failed"}))
+
+    def test_symbolic_preserves_piece_ranges_while_batching_modules(self) -> None:
+        symbolic = self.check["symbolic"]
+        plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
+                    ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False)
+        cert = dict(
+            startFrames=[[1], [2]], startFrameParts=[(0, 1), (1, 2)],
+            start=[7], startSubs=[], startParts=[(0, (0, [(0, 0)]))],
+            step=[0, [[3], [4]], [7], [([0], [[1], [2]]), ([0], [[3], [4]])], [7], []],
+            frameParts=[(0, 1), (1, 2)],
+            ownParts=[(0, (0, [(0, 0)]))],
+            stepParts=[(0, (1, [(0, 1), (1, 2)])), (1, (2, [(0, 1), (1, 2)]))],
+            mapParts=[],
+        )
+        modules, part_claims = symbolic(plan, cert)
+        self.assertEqual(list(part_claims), ["Part0"])
+        part_text = modules["Part0"][1]
+        for expected in (
+            "stepRun context hint step 0 1 0 1 = true",
+            "stepRun context hint step 0 1 1 2 = true",
+            "stepRun context hint step 1 2 0 1 = true",
+            "stepRun context hint step 1 2 1 2 = true",
+        ):
+            self.assertIn(expected, part_text)
+
+    def test_batched_part_splits_on_resource_limit_and_rejects_proof_failure(self) -> None:
+        check = self.check
+        plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
+                    ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False)
+        cert = dict(
+            startFrames=[], startFrameParts=[],
+            start=[7], startSubs=[], startParts=[(0, (0, [(0, 0)]))],
+            step=[0, [], [7], [], [7], []],
+            frameParts=[], ownParts=[(0, (0, [(0, 0)]))], stepParts=[(0, (0, [(0, 0)]))],
+            mapParts=[],
+        )
+        # Verify splits a multi-theorem Part on resource limit and updates Verify.lean imports.
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            (job / "sym.json").write_text(json.dumps(cert))
+            inputs = {"engine.json": b'{"large": true}'}
+            seen: list[str] = []
+
+            def fake_compile(lean: Path, lib: Path, where: Path, name: str, budget=None) -> float:
+                seen.append(name)
+                if name == "Part0":
+                    raise check["Refusal"]("resource limit")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=fake_compile):
+                check["prove"](Path("lean"), Path(tmp), job, inputs)
+            self.assertIn("Part0a", seen)
+            self.assertIn("Part0b", seen)
+            self.assertNotIn("Part0.lean", inputs)
+            verify_text = (job / "Verify.lean").read_text()
+            self.assertIn("import Part0a", verify_text)
+            self.assertIn("import Part0b", verify_text)
+            self.assertNotIn("import Part0\n", verify_text)
+
+        # Negative control: a kernel proof failure on a batched Part must not split or retry.
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            (job / "sym.json").write_text(json.dumps(cert))
+            inputs = {"engine.json": b'{"large": true}'}
+            seen = []
+
+            def fail_proof(lean: Path, lib: Path, where: Path, name: str, budget=None) -> float:
+                seen.append(name)
+                if name == "Part0":
+                    raise check["Refusal"]("Part0 failed")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=fail_proof):
+                with self.assertRaisesRegex(check["Refusal"], "Part0 failed"):
+                    check["prove"](Path("lean"), Path(tmp), job, inputs)
+            self.assertNotIn("Part0a", seen)
+            self.assertNotIn("Part0b", seen)
+
+
 if __name__ == "__main__":
     unittest.main()
