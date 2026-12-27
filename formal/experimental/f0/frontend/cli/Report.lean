@@ -752,18 +752,18 @@ private abbrev GraphCache := IO.Ref (Option (String × Surface.Graph))
 private initialize currentGraph : GraphCache ← IO.mkRef none
 private initialize originalGraph : GraphCache ← IO.mkRef none
 
-private def readGraph (cache : GraphCache) (path : String) : IO Surface.Graph := do
+private def readGraph (cache : GraphCache) (path : String) : IO (String × Surface.Graph) := do
   let text ← IO.FS.readFile path
   if let some (previous, graph) ← cache.get then
-    if text == previous then return graph
+    if text == previous then return (previous, graph)
   match Json.parse text >>= Surface.decodeGraph with
   | .ok graph =>
     cache.set (some (text, graph))
-    return graph
+    return (text, graph)
   | .error e => throw (IO.userError s!"{path}: {e}")
 
 /-- The graph of the source. -/
-def source : IO Surface.Graph := readGraph currentGraph "graph.json"
+def source : IO Surface.Graph := Prod.snd <$> readGraph currentGraph "graph.json"
 def model : IO String := IO.FS.readFile "model"
 
 /-- What a proof by induction that the proposer found is about, if this job is for one. Nothing trusts it: it chooses
@@ -838,16 +838,26 @@ def form : IO Form := do
   | .ok f => return f
   | .error _ => throw (IO.userError "a source without a claim")
 
+private abbrev Expansion := Option (Surface.Graph × F0.V11.Listing)
+private initialize lastExpansion : IO.Ref (Option (String × String × Expansion)) ← IO.mkRef none
+
+private def expandOrdinary (g : Surface.Graph) (m : String) : Expansion := do
+  let found ← InductiveStatementV11.expand g m
+  let .ok .ordinary := formOf g m | none
+  let .ok .ordinary := formOf found.1 m | none
+  return found
+
 /-- The original request stays separate from the graph read by the inner proof. Only ordinary
     stateful models have a claim here. Composed forms have their own source positions. -/
 def expanded : IO (Option (Surface.Graph × F0.V11.Listing)) := do
   unless ← System.FilePath.pathExists "original.json" do return none
-  let g ← readGraph originalGraph "original.json"
+  let (text, g) ← readGraph originalGraph "original.json"
   let m ← model
-  let some found := InductiveStatementV11.expand g m | return none
-  let .ok .ordinary := formOf g m | return none
-  let .ok .ordinary := formOf found.1 m | return none
-  return some found
+  if let some (previous, name, result) ← lastExpansion.get then
+    if m == name && text == previous then return result
+  let result := expandOrdinary g m
+  lastExpansion.set (some (text, m, result))
+  return result
 
 /-- The normal form, if the claim is about the source by way of one. -/
 def composed : IO (Option F0.V11.Compose.Normal) := do

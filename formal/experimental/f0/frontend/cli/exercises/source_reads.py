@@ -20,12 +20,22 @@ import Report
   let first ← Report.source
   let some (_, before) ← Report.expanded | throw (.userError "missing declaration")
   unless before.names == ["valid"] do throw (.userError "unexpected invariant")
+  IO.FS.writeFile "model" "bad_step"
+  let some (_, other) ← Report.expanded | throw (.userError "missing second declaration")
+  unless other.names == ["low"] do throw (.userError "ignored changed model")
+  IO.FS.writeFile "model" "only"
+  let some (_, again) ← Report.expanded | throw (.userError "lost first declaration")
+  unless again.names == before.names do throw (.userError "stale model")
   -- Same length, same file, different predicate. Only the original changes.
   let text ← IO.FS.readFile "original.json"
   IO.FS.writeFile "original.json" (text.replace "valid" "alive")
   let some (_, after) ← Report.expanded | throw (.userError "lost declaration")
   unless after.names == ["alive"] && Surface.encGraph (← Report.source) == Surface.encGraph first do
     throw (.userError "stale or crossed graphs")
+  IO.FS.writeFile "original.json" "{"
+  if (← Report.expanded.toBaseIO).isOk then throw (.userError "ignored malformed original")
+  IO.FS.removeFile "original.json"
+  if (← Report.expanded).isSome then throw (.userError "ignored missing original")
   IO.FS.writeFile "graph.json" (text.replace "valid" "fresh")
   if Surface.encGraph (← Report.source) == Surface.encGraph first then
     throw (.userError "ignored changed graph")
