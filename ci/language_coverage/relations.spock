@@ -1,0 +1,84 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn transitive(self) -> Bool {
+        (3, 4) in {(3, self.n), (0, 4), (1, 4)}.closure()
+    }
+
+    fn sources(self) -> Bool {
+        {(self.n, 4), (1, 5)}.domain() <= {0, 1}
+    }
+
+    fn composed(self) -> Bool {
+        {(3, self.n)}.join({(0, 4), (1, 4)}) == {(3, 4)}
+    }
+
+    fn destinations(self) -> Bool {
+        {(4, self.n), (5, 1)}.range() <= {0, 1}
+    }
+
+    fn reflexive(self) -> Bool {
+        (self.n, self.n) in {(0, 1)}.rclosure({0, 1})
+    }
+
+    fn connected(self) -> Bool {
+        4 in {(0, 3), (1, 3), (3, 4)}.reachable(self.n)
+    }
+
+    fn reversed(self) -> Bool {
+        (4, self.n) in {(0, 4), (1, 4)}.transpose()
+    }
+}
+
+model transitive_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::transitive];
+}
+model transitive_bad { ..transitive_ok; next = State::jump; }
+
+model sources_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::sources];
+}
+model sources_bad { ..sources_ok; next = State::jump; }
+
+model composed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::composed];
+}
+model composed_bad { ..composed_ok; next = State::jump; }
+
+model destinations_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::destinations];
+}
+model destinations_bad { ..destinations_ok; next = State::jump; }
+
+model reflexive_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reflexive];
+}
+model reflexive_bad { ..reflexive_ok; next = State::jump; }
+
+model connected_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::connected];
+}
+model connected_bad { ..connected_ok; next = State::jump; }
+
+model reversed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::reversed];
+}
+model reversed_bad { ..reversed_ok; next = State::jump; }

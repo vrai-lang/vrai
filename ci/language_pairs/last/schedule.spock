@@ -1,0 +1,34 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action enter(self) -> State { require self.n == 0; State { n: 1 } }
+    action bypass(self) -> State { State { n: if self.n == 0 { 2 } else { 0 } } }
+    action next(self) -> State { any { self.enter(), self.bypass() } }
+    fn goal(self) -> Bool { self.n == 1 }
+    fn reaches_two() -> Temporal { eventually(fn(s: State) { s.n == 2 }) }
+    fn visits() -> Temporal { eventually(State::goal) }
+}
+model base { init = State::init; next = State::next; properties = [State::visits]; }
+
+// Weak fairness of next rules out waiting at 2. On the bypass cycle
+// enter is enabled infinitely often but not continuously.
+model strong_ok { ..base; fairness = [weakly_fair(State::next), strongly_fair(State::enter)]; }
+model strong_bad { ..base; fairness = [weakly_fair(State::next), weakly_fair(State::enter)]; }
+
+// On the bypass cycle the truth of n == 0 alternates while n == 1 stays false.
+model changes_ok {
+    ..base;
+    fairness = [weakly_fair(State::next), strongly_fair(State::next, changes: fn(s: State) { s.n == 1 })];
+}
+model changes_bad {
+    ..base;
+    fairness = [weakly_fair(State::next), strongly_fair(State::next, changes: fn(s: State) { s.n == 0 })];
+}
+
+// Without the list, the model may wait at 0 forever.
+model scheduled_bad {
+    init = State::init;
+    next = State::bypass;
+    properties = [State::reaches_two];
+}
+model scheduled_ok { ..scheduled_bad; fairness = [weakly_fair(State::bypass)]; }

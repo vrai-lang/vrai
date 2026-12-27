@@ -1,0 +1,19 @@
+const TOP: Int;
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+
+    action draw(self) -> State {
+        random x in {0, TOP} { State { n: x } }
+    }
+    fn drawn(self) -> Bool { self.n <= 1 }
+}
+
+model drawn_ok {
+    init = State::init;
+    next = State::draw;
+    invariants = [State::drawn];
+    const TOP = 1;
+}
+model drawn_bad { ..drawn_ok; const TOP = 2; }

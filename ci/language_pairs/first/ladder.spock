@@ -1,0 +1,36 @@
+// setting.covers
+effect Counter {
+    action new() -> Self;
+    action set(self, n: Int) -> Self;
+    spec fn ready(&self) -> Bool;
+    spec fn full(&self) -> Bool;
+}
+struct Meter { #value: Int }
+impl Counter for Meter {
+    action new() -> Meter { Meter { #value: 0 } }
+    action set(self, n: Int) -> Meter { Meter { #value: n } }
+    spec fn ready(&self) -> Bool { self.#value == 1 }
+    spec fn full(&self) -> Bool { self.#value == 2 }
+}
+
+const CAP: Int;
+struct State { n: Int, #counter: any Counter }
+impl State {
+    action init() -> State {
+        let c = Counter::new();
+        State { n: 0, #counter: c }
+    }
+    action next(self) -> State {
+        let n = if self.n < CAP { self.n + 1 } else { 0 };
+        let c = self.#counter.set(n);
+        State { n, #counter: c }
+    }
+}
+model ladder_ok {
+    type Counter = Meter;
+    const CAP = 2;
+    init = State::init;
+    next = State::next;
+    covers = [Counter::ready, Counter::full];
+}
+model ladder_bad { ..ladder_ok; const CAP = 1; }

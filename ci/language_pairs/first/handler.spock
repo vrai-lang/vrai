@@ -1,0 +1,35 @@
+// effect-handler
+effect Cell {
+    action new() -> Self;
+    action read(self) -> (Self, Int);
+}
+struct One { n: Int }
+impl Cell for One {
+    action new() -> Self { One { n: 1 } }
+    action read(self) -> (Self, Int) { (self, self.n) }
+}
+struct Two { n: Int }
+impl Cell for Two {
+    action new() -> Self { Two { n: 2 } }
+    action read(self) -> (Self, Int) { (self, self.n) }
+}
+
+struct State { cell: any Cell, seen: Int }
+impl State {
+    action init() -> State {
+        let cell = Cell::new();
+        State { cell, seen: 0 }
+    }
+    action next(self) -> State {
+        let (cell, seen) = self.cell.read();
+        State { cell, seen }
+    }
+    fn safe(self) -> Bool { self.seen <= 1 }
+}
+model handler_ok {
+    type Cell = One;
+    init = State::init;
+    next = State::next;
+    invariants = [State::safe];
+}
+model handler_bad { ..handler_ok; type Cell = Two; }

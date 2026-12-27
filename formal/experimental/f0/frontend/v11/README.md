@@ -302,9 +302,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A local `Char` alias can coexist with character and string literals. The
-  alias owns the name in annotations and qualified calls. Specialization
-  refuses to write an annotation that would rebind a character to the alias.
+- A local `Char` alias can coexist with character and string literals and
+  patterns. The alias owns the name in annotations and qualified calls. A
+  character or string pattern on a value of the alias is a type error.
+  Specialization refuses to write an annotation that would rebind a character to the alias.
 - A source may declare its own `Ok` or `Err`. The reader refuses a built-in
   `Result` beside those constructors.
 - A source's own struct `Rational` alongside built-in rational values. The

@@ -1,0 +1,21 @@
+// deadline.fair
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action direct(self) -> State { State { n: 2 } }
+    action detour(self) -> State { State { n: if self.n == 0 { 1 } else { 2 } } }
+    fn start(self) -> Bool { self.n == 0 }
+    fn done(self) -> Bool { self.n == 2 }
+    fn quick() -> Temporal { within(1) { leads_to(State::start, State::done) } }
+}
+model deadline_ok {
+    init = State::init;
+    next = State::direct;
+    fairness = [weakly_fair(State::direct)];
+    properties = [State::quick];
+}
+model deadline_bad {
+    ..deadline_ok;
+    next = State::detour;
+    fairness = [weakly_fair(State::detour)];
+}
