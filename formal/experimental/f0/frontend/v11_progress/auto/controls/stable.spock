@@ -1,0 +1,73 @@
+// Cooling reaches zero under weak fairness. A restart can undo it
+// even though the fair action keeps bringing the temperature back down.
+const START: Int;
+
+struct Oven {
+    heat: 0..=START,
+    light: Bool,
+}
+
+impl Oven {
+    action init() -> Oven {
+        Oven { heat: START, light: false }
+    }
+
+    action cool(self) -> Oven {
+        require self.heat > 0;
+        Self { ..self, heat: self.heat - 1 }
+    }
+
+    action step(self) -> Oven {
+        any { self.cool(), Self { ..self, light: !self.light } }
+    }
+
+    action restart(self) -> Oven {
+        any {
+            self.step(),
+            {
+                require self.heat == 0;
+                Self { ..self, heat: START }
+            },
+        }
+    }
+
+    fn cold(self) -> Bool { self.heat == 0 }
+
+    fn settles() -> Temporal {
+        eventually(always(Oven::cold))
+    }
+
+    fn visits() -> Temporal {
+        always(eventually(Oven::cold))
+    }
+}
+
+model holds {
+    const START = 6000;
+    init = Oven::init;
+    next = Oven::step;
+    fairness = [weakly_fair(Oven::cool)];
+    properties = [Oven::settles];
+}
+
+model cycling {
+    ..holds;
+    const START = 2;
+    next = Oven::restart;
+}
+
+model recurrent {
+    ..cycling;
+    properties = [Oven::visits];
+}
+
+model stalled {
+    ..holds;
+    const START = 2;
+    fairness = [];
+}
+
+model already {
+    ..stalled;
+    const START = 0;
+}
