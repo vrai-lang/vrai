@@ -1050,7 +1050,10 @@ fn record_step_instance(
     }
 
     let mut out = Source::from(format!("{typed_pre}{branch}"));
-    let mut instances = Source::default();
+    // Give Z3 the concrete instance and goal before the remaining
+    // quantified premises. Keep all of them in the same query.
+    let mut other = Source::default();
+    let mut instantiated = false;
     for ind in &enc.inductive {
         if !ind.skolems.is_empty() || !ind.axioms.is_empty() {
             return None;
@@ -1063,22 +1066,18 @@ fn record_step_instance(
             && let Some([Atom(name), Atom(ty)]) = var.as_list()
             && ty == sort
         {
-            writeln!(
-                instances,
-                "(assert (let (({name} {})) {}))",
-                format_sexp(&arg),
-                format_sexp(body)
-            );
+            instantiated = true;
+            writeln!(out, "(assert (let (({name} {})) {}))", format_sexp(&arg), format_sexp(body));
         } else {
-            writeln!(out, "(assert {})", ind.smt);
+            writeln!(other, "(assert {})", ind.smt);
         }
     }
-    if instances.is_empty() {
+    if !instantiated {
         return None;
     }
-    out.push_str(&instances);
-    writeln!(out, "(assert (not (= s_cur s_next)))");
     writeln!(out, "(assert (not {}))", format_sexp(&goal));
+    writeln!(out, "(assert (not (= s_cur s_next)))");
+    out.push_str(&other);
     Some(out.into_string())
 }
 
@@ -2561,19 +2560,20 @@ fn check_restarting<'t>(
         } else {
             options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
         };
+        let restrict = |extra: String| format!("{}{extra}", task.body);
         let mut samples = Vec::new();
         if task.kind == ObligationKind::StepInductive {
-            samples.push(short_queue_witness(enc));
-            samples.push(uniform_record_witness(enc));
+            samples.push(short_queue_witness(enc).map(restrict));
+            samples.push(uniform_record_witness(enc, &task.body));
         }
         if matches!(
             task.kind,
             ObligationKind::StepInductive | ObligationKind::StepType | ObligationKind::WellDefined
         ) {
-            samples.push(uniform_queue_maps(enc, task.kind));
+            samples.push(uniform_queue_maps(enc, task.kind).map(restrict));
         }
         if task.kind == ObligationKind::StepInductive {
-            samples.push(single_pair_state(enc));
+            samples.push(single_pair_state(enc).map(restrict));
         }
         if matches!(
             task.kind,
@@ -2582,10 +2582,9 @@ fn check_restarting<'t>(
                 | ObligationKind::StepProperty
         ) && !task.uncertain_order
         {
-            samples.push(sparse_relations(enc, task));
+            samples.push(sparse_relations(enc, task).map(restrict));
         }
-        for extra in samples.into_iter().flatten() {
-            let query = format!("{}{extra}", task.body);
+        for query in samples.into_iter().flatten() {
             if let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
                 && let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, limit), &query, &enc.preamble)
             {
@@ -2646,7 +2645,7 @@ fn short_queue_witness(enc: &Encoded<'_>) -> Option<String> {
 /// other records a singleton. For records stored in atom-keyed maps,
 /// try a shared record at every key and leave separate record sets
 /// empty. No cardinality bound transfers to a proof.
-fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
+fn uniform_record_witness(enc: &Encoded<'_>, body: &str) -> Option<String> {
     use spock_ir::{Type, TypeDefKind};
 
     let p = enc.program;
@@ -2712,7 +2711,17 @@ fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
     if !keyed && !record_maps {
         return None;
     }
-    writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
+    // Define the sampled state up front so quantifiers see concrete
+    // stores immediately. Replace only the declaration, never an assertion.
+    let rest = body.strip_prefix(&format!("(declare-const s_cur {})\n", enc.state_sort))?;
+    writeln!(
+        out,
+        "(define-fun s_cur () {} (mk_T_{} {}))",
+        enc.state_sort,
+        p.state.0,
+        members.join(" ")
+    );
+    out.push_str(rest);
     Some(out.into_string())
 }
 
