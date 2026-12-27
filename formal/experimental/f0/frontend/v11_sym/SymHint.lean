@@ -599,6 +599,13 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     if ps.isEmpty then
       if let .int := v then
         if let some (a, b) := wideRange cap k then
+          -- Use the same row bound as a two-axis membership table. Each
+          -- key gets its own presence bit and integer, in canonical order.
+          if let some keys := valuesOf env (cap * cap) k then
+            let gs ← keys.mapM fun key => bit s!"{key.toJson.compress} present in {name}"
+            let xs ← keys.zipIdx.mapM fun (key, i) => do
+              pure (Sv.con 0 [.val key, ← newCell .int s!"{name}[{i}]"])
+            return .pick (gs.map Bit.cell) xs
           let fields := [RowField.mk "key" none (.range a b), RowField.mk "value" none .int]
           return ← slots cap (rowSlot fields)
         if let some ks := valuesOf env cap k then

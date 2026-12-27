@@ -199,6 +199,19 @@ def set_records(paths: dict[str, Path]) -> str:
     return "set records\tsymbolic member proved, missing key refused"
 
 
+def range_map(paths: dict[str, Path]) -> str:
+    """The first write fills a table with more keys than a single cell can list."""
+    row = dict(entry=str((HERE / "controls/range_map.spock").relative_to(prove["ROOT"])), adds="-",
+               model="filled", exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"range map: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "dropped"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "dropped", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"lost key: {found}")
+    return "range map\tfull table replayed, exclusion of the last key refused"
+
+
 def sequence_frame(paths: dict[str, Path]) -> str:
     """Preserve the quantified predicate only across the unrelated write."""
     row = dict(entry=str((HERE / "controls/sequence_frame.spock").relative_to(prove["ROOT"])), adds="-",
@@ -358,6 +371,7 @@ def main() -> None:
     lines.append(counters(paths))
     lines.append(slot_values(paths))
     lines.append(set_records(paths))
+    lines.append(range_map(paths))
     lines.append(sequence_frame(paths))
     lines.append(split_assertion(paths))
     lines.append(assertion_retry(paths, "retry_whole", "log=1", ["start", "step", "whole", "start", "step"]))

@@ -2525,7 +2525,7 @@ theorem within_agrees {defs} (sat : c.Sat ρ) : ∀ {n t s},
         · rename_i e
           rw [elems_sound sat e, insts_map]
           exact allOk_agrees fun s => within_agrees sat
-        · exact undecided_agrees
+        · exact some_agrees (r := within defs (n + 1) _) sat (fun s => within_agrees sat) fun _ => rfl
       all_goals first
         | exact undecided_agrees
         | (split
