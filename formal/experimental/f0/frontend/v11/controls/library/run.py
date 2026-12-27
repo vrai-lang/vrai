@@ -399,6 +399,26 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("collection find without a match", "", """
         let xs: Seq<Int> = [];
         xs.find(fn(x) { 1 / x > 0 }).is_none() && [1, 2].find(fn(x) { x > self.n }).is_none()""", SAFE, None),
+    ("extrema minimum on a range returns Int", """
+type Digit = 0..=9;
+impl Int { fn twice(self) -> Int { self + self } }
+fn low(xs: Set<Digit>) -> Int { xs.min().twice() }
+""", "low({self.n, 5}) == self.n * 2", SAFE, None),
+    ("extrema maximum on a range returns Int", """
+type Digit = 0..=9;
+impl Int { fn twice(self) -> Int { self + self } }
+fn high(xs: Set<Digit>) -> Int { xs.max().twice() }
+""", "high({1, self.n}) < 8", FALSE, None),
+    ("extrema on naturals keep Nat", """
+impl Nat { fn tag(self) -> Int { 1 } }
+impl Int { fn tag(self) -> Int { 0 } }
+fn tags(xs: Set<Nat>) -> Int { xs.min().tag() + xs.max().tag() }
+""", "tags({1, self.n}) == 2", SAFE, None),
+    ("extrema empty range set faults before the method", """
+type Digit = 0..=9;
+impl Int { fn constant(self) -> Int { 1 } }
+fn low(xs: Set<Digit>) -> Int { xs.min().constant() }
+""", "low({}) == 1", FAULT, None),
     ("relation projections remove duplicates", "", """
         let r = {(self.n, false), (self.n, true)};
         r.domain() == {self.n} && r.range() == {true, false} &&

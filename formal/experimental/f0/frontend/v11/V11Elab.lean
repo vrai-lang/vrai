@@ -1505,8 +1505,13 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none, some _ =>
       pure (mkOp .reachable [c, mkOp .toSet [mkList [← coerce a u x s]]], .set node)
     | none, none => no "relation" s
-  | .set u, "min", [] => if u.integral then one .min u else no "method" s
-  | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .set u, "min", [] | .set u, "max", [] => do
+    -- Spock widens a range to Int here, before resolving a chained method.
+    let result ← match u with
+      | .nat => pure Ty.nat
+      | .int | .range .. => pure Ty.int
+      | _ => no "method" s
+    one (if m.text == "min" then .min else .max) result
   | .set u, "map", [f] => do
     let (body, elem) ← r.callback env ls u none f
     pure (.op .toSet [.collect c (.list [body])], ← setOf env elem s)
