@@ -129,7 +129,7 @@ private def quantDomain (fs : List Core) (n : Nat) (Γ : List Sh) : Core → Boo
   | everyAtom => true
   | d => chk fs n Γ d (.set .atom)
 
-private theorem quantDomain_rel {N is n Γ d env env' k} {p q : Prog}
+private theorem quantDomain_rel {N} {is : List Nat} {n Γ d env env' k} {p q : Prog}
     {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (h : quantDomain fs n Γ d = true) (le : n ≤ k + 1)
     (W : Win N is) (R : RelAll N is Γ env env') :
     SameR (fun xs ys => Rel N is (.set .atom) (.list xs) (.list ys))
@@ -137,7 +137,7 @@ private theorem quantDomain_rel {N is n Γ d env env' k} {p q : Prog}
   unfold quantDomain at h
   split at h
   · change Rel N is (.set .atom) (.list (atoms N)) (.list (atoms is.length))
-    have valid : ∀ M, ValidSet M .atom (atoms M) := fun _ => ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, by intro o; cases o⟩
+    have valid : ∀ M, ValidSet M .atom (atoms M) := fun _ => ⟨fun _ => ⟨ascending_atoms _, fun _ m => m⟩, (by intro o; cases o), fun _ => ascending_atoms _⟩
     refine ⟨_, _, rfl, rfl, valid _, valid _, ?_⟩
     rintro _ _ ⟨j, i, at_, rfl, rfl⟩
     exact iff_of_true (List.mem_map.mpr ⟨i, List.mem_range.mpr (W.small i (List.mem_of_getElem? at_)), rfl⟩)

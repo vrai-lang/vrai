@@ -140,7 +140,7 @@ def bindingShape (fs : List Core) (n : Nat) (Γ : List Sh) (e : Core) : Option S
     | _ => inf n Γ e
   hint.filter (chk fs n Γ e)
 
-theorem bindingShape_rel {N is p q n Γ e s} {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (W : Win N is) (h : bindingShape fs n Γ e = some s) :
+theorem bindingShape_rel {N} {is : List Nat} {p q : Prog} {n Γ e s} {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (W : Win N is) (h : bindingShape fs n Γ e = some s) :
     Agree N is p q Γ n e s :=
   chk_rel W hp hq (Option.filter_eq_some_iff.mp h).2
 
@@ -160,7 +160,7 @@ private def Members (N : Nat) (is : List Nat) (xs ys : List V) : Prop :=
   (∀ x ∈ xs, x ∈ atoms N) ∧ (∀ y ∈ ys, y ∈ atoms is.length) ∧
   ∀ i j, is[j]? = some i → (atomV i ∈ xs ↔ atomV j ∈ ys)
 
-private theorem workerDomain_rel {N is n Γ d env env' k} {p q : Prog}
+private theorem workerDomain_rel {N} {is : List Nat} {n Γ d env env' k} {p q : Prog}
     {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (h : workerDomain fs n Γ d = true) (le : n ≤ k + 1)
     (W : Win N is) (R : RelAll N is Γ env env') :
     SameR (Members N is) (elements (eval p (k+1) env (fill N d)))
@@ -200,7 +200,7 @@ private theorem withArgs_spec {α fs n Γ} {v : α} : ∀ {es check},
     obtain ⟨ss, ok, found⟩ := withArgs_spec (es := es) hs
     exact ⟨s :: ss, Bool.and_eq_true_iff.mpr ⟨by assumption, ok⟩, found⟩
 
-private theorem args_rel {N is} {p q : Prog} {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (W : Win N is) {n Γ k env env' es ss}
+private theorem args_rel {N} {is : List Nat} {p q : Prog} {fs} (hp : p.funcs = fills N fs) (hq : q.funcs = fills is.length fs) (W : Win N is) {n Γ k env env' es ss}
     (le : n ≤ k) (R : RelAll N is Γ env env') (h : chks (chk fs n Γ) es ss = true) :
     SameR (RelAll N is ss) (evals (eval p k env) (fills N es))
       (evals (eval q k env') (fills is.length es)) := by
