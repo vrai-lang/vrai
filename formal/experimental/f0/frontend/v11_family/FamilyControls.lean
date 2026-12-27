@@ -4,7 +4,7 @@ import FamilyPath
 /-!
 # Symbolic preservation for finite controls and arbitrary data
 
-Each control case fixes ranged integers and concrete flags and tags, copying
+Each control case fixes ranged integers and concrete flags, tags, set membership or key presence, copying
 remaining payloads from an arbitrary state. Each choice over the open domain
 binds a new variable. No cardinality is sampled.
 The cases need not exhaust the state type: initialization must enter their union
@@ -113,6 +113,118 @@ private def payload (i : Nat) : V → V
 
 open Lean Meta
 
+private def entryAt (key : V) : V → V
+  | .list vs => (find key vs).getD (.bool false)
+  | _ => .bool false
+
+/-- Keep the outer constructor visible to the evaluator. The contents can be
+any list, even one with duplicates. Coverage still checks each returned value. -/
+private def contents : V → List V
+  | .list xs => xs
+  | _ => []
+
+private def listCase (x : Expr) : Expr :=
+  mkApp (mkConst ``V.list) (mkApp (mkConst ``contents) x)
+
+structure Layout where
+  env : Env
+  rows : Defs
+  varying : Nat
+  state : Ty
+  integers : List V
+
+/-- Check the raw declaration graph before erasure, including nested records. -/
+def Layout.depends (l : Layout) (test : Ty → Bool) : Nat → Ty → Bool
+  | 0, _ => true
+  | n + 1, t => test t || match t with
+    | .data i => ((nth l.rows i).getD []).any (·.any (l.depends test n))
+    | .opt a | .seq a | .set a => l.depends test n a
+    | .tuple ts => ts.any (l.depends test n)
+    | .map a b | .res a b => l.depends test n a || l.depends test n b
+    | _ => false
+
+def Layout.fixed (l : Layout) (k : Ty) : Bool :=
+  !l.depends (fun | .data i => i == l.varying | _ => false) depth k
+
+def Layout.hasFixedCollection (l : Layout) : Bool :=
+  l.depends (fun | .map k _ | .set k => l.fixed k | _ => false) depth l.state
+
+/-- Each subset in key order, including the empty and total maps. Each
+entry has its own arbitrary value. Closure checks the actual key order,
+presence guards, reads and writes, including insertions into partial maps. -/
+private def mapCases (l : Layout) (x : Expr) (k : Ty) : MetaM (List Expr) := do
+  unless l.fixed k do throwError "a map also needs keys from the varying domain"
+  let keys ← match k with
+    | .int | .nat => pure l.integers
+    | _ => do
+      let .lit (.list keys) ← ofM "fixed map keys" (domainOf l.env k)
+        | throwError "no finite key domain"
+      pure keys
+  let mut maps := [[]]
+  for key in (toSet keys).reverse do
+    let v := mkApp2 (mkConst ``entryAt) (toExpr key) x
+    let pair := mkApp2 (mkConst ``pairOf) (toExpr key) v
+    let mut more := []
+    for rest in maps do
+      Core.checkSystem "map cases"
+      more := (pair :: rest) :: more
+    maps := maps ++ more
+  maps.mapM fun pairs => do return mkApp (mkConst ``V.list) (← mkListLit (mkConst ``V) pairs)
+
+/-- Visit one combination at a time. With several powersets, materializing
+the Cartesian product of field lists before quoting even one record can
+exhaust memory. Choices are in reverse field order. -/
+private def records (tag : Nat) : List (List Expr) → List Expr → List Expr → MetaM (List Expr)
+  | [], fields, acc => do
+    Core.checkSystem "control cases"
+    let args ← mkListLit (mkConst ``V) fields
+    return mkApp2 (mkConst ``V.con) (mkRawNatLit tag) args :: acc
+  | choices :: rest, fields, acc => do
+    let mut out := acc
+    for v in choices do
+      out ← records tag rest (v :: fields) out
+    return out
+
+/-- Enumerate only the declared controls, checking the normal heartbeat
+budget while constructing the product. Erased fields carry arbitrary data. -/
+private def valuesOf (l : Layout) (x : Expr) : Nat → Ty → MetaM (List Expr)
+  | 0, _ => throwError "the control type is recursive or too deep"
+  | _ + 1, .never => pure [x]
+  | _ + 1, .range lo hi => do
+    let mut vs := []
+    for i in [0:(hi - lo + 1).toNat] do
+      Core.checkSystem "control cases"
+      vs := toExpr (V.int (lo + i)) :: vs
+    return vs
+  | n + 1, t => do
+    match t with
+    | .data d => if d == l.varying then return [x]
+    | .tuple _ => pure ()
+    | .map k _ => return ← mapCases l x k
+    | .bool => return [toExpr (V.bool false), toExpr (V.bool true)]
+    | .set elem =>
+      -- The marked reader has a concrete list even for the open type.
+      -- Only enumerate a powerset independent of that list.
+      unless l.fixed elem do return [listCase x]
+      let .lit (.list sets) ← ofM "fixed set" (domainOf l.env t)
+        | throwError "no finite set domain"
+      return sets.map toExpr
+    | _ => return [x]
+    let rows ← match t with
+      | .data d => match nth l.rows d with
+        | some rows => pure rows
+        | none => throwError "no constructors for the control type"
+      | .tuple ts => pure [ts]
+      | _ => throwError "bounded state is not a product of scalar controls"
+    let mut vs := []
+    for (row, tag) in rows.zipIdx do
+      let mut choices := []
+      for (field, i) in row.zipIdx do
+        let arg := mkApp2 (mkConst ``payload) (mkRawNatLit i) x
+        choices := (← valuesOf l arg n field) :: choices
+      vs ← records tag choices [] vs
+    return vs
+
 private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do
   Core.checkSystem "control elements"
   let xs ← head xs
@@ -120,26 +232,10 @@ private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do
   unless xs.isAppOfArity ``List.cons 3 do throwError "symbolic container spine"
   return xs.appFn!.appArg! :: (← elementsOf xs.appArg!)
 
-/-- Range checking erases even the finite controls used in guards. Keep a
-Boolean or nullary constructor only when it reduces to a literal. In particular,
-a choice over the open domain stays a projection, never a sampled tag. -/
-private def erasedField (v x : Expr) : MetaM Expr := do
-  let v ← head v
-  if v.isAppOfArity ``V.bool 1 then
-    let b ← head v.appArg!
-    if b.isConstOf ``Bool.true then return toExpr (V.bool true)
-    if b.isConstOf ``Bool.false then return toExpr (V.bool false)
-  if v.isAppOfArity ``V.con 2 then
-    if (← head v.appArg!).isAppOf ``List.nil then
-      if let some tag := (← head v.appFn!.appArg!).rawNatLit? then
-        return toExpr (V.con tag [])
-  return x
-
 /-- Read a single control case from a returned value, including controls
 inside map entries and sequence elements. -/
 private def caseOf (defs : Defs) : Nat → Ty → Expr → Expr → MetaM Expr
   | 0, _, _, _ => throwError "the control type is recursive or too deep"
-  | _ + 1, .never, v, x => erasedField v x
   | _ + 1, .range lo hi, v, _ => do
     let v ← head v
     unless v.isAppOfArity ``V.int 1 do throwError "expected a ranged integer"
@@ -157,6 +253,19 @@ private def caseOf (defs : Defs) : Nat → Ty → Expr → Expr → MetaM Expr
       let args ← (ts.zip vs).zipIdx.mapM fun ((field, value), i) =>
         caseOf defs n field value (mkApp2 (mkConst ``payload) (mkRawNatLit i) x)
       mkListLit (mkConst ``V) args
+    -- Range checking erases fields that guards and pattern matches still
+    -- inspect. Keep concrete flags and constructor shapes. Rebuild payloads
+    -- independently so an open-domain choice never becomes a sampled tag.
+    if let .never := t then
+      if v.isAppOfArity ``V.bool 1 then
+        let b ← head v.appArg!
+        if b.isConstOf ``Bool.true then return toExpr (V.bool true)
+        if b.isConstOf ``Bool.false then return toExpr (V.bool false)
+      if v.isAppOfArity ``V.con 2 then
+        if let some tag := (← head v.appFn!.appArg!).rawNatLit? then
+          let vs ← elementsOf v.appArg!
+          return mkApp2 (mkConst ``V.con) (mkRawNatLit tag) (← fields (List.replicate vs.length .never) vs)
+      return x
     if v.isAppOfArity ``V.list 1 then
       let elem ← match t with
         | .set a | .seq a => pure a
@@ -280,7 +389,8 @@ private def entries : V → List V
 
 private def collection (x : V) : V := .con 0 [.list (entries x)]
 
-def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit) (mapCase : Bool := false) : MetaM Unit := do
+def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit)
+    (layout : Option Layout := none) (mapCase : Bool := false) : MetaM Unit := do
   let (P, K, init) := (mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
   let ty := mkConst ``V
   let fn ← mkArrow ty ty
@@ -289,16 +399,20 @@ def prove (ns : Name) (program : Program) (onBlockedInit : MetaM Unit) (mapCase 
       let p := mkApp P N
       let start ← mkAppM ``Act.call #[init, toExpr ([] : List Core)]
       let runInit ← mkAppM ``run #[mkApp (mkConst ``Program.prog) p, mkConst ``budget, toExpr ([] : List V), start]
-      let cases ← if mapCase then pure #[mkConst ``collection] else do
-        let mut cases ← collect program onBlockedInit N runInit #[]
-        let mut i := 0
-        while h : i < cases.size do
-          Core.checkSystem "control cases"
-          let f := cases[i]
-          cases ← withLocalDeclD `x ty fun x =>
-            collect program (pure ()) N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
-          i := i + 1
-        pure cases
+      let cases ← match layout with
+        | some l => withLocalDeclD `x ty fun x => do
+          let vs ← valuesOf l x depth l.state
+          vs.toArray.mapM fun v => mkLambdaFVars #[x] v
+        | none => if mapCase then pure #[mkConst ``collection] else do
+          let mut cases ← collect program onBlockedInit N runInit #[]
+          let mut i := 0
+          while h : i < cases.size do
+            Core.checkSystem "control cases"
+            let f := cases[i]
+            cases ← withLocalDeclD `x ty fun x =>
+              collect program (pure ()) N (mkApp2 (mkConst ``Program.transition) p (mkApp f x)) cases
+            i := i + 1
+          pure cases
       let cs ← mkListLit fn cases.toList
       let (live, first) ← close cs N pos runInit
       unless live do throwError "no initial state for every size"

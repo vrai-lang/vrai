@@ -96,6 +96,30 @@ This rules out deriving progress from the clause alone. Reachability
 from the source initializer remains open. Of the two survey requests,
 one advances and neither newly proves.
 
+### Preserving every prior binding
+
+Four survey requests ask whether every key in the old map still maps to
+the same value. All four come from `seat_reservations`. At `de8f6ff96`,
+only `first_booking_wins` with varying `Seat` reaches an explicit omission
+(`step_properties@5`). Varying `Guest` stops at the fixed key type.
+Both requests for `booking_overwritten` inherit their atom declarations
+and stop before the family reader can vary them.
+
+The experimental `map_steps%` rule checks a single initially empty map,
+two choices and insertion guarded by key absence. Its proof works for
+arbitrary choice lists. The `v11_family` check recipe binds the rule to
+the source with `readS` at the declared size and replays a two-step
+violation when overwriting is allowed. No family request gains credit.
+
+To cover the omitted setting, the atom-family statement would need a
+step obligation for every fresh nonempty replacement list. For each
+resized graph the checker would have to bind the exact source listing
+(position, order and names), load its property table with `readS` and
+prove the existing step verdict on that graph alongside state safety.
+`FamilyClaim` currently uses only `readC`. Reusing the original table
+could check the wrong domain after resizing. Checking only the new keys
+or only map size would miss an overwrite.
+
 ## Checked integers and joint requests
 
 The 214 individual integer requests cover 136 models in 80 files. All
@@ -304,3 +328,81 @@ Its temporary names avoid even the original atoms, so an atom named
 `atom0` cannot hide the dependency. No request in this group can advance
 to a safety method under the current claim. A failed load earns no proof
 and supplies no reachable violation.
+
+## Set cardinality in symbolic preservation
+
+I repeated the three set requests from this survey on the experimental
+kernel route. All three request digests matched. One advanced and none
+newly proved under the CLI counting rule. All three still exit 15.
+
+For `museum_capacity::ticketed_entry`, varying `Visitor` over every positive
+count now checks fault freedom, deadlock freedom and `State::fits`. The
+reader still omits `symmetry@6`, so the result is incomplete. The proof
+uses the source's declared bound on the number inside. It never restricts
+the number of visitors. The CLI recipe `prove-sets` also checks an independent
+cache example with no omissions. On temporary copies of the museum,
+Spock found an invariant failure after weakening the guard and a deadlock
+after removing the exit. Neither received a family proof.
+
+Both `quorum_rational` requests still stop at the state with three sets.
+There is a further obstacle even if all three sets become representable.
+Initialization takes the powerset of the entire domain. At 55 nodes I
+checked that the reader's program for each model evaluates the initial
+action to a set budget gap. Spock also stopped during initialization with
+a limit error on 55-node copies. The cutoffs differ. Lean's
+`V11Core.opSubsets` accepts up to 54 elements and Spock's
+`spock_engine/src/rt.rs` accepts up to 20. Neither observation is a
+safety violation. Dropping large sizes would change the request.
+
+The other three refusals in the constructor group involve variants with
+payloads. The two `dijkstra_mutex` models need `Temp` and `two_phase`
+needs `TMState` and `Message`. They need reasoning about tags and fields
+even when those fields contain sets. The single-set proof does not apply.
+
+## Maps whose keys stay fixed
+
+The experimental symbolic method can split a map by the subset of keys
+present, in the reader's key order. It takes the finite key domain from
+the declaration. For integer keys it tries the literal integers in a
+direct initializer. These are candidate slots only. Initialization and
+every return must fit the cases, so a missing key cannot silently discard
+a write. Each occupied slot projects its own arbitrary value from a
+symbolic state. The proof checks the actual program at every positive
+size. The number of subsets grows exponentially in the fixed key count.
+
+I reran the nine requests from the map row above on macOS. All nine
+request digests matched the survey. All nine passed that first obstacle
+in symbolic preservation, one checked a new duty and none changed from
+exit 15 to exit 0. The cutoff method is unchanged.
+
+| Source | Varying type | Requests | Result |
+| --- | --- | ---: | --- |
+| `seat_reservations` | `Guest` | 1 | Fault freedom in all four occupancy cases. The step property `bookings_kept` remains omitted. |
+| `wait_for_deadlock` | `Tx` | 2 | The integer-keyed holder map is followed by a waiting map keyed by the varying type. The two representations cannot yet be combined. |
+| `flash_with_mutex` | `Data` | 2 | A set in the directory needs a representation. |
+| `key_value_store` | `TxId` or `Val` | 4 | A set of transactions needs a representation. |
+
+## Sets over a fixed element type
+
+Four of the six requests that reached a set field have a fixed element
+domain. Symbolic preservation now takes its powerset from the reader,
+subject to the existing binder budget. It checks the element type through
+nested declarations first. The concrete list used to mark the varying
+type cannot serve as a fixed universe. Set membership and map key presence
+vary independently across cases.
+
+I reran all six on Linux. All request digests matched the survey. Four
+passed the set obstacle and none gained a complete proof. All exited 15
+with no checked duties.
+
+| Source | Varying type | Requests | Result |
+| --- | --- | ---: | --- |
+| `key_value_store` | `Val` | 2 | The cases now include every subset of transactions. The method could not establish `tx_lifecycle` for arbitrary control cases. |
+| `flash_with_mutex` | `Data` | 2 | Both directory sets range over fixed nodes. Constructing the combined cases reached Lean's 200,000 heartbeat limit. |
+| `key_value_store` | `TxId` | 2 | The set of open transactions varies with the requested domain. |
+
+The independent [queue control](../../formal/experimental/f0/frontend/cli/fixed_set_map.spock)
+in `prove-scopes` combines four pending sets with four map key patterns.
+It proves fault and deadlock freedom for every positive payload count.
+With clearing removed, Spock reaches a full queue after two sends and
+the family method refuses the deadlock obligation.

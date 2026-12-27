@@ -1,0 +1,24 @@
+type Slot;
+type Payload;
+struct Queue { pending: Set<Slot>, data: Map<Slot, Payload> }
+impl Queue {
+    action init() -> Queue { Queue { pending: {}, data: {} } }
+    action send(self, k: Slot, x: Payload) -> Queue {
+        require !(k in self.pending);
+        Self { pending: self.pending | {k}, data: self.data.update(k, x) }
+    }
+    action clear(self, k: Slot) -> Queue {
+        require k in self.pending;
+        Self { ..self, pending: self.pending - {k} }
+    }
+    action next(self) -> Queue {
+        any k: Slot, x: Payload { any { self.send(k, x), self.clear(k) } }
+    }
+}
+model queue {
+    type Slot = {first_slot, second_slot};
+    type Payload = {red, blue};
+    init = Queue::init;
+    next = Queue::next;
+    deadlock = true;
+}

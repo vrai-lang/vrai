@@ -81,11 +81,37 @@ instance to the new name. Earlier names can still supply data fields. Only
 the current name can supply an instance, serve as an update base or return
 the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
-borrow a returned instance. Calling a method on `self` passes every plain
-trait field, so each must still be live. After a move, the reader only
-allows helpers that cannot reach a handler read. Direct data projections
-remain available. The reader treats each bound action as a possible commit
-and still checks compiled progress.
+borrow a returned instance.
+
+In a full state literal, Spock checks plain trait moves in field declaration
+order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
+moves `h` before the borrow even though the borrow is written first.
+Shorthand fields follow the same rule. An update with `..base` checks
+explicit fields in written order. Writing `net: self.net` moves a plain
+trait instance immediately, so
+`n: self.net.count()` can precede that field but cannot follow it. Omitted
+fields move last. An effect permits either order for this borrow.
+Calling a method on `self` passes every plain trait field, so each must
+still be live. After an effect moves, the reader allows helpers on the old
+state only if they cannot reach a handler read.
+
+A state action moves its receiver before evaluating its arguments. An
+argument can still project a data field or read an effect slot. It cannot
+borrow a plain trait slot or pass the whole state to a helper if that
+state carries a plain trait. A client can bind the result of the read
+before the call. This applies in every branch and when binding a pair.
+
+An alias for an effect instance cannot reuse a handler name, even after
+the instance moves away, until a data binding shadows the name. When a
+state contains an effect, the reader requires a direct state in the first
+component of a pair. A branch can return a complete pair in each arm.
+
+The reader treats each bound state action and each consuming operation
+as a possible commit. For plain traits, it checks subsequent calls in the
+source before substitution erases the move. A guard or a potentially empty
+choice in a callee can disable the step. This check follows references by
+name across implementations, so it can refuse an unrelated method with
+the same name. The compiled progress check for effects remains in force.
 A parameterless function returning `self` directly can remain in the file
 if no state method or selected model setting references it.
 
@@ -316,6 +342,23 @@ The experimental f0 reader allows a state method to read a single handler's fiel
 method names and paths from all such roots in the file, even unused actions. Unrelated
 methods with the same name can therefore cause a refusal. Whole handlers and keyed
 instances remain opaque to this reader.
+
+Linearity holds separately on each path. The JIT and VM share a compiler that may
+store a handler directly in the next state. Reusing that slot requires a single use
+across all paths that run. At a bound call, arguments are evaluated once, but every
+result runs the continuation with the same incoming locals. Unless the callee is
+known to yield at most once, a handler used in the continuation must survive
+[each result](research/handler-choice/README.md), even for a call on a different field.
+
+This optimization also applies to ordinary flattened structs. A live value reserves
+its whole slot range, including nested fields. A later choice arm cannot rely on
+those slots surviving an earlier arm's emission, even when only the later arm
+reads the value. Renames and the handler half of a pair follow the original
+binding. Other struct projections are saved when bound. Within one yield, reads
+of the old receiver (including a pair's result and map reads in later fields)
+must finish before writes to overlapping slots. A map with a key outside its slots
+is held whole beside them. A step that copies the field from the current state
+discards that map along with the rest of the placed value.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and

@@ -1,0 +1,24 @@
+type Route = | PrimaryDown | StandbySync | Serving
+
+struct State { route: Route }
+
+impl State {
+    action init() -> State { State { route: PrimaryDown } }
+    action next(self) -> State {
+        match self.route {
+            PrimaryDown => any { State { route: StandbySync }, State { route: Serving } },
+            StandbySync => self,
+            Serving => self,
+        }
+    }
+
+    fn serving(self) -> Bool { self.route == Serving }
+
+    fn routes_exist() -> Temporal { always_branch(possibly(State::serving)) }
+}
+
+model every_site_recoverable {
+    init = State::init;
+    next = State::next;
+    properties = [State::routes_exist];
+}

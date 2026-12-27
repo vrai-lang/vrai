@@ -10,7 +10,7 @@ SPECS = ROOT / "spock/specs"
 EXAMPLES = ROOT / "spock/examples"
 
 
-def main(binary: Path) -> None:
+def main(binary: Path, sets_only: bool = False) -> None:
     def prove(source: Path, model: str, *vary: str, exit_code: int = 0) -> dict:
         before = source.read_bytes()
         args = [binary, "prove", source, "--local", "--json", "--model", model, "--backend", "kernel"]
@@ -29,6 +29,26 @@ def main(binary: Path) -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    def check_open_collection(filename: str, model: str, field: str) -> None:
+        fixture = Path(__file__).with_name(filename)
+        row = prove(fixture, model, "Worker")
+        assert row["scope"] == "every" and row["method"] == "symbolic-preservation", row
+        assert set(row["checked"]) == {"fault freedom", "deadlock freedom"}, row
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            choice = "any w: Worker"
+            blocked.write_text(fixture.read_text().replace(choice, f"require self.{field} != {{}};\n        {choice}"))
+            run = subprocess.run([binary, "check", blocked, "--model", model, "--json", "--no-cache"],
+                                 capture_output=True, text=True)
+            assert run.returncode != 0, run.stdout
+            report = json.loads(run.stdout)
+            assert report["outcome"]["kind"] == "deadlock", report
+            assert [step["state"][field] for step in report["trace"]] == [[]], report
+            refused = prove(blocked, model, "Worker", exit_code=15)
+            assert not refused["checked"], refused
+
+    check_open_collection("open_set_map.spock", "pool", "active")
+
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
                              capture_output=True, text=True)
@@ -40,6 +60,30 @@ def main(binary: Path) -> None:
         failed = prove(source, model, "Item", exit_code=15)
         assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
         return report
+
+    museum_source = EXAMPLES / "museum_capacity.spock"
+    visitors = prove(museum_source, "ticketed_entry", "Visitor", exit_code=15)
+    assert visitors["status"] == "incomplete" and visitors["checked"] == visitors["requested"], visitors
+    assert visitors["scope"] == "every" and visitors["method"] == "symbolic-preservation", visitors
+    assert visitors["varying"][0]["domain"] == "1.." and visitors["omissions"] == ["symmetry@6"], visitors
+    assert set(visitors["checked"]) == {"fault freedom", "deadlock freedom", "State::fits"}, visitors
+    cache = prove(Path(__file__).with_name("set_bound.spock"), "pair", "Key")
+    assert cache["scope"] == "every" and not cache["omissions"], cache
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "changed.spock"
+        for old, new, failure in (
+            ("len() < CAPACITY", "len() < 3", "invariant"),
+            ("self.enter(v), self.leave(v)", "self.enter(v)", "deadlock"),
+        ):
+            source.write_text(museum_source.read_text().replace(old, new))
+            check = subprocess.run([binary, "check", source, "--model", "ticketed_entry", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            actual = json.loads(check.stdout)
+            assert check.returncode == 1 and actual["outcome"]["kind"] == failure, actual
+            refused = prove(source, "ticketed_entry", "Visitor", exit_code=15)
+            assert refused["scope"] == "every" and not refused["checked"], refused
+    if sets_only:
+        return
 
     # A fixed map still uses its original keys after the type is varied.
     jugs = prove(SPECS / "die_harder.spock", "three_and_five", "Jug", exit_code=15)
@@ -83,6 +127,25 @@ def main(binary: Path) -> None:
         report = range_violation(source, "pair", "phase")
         assert report["outcome"] == {"kind": "invariant", "name": "State.phase: 2..=3"}, report
         assert [step["state"]["phase"] for step in report["trace"]] == [2, 4], report
+
+    seats = prove(EXAMPLES / "seat_reservations.spock", "first_booking_wins", "Guest", exit_code=15)
+    assert seats["checked"] == ["fault freedom"], seats
+    assert any(s.startswith("step_properties@") for s in seats["omissions"]), seats
+    queue = Path(__file__).with_name("fixed_set_map.spock")
+    sent = prove(queue, "queue", "Payload")
+    assert sent["scope"] == "every" and sent["method"] == "symbolic-preservation", sent
+    assert set(sent["checked"]) == {"fault freedom", "deadlock freedom"}, sent
+    with tempfile.TemporaryDirectory() as temp:
+        blocked = Path(temp) / "blocked.spock"
+        blocked.write_text(queue.read_text().replace("any { self.send(k, x), self.clear(k) }", "self.send(k, x)"))
+        run = subprocess.run([binary, "check", blocked, "--model", "queue", "--json", "--no-cache"],
+                             capture_output=True, text=True)
+        assert run.returncode != 0, run.stdout
+        report = json.loads(run.stdout)
+        assert report["outcome"]["kind"] == "deadlock", report
+        assert len(report["trace"][-1]["state"]["pending"]) == 2, report
+        failed = prove(blocked, "queue", "Payload", exit_code=15)
+        assert not failed["checked"] and "may deadlock" in failed["result"]["reason"], failed
     guarded = Path(__file__).with_name("guarded_range.spock")
     flags = prove(guarded, "guarded", "Item")
     assert flags["scope"] == "every" and flags["method"] == "symbolic-preservation", flags
@@ -93,6 +156,17 @@ def main(binary: Path) -> None:
         source.write_text(guarded.read_text().replace("true), slot: 1", "true), slot: 3"))
         report = range_violation(source, "guarded", "slot", "State::finish")
         assert [step["state"]["slot"] for step in report["trace"]] == [1, 2, 3], report
+    tagged = Path(__file__).with_name("tagged_slots.spock")
+    filled = prove(tagged, "tagged", "Item")
+    assert filled["scope"] == "every" and filled["method"] == "symbolic-preservation", filled
+    assert set(filled["checked"]) == {"fault freedom", "deadlock freedom"}, filled
+    with tempfile.TemporaryDirectory() as temp:
+        # Only the Some branch writes outside the key range. The slot field stays valid.
+        source = Path(temp) / "tagged.spock"
+        source.write_text(tagged.read_text().replace("update(slot,", "update(if slot == 2 { 3 } else { slot },"))
+        report = range_violation(source, "tagged", "slots")
+        assert [step["state"]["slot"] for step in report["trace"]] == [1, 1, 2], report
+        assert [key for key, _ in report["trace"][-1]["state"]["slots"]] == [1, 2, 3], report
     containers = Path(__file__).with_name("ranged_containers.spock")
     nested = prove(containers, "containers", "Item")
     assert nested["scope"] == "every" and nested["method"] == "symbolic-preservation", nested
@@ -246,6 +320,64 @@ def main(binary: Path) -> None:
         assert dependent["fixed"]["LEADER"] == "atom0" and not dependent["checked"], dependent
         assert "renaming RM atom atom0 to " in dependent["result"]["reason"], dependent
 
+        # Both slots may be populated independently. Requiring an empty
+        # slot before writing leaves a full map with no successor.
+        slots = """type Slot;
+type Payload;
+struct Box { entries: Map<Slot, Payload> }
+impl Box {
+    action init() -> Box { Box { entries: {} } }
+    action next(self) -> Box {
+        any k: Slot, x: Payload {
+            Self { entries: self.entries.update(k, x) }
+        }
+    }
+}
+model writes {
+    type Slot = {left_slot, right_slot};
+    type Payload = {red, blue};
+    init = Box::init;
+    next = Box::next;
+    deadlock = true;
+}
+"""
+        source.write_text(slots)
+        writes = prove(source, "writes", "Payload")
+        assert writes["method"] == "symbolic-preservation" and writes["scope"] == "every", writes
+        assert set(writes["checked"]) == {"fault freedom", "deadlock freedom"}, writes
+        source.write_text(slots.replace("Self {", "require !self.entries.contains_key(k); Self {"))
+        ordinary = subprocess.run([binary, "check", source, "--model", "writes", "--json"],
+                                  capture_output=True, text=True)
+        assert ordinary.returncode != 0, (ordinary.stdout, ordinary.stderr)
+        report = json.loads(ordinary.stdout)
+        assert report["outcome"]["kind"] == "deadlock", report
+        assert len(report["trace"][-1]["state"]["entries"]) == 2, report
+        full = prove(source, "writes", "Payload", exit_code=15)
+        assert not full["checked"] and "may deadlock" in full["result"]["reason"], full
+        # A literal map can be folded into the enclosing record. An
+        # update outside those slots must still discharge closure.
+        numbered = """type Payload;
+struct Box { entries: Map<Int, Option<Payload>> }
+impl Box {
+    action init() -> Box { Box { entries: {1 -> None, 2 -> None} } }
+    action next(self) -> Box {
+        any x: Payload {
+            Self { entries: self.entries.update(2, Some(x)) }
+        }
+    }
+}
+model writes {
+    type Payload = {red, blue};
+    init = Box::init;
+    next = Box::next;
+    deadlock = true;
+}
+"""
+        source.write_text(numbered)
+        assert prove(source, "writes", "Payload")["scope"] == "every"
+        source.write_text(numbered.replace("update(2", "update(3"))
+        extra = prove(source, "writes", "Payload", exit_code=15)
+        assert not extra["checked"] and "outside the declared control cases" in extra["result"]["reason"], extra
         handshake = (SPECS / "asynch_interface.spock").read_text()
         for old, new, reason in (
             ("1 - self.rdy", "2 - self.rdy", "outside the declared control cases"),
@@ -266,6 +398,18 @@ def main(binary: Path) -> None:
         assert unset_number["varying"][0]["domain"] == "0..=9223372036854775807"
         assert "anchor" not in unset_number["varying"][0]
 
+        # Setting a local flag without its shared flag breaks the tuple invariant.
+        flags = Path(__file__).resolve().parents[1] / "v11_family/controls/tuple.spock"
+        assert prove(flags, "pair", "Node")["scope"] == "every"
+        source.write_text(flags.read_text().replace("true), true", "true), false"))
+        check = subprocess.run([binary, "check", source, "--model", "pair", "--no-cache", "--json"],
+                               capture_output=True, timeout=60)
+        report = json.loads(check.stdout)
+        assert report["outcome"]["kind"] == "invariant" and report["trace"], report
+        broken = prove(source, "pair", "Node", exit_code=15)
+        assert broken["scope"] == "every" and not broken["checked"], broken
+        assert "consistent does not hold after a step" in broken["result"]["reason"], broken
+
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(), sys.argv[2:] == ["sets"])

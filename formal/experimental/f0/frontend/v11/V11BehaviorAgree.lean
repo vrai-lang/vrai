@@ -189,7 +189,7 @@ theorem behaviors_plain {g m plan fs qs x rs} (p : prepare g m = .ok (plan, fs))
     exact (shutOff rfl).elim
   rename_i x' model
   cases all
-  refine ⟨⟨⟨x, []⟩, qs.map (answerB env defs state), xs.map (dueWith (judgedDue env defs owner))⟩, ?_, rfl, ?_⟩
+  refine ⟨⟨⟨x, []⟩, qs.map (answerB plan m env defs state (expandQueries env defs state fair qs)), xs.map (dueWith (judgedDue env defs owner))⟩, ?_, rfl, ?_⟩
   · unfold behaviors
     simp only [placed, p, asks, fairly, symmetric, s, place, reading_plain model]
     rw [ite_eq_right (by simp only [needs]; simp), ite_eq_right free, ite_eq_right whole]
@@ -705,7 +705,7 @@ theorem behaviors_older {g m plan fs xs f as} (p : prepare g m = .ok (plan, fs))
   rename_i f' model
   cases all
   obtain ⟨x, reads, full, same⟩ := reading_older model
-  refine ⟨x, qs.map (answerB env defs state), xs.map (dueWith (judgedDue env defs owner)), ?_, full, same, ?_, ?_⟩
+  refine ⟨x, qs.map (answerB plan m env defs state (expandQueries env defs state fair qs)), xs.map (dueWith (judgedDue env defs owner)), ?_, full, same, ?_, ?_⟩
   · unfold behaviors
     simp only [placed, p, asks, fairly, symmetric, s, place, reads]
     have needs : qs.isEmpty = false := by
@@ -904,5 +904,153 @@ theorem weakAtom_keeps {j : JudgedT} {i : Nat} {k : Clause} {σ : Nat → V}
     obtain ⟨vs, hs, _, after⟩ := weakAtom_ok entry ok
     cases Res.ok.inj (hs.symm.trans at_m)
     exact ⟨m + 1, Nat.le.step le, after _ hw⟩
+
+/-! ## Fairness formulas for finishing actions -/
+
+private theorem finishingAtom_ok {j : JudgedT} {i step : Nat} {k : Clause} {v b}
+    (entry : nth j.table.funcs i = some (finishingAtom k.act step)) (ok : j.truth i v = .ok b) :
+    ∃ ws, (Fairness.mk j.table [k]).changes k v = .ok ws ∧ b = ws.isEmpty ∧
+      ∀ w ∈ ws, (Fairness.mk j.table [k]).Disabled ⟨false, step⟩ w := by
+  have call : eval j.table budget [] (.call i [.lit v]) =
+      eval j.table (budget - 1) [v] (finishingAtom k.act step) := by
+    change evCall j.table (interp j.table (budget - 1)).ev [] i [.lit v] = _
+    unfold evCall
+    rw [show evals ((interp j.table (budget - 1)).ev []) [.lit v] = .ok [v] from rfl]
+    simp only [Res.bind, entry]
+    rfl
+  unfold JudgedT.truth at ok
+  rw [call] at ok
+  let again := fun w => run j.table (budget - 4) [w, v] (changingResults step)
+  have guard_eq : eval j.table (budget - 1) [v] (finishingAtom k.act step) =
+      let once := run j.table (budget - 4) [v] (changingResults k.act)
+      let twice := rnBind (run j.table (budget - 4)) [v] (changingResults step) once
+      onBool (evEnabled twice) (fun _ => bad "unused function")
+        (fun _ => onBool (evEnabled once) (fun _ => .ok (.bool false))
+          (fun _ => .ok (.bool true)) .fault .gap) .fault .gap := by rfl
+  rw [guard_eq] at ok
+  cases once : run j.table (budget - 4) [v] (changingResults k.act) with
+  | gap => rw [once] at ok; cases ok
+  | done ws fault =>
+    have twice : runs (fun w => run j.table (budget - 4) [w, v] (changingResults step)) ws =
+        runs again ws := rfl
+    rw [once] at ok
+    dsimp only [rnBind] at ok
+    rw [twice] at ok
+    cases second : runs again ws with
+    | gap => rw [second] at ok; cases ok
+    | done ts fault' =>
+      cases fault <;> cases fault' <;> cases ts <;> rw [second] at ok <;>
+        try cases ok
+      refine ⟨ws, changingResults_ok once, ?_, fun w hw => ?_⟩
+      · cases ws <;> cases ok <;> rfl
+      · exact changingResults_ok (xs := [v]) (all_empty second w hw)
+
+/-- A checked absence of changing results for the loaded next action forces
+every model move here to stutter, including explicit self transitions. -/
+private theorem stopped_moves {p : Program} {f : Fairness} {v w}
+    (longer : p.prog.Longer f.table) (stop : f.Disabled ⟨false, p.next⟩ v)
+    (move : p.Moves v w) : w = v := by
+  rcases move with rfl | edge
+  · rfl
+  have more : BelowN (p.transition v) (run f.table budget [] (.call p.next [.lit v])) :=
+    (interp_below longer (Nat.le_refl budget)).rn _ _
+  unfold Program.edges at edge
+  split at edge <;> try contradiction
+  rename_i vs failure look
+  unfold Program.look at look
+  split at look
+  · cases look
+  rename_i ws fault step
+  have mem : w ∈ ws := by
+    dsimp only at look
+    have eq : ws = vs := by
+      repeat' first | contradiction | (cases look; rfl) | split at look
+    exact eq.symm ▸ mem_dedup.mp edge
+  rw [step] at more
+  unfold Fairness.Disabled Fairness.changes at stop
+  rw [← more.resolve_left (by rintro ⟨_, h⟩; cases h)] at stop
+  cases fault
+  case true => cases stop
+  apply Classical.byContradiction
+  intro different
+  have also : w ∈ ws.filter (!v.same ·) :=
+    List.mem_filter.mpr ⟨mem, by
+      rw [Bool.not_eq_true', ← Bool.not_eq_true, same_iff]
+      exact Ne.symm different⟩
+  change Res.ok (ws.filter (!v.same ·)) = (Res.ok [] : Res (List V)) at stop
+  rw [Res.ok.inj stop] at also
+  exact List.not_mem_nil also
+
+/-- The source action may stay put. Only a change counts as taking it. -/
+private theorem takes_changes {f : Fairness} {k : Clause} {v w} (t : f.Takes k v w) : w ≠ v := by
+  obtain ⟨ws, ok, mem⟩ := t
+  unfold Fairness.changes at ok
+  split at ok <;> try contradiction
+  cases ok
+  rintro rfl
+  have ne := (List.mem_filter.mp mem).2
+  simp [same_refl] at ne
+
+/-- Whenever the state labels have Boolean values as required by both the positive
+certificate and the counterexample, the state formula has exactly the requested
+fairness meaning. After the first changing take every later move must stutter. -/
+theorem finishingAtom_keeps {p : Program} {j : JudgedT} {i : Nat} {k : Clause} {σ : Nat → V}
+    (longer : p.prog.Longer j.table) (run : p.Runs σ)
+    (entry : nth j.table.funcs i = some (finishingAtom k.act p.next))
+    (total : ∀ n, ∃ b, j.truth i (σ n) = .ok b) :
+    (if k.strong then Form.eventually (.always (.atom i)) else .always (.eventually (.atom i))).Sat
+      (fun a v => j.truth a v = .ok true) σ 0 ↔ (Fairness.mk j.table [k]).Keeps σ k := by
+  let f : Fairness := ⟨j.table, [k]⟩
+  have disabled (n) : j.truth i (σ n) = .ok true ↔ f.Disabled k (σ n) := by
+    obtain ⟨b, ok⟩ := total n
+    obtain ⟨ws, hs, rfl, _⟩ := finishingAtom_ok entry ok
+    unfold Fairness.Disabled
+    dsimp only [f]
+    rw [ok, hs]
+    cases ws <;> simp
+  have finite : ¬ ∀ n, ∃ m, n ≤ m ∧ f.Takes k (σ m) (σ (m + 1)) := by
+    intro often
+    obtain ⟨n, _, ws, at_n, hw⟩ := often 0
+    obtain ⟨b, ok⟩ := total n
+    obtain ⟨vs, hs, _, after⟩ := finishingAtom_ok entry ok
+    cases Res.ok.inj (hs.symm.trans at_n)
+    have still : ∀ m, n + 1 ≤ m → f.Disabled ⟨false, p.next⟩ (σ m) := by
+      intro m le
+      induction le with
+      | refl => exact after _ hw
+      | step _ ih => rwa [stopped_moves longer ih (run _)]
+    obtain ⟨m, le, taken⟩ := often (n + 1)
+    exact takes_changes taken (stopped_moves longer (still m le) (run m))
+  change _ ↔ f.Keeps σ k
+  rw [Fairness.Keeps, or_iff_left finite]
+  cases strength : k.strong <;> simp [Form.Sat, disabled]
+
+/-- The reader fixes the program, action, strength, guard and label. Totality
+is the ordinary requirement on every label used by a proof or refutation. -/
+theorem finishingFormula_keeps {plan m env state e p k} {j : JudgedT} {σ : Nat → V}
+    (loaded : load plan m = .ok p) (requested : requestedClause env state elabFuel 0 e = some k)
+    (read : finishingFormula plan m env state e = some (j.table, j.form))
+    (run : p.Runs σ) (total : ∀ i ∈ j.form.atoms, ∀ n, ∃ b, j.truth i (σ n) = .ok b) :
+    j.Sat σ ↔ (Fairness.mk j.table [k]).Keeps σ k := by
+  unfold finishingFormula at read
+  simp only [requested, Bind.bind, Option.bind, loaded, Pure.pure] at read
+  split at read <;> try contradiction
+  split at read <;> try contradiction
+  obtain ⟨table, form⟩ := Prod.mk.inj (Option.some.inj read)
+  have longer : p.prog.Longer j.table := by
+    rw [← table]
+    refine ⟨?_, fun h => h, rfl⟩
+    intro i b h
+    rw [nth_get] at h
+    rw [nth_get, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).choose]
+    exact h
+  have entry : nth j.table.funcs p.prog.funcs.length = some (finishingAtom k.act p.next) := by
+    simp [← table, nth_get]
+  have label : p.prog.funcs.length ∈ j.form.atoms := by
+    rw [← form]
+    split <;> simp [Form.atoms]
+  unfold JudgedT.Sat
+  rw [← form]
+  exact finishingAtom_keeps longer run entry (total _ label)
 
 end F0.V11

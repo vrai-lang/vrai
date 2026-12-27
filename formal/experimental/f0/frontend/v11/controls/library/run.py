@@ -216,6 +216,26 @@ impl Bool { fn measure(self) -> Int { if self { 7 } else { 0 } } }
      "self.n.dbl() == self.n * 2", SAFE, None),
     ("scalar Nat receiver", "impl Nat { fn small(self) -> Bool { self < 4 } }\n",
      "self.n.to_nat().small()", FALSE, None),
+    ("postfix try skips a method argument on None", """
+fn read(n: Int) -> Option<Seq<Int>> { if n == 2 { None } else { Some([n]) } }
+fn calc(n: Int) -> Option<Int> { Some(read(n)?.push(8 / (n - 2))[1]) }
+""", "calc(self.n) == (if self.n == 2 { None } else { Some(8 / (self.n - 2)) })", SAFE, None),
+    ("postfix try evaluates the index on success", """
+fn read(n: Int) -> Option<Seq<Int>> { Some([n]) }
+fn calc(n: Int) -> Option<Int> { Some(read(n)?[0 / (n - 2)]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("postfix try preserves Err before indexing", """
+fn read(n: Int) -> Result<Seq<Int>, Int> { if n == 2 { Err(42) } else { Ok([n]) } }
+fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)?[0 / (n - 2)]) }
+""", "calc(self.n) == (if self.n == 2 { Err(42) } else { Ok(self.n) })", SAFE, None),
+    ("postfix try selects the tuple component in a binding", """
+fn read(n: Int) -> Option<(Int, Int)> { Some((n, n + 1)) }
+fn calc(n: Int) -> Option<Int> { let x = read(n)?.1; Some(x) }
+""", "calc(self.n) == Some(self.n)", FALSE, None),
+    ("postfix try projects a field", """
+fn read(n: Int) -> Option<S> { if n == 3 { None } else { Some(S { n: n + 1 }) } }
+fn calc(n: Int) -> Option<Int> { Some(read(n)?.n) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1) })", SAFE, None),
     ("conditional try skips None on true or", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }
@@ -480,15 +500,17 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
      "== [2 + self.n, 4 + self.n]", SAFE, None),
     ("a closure that is a value, in a callback", MAP,
      "Some(self.n).map(fn(x) { map_seq([1, 2], fn(y) { x * y }) }) == Some([self.n, 2 * self.n])", SAFE, None),
-    # What is not read. The engine runs a default only if it needs it, and no document says so.
-    ("a default that can fault, where nobody needs it", "", f"Some(1).unwrap_or({BAD}) == 1",
-     "unread gap: a default that can fault at AT", "safe 3"),
-    ("a default that can fault, on Ok", "", f"{OK}1); r.unwrap_or({BAD}) == 1", "unread gap: a default that can fault at AT",
-     "safe 3"),
-    ("a default that can fault, where it is needed", "", f"let o: Option<Int> = None; o.unwrap_or({BAD}) == 1",
-     "unread gap: a default that can fault at AT", "error"),
+    # Only None and Err evaluate the default. Check selection, faults and captured locals.
+    ("a default skipped on Some", "", f"Some(1).unwrap_or({BAD}) == 1", SAFE, None),
+    ("a default skipped on Ok", "", f"{OK}1); r.unwrap_or({BAD}) == 1", SAFE, None),
+    ("a default fault on None", "", f"let o: Option<Int> = None; o.unwrap_or({BAD}) == 1", FAULT, None),
+    ("a default fault on Err", "", f"{ERR}1); r.unwrap_or({BAD}) == 1", FAULT, None),
     ("a default that becomes a natural", "", "let o: Option<Nat> = Some(1); o.unwrap_or(0 - self.n) == 1",
-     "unread gap: a default that can fault at AT", "safe 3"),
+     SAFE, None),
+    ("a default computed on None", HELP, "half(self.n).unwrap_or(self.n + 4) == "
+     "(if self.n == 3 { 7 } else { self.n / 2 })", SAFE, None),
+    ("a default computed on Err", HELP, "let k = self.n + 1; low(self.n).unwrap_or(k * 2) == self.n",
+     FALSE, None),
     ("a default that is a field", "", "let o: Option<Int> = None; o.unwrap_or(self.n) == self.n", SAFE, None),
     ("a function in a local", "", "let f = fn(x: Int) { x + 1 }; Some(1).map(f) == Some(2)",
      SAFE, None),
@@ -497,9 +519,21 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("a generic function as a callback", "fn id<T>(x: T) -> T { x }\n", "Some(1).map(id) == Some(1)",
      "refused ok: a generic function as a value", "safe 3"),
     ("a closure between bars", "", "Some(1).filter(|x| x > 0).is_some()", "unread gap: callback at AT", None),
-    ("a question mark in a callback", HELP,
+    ("callback try keeps the receiver error", HELP,
      "low(self.n).and_then(fn(x) -> Result<Int, Int> { let y = low(x)?; Ok(y) }).is_ok() == (self.n < 3)",
-     "unread gap: expression at AT", "safe 3"),
+     SAFE, None),
+    ("callback try returns None only from the callback", HELP,
+     "Some(self.n).map(fn(x) -> Option<Int> { let y = half(x)?; Some(y + self.n) }) == "
+     "(if self.n == 3 { Some(None) } else { Some(Some(self.n / 2 + self.n)) })", SAFE, None),
+    ("callback try skips a fault after Err", HELP,
+     "let r: Result<Int, Int> = Ok(self.n); "
+     "r.and_then(fn(x) -> Result<Int, Int> { let y = low(x)?; Ok(8 / (y - 3)) }) == "
+     "(if self.n == 2 { Ok(-8) } else { Err(self.n) })", SAFE, None),
+    ("callback try propagates a missing value in the tail", HELP,
+     "Some(self.n).and_then(fn(x) -> Option<Int> { Some(half(x)? + 1) }).is_some()", FALSE, None),
+    ("callback try evaluates a fault after success", HELP,
+     "Some(self.n).and_then(fn(x) -> Option<Int> { let y = half(x)?; Some(8 / (y - 1)) }).is_some()",
+     FAULT, None),
     ("two parameters", "", "Some(1).filter(fn(x, y) { true }).is_some()", "unread gap: callback at AT", None),
     ("a function of two parameters", "fn two(x: Int, y: Int) -> Bool { true }\n", "Some(1).filter(two).is_some()",
      "unread gap: argument count at AT", None),

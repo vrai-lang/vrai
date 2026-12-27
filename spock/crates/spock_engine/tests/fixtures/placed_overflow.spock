@@ -1,0 +1,131 @@
+// 99 is outside each map's keys, so a handler that holds it keeps that map whole,
+// beside the slots of the next state. A step that leaves the field alone must drop it.
+struct Counter { m: Map<0..2, Int>, k: Map<0..2, Int> }
+impl Counter {
+    action tick(self) -> Counter { Counter { ..self, m: self.m.update(99, 1) } }
+    action both(self) -> Counter {
+        Counter { m: self.m.update(99, 1), k: self.k.update(0, 7) }
+    }
+    action again(self) -> Counter { Counter { ..self, m: self.m.update(98, self.m[99] + 1) } }
+    action take(self) -> (Counter, Int) { (Counter { ..self, m: self.m.update(99, 1) }, 1) }
+}
+struct Outer { sub: Counter, n: Int }
+impl Outer {
+    action tick(self) -> Outer { Outer { sub: Counter { ..self.sub, m: self.sub.m.update(99, 1) }, n: 5 } }
+}
+struct State { clock: Counter, outer: Outer, old: Int, done: Bool }
+fn zero() -> Counter { Counter { m: {0 -> 0}, k: {0 -> 0} } }
+impl State {
+    action init() -> State {
+        State { clock: zero(), outer: Outer { sub: zero(), n: 0 }, old: 0, done: false }
+    }
+    action dropped(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        State { ..self, old: c.m[99], done: true }
+    }
+    action guarded(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        if c.m[99] == 1 { State { ..self, old: 1, done: true } } else { self }
+    }
+    action consumed(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        let d = c.again();
+        State { ..self, old: d.m[98] - 1, done: true }
+    }
+    action pair(self) -> State {
+        require !self.done;
+        let (c, r) = self.clock.take();
+        State { ..self, old: r, done: true }
+    }
+    action choice(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        any {
+            State { ..self, old: c.m[99], done: true },
+            State { ..self, old: 1, done: true }
+        }
+    }
+    // The other map of the handler is stored, so only part of the field is copied.
+    action part(self) -> State {
+        require !self.done;
+        let c = self.clock.both();
+        State { ..self, clock: Counter { ..self.clock, k: c.k }, old: 1, done: true }
+    }
+    // The handler is a part of the field that is copied, and the reverse.
+    action child(self) -> State {
+        require !self.done;
+        let c = self.outer.sub.tick();
+        State { ..self, old: c.m[99], done: true }
+    }
+    action sibling(self) -> State {
+        require !self.done;
+        let c = self.outer.sub.tick();
+        State { ..self, outer: Outer { ..self.outer, n: 5 }, old: c.m[99], done: true }
+    }
+    action parent(self) -> State {
+        require !self.done;
+        let o = self.outer.tick();
+        State { ..self, outer: Outer { ..self.outer, n: o.n }, old: 1, done: true }
+    }
+    // Stored handlers do keep the key, and break the field's type.
+    action kept(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        State { ..self, clock: c, done: true }
+    }
+    action kept_part(self) -> State {
+        require !self.done;
+        let c = self.clock.both();
+        State { ..self, clock: Counter { ..self.clock, m: c.m }, done: true }
+    }
+    fn unchanged(self) -> Bool {
+        !self.done || (self.old == 1 && self.clock.m[0] == 0 && self.outer.sub == zero())
+    }
+}
+model dropped {
+    init = State::init; next = State::dropped; deadlock = false;
+    invariants = [State::unchanged];
+}
+model guarded {
+    init = State::init; next = State::guarded; deadlock = false;
+    invariants = [State::unchanged];
+}
+model consumed {
+    init = State::init; next = State::consumed; deadlock = false;
+    invariants = [State::unchanged];
+}
+model pair {
+    init = State::init; next = State::pair; deadlock = false;
+    invariants = [State::unchanged];
+}
+model choice {
+    init = State::init; next = State::choice; deadlock = false;
+    invariants = [State::unchanged];
+}
+model part {
+    init = State::init; next = State::part; deadlock = false;
+    invariants = [State::unchanged];
+}
+model child {
+    init = State::init; next = State::child; deadlock = false;
+    invariants = [State::unchanged];
+}
+model sibling {
+    init = State::init; next = State::sibling; deadlock = false;
+    invariants = [State::unchanged];
+}
+model parent {
+    init = State::init; next = State::parent; deadlock = false;
+    invariants = [State::unchanged];
+}
+model kept {
+    init = State::init; next = State::kept; deadlock = false;
+    invariants = [State::unchanged];
+}
+model kept_part {
+    init = State::init; next = State::kept_part; deadlock = false;
+    invariants = [State::unchanged];
+}

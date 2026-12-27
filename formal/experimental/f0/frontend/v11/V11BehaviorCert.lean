@@ -1,4 +1,5 @@
 import V11Behavior
+import V11TemporalSplit
 import V11FairRefineCert
 import V11TemporalSplit
 
@@ -89,11 +90,11 @@ theorem closedB {g m scope c all} (bound : BoundB g m scope c)
 
 /-- A certificate of the original formula, or one ordinary certificate for each
     top-level conjunct. The checker gets the list of formulas from the source. -/
-inductive BehaviorProof where
+inductive Products where
   | whole (proof : Proof)
   | parts (proofs : List Proof)
 
-instance : Coe Proof BehaviorProof := ⟨.whole⟩
+instance : Coe Proof Products := ⟨.whole⟩
 
 /-- Restrict the property lookup to this conjunct. The state machine, fairness,
     occurrence and meaning of every atom are unchanged. -/
@@ -126,7 +127,7 @@ theorem checkParts_sat {c : TemporalContext} {j : JudgedT} {all fs ps}
         exact holds.sat σ runs fair
       · exact ih rest q mem
 
-def provesB (c : TemporalContext) (k : Occurrence) (all : Tree) : BehaviorProof → Bool
+def provesB (c : TemporalContext) (k : Occurrence) (all : Tree) : Products → Bool
   | .whole p => proves c k all p
   | .parts [] => false
   | .parts (p :: ps) => match c.at_ k with
@@ -161,22 +162,133 @@ theorem propertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (olde
   · exact provesB_sound (c := c.temporal) (reached_mem starts body) h
   · exact props i mem
 
-/-- A property can be checked in one piece or at every state of the concrete
-    closure. The latter reconstructs the arcs, including stutters, instead of
-    trusting the graph used to search for the proof. -/
+/-- Ordinary products start at the initial states. Suffix products start at
+every reachable state and share their fair continuations. -/
+inductive BehaviorProof where
+  | products (ps : Products)
+  | suffixes (ways : Map Way) (parts : List (Nodes × Empty))
+
+/-- Match both lists exactly. In particular the proposal cannot choose the
+number of instances or the predicates captured by a binder. -/
+def TemporalContext.suffixChecks (c : TemporalContext) (j : JudgedT) (v : V) :
+    List (Form Nat) → List (Nodes × Empty) → Bool
+  | [], [] => true
+  | f :: fs, (ns, p) :: ps =>
+    match f.plain with
+    | .always body =>
+      let x := c.forFormula j body
+      x.beginsAt ns body v && x.tight ns p v && c.suffixChecks j v fs ps
+    | _ => false
+  | _, _ => false
+
+theorem sat_suffixes {c : TemporalContext} {j : JudgedT} {fs ps σ}
+    (checks : ∀ v, Reached c.base v → c.suffixChecks j v fs ps = true)
+    (behaves : c.base.Behaves σ) (fair : c.fairness.Fair σ) :
+    ∀ f ∈ fs, f.Sat (fun i v => j.truth i v = .ok true) σ 0 := by
+  induction fs generalizing ps with
+  | nil => simp
+  | cons f fs ih =>
+    have first := checks (σ 0) (.start behaves.1)
+    cases ps with
+    | nil => contradiction
+    | cons a ps =>
+      obtain ⟨ns, p⟩ := a
+      rw [TemporalContext.suffixChecks] at first
+      split at first <;> try contradiction
+      rename_i body eq
+      have atState : ∀ v, Reached c.base v →
+          ((c.forFormula j body).beginsAt ns body v = true ∧ (c.forFormula j body).tight ns p v = true) ∧
+          c.suffixChecks j v fs ps = true := by
+        intro v r
+        simpa only [TemporalContext.suffixChecks, eq, Bool.and_eq_true] using checks v r
+      intro part mem
+      rcases List.mem_cons.mp mem with rfl | mem
+      · apply Form.plain_sat.mp
+        rw [eq, Plain.Sat]
+        exact fun n _ => sat_each behaves fair (atState _ (behaves.reached n)).1.1 fun v r => (atState v r).1.2
+      · exact ih (fun v r => (atState v r).2) part mem
+
+def BehaviorProof.checkAt (c : TemporalContext) (k : Occurrence) (p : BehaviorProof) (v : V) : Bool :=
+  match p, c.at_ k with
+  | .suffixes ways ps, some j => c.answered j v && c.goesOn ways v && c.suffixChecks j v j.form.conjuncts ps
+  | _, _ => false
+
+def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : BehaviorProof → Bool
+  | .products ps => provesB c k all ps
+  | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
+
+/-- Replay closure, step predicates and suffix products in the same reduction
+so that they can share the evaluation of the program at each state. -/
+def checkRow (s : StepContext) (all : Tree) (passes : V → Bool) (v : V) : Bool :=
+  good s.context.base all v && s.heldAt v && passes v
+
+theorem checkedRows {s all passes t} (h : EachState (checkRow s all passes) t) :
+    Clean s.context.base all t ∧ Held s t ∧ EachState passes t := by
+  induction t with
+  | leaf => exact ⟨rfl, rfl, rfl⟩
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at h
+    obtain ⟨cl, hl, pl⟩ := left h.1
+    obtain ⟨cr, hr, pr⟩ := right h.2.2
+    have mid := h.2.1
+    simp only [checkRow, Bool.and_eq_true] at mid
+    exact ⟨Clean.node cl mid.1.1 cr, Held.node hl mid.1.2 hr, EachState.node pl mid.2 pr⟩
+
+/-- Check the properties together so the kernel can reuse reductions of
+the steps and fairness clauses. Extract one property's check by its index. -/
+theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
+    (fs : List (V → Bool)) (i : Nat) (atIndex : fs[i]? = some (BehaviorProof.checkAt c k p))
+    (split : (match p with | .products _ => false | .suffixes .. => true) = true)
+    (found : (c.at_ k).isSome = true) (each : EachState (fun v => fs.all (· v)) all) :
+    provesBehavior c k all p = true := by
+  cases p with
+  | products => contradiction
+  | suffixes ways parts =>
+    refine Bool.and_eq_true_iff.mpr ⟨found, ?_⟩
+    induction all with
+    | leaf => rfl
+    | node l v r left right =>
+      simp only [EachState, Tree.every, Bool.and_eq_true] at each
+      exact EachState.node (left each.1)
+        (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? atIndex)) (right each.2.2)
+
+/-- A property can be checked via `provesBehavior` (ordinary products or suffix
+    products) or at every state of the concrete closure via `judged_each`. -/
 inductive PropertyCheck (c : TemporalContext) (k : Occurrence) (all : Tree) : Prop where
-  | whole {p} (passed : provesB c k all p = true)
+  | whole {p} (passed : provesBehavior c k all p = true)
   | rows {j ways ns p} (suffix : Bool) (placed : c.at_ k = some j)
       (on : EachState (c.goesOn ways) all)
       (each : EachState (c.passes j ns p suffix) all)
       (first : c.startsFor j ns suffix = true)
 
-theorem checkedPropertyB {g m scope c ps ks k all} (bound : BoundB g m scope c)
-    (older : SafeB g m scope ps ks) (starts : c.program.starts.all all.has = true)
-    (body : Clean c.program all all) (h : PropertyCheck c.temporal k all) :
-    SafeB g m scope (k :: ps) ks := by
+/-- Either certificate establishes the same property on the original behavior context. -/
+theorem checkedPropertyB {g m scope c ps ks k all} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
+    (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
+    (h : PropertyCheck c.temporal k all) : SafeB g m scope (k :: ps) ks := by
   cases h with
-  | whole passed => exact propertyB bound older starts body passed
+  | whole passed =>
+    rename_i p
+    cases p with
+    | products p => exact propertyB (p := p) bound older starts body passed
+    | suffixes ways parts =>
+      obtain ⟨d, b, safe, props, goals⟩ := older
+      cases Except.ok.inj (bound.1.symm.trans b.1)
+      refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
+      rcases List.mem_cons.mp mem with rfl | mem
+      · rw [provesBehavior, Bool.and_eq_true] at passed
+        obtain ⟨j, at_⟩ := Option.isSome_iff_exists.mp passed.1
+        have checks (v) (r : Reached c.temporal.base v) :
+            (c.temporal.answered j v = true ∧ c.temporal.goesOn ways v = true) ∧
+            c.temporal.suffixChecks j v j.form.conjuncts parts = true := by
+          simpa only [BehaviorProof.checkAt, at_, Bool.and_eq_true] using Tree.every_mem passed.2 (reached_mem starts body v r)
+        have on := fun v (r : Reached c.temporal.base v) => (checks v r).1.2
+        refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (checks v r).1.1, fun v r => ?_,
+          fun σ behaves fair => Form.sat_conjuncts.mpr (sat_suffixes (fun v r => (checks v r).2) behaves fair)⟩
+        have here := on v r
+        cases found : ways.find v with
+        | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
+        | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+      · exact props i mem
   | rows suffix placed on each first =>
     obtain ⟨d, b, safe, props, goals⟩ := older
     cases Except.ok.inj (bound.1.symm.trans b.1)

@@ -57,19 +57,28 @@ and a proof that needs a hint, a template or a setting of its own does not count
   both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
   `stepCheck_of` ask for ranges that cover everything. Every piece is a theorem of its own, because the
   kernel's memory grows with the certificate that one theorem checks.
+- Fixed-width `saturating_add` and `saturating_sub` work on linear operands. For `saturating_mul`, one
+  factor must be constant for this rule to apply. `sClamp` splits at the signed or unsigned bounds and
+  keeps the linear result between them. `saturating_agrees` checks this against the canonical evaluator.
+  The CLI exercise `saturation` checks a [counter](../cli/saturation.spock) over all 65,536 levels.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
-  `diff_agrees`, `mem_agrees` and `sameSet_tells` check those operations against the canonical evaluator.
+  `diff_agrees`, `sInter_agrees`, `disjoint_agrees`, `subset_agrees`, `mem_agrees` and `sameSet_tells` check
+  those operations against the canonical evaluator, using linear bounds on Boolean cells (`i + j <= 1` for
+  disjointness and intersection, `i <= j` for subset, and `countBits` for `isEmpty`) when bits are not yet split.
   A singleton already has canonical order even if its element is symbolic. For a comprehension or union
   with symbolic integer keys, `ordered_agrees` and `sUnion_agrees` check the same insertion order and
   duplicate removal as the canonical evaluator. An undecided comparison asks for a case split. A minimum
-  can still be computed without sorting the larger keys. When the right side of a difference
-  has symbolic elements, `sDiff_agrees` proves that filtering the left side by equality preserves its order and
-  the membership bits of surviving elements. An unresolved equality still needs a case split.
-- Once a map's entries are exposed, lookup, membership and update use `keyOrder` to compare keys.
-  For symbolic integers, including remainders, `intOrder_agrees` proves the comparison from the
-  same bounds used for set insertion. A missing key faults on lookup and inserts in order on update.
-  Replacement keeps the existing key by proved equality. `just symbolic-keys` checks these cases.
+  or maximum can still be computed without sorting the remaining keys (`least_agrees`, `greatest_agrees`).
+  When the right side of a difference, intersection, or subset has symbolic elements, `sDiff_agrees`,
+  `sInter_agrees`, and `subset_agrees` prove that comparing against the right side preserves canonical order
+  and the membership bits of surviving elements. An unresolved equality still needs a case split.
+- Once a map's entries are exposed, lookup, membership and update use `keyOrder` to compare keys, and
+  key removal (`sRemove`, `remove_agrees`) filters entries by proved equality while preserving symbolic
+  values and membership bits on remaining entries. For symbolic integers, including remainders,
+  `intOrder_agrees` proves the comparison from the same bounds used for set insertion. A missing key faults
+  on lookup and inserts in order on update. Replacement keeps the existing key by proved equality.
+  `just symbolic-keys` checks these cases.
 - For a finite cell, `Cube.inDom` first checks the term's listed values. For a symbolic integer,
   including one wrapped in unary constructors, `slotBounds_sound` proves membership from two bounds.
   Each constructor keeps only alternatives with its tag and arity. The remaining list must contain
@@ -308,15 +317,15 @@ element: terms over cells of their own, with domains and linear facts. The 1,286
 
 ## Binding the minimum of a set
 
-In an action, a `let` binding can ask for the minimum of a set of symbolic integers.
+In an action, a `let` binding can ask for the minimum or maximum of a set of symbolic integers.
 With a right-to-left fold, each comparison can double the number of copies of the rest of the proof.
 When the evaluator asks for a comparison, the writer can instead use `Cert.any` with one child
 per element of the input list.
 
-- `minimumCases` evaluates the entire operand of `toSet` at its original fuel. The list must be
-  nonempty and every element must have an integer linear form. A fault or gap supplies no cases.
-- For candidate `a`, bind `a` and add `a <= b` for every input `b` in that child only.
-  `minimumCases_sound` shows that the first element of the ordered set belongs to the original
+- `minimumCases` evaluates the entire operand of `toSet` at its original fuel for both `.min` and `.max`.
+  The list must be nonempty and every element must have an integer linear form. A fault or gap supplies no cases.
+- For candidate `a`, bind `a` and add `a <= b` (for `.min`) or `b <= a` (for `.max`) for every input `b` in that child only.
+  `minimumCases_sound` shows that the first or last element of the ordered set belongs to the original
   list and satisfies all the inequalities. At least one child therefore covers the actual value,
   including ties. The checker requires a proof for every child, even for repeated entries.
 - The ordinary evaluator and existing comparison certificates still work. `auditGeneral` does not

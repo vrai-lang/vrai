@@ -805,9 +805,11 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
     table = "t_" if sliced else "t"
     says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
             "provesW forking (forkAt% {1}) {0} marks{1}")
-    older = {f"Judge{i}": f"""def proof{i} : BehaviorProof := products% "temporal.json" {json.dumps(key)}
-theorem judged{i} : provesB judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
-""" for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
+    # With expanded fairness the property may use ordinary products or statewise suffix checks.
+    older = {f"Judge{i}": f"""def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {json.dumps(key)}
+theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
+""" for i, key in enumerate(plan["holding"]) if i not in plan.get("suffixes", [])
+             } if plan["behavior"] else statewise(plan, depth, sliced)
     older |= {f"Confine{i}": f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
 theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["within"])}
@@ -1007,6 +1009,10 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
             or (plan.get("layeredBehavior") and plan["states"] > 64 * 2 ** depth))
            and plan["states"] > 2 ** (depth + 2) and depth < DEPTH):
         depth += 1
+    # The safety sample does not measure replay of the products at each state.
+    suffixes = plan.get("suffixes")
+    if suffixes:
+        depth = max(depth, min(DEPTH, (plan["states"] // 4).bit_length()))
     # A model with constraints must also admit each state, and may exclude only sound ones.
     clean, node, check, good, first, proof, step_proof = (
         ("CleanC context", "CleanC.node", "Tree.every (goodC context t)", "goodC context", "startsC context t",
@@ -1018,17 +1024,22 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     data += "".join(f'def v{at} : V := treeroot% "cert.json" "{at}"\n'
                     f"def t{at} : Tree := .node t{at}0 v{at} t{at}1\n" for at in inner)
     data += f"theorem starts : {first} = true := kernel_rfl%\n"
-    parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
-             for at in turns(depth)}
-    join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
-                   f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
-    if plan["steps"]:
-        # The same subtrees once more, for the steps out of their states.
-        proof = step_proof
-        for at in turns(depth):
-            parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
-        join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
-                        f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
+    if suffixes:
+        # checkedRows recovers both obligations from the shared state check below.
+        parts = {f"Part{at}": "" for at in turns(depth)}
+        join = ""
+    else:
+        parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
+                 for at in turns(depth)}
+        join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
+                       f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
+        if plan["steps"]:
+            # The same subtrees once more, for the steps out of their states.
+            proof = step_proof
+            for at in turns(depth):
+                parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
+            join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
+                            f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
     if plan["maps"]:
         # And once more, for the requests at their states and on their raw steps.
         proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
@@ -1040,6 +1051,45 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
+    if suffixes:
+        # Check the properties together to share reductions of steps and fairness clauses.
+        for i in suffixes:
+            key = json.dumps(plan["holding"][i])
+            data += f"""noncomputable def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {key}
+noncomputable def passes{i} : V → Bool := BehaviorProof.checkAt judging (holdingAt% {i}) proof{i}
+"""
+        checks = ", ".join(f"passes{i}" for i in suffixes)
+        data += f"""noncomputable def checks : List (V → Bool) := [{checks}]
+noncomputable def passes : V → Bool := checkRow stepped t (fun v => checks.all (· v))
+"""
+        # Each reduction retains the products of every conjunct for every
+        # state it visits. Keep at most a node and its two children together
+        # so parallel parts can release those reductions between declarations.
+        piece = "?_"
+        rows = plan["states"] >> depth
+        while rows > 3:
+            piece = f"(EachState.node {piece} ?_ {piece})"
+            rows //= 2
+        leaf = f"""by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%"""
+        for at in turns(depth):
+            check_rows = leaf if piece != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
+            parts[f"Part{at}"] += f"theorem j_{at} : EachState passes t{at} := {check_rows}\n"
+        for at in inner:
+            right = (at + "1").ljust(depth, "0")
+            parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := kernel_rfl%\n"
+            join += (f"theorem j_{at} : EachState passes t{at} := "
+                     f"EachState.node j_{at}0 k_{at} j_{at}1\n")
+        join += """theorem c : Clean context.base t t := (checkedRows j_).1
+theorem h : Held stepped t := (checkedRows j_).2.1
+"""
+        for n, i in enumerate(suffixes):
+            join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t proof{i} = true :=
+  provesBehavior_of_each (p := proof{i}) (c := judging) (k := holdingAt% {i})
+    checks {n} kernel_rfl% kernel_rfl% kernel_rfl% (checkedRows j_).2.2
+"""
     if plan.get("layeredBehavior"):
         # Share the way table, then replay each state check in its own subtree module.
         for name, (declarations, h, _, predicate) in state_checks(plan).items():
@@ -1575,6 +1625,10 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 spent.append(seconds)
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)
+    if plan["behavior"] and plan["holding"]:
+        properties = json.loads((job / "temporal.json").read_bytes())["properties"]
+        plan["suffixes"] = [i for i, key in enumerate(plan["holding"])
+                            if isinstance(properties[key]["proof"], dict) and "suffixes" in properties[key]["proof"]]
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:

@@ -208,6 +208,8 @@ structure World where
   /-- The struct of the state, and the action that makes the first one. -/
   owner : String
   init : String
+  /-- State fields in declaration order, including data between slots. -/
+  stateFields : List String
   slots : List Slot
   /-- The actions of the state. -/
   actions : List String
@@ -215,6 +217,8 @@ structure World where
   paired : List String
   /-- This method and every method it can reach avoid handler fields. -/
   dataOnly : String → Bool
+  /-- Safe to call after a possible plain trait move. -/
+  canFollow : String → Bool
   /-- No state method or model setting names this method. -/
   unreferenced : String → Bool
   /-- The functions of the state that a model of the file lists in `step_properties` or
@@ -520,6 +524,19 @@ def World.maker? (w : World) : Expr → Option (String × Ident × List Arg)
     if w.effects.any (·.name == i.text) then some (i.text, c, xs) else none
   | _ => none
 
+/-- Explicit field moves and state receivers both move plain trait slots
+before later expressions can borrow them. -/
+def Walk.moveTrait (w : World) (s : Walk) (slot : Slot) : Walk :=
+  if (w.plainTrait? slot.effect).isSome then
+    { s with taken := (slot.field, none) :: s.taken }
+  else s
+
+/-- Spock checks a state action's arguments after moving its receiver.
+Data fields stay readable. Effect reads see the slots before consumption. -/
+def Walk.stateArgs (w : World) (s : Walk) (xs : List Arg) : Check Unit := do
+  let moved := w.slots.foldl (Walk.moveTrait w) s
+  for .mk _ x in xs do moved.pure w "an argument" (.expr x)
+
 /-- Move a complete state, never a state whose instance is still in hand. -/
 def Walk.moveState (s : Walk) (p : Pattern) : Check Walk := do
   ensure (s.held.isEmpty && s.taken.isEmpty) "a step while an instance is out"
@@ -531,6 +548,12 @@ def Walk.moveState (s : Walk) (p : Pattern) : Check Walk := do
 private def nonemptyLiteral : Expr → Bool
   | .mk (.set (_ :: _)) _ => true
   | _ => false
+
+/-- Plain trait actions leave no operation marks for the compiled commit
+check. Reject a later call if it or a transitive callee could disable the step. -/
+def Walk.follow (w : World) (s : Walk) (m : Ident) : Check Unit := do
+  if s.after then
+    ensure (w.canFollow m.text) s!"{m.text} may stop after a trait move"
 
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
   | .require c _ => do
@@ -556,7 +579,8 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
     if let .mk (.method r m xs) _ := e then
       if !init && s.current r && w.actions.contains m.text then
         ensure (m.text != w.init && t.isNone) "a state action"
-        for .mk _ x in xs do s.pure w "an argument" (.expr x)
+        s.follow w m
+        s.stateArgs w xs
         let s := { s with after := true }
         if w.paired.contains m.text then
           let .mk (.tuple [p, q]) _ := p | throw "the action returns two values"
@@ -568,6 +592,7 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         let some ys := irrefutable deep p | throw "a let with a partial pattern"
         if let some t := t then s.pure w "a type" (.type t)
         ensure (!read.isSpec) "a spec read in an action"
+        if read.kind == .action then s.follow w m
         -- A read action stays an action. The commit check still requires
         -- progress if a previous operation has already run.
         for .mk _ x in xs do s.pure w "an argument" (.expr x)
@@ -576,8 +601,11 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         ensure t.isNone "the type of an operation's result"
         let some op := w.op? effect m.text | throw s!"{effect} has no {m.text}"
         ensure (!op.ctor) s!"{m.text} is a constructor"
+        s.follow w m
         for .mk _ x in xs do s'.pure w "an argument" (.expr x)
-        let s := { s' with after := s'.after || (w.plainTrait? effect).isNone }
+        -- Consuming a plain trait also commits the client, even though
+        -- it contributes no F0014 operation mark.
+        let s := { s' with after := true }
         if op.pair then
           let .mk (.tuple [p, q]) _ := p | throw s!"{m.text} returns two values"
           let some x := name? p | throw s!"the instance that {m.text} returns is dropped"
@@ -593,6 +621,10 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         ensure t.isNone "the type of an instance"
         let (h, s) ← s.use x
         let some y := name? p | throw s!"the instance of {x} is dropped"
+        -- An effect alias cannot reuse a handler name until a data
+        -- binding shadows it. This includes moving x to x itself.
+        if (w.plainTrait? h.effect).isNone then
+          ensure (!s.spent.contains y) s!"{y} already names an instance"
         return ← s.hold { h with name := y }
     let some ys := irrefutable deep p | throw "a let with a partial pattern"
     if let some t := t then s.pure w "a type" (.type t)
@@ -641,16 +673,24 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
   ensure (match base with
     | none => init
     | some r => !init && s.current r) "a step changes self, and init does not"
+  -- Spock checks plain trait moves on the lowered expression. A full
+  -- literal is positional there, but an update retains written order.
+  -- The effect-only source walk checks the fields as written.
+  let fields ← if base.isNone && w.slots.any (fun slot => (w.plainTrait? slot.effect).isSome) then do
+      ensure (fs.length == w.stateFields.length) "a state literal needs every field"
+      w.stateFields.mapM fun name => do
+        let some field := fs.find? (·.1.text == name) | throw s!"missing field {name}"
+        return field
+    else Pure.pure fs
   let mut s := s
-  for (f, e) in fs do
+  for (f, e) in fields do
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
     | some slot =>
-      -- Explicitly carrying a field forward is the same as omitting it
-      -- from an update. This also covers a whole map of keyed instances.
       if let .mk (.field r src) _ := value then
         ensure (!init && s.current r && src.text == slot.field) s!"{slot.field} takes an instance"
         ensure (!s.taken.any (·.1 == slot.field)) s!"{slot.field} keeps a stale instance"
+        s := s.moveTrait w slot
       else s ← s.give slot value
     | none => s.pure w "a field" (.expr value)
   for slot in w.slots do
@@ -702,12 +742,19 @@ def Walk.tail (w : World) (init : Bool) : Nat → Walk → Expr → Check Walk
       | .block b => block s b
     | .tuple [state, value] => do
       ensure (!init) "init returns a pair"
+      -- In an effectful pair the state must occupy a handler position
+      -- directly. A branch can return a pair in each arm instead.
+      if w.slots.any (fun slot => (w.plainTrait? slot.effect).isNone) then
+        match state with
+        | .mk .selfValue _ | .mk (.path _) _ | .mk (.struct ..) _ => Pure.pure ()
+        | _ => throw "a pair must give the state directly"
       let moved ← Walk.tail w init n s state
       moved.pure w "an action result" (.expr value)
     | .method r m xs => do
       ensure (s.current r && w.actions.contains m.text && m.text != w.init) s!"{m.text} is no step"
       idle
-      for .mk _ x in xs do s.pure w "an argument" (.expr x)
+      s.follow w m
+      s.stateArgs w xs
     | .selfValue | .path _ => do
       ensure (s.current (.mk k loc)) "a step gives a state"
       idle
@@ -747,6 +794,32 @@ def observersOf (methods : List FnItem) (roots : List String) : List String :=
   match calls with
   | none => []
   | some edges => unreached (methods.length + 1) roots edges
+
+/-- Spock's commit check looks for stops even in branches that are never
+taken. Inspect each block before `parts` flattens its statements. -/
+private def noStop (x : Node) : Bool :=
+  let straight := fun
+    | Block.mk ss _ _ => ss.all fun
+      | .let_ p _ _ _ => (irrefutable deep p).isSome
+      | _ => false
+  match x with
+  | .expr (.mk k _) => match k with
+    | .block b => straight b
+    | .if_ _ b e => straight b && e.isSome
+    | .any bs body =>
+      (bs.all fun
+        | .mk _ (.in_ e) _ => nonemptyLiteral e
+        | .mk _ (.type _) _ => true) &&
+      (match body with
+        | .arms es => !es.isEmpty
+        | .block b => straight b)
+    | .call (.mk (.path ⟨[f], _⟩) _) xs =>
+      f.text != "one_of" || (match xs with
+        | [.mk none e] => nonemptyLiteral e
+        | _ => false)
+    | .guardedMatch .. | .within .. | .random .. | .try_ .. => false
+    | _ => true
+  | _ => true
 
 /-- A choice that follows an operation can violate the commit rule only if
 the selected model can run it. Keep every function as a root, including
@@ -1009,14 +1082,22 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let slots := state.fields.filterMap slotOf
   ensure (slots.all fun s => traits.any fun t =>
     t.name.text == s.effect && (s.key.isNone || t.keyword == .effect)) "a field of no effect"
-  ensure (distinct (state.fields.map (·.name.text))) "a field declared twice"
+  let stateFields := state.fields.map (·.name.text)
+  ensure (distinct stateFields) "a field declared twice"
   let methods := items.flatMap fun
     | .impl i => if i.traitPath.isNone && i.ty.text == owner then i.items else []
     | _ => []
   let actions := (methods.filter (·.kind == .action)).map (·.name.text)
+  let hasPlain := slots.any fun s => traits.any fun t =>
+    t.keyword == .trait && t.name.text == s.effect
+  let allActions := (items.flatMap fun
+    | .impl i => i.items
+    | .fn f => [f]
+    | .struct s => s.derived
+    | _ => []).filter (·.kind == .action)
   let steps := stepsOf owner items
   return {
-    effects, handlers, single, bindings, owner, init, slots, actions, steps
+    effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
       | _, _ => none
@@ -1029,6 +1110,12 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
         | _ => true
       methods.any (·.name.text == name) && methods.all fun f =>
         outside.contains f.name.text || (ofFn f).all (every data deep)
+    canFollow := fun name =>
+      -- Include all implementations of a method, including wrappers.
+      if !hasPlain then true else
+      let outside := observersOf allActions [name]
+      allActions.any (·.name.text == name) && allActions.all fun f =>
+        outside.contains f.name.text || every noStop deep (.expr (.mk (.block f.body) f.span))
     unreferenced := fun name =>
       let nodes := methods.flatMap ofFn ++ x.entries.flatMap fun
         | .set _ e _ | .const _ e _ => [Node.expr e]

@@ -1,0 +1,542 @@
+Actions	AnyBody.Arms	AnyBody / Arms	ast.AnyBody.Arms
+Actions	AnyBody.Block	AnyBody / Block	ast.AnyBody.Block
+Actions	ExprKind.Random	ExprKind / Random	ast.ExprKind.Random ir.Step.Random
+Actions	Step.Any	Step / Any	ir.Step.Any ast.ExprKind.Any
+Actions	Step.Bind	Step / Bind	ir.Step.Bind
+Actions	Step.If	Step / If	ir.Step.If
+Actions	Step.Match	Step / Match	ir.Step.Match
+Actions	Step.OneOf	Step / OneOf	ir.Step.OneOf
+Actions	Step.Stop	Step / Stop	ir.Step.Stop
+Actions	Step.Yield	Step / Yield	ir.Step.Yield
+Actions	Stmt.Let	Stmt / Let	ast.Stmt.Let ir.Step.Let ir.ExprKind.Let
+Actions	Stmt.Require	Stmt / Require	ast.Stmt.Require
+Actions	Stmt.RequireLet	Stmt / RequireLet	ast.Stmt.RequireLet
+Actions	any.bound	any.bound	-
+Actions	any.nonliteral	any.nonliteral	-
+Actions	effect-handler	effect handler	-
+Actions	free-action-call	free action call	-
+Actions	guard.implies	guard.implies	-
+Actions	guard.or	guard.or	-
+Actions	guarded-require	guarded require	-
+Actions	step.change	Changing step property	-
+Declarations	ClosureStyle.Fn	Closure parameter syntax (fn or pipe)	ast.ClosureStyle.Fn ast.ClosureStyle.Pipe
+Declarations	FnKind.Action	FnKind / Action	ast.FnKind.Action
+Declarations	FnKind.Fn	FnKind / Fn	ast.FnKind.Fn ast.Item.Fn
+Declarations	Item.Const	Item / Const	ast.Item.Const
+Declarations	Item.Impl	Item / Impl	ast.Item.Impl
+Declarations	Item.Interface	Item / Interface	ast.Item.Interface
+Declarations	Item.Model	Item / Model	ast.Item.Model
+Declarations	Item.Spec	Item / Spec	ast.Item.Spec
+Declarations	Item.Struct	Item / Struct	ast.Item.Struct ir.TypeDefKind.Struct
+Declarations	Item.Type	Item / Type	ast.Item.Type
+Declarations	SelfMode.Borrow	SelfMode / Borrow	ast.SelfMode.Borrow ir.SelfMode.Borrow
+Declarations	SelfMode.Move	SelfMode / Move	ast.SelfMode.Move ir.SelfMode.Move
+Declarations	TraitKeyword.Effect	TraitKeyword / Effect	ast.TraitKeyword.Effect
+Declarations	TraitKeyword.Trait	TraitKeyword / Trait	ast.TraitKeyword.Trait ast.Item.Trait
+Declarations	derived-field	derived field	-
+Declarations	function-constant	function constant	-
+Declarations	function-parameter	function parameter	-
+Declarations	generic-impl	generic impl	-
+Declarations	generic-struct	generic struct	-
+Declarations	generic-variant	generic variant	-
+Declarations	local-function	local function	-
+Declarations	primitive-impl	primitive impl	-
+Declarations	pure-trait-law	pure trait law	-
+Declarations	recursive-variant	recursive variant	-
+Excluded	BitVecError.BitsOutOfRange	BitVecError / BitsOutOfRange	ir.BitVecError.BitsOutOfRange
+Excluded	BitVecError.DivisionByZero	BitVecError / DivisionByZero	ir.BitVecError.DivisionByZero
+Excluded	BitVecError.IntOutOfRange	BitVecError / IntOutOfRange	ir.BitVecError.IntOutOfRange
+Excluded	BitVecError.Overflow	BitVecError / Overflow	ir.BitVecError.Overflow
+Excluded	BitVecError.ShiftOutOfBounds	BitVecError / ShiftOutOfBounds	ir.BitVecError.ShiftOutOfBounds
+Excluded	BitVecError.TypeMismatch	BitVecError / TypeMismatch	ir.BitVecError.TypeMismatch
+Excluded	BranchFormula.Paths	BranchFormula / Paths	ir.BranchFormula.Paths
+Excluded	Builtin.BitVec	Builtin / BitVec	ir.Builtin.BitVec
+Excluded	Builtin.Defined	Builtin / Defined	ir.Builtin.Defined
+Excluded	Builtin.Float	Builtin / Float	ir.Builtin.Float
+Excluded	Builtin.Len	Builtin / Len	ir.Builtin.Len
+Excluded	Builtin.Rational	Builtin / Rational	ir.Builtin.Rational
+Excluded	Builtin.Text	Builtin / Text	ir.Builtin.Text
+Excluded	Builtin.ToNat	Builtin / ToNat	ir.Builtin.ToNat
+Excluded	BvOp.Arith	BvOp / Arith	ir.BvOp.Arith
+Excluded	BvOp.Bits	BvOp / Bits	ir.BvOp.Bits
+Excluded	BvOp.DivRem	BvOp / DivRem	ir.BvOp.DivRem
+Excluded	ExprKind.Binary	ExprKind / Binary	ast.ExprKind.Binary ir.ExprKind.Binary
+Excluded	ExprKind.Builtin	ExprKind / Builtin	ir.ExprKind.Builtin
+Excluded	ExprKind.Quant	ExprKind / Quant	ast.ExprKind.Quant ir.ExprKind.Quant
+Excluded	ExprKind.Range	ExprKind / Range	ast.ExprKind.Range
+Excluded	ExprKind.Unary	ExprKind / Unary	ast.ExprKind.Unary ir.ExprKind.Unary
+Excluded	FieldMap.Leaf	FieldMap / Leaf	ir.FieldMap.Leaf
+Excluded	FieldMap.Struct	FieldMap / Struct	ir.FieldMap.Struct
+Excluded	Giver.Environment	Giver / Environment	ir.Giver.Environment
+Excluded	Giver.System	Giver / System	ir.Giver.System
+Excluded	Giver.Test	Giver / Test	ir.Giver.Test
+Excluded	HazardKind.MayFail	HazardKind / MayFail	ir.HazardKind.MayFail
+Excluded	HazardKind.TypeChoice	HazardKind / TypeChoice	ir.HazardKind.TypeChoice
+Excluded	Inhabited.All	Inhabited / All	ir.Inhabited.All
+Excluded	Inhabited.Always	Inhabited / Always	ir.Inhabited.Always
+Excluded	Inhabited.Any	Inhabited / Any	ir.Inhabited.Any
+Excluded	Inhabited.Never	Inhabited / Never	ir.Inhabited.Never
+Excluded	Inhabited.Range	Inhabited / Range	ir.Inhabited.Range
+Excluded	Item.Test	Item / Test	ast.Item.Test
+Excluded	ModelEntry.Set	ModelEntry / Set	ast.ModelEntry.Set
+Excluded	Order.Clock	Order / Clock	ir.Order.Clock
+Excluded	Order.Given	Order / Given	ir.Order.Given
+Excluded	Order.Join	Order / Join	ir.Order.Join
+Excluded	ParseBitVecError.InvalidDecimal	ParseBitVecError / InvalidDecimal	ir.ParseBitVecError.InvalidDecimal
+Excluded	ParseBitVecError.OutOfRange	ParseBitVecError / OutOfRange	ir.ParseBitVecError.OutOfRange
+Excluded	ParseBitVecError.UnknownType	ParseBitVecError / UnknownType	ir.ParseBitVecError.UnknownType
+Excluded	Seen.Fields	Seen / Fields	ir.Seen.Fields
+Excluded	Seen.Is	Seen / Is	ir.Seen.Is
+Excluded	Seen.Items	Seen / Items	ir.Seen.Items
+Excluded	Seen.Keys	Seen / Keys	ir.Seen.Keys
+Excluded	Seen.Unknown	Seen / Unknown	ir.Seen.Unknown
+Excluded	SubActionRule.A	SubActionRule / A	ir.SubActionRule.A
+Excluded	SubActionRule.B	SubActionRule / B	ir.SubActionRule.B
+Excluded	SubActionRule.Next	SubActionRule / Next	ir.SubActionRule.Next
+Excluded	Temporal.Branch	Temporal / Branch	ir.Temporal.Branch
+Excluded	Temporal.Past	Temporal / Past	ir.Temporal.Past
+Excluded	Temporal.Probability	Temporal / Probability	ir.Temporal.Probability
+Excluded	TestValue.Bool	TestValue / Bool	ast.TestValue.Bool
+Excluded	TestValue.Call	TestValue / Call	ast.TestValue.Call
+Excluded	TestValue.Int	TestValue / Int	ast.TestValue.Int
+Excluded	TestValue.List	TestValue / List	ast.TestValue.List
+Excluded	TestValue.Map	TestValue / Map	ast.TestValue.Map
+Excluded	TestValue.Path	TestValue / Path	ast.TestValue.Path
+Excluded	TestValue.Str	TestValue / Str	ast.TestValue.Str
+Excluded	Type.Def	Type / Def	ir.Type.Def
+Excluded	Value.Atom	Value / Atom	ir.Value.Atom
+Excluded	Value.BitVec	Value / BitVec	ir.Value.BitVec
+Excluded	Value.Bool	Value / Bool	ir.Value.Bool
+Excluded	Value.Char	Value / Char	ir.Value.Char
+Excluded	Value.Ctor	Value / Ctor	ir.Value.Ctor
+Excluded	Value.Float	Value / Float	ir.Value.Float
+Excluded	Value.Int	Value / Int	ir.Value.Int
+Excluded	Value.Map	Value / Map	ir.Value.Map
+Excluded	Value.Rational	Value / Rational	ir.Value.Rational
+Excluded	Value.Seq	Value / Seq	ir.Value.Seq
+Excluded	Value.Set	Value / Set	ir.Value.Set
+Excluded	Value.String	Value / String	ir.Value.String
+Excluded	Value.Struct	Value / Struct	ir.Value.Struct
+Excluded	Value.Tuple	Value / Tuple	ir.Value.Tuple
+Excluded	Vc.Edge	Vc / Edge	ir.Vc.Edge
+Excluded	Vc.Natural	Vc / Natural	ir.Vc.Natural
+Excluded	Vc.Node	Vc / Node	ir.Vc.Node
+Excluded	Vc.Shape	Vc / Shape	ir.Vc.Shape
+Excluded	Vc.Stay	Vc / Stay	ir.Vc.Stay
+Excluded	Visibility.Hidden	Visibility / Hidden	ir.Visibility.Hidden
+Excluded	Visibility.Logged	Visibility / Logged	ir.Visibility.Logged
+Excluded	flag.experimental-certified-run	experimental-certified-run	flag.experimental-certified-run
+Excluded	flag.experimental-source-certificate	experimental-source-certificate	flag.experimental-source-certificate
+Excluded	flag.experimental-upstream	experimental-upstream	flag.experimental-upstream
+Excluded	model.closure	closure	model.closure
+Excluded	model.name	name	model.name
+Excluded	model.span	span	model.span
+Excluded	setting.expect	expect	setting.expect
+Expressions	Domain.In	Domain / In	ast.Domain.In ir.Domain.Set
+Expressions	Domain.Seq	Domain / Seq	ir.Domain.Seq
+Expressions	Domain.Type	Domain / Type	ast.Domain.Type ir.Domain.Type
+Expressions	ExprKind.Atom	ExprKind / Atom	ir.ExprKind.Atom
+Expressions	ExprKind.BitVec	ExprKind / BitVec	ast.ExprKind.BitVec ir.ExprKind.BitVec
+Expressions	ExprKind.Block	ExprKind / Block	ast.ExprKind.Block
+Expressions	ExprKind.Bool	ExprKind / Bool	ast.ExprKind.Bool ir.ExprKind.Bool
+Expressions	ExprKind.Call	ExprKind / Call	ast.ExprKind.Call ir.ExprKind.Call
+Expressions	ExprKind.Char	ExprKind / Char	ast.ExprKind.Char ir.ExprKind.Char
+Expressions	ExprKind.Closure	ExprKind / Closure	ast.ExprKind.Closure
+Expressions	ExprKind.Component	ExprKind / Component	ast.ExprKind.Component ir.ExprKind.Component
+Expressions	ExprKind.Const	ExprKind / Const	ir.ExprKind.Const
+Expressions	ExprKind.Ctor	ExprKind / Ctor	ir.ExprKind.Ctor
+Expressions	ExprKind.Enabled	ExprKind / Enabled	ir.ExprKind.Enabled
+Expressions	ExprKind.Field	ExprKind / Field	ast.ExprKind.Field ir.ExprKind.Field
+Expressions	ExprKind.Float	ExprKind / Float	ast.ExprKind.Float ir.ExprKind.Float
+Expressions	ExprKind.GenericPath	ExprKind / GenericPath	ast.ExprKind.GenericPath
+Expressions	ExprKind.Hole	ExprKind / Hole	ast.ExprKind.Hole
+Expressions	ExprKind.If	ExprKind / If	ast.ExprKind.If ir.ExprKind.If
+Expressions	ExprKind.Index	ExprKind / Index	ast.ExprKind.Index ir.ExprKind.Index
+Expressions	ExprKind.Int	ExprKind / Int	ast.ExprKind.Int ir.ExprKind.Int
+Expressions	ExprKind.Local	ExprKind / Local	ir.ExprKind.Local
+Expressions	ExprKind.Map	ExprKind / Map	ast.ExprKind.Map ir.ExprKind.Map
+Expressions	ExprKind.MapOf	ExprKind / MapOf	ast.ExprKind.MapOf ir.ExprKind.MapOf
+Expressions	ExprKind.Match	ExprKind / Match	ast.ExprKind.Match ir.ExprKind.Match
+Expressions	ExprKind.Method	ExprKind / Method	ast.ExprKind.Method
+Expressions	ExprKind.Path	ExprKind / Path	ast.ExprKind.Path
+Expressions	ExprKind.Rational	ExprKind / Rational	ir.ExprKind.Rational
+Expressions	ExprKind.SelfValue	ExprKind / SelfValue	ast.ExprKind.SelfValue
+Expressions	ExprKind.Seq	ExprKind / Seq	ast.ExprKind.Seq ir.ExprKind.Seq
+Expressions	ExprKind.SeqOf	ExprKind / SeqOf	ast.ExprKind.SeqOf ir.ExprKind.SeqOf
+Expressions	ExprKind.Set	ExprKind / Set	ast.ExprKind.Set ir.ExprKind.Set
+Expressions	ExprKind.SetOf	ExprKind / SetOf	ast.ExprKind.SetOf ir.ExprKind.SetOf
+Expressions	ExprKind.Str	ExprKind / Str	ast.ExprKind.Str ir.ExprKind.Str
+Expressions	ExprKind.Struct	ExprKind / Struct	ast.ExprKind.Struct ir.ExprKind.Struct
+Expressions	ExprKind.Try	ExprKind / Try	ast.ExprKind.Try
+Expressions	ExprKind.Tuple	ExprKind / Tuple	ast.ExprKind.Tuple ir.ExprKind.Tuple
+Expressions	PathStep.Component	PathStep / Component	ast.PathStep.Component ir.PathStep.Component
+Expressions	PathStep.Field	PathStep / Field	ast.PathStep.Field ir.PathStep.Field
+Expressions	PathStep.Index	PathStep / Index	ast.PathStep.Index ir.PathStep.Index
+Expressions	Quant.All	Quant / All	ast.Quant.All
+Expressions	Quant.Choose	Quant / Choose	ast.Quant.Choose ir.ExprKind.Choose
+Expressions	Quant.Exists	Quant / Exists	ast.Quant.Exists
+Expressions	Quant.Sum	Quant / Sum	ast.Quant.Sum ir.ExprKind.SumOf
+Expressions	filtered-comprehension	filtered comprehension	-
+Expressions	if-without-else	if without else	-
+Expressions	shorthand	shorthand	-
+Expressions	spread	Record update with spread	ir.ExprKind.Update
+Flagged	CarrierPath.Field	CarrierPath / Field	ir.CarrierPath.Field
+Flagged	CarrierPath.Keyed	CarrierPath / Keyed	ir.CarrierPath.Keyed
+Flagged	flag.experimental-action-guards	experimental-action-guards	flag.experimental-action-guards
+Flagged	flag.experimental-generic-functions	experimental-generic-functions	flag.experimental-generic-functions
+Flagged	flag.experimental-ghost-carriers	experimental-ghost-carriers	flag.experimental-ghost-carriers
+Flagged	flag.experimental-predicate-patterns	experimental-predicate-patterns	flag.experimental-predicate-patterns
+Flagged	flag.experimental-struct-lets	experimental-struct-lets	flag.experimental-struct-lets
+Flagged	setting.covers	covers	setting.covers model.covers
+Imports	Given.Const	Given / Const	ast.Given.Const
+Imports	Given.Type	Given / Type	ast.Given.Type
+Imports	Item.Use	Item / Use	ast.Item.Use
+Imports	UseImports.Glob	UseImports / Glob	ast.UseImports.Glob
+Imports	UseImports.List	UseImports / List	ast.UseImports.List
+Imports	UseImports.Path	UseImports / Path	ast.UseImports.Path
+Imports	renamed-module	renamed module	-
+Imports	transitive-import	transitive import	-
+Interactions	branch.deadline	branch.deadline	-
+Interactions	constrained.property	constrained.property	-
+Interactions	deadline.fair	deadline.fair	-
+Interactions	fair.moves	Quantified two-state recurrence under weak fairness	-
+Interactions	fairness.bound	fairness.bound	-
+Interactions	option.try-callback	option.try callback	-
+Interactions	past.fair	past.fair	-
+Interactions	refinement.constraint	refinement.constraint	-
+Interactions	refinement.fair	refinement.fair	-
+Interactions	result.try-callback	result.try callback	-
+Interactions	symmetry.property	symmetry.property	-
+Library	Builtin.Elements	Seq.elements	ir.Builtin.Elements overload.Seq.elements
+Library	Builtin.HasKey	Map.contains_key	ir.Builtin.HasKey overload.Map.contains_key
+Library	Builtin.Head	Seq.head	ir.Builtin.Head overload.Seq.head
+Library	Builtin.Keys	Map.keys	ir.Builtin.Keys overload.Map.keys
+Library	Builtin.Maps	Builtin / Maps	ir.Builtin.Maps
+Library	Builtin.Max	Set.max	ir.Builtin.Max overload.Set.max
+Library	Builtin.Min	Set.min	ir.Builtin.Min overload.Set.min
+Library	Builtin.Push	Seq.push	ir.Builtin.Push overload.Seq.push
+Library	Builtin.RangeSet	Builtin / RangeSet	ir.Builtin.RangeSet
+Library	Builtin.RangeSetExcl	Builtin / RangeSetExcl	ir.Builtin.RangeSetExcl
+Library	Builtin.Remove	Map.remove	ir.Builtin.Remove overload.Map.remove
+Library	Builtin.Slice	Seq.slice	ir.Builtin.Slice overload.Seq.slice
+Library	Builtin.Subsets	Set.subsets	ir.Builtin.Subsets overload.Set.subsets
+Library	Builtin.Tail	Seq.tail	ir.Builtin.Tail overload.Seq.tail
+Library	Builtin.UnionAll	Set.flatten	ir.Builtin.UnionAll overload.Set.flatten
+Library	RationalOp.Abs	Rational.abs	ir.RationalOp.Abs overload.Rational.abs
+Library	RationalOp.Add	RationalOp / Add	ir.RationalOp.Add
+Library	RationalOp.Ceil	Rational.ceil	ir.RationalOp.Ceil overload.Rational.ceil
+Library	RationalOp.Den	Rational.den	ir.RationalOp.Den overload.Rational.den
+Library	RationalOp.Div	RationalOp / Div	ir.RationalOp.Div
+Library	RationalOp.Floor	Rational.floor	ir.RationalOp.Floor overload.Rational.floor
+Library	RationalOp.FromInt	RationalOp / FromInt	ir.RationalOp.FromInt
+Library	RationalOp.Ge	RationalOp / Ge	ir.RationalOp.Ge
+Library	RationalOp.Gt	RationalOp / Gt	ir.RationalOp.Gt
+Library	RationalOp.IsInt	Rational.is_int	ir.RationalOp.IsInt overload.Rational.is_int
+Library	RationalOp.Le	RationalOp / Le	ir.RationalOp.Le
+Library	RationalOp.Lt	RationalOp / Lt	ir.RationalOp.Lt
+Library	RationalOp.Mul	RationalOp / Mul	ir.RationalOp.Mul
+Library	RationalOp.Neg	RationalOp / Neg	ir.RationalOp.Neg
+Library	RationalOp.New	RationalOp / New	ir.RationalOp.New
+Library	RationalOp.Num	Rational.num	ir.RationalOp.Num overload.Rational.num
+Library	RationalOp.Round	Rational.round	ir.RationalOp.Round overload.Rational.round
+Library	RationalOp.Sub	RationalOp / Sub	ir.RationalOp.Sub
+Library	RationalOp.Trunc	Rational.trunc	ir.RationalOp.Trunc overload.Rational.trunc
+Library	TextOp.CharCode	Char.code	ir.TextOp.CharCode overload.Char.code
+Library	TextOp.CharFromCode	TextOp / CharFromCode	ir.TextOp.CharFromCode
+Library	TextOp.CharIsAscii	Char.is_ascii	ir.TextOp.CharIsAscii overload.Char.is_ascii
+Library	TextOp.CharLenUtf8	Char.len_utf8	ir.TextOp.CharLenUtf8 overload.Char.len_utf8
+Library	TextOp.CharToString	Char.to_string	ir.TextOp.CharToString overload.Char.to_string
+Library	TextOp.Ge	TextOp / Ge	ir.TextOp.Ge
+Library	TextOp.Gt	TextOp / Gt	ir.TextOp.Gt
+Library	TextOp.Le	TextOp / Le	ir.TextOp.Le
+Library	TextOp.Lt	TextOp / Lt	ir.TextOp.Lt
+Library	TextOp.StrByteLen	String.byte_len	ir.TextOp.StrByteLen overload.String.byte_len
+Library	TextOp.StrBytes	String.bytes	ir.TextOp.StrBytes overload.String.bytes
+Library	TextOp.StrChars	String.chars	ir.TextOp.StrChars overload.String.chars
+Library	TextOp.StrConcat	String.concat	ir.TextOp.StrConcat overload.String.concat
+Library	TextOp.StrContains	String.contains	ir.TextOp.StrContains overload.String.contains
+Library	TextOp.StrEndsWith	String.ends_with	ir.TextOp.StrEndsWith overload.String.ends_with
+Library	TextOp.StrFromChars	TextOp / StrFromChars	ir.TextOp.StrFromChars
+Library	TextOp.StrIndex	TextOp / StrIndex	ir.TextOp.StrIndex
+Library	TextOp.StrLen	String.len	ir.TextOp.StrLen overload.String.len
+Library	TextOp.StrSlice	String.slice	ir.TextOp.StrSlice overload.String.slice
+Library	TextOp.StrStartsWith	String.starts_with	ir.TextOp.StrStartsWith overload.String.starts_with
+Library	int.to_nat	Int.to_nat	overload.Int.to_nat
+Library	int.to_rational	Int.to_rational	overload.Int.to_rational
+Library	map.is_empty	Map.is_empty	overload.Map.is_empty
+Library	map.len	Map.len	overload.Map.len
+Library	map.update	Map.update	overload.Map.update
+Library	method.map.all	map.all	method.map.all
+Library	method.map.any	map.any	method.map.any
+Library	method.map.filter	map.filter	method.map.filter
+Library	method.map.map_values	map.map_values	method.map.map_values
+Library	method.option.and_then	option.and_then	method.option.and_then
+Library	method.option.filter	option.filter	method.option.filter
+Library	method.option.is_none	option.is_none	method.option.is_none
+Library	method.option.map	option.map	method.option.map
+Library	method.option.unwrap_or	option.unwrap_or	method.option.unwrap_or
+Library	method.result.and_then	result.and_then	method.result.and_then
+Library	method.result.is_err	result.is_err	method.result.is_err
+Library	method.result.is_ok	result.is_ok	method.result.is_ok
+Library	method.result.map	result.map	method.result.map
+Library	method.result.map_err	result.map_err	method.result.map_err
+Library	method.result.unwrap_or	result.unwrap_or	method.result.unwrap_or
+Library	method.seq.all	seq.all	method.seq.all
+Library	method.seq.any	seq.any	method.seq.any
+Library	method.seq.count	seq.count	method.seq.count
+Library	method.seq.filter	seq.filter	method.seq.filter
+Library	method.seq.find	seq.find	method.seq.find
+Library	method.seq.flat_map	seq.flat_map	method.seq.flat_map
+Library	method.seq.fold	seq.fold	method.seq.fold
+Library	method.seq.map	seq.map	method.seq.map
+Library	method.set.all	set.all	method.set.all
+Library	method.set.any	set.any	method.set.any
+Library	method.set.closure	set.closure	method.set.closure
+Library	method.set.count	set.count	method.set.count
+Library	method.set.domain	set.domain	method.set.domain
+Library	method.set.filter	set.filter	method.set.filter
+Library	method.set.flat_map	set.flat_map	method.set.flat_map
+Library	method.set.join	set.join	method.set.join
+Library	method.set.map	set.map	method.set.map
+Library	method.set.range	set.range	method.set.range
+Library	method.set.rclosure	set.rclosure	method.set.rclosure
+Library	method.set.reachable	set.reachable	method.set.reachable
+Library	method.set.transpose	set.transpose	method.set.transpose
+Library	nat.to_rational	Nat.to_rational	overload.Nat.to_rational
+Library	option-qualified-some	option qualified some	-
+Library	option.present	Option.is_some in an invariant	method.option.is_some
+Library	range.to_nat	Range.to_nat	overload.Range.to_nat
+Library	range.to_rational	Range.to_rational	overload.Range.to_rational
+Library	seq.is_empty	Seq.is_empty	overload.Seq.is_empty
+Library	seq.len	Seq.len	overload.Seq.len
+Library	seq.update	Seq.update	overload.Seq.update
+Library	set.is_empty	Set.is_empty	overload.Set.is_empty
+Library	set.len	Set.len	overload.Set.len
+Library	string.is_empty	String.is_empty	overload.String.is_empty
+Numbers	ArithMode.Checked	ArithMode / Checked	ir.ArithMode.Checked
+Numbers	ArithMode.Saturating	ArithMode / Saturating	ir.ArithMode.Saturating
+Numbers	ArithMode.Wrapping	ArithMode / Wrapping	ir.ArithMode.Wrapping
+Numbers	ArithOp.Add	ArithOp / Add	ir.ArithOp.Add
+Numbers	ArithOp.Mul	ArithOp / Mul	ir.ArithOp.Mul
+Numbers	ArithOp.Sub	ArithOp / Sub	ir.ArithOp.Sub
+Numbers	BitOp.And	BitOp / And	ir.BitOp.And
+Numbers	BitOp.Or	BitOp / Or	ir.BitOp.Or
+Numbers	BitOp.Shl	BitOp / Shl	ir.BitOp.Shl
+Numbers	BitOp.Shr	BitOp / Shr	ir.BitOp.Shr
+Numbers	BitOp.WrappingShl	BitOp / WrappingShl	ir.BitOp.WrappingShl
+Numbers	BitOp.WrappingShr	BitOp / WrappingShr	ir.BitOp.WrappingShr
+Numbers	BitOp.Xor	BitOp / Xor	ir.BitOp.Xor
+Numbers	BvOp.Cast	BvOp / Cast	ir.BvOp.Cast
+Numbers	BvOp.Ge	BvOp / Ge	ir.BvOp.Ge
+Numbers	BvOp.Gt	BvOp / Gt	ir.BvOp.Gt
+Numbers	BvOp.Le	BvOp / Le	ir.BvOp.Le
+Numbers	BvOp.Lt	BvOp / Lt	ir.BvOp.Lt
+Numbers	BvOp.Neg	BvOp / Neg	ir.BvOp.Neg
+Numbers	BvOp.Not	BvOp / Not	ir.BvOp.Not
+Numbers	BvOp.ToInt	BvOp / ToInt	ir.BvOp.ToInt
+Numbers	DivRemOp.Div	DivRemOp / Div	ir.DivRemOp.Div
+Numbers	DivRemOp.Rem	DivRemOp / Rem	ir.DivRemOp.Rem
+Numbers	FloatOp.Abs	FloatOp / Abs	ir.FloatOp.Abs
+Numbers	FloatOp.Add	FloatOp / Add	ir.FloatOp.Add
+Numbers	FloatOp.Cast	FloatOp / Cast	ir.FloatOp.Cast
+Numbers	FloatOp.Ceil	FloatOp / Ceil	ir.FloatOp.Ceil
+Numbers	FloatOp.Div	FloatOp / Div	ir.FloatOp.Div
+Numbers	FloatOp.Eq	FloatOp / Eq	ir.FloatOp.Eq
+Numbers	FloatOp.Floor	FloatOp / Floor	ir.FloatOp.Floor
+Numbers	FloatOp.FromBits	FloatOp / FromBits	ir.FloatOp.FromBits
+Numbers	FloatOp.FromInt	FloatOp / FromInt	ir.FloatOp.FromInt
+Numbers	FloatOp.Ge	FloatOp / Ge	ir.FloatOp.Ge
+Numbers	FloatOp.Gt	FloatOp / Gt	ir.FloatOp.Gt
+Numbers	FloatOp.Inf	FloatOp / Inf	ir.FloatOp.Inf
+Numbers	FloatOp.IsFinite	FloatOp / IsFinite	ir.FloatOp.IsFinite
+Numbers	FloatOp.IsInfinite	FloatOp / IsInfinite	ir.FloatOp.IsInfinite
+Numbers	FloatOp.IsNan	FloatOp / IsNan	ir.FloatOp.IsNan
+Numbers	FloatOp.Le	FloatOp / Le	ir.FloatOp.Le
+Numbers	FloatOp.Lt	FloatOp / Lt	ir.FloatOp.Lt
+Numbers	FloatOp.Max	FloatOp / Max	ir.FloatOp.Max
+Numbers	FloatOp.Min	FloatOp / Min	ir.FloatOp.Min
+Numbers	FloatOp.Mul	FloatOp / Mul	ir.FloatOp.Mul
+Numbers	FloatOp.Nan	FloatOp / Nan	ir.FloatOp.Nan
+Numbers	FloatOp.Ne	FloatOp / Ne	ir.FloatOp.Ne
+Numbers	FloatOp.Neg	FloatOp / Neg	ir.FloatOp.Neg
+Numbers	FloatOp.NegInf	FloatOp / NegInf	ir.FloatOp.NegInf
+Numbers	FloatOp.Rem	FloatOp / Rem	ir.FloatOp.Rem
+Numbers	FloatOp.Round	FloatOp / Round	ir.FloatOp.Round
+Numbers	FloatOp.Sqrt	FloatOp / Sqrt	ir.FloatOp.Sqrt
+Numbers	FloatOp.Sub	FloatOp / Sub	ir.FloatOp.Sub
+Numbers	FloatOp.ToBits	FloatOp / ToBits	ir.FloatOp.ToBits
+Numbers	FloatOp.ToInt	FloatOp / ToInt	ir.FloatOp.ToInt
+Numbers	FloatOp.TotalEq	FloatOp / TotalEq	ir.FloatOp.TotalEq
+Numbers	FloatOp.Trunc	FloatOp / Trunc	ir.FloatOp.Trunc
+Numbers	FloatType.F16	FloatType / F16	ir.FloatType.F16
+Numbers	FloatType.F32	FloatType / F32	ir.FloatType.F32
+Numbers	FloatType.F64	FloatType / F64	ir.FloatType.F64
+Numbers	FloatType.F8	FloatType / F8	ir.FloatType.F8
+Numbers	IntWidth.W16	IntWidth / W16	ir.IntWidth.W16
+Numbers	IntWidth.W32	IntWidth / W32	ir.IntWidth.W32
+Numbers	IntWidth.W64	IntWidth / W64	ir.IntWidth.W64
+Numbers	IntWidth.W8	IntWidth / W8	ir.IntWidth.W8
+Numbers	Signedness.Signed	Signedness / Signed	ir.Signedness.Signed
+Numbers	Signedness.Unsigned	Signedness / Unsigned	ir.Signedness.Unsigned
+Operators	BinaryOp.Add	BinaryOp / Add	ast.BinaryOp.Add ir.BinOp.Add
+Operators	BinaryOp.And	BinaryOp / And	ast.BinaryOp.And ir.BinOp.And
+Operators	BinaryOp.Concat	BinaryOp / Concat	ast.BinaryOp.Concat ir.BinOp.Concat
+Operators	BinaryOp.Diff	BinaryOp / Diff	ir.BinOp.Diff
+Operators	BinaryOp.Div	BinaryOp / Div	ast.BinaryOp.Div ir.BinOp.Div
+Operators	BinaryOp.Eq	BinaryOp / Eq	ast.BinaryOp.Eq ir.BinOp.Eq
+Operators	BinaryOp.Ge	BinaryOp / Ge	ast.BinaryOp.Ge ir.BinOp.Ge
+Operators	BinaryOp.Gt	BinaryOp / Gt	ast.BinaryOp.Gt ir.BinOp.Gt
+Operators	BinaryOp.Implies	BinaryOp / Implies	ast.BinaryOp.Implies ir.BinOp.Implies
+Operators	BinaryOp.In	BinaryOp / In	ast.BinaryOp.In ir.BinOp.In
+Operators	BinaryOp.Intersect	BinaryOp / Intersect	ast.BinaryOp.Intersect ir.BinOp.Intersect
+Operators	BinaryOp.Le	BinaryOp / Le	ast.BinaryOp.Le ir.BinOp.Le
+Operators	BinaryOp.Lt	BinaryOp / Lt	ast.BinaryOp.Lt ir.BinOp.Lt
+Operators	BinaryOp.Mul	BinaryOp / Mul	ast.BinaryOp.Mul ir.BinOp.Mul
+Operators	BinaryOp.Ne	BinaryOp / Ne	ast.BinaryOp.Ne ir.BinOp.Ne
+Operators	BinaryOp.Or	BinaryOp / Or	ast.BinaryOp.Or ir.BinOp.Or
+Operators	BinaryOp.Rem	BinaryOp / Rem	ast.BinaryOp.Rem ir.BinOp.Rem
+Operators	BinaryOp.Shl	BinaryOp / Shl	ast.BinaryOp.Shl
+Operators	BinaryOp.Shr	BinaryOp / Shr	ast.BinaryOp.Shr
+Operators	BinaryOp.Sub	BinaryOp / Sub	ast.BinaryOp.Sub ir.BinOp.Sub
+Operators	BinaryOp.Subset	BinaryOp / Subset	ir.BinOp.Subset
+Operators	BinaryOp.Union	BinaryOp / Union	ast.BinaryOp.Union ir.BinOp.Union
+Operators	BinaryOp.Xor	BinaryOp / Xor	ast.BinaryOp.Xor
+Operators	UnaryOp.Neg	UnaryOp / Neg	ast.UnaryOp.Neg ir.UnOp.Neg
+Operators	UnaryOp.Not	UnaryOp / Not	ast.UnaryOp.Not ir.UnOp.Not
+Operators	inferred-bitvec-set	inferred bitvec set	-
+Operators	int-min-literal	int min literal	-
+Operators	try-in-expression	try in expression	-
+Operators	try-option	try option	-
+Patterns	Pattern.Atom	Pattern / Atom	ir.Pattern.Atom
+Patterns	Pattern.Bind	Pattern / Bind	ir.Pattern.Bind
+Patterns	Pattern.Ctor	Pattern / Ctor	ir.Pattern.Ctor
+Patterns	Pattern.Rational	Pattern / Rational	ir.Pattern.Rational
+Patterns	Pattern.Struct	Pattern / Struct	ir.Pattern.Struct
+Patterns	PatternKind.BitVec	PatternKind / BitVec	ast.PatternKind.BitVec ir.Pattern.BitVec
+Patterns	PatternKind.Bool	PatternKind / Bool	ast.PatternKind.Bool ir.Pattern.Bool
+Patterns	PatternKind.Char	PatternKind / Char	ast.PatternKind.Char ir.Pattern.Char
+Patterns	PatternKind.Float	PatternKind / Float	ast.PatternKind.Float ir.Pattern.Float
+Patterns	PatternKind.Int	PatternKind / Int	ast.PatternKind.Int ir.Pattern.Int
+Patterns	PatternKind.Named	PatternKind / Named	ast.PatternKind.Named
+Patterns	PatternKind.Or	PatternKind / Or	ast.PatternKind.Or ir.Pattern.Or
+Patterns	PatternKind.Path	PatternKind / Path	ast.PatternKind.Path
+Patterns	PatternKind.Positional	PatternKind / Positional	ast.PatternKind.Positional
+Patterns	PatternKind.Str	PatternKind / Str	ast.PatternKind.Str ir.Pattern.Str
+Patterns	PatternKind.Tuple	PatternKind / Tuple	ast.PatternKind.Tuple ir.Pattern.Tuple
+Patterns	PatternKind.Wild	PatternKind / Wild	ast.PatternKind.Wild ir.Pattern.Wild
+Settings	ModelEntry.Atoms	ModelEntry / Atoms	ast.ModelEntry.Atoms
+Settings	ModelEntry.Const	ModelEntry / Const	ast.ModelEntry.Const
+Settings	ModelEntry.Refines	ModelEntry / Refines	ast.ModelEntry.Refines model.refinements
+Settings	ModelEntry.Spec	ModelEntry / Spec	ast.ModelEntry.Spec
+Settings	ModelEntry.Type	ModelEntry / Type	ast.ModelEntry.Type
+Settings	constraint.edge	Invariant at a constrained boundary	-
+Settings	expect.deadlock	expect.deadlock	-
+Settings	expect.empty_init	expect.empty_init	-
+Settings	expect.invariant	expect.invariant	-
+Settings	expect.ok	expect.ok	-
+Settings	expect.property	expect.property	-
+Settings	expect.step_property	expect.step_property	-
+Settings	fairness.changes	fairness.changes	-
+Settings	fairness.strong	fairness.strong	-
+Settings	fairness.weak	fairness.weak	-
+Settings	handler.binding	handler.binding	-
+Settings	model.assumptions_only	assumptions_only	model.assumptions_only
+Settings	model.extension	model.extension	-
+Settings	setting.assumptions	assumptions	setting.assumptions model.assumptions
+Settings	setting.constraints	constraints	setting.constraints model.constraints
+Settings	setting.deadlock	deadlock	setting.deadlock model.deadlock
+Settings	setting.environment	environment	setting.environment model.environment
+Settings	setting.fairness	fairness	setting.fairness model.fairness
+Settings	setting.hidden	hidden	setting.hidden model.hidden
+Settings	setting.inductive	inductive	setting.inductive model.inductive
+Settings	setting.init	init	setting.init model.init
+Settings	setting.inputs	inputs	setting.inputs model.inputs
+Settings	setting.invariants	invariants	setting.invariants model.invariants
+Settings	setting.log	log	setting.log model.log
+Settings	setting.next	next	setting.next model.next
+Settings	setting.properties	properties	setting.properties model.properties
+Settings	setting.rankings	rankings	setting.rankings model.rankings
+Settings	setting.step_constraints	step_constraints	setting.step_constraints model.step_constraints
+Settings	setting.step_properties	step_properties	setting.step_properties model.step_properties
+Settings	setting.symmetry	symmetry	setting.symmetry model.symmetry
+Settings	setting.terminal	terminal	setting.terminal model.terminal
+Settings	setting.view	view	setting.view model.view
+Temporal	BranchFormula.And	BranchFormula / And	ir.BranchFormula.And
+Temporal	BranchFormula.Implies	BranchFormula / Implies	ir.BranchFormula.Implies
+Temporal	BranchFormula.Not	BranchFormula / Not	ir.BranchFormula.Not
+Temporal	BranchFormula.Or	BranchFormula / Or	ir.BranchFormula.Or
+Temporal	BranchFormula.State	BranchFormula / State	ir.BranchFormula.State
+Temporal	BranchOp.Always	BranchOp / Always	ir.BranchOp.Always
+Temporal	BranchOp.Inevitably	BranchOp / Inevitably	ir.BranchOp.Inevitably
+Temporal	BranchOp.Possibly	BranchOp / Possibly	ir.BranchOp.Possibly
+Temporal	BranchOp.PossiblyFair	BranchOp / PossiblyFair	ir.BranchOp.PossiblyFair
+Temporal	BranchOp.PossiblyNext	BranchOp / PossiblyNext	ir.BranchOp.PossiblyNext
+Temporal	BranchOp.PotentiallyAlways	BranchOp / PotentiallyAlways	ir.BranchOp.PotentiallyAlways
+Temporal	PastFormula.And	PastFormula / And	ir.PastFormula.And
+Temporal	PastFormula.Historically	PastFormula / Historically	ir.PastFormula.Historically
+Temporal	PastFormula.Implies	PastFormula / Implies	ir.PastFormula.Implies
+Temporal	PastFormula.Not	PastFormula / Not	ir.PastFormula.Not
+Temporal	PastFormula.Once	PastFormula / Once	ir.PastFormula.Once
+Temporal	PastFormula.Or	PastFormula / Or	ir.PastFormula.Or
+Temporal	PastFormula.PrevDistinct	PastFormula / PrevDistinct	ir.PastFormula.PrevDistinct
+Temporal	PastFormula.Previously	PastFormula / Previously	ir.PastFormula.Previously
+Temporal	PastFormula.Since	PastFormula / Since	ir.PastFormula.Since
+Temporal	PastFormula.State	PastFormula / State	ir.PastFormula.State
+Temporal	PastFormula.WeakPreviously	PastFormula / WeakPreviously	ir.PastFormula.WeakPreviously
+Temporal	ProbabilityOp.AlmostSurely	ProbabilityOp / AlmostSurely	ir.ProbabilityOp.AlmostSurely
+Temporal	ProbabilityOp.PositivelyAll	ProbabilityOp / PositivelyAll	ir.ProbabilityOp.PositivelyAll
+Temporal	ProbabilityOp.PositivelyExists	ProbabilityOp / PositivelyExists	ir.ProbabilityOp.PositivelyExists
+Temporal	Temporal.All	Temporal / All	ir.Temporal.All
+Temporal	Temporal.Always	Temporal / Always	ir.Temporal.Always
+Temporal	Temporal.And	Temporal / And	ir.Temporal.And
+Temporal	Temporal.Any	Temporal / Any	ir.Temporal.Any
+Temporal	Temporal.Eventually	Temporal / Eventually	ir.Temporal.Eventually
+Temporal	Temporal.Implies	Temporal / Implies	ir.Temporal.Implies
+Temporal	Temporal.LeadsTo	Temporal / LeadsTo	ir.Temporal.LeadsTo
+Temporal	Temporal.Not	Temporal / Not	ir.Temporal.Not
+Temporal	Temporal.Or	Temporal / Or	ir.Temporal.Or
+Temporal	Temporal.State	Temporal / State	ir.Temporal.State
+Temporal	Temporal.Step	Temporal / Step	ir.Temporal.Step
+Temporal	bounded.binary	bounded.binary	-
+Temporal	bounded.leads_to	bounded.leads_to	-
+Temporal	bounded.possibly	bounded.possibly	-
+Temporal	bounded.possibly_fair	bounded.possibly_fair	-
+Temporal	branch.recover	Always a possible route to recovery	-
+Temporal	chance.retry	Almost sure eventual delivery under scheduling	-
+Temporal	fair.property	Fairness function requested as a property	-
+Temporal	fairness.strong-formula	fairness.strong formula	-
+Temporal	fairness.weak-formula	fairness.weak formula	-
+Temporal	helper.qualified	helper.qualified	-
+Temporal	predicate.closure	predicate.closure	-
+Temporal	predicate.explicit-return	predicate.explicit return	-
+Temporal	property.free	property.free	-
+Temporal	property.inline	property.inline	-
+Temporal	steps_to	steps_to	-
+Temporal	within.deadline	within.deadline	ast.ExprKind.Within
+Types	Option	Option	-
+Types	Payload.Named	Payload / Named	ast.Payload.Named
+Types	Payload.None	Payload / None	ast.Payload.None
+Types	Payload.Positional	Payload / Positional	ast.Payload.Positional
+Types	Result	Result	-
+Types	Type.BitVec	Type / BitVec	ir.Type.BitVec
+Types	Type.Bool	Type / Bool	ir.Type.Bool
+Types	Type.Char	Type / Char	ir.Type.Char
+Types	Type.Float	Type / Float	ir.Type.Float
+Types	Type.Int	Type / Int	ir.Type.Int
+Types	Type.Map	Type / Map	ir.Type.Map
+Types	Type.Nat	Type / Nat	ir.Type.Nat
+Types	Type.Range	Type / Range	ir.Type.Range
+Types	Type.Rational	Type / Rational	ir.Type.Rational
+Types	Type.Seq	Type / Seq	ir.Type.Seq
+Types	Type.Set	Type / Set	ir.Type.Set
+Types	Type.String	Type / String	ir.Type.String
+Types	Type.Tuple	Type / Tuple	ir.Type.Tuple
+Types	TypeDef.Alias	TypeDef / Alias	ast.TypeDef.Alias
+Types	TypeDef.Atoms	TypeDef / Atoms	ast.TypeDef.Atoms ir.TypeDefKind.Atoms
+Types	TypeDef.Variant	TypeDef / Variant	ast.TypeDef.Variant ir.TypeDefKind.Variant
+Types	TypeDefKind.Abstract	TypeDefKind / Abstract	ir.TypeDefKind.Abstract
+Types	TypeExprKind.AnyTrait	TypeExprKind / AnyTrait	ast.TypeExprKind.AnyTrait
+Types	TypeExprKind.Fn	TypeExprKind / Fn	ast.TypeExprKind.Fn
+Types	TypeExprKind.Path	TypeExprKind / Path	ast.TypeExprKind.Path
+Types	TypeExprKind.Range	TypeExprKind / Range	ast.TypeExprKind.Range
+Types	TypeExprKind.Tuple	TypeExprKind / Tuple	ast.TypeExprKind.Tuple

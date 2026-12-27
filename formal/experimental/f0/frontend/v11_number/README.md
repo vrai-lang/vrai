@@ -87,9 +87,22 @@ needs a path that succeeds throughout it and a certificate for **every** start o
 requested input belongs to a piece checked by `startCheck`. The step proof and invariant still cover the entire request.
 The same rule applies to the step property table.
 
-Only comparisons from the first search supply cuts. This handles a choice between zero and positive inputs over the full
-nonnegative domain. It does not build a new case for each successive unfolding of a recursive function or supply the
-elements of a map with a symbolic value range.
+Only comparisons from the first search supply arithmetic cuts. This handles a choice between zero and positive inputs over
+the full nonnegative domain. It does not build a new case for each successive unfolding of a recursive function.
+
+Some operations need the input itself. For example, `one_of(maps(keys, values))` needs the possible values at each key,
+even when `values` is a range bound in a preceding `let`. If the path is stuck, the writer can ask whether the evaluator
+would split the input cell on a short interval (at most `spanMost` inputs, with upper endpoint at most `listed`).
+If so, it tries checked singleton pieces. Each has a known input, and the map check still uses one independent cell per
+key. The path search visits candidate maps in product order and stops at a witness. It shares its budget across pieces.
+
+The reader can fold a short range to a list or keep a long one as an operator. When this distinction prevents the
+linker from reducing with a variable input, `number_read` can prove the same reader equation for each requested literal
+on a short interval. The kernel checks every equation and the proof that these literals cover the interval.
+
+The existing `opMaps` bound applies even when only the first map is needed as a witness. For two keys and values
+`0..=n`, `(n + 1)²` first exceeds `mostMaps` at 189812531. That prevents a proof over the full range of Bakery's
+`MAX_NAT`. A size reported for a stalled first choice is a search diagnostic and gives no verdict or coverage credit.
 
 ### Invariants derived from `init`
 
@@ -128,6 +141,8 @@ no other, and then has these refused:
   sources without a guard, and a model name that an imported file has too;
 - by the search, for changed copies of `coffee_can`: a last bean or two black beans that block, a start with no bean or too many, a second way to
   start that breaks what the first requires, a step that loses it, a step that takes no bean out, a false step property, and a type that a state leaves;
+- by the search, in a model of its own: a state where an action faults, which is reported as a fault and not as a deadlock. A state where every action
+  is off is a deadlock, and the same model ends as a violation;
 - by the kernel: a good certificate for another source, another model or a wider domain, and that of `coffee_can` for five of those copies.
 
 A copy of `coffee_can` whose last step builds an equal state has to stay safe.
@@ -135,6 +150,10 @@ For a field of type `0..STOCK`, starting at `STOCK - 1` must prove safe for ever
 
 `initial_paths.spock` checks a choice that depends on the input and a recursive initializer with a step property. The
 negative controls remove the only start at an interior value and try to reuse a certificate beyond its last endpoint.
+
+`map_values.spock` checks map values over four input sizes. The first map always gives zero. A second model requires
+zero for every map, which fails as soon as the second key can hold one. Another control reuses the original proof
+after doubling the value read from the map.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the
 claim. On GitHub, `just hosted <branch> number` in `v11_sym` runs `check`.

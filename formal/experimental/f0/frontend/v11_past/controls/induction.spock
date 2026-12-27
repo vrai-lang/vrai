@@ -14,6 +14,13 @@ impl State {
     fn held() -> Temporal { always(historically(State::lit || State::dark)) }
     fn since_lit() -> Temporal { always(State::lit ==> since(State::dark, State::lit)) }
     fn changed() -> Temporal { always(State::lit ==> prev_distinct(State::dark)) }
+    // At the preceding position the current predicates already constrain the history bits.
+    fn seen_if_lit() -> Temporal { always(weak_previously(State::lit ==> once(State::lit))) }
+    fn held_only_if_lit() -> Temporal { always(weak_previously(historically(State::lit) ==> State::lit)) }
+    fn since_if_lit() -> Temporal { always(weak_previously(State::lit ==> since(State::dark, State::lit))) }
+    fn since_needs_either() -> Temporal { always(weak_previously(since(State::lit, State::lit) ==> State::lit)) }
+    // A stutter at the dark start has a predecessor, but no light yet.
+    fn seen_already() -> Temporal { always(weak_previously(once(State::lit))) }
     fn before() -> Temporal { always(State::lit ==> previously(State::dark)) }
 }
 
@@ -26,4 +33,14 @@ model switch_history {
 model stutter_breaks {
     ..switch_history;
     properties = [State::before];
+}
+
+model nested_history {
+    ..switch_history;
+    properties = [State::seen_if_lit, State::held_only_if_lit, State::since_if_lit, State::since_needs_either];
+}
+
+model dark_start {
+    ..switch_history;
+    properties = [State::seen_already];
 }

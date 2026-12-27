@@ -259,16 +259,18 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Methods chosen by the receiver's type, on model types and collections.
 - `one_of`, `enabled`, `maps`, free actions and actions that return through a `let`.
 - `Option` and `Result`, with `?` on the first operand evaluated in a top-level
-  `let` or return expression. This includes `Ok(read(n)? + 1)`. A right operand
+  `let` or return expression. This includes `Ok(read(n)? + 1)`, `read(n)?.field`,
+  `read(n)?.1`, `read(n)?[i]` and `read(n)?.push(x)`. A right operand
   ending in `?` also works under `&&`, `||` and `==>`, as in
   `Some(ready && read()?)`. Other binary operators still require it on the left.
+  In a callback with a declared `Option` or `Result` return type, the same
+  forms of `?` return from the callback alone.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
   `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
-  name of a function, and runs only for the payload it is about. The default of
-  `unwrap_or` has to be a value, a local or a field: the engine evaluates it only
-  if it is needed, no document says so, and only a default that can fault shows
-  the difference. [controls/library](controls/library/library.tsv) lists every
+  name of a function, and runs only for the payload it is about. The reader type checks
+  the default of `unwrap_or` in the caller's scope. Only `None` and `Err`
+  evaluate it. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
 - `Char` as a Unicode scalar and `String` as a list of scalars. Indexing,
   slicing and `len` count scalars. `bytes`, `byte_len` and `len_utf8` use
