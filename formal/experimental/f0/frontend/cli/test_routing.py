@@ -851,7 +851,7 @@ class SlotBatching(unittest.TestCase):
         plan = dict(route="slotsC", depth=4, safe=True, composed=False, steps=True, listedSteps=False,
                     maps=True, past=False, constrained=True, behavior=False, fair=False, temporal=False,
                     branching=False, chances=False, confined=True, responsePieces=True, forked=False,
-                    unlikely=False, forks=[], odds=[], holding=[], within=["8.0", "8.1"], recalled=[])
+                    unlikely=False, forks=[], odds=[], holding=[], within=["8.0", "8.1", "8.2"], recalled=[])
         with tempfile.TemporaryDirectory() as tmp:
             job = Path(tmp)
             (job / "plan.json").write_text(json.dumps(plan))
@@ -870,7 +870,9 @@ class SlotBatching(unittest.TestCase):
             self.assertTrue(refused, "no multi-slice response module reached the resource split")
             for name in refused:
                 self.assertNotIn(f"{name}.lean", inputs)
-            for i in range(2):
+            # Check a split and an intact sibling independently of how
+            # the first response is scheduled alongside the closure.
+            for i in (1, 2):
                 join = inputs[f"Confine{i}.lean"].decode()
                 imports = [line.split()[1] for line in join.splitlines() if line.startswith("import ")]
                 self.assertLess(len(imports), 16)

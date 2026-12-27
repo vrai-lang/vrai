@@ -906,7 +906,7 @@ def step_bound(plan: dict) -> str:
     return "step_bound" if plan["maps"] else "bound"
 
 
-def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
+def judgements(plan: dict, depth: int, sliced: bool, *, paired_response: bool = False) -> dict[str, str]:
     """For each property that holds, the theorems that its proof passes, and for one of branching time or about chances also if
     it fails. The table has every reachable state: `t_` with its slices, or the search tree `t` with its subtrees, down to `depth`."""
     table = "t_" if sliced else "t"
@@ -920,7 +920,9 @@ theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = t
     for i, key in enumerate(plan["within"]):
         name = f"Confine{i}"
         statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
-        if plan.get("responsePieces"):
+        if paired_response and i == 0:
+            older[name] = statement + "SuffixQ.checked c_.2 kernel_rfl%\n"
+        elif plan.get("responsePieces"):
             older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
         else:
             older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
@@ -1319,24 +1321,35 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
+    separate = state_checks(plan)
+    paired = held and plan["maps"] and "Confine0" in separate
+    if paired:
+        # Share that reduction with one response. Keep any other products independent.
+        verb, space, of = "responseSlice waiting0", "Fast.Responding", "mapped waiting0"
+    judges = judgements(plan, depth, sliced=True, paired_response=paired)
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
+    root = "c_"
+    if paired:
+        if not depth:
+            table += separate["Confine0"].declarations
+        joins += judges.pop("Confine0")
+        root = "c_.1"
     if plan["maps"]:
         joins += OPENS
-        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.refines" if held else
-                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.refines")
+        rule = "FastC.safeR bound" if held else "Fast.safeR bound rfl"
+        whole = f"{rule} starts {root}.1 {root}.2.1 opens {root}.refines"
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    body = "c_.1" if plan["maps"] else "c_"
+    body = f"{root}.1" if plan["maps"] else "c_"
     reached = f"(Fast.reached starts {body})"
-    separate = state_checks(plan)
     if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
         temporal = PAIRED_PROOFS + "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body)
@@ -1345,7 +1358,6 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         temporal = joined(plan, reached)
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
              temporal + safe(plan, whole, f"(FastC.inside starts {body})" if held else reached))
-    judges = judgements(plan, depth, sliced=True)
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
                            "".join(judges.values()) + proof)}
@@ -1358,6 +1370,11 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         table += INITIAL
         bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
+    data = "Subject"
+    if paired:
+        # Keep the response certificate out of the table writer's peak.
+        data = "Confine0Data"
+        modules[data] = ({"Subject"}, separate["Confine0"].declarations)
     # Share one import of the table across up to four slices from the same slot writer.
     # Keep at least four parts on small tables and never combine constrained slices.
     width = min(4, max(1, len(paths) // max(4, count)))
@@ -1369,7 +1386,7 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
             parts.add(part)
             commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
                         for at in paths[start:min(start + width, b)]]
-            modules[part] = ({"Subject", f"Slots{i}"}, "".join(commands))
+            modules[part] = ({data, f"Slots{i}"}, "".join(commands))
             if len(commands) > 1:
                 batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
