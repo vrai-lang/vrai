@@ -2264,13 +2264,20 @@ fn check_restarting<'t>(
             // Try a fresh witness in a separate session. Only validated SAT
             // transfers. Keep the ordinary native retry on any other result.
             if !enc.has_abstract_model()
-                && let Some(query) = indexed_violation(task)
+                && let Some(queries) = indexed_violation(task)
                 && let Ok(mut trial) =
                     Session::start(options.solver, options.timeout, options.dump_smt)
-                && let Ok(CheckSat::Sat) = checked(&mut trial, &slice(0, budget), &query, alt)
             {
-                *session = trial;
-                return Ok(CheckSat::Sat);
+                for query in queries {
+                    match checked(&mut trial, &slice(0, budget), &query, alt) {
+                        Ok(CheckSat::Sat) => {
+                            *session = trial;
+                            return Ok(CheckSat::Sat);
+                        }
+                        Ok(CheckSat::Unknown(_)) => {}
+                        Ok(CheckSat::Unsat) | Err(_) => break,
+                    }
+                }
             }
             return checked(session, &slice(0, budget), &task.body, alt);
         }
@@ -2321,7 +2328,7 @@ fn model_confirms(session: &mut Session, assumptions: &str, body: &str) -> bool 
 /// A counterexample to a universal can name the violating integer. Keep
 /// every guard in the body. Only descend through positive positions in
 /// the goal, so falsifying the instance implies falsifying the goal.
-fn indexed_violation(task: &VcTask) -> Option<String> {
+fn indexed_violation(task: &VcTask) -> Option<[String; 2]> {
     use crate::decode::format_sexp;
     use Sexp::{Atom, List};
 
@@ -2357,7 +2364,13 @@ fn indexed_violation(task: &VcTask) -> Option<String> {
     if !rest.is_empty() || format_sexp(&term) != goal || !instantiate(&mut term) {
         return None;
     }
-    Some(format!("{prefix}\n(declare-const {INDEX} Int)\n(assert (not {}))\n", format_sexp(&term)))
+    let query =
+        format!("{prefix}\n(declare-const {INDEX} Int)\n(assert (not {}))\n", format_sexp(&term));
+    // If Z3 cannot validate the unconstrained index, try the first
+    // position of a sequence. The domain guard still decides whether
+    // zero is eligible. This restriction cannot discharge the goal.
+    let first = format!("{query}(assert (= {INDEX} 0))\n");
+    Some([query, first])
 }
 
 /// The final assertion of an action evaluation check is the negated
@@ -2927,6 +2940,43 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
                 assert!(f.cti.pre.is_none(), "impossible short overflow: {:?}", f.cti.pre);
             }
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn completing_a_search_can_leave_a_removable_entry() {
+        let source = include_str!("../../../specs/ddmin.spock");
+        let program =
+            spock_types::load_all("ddmin.spock", source, Some("ddmin_stateful")).expect("DDMin");
+        let options = ProveOptions {
+            timeout: Duration::from_secs(1),
+            no_cache: true,
+            workers: 1,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label == "ConcreteState::complement_miss preserves ConcreteState::one_minimal"
+        });
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            matches!(results.as_slice(), [VcResult::Failed(f)]
+                if f.kind == ObligationKind::StepInductive && f.cti.pre.is_some() && f.cti.post.is_some()),
+            "expected a decoded counterexample, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>()
+        );
     }
 
     #[cfg(not(target_family = "wasm"))]

@@ -56,6 +56,43 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn a_witness_must_satisfy_the_lower_bound_of_the_search() {
+    let source = r#"
+fn has(xs: Seq<Int>, value: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == value }
+}
+struct State { data: Seq<Int>, active: Bool }
+impl State {
+    action init() -> State { State { data: [0, 1], active: false } }
+    action start(self) -> State {
+        require self.data.len() >= 2 && has(self.data, 0) && has(self.data, 1);
+        Self { ..self, active: true }
+    }
+    fn positive(self) -> Bool { !self.active || all i in 1..self.data.len() { i > 0 } }
+    fn absent(self) -> Bool { !self.active || all i in 1..self.data.len() { !has(self.data, i) } }
+}
+model good {
+    init = State::init;
+    next = State::start;
+    invariants = [State::positive];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::absent]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::absent")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn a_later_position_can_refute_a_quantified_sequence_invariant() {
     let source = r#"
 fn has(xs: Seq<Int>, value: Int) -> Bool {
