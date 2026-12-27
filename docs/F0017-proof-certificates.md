@@ -407,6 +407,8 @@ For a helper that returns its sequence once the length meets a target and otherw
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
+Experimental SMT counts a named integer set defined by a literal or range with concrete integer operands just as it counts the definition inline. Duplicate elements count once. The original range materialization check still applies.
+
 Experimental SMT expands sequence comprehensions over constant integer ranges and sequence literals in iteration order. Each literal retains its duplicates. A filter guards evaluation of the output expression, while the domain is checked before filtering. Expansion stops with an unsupported result above 4096 total binder assignments across all prefixes.
 
 Experimental SMT represents unsigned scalar state fields at their declared bit width. For integer conversions it checks that the operand fits before conversion. For checked addition it verifies that the unsigned result is at least the first operand. Wrapping addition uses modular arithmetic. Other fixed-width operations, signed types and programs combining these fields with collections or tuples remain unsupported.
