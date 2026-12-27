@@ -111,6 +111,22 @@ def main(binary: Path, sets_only: bool = False) -> None:
     all_sizes = prove(commit, "three_rms", "RM")
     need(all_sizes["scope"] == "every" and all_sizes["varying"][0]["anchor"] == "3", all_sizes)
     need(all_sizes["method"] == "symbolic-preservation", all_sizes)
+    vouchers = SPECS / "voucher_life_cycle.spock"
+    voucher = prove(vouchers, "three_vouchers", "Voucher")
+    need(voucher["scope"] == "every" and voucher["method"] == "cutoff-enumeration", voucher)
+    need(voucher["varying"][0]["anchor"] == "3" and voucher["varying"][0]["domain"] == "1..", voucher)
+    need(set(voucher["checked"]) == {"fault freedom", "State::consistent"} and not voucher["omissions"], voucher)
+    need(voucher["result"]["cpu_seconds"] <= 600 and voucher["result"]["peak_mb"] <= 8000, voucher)
+    with tempfile.TemporaryDirectory() as temp:
+        # Leave the invariant alone and give cancellation the wrong final state.
+        source = Path(temp) / "cancel.spock"
+        source.write_text(vouchers.read_text().replace("update(v, Cancelled)", "update(v, Phantom)"))
+        check = subprocess.run([binary, "check", source, "--model", "three_vouchers", "--json", "--no-cache"],
+                               capture_output=True, text=True)
+        witness = json.loads(check.stdout)
+        need(check.returncode == 1 and witness["outcome"] == {"kind": "invariant", "name": "State::consistent"}, witness)
+        failed = prove(source, "three_vouchers", "Voucher", exit_code=15)
+        need(not failed["checked"] and "not preserved by a step" in failed["result"]["reason"], failed)
     for name in ("asynch_interface", "channel"):
         wire = prove(SPECS / f"{name}.spock", "three_data", "Data")
         need(wire["scope"] == "every" and wire["method"] == "symbolic-preservation", wire)

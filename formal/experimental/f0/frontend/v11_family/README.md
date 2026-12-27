@@ -138,6 +138,21 @@ All of this is proved once, for any program. The command only writes down the pr
 kernel checks both. If there is no proof, it says why: with how many atoms the invariants are not preserved, or that no fixed number is enough. A
 refusal is no counterexample, since the small state may be unreachable. `family_breaks` replays a real trace, if today's search finds one.
 
+### Matching a local enum
+
+A view keeps the constructor tag of an enum with no payloads. For an expression
+such as `match self.vlc_state[v]`, the checker infers the shape of the value and
+checks each arm against the same result shape. Only unguarded tags and wildcards
+are allowed here. `arms_rel` follows the evaluator in source order. The same
+arm runs in both states, or both evaluations report a gap. A gap still fails
+the safety check.
+
+In `voucher_life_cycle::three_vouchers`, one voucher witnesses a failure of
+`consistent`. A step acts on one voucher, so the bound is two. The published
+model disables deadlock checking. The controls also match inside a map update
+in `lights.spock` and replay a cancellation after excluding it from the
+`Done` arm of a copy of the invariant.
+
 ## The proof by an inductive invariant
 
     family_symbolic p "graph.json" "model" "T"

@@ -525,6 +525,20 @@ example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three
     family.refused("NeedsTwo", family.read("needsTwo", "three", "RM"), "(kernel) application type mismatch")
 
 
+def enum_controls(family: Family) -> None:
+    """Check a match in an update, then break one arm of the published invariant."""
+    family.graph("lights", HERE / "controls/lights.spock")
+    family.proved("Lights", family.safe("lights", "pair", "Lamp") + stated("lights", "pair", "Lamp"),
+                  ["lights.every", "lights.source"])
+    model, kind = "three_vouchers", "Voucher"
+    family.changed("voided", (ROOT / "spock/specs/voucher_life_cycle.spock").read_text(),
+                   "Done => self.v_state[v] in {Redeemed, Cancelled}", "Done => self.v_state[v] == Redeemed")
+    family.refused("Voided", family.safe("voided", model, kind), "the invariants are not preserved by a step that involves 1 atom")
+    breaks = family.read("voided", model, kind) + f'family_breaks voided "voided.json" "{model}"\n'
+    ran = family.proved("VoidedTrace", breaks + "#check @voided.broken\n", ["voided.broken"])
+    need("Outcome.violation" in ran.log and "Failure.predicateFalse 0" in ran.log, ran.log[:2000])
+
+
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
     family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
@@ -533,12 +547,6 @@ def linker_controls(family: Family) -> None:
     family.graph("entry", HERE / "controls/entry.spock")
     entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
     need(entry.code == 0, entry.log[:4000])
-    # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
-    # Check the reader's conditional result, leaving safety as a hypothesis.
-    family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))
-    text = family.read("voucher", "three_vouchers", "Voucher")
-    family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
-                  [f"voucher.{p}" for p in READ])
     # Temporal built-ins must stay unshadowed for every fresh list of clients.
     family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
     family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
@@ -710,6 +718,7 @@ def main() -> None:
 
     assumption_controls(family)
     linker_controls(family)
+    enum_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
         try:
