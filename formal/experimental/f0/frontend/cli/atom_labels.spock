@@ -1,0 +1,20 @@
+type Node;
+const allowed: Set<Node>;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn labelled(self) -> Bool { self.n < allowed.len() }
+}
+
+model labelled_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::labelled];
+    type Node = {a, b, c};
+    const allowed = {a, b};
+}
+model labelled_bad { ..labelled_ok; next = State::jump; }

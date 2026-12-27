@@ -1,0 +1,119 @@
+type Item = Empty | Value(Int);
+type Slot = Missing | Entry { key: Int, value: Int };
+type Level = Low | High;
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn constructed(self) -> Bool { let item = Value(self.n); item != Value(2) }
+    fn branched(self) -> Bool { match self.n { 0 => true, x if x == 1 => true, _ => false } }
+    fn bound(self) -> Bool { match self.n { x => x + 1 <= 2 } }
+
+    fn variant(self) -> Bool {
+        let item = if self.n == 2 { Empty } else { Value(self.n) };
+        match item { Empty => false, Value(_) => true }
+    }
+    fn destructured(self) -> Bool { match self { State { n: x } => x <= 1 } }
+    fn boolean_arm(self) -> Bool { match self.n == 2 { true => false, false => true } }
+
+    fn named(self) -> Bool {
+        let item = Entry { key: 1, value: self.n };
+        match item { Entry { value: x, key: k } => x <= k, Missing => false }
+    }
+    fn alternative(self) -> Bool { match self.n { 0 | 1 => true, _ => false } }
+
+    fn path_arm(self) -> Bool {
+        let level = if self.n == 2 { High } else { Low };
+        match level { Level::Low => true, Level::High => false }
+    }
+    fn positional(self) -> Bool { match Value(self.n) { Value(x) => x <= 1, Empty => false } }
+    fn unpacked(self) -> Bool { match (1, self.n) { (a, b) => b <= a } }
+    fn fallback(self) -> Bool { match self.n { 0 => true, 1 => true, _ => false } }
+}
+
+model constructed_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::constructed];
+}
+model constructed_bad { ..constructed_ok; next = State::jump; }
+
+model branched_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::branched];
+}
+model branched_bad { ..branched_ok; next = State::jump; }
+
+model bound_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::bound];
+}
+model bound_bad { ..bound_ok; next = State::jump; }
+
+model variant_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::variant];
+}
+model variant_bad { ..variant_ok; next = State::jump; }
+
+model destructured_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::destructured];
+}
+model destructured_bad { ..destructured_ok; next = State::jump; }
+
+model boolean_arm_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::boolean_arm];
+}
+model boolean_arm_bad { ..boolean_arm_ok; next = State::jump; }
+
+model named_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::named];
+}
+model named_bad { ..named_ok; next = State::jump; }
+
+model alternative_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::alternative];
+}
+model alternative_bad { ..alternative_ok; next = State::jump; }
+
+model path_arm_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::path_arm];
+}
+model path_arm_bad { ..path_arm_ok; next = State::jump; }
+
+model positional_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::positional];
+}
+model positional_bad { ..positional_ok; next = State::jump; }
+
+model unpacked_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::unpacked];
+}
+model unpacked_bad { ..unpacked_ok; next = State::jump; }
+
+model fallback_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::fallback];
+}
+model fallback_bad { ..fallback_ok; next = State::jump; }
