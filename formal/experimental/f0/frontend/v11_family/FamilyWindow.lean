@@ -190,6 +190,11 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
         | some (.set .atom) => some (cardWidth cap)
         | _ => none
       | _ => none
+    | .op (.rel .lt) [.op .len [a], .lit (.int (.ofNat (cap + 1)))] => match n with
+      | m + 1 => match inf m Γ a with
+        | some (.set .atom) => some (cardWidth cap)
+        | _ => none
+      | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
     | .ite c a b => match wid fs n Γ c, wid fs n Γ a, wid fs n Γ b with
       | some c, some a, some b => some (widIte c a b)
@@ -622,8 +627,10 @@ private theorem empty_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Co
     cases xs <;> rfl
   | _ => rfl
 
-private theorem size_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Core) (cap : Nat) :
-    eval p (k + 2) env (fill M (.op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))])) =
+private theorem size_eval {o : F0.V11.Rel} {rhs cap : Nat}
+    (cmp : ∀ n : Nat, rel o (.ofNat n) (.ofNat rhs) = decide (n ≤ cap))
+    (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Core) :
+    eval p (k + 2) env (fill M (.op (.rel o) [.op .len [a], .lit (.int (.ofNat rhs))])) =
       (eval p k env (fill M a)).bind (atMost cap) := by
   have len : (interp p (k + 1)).ev env (.op .len [fill M a]) =
       (eval p k env (fill M a)).bind fun v => apply .len [v] := by
@@ -636,16 +643,28 @@ private theorem size_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Cor
   | ok v =>
     cases v <;> try rfl
     rename_i xs
-    change Res.ok (V.bool (ile (.ofNat xs.length) (.ofNat cap))) = .ok (.bool (decide (xs.length ≤ cap)))
-    simp only [ile, icmp]
-    cases h : ncmp xs.length cap
-    · have := ncmp_lt.mp h; simp; omega
-    · have := ncmp_eq.mp h; simp; omega
-    · have swap := ncmp_swap xs.length cap
-      rw [h] at swap
-      have := ncmp_lt.mp swap.symm
-      simp; omega
+    exact congrArg (fun b => Res.ok (V.bool b)) (cmp xs.length)
   | _ => rfl
+
+private theorem size_le (cap n : Nat) :
+    rel .le (.ofNat n) (.ofNat cap) = decide (n ≤ cap) := by
+  simp only [rel, ile, icmp]
+  cases h : ncmp n cap
+  · have := ncmp_lt.mp h; simp; omega
+  · have := ncmp_eq.mp h; simp; omega
+  · have swap := ncmp_swap n cap
+    rw [h] at swap
+    have := ncmp_lt.mp swap.symm
+    simp; omega
+
+private theorem size_lt (cap n : Nat) :
+    rel .lt (.ofNat n) (.ofNat (cap + 1)) = decide (n ≤ cap) := by
+  simp only [rel, ilt, icmp]
+  by_cases h : n ≤ cap
+  · rw [ncmp_lt.mpr (show n < cap + 1 by omega)]
+    simp [h]
+  · have ne : ncmp n (cap + 1) ≠ .lt := fun eq => h (Nat.le_of_lt_succ (ncmp_lt.mp eq))
+    cases hcmp : ncmp n (cap + 1) <;> simp_all
 
 /-- Any retained owner refutes emptiness. Failures need at most the first
 worker where a row could not be evaluated. -/
@@ -734,7 +753,16 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       rename_i info
       intro k le env
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
-      simp only [size_eval]
+      simp only [size_eval (size_le cap)]
+      exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
+        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+    · rename_i a cap
+      split at h <;> try cases h
+      split at h <;> cases h
+      rename_i info
+      intro k le env
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 2 := ⟨k - 2, by omega⟩
+      simp only [size_eval (size_lt cap)]
       exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
         fun _ _ W R => inf_rel W info k (by omega) _ _ R
     · rename_i a

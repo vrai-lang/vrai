@@ -251,9 +251,11 @@ For a set of the varying type, restriction keeps a subset of the old
 members. Lean checks that every member belongs to the domain and occurs
 once, including when a literal chooses the same member twice. A true
 `s.len() <= k` then stays true on every view. A false one stays false
-on any view keeping the first `k + 1` members. The check uses the same
-argument with zero for `s.is_empty()`. It needs a literal nonnegative
-bound and a set whose shape follows from a variable, field or map lookup.
+on any view keeping the first `k + 1` members. For a positive literal
+`m`, Lean checks that `s.len() < m` gives the same result as a limit
+of `m - 1`, including when evaluation fails. The check uses a limit of
+zero for `s.is_empty()`. It needs a literal nonnegative bound and a
+set whose shape follows from a variable, field or map lookup.
 
 In `consensus::three_values`, a transition chooses one value. Two values
 would witness a failure of the author's `inv`, giving a cutoff of three.

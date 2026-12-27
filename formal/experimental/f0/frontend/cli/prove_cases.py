@@ -211,12 +211,23 @@ def main(binary: Path, group: str = "") -> None:
 
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "choices.spock"
+        # The strict guard admits the first choice. The strict invariant excludes two.
+        strict = consensus.read_text().replace("self.chosen.is_empty()", "self.chosen.len() < 1")
+        strict = strict.replace("self.chosen.len() <= 1", "self.chosen.len() < 2")
+        source.write_text(strict)
+        single = prove(source, "three_values", "Value")
+        need(single["checked"] == votes["checked"] and not single["omissions"], single)
+        need(single["result"]["detail"] == result["detail"], single)
+        need(single["result"]["cpu_seconds"] <= 600 and single["result"]["peak_mb"] <= 8000, single)
         # A repeated member and two independent choices. At one atom all three alias.
         pair = consensus.read_text().replace("State { chosen: {v} }",
                                              "any w: Value { State { chosen: {v, w, v} } }")
         source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() <= 2"))
         allowed = prove(source, "three_values", "Value")
         need(allowed["result"]["detail"] == "cutoff-enumeration (bound=5)", allowed)
+        source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() < 2"))
+        strict_refusal = prove(source, "three_values", "Value", exit_code=15)
+        need(strict_refusal["scope"] == "every" and not strict_refusal["checked"], strict_refusal)
         source.write_text(pair)
         run = subprocess.run([binary, "check", source, "--model", "three_values", "--json", "--no-cache"],
                              capture_output=True, text=True, timeout=60)

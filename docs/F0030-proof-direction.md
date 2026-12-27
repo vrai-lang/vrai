@@ -238,7 +238,9 @@ It also checks an [identity comprehension](../formal/experimental/f0/frontend/v1
 over a fixed tool type as the number of workshops varies.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
-keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
+keeps `k + 1` members to witness a failed limit of `k`. A failed strict
+comparison `s.len() < m` with a positive literal needs `m` members.
+In `consensus::three_values`,
 `--vary Value` covers fault freedom and the declared `inv` at all positive
 sizes. The `live` model still has temporal and fairness settings outside
 this safety proof. The CLI recipe `prove-sets` exercises both requests.
