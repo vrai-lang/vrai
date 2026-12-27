@@ -856,6 +856,13 @@ position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
 tries finite quantifier expansion independently for each open formula.
 
+The experimental f0 ranking reader accepts a single `ranking(...)`, a
+single property path and a single `weakly_fair(...)` with or without
+the outer brackets on each setting. The proof still needs one weakly
+fair helper and one unguarded level. [The countdown exercise](../formal/experimental/f0/frontend/cli/exercises/ranking_settings.py)
+checks the same source positions in both spellings and a helper that
+stops before the goal.
+
 A function returning `Fairness` in that list asks for a proof. Only the
 model's `fairness` setting can restrict the behaviors under consideration.
 Spock's weak fairness formula asks for infinitely many disabled states or
