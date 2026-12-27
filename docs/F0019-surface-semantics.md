@@ -585,6 +585,12 @@ as a value or match pattern exactly when it has no fields. The declarations
 `A`, `A()` and `A {}` all meet that test. A constructor with fields still
 requires its payload syntax.
 
+The experimental module linker keeps every owner of a fieldless constructor.
+Two variants in the same file may share a name such as `On`. A qualified
+path or the expected field type selects the owner. Without either, the
+linker refuses the ambiguous name. Repeating it within one variant is
+still a duplicate declaration.
+
 The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
 evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
