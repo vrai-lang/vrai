@@ -405,6 +405,8 @@ Both routes can inline a helper whose outer conditional compares a bounded integ
 
 For a set of at most eight concrete atoms or a constant inclusive range of at most eight elements, a helper can also test for emptiness, choose a member unconditionally in the nonempty arm and remove that member before recurring. Each successful removal decreases the upper bound by one. The encoder keeps the actual emptiness test until the bound reaches zero. A declared integer range alone does not establish the bound.
 
+For recursive predicates beginning with an equality on a parameter followed by a disjunction, the experimental encoder can also propagate the upper bound through a quantifier over an exclusive integer range ending at that parameter. Each recursive call must lower the upper bound, which must stay in −8 through 8. An empty range still incurs its evaluation checks. Other quantifiers retain their ordinary short-circuit obligations.
+
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**

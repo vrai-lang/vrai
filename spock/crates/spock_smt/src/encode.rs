@@ -2911,6 +2911,7 @@ enum ValOrigin {
 
 #[derive(Clone, Copy)]
 enum Countdown {
+    Quantified { function: FnId, param: LocalId, upper: i64 },
     Integer { function: FnId, lo: i64, hi: i64 },
     Set { function: FnId, max_size: usize },
 }
@@ -4105,6 +4106,25 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     };
                     return self.expr(&nested);
                 }
+                // The exclusive domain lo..n puts each binder strictly below
+                // the current argument. Stop only when no element can exist,
+                // still checking materialization of the range itself.
+                let smaller = if let Some(Countdown::Quantified { param, upper, .. }) =
+                    self.countdown
+                    && let [(_, Domain::Set(set))] = binders.as_slice()
+                    && let ExprKind::Builtin(Builtin::RangeSetExcl, args) = &set.kind
+                    && let [lo, hi] = args.as_slice()
+                    && matches!(hi.kind, ExprKind::Local(id) if id == param)
+                    && let Some(lower) = self.eval_const_int(lo)
+                {
+                    if lower >= upper {
+                        self.materialize_range(Builtin::RangeSetExcl, args)?;
+                        return Ok((!*exists).to_string());
+                    }
+                    Some((lower, upper - 1))
+                } else {
+                    None
+                };
                 let mut decls = Vec::with_capacity(binders.len());
                 let mut bnames = Vec::with_capacity(binders.len());
                 let mut btys = Vec::with_capacity(binders.len());
@@ -4118,7 +4138,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     let bty = self.locals[lid.index()].ty;
                     let bsort = self.enc.sort(bty);
                     let dom_tok = self.domain_binds_typeok(*lid, dom);
-                    let dom_bounds = self.domain_int_bounds(dom);
+                    let dom_bounds = smaller.or_else(|| self.domain_int_bounds(dom));
                     self.scope.push(ScopeFrame::Bound(bname.clone(), bsort.clone()));
                     let c = self.in_domain(&bname, bty, dom);
                     let c = match c {
@@ -6288,6 +6308,31 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             return None;
         }
         let f = &self.enc.p.fns[fid.index()];
+        // A recursive predicate can descend through a quantified variable.
+        // Keep the whole predicate (including its actual base test). Every
+        // expansion must strictly lower the upper bound of the argument.
+        if let ExprKind::Binary(BinOp::Or, test, _) = &f.body.kind
+            && let ExprKind::Binary(BinOp::Eq, lhs, _) = &test.kind
+            && let ExprKind::Local(param) = lhs.kind
+        {
+            let arg = args.get(param.index())?;
+            let upper = match arg.kind {
+                ExprKind::Local(id) => self.local_bounds.get(&id)?.1,
+                _ => self.eval_const_int(arg)?,
+            };
+            if !(-8..=8).contains(&upper) {
+                return None;
+            }
+            if let Some(active) = self.countdown {
+                let Countdown::Quantified { function, upper: previous, .. } = active else {
+                    return None;
+                };
+                if function != fid || upper >= previous {
+                    return None;
+                }
+            }
+            return Some((Countdown::Quantified { function: fid, param, upper }, &f.body));
+        }
         let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
         let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &cond.kind else { return None };
         if let ExprKind::Builtin(Builtin::Len, xs) = &lhs.kind
