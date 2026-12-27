@@ -8,6 +8,8 @@ EXERCISES = {
     "BinaryOp.Mul": ("values", "square", "Squaring 0 and 1 preserves them. Squaring 2 gives 4."),
     "BinaryOp.Div": ("values", "half", "Integer halves of 0 and 1 are zero. The half of 2 is one."),
     "BinaryOp.Rem": ("values", "residue", "0 and 1 equal their residues modulo two. 2 has residue zero."),
+    "ExprKind.BitVec": ("fixed", "offset", "Adding the signed minimum to 0 and 1 gives at most -127. At 2 the sum is -126."),
+    "PatternKind.BitVec": ("fixed", "endpoints", "The signed patterns match -128 and -127. At 2 the value -126 falls through."),
     "PatternKind.Int": ("values", "matched", "0 and 1 match distinct integer arms. 2 falls through."),
     "ExprKind.MapOf": ("tuple_map", "mapped", "At key (1, 3) the value is 1 or 2 on the toggle and 3 on the jump."),
     "Type.Tuple": ("values", "paired", "Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2."),
