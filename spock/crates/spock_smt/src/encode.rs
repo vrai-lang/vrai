@@ -5585,6 +5585,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let Type::Map(kt, vt) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 let cv = self.enc.canon(vt).0;
                 let dom_tok = self.domain_binds_typeok(*local, domain);
+                if !self.enc.standard_smt
+                    && matches!(domain.as_ref(), Domain::Type(t) if *t == kt)
+                    && let Some(index) = self.record_index(*local, kt, value)?
+                {
+                    return Ok(index);
+                }
                 // Small finite types and literal ranges admit a store chain.
                 // In particular, Z3 can check TypeOK of these maps at init
                 // where equalities on nested array lambdas return unknown.
@@ -5819,6 +5825,60 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 Ok(smt_or(&disj))
             }
         }
+    }
+
+    /// Index a set of records by one field, projecting all remaining fields
+    /// into tuples. Each (key, tuple) has exactly one inverse record, even
+    /// outside the source subranges. Membership therefore needs no search.
+    fn record_index(
+        &mut self,
+        key: LocalId,
+        key_ty: Ty,
+        value: &Expr,
+    ) -> Result<Option<String>, EncodeError> {
+        let p = self.enc.p;
+        let Type::Def(key_id) = p.tys[key_ty.index()] else { return Ok(None) };
+        let TypeDefKind::Atoms(atoms) = &p.types[key_id.index()].kind else { return Ok(None) };
+        let ExprKind::SetOf { binders, filter: Some(test), value: tuple } = &value.kind else {
+            return Ok(None);
+        };
+        let [(row, Domain::Set(rows))] = binders.as_slice() else { return Ok(None) };
+        let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &test.kind else { return Ok(None) };
+        let ExprKind::Tuple(parts) = &tuple.kind else { return Ok(None) };
+        let Type::Def(id) = p.tys[self.locals[row.index()].ty.index()] else { return Ok(None) };
+        let TypeDefKind::Struct(fields) = &p.types[id.index()].kind else { return Ok(None) };
+        // Only direct reads of a local's set are total and independent of
+        // the key here. Leave computed domains and filters to the normal
+        // eager evaluation checks.
+        if atoms.is_empty()
+            || atoms.len() > 32
+            || fields.len() != parts.len() + 1
+            || !matches!(&rows.kind, ExprKind::Field(s, _) if matches!(s.kind, ExprKind::Local(_)))
+            || !matches!(rhs.kind, ExprKind::Local(k) if k == key)
+        {
+            return Ok(None);
+        }
+        let k = self.enc.fresh("key");
+        let e = self.enc.fresh("item");
+        let ct = self.enc.canon(tuple.ty).0;
+        let mut args = vec![String::new(); fields.len()];
+        for (i, expr) in std::iter::once(lhs.as_ref()).chain(parts).enumerate() {
+            let ExprKind::Field(base, fi) = &expr.kind else { return Ok(None) };
+            let Some(slot) = args.get_mut(*fi as usize) else { return Ok(None) };
+            if !slot.is_empty() || !matches!(base.kind, ExprKind::Local(l) if l == *row) {
+                return Ok(None);
+            }
+            *slot = if i == 0 { k.clone() } else { format!("(tup_{ct}_{} {e})", i - 1) };
+        }
+        self.checked_domain_size(key_ty)?;
+        let source = self.expr(rows)?;
+        let cv = self.enc.canon(value.ty).0;
+        let tuple_sort = self.enc.sort(tuple.ty);
+        let member = format!("(select {source} (mk_T_{} {}))", id.0, args.join(" "));
+        Ok(Some(format!(
+            "(lambda (({k} T_{})) (OptSome_{cv} (lambda (({e} {tuple_sort})) {member})))",
+            key_id.0
+        )))
     }
 
     /// Emits evaluation well-definedness and `choose`-witness checks over ALL elements of a
