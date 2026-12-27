@@ -165,7 +165,7 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
     | .lit (.bool false) => some ⟨none, some 0, 0⟩
     | .op .isEmpty [a] => match inf n Γ a with
       | some (.set .atom) => some (cardWidth 0)
-      | _ => none
+      | _ => if chk (n + 1) Γ (.op .isEmpty [a]) .bool then some ⟨some 0, some 0, 0⟩ else none
     | .op (.rel .le) [.op .len [a], .lit (.int (.ofNat cap))] => match n with
       | m + 1 => match inf m Γ a with
         | some (.set .atom) => some (cardWidth cap)
@@ -447,7 +447,7 @@ private theorem card_seen {N Γ env cap} {v : Res V} {g : List Nat → List V �
   | ok v =>
     by_cases good : ∃ xs, v = .list xs ∧ ValidSet N .atom xs
     · obtain ⟨xs, rfl, valid⟩ := good
-      obtain ⟨nd, domain⟩ := valid rfl
+      obtain ⟨nd, domain⟩ := valid.1 rfl
       by_cases fit : xs.length ≤ cap
       · simp only [Res.bind, atMost, decide_eq_true fit]
         refine Seen.always (k := 0) fun is env' W R => ?_
@@ -459,9 +459,9 @@ private theorem card_seen {N Γ env cap} {v : Res V} {g : List Nat → List V �
           cases e
           have sub : ys.length ≤ xs.length := by
             refine count_images (fun y x => Rel N is .atom x y)
-              (fun a b => (rel_eq W rfl a b).mp rfl) (vy rfl).1 ?_
+              (fun a b => (rel_eq W rfl a b).mp rfl) (vy.1 rfl).1 ?_
             intro y hy
-            obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ((vy rfl).2 y hy)
+            obtain ⟨j, hj, rfl⟩ := List.mem_map.mp ((vy.1 rfl).2 y hy)
             have hj := List.mem_range.mp hj
             have r : Rel N is .atom (atomV is[j]) (atomV j) := ⟨j, _, List.getElem?_eq_getElem hj, rfl, rfl⟩
             exact ⟨_, (mem _ _ r).mpr hy, r⟩
@@ -539,6 +539,17 @@ private theorem size_eval (p : Prog) (k : Nat) (env : List V) (M : Nat) (a : Cor
       simp; omega
   | _ => rfl
 
+private theorem chk_shows {n Γ e} (c : chk n Γ e .bool = true) :
+    Shows P N Γ n e ⟨some 0, some 0, 0⟩ := by
+  intro k le env
+  have : Wd.lim ⟨some 0, some 0, 0⟩ (eval (P N) k env (fill N e)) = some 0 := by
+    rcases three (eval (P N) k env (fill N e)) with e | e | ⟨e, _⟩
+    · rw [e]; rfl
+    · rw [e]; rfl
+    · exact e _
+  rw [this]
+  exact .always fun is env' W R => chk_rel W c k le env env' R
+
 theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Shows P N Γ n e w
   | 0, _, _, _, h => by cases h
   | n + 1, Γ, e, w, h => by
@@ -553,13 +564,16 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
       exact Seen.always (k := 0) fun _ _ _ _ => ⟨false, rfl, rfl⟩
     · rename_i a
-      split at h <;> cases h
-      rename_i info
-      intro k le env
-      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
-      simp only [empty_eval]
-      exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
-        fun _ _ W R => inf_rel W info k (by omega) _ _ R
+      split at h
+      · cases h
+        rename_i info
+        intro k le env
+        obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+        simp only [empty_eval]
+        exact card_seen (g := fun is env' => eval (P is.length) k env' (fill is.length a))
+          fun _ _ W R => inf_rel W info k (by omega) _ _ R
+      · split at h <;> cases h
+        exact chk_shows (by assumption)
     · rename_i a cap
       split at h <;> try cases h
       split at h <;> cases h
@@ -641,15 +655,7 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         generalize evals (eval (P is.length) k env') (fills is.length es) = r' at args ⊢
         cases r' <;> first | exact args.elim | trivial
     · split at h <;> cases h
-      rename_i c
-      intro k le env
-      have : Wd.lim ⟨some 0, some 0, 0⟩ (eval (P N) k env (fill N e)) = some 0 := by
-        rcases three (eval (P N) k env (fill N e)) with e | e | ⟨e, _⟩
-        · rw [e]; rfl
-        · rw [e]; rfl
-        · exact e _
-      rw [this]
-      exact .always fun is env' W R => chk_rel W c k le env env' R
+      exact chk_shows (by assumption)
 end
 
 end F0.V11.Family
