@@ -1,0 +1,32 @@
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+
+    fn closed_interval(self) -> Bool { (0..=self.n) == {0, self.n} }
+    fn open_end(self) -> Bool { (0..self.n).len() <= 1 }
+    fn assignments(self) -> Bool { maps(0..self.n, {false, true}).len() <= 2 }
+}
+
+model closed_interval_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::closed_interval];
+}
+model closed_interval_bad { ..closed_interval_ok; next = State::jump; }
+
+model open_end_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::open_end];
+}
+model open_end_bad { ..open_end_ok; next = State::jump; }
+
+model assignments_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::assignments];
+}
+model assignments_bad { ..assignments_ok; next = State::jump; }
