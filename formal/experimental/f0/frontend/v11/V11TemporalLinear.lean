@@ -110,11 +110,11 @@ structure Space where
   number : Std.TreeMap V Nat V.cmp
   next : Out
 
-def spaceOf (c : TemporalContext) (all : List V) : Option Space := do
+def spaceOf (c : TemporalContext) (all : List V) (step : V → List V := legal.steps c.base) : Option Space := do
   let sorted := (all.foldl (fun m v => m.insert v 0) (∅ : Std.TreeMap V Nat V.cmp)).toList.map (·.1)
   let number := sorted.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
   let next ← sorted.mapM fun v => do
-    let ws ← (v :: legal.steps c.base v).mapM (number.get? ·)
+    let ws ← (v :: step v).mapM (number.get? ·)
     -- A failed action cannot satisfy answered. Reject it here, while computing its marks.
     let moves ← c.fairness.clauses.mapM fun k => do
       let .ok xs := c.fairness.changes k v | none
@@ -371,8 +371,8 @@ private def expand (s q : Space) (proof : Proof) : Proof :=
 
 /-- For a response, stop the component walk at the reply. Restore all
 steps for the quotient and check the body from every class. -/
-def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
-    (part : Form Nat) (limit : Nat) : Option Proof := do
+def responseProduct (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
+    (part : Form Nat) (limit : Nat) : Option (Nat × Proof) := do
   let goal ← match part with
     | .leadsTo p q => do guard (p.still && q.still); pure q
     | .always (.eventually q) => do guard q.still; pure q
@@ -384,7 +384,11 @@ def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : Judged
   let one := { j with form := part }
   let q ← quotient s labels one limit
   let p ← judge c { q with next := q.next.map combineMarks } ways one body q.states.toList
-  pure (expand s q p)
+  pure (q.states.size, expand s q p)
+
+def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
+    (part : Form Nat) (limit : Nat) : Option Proof :=
+  (responseProduct c s ways j part limit).map Prod.snd
 
 /-- Only the quotient enters the bounded search. Expand its node assignment for
     statewise replay, where the kernel recomputes the arcs at every concrete state.
