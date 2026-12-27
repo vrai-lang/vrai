@@ -1150,8 +1150,9 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       let least := requiredArcs j.form reached
       if recurring && least > 0 && j.form.conjuncts.length > 1 then
         if let some (space, paths) := found then
-          let proof := suffixProof c.temporal space paths j false <|> do
-            guard responses
+          -- A recurrence has its own goal to group by, even without a
+          -- leads_to sibling. Replay still checks every concrete step.
+          let proof := suffixProof c.temporal space paths j false <|>
             suffixProof c.temporal space paths j true
           if let some proof := proof then
             proofs := proofs ++ [(j.at_, proof)]

@@ -638,6 +638,9 @@ concrete step. All products for one property together must fit the 1,250-arc lim
 search takes at most 512 input states. See `bound_properties` in `just exercise-some`.
 
 For a one-state response the experimental selector can also group states before searching.
+On closures within the search bound this fallback also applies to a conjunction
+of recurring visits, even when no response is requested. Each visit supplies
+its own goal. See `recurring_visits` in `just exercise-some`.
 It stops at the reply predicate, then labels the remaining components by the fairness clause
 a run would miss if it stayed there. States in the same class agree on the label and every atom
 of the conjunct. Search includes steps from all class members and takes the union of the fairness
