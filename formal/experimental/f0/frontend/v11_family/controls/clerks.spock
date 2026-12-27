@@ -25,6 +25,10 @@ impl State {
     fn vacant(self) -> Bool {
         exists d: Desk { self.empty(d) }
     }
+
+    fn cleared(self) -> Bool {
+        all d: Desk { self.empty(d) }
+    }
 }
 
 model clerks {
@@ -33,4 +37,12 @@ model clerks {
     init = State::init;
     next = State::next;
     invariants = [State::vacant];
+}
+
+model office {
+    type Worker = {first, second};
+    type Desk = {north, south, east, west, inside, outside, lobby};
+    init = State::init;
+    next = State::next;
+    invariants = [State::cleared];
 }

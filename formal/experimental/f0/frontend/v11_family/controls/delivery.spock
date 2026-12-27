@@ -1,0 +1,42 @@
+// Each completed delivery leaves a notice addressed to its recipient.
+type Recipient;
+
+type Notice =
+    | Delivered { priority: Bool, to: Recipient }
+    | Closed
+
+struct State {
+    notices: Set<Notice>,
+    done: Map<Recipient, 0..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State { notices: {}, done: {r -> 0 for r: Recipient} }
+    }
+
+    action deliver(self, r: Recipient) -> State {
+        Self {
+            ..self,
+            notices: self.notices | {Delivered { priority: true, to: r }},
+            done: self.done.update(r, 1),
+        }
+    }
+
+    action next(self) -> State {
+        any r: Recipient { self.deliver(r) }
+    }
+
+    fn recorded(self) -> Bool {
+        all r: Recipient {
+            self.done[r] == 1 ==> Delivered { priority: true, to: r } in self.notices
+        }
+    }
+}
+
+model delivery {
+    type Recipient = {upstairs, downstairs};
+    init = State::init;
+    next = State::next;
+    invariants = [State::recorded];
+}

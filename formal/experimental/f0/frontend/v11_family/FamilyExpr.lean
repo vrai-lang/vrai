@@ -596,7 +596,7 @@ theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem 
   rw [Bool.eq_iff_iff, mem_iff, mem_iff]
   exact h
 
-theorem ValidSet.filter {k s xs} (h : ValidSet k s xs) (p : V → Bool) :
+private theorem ValidSet.filter {k s xs} (h : ValidSet k s xs) (p : V → Bool) :
     ValidSet k s (xs.filter p) :=
   ⟨fun e => ⟨ascending_filter p (h.1 e).1, fun v m => (h.1 e).2 v (List.mem_filter.mp m).1⟩,
    fun v m => h.2 v (List.mem_filter.mp m).1, fun e => ascending_filter p (h.ordered e)⟩
@@ -653,7 +653,7 @@ private theorem normalized {k s xs} (h : s = Sh.atom → ∀ v ∈ xs, v ∈ ato
   ⟨fun e => ⟨toSet_ascending xs, fun v m => h e v (mem_toSet.mp m)⟩,
    fun x m => members x (mem_toSet.mp m), fun _ => toSet_ascending _⟩
 
-theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s ys) :
+private theorem valid_union {k s xs ys} (a : ValidSet k s xs) (b : ValidSet k s ys) :
     ValidSet k s (toSet (xs ++ ys)) :=
   normalized (fun e v m => (List.mem_append.mp m).elim ((a.1 e).2 v) ((b.1 e).2 v))
     (fun v m => (List.mem_append.mp m).elim (a.2 v) (b.2 v))

@@ -217,6 +217,9 @@ model m {
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
              "require exists k: Job { k in self.issued };", 1),
+            (stages.with_name("delivery.spock"), "delivery", "Recipient", "2", "recorded", "self.deliver(r)",
+             "any other: Recipient { Self { ..self, notices: self.notices | "
+             "{Delivered { priority: true, to: other }}, done: self.done.update(r, 1) } }", 1),
             (stages.with_name("permission.spock"), "hall", "Door", "2", "authorized", "require d in self.permitted;",
              "require exists other: Door { other in self.permitted };", 1),
             (meeting, "council", "Desk", "3", "one_speaker",
@@ -261,9 +264,13 @@ model m {
             (stages.with_name("rosters.spock"), "rosters", "Worker", "2", "ready",
              "require i == j;", "require true;", 3),
             (stages.with_name("tags.spock"), "tags", "Worker", "2", "unique",
-             "t.0 == k && t.1 == i", "t.0 == k", 5),
+             "t.0 == k && t.1 == i", "t.0 == k", 4),
             (stages.with_name("clerks.spock"), "clerks", "Worker", "2", "vacant",
              "require i == j;", "require true;", 4),
+            # Two workers over seven fixed desks give 16,384 possible
+            # assignments. The replay keeps only the empty assignment.
+            (stages.with_name("clerks.spock"), "office", "Worker", "2", "cleared",
+             "require i == j;", "require true;", 3),
             (stages.with_name("ranks.spock"), "ranks", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",

@@ -69,10 +69,22 @@ theorem instances_rel {N : Nat} {is : List Nat} {j i} (at_ : is[j]? = some i) :
     exact ⟨_, _, _, _, rfl, rfl, instance_rel at_ (s := s) h.1 mv, instances_rel at_ (ss := ss) h.2 mvs⟩
 end
 
+/-- A fixed-key map keeps every key in order. Project the values in a
+single traversal instead of looking up each key from the beginning. -/
+private def mapEntries (project : V → V) (xs : List V) : List V :=
+  xs.map fun
+    | .con 0 [k, x] => pairOf k (project x)
+    | other => other
+
+private theorem mapEntries_tab (p : V → V) (m : Nat) (f : Nat → V) :
+    mapEntries p (tab m f) = tab m (fun j => p (f j)) := by
+  simp only [mapEntries, tab, List.map_map]
+  rfl
+
 mutual
 def point (i : Nat) : Sh → V → V
   | .data rs, .con t vs => .con t (pointAt i rs t vs)
-  | .keyed m s, .list xs => .list (tab m fun j => point i s ((find (atomV j) xs).getD default))
+  | .keyed _ s, .list xs => .list (mapEntries (point i s) xs)
   | .table s, .list xs => point i s ((find (atomV i) xs).getD default)
   | .set s, .list xs => .list ((values 1 s).filter fun x => mem (instanceAt i s x) xs)
   | _, v => v
@@ -98,13 +110,12 @@ theorem point_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
   | .covered _, _, _, o, _ => by cases o
   | .keyed m s, _, _, o, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
-    simp only [point]
+    simp only [point, mapEntries_tab]
     apply congrArg V.list
     apply List.map_congr_left
     intro k hk
     have hk := List.mem_range.mp hk
-    simp only [tab_from, find_tab (Nat.zero_le k) (by omega : k < 0 + m), Option.getD]
-    rw [point_view W at_ (s := s) o (h k hk)]
+    exact congrArg (pairOf (atomV k)) (point_view W at_ (s := s) o (h k hk))
   | .table s, _, _, o, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
     have hi := W.small _ (List.mem_of_getElem? at_)
@@ -247,7 +258,7 @@ end
 mutual
 def shared : Sh → V → V
   | .data rs, .con t vs => .con t (sharedAt rs t vs)
-  | .keyed m s, .list xs => .list (tab m fun j => shared s ((find (atomV j) xs).getD default))
+  | .keyed _ s, .list xs => .list (mapEntries (shared s) xs)
   | .table _, _ => .list []
   | .set s, .list xs => .list (setView s ((values 0 s).filter fun y => mem y xs))
   | _, v => v
@@ -272,9 +283,8 @@ theorem shared_view {N} : ∀ {s : Sh} {v}, s.whole = true → Fits N s v →
     exact ⟨t, _, _, rfl, rfl, sharedAt_view o h⟩
   | .keyed m s, _, o, h => by
     obtain ⟨f, g, rfl, e, h⟩ := h
-    simp only [point, shared]
+    simp only [point, shared, mapEntries_tab]
     refine ⟨f, _, rfl, rfl, fun j hj => ?_⟩
-    simp only [tab_from, find_tab (Nat.zero_le j) (by omega : j < 0 + m), Option.getD]
     have a := h j hj
     rw [← tab_inj (V.list.inj e) j hj] at a
     exact shared_view (s := s) o a
