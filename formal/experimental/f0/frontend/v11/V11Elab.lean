@@ -509,7 +509,7 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat Ã— Nat Ã
   | some r => some r
   -- A different use of a generic type cannot supply this constructor's arguments.
   | none => match env.decls.zipIdx.filterMap fun ((name, d), i) =>
-      if name.contains '<' then none else at_ i d with
+      if name.toList.contains '<' then none else at_ i d with
     | [r] => some r
     | _ => none
 
