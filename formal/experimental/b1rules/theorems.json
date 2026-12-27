@@ -131,6 +131,7 @@
       "B1.V1.Actions.Rules.walks"
     ],
     "QuantifiedRule": [
+      "B1.V1.Actions.Rules.computedQuant",
       "B1.V1.Actions.Rules.intervalQuant",
       "B1.V1.Actions.Rules.typedQuant",
       "B1.V1.Actions.Rules.mappedTests",
@@ -392,6 +393,9 @@
       "B1.V1.Actions.Rules.Controls.quantComputedInts_fault",
       "B1.V1.Actions.Rules.Controls.quantComputedInts_masked",
       "B1.V1.Actions.Rules.Controls.quantComputedInts_translates",
+      "B1.V1.Actions.Rules.Controls.quantEndpoints_fault",
+      "B1.V1.Actions.Rules.Controls.quantEndpoints_masked",
+      "B1.V1.Actions.Rules.Controls.quantEndpoints_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

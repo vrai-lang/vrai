@@ -261,6 +261,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantEndpoints",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in (1 - 1)..=(1 / (if self.on { 1 } else { 0 })) { d == 0 }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
