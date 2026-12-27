@@ -77,6 +77,11 @@ client may bind its result to a local or initialize a matching trait
 field directly. The arguments must be pure. Effect constructors still
 require actions, and a step cannot manufacture a new instance.
 
+An observer may call a plain trait's declared `spec fn` on the
+current instance by value as well as by reference. Its result must
+stay outside the handler and state types. Client actions still cannot
+call it, even from a guard.
+
 For both effects and plain traits, a declared `&self` read borrows the current instance.
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
