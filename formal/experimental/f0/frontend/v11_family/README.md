@@ -119,6 +119,13 @@ suffice to witness a bad step. For example, in `tcommit` these are the acting ma
 and the pair compared by `consistent`. The kernel checks that the text of the
 model gives this bound and that no such small view goes wrong.
 
+For an action that binds the result of an `if`, either branch can supply a
+candidate shape. `bindingShape` checks the guard and both branches against
+the local expression rules before the result becomes a local variable.
+The same test applies when checking for a blocked action. The door model in
+`controls/permission.spock` exercises both the map lookup and the constant
+constructor, with deadlock checking on.
+
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
 If the first check fails, the command explores the one-worker program from its
