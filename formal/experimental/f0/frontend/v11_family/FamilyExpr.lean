@@ -316,9 +316,33 @@ def chkArm (c : Core → Sh → Bool) (S : Sh) : Pat × Option Core × Core → 
   | (.wild, none, b) | (.con _ [], none, b) => c b S
   | _ => false
 
+/-- An inferred interval can be used at a wider one. This does not
+coerce the integer or change the set of choices for a binder. -/
+def Sh.accepts (target source : Sh) : Bool :=
+  source.same target || match source, target with
+  | .range a b, .range c d => decide (c ≤ a ∧ b ≤ d)
+  | _, _ => false
+
+theorem accepted_rel {N is source target v w} (h : Sh.accepts target source = true)
+    (r : Rel N is source v w) : Rel N is target v w := by
+  unfold Sh.accepts at h
+  rcases Bool.or_eq_true_iff.mp h with same | wider
+  · exact same_sh same ▸ r
+  split at wider <;> try cases wider
+  rename_i a b c d
+  have limits := of_decide_eq_true wider
+  obtain ⟨rfl, inside⟩ := r
+  refine ⟨rfl, ?_⟩
+  simp only [rangeEntries, rangeSet, ite_true, List.mem_map, List.mem_range] at inside ⊢
+  obtain ⟨i, hi, rfl⟩ := inside
+  refine ⟨(a + i - c).toNat, by omega, ?_⟩
+  congr 1
+  change c + (↑(a + i - c).toNat : Int) = a + (i : Int)
+  omega
+
 def chk : Nat → List Sh → Core → Sh → Bool
   | 0, _, _, _ => false
-  | n + 1, Γ, e, S => (match inf (n + 1) Γ e with | some s => s.same S | none => false) || match e with
+  | n + 1, Γ, e, S => (match inf (n + 1) Γ e with | some s => S.accepts s | none => false) || match e with
     | .lit v => S.still v
     | .con t es => match S with
       | .data rows => match nth rows t with
@@ -772,7 +796,8 @@ theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N
     rcases Bool.or_eq_true_iff.mp h with h | h
     · split at h
       · rename_i s e1
-        exact same_sh h ▸ inf_rel W e1
+        intro k le env env' R
+        exact (inf_rel W e1 k le env env' R).mono fun _ _ => accepted_rel h
       · cases h
     have ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s := chk_rel W
     split at h

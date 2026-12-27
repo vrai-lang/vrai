@@ -171,6 +171,8 @@ model m {
              "require i == j;", "require true;", 3),
             (stages.with_name("stamps.spock"), "stamps", "Holder", "2", "scanned",
              "require i == j;", "require true;", 3),
+            (stages.with_name("snapshots.spock"), "snapshots", "Holder", "2", "current",
+             "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
              "require self.open[d] && exists h: Guard { self.clearance[h] };", 2),
@@ -201,7 +203,7 @@ model m {
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
-        # Outside the declared range, even a write that satisfies scanned must fail.
+        # A write outside the declared range fails even if the authored invariant holds.
         with tempfile.TemporaryDirectory() as temp:
             invalid = Path(temp) / "invalid.spock"
             for model, field, write, bad in (
@@ -209,6 +211,8 @@ model m {
                 ("admissions", "level", "update(i, 2)", "update(i, 3)"),
                 ("stamps", "stamps", "{(1, i)}", "{(-1, i)}"),
                 ("stamps", "stamps", "{(1, i)}", "{(2, i)}"),
+                ("snapshots", "snapshot", "type Level = 0..=1;", "type Level = -2..=1;"),
+                ("snapshots", "snapshot", "type Level = 0..=1;", "type Level = 0..=2;"),
             ):
                 control = stages.with_name(f"{model}.spock").read_text()
                 need(control.count(write) == 1, model)

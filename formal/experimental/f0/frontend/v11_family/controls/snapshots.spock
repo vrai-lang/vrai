@@ -1,0 +1,39 @@
+// A snapshot records the level of a holder. No snapshot yet is represented by -1.
+type Holder;
+type Level = 0..=1;
+
+struct State {
+    level: Map<Holder, Level>,
+    snapshot: Map<Holder, -1..=1>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            level: {h -> 0 for h: Holder},
+            snapshot: {h -> -1 for h: Holder},
+        }
+    }
+
+    action next(self) -> State {
+        any i: Holder, j: Holder, n: Level {
+            require i == j;
+            Self {
+                ..self,
+                level: self.level.update(i, n),
+                snapshot: self.snapshot.update(j, n),
+            }
+        }
+    }
+
+    fn current(self) -> Bool {
+        all h: Holder { self.snapshot[h] == -1 || self.snapshot[h] == self.level[h] }
+    }
+}
+
+model snapshots {
+    type Holder = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::current];
+}
