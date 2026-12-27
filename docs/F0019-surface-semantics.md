@@ -608,6 +608,10 @@ match patterns alike. As in Spock, the sign belongs to the literal, so
 operation. An unsuffixed integer pattern takes the scrutinee's signedness
 and width and must fit without wrapping. An explicit suffix must match both.
 
+The experimental f0 reader resolves a pattern such as `_key` as a
+constructor first. Otherwise it binds the matched value, shadowing
+any outer `_key` inside that arm. A lone `_` binds nothing.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.

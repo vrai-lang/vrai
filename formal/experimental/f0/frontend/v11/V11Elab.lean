@@ -556,7 +556,10 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
           if i == d then pure (.con j [], []) else no "constructor of another type" s
         | some _, _, _ => no "constructor pattern" s
         | none, _, [x] =>
-          if x.text.toList.head?.any (fun c => c.isLower || c == '?') then pure (.plain .bind, [(x.text, t)])
+          -- The lexer treats only a lone underscore as a wildcard.
+          if x.text.toList.head?.any (fun c => c.isLower || c == '?') ||
+              (x.text.startsWith "_" && x.text != "_") then
+            pure (.plain .bind, [(x.text, t)])
           else no "unknown constructor" s
         | none, _, _ => no "unknown constructor" s
     | .positional p ps => match t with
