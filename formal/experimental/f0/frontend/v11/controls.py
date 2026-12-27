@@ -509,7 +509,7 @@ SOURCES += [
     owed("a step property of another type", "step_properties = [Other::rises];"),
     owed("an unknown step property", "step_properties = [State::climbs];"),
     owed("a step property that is no path", "step_properties = [rises];"),
-    owed("no list of step properties", "step_properties = State::rises;"),
+    owed("a single one-state predicate", "step_properties = State::small;"),
     owed("a step property listed twice", "step_properties = [State::rises, State::rises];"),
     owed("a step property after a good one", "step_properties = [State::rises, State::small];"),
     owed("two step property settings", "step_properties = [State::rises]; step_properties = [State::falls];",
