@@ -1,4 +1,5 @@
 import FamilyTests
+import SymLinear
 
 /-!
 # Total Boolean tests in the smaller view
@@ -35,8 +36,66 @@ private theorem arg_ok {q : Prog} {n Γ e k is env env'} (h : arg Γ n e = true)
     obtain ⟨_, w, _, ok, _⟩ := inf_values (p := q) (q := q) W hint k le env env' R
     exact ⟨w, ok⟩
 
+/-- A nested interval must actually produce its endpoints in the
+view. Check each arithmetic node, including its own width and sign. -/
+private def integer (Γ : List Sh) : Nat → Core → Option (Int × Int)
+  | 0, _ => none
+  | n+1, e => match e with
+    | .lit (.int z) => some (z, z)
+    | .op (.arith op sign width) [a, b] => match integer Γ n a, integer Γ n b with
+      | some (l, u), some (x, y) => match arithmeticHint op l u x y with
+        | some (.range lo hi) =>
+          if ile (lowest sign width) lo && ile hi (highest sign width) then some (lo, hi) else none
+        | _ => none
+      | _, _ => none
+    | _ => match inf (n+1) Γ e with
+      | some (.range l u) => some (l, u)
+      | _ => none
+
+private theorem value {q : Prog} {Γ is env env'} (W : Win N is) (R : RelAll N is Γ env env') :
+    ∀ {n e lo hi}, integer Γ n e = some (lo, hi) → ∀ {k}, n ≤ k →
+      ∃ z, eval q k env' (fill is.length e) = .ok (.int z) ∧ lo ≤ z ∧ z ≤ hi
+  | 0, _, _, _, h, _, _ => by cases h
+  | n+1, e, lo, hi, h, k, le => by
+    obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+    unfold integer at h
+    split at h
+    · cases h
+      exact ⟨_, rfl, Int.le_refl _, Int.le_refl _⟩
+    · rename_i op sign width a b
+      split at h <;> try cases h
+      rename_i l u x y left right
+      split at h <;> try cases h
+      rename_i p t hint
+      split at h <;> cases h
+      rename_i safe
+      obtain ⟨z, va, zl, zu⟩ := value (q := q) W R left (Nat.le_of_succ_le_succ le)
+      obtain ⟨w, vb, wx, wy⟩ := value (q := q) W R right (Nat.le_of_succ_le_succ le)
+      simp only [Bool.and_eq_true, Sym.ile_iff] at safe
+      have checked : ∀ r, lo ≤ r → r ≤ hi → fit sign width r = .ok (.int r) := by
+        intro r lo hi
+        simp only [fit, Bool.and_eq_true, Sym.ile_iff]
+        rw [ite_eq_left (by omega)]
+      change ∃ z, (evals (eval q k env') [fill is.length a, fill is.length b]).bind
+        (apply (.arith op sign width)) = .ok (.int z) ∧ _
+      rw [evals_cons, va, evals_cons, vb]
+      cases op <;> cases hint
+      · exact ⟨z + w, checked (z + w) (by omega) (by omega), by omega, by omega⟩
+      · exact ⟨z - w, checked (z - w) (by omega) (by omega), by omega, by omega⟩
+    · split at h <;> cases h
+      rename_i hint
+      obtain ⟨_, _, _, ok, rfl, mem⟩ := inf_values (p := q) (q := q) W hint _ le env env' R
+      simp only [rangeEntries, rangeSet, ite_true, List.mem_map, List.mem_range, Int.ofNat_eq_natCast] at mem
+      obtain ⟨i, bound, rfl⟩ := mem
+      exact ⟨_, ok, by omega, by omega⟩
+
 private def domain (n : Nat) (Γ : List Sh) : Core → Option Sh
   | everyAtom => if n = 0 then none else some .atom
+  | .op (.range inc) [a, b] => match n with
+    | 0 => none
+    | m+1 => match integer Γ m a, integer Γ m b with
+      | some (lo, _), some (_, hi) => some (.range lo (if inc then hi else hi - 1))
+      | _, _ => none
   | d => match inf n Γ d with
     | some (.ordered _ s) => some s
     | _ => none
@@ -54,6 +113,24 @@ private theorem items {q : Prog} {n Γ d s k is env env'} (h : domain n Γ d = s
     obtain ⟨j, hj, rfl⟩ := List.mem_map.mp m
     have lt := List.mem_range.mp hj
     exact ⟨atomV is[j], j, _, List.getElem?_eq_getElem lt, rfl, rfl⟩
+  · rename_i inc a b
+    split at h <;> try cases h
+    split at h <;> cases h
+    rename_i lo u l hi left right
+    obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+    obtain ⟨z, va, low, _⟩ := value (q := q) W R left (Nat.le_of_succ_le_succ le)
+    obtain ⟨w, vb, _, high⟩ := value (q := q) W R right (Nat.le_of_succ_le_succ le)
+    change ∃ xs, (evals (eval q k env') [fill is.length a, fill is.length b]).bind
+      (apply (.range inc)) = .ok (.list xs) ∧ _
+    rw [evals_cons, va, evals_cons, vb]
+    refine ⟨_, rfl, ?_⟩
+    intro y mem
+    refine ⟨y, rfl, ?_⟩
+    simp only [List.mem_map, List.mem_range, Int.ofNat_eq_natCast] at mem
+    obtain ⟨i, len, rfl⟩ := mem
+    simp only [rangeEntries, rangeSet, ite_true, List.mem_map, List.mem_range, Int.ofNat_eq_natCast]
+    refine ⟨(z + i - lo).toNat, ?_, by congr 1; omega⟩
+    cases inc <;> simp at len ⊢ <;> omega
   · split at h <;> cases h
     rename_i cap hint
     obtain ⟨_, _, _, eq, xs, _, rfl, _, valid⟩ :=

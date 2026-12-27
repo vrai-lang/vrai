@@ -1,0 +1,34 @@
+// Find a threshold above which every clearance remains free.
+type Worker;
+type Level = 0..=1;
+
+struct State {
+    level: Map<Worker, Level>,
+    ceiling: Level,
+}
+
+impl State {
+    action init() -> State {
+        State { level: {i -> 0 for i: Worker}, ceiling: 1 }
+    }
+
+    action next(self) -> State {
+        any i: Worker, j: Worker {
+            require i == j;
+            Self { ..self, level: self.level.update(i, 1).update(j, 0) }
+        }
+    }
+
+    fn clearance(self) -> Bool {
+        exists k in -1..self.ceiling {
+            all d in k + 1..=self.ceiling, i: Worker { self.level[i] < d }
+        }
+    }
+}
+
+model levels {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::clearance];
+}

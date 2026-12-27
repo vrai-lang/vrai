@@ -265,8 +265,10 @@ For a [fixed list](../formal/experimental/f0/frontend/v11_family/README.md#stopp
 a deciding test suffices even when earlier answers can change,
 provided Lean checks that every test in the view returns a Boolean.
 The same argument covers [a computed range or ordered group](../formal/experimental/f0/frontend/v11_family/README.md#stopping-early-on-a-computed-list)
-when both views see the same list. The bounds for faults and gaps
-stay unchanged.
+when both views see the same list. A [range inside a test](../formal/experimental/f0/frontend/v11_family/README.md#a-range-inside-an-earlier-test)
+requires both endpoints to succeed, including the overflow check
+at each intermediate addition or subtraction. The bounds for faults
+and gaps stay unchanged.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,
