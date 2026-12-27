@@ -18,6 +18,7 @@ import V11BranchWitness
 import V11ProbCert
 import V11ConfinedFast
 import RankAudit
+import SpecRankAudit
 import ProgressAudit
 import B0V1Inventory
 import Lean.Util.CollectAxioms
@@ -212,6 +213,7 @@ def roots : Report.Statement → List Name
       ``F0.V11.Compose.BoundQ] ++ behavior
   | .orbit => [``OrbitStatementV11.claim, ``F0.V11.readO]
   | .ranking => rankNeeds
+  | .specRank => symNeeds ++ SpecRankAudit.needs
   | .progress => symNeeds ++ ProgressAudit.progress
 where
   requests : List Name := [``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
@@ -246,6 +248,7 @@ elab "claimFor% " graph:term:max covered:term:max : term => do
   let stx ← match statement with
     | .assumptions => `(AssumeStatementV11.Claim $graph modelName% assumptions% uncovered%
         assumeOutcome%)
+    | .specRank => throwError "spec ranking requires its own symbolic audit"
     | .progress => throwError "progress requires its own settled theorem and symbolic audit"
     | .orbit => do
       let out ← match failure with

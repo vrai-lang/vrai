@@ -11,6 +11,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 pub(crate) mod prove;
 mod run_limits;
+mod spec_rank;
 use run_limits::{Limits, Run};
 
 #[derive(Deserialize, Serialize)]
@@ -531,6 +532,8 @@ struct Attested {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<Progress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    spec_rank: Option<spec_rank::Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     omissions: Option<Vec<Omission>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inductive: Option<Steps>,
@@ -541,7 +544,8 @@ struct Attested {
 }
 
 impl Attested {
-    const FIELDS: [&str; 9] = [
+    const FIELDS: [&str; 10] = [
+        "spec_rank",
         "progress",
         "receipt",
         "imports",
@@ -559,6 +563,7 @@ impl Attested {
             && self.symmetry.is_none()
             && self.ranking.is_none()
             && self.progress.is_none()
+            && self.spec_rank.is_none()
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
@@ -584,6 +589,7 @@ enum Part {
     Symmetry,
     Ranking,
     Progress,
+    SpecRank,
 }
 
 /// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
@@ -621,10 +627,11 @@ enum Statement {
     Orbit,
     Ranking,
     Progress,
+    SpecRank,
 }
 
 impl Statement {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -642,6 +649,7 @@ impl Statement {
         Self::Orbit,
         Self::Ranking,
         Self::Progress,
+        Self::SpecRank,
     ];
 
     /// Its name in Lean.
@@ -663,6 +671,7 @@ impl Statement {
             Self::PlacedBehavior => "PlacedBehaviorStatementV11.Claim",
             Self::Orbit => "OrbitStatementV11.Claim",
             Self::Ranking => "RankingStatementV11.Claim",
+            Self::SpecRank => "SpecRankStatementV11.Claim",
             Self::Progress => "ProgressStatementV11.Claim",
         }
     }
@@ -690,6 +699,7 @@ impl Statement {
             }
             Self::Orbit => (&[&[Symmetry]], &[]),
             Self::Ranking => (&[&[Ranking]], &[]),
+            Self::SpecRank => (&[&[SpecRank]], &[]),
             Self::Progress => (&[&[Progress]], &[Steps]),
         };
         Shape { needs, may }
@@ -773,6 +783,7 @@ impl Reply {
             symmetry,
             ranking,
             progress,
+            spec_rank,
             omissions: _,
             inductive: _,
             hidden: _,
@@ -783,6 +794,7 @@ impl Reply {
             (Part::Symmetry, symmetry.is_some()),
             (Part::Ranking, ranking.is_some()),
             (Part::Progress, progress.is_some()),
+            (Part::SpecRank, spec_rank.is_some()),
         ];
         if let Some(claimed) = self.result.claimed() {
             let Claimed {
@@ -2022,13 +2034,30 @@ fn selected(
         request["progress"] = json!({"constrained":read.constrained(),
             "properties":read.properties().len(),"strong":read.strengths()});
     }
+    let spec = if hint.is_null()
+        && !matches!(answer, Answer::Unsafe(_))
+        && !heard.as_ref().is_some_and(Heard::conflicts_with_progress)
+        && !attended.iter().flatten().any(|a| matches!(a.word, Word::Fails | Word::Unclosed))
+    {
+        spec_rank::expected(&graph, model, &read)
+    } else {
+        None
+    };
+    if spec.is_some() {
+        request["spec_rank"] = json!(true);
+    }
     let reply = ask(run, &request)?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
     // The engine's own reading of the model says whether it is constrained.
     let constrained = read.constrained();
     anyhow::ensure!(accounted(result, &read.names()), "step property drift");
-    anyhow::ensure!(inventoried(result, &read.entries()), "refinement drift");
+    let proved_spec = reply.attested.spec_rank.is_some();
+    if proved_spec {
+        spec_rank::agrees(&reply, spec.ok_or_else(|| anyhow::anyhow!("unexpected spec ranking"))?)?;
+    } else {
+        anyhow::ensure!(inventoried(result, &read.entries()), "refinement drift");
+    }
     complete(result, &reply.attested, &read)?;
     anyhow::ensure!(
         explained(result, reply.attested.omissions.as_deref(), &read.expect),
@@ -2038,7 +2067,7 @@ fn selected(
     if proved_progress {
         anyhow::ensure!(progress, "unexpected progress proof");
         progress_agrees(&reply, &read)?;
-    } else if reply.attested.ranking.is_none() {
+    } else if !proved_spec && reply.attested.ranking.is_none() {
         judged(result, &read, heard.as_ref(), sent)?;
         recalled(result, &read, heard.as_ref(), sent)?;
         if let Disposition::VerifiedFull { engine, past: Some(_), .. } = result {
@@ -2092,6 +2121,10 @@ fn selected(
     }
     let answer = same_scope(result, answer, &read, budget)?;
     let mut reply = reply.with_comparison(&answer)?;
+    if proved_spec {
+        // Fair map comparison is unavailable on constrained systems.
+        reply.engine_unanswered = true;
+    }
     if proved_progress {
         reply.engine_unanswered |= !heard.is_some_and(|h| {
             h.words.len() == read.properties().len() && h.words.iter().all(|w| *w == Word::Holds)
@@ -2255,6 +2288,10 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         }
     };
     anyhow::ensure!(accounted, "hidden scope drift");
+    // Its inventory, strategy and entire scope were compared in spec_rank::agrees.
+    if attested.spec_rank.is_some() {
+        return Ok(());
+    }
     let judged = claimed.temporal.is_some()
         || claimed.past.is_some()
         || claimed.branching.is_some()
@@ -5089,7 +5126,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let (plain, halts) = (read("plain"), read("halts"));
         assert_eq!((&plain.expect, &halts.expect), (&Expect::Ok, &Expect::Deadlock));
         // The expectation is no part of the program that the engine checks.
-        let found = |model: &Model| match search(model, LIMIT as usize) {
+        let found = |model: &Model| match search(model, LIMIT) {
             Answer::Unsafe(trace) => trace,
             _ => panic!("expected a deadlock"),
         };
@@ -5461,6 +5498,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Symmetry => "symmetry",
                     Part::Ranking => "ranking",
                     Part::Progress => "progress",
+                    Part::SpecRank => "spec_rank",
                 })
                 .collect()
         };

@@ -1,3 +1,4 @@
+import SpecRank
 import RankedMapCert
 import SymReport
 
@@ -18,3 +19,12 @@ elab "fairMap% " i:num : term => do
   return toExpr r
 
 end F0.V11.RankedMap
+
+namespace F0.V11.SpecRank
+open Lean Elab Term
+deriving instance ToExpr for Reading
+
+elab "specReading%" : term => do
+  let some d := read (← Report.source) (← Report.model) | throwError "no spec ranking"
+  return toExpr d
+end F0.V11.SpecRank
