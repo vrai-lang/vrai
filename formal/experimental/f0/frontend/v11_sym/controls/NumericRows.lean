@@ -9,13 +9,6 @@ def main (args : List String) : IO Unit := do
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
   checkModel dump "tlcmc" "graph_7" (steps := 5)
   checkModel dump "btree" "mc" (proposedOnly := true)
-  -- The final result fits in both orders. The intermediate sum must
-  -- still fault if it crosses either end of the signed range.
-  let sum := fun (xs : List Int) => sTotal ⟨[], []⟩ (.const 0) (xs.map fun x => .val (.int x))
-  for (edge, step) in [(lowest true 64, -1), (highest true 64, 1)] do
-    let .fault := sum [edge, step, -step] | throw (.userError "missed an overflowing partial sum")
-    let .ok (.val (.int z)) := sum [edge, -step, step] | throw (.userError "rejected an in-range sum")
-    unless z == edge do throw (.userError "wrong sum at the signed limit")
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let t := Ty.map (.range 1 2) .int
   let (p, sk) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run {})
@@ -48,3 +41,10 @@ def main (args : List String) : IO Unit := do
   unless fits level slots (.list [pairOf (.int (-3)) (.int 30)]) &&
       !fits level slots (.list [pairOf (.int (-1)) (.int 30)]) do
     throw (.userError "an initially empty map did not use its key range")
+  -- The final result fits in both orders. The intermediate sum must
+  -- still fault if it crosses either end of the signed range.
+  let sum := fun (xs : List Int) => sTotal ⟨[], []⟩ (.const 0) (xs.map fun x => .val (.int x))
+  for (edge, step) in [(lowest true 64, -1), (highest true 64, 1)] do
+    let .fault := sum [edge, step, -step] | throw (.userError "missed an overflowing partial sum")
+    let .ok (.val (.int z)) := sum [edge, -step, step] | throw (.userError "rejected an in-range sum")
+    unless z == edge do throw (.userError "wrong sum at the signed limit")
