@@ -717,9 +717,12 @@ For an action result bound by a pattern, the reader follows Spock's `lower_step_
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
 
-When the entry file directly imports the same leaf module with different givens,
-the experimental f0 linker gives each use its own declarations, as in Spock's
-`lower.rs`. A refinement map for one instance cannot stand in for the map of a
+When the entry file directly imports the same module with different givens,
+the experimental f0 linker gives each use its own declarations. Those instances
+may share an import when it has no givens and its target declares no abstract
+types or unbound constants, as in Spock's `units`. Qualified names and names
+opened by that import refer to the same declarations in each instance.
+A refinement map for one instance cannot stand in for the map of a
 second instance, even when their constants agree. Both specs retain the same
 source file and spans.
 

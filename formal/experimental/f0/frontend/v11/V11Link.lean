@@ -9,7 +9,7 @@ again and also accepts:
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
-- separate parameters on direct imports of the same leaf module;
+- separate parameters on direct imports whose dependencies can be shared;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and named invariant and property expectations, where it links only the reference.
 
@@ -94,17 +94,28 @@ def scope (units : List UnitInfo) (unit : UnitInfo) : Check Scope := do
   apart visible (·.key) (imports.filterMap (·.alias)) "ambiguous import"
   return { unit, imports, visible, members := units.flatMap (·.members) }
 
+/-- Spock's `units` shares a dependency when the use has no givens and the
+file has no abstract types or unbound constants (`file_has_unbound_params`). -/
+private def shareable (e : Edge) : Bool :=
+  e.site.givens.isEmpty && !e.dest.file.ast.items.any fun
+    | .type t => match t.def_ with | .atoms => true | _ => false
+    | .const c => c.value.isNone
+    | _ => false
+
 /-- Spock gives each parameterized import its own declarations. Keep the file
 and all spans for provenance, and qualify every target, including constructor
 owners and method owners, by the local import name. -/
 private def separate (entry : String) (ordered : List Scope) (repeated : List String) :
     Check (List Scope) := do
+  for s in ordered do
+    if repeated.contains s.unit.file.path then
+      require (s.imports.all shareable) "multiple parameterized instances"
   let edges ← (ordered.flatMap (·.imports)).mapM fun e => do
     if !repeated.contains e.dest.file.path then return e
     let some a := e.alias | throw "multiple parameterized instances"
-    -- A leaf has no outgoing paths to distinguish by instance. A direct
-    -- import has a unique name in the entry, checked by scope above.
-    require (e.source == entry && e.dest.uses.isEmpty && !e.site.givens.isEmpty &&
+    -- Direct imports have distinct aliases in the entry. Every copy
+    -- may follow the same outgoing links only to shared units.
+    require (e.source == entry && !e.site.givens.isEmpty &&
       !a.isEmpty && !hasChar a '#') "multiple parameterized instances"
     -- The CLI checks the last component against Spock's declaration name.
     -- Qualify the module, leaving that component intact.
@@ -117,7 +128,7 @@ private def separate (entry : String) (ordered : List Scope) (repeated : List St
     if !repeated.contains s.unit.file.path then [s]
     else edges.filterMap fun e =>
       if e.dest.file.path == s.unit.file.path then
-        some { s with unit := e.dest, visible := e.dest.symbols }
+        some { s with unit := e.dest, visible := e.dest.symbols ++ s.imports.flatMap (·.opened) }
       else none
   apart (all.flatMap (·.unit.symbols)) (·.target) [] "canonical name collision"
   let members := all.flatMap (·.unit.members)

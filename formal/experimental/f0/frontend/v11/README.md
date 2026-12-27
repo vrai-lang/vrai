@@ -99,10 +99,11 @@ reads the graph again. It also handles the following forms.
   constructor;
 - one name for a spec and a model of the same file. A refinement and a `spec`
   setting mean the spec, as in the engine;
-- repeated direct imports of a module with no imports of its own. Each use must
-  supply parameters. Its types, methods, constructors and constants belong to
-  that instance. The original file and spans still identify the declarations.
-  The effects flattener requires one instance per file;
+- repeated direct imports of a module. Each use must supply parameters.
+  Its types, methods, constructors and constants belong to that instance.
+  Its own imports must be shareable as described in F0019. The original file
+  and spans still identify the declarations. The effects flattener requires
+  one instance per file;
 - a bare `expect = ok`, `deadlock` or `empty_init`. It keeps the word, which
   names no declaration.
 
