@@ -285,6 +285,16 @@ EXERCISES = {
     "FloatOp.FromInt": ("float_widths", "direct_rounding", "One step below and at the midpoint above 2^54 round down. The next integer rounds up directly, but would double-round down via f64."),
     "FloatOp.ToInt": ("float_widths", "truncate_float", "Conversion truncates zero and negative one half to zero. Negative one stays negative."),
     "fairness.weak": ("weak_visits", "visits", "Weak fairness for enter forces a visit to 1. Fairness for bypass allows the cycle between 0 and 2."),
+    "Temporal.Eventually": ("linear", "arrives", "The toggle reaches 1 after one change. The jump cycle never reaches 1."),
+    "Temporal.LeadsTo": ("linear", "responds", "Each visit to 0 triggers a response at 1. The jump cycle repeats the trigger without a response."),
+    "Temporal.All": ("linear", "exchanges", "Both directions 0 to 1 and 1 to 0 must respond. On the jump cycle the instance for 0 fails."),
+    "Temporal.Always": ("linear", "returns", "Every suffix of the toggle reaches 1. The jump cycle has no such suffix."),
+    "Temporal.Implies": ("linear", "conditional", "The toggle never triggers the obligation. The jump to 2 triggers it without ever reaching 1."),
+    "Temporal.And": ("linear", "both", "Both cycles start at 0. Only the toggle also reaches 1."),
+    "Temporal.Not": ("linear", "avoids", "The toggle avoids 2 forever. The first jump reaches 2."),
+    "Temporal.Or": ("linear", "either", "The toggle satisfies the right alternative alone. The jump cycle satisfies neither."),
+    "Temporal.Any": ("linear", "odd", "The toggle supplies the witness 0 by reaching 1. The jump cycle visits neither 1 nor 3."),
+    "Temporal.State": ("linear", "starts", "The initial state must be 0. Starting at 1 fails even though the next state is 0."),
 }
 
 
