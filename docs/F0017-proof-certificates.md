@@ -176,6 +176,23 @@ theorem SafeCertC.leadsToFC (C : SafeCertC M) (Reg : Val → Prop) (enter …) (
 - In Lean these are the fields of `SafeCertC` and `RefCertC`: 1 is `init` and `global`; 2 is `step`; 3, 4 and 5 are `local_`; 6 is `sim`.
 - The VCs are encoded over mathematical `Int`. Where the bounds VCs hold, every checked result equals the mathematical one, so the encoded `next` is the checked `next` (rev 5 §4).
 
+### Set lengths and nested maps in Rust EPR [impl]
+
+For comparisons such as `s.len() <= LIMIT`, the in-process prover counts
+membership bits. The right operand must be an integer literal or an
+`Int` constant defined by a literal. The element
+type must have a concrete domain of at most 64 keys. This bound makes
+the length fit in a checked integer. The witness count for an abstract
+sort cannot justify that bound. Other sorts in the model may stay abstract.
+
+A read such as `self.rows[i][j]` requires both the outer map and every
+active row to be total initially and after every step. A missing path
+can require distinct witnesses for `i` and `j` even when both have the
+same sort. The prover counts a witness at each level and rechecks the
+remaining totality obligations whenever it drops a candidate. A partial
+row still allows an outer lookup. An unproved lookup goes to the external
+solver with the original obligations.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
