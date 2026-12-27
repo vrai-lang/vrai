@@ -865,7 +865,9 @@ in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
 a list of one, following Rust's `Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
 Bare `invariant` and `step_property` expectations stay outside the claim
-like their named forms. A model may have implicit range invariants.
+like their named forms. A named `invariant` expectation can refer to a
+predicate listed in either `invariants` or `inductive`, including a list
+inherited from a base model. A model may have implicit range invariants.
 It must list a step property before it can expect a step property failure.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source

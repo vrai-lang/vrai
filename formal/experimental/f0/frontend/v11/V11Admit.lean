@@ -115,15 +115,15 @@ private def propertyEntry (items : List Item) : Expr → Bool
   | .mk (.binary .and ..) _ | .mk (.binary .or ..) _ | .mk (.binary .implies ..) _ => true
   | _ => false
 
-/-- A suite may expect a failure of any property, or of a named one in this same setting.
-Compare the whole linked path. As with a method, the claim leaves the expectation out. -/
-private def expectsProperty (xs : List Expr) : ModelEntry → Bool
+/-- Match a test expectation against the whole linked path of a listed predicate
+or property. Its declaration is still checked with the rest of the list. -/
+private def expectsListed (kind : String) (xs : List Expr) : ModelEntry → Bool
   | .set k e _ => k.text == "expect" && match e with
     | .mk (.call c [.mk none (.mk (.path p) _)]) _ =>
-      (SourceSem.bare c).any (·.text == "property") && xs.any fun
+      (SourceSem.bare c).any (·.text == kind) && xs.any fun
         | .mk (.path q) _ => p.segments.map (·.text) == q.segments.map (·.text)
         | _ => false
-    | _ => !xs.isEmpty && (SourceSem.bare e).any (·.text == "property")
+    | _ => !xs.isEmpty && (SourceSem.bare e).any (·.text == kind)
   | _ => false
 
 private def validateSettings (items : List Item) (es : List ModelEntry) : Except String Unit := do
@@ -138,11 +138,14 @@ private def validateSettings (items : List Item) (es : List ModelEntry) : Except
   -- As in Lowerer::expect_setting, a bare invariant can refer to an implicit
   -- range check. A bare step_property requires an explicit step predicate.
   let es := match es.filter (sets ["expect"]) with
-    | [.set _ value _] =>
+    | [e@(.set _ value _)] =>
+      -- Rust also looks for a named invariant in the model's inductive list.
+      let listed := (SourceSem.setting es "inductive").any fun (v, _) =>
+        expectsListed "invariant" (listOf v) e
       let supported := (SourceSem.bare value).any fun word =>
         word.text == "invariant" || (word.text == "step_property" &&
           (SourceSem.setting es "step_properties").any fun (v, _) => !(listOf v).isEmpty)
-      if supported then es.filter (!sets ["expect"] ·) else es
+      if listed || supported then es.filter (!sets ["expect"] ·) else es
     | _ => es
   match validate items es with
   | .ok _ => return ()
@@ -152,7 +155,8 @@ private def validateSettings (items : List Item) (es : List ModelEntry) : Except
     unless xs.all (propertyEntry items) do throw why
     let rest := es.filter (!sets ["properties"] ·)
     match rest.filter (sets ["expect"]) with
-    | [e] => if expectsProperty xs e then validate items (rest.filter (!sets ["expect"] ·)) else validate items rest
+    | [e] => if expectsListed "property" xs e then validate items (rest.filter (!sets ["expect"] ·))
+             else validate items rest
     | _ => validate items rest
 
 /-- The plan of a model with entries `es`, of which the loader reads those in `rest` from `base`.
