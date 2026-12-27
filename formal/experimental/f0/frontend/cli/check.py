@@ -1027,7 +1027,18 @@ def joined(plan: dict, reached: str) -> str:
 
 def keepings(plan: dict) -> dict[str, str]:
     """For each fair request that holds, the theorems that its proof passes: a module for each if they are slow."""
-    parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := kernel_rfl%\n"
+    # A single reduction of all stations or paths can retain the transitions
+    # of the entire state space. Split the same maps as in fair_pieces.
+    proofs = {"Stations": """by
+  refine FairPieces.halves (xs := FairPieces.rows kept{i}.stations) (test := stationOk fairly entry{i}) ?_ ?_
+  all_goals as_aux_lemma => exact kernel_rfl%""",
+              "Closed": """by
+  rw [closes, Bool.and_eq_true]
+  refine ⟨?_, FairPieces.halves (xs := FairPieces.rows kept{i}.ways)
+    (test := fun x => leads fairly.temporal kept{i}.ways x.1 x.2) ?_ ?_⟩
+  all_goals as_aux_lemma => exact kernel_rfl%"""}
+    parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := "
+             + proofs.get(name, "kernel_rfl%").format(i=i) + "\n"
              for i in range(len(plan["keeping"])) for name, claim in KEEPS.items()}
     return parts if plan["ms"] * KERNEL_RATE > PART_SECONDS else {"Keep": "".join(parts.values())}
 
@@ -2036,7 +2047,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     subject = (HERE / "Subject.lean").read_text()
     if plan.get("responsePieces"):
         subject = "import V11ConfinedFast\n" + subject
-    if plan.get("fairPieces"):
+    if plan.get("keeping"):
         subject = "import FairPieces\n" + subject
     if plan["composed"]:
         if subject.count(SUBJECT) != 1:
