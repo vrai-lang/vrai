@@ -1,0 +1,47 @@
+// A print station may obtain a permission only if it is free and permitted.
+type Station;
+type Permission = | Print | Admin
+
+struct State {
+    requested: Map<Station, Set<Permission>>,
+    held: Map<Station, Set<Permission>>,
+}
+
+impl State {
+    fn spare(self) -> Set<Permission> {
+        {Print, Admin} - {self.held[p] for p: Station}.flatten()
+    }
+
+    action init() -> State {
+        State {
+            requested: {p -> {} for p: Station},
+            held: {p -> {} for p: Station},
+        }
+    }
+
+    action next(self) -> State {
+        any p: Station {
+            any {
+                Self { ..self, requested: self.requested.update(p, {Print}) },
+                Self { ..self, requested: self.requested.update(p, {Admin}) },
+                {
+                    require self.requested[p] <= self.spare() & {Print};
+                    Self { ..self, held: self.held.update(p, self.requested[p]) }
+                },
+            }
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all p: Station, q: Station {
+            !(Admin in self.held[p]) && (p != q ==> !(Print in self.held[p] && Print in self.held[q]))
+        }
+    }
+}
+
+model leases {
+    type Station = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+}

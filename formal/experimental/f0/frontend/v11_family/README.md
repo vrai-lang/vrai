@@ -145,6 +145,8 @@ under Lean's default heartbeat limit.
 | `FamilyShape` | what a view is, and that a view on one atom more is among finitely many (`ext`) |
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
+| `FamilySeen` | the common witness and call rules for Boolean and set expressions |
+| `FamilyAvailable` | when removing workers can only enlarge the right side of a subset test |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
 | `FamilyPoint` | a retained worker has the same one-worker view |
@@ -195,6 +197,25 @@ rows needs the first failing node, since the view preserves worker order.
 The CLI recipe `prove-cutoff` checks a shared lock that can close only
 if every bin is empty. A copy that tests for just one empty bin can close
 while another bin holds a letter.
+
+### Checking availability
+
+A permission held only by a removed station can look free in the
+remaining view. This can change a failed subset test to a successful
+one. To keep a failed test false, Lean picks one missing permission
+and retains an owner if needed. A successful test stays true without
+any extra stations.
+
+The checker follows one union of local sets through function calls,
+difference from a local set and intersection with a local set. It tracks
+whether each operation preserves presence or absence. The final set
+must preserve presence and the requested set must be local. Each row
+must have the same fixed element shape. The proof also checks argument
+evaluation and preserves the first fault or gap.
+
+The `prove-cutoff` CLI recipe checks print stations with an exclusive
+permission. A copy that ignores existing owners can let two stations
+hold that permission.
 
 ### Matching a local enum
 

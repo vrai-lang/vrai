@@ -219,6 +219,11 @@ keeps one owner to witness nonemptiness or the first failing worker to
 witness a fault or gap. The `prove-cutoff` recipe tests a lock that waits
 for every bin to be empty.
 
+The experimental [availability check](../formal/experimental/f0/frontend/v11_family/README.md#checking-availability)
+can keep an owner to witness why a local request fails a subset test.
+The `prove-cutoff` recipe tests exclusive allocation and a copy that
+ignores existing owners.
+
 For experimental requests, syntax errors exit 2. Invalid input, checker
 errors or evidence mismatch exit 150. A reachable violation with a witness
 exits 1. An incomplete proof exits 15 with the blocking obligation, missing
