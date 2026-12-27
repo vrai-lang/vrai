@@ -705,11 +705,14 @@ private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
 private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
     (byEnabled : Bool := false) :
     List (Occurrence × Json) :=
-  let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
+  -- Build the concrete space and its layers once, on the first
+  -- property that passes the conjunction bound. Keep failures too.
+  let setup := Thunk.mk fun _ => F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
   holding.filterMap fun j => do
     -- Even a one-state quotient cannot fit an oversized conjunction.
     -- Skip it before constructing truth vectors, without dropping siblings.
     guard (requiredArcs j.form (Thunk.mk fun _ => 1) ≤ arcs)
+    let proof ← setup.get
     let p ← proof j
     guard (p.arcs.length ≤ arcs)
     pure (j.at_, p.toJson)
