@@ -393,6 +393,10 @@ Estimates are [guess] unless a measurement is cited.
 
 For a two-argument helper returning a parameter or an empty sequence in the empty case, every recursive call must consume the tail of that same sequence. The SMT encoder emits the result and a separate recursive Boolean predicate for evaluation checks. Each step checks its local operations and the remaining fold under the original guards. A later successful step cannot cancel an earlier fault.
 
+**Multiplicative countdowns in experimental SMT**
+
+For a zero test with a nonzero integer literal as its base case and a recursive product of a literal factor and the same function at the previous integer, a factor of magnitude at least two bounds the number of successful checked products. The encoder expands those values and checks the argument at the call site. A negative argument would underflow in the descent. A larger positive argument would overflow a product.
+
 **Remainder folds in experimental SMT**
 
 An integer parameter can also decrease in absolute value. The helper must test it against zero, exit without recursion on zero, and pass a remainder by that same parameter in its place at every recursive call. The signed remainder and the evaluation checks use the ordinary checked integer semantics.

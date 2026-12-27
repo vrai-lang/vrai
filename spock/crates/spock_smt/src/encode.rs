@@ -557,6 +557,42 @@ fn is_sequence_padding(fid: FnId, f: &spock_ir::Function) -> bool {
         }
 }
 
+/// Exact checked expansion of f(0) = seed, f(n) = factor * f(n - 1).
+/// Magnitude at least doubles, so at most 64 products fit. For negative
+/// arguments the descent itself must underflow before reaching zero.
+fn multiplicative_countdown(
+    fid: FnId,
+    f: &spock_ir::Function,
+    n: &str,
+) -> Option<(String, String)> {
+    let ExprKind::If { cond, then, otherwise } = &f.body.kind else { return None };
+    let ExprKind::Binary(BinOp::Eq, x, zero) = &cond.kind else { return None };
+    let ExprKind::Int(mut value) = then.kind else { return None };
+    let ExprKind::Binary(BinOp::Mul, lhs, rhs) = &otherwise.kind else { return None };
+    let ExprKind::Int(factor) = lhs.kind else { return None };
+    let ExprKind::Call(id, args) = &rhs.kind else { return None };
+    let [arg] = args.as_slice() else { return None };
+    let ExprKind::Binary(BinOp::Sub, y, one) = &arg.kind else { return None };
+    if *id != fid
+        || !matches!(x.kind, ExprKind::Local(LocalId(0)))
+        || !matches!(y.kind, ExprKind::Local(LocalId(0)))
+        || !matches!(zero.kind, ExprKind::Int(0))
+        || !matches!(one.kind, ExprKind::Int(1))
+        || factor.unsigned_abs() < 2
+        || value == 0
+    {
+        return None;
+    }
+    let mut result = smt_int(value);
+    let mut limit = 0;
+    while let Some(next) = value.checked_mul(factor) {
+        limit += 1;
+        result = format!("(ite (= count_n {limit}) {} {result})", smt_int(next));
+        value = next;
+    }
+    Some((format!("(let ((count_n {n})) {result})"), format!("(and (<= 0 {n}) (<= {n} {limit}))")))
+}
+
 /// When the divisor is nonzero the absolute value of a truncating
 /// remainder is strictly smaller, including for negative operands.
 fn is_remainder_fold(fid: FnId, f: &spock_ir::Function) -> bool {
@@ -6487,6 +6523,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
         let f = &self.enc.p.fns[fid.index()];
         if f.recursive {
+            if let [n] = args.as_slice()
+                && let Some((term, valid)) = multiplicative_countdown(fid, f, n)
+            {
+                self.emit_eval_check(INT_OVERFLOW, valid);
+                return Ok(term);
+            }
             return Err(EncodeError::new(
                 format!(
                     "recursive function `{}` is not supported by automatic SMT yet; \

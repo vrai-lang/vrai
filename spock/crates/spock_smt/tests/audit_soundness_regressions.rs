@@ -2474,3 +2474,46 @@ fn remainder_folds_keep_signs_and_check_later_arithmetic() {
     assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
     assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
 }
+
+#[test]
+fn multiplicative_countdowns_check_bounds_and_short_circuit() {
+    let check = |step: &str, property: &str| {
+        let source = format!(
+            r#"
+            fn scale(n: Int) -> Int {{
+                if n == 0 {{ 2 }} else {{ {step} }}
+            }}
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: 3 }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ {property} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let step = "3 * scale(n - 1)";
+    for ok in [
+        "scale(0) == 2",
+        "exists i in 0..=100 { scale(i) == 54 }",
+        "self.n != 3 || scale(self.n) == 54",
+    ] {
+        assert_eq!(check(step, ok), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(step, "self.n != 3 || scale(self.n) == 53");
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for fault in ["scale(62) > 0", "scale(-9223372036854775808) > 0"] {
+        let (pr, sym) = check("2 * scale(n - 1)", fault);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+    let (pr, sym) = check("3 * scale(n)", "scale(3) == 54");
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
