@@ -665,6 +665,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .in_ a (.mk (.set [b,c]) _)) _ =>
     Extension.membership b c (arg a)
       (operand (n+2) item env b) (operand (n+2) item env c)
+  | .mk (.binary .lt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -771,6 +772,24 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
         fun rel => Extension.memberResult (pa.uniform rel) (pb.uniform rel) (pc.uniform rel)
           (of_decide_eq_true plain)⟩
       exact Extension.visitMember safe (pa.uniform h).hint pa.read pb.read pc.read
+    -- Strict less-than requests integers for both operands.
+    next a b sp =>
+      simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at hit
+      obtain ⟨⟨x,q⟩,hx,⟨y,r⟩,hy,_,kx,_,ky,eq⟩ := hit
+      cases eq
+      obtain ⟨ta,pa⟩ := operandCompile fields h ih hx (some .int) (by decide)
+      obtain ⟨tb,pb⟩ := operandCompile fields h ih hy (some .int) (by decide)
+      rw [eq_of_beq kx] at pa
+      rw [eq_of_beq ky] at pb
+      refine ⟨.lt ta tb,?_,
+        fun scope Φ => (Extension.comparisonResult (sp := sp) .lt
+          (pa.uniform h) (pb.uniform h)).infer scope Φ,
+        fun rel => Extension.comparisonResult .lt (pa.uniform rel) (pb.uniform rel)⟩
+      have ra := pa.read
+      have rb := pb.read
+      rw [Machine.visit]
+      simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
     all_goals try exact quantifiedAtCompile fields h hit w safe
     all_goals
       rename_i a b sp
