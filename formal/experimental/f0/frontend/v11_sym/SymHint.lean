@@ -543,7 +543,7 @@ row per key. A sequence of prefixes can use one finite cell. Sets use membership
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
-    (path : List Nat := []) : StateT Skeleton (Except String) Sv := do
+    (path : List Nat := []) (other : Unit → Option V := fun _ => none) : StateT Skeleton (Except String) Sv := do
   let observed := (← get).observed
   let candidate : Option (List V) := do
     let (_, vs) ← observed.find? (·.1 == path)
@@ -562,8 +562,11 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     fix t
     all ()
   let row := fun (ts : List (String × Ty)) (vs : List V) => do
-    pure (.con 0 (← (ts.zip vs).zipIdx.mapM fun (((x, t), v), i) =>
-      skeleton env cap span seq ints t v s!"{name}.{x}" (path ++ [i])))
+    pure (.con 0 (← (ts.zip vs).zipIdx.mapM fun (((x, t), v), i) => do
+      let field := fun (_ : Unit) => do
+        let .con 0 ws ← other () | none
+        ws[i]?
+      skeleton env cap span seq ints t v s!"{name}.{x}" (path ++ [i]) field))
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure i
@@ -592,6 +595,19 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       let keys := F0.V11.toSet entries
       let gs ← keys.mapM fun p => bit s!"{p.toJson.compress} present in {name}"
       return .pick (gs.map Bit.cell) (← keys.zipIdx.mapM fun (p, i) => entry p i)
+    -- A range choice can size an initial table. Keep the shared prefix
+    -- fixed and give only the additional keys presence bits.
+    if let (.int, .int) := (k, v) then
+      if let some (.list qs) := other () then
+        let (short, long) := if ps.length ≤ qs.length then (ps, qs) else (qs, ps)
+        let extra := long.length - short.length
+        let sameKeys := (short.zip long).all fun
+          | (.con 0 [a, _], .con 0 [b, _]) => a.same b
+          | _ => false
+        if extra > 0 && extra ≤ cap && sameKeys then
+          let gs ← (long.drop short.length).mapM fun p => bit s!"{p.toJson.compress} present in {name}"
+          let bits := List.replicate short.length (Bit.lit true) ++ gs.map Bit.cell
+          return .pick bits (← long.zipIdx.mapM fun (p, i) => entry p i)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
@@ -871,11 +887,17 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
     -- A short list costs less to scan than to index. Both paths keep every winning row.
     let rows := if rows.length > 64 then indexedRows rows else
       rows.foldl (init := ([] : List Row)) fun kept r =>
-        if r.ts.isEmpty then kept else
-        let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
-        match kept.find? matchesRow with
-        | none => r :: kept
-        | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
+        match r.ts with
+        | [] => kept
+        | (a, i) :: ts =>
+          -- Most rows differ at the first cell. Unpack the incoming term once
+          -- for the whole scan and compare the suffix only on a matching head.
+          let matchesRow := fun (s : Row) => match s.ts with
+            | [] => false
+            | (b, j) :: us => Nat.beq j i && (isZero (b - a) && sameTerms us ts)
+          match kept.find? matchesRow with
+          | none => r :: kept
+          | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
     -- and keep first occurrence order, which breaks ties between equal costs.
     let (cells, counts) := Id.run do
@@ -1812,7 +1834,7 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
         -- cube checks the constructor counts where the pattern requires them.
         let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
         let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
-          let skip := Sx.ok (put σ g (bool false), rest)
+          let skip := if g matches .lit true then Sx.fault else Sx.ok (put σ g (bool false), rest)
           match rest with
           | [] => skip
           | y :: ys => match fitting c x y σ with
@@ -3150,6 +3172,19 @@ def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) :=
     | throw (.userError "init: the path was refused")
   pure (ps, v)
 
+/-- Try the other end of a small initial range on the same path. This is
+only a second sample for the map layout. Every start still has to land. -/
+private def upperStart (p : Prog) (cap : Nat) : Nat → Follower
+  | 0, _, _, _, _, _ => none
+  | k + 1, s, n, env, a, ps => do
+    let n + 1 := n | none
+    let c : Cube := ⟨[], []⟩
+    let (.any d _, .within _ :: rest) := (a, ps)
+      | followAct p c (upperStart p cap k) s n env ps a
+    let some (lo, hi) := rangeOf p c n env d | none
+    guard (lo.ts.isEmpty && hi.ts.isEmpty && hi.k - lo.k < cap)
+    followAct p c (follow p c k) s n env (.within (.val (.int hi.k)) :: rest) a
+
 /-- The first mark that an evaluation lacks, in the first `left` cases. A cell that a case has narrowed is no
 measure of which values the mark is about. -/
 partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cube) : Option (Nat × List V) × Nat :=
@@ -3488,7 +3523,14 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let (pick, v) ← firstStart c init (opts.sets > 0)
   let (env, t) ← IO.ofExcept (stateType g model)
   let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
-  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
+  let other := Thunk.mk fun _ => do
+    guard (pick.any (· matches .within _))
+    let s ← upperStart c.base.prog opts.cap deep [] budget [] (.call init []) pick
+    let w ← s.known ⟨[], []⟩
+    guard (holds (c.lets none w))
+    return w
+  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s"
+      (other := fun _ => other.get)).run initial with
     | .ok r => pure r
     | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
