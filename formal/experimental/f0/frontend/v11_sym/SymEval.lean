@@ -331,6 +331,22 @@ def sArith (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
     | _, _ => gen c (.arith o s w) [a, b]
   | ss => gen c (.arith o s w) ss
 
+/-- Only the two bounds can change which linear expression represents a saturated result. -/
+def sClamp (c : Cube) (s : Bool) (w : Nat) (z : Atom) : Sr :=
+  (c.lt z (.const (lowest s w))).bind fun
+    | true => .ok (.val (.int (lowest s w)))
+    | false => (c.lt (.const (highest s w)) z).bind fun
+      | true => .ok (.val (.int (highest s w)))
+      | false => .ok z.term
+
+def sSaturating (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
+  | [a, b] => match a.form c, b.form c with
+    | some x, some y => match linear o x y with
+      | some z => sClamp c s w z
+      | none => gen c (.saturating o s w) [a, b]
+    | _, _ => gen c (.saturating o s w) [a, b]
+  | ss => gen c (.saturating o s w) ss
+
 def sNeg (c : Cube) (s : Bool) (w : Nat) : List Sv → Sr
   | [a] => match a.form c with
     | some x => c.fit s w (x.scale (-1))
@@ -842,6 +858,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .eq => sEq c
   | .ne => sNe c
   | .arith o s w => sArith c o s w
+  | .saturating o s w => sSaturating c o s w
   | .neg s w => sNeg c s w
   | .cast s w => sCast c s w
   | .rel o => sRel c o

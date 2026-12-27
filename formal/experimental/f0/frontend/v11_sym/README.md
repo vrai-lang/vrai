@@ -57,6 +57,10 @@ and a proof that needs a hint, a template or a setting of its own does not count
   both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
   `stepCheck_of` ask for ranges that cover everything. Every piece is a theorem of its own, because the
   kernel's memory grows with the certificate that one theorem checks.
+- Fixed-width `saturating_add` and `saturating_sub` work on linear operands. For `saturating_mul`, one
+  factor must be constant for this rule to apply. `sClamp` splits at the signed or unsigned bounds and
+  keeps the linear result between them. `saturating_agrees` checks this against the canonical evaluator.
+  The CLI exercise `saturation` checks a [counter](../cli/saturation.spock) over all 65,536 levels.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `sInter_agrees`, `disjoint_agrees`, `subset_agrees`, `mem_agrees` and `sameSet_tells` check
