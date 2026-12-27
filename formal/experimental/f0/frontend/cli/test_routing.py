@@ -515,6 +515,20 @@ class Imports(unittest.TestCase):
         self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
+class LayeredReplay(unittest.TestCase):
+    def test_additional_products_use_the_same_closure_parts(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="whole", states=540, ms=0, steps=True, maps=True, behavior=True,
+                    layeredBehavior=True, composed=False, constrained=False, temporal=False,
+                    past=False, branching=False, chances=False, confined=False, fair=False,
+                    forked=False, unlikely=False, within=[], recalled=[], odds=[], forks=[], keeping=[])
+        _, one, _ = check["closure"](dict(plan, holding=["3.0"]))
+        _, two, combined = check["closure"](dict(plan, holding=["3.0", "3.2"]))
+        self.assertGreater(len(one), 1)
+        self.assertEqual(list(one), list(two))
+        self.assertEqual(combined.count("checkedPropertyB"), 2)
+
+
 class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
