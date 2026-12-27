@@ -498,7 +498,11 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
 * `Verify` holds the final theorem. `check.py` writes it for a replay, and
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
-  12 processes at once. A search tree becomes up to 64 subtrees, four at a
+  12 processes at once. Up to four unconstrained slices from one slot writer
+  share an import of the table. The kernel checks each slice separately.
+  If a module hits a resource limit, the driver splits it at a slice boundary
+  and `Verify` imports both halves. A proof failure still stops replay.
+  A search tree becomes up to 64 subtrees, four at a
   time, because each needs more memory. With suffix proofs each subtree
   checks closure, step properties, refinement maps and temporal products
   together. Products take the shared temporal context directly so the kernel

@@ -513,6 +513,41 @@ class Imports(unittest.TestCase):
         self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
+class SlotBatching(unittest.TestCase):
+    def test_split_keeps_every_slice_and_step_in_the_final_imports(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=4, safe=True, composed=False, steps=True, listedSteps=True,
+                    maps=False, past=False, constrained=False, behavior=False, fair=False, temporal=False,
+                    branching=False, chances=False, confined=False, forked=False, unlikely=False,
+                    forks=[], odds=[], holding=[], within=[], recalled=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            (job / "plan.json").write_text(json.dumps(plan))
+            inputs: dict[str, bytes] = {}
+            refused = set()
+
+            def compile_part(lean: Path, lib: Path, where: Path, name: str) -> float:
+                text = (where / f"{name}.lean").read_text()
+                if 'slots_0001.json' in text and text.count("heldslice") > 1:
+                    refused.add(name)
+                    raise check["Refusal"]("resource limit")
+                return 0.5
+
+            with mock.patch.dict(check["prove"].__globals__, compile_module=compile_part, SMALL=2):
+                check["prove"](Path("lean"), job, job, inputs)
+            self.assertTrue(refused, "no multi-slice module reached the resource split")
+            imports = [line.split()[1] for line in inputs["Verify.lean"].decode().splitlines()
+                       if line.startswith("import Part")]
+            self.assertLess(len(imports), 16)
+            for name in refused:
+                self.assertNotIn(name, imports)
+                self.assertNotIn(f"{name}.lean", inputs)
+            bodies = "".join(inputs[f"{name}.lean"].decode() for name in imports)
+            for path in check["turns"](4):
+                self.assertEqual(bodies.count(f'slice "slots_{path}.json" "{path}"'), 1)
+                self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
+
+
 class SymbolicBatching(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))

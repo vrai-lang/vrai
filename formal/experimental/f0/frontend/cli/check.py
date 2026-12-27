@@ -19,7 +19,7 @@ import sys
 import tempfile
 import threading
 from time import monotonic, sleep
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, TypeVar
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[1]))
@@ -1167,8 +1167,8 @@ def after_initial(plan: dict, bound: str) -> str:
     return bound.replace("kernel_rfl%", proof, 1)
 
 
-def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
-    """A closure whose successors have known slots: modules by name, with what each one needs."""
+def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
+    """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
                                   ("table", "slice", "Fast", "program"))
@@ -1214,10 +1214,20 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         table += INITIAL
         bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
+    # Share one import of the table across up to four slices from the same slot writer.
+    # Keep at least four parts on small tables and never combine constrained slices.
+    width = min(4, max(1, len(paths) // max(4, count)))
+    parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
-        for at in paths[a:b]:
-            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
+        for start in range(a, b, width):
+            part = f"Part{paths[start]}"
+            parts.add(part)
+            commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
+                        for at in paths[start:min(start + width, b)]]
+            modules[part] = ({"Subject", f"Slots{i}"}, "".join(commands))
+            if len(commands) > 1:
+                batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
     for name, body in judges.items():
@@ -1229,7 +1239,7 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
             modules[name] = (set(checks), body)
         else:
             modules[name] = ({"Subject"}, body)
-    modules["Verify"] = ({"Bound", *judges} | {f"Part{at}" for at in paths}, proof)
+    modules["Verify"] = ({"Bound", *judges, *parts}, proof)
     return modules
 
 
@@ -1624,6 +1634,9 @@ theorem verified : AssumeStatementV11.Claim subject model assumptions% uncovered
     return modules
 
 
+Piece = TypeVar("Piece")
+
+
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     """Compile Verify. The plan only decides how to divide the kernel's work."""
     def emit(name: str, text: str) -> None:
@@ -1666,6 +1679,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["route"] != "whole" or split_start:
         opened, workers = "", SMALL
         part_claims: dict[str, list[SymbolicClaim]] = {}
+        slot_batches: dict[str, list[str]] = {}
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
             evidence = json.loads(inputs["key.json"])["proof"]
@@ -1702,7 +1716,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             # so halve concurrency to stay well below the process-group memory limit.
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", max(1, HEAVY // 2)
         else:
-            modules = (slices(plan) if plan["route"].startswith("slots") else
+            modules = (slices(plan, slot_batches) if plan["route"].startswith("slots") else
                        edge(plan) if plan["route"] == "edge" else
                        failed_map(plan) if plan["route"] == "map" else
                        failed_property(plan) if plan["route"] == "lasso" else
@@ -1719,11 +1733,12 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
+        batched = bool(part_claims or slot_batches)
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
                 continue
-            if name == "Verify" and part_claims:
+            if name == "Verify" and batched:
                 continue
             # The first module holds the inputs. The others import what they need of the rest.
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
@@ -1759,7 +1774,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 with spent_lock:
                     spent.append(seconds)
 
-        def compile_part(name: str, claims: list[SymbolicClaim]) -> list[str]:
+        def compile_part(name: str, claims: list[Piece], render: Callable[[list[Piece]], str]) -> list[str]:
             try:
                 compile_checked(name)
                 return [name]
@@ -1774,17 +1789,18 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
                 made: list[str] = []
                 for sub_name, sub_claims in halves:
                     with spent_lock:
-                        emit(sub_name, "import Subject\n" + wrap(opened + render_claims(sub_claims)))
-                    made.extend(compile_part(sub_name, sub_claims))
+                        emit(sub_name, "import Subject\n" + wrap(opened + render(sub_claims)))
+                    made.extend(compile_part(sub_name, sub_claims, render))
                 return made
 
         def compiled(name: str) -> None:
-            if name in part_claims:
-                parts = compile_part(name, part_claims[name])
+            if name in part_claims or name in slot_batches:
+                parts = (compile_part(name, part_claims[name], render_claims) if name in part_claims else
+                         compile_part(name, slot_batches[name], "".join))
                 with spent_lock:
                     resolved_parts[name] = parts
                 return
-            if name == "Verify" and part_claims:
+            if name == "Verify" and batched:
                 needs, body = modules["Verify"]
                 final_needs = [dep for need in sorted(needs) for dep in resolved_parts.get(need, [need])]
                 head = "".join(f"import {dep}\n" for dep in final_needs)
