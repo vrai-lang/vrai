@@ -9,6 +9,7 @@ EXERCISES = {
     "BinaryOp.Div": ("values", "half", "Integer halves of 0 and 1 are zero. The half of 2 is one."),
     "BinaryOp.Rem": ("values", "residue", "0 and 1 equal their residues modulo two. 2 has residue zero."),
     "PatternKind.Int": ("values", "matched", "0 and 1 match distinct integer arms. 2 falls through."),
+    "ExprKind.MapOf": ("tuple_map", "mapped", "At key (1, 3) the value is 1 or 2 on the toggle and 3 on the jump."),
     "Type.Tuple": ("values", "paired", "Destructuring (n, 1) orders the fields at 0 and 1 but reverses them at 2."),
     "ExprKind.Rational": ("decimal", "discounted", "Adding -0.5 to 0 and 1 gives at most one half. At 2 the sum is three halves."),
     "RationalOp.Mul": ("decimal", "scaled", "The rate 1.25e-1 is exactly one eighth. Multiplying by 2 exceeds the bound."),

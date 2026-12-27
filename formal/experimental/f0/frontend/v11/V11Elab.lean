@@ -1712,25 +1712,35 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let body := nest .collect steps leaf
       if ordered then pure (body, .seq t) else pure (.op .toSet [body], ← setOf env t s)
     | .mapOf key v bs => do
-      -- The key is the binder, or all binders in order in a tuple. So no key comes twice.
-      let names ← bs.mapM fun
-        | .mk (.mk (.path ⟨[x], _⟩) _) _ _ => pure x.text
-        | _ => no "table binder" s
-      let keys := match key with
-        | .mk (.path ⟨[y], _⟩) _ => [some y.text]
-        | .mk (.tuple ys) _ => if ys.length == 1 then [] else ys.map fun
+      let names := bs.flatMap fun | .mk p _ _ => patternNames depth p
+      let keys := match key, bs with
+        | .mk (.path ⟨[y], _⟩) _, [.mk (.mk (.path _) _) _ _] => [some y.text]
+        | .mk (.tuple ys) _, _ => if ys.length == 1 then [] else ys.map fun
           | .mk (.path ⟨[y], _⟩) _ => some y.text
           | _ => none
-        | _ => []
-      unless distinct names && keys == names.map some do no "table key" s
+        | _, _ => []
+      unless !names.isEmpty && distinct names && keys == names.map some do no "table key" s
       let (steps, ls') ← r.binders env false ls bs
-      -- The last binder is variable 0.
+      let hv := match hint with | some (.map _ v) => some v | _ => none
+      if steps.any (·.2.isSome) then
+        -- A tuple pattern also binds an unnamed whole. Read the key by name,
+        -- then form the set of distinct keys before evaluating any values.
+        -- Two tuples can project to the same key when a field is ignored.
+        let (k, .tuple ts) ← r.inf ls' none key | no "table key" s
+        let tk := Ty.tuple ts
+        let domain := Core.op .toSet [nest .collect steps (.list [k])]
+        let locals := bindAll (names.zip ts) (("", tk) :: ls)
+        let (c, tv) ← r.inf locals hv v
+        let unpack := Pat.con 0 (names.map fun _ => .bind)
+        let entry := Core.con 0 [.var names.length, c]
+        let body := Core.match_ (.var 0) [(unpack, none, .list [entry])]
+        return (.op .toMap [.collect domain body], ← mapOf env tk tv s)
+      -- Plain names already yield distinct keys. The last binder is variable 0.
       let bound := ((ls'.take names.length).zipIdx.map fun ((_, t), i) => (Core.var i, t)).reverse
       let (k, tk) ← match bound with
         | [] => no "table binder" s
         | [b] => pure b
         | bs => pure (.con 0 (bs.map (·.1)), .tuple (bs.map (·.2)))
-      let hv := match hint with | some (.map _ v) => some v | _ => none
       let (c, tv) ← r.inf ls' hv v
       pure (.op .toMap [nest .collect steps (.list [.con 0 [k, c]])], ← mapOf env tk tv s)
     | .struct p [] fs base => r.structure_ env ls hint p fs base s
