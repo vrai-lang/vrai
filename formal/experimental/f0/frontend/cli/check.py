@@ -1711,6 +1711,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 """
             elif plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
+            # Lean reads the files itself. Release the decoded trees before starting any compiler processes.
+            del cert, rank
             subject = subject.replace(SYM_HINT, hint)
             # Batched symbolic modules retain more Lean heap across theorems than single-piece modules,
             # so halve concurrency to stay well below the process-group memory limit.

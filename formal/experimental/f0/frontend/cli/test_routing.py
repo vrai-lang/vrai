@@ -593,6 +593,34 @@ class SymbolicBatching(unittest.TestCase):
         (job / "plan.json").write_text(json.dumps(plan))
         (job / "sym.json").write_text(json.dumps(cert))
 
+    def test_symbolic_build_releases_decoded_certificate_before_compiling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            self.three_claims(job)
+            path = job / "sym.json"
+            cert = json.loads(path.read_bytes())
+            # One range makes a small module even when there are many frames.
+            cert["startFrames"] = [[0]] * 65536
+            cert["startFrameParts"] = [[0, len(cert["startFrames"])]]
+            path.write_text(json.dumps(cert))
+            script = """
+from pathlib import Path
+import check, sys, tracemalloc
+
+job = Path(sys.argv[1])
+
+def compile_module(*args, **kwargs):
+    print(tracemalloc.get_traced_memory()[0])
+    return 0.0
+
+check.compile_module = compile_module
+tracemalloc.start()
+check.prove(Path("lean"), job / "lib", job, {"engine.json": b'{"large": true}'})
+"""
+            live = subprocess.check_output([sys.executable, "-B", "-c", script, tmp], cwd=HERE)
+            self.assertLess(max(map(int, live.splitlines())), path.stat().st_size,
+                            "decoded frames remained live during compilation")
+
     def replay_at_limit(self, proposal: float, outcomes: dict[str, tuple[int, float]],
                         expected: dict[str, float], proposed: bool = True) -> None:
         """One worker for a deterministic budget. Simulate Lean at the process boundary, including wait4 usage."""
