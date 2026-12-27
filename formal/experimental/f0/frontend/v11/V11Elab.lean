@@ -47,9 +47,9 @@ structure Env where
   ownChar : Bool := false
   /-- The source has its own struct `Rational`. Then there are no built-in rationals. -/
   ownRational : Bool := false
-  /-- Installed after constant loading. The evaluator closes over that earlier
-  environment, so elaborating a helper cannot recursively request itself. -/
-  boundCall : Expr → M Int := fun | .mk _ s => no "range bound" s
+  /-- Use the current declarations, including any relabeled atoms. The evaluator
+  uses the earlier environment for calls so a helper cannot request itself. -/
+  boundCall : List (String × Decl) → Expr → M Int := fun _ => fun | .mk _ s => no "range bound" s
 
 abbrev Locals := List (String × Ty)
 
@@ -209,7 +209,7 @@ def bound (env : Env) : Nat → Expr → M Int
       | .path ⟨[x], _⟩ => match lookup x.text env.consts with
         | some (_, .int z) => pure z
         | _ => throw (.name x.text)
-      | .call .. => env.boundCall (.mk k s)
+      | .call .. => env.boundCall env.decls (.mk k s)
       | .unary .neg e => return -(← bound env n e)
       | .binary .add a b => return (← bound env n a) + (← bound env n b)
       | .binary .sub a b => return (← bound env n a) - (← bound env n b)

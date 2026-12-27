@@ -155,8 +155,8 @@ def constPass (env : Env) : List Given → List Given → Load (Env × List Give
 /-- A call in a range type is evaluated like an integer constant, with no
 locals from the function that contains the type. A fault is a loading gap. -/
 def withBoundCalls (env : Env) : Env :=
-  { env with boundCall := fun e => do
-      match ← closed env .int e with
+  { env with boundCall := fun decls e => do
+      match ← closed { env with decls } .int e with
       | .ok (.int n) => pure n
       | .ok _ => throw (.frame "range bound type")
       | .fault => throw (.frame "range bound fault")
