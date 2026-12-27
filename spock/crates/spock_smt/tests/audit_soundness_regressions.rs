@@ -3173,3 +3173,33 @@ fn early_exit_preserves_the_last_countdown_test_and_argument_checks() {
     assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
     assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
 }
+
+#[test]
+fn projected_tuple_sets_count_distinct_keys_without_trusting_narrowing() {
+    let check = |source: &str, count: i64| {
+        let source = format!(
+            r#"
+            type Key = 1..=3;
+            struct State {{ pairs: Set<(Key, Bool)> }}
+            impl State {{
+                action init() -> State {{ State {{ pairs: {{ (1, true), (1, false), (3, false) }} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ {{ k for (k, bit) in {source} }}.len() == {count} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    assert_eq!(check("self.pairs", 2), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("self.pairs", 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    // A union can add keys outside the declared interval of the original field.
+    let (pr, sym) = check("self.pairs | {(4, true)}", 2);
+    assert!(!matches!(pr, ProveOutcome::Proved), "{pr:?}");
+    assert!(!matches!(sym, SymbolicOutcome::Ok), "{sym:?}");
+}
