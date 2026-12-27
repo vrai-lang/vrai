@@ -75,7 +75,13 @@ def proposeRecurrence (path m : String) (limit : Nat := Select.replayable) (driv
   unless c.refined.steps.properties.isEmpty && c.refined.refined.isEmpty do
     IO.println "open: other obligations"
     return
-  let rules := c.standings.filterMap fun (k, _) => (readRule g m c k).map (k, ·)
+  let rules := c.standings.filterMap fun (k, _) => do
+    let r ← readRule g m c k
+    if driver then
+      -- Only the ordinary route can explain an omitted test expectation.
+      let (left, _, _) ← RecurrenceStatementV11.describe g m k
+      guard (!left.any fun setting => setting.1 == "expect")
+    return (k, r)
   if rules.isEmpty then
     IO.println "open: property"
     return

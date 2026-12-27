@@ -200,7 +200,8 @@ class Guard(unittest.TestCase):
         auto = f"{guard.FRONTEND}/v11_sym/auto"
         code = guard.route(guard.READS | guard.library())
         for name in (f"{auto}/propose.py", f"{auto}/policy.py", f"{auto}/Request.lean",
-                     f"{guard.FRONTEND}/cli/induction.py", f"{guard.FRONTEND}/statement_v11/p1_omission.json"):
+                     f"{guard.FRONTEND}/cli/induction.py", f"{guard.FRONTEND}/statement_v11/p1_omission.json",
+                     f"{guard.FRONTEND}/v11_recurrence/run.py"):
             with self.subTest(name):
                 self.assertEqual(guard.known({name: code[name]}, guard.specs()), [])
                 planted = code[name] + '\nBUDGETS = {"six": 1, "two_procs": 2}\n'

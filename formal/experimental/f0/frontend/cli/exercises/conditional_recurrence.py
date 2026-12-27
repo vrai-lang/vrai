@@ -7,7 +7,7 @@ import check
 
 
 def conditional_recurrence(exercise) -> None:
-    from exercise import CONSENT
+    from exercise import CONSENT, ROOT
     from test_corpus import corpus
 
     source = "formal/experimental/f0/frontend/v11_recurrence/controls.spock"
@@ -29,6 +29,18 @@ def conditional_recurrence(exercise) -> None:
         if model == "siblings":
             assert {key for key, _ in result["scope"]["omitted"]} == {"properties", "fairness"}, result
             assert result["confined"]["properties"][1]["open"], result
+
+    # An expectation needs the ordinary omission proof, even if recurrence would otherwise close.
+    for word in ("ok", "deadlock", "empty_init"):
+        name = f"recurrence_expect_{word}.spock"
+        exercise.place(name, (ROOT / source).read_text() + f"\nmodel requested {{ ..finished; expect = {word}; }}\n")
+        result = exercise.run(name, "requested", "verified-projected", CONSENT, cwd=exercise.home, keep_receipt=True)
+        assert result["receipt"]["statement"] == "SourceStatementV11.Claim", result
+        assert "conditional_recurrence" not in result, result
+        assert {key for key, _ in result["scope"]["omitted"]} == {"expect", "properties", "fairness"}, result
+        [omission] = result["omissions"]
+        assert omission["setting"] in result["scope"]["omitted"] and omission["setting"][0] == "expect", result
+        assert omission["reason"] == {"test-expectation": word}, result
 
     for model in ("stutter", "common", "malformed_guard", "raw", "blocked", "trapped", "bad_goal"):
         exercise.run(source, model, "unverified")
