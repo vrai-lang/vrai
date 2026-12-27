@@ -190,6 +190,43 @@ from the first value, since every score may be negative. -/
 /-- The greatest `a · z` over a domain. -/
 def overDomain (a : Int) (vs : List V) : Option Int := overBy (fun v => a * num v) vs
 
+/-- Multiplication preserves order for nonnegative coefficients and
+reverses it otherwise. Scale the extremum only once per finite domain. -/
+private def scaleExtremum (a : Int) : List V → Option Int
+  | [] => none
+  | v :: vs => some (a * (if 0 ≤ a then
+      vs.foldl (fun z w => max z (num w)) (num v)
+    else
+      vs.foldl (fun z w => min z (num w)) (num v)))
+
+@[csimp] theorem overDomain_scale : @overDomain = @scaleExtremum := by
+  funext a vs
+  rw [overDomain, overBy_scan]
+  cases vs with
+  | nil => rfl
+  | cons v vs =>
+    simp only [overByScan, scaleExtremum, Option.some.injEq]
+    split
+    · rename_i pos
+      have step (x y : Int) : max (a * x) (a * y) = a * max x y := by
+        rcases Int.le_total x y with h | h
+        · rw [Int.max_eq_right h, Int.max_eq_right (Int.mul_le_mul_of_nonneg_left h pos)]
+        · rw [Int.max_eq_left h, Int.max_eq_left (Int.mul_le_mul_of_nonneg_left h pos)]
+      generalize num v = z
+      induction vs generalizing z with
+      | nil => rfl
+      | cons w ws ih => rw [List.foldl_cons, List.foldl_cons, step, ih]
+    · rename_i neg
+      have nonpos : a ≤ 0 := by omega
+      have step (x y : Int) : max (a * x) (a * y) = a * min x y := by
+        rcases Int.le_total x y with h | h
+        · rw [Int.min_eq_left h, Int.max_eq_left (Int.mul_le_mul_of_nonpos_left nonpos h)]
+        · rw [Int.min_eq_right h, Int.max_eq_right (Int.mul_le_mul_of_nonpos_left nonpos h)]
+      generalize num v = z
+      induction vs generalizing z with
+      | nil => rfl
+      | cons w ws ih => rw [List.foldl_cons, List.foldl_cons, step, ih]
+
 theorem overDomain_sound {a v vs h} (e : overDomain a vs = some h) (m : v ∈ vs) : a * num v ≤ h :=
   overBy_sound (f := fun v => a * num v) e m
 
