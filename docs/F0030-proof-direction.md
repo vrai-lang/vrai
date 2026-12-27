@@ -267,8 +267,10 @@ provided Lean checks that every test in the view returns a Boolean.
 The same argument covers [a computed range or ordered group](../formal/experimental/f0/frontend/v11_family/README.md#stopping-early-on-a-computed-list)
 when both views see the same list. A [range inside a test](../formal/experimental/f0/frontend/v11_family/README.md#a-range-inside-an-earlier-test)
 requires both endpoints to succeed, including the overflow check
-at each intermediate addition or subtraction. The bounds for faults
-and gaps stay unchanged.
+at each intermediate addition or subtraction. For a [fault inside the loop](../formal/experimental/f0/frontend/v11_family/README.md#the-witness-for-a-fault-inside-a-loop),
+keeping the witnesses for that test would require the fault to
+agree with a Boolean in the view, a contradiction. Evaluating the
+domain can still fail.
 
 The experimental [atom set check](../formal/experimental/f0/frontend/v11_family/README.md#counting-the-members-of-an-atom-set)
 keeps `k + 1` members to witness a failed limit of `k`. In `consensus::three_values`,

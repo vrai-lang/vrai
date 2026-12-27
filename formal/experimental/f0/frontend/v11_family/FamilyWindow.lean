@@ -217,11 +217,12 @@ private theorem fixedBody_ok {Γ vs body w} (h : fixedBody Γ vs body = some w) 
 
 /-- When every body evaluation in the view is Boolean, retaining a
 deciding member alone is enough for a stop. Passing still visits all
-members. For faults and gaps keep the original budget. -/
+members. A fault or gap at a member cannot survive in a view that
+keeps its witnesses, since the same test would have to succeed. -/
 def stopBudget (b : Bool) (w old : Wd) (total : Unit → Bool) : Wd :=
   if decide ((w.lim (.ok (.bool b))).getD 0 > 0) &&
       (w.lim (.ok (.bool (!b)))).isSome && total () then
-    if b then {old with f := w.f} else {old with t := w.t}
+    if b then {old with f := w.f, x := w.x} else {old with t := w.t, x := w.x}
   else old
 
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V)
@@ -575,18 +576,6 @@ theorem seen {n Γ d body w k} (b : Bool) (h : plan b n Γ d body = some w)
 
 end Flat
 
-private theorem fixed_early {b : Bool} {f : V → Res V} {vs}
-    (h : quant b f vs = .ok (.bool (!b))) : ∃ v ∈ vs, f v = .ok (.bool (!b)) := by
-  rcases quant_members (b := b) (f := f) vs with ⟨e, _⟩ | ⟨v, m, _, e, _⟩
-  · rw [e] at h
-    cases b <;> cases h
-  · rw [e] at h
-    refine ⟨v, m, ?_⟩
-    generalize f v = r at h ⊢
-    cases r with
-    | ok v => cases v <;> first | exact h | cases h
-    | _ => cases h
-
 private theorem stop_seen (T : Text P fs) (b : Bool) {n Γ body w s} {vs : List V} (base : Wd)
     (cost : ∀ r, Most ((fixedWidth b w vs.length).lim r) (base.lim r))
     (choice : ∀ v ∈ vs, Sh.still s v = true) (h : Shows P N (s :: Γ) n body w)
@@ -602,29 +591,42 @@ private theorem stop_seen (T : Text P fs) (b : Bool) {n Γ body w s} {vs : List 
   split
   · rename_i good
     simp only [Bool.and_eq_true] at good
-    by_cases stop : quant b (f N env) vs = .ok (.bool (!b))
-    · obtain ⟨v, m, ok⟩ := fixed_early stop
-      have witness : Seen N Γ env (w.lim (f N env v)) fun is env' =>
+    rcases quant_members (b := b) (f := f N env) vs with ⟨go, _⟩ | ⟨v, m, no, stop, _⟩
+    · refine fallback.mono ?_ fun _ _ _ _ r => r
+      rw [go]
+      cases b <;> exact .refl _
+    · have witness : Seen N Γ env (w.lim (f N env v)) fun is env' =>
           SameR (Rel N is .bool) (f N env v) (f is.length env' v) :=
         Seen.constant (choice v m) (h k le (v :: env))
       rw [stop]
-      rw [ok] at witness
       refine witness.mono ?_ ?_
-      · cases b <;> exact .refl _
+      · generalize f N env v = r at no ⊢
+        cases r with
+        | ok v =>
+          cases v <;> try (cases b <;> exact .refl _)
+          rename_i c
+          cases b <;> cases c <;> first | exact .refl _ | exact (no rfl).elim
+        | _ => cases b <;> exact .refl _
       intro is env' W R pair
       have total : ∀ y ∈ vs, ∃ c, f is.length env' y = .ok (.bool c) := by
         intro y my
         exact Total.returns T good.2 le W ⟨y, y, env, env', rfl, rfl, still_rel W (choice y my), R⟩
-      rw [Flat.decide_list m (same_bool pair) total]
+      -- A non-Boolean result at the stop would have to agree with a
+      -- Boolean at that same member in the view.
+      obtain ⟨c, val⟩ := total v m
+      have orig : f N env v = .ok (.bool c) := by
+        rw [val] at pair
+        generalize f N env v = r at pair ⊢
+        cases r <;> try exact pair.elim
+        obtain ⟨d, h, eq⟩ := pair
+        cases eq
+        rw [h]
+      have dec : c = !b := by
+        rw [orig] at no
+        cases b <;> cases c <;> first | rfl | exact (no rfl).elim
+      rw [dec] at val orig
+      rw [orig, Flat.decide_list m val total]
       exact ⟨!b, rfl, rfl⟩
-    · refine fallback.mono ?_ fun _ _ _ _ r => r
-      generalize quant b (f N env) vs = r at stop ⊢
-      cases r with
-      | ok v =>
-        cases v <;> try (cases b <;> exact .refl _)
-        rename_i c
-        cases c <;> cases b <;> first | exact .refl _ | exact (stop rfl).elim
-      | _ => cases b <;> exact .refl _
   · exact fallback
 
 private theorem ordered_agree {n Γ d s cap k is env env'} {p q : Prog}
