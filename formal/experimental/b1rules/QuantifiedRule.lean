@@ -668,6 +668,7 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .lt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .gt a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .ge a b) _ => Extension.binary .int .flag (arg a) (arg b)
+  | .mk (.binary .le a b) _ => Extension.binary .int .flag (arg a) (arg b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -812,6 +813,10 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
         fun scope Φ => (Extension.comparisonResult (sp := sp) .ge
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
         fun rel => Extension.comparisonResult .ge (pa.uniform rel) (pb.uniform rel)⟩
+      | refine ⟨.negate (.lt tb ta),?_,
+        fun scope Φ => (Extension.comparisonResult (sp := sp) .le
+          (pa.uniform h) (pb.uniform h)).infer scope Φ,
+        fun rel => Extension.comparisonResult .le (pa.uniform rel) (pb.uniform rel)⟩
       | refine ⟨.disj ta tb,?_,
         fun scope Φ => (Extension.shortCircuitResult (sp := sp) .or
           (pa.uniform h) (pb.uniform h)).infer scope Φ,
@@ -834,7 +839,9 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       have ra := pa.read
       have rb := pb.read
       rw [Machine.visit]
-      simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
+      simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb]
+      -- Only <= also inspects the left operand for set inclusion.
+      first | rfl | rcases (pa.uniform h).hint with hh | hh <;> rw [hh] <;> rfl
 
 theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
