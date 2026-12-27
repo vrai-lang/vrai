@@ -36,14 +36,15 @@ def pairSize := node [leaf,leaf]
 -- A local can carry a range type. The source needs identical element
 -- types to infer the set type, so only use forms that cannot return a range.
 def plainInt : Expr → Bool
-  | .mk (.if_ _ (.mk [] a _) (some _)) _ => plainInt a
+  | .mk (.if_ _ (.mk [] a _) (some b)) _ => plainInt a || plainInt b
+  | .mk (.block (.mk [] a _)) _ => plainInt a
   | .mk (.int _) _ | .mk (.unary .neg _) _ => true
   | .mk (.binary .add ..) _ | .mk (.binary .sub ..) _ | .mk (.binary .mul ..) _
   | .mk (.binary .div ..) _ | .mk (.binary .rem ..) _ => true
   | _ => false
 
--- A conditional can retain a range only from its first arm. Empty statements
--- leave the environment of that arm unchanged.
+-- A conditional retains a range only when both arms have that same range.
+-- A statement-free block leaves the type environment unchanged.
 private theorem notRange {ctx : SourceSem.Ctx} {s : SourceSem.Env} {e : Expr} {n : Nat} {lo hi}
     (ok : plainInt e = true) : SourceSem.tyOf ctx n s.tys e ≠ some (.range lo hi) := by
   induction n generalizing e with
@@ -53,13 +54,20 @@ private theorem notRange {ctx : SourceSem.Ctx} {s : SourceSem.Env} {e : Expr} {n
     unfold plainInt at ok
     split at ok <;> try contradiction
     next g a p b sp =>
-      have first := ih ok
       simp only [SourceSem.tyOf,List.foldl_nil] at eq
-      by_cases same : (SourceSem.tyOf ctx n s.tys b == SourceSem.tyOf ctx n s.tys a) = true
-      · simp only [same,ite_true] at eq
+      by_cases first : SourceSem.tyOf ctx n s.tys a = some (.range lo hi)
+      · simp only [Bool.or_eq_true] at ok
+        have other := ih (ok.resolve_left (fun ha => ih ha first))
+        simp only [first,SourceSem.VTy.intLike,Bool.not_true,Bool.false_eq_true,ite_false,
+          beq_iff_eq,other] at eq
         repeat' first | contradiction | split at eq | cases eq
-      · simp only [same] at eq
-        repeat' first | contradiction | split at eq | cases eq
+      · by_cases same : (SourceSem.tyOf ctx n s.tys b == SourceSem.tyOf ctx n s.tys a) = true
+        · simp only [same,ite_true] at eq
+          repeat' first | contradiction | split at eq | cases eq
+        · simp only [same] at eq
+          repeat' first | contradiction | split at eq | cases eq
+    · simp only [SourceSem.tyOf,List.foldl_nil] at eq
+      exact ih ok eq
     all_goals
       simp only [SourceSem.tyOf] at eq
       repeat' first | cases eq | split at eq

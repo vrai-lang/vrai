@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def conditionalJoin : Graph := graph% "conditionalJoin"
+def conditionalJoinCtx := ((ready conditionalJoin "toggle").get (by decide +kernel)).1
+
+theorem conditionalJoin_translates : Translates conditionalJoin "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce conditionalJoin "toggle").get (by decide +kernel)) (by rfl')
+theorem conditionalJoin_masked : SourceSem.step conditionalJoinCtx (bit true) =
+    .done [bit false,bit true,bit false,bit false] false := by rfl'
+theorem conditionalJoin_fault : SourceSem.step conditionalJoinCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def nestedSelect : Graph := graph% "nestedSelect"
 def nestedSelectCtx := ((ready nestedSelect "toggle").get (by decide +kernel)).1
 

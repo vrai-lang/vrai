@@ -12,7 +12,7 @@ P1 installed driver. The two Lean checks have distinct roles.
   Boolean negation, short-circuit conjunction, disjunction and implication, and
   membership in a same-type scalar singleton or pair compose over those operands.
   Both elements can compute or fault. Integer pairs require literals, arithmetic
-  or conditionals whose statement-free first arm establishes plain integer type.
+  or conditionals where either statement-free arm establishes plain integer type.
   This excludes a local whose source type could be a range.
   A scalar `if` consumes flat permission and charges both empty blocks.
   The else expression also consumes the extra lexical step for its wrapper.

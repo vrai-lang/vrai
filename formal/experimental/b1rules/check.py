@@ -549,6 +549,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "conditionalJoin",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d: 1..=1 { any i in {2, if self.on { d } else { 7 / 0 }} { Self { ..self, on: i == 1 } } }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
