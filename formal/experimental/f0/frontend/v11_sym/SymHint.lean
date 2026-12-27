@@ -325,7 +325,25 @@ def membershipKeys (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
     return rows.flatMap fun row => cols.map fun col => V.con 0 (row ++ col)
   constantMembers env cap e
 
+/-- In an invariant like `all r { all k { k in self.sent[r] ... } }`, a
+single row gets a separate obligation per member. Recognize direct reads
+with the row bound outside the member. A field path ends in 0 for the
+value of a map. Other uses retain their usual whole-set representation. -/
+private partial def memberReads (state : Nat) : Core → List (List Nat)
+  | .op .mem [.var k, .op .get [.op (.proj f) [.var s], .var r]] =>
+    if s == state && k < r && r < s then [[f, 0]] else []
+  | .ite a b c => memberReads state a ++ memberReads state b ++ memberReads state c
+  | .all a b | .exists_ a b | .let_ a b => memberReads state a ++ memberReads (state + 1) b
+  | .op _ args | .call _ args => args.flatMap (memberReads state)
+  | _ => []
+
+def memberRows (p : Program) : List (List Nat) :=
+  p.invariants.flatMap fun f => match nth p.prog.funcs f with
+    | some e => memberReads 0 e
+    | none => []
+
 structure Skeleton where
+  byMember : List (List Nat) := []
   observed : Domains := []
   doms : Array Dom := #[]
   facts : Array Atom := #[]
@@ -586,14 +604,13 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     if let some (a, b) := wideRange cap e then return ← slots cap (slotCell (.range a b))
     let rows := rowFields env cap e true
     if let some fields := boundedRows rows then return ← slots cap (rowSlot fields)
-    match valuesOf env cap t, membershipKeys env cap e with
-    | none, some us => do
-      membership us
-    | none, none => do
-      if let some fields := rows then return ← slots cap (rowSlot fields)
-      let some us := candidate | throw s!"no skeleton for {name}"
-      membership us
-    | some _, _ => flat ()
+    -- A map update often changes one member of one row. Keep that bit
+    -- independent even when the whole row fits in a powerset cell.
+    if !(← get).byMember.contains path && (valuesOf env cap t).isSome then return ← flat ()
+    if let some us := membershipKeys env cap e then return ← membership us
+    if let some fields := rows then return ← slots cap (rowSlot fields)
+    let some us := candidate | throw s!"no skeleton for {name}"
+    membership us
   | .seq e, _ => do
     fix e
     -- A single word describes all its prefixes. This does not allocate any slots.
@@ -3197,7 +3214,8 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single, observed := opts.observed } with
+  let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
+  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
