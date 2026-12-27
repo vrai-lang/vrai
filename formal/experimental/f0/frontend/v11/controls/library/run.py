@@ -399,6 +399,19 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("collection find without a match", "", """
         let xs: Seq<Int> = [];
         xs.find(fn(x) { 1 / x > 0 }).is_none() && [1, 2].find(fn(x) { x > self.n }).is_none()""", SAFE, None),
+    ("relation frontier includes each seed and its cycle", "", """
+        let r = {(1, 2), (2, 1), (3, 4)};
+        r.reachable({1, 3, 5}) == {1, 2, 3, 4, 5} && r.reachable({}).is_empty()""", SAFE, None),
+    ("relation frontier distinguishes a set node from a set of nodes", "", """
+        let r = {({1}, {2}), ({2}, {3}), ({4}, {5})};
+        r.reachable({1}) == {{1}, {2}, {3}} &&
+        r.reachable({{1}, {4}}) == {{1}, {2}, {3}, {4}, {5}}""", SAFE, None),
+    ("relation frontier preserves a disconnected start", "", """
+        let r = {(1, 2), (2, 3)};
+        r.reachable({1, self.n}) == {1, 2, 3}""", FALSE, None),
+    ("relation frontier evaluates the seed even without edges", "", """
+        let r: Set<(Int, Int)> = {};
+        r.reachable({1 / (self.n - 2)}).is_empty()""", FAULT, None),
     ("relation projections remove duplicates", "", """
         let r = {(self.n, false), (self.n, true)};
         r.domain() == {self.n} && r.range() == {true, false} &&
