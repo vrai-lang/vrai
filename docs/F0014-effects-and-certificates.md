@@ -107,11 +107,13 @@ state contains an effect, the reader requires a direct state in the first
 component of a pair. A branch can return a complete pair in each arm.
 
 The reader treats each bound state action and each consuming operation
-as a possible commit. For plain traits, it checks subsequent calls in the
-source before substitution erases the move. A guard or a potentially empty
-choice in a callee can disable the step. This check follows references by
-name across implementations, so it can refuse an unrelated method with
-the same name. The compiled progress check for effects remains in force.
+as a possible commit. For plain traits, it checks subsequent action calls
+(state actions, trait operations and constructors, top-level actions, and
+helper method or associated actions) in the source before substitution
+erases the move. A guard or a potentially empty choice in a callee can
+disable the step. This check follows references by name across
+implementations, so it can refuse an unrelated method with the same name.
+The compiled progress check for effects remains in force.
 A parameterless function returning `self` directly can remain in the file
 if no state method or selected model setting references it.
 
