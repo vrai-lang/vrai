@@ -684,7 +684,10 @@ keeps the existing SMT alphabet and does not require a byte sequence.
 A solver can still return unknown on symbolic strings.
 
 In a `Rational` context the experimental reader evaluates signed decimal
-literals and powers of ten exactly. It follows Spock's `parse_decimal` by
+literals and powers of ten exactly. The annotation in `let x: Rational = -0.5;`
+applies to the signed literal. A separate negation or arithmetic operation
+types its operands before checking the result against the annotation.
+The reader follows Spock's `parse_decimal` by
 trimming trailing fractional zeros before checking the scale. Zero needs
 no power of ten. A nonzero value must fit the intermediate integer format
 and reduce to a signed 64-bit numerator and positive 64-bit denominator.

@@ -661,7 +661,6 @@ def needsContext : Nat → Expr → Bool
   | n + 1, .mk k _ => match k with
     | .path ⟨[x], _⟩ => x.text == "None"
     | .floatLit raw => (Ieee.parse (unsignedText raw).2).all (·.suffix = .none)
-    | .unary .neg e => needsContext n e
     | .set xs | .seq xs => xs.all (needsContext n)
     | .map [] => true
     | .call (.mk (.path ⟨[f], _⟩) _) [.mk _ x] =>
@@ -872,16 +871,16 @@ def nestAct (steps : List (Core × Option Pat)) (body : Act) : Act :=
 
 /-- Two operands and their common type: the one that says its type goes first. Neither is
 stored, so neither crosses a `Nat` boundary here. -/
-def Rec.pair (r : Rec) (ls : Locals) (hint : Option Ty) (a b : Expr) (s : Span) :
+def Rec.pair (r : Rec) (ls : Locals) (a b : Expr) (s : Span) :
     M ((Core × Ty) × (Core × Ty) × Ty) := do
   let meet := fun (x y : Core × Ty) => match unify depth x.2 y.2 with
     | some t => pure (x, y, t)
     | none => no "operand types" s
   if (untyped a && !untyped b) || (needsContext depth a && !needsContext depth b) then
-    let y ← r.inf ls hint b
+    let y ← r.inf ls none b
     meet (← r.inf ls (some y.2) a) y
   else
-    let x ← r.inf ls hint a
+    let x ← r.inf ls none a
     meet x (← r.inf ls (some (sibling depth x.2)) b)
 
 /-- Items of one type, the one that says its type first. -/
@@ -984,12 +983,11 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
     let .set t := tb | no "membership" s
     return (mkOp .mem [← r.check ls (probe t) a, cb], .bool)
   | .eq | .ne => do
-    let ((x, _), (y, _), t) ← r.pair ls none a b s
+    let ((x, _), (y, _), t) ← r.pair ls a b s
     return (mkOp (sameOp t (match op with | .eq => true | _ => false)) [x, y], .bool)
   | _ => pure ()
-  let sided := (arithOf op).isSome || match op with
-    | .union | .intersect | .xor | .shl | .shr | .concat => true
-    | _ => false
+  -- As in Spock's pair, sibling operands can supply context. Only the
+  -- collection operations below also inherit the result annotation.
   let keeps := match op, hint with
     | .union, some (.set _) | .intersect, some (.set _) | .sub, some (.set _)
     | .concat, some (.seq _) => true
@@ -1003,7 +1001,7 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       let x ← coerce (side want) tx x s
       let y ← r.check ls (side t) b
       pure ((x, t), (y, t), t)
-    | _, _ => r.pair ls (if sided then hint else none) a b s
+    | _, _ => r.pair ls a b s
   match t, op with
   | .bits sg w, .intersect => return (mkOp (.bitAnd sg w) [x, y], t)
   | .bits sg w, .union => return (mkOp (.bitOr sg w) [x, y], t)
@@ -1768,7 +1766,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
         if let some (.bits sg w) := hint then
           let .ok v := fit sg w (-z) | no "literal" s
           return (.lit v, .bits sg w)
-      let (c, t) ← r.inf ls hint e
+      let (c, t) ← r.inf ls none e
       match t with
       | .bits sg w => pure (mkOp (.neg sg w) [c], t)
       | .float w => pure (mkOp (.float w .neg) [c], t)
