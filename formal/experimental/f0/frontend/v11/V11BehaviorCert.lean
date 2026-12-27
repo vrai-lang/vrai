@@ -216,6 +216,24 @@ def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : Behavio
   | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
 
+/-- Check the properties together so the kernel can reuse reductions of
+the steps and fairness clauses. Extract one property's check by its index. -/
+theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
+    (fs : List (V → Bool)) (i : Nat) (atIndex : fs[i]? = some (BehaviorProof.checkAt c k p))
+    (split : (match p with | .products _ => false | .suffixes .. => true) = true)
+    (found : (c.at_ k).isSome = true) (each : EachState (fun v => fs.all (· v)) all) :
+    provesBehavior c k all p = true := by
+  cases p with
+  | products => contradiction
+  | suffixes ways parts =>
+    refine Bool.and_eq_true_iff.mpr ⟨found, ?_⟩
+    induction all with
+    | leaf => rfl
+    | node l v r left right =>
+      simp only [EachState, Tree.every, Bool.and_eq_true] at each
+      exact EachState.node (left each.1)
+        (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? atIndex)) (right each.2.2)
+
 /-- Either certificate establishes the same property on the original behavior context. -/
 theorem checkedPropertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
     (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)

@@ -603,8 +603,17 @@ source fairness. The kernel checks a fair continuation from every state and requ
 in source order. If this suffix check is unavailable and a single product exceeds the bound, the selector
 can use one ordinary product per conjunct, each checked from the initial states. This also works beside an
 unsupported property, which stays open. Suffix search coalesces identical steps with identical fairness marks. Replay checks every
-concrete step. All products for one property together must fit the 1,250-arc limit. The search still
-needs at most 512 states. See `bound_properties` in `just exercise-some`.
+concrete step. All products for one property together must fit the 1,250-arc limit. Each product
+search takes at most 512 input states. See `bound_properties` in `just exercise-some`.
+
+For a one-state response the experimental selector can also group states before searching.
+It stops at the reply predicate, then labels the remaining components by the fairness clause
+a run would miss if it stayed there. States in the same class agree on the label and every atom
+of the conjunct. Search includes steps from all class members and takes the union of the fairness
+marks on parallel steps. A cycle in this graph cannot refute the property. For a proposed proof,
+the kernel still checks every original state, step and fairness condition, including a concrete
+fair continuation from each state. An unsuccessful attempt leaves the property open.
+See `fair_response_quotient` in `just exercise-some`.
 
 A weak fairness request in `properties` can be checked on the unconstrained behavior route if each changing
 result disables the same action instance. The reader checks this at each state used for the proof or lasso.

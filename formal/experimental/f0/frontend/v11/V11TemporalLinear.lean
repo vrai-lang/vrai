@@ -77,6 +77,11 @@ def parts (out : Out) : Array (Array Nat × Out × Bool) := Id.run do
     found := found.push (comp, inner, comp.all fun v => out[v]!.all fun a => home[a.1]! == i)
   return found
 
+private def absent (inner : Out) (extra : Nat) : Cond → Bool :=
+  let any := fun b => extra.testBit b || inner.any (·.any fun a => a.2.testBit b)
+  let all := fun b => inner.all (·.all fun a => a.2.testBit b)
+  fun | .often c => !any c | .strong i t => !(any t || all i)
+
 /-- As `Search.solve`: the components that a fair run may stay in, and a proof if there are none. -/
 partial def solve (cs : List Cond) (out : Out) : Array (Array Nat × Out) × Piece := Id.run do
   let mut fair := #[]
@@ -85,9 +90,7 @@ partial def solve (cs : List Cond) (out : Out) : Array (Array Nat × Out) × Pie
     if inner.all (·.isEmpty) then
       pieces := pieces.push (comp.toList, fun _ => .done)
       continue
-    let any := fun b => inner.any (·.any fun a => a.2.testBit b)
-    let all := fun b => inner.all (·.all fun a => a.2.testBit b)
-    match cs.find? fun | .often c => !any c | .strong i t => !(any t || all i) with
+    match cs.find? (absent inner 0) with
     | none =>
       fair := fair.push (comp, inner)
       pieces := pieces.push (comp.toList, fun _ => .done)
@@ -147,7 +150,7 @@ def towards (states : Array V) (back : Array (Array Nat)) (seeds : Array (Option
   pure (treeOf found)
 
 /-- A way for every state: a fair loop in each component that none leaves, and shortest paths to those. -/
-def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
+def waysOf (c : TemporalContext) (s : Space) (wholeComponent : Bool := false) : Option (Map Way) := do
   let cs := fairConds 0 c.fairness.clauses
   let width := 2 * c.fairness.clauses.length
   let n := s.states.size
@@ -155,7 +158,12 @@ def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
   let mut queue : Array Nat := #[]
   for (comp, inner, bottom) in parts s.next do
     unless bottom do continue
-    let (vs, out) ← (solve cs inner).1[0]?
+    -- On a large closure only route through a bottom component that
+    -- already meets every clause. No search for a smaller fair subgraph.
+    let (vs, out) ← if wholeComponent then do
+      guard (!cs.any (absent inner 0))
+      pure (Array.range inner.size, inner)
+    else (solve cs inner).1[0]?
     let arcs := (out.toList.zipIdx).flatMap fun (row, i) => row.toList.map fun (k, m) => (⟨i, k, bits width m⟩ : Arc)
     let walk := short ((← tour cs arcs 0).map fun i => comp[vs[i]!]!)
     let h :: rest := walk | none
@@ -286,6 +294,81 @@ def quotient (s : Space) (height : Array Nat) (j : JudgedT) (limit : Nat) : Opti
         next := next.modify a (·.push (b, marks))
   pure ⟨reps, number, next⟩
 
+/-- Label the reply-free graph, from the bottom components up. Each
+level picks one fairness clause in source order. A component can stay at
+the highest level it reaches if the same mark is absent both inside it
+and on the edges to that level. Otherwise try the next clauses in turn.
+Level zero marks an unlabelled component, one with no missing condition.
+
+For strong fairness a run may eventually be idle. Refine the levels
+using only the idle edges within them. Each recursive call drops at
+least one edge where a chosen strong action was enabled. -/
+private partial def responseLevels (clauses : Array Cond) (out : Out) : Array Nat := Id.run do
+  let mut levels := Array.replicate out.size 0
+  let mut idle : Array (Option Nat) := .replicate out.size none
+  let mut refineIdle := false
+  for (comp, inner, _) in parts out do
+    let mut below := 1
+    let mut incoming := 0
+    for v in comp do
+      for (w, mask) in out[v]! do
+        if levels[w]! > below then
+          below := levels[w]!
+          incoming := 0
+        if levels[w]! == below then incoming := incoming ||| mask
+    for shift in [0:clauses.size + 1] do
+      let level := below + shift
+      let some cond := clauses[(level - 1) % clauses.size]? | continue
+      unless absent inner (if shift == 0 then incoming else 0) cond do continue
+      for v in comp do
+        levels := levels.set! v level
+        if let .strong i _ := cond then
+          idle := idle.set! v (some i)
+          refineIdle := true
+      break
+  unless refineIdle do return levels
+  let rest : Out := out.mapIdx fun v row => match idle[v]! with
+    | none => #[]
+    | some i => row.filter fun (w, m) => levels[w]! == levels[v]! && m.testBit i
+  let sub := responseLevels clauses rest
+  let width := levels.foldl max 0 + 1
+  return levels.mapIdx fun v level => level + width * sub[v]!
+
+/-- Parallel quotient edges may carry different marks. Their union
+can only make a fair run easier to find. The certificate must pass
+`Product.tight` on the original marks of each concrete step. -/
+private def combineMarks (row : Array (Nat × Nat)) : Array (Nat × Nat) := Id.run do
+  let mut marks : Std.TreeMap Nat Nat := ∅
+  for (w, m) in row do marks := marks.insert w (marks.getD w 0 ||| m)
+  return marks.toList.toArray
+
+/-- Lift a node assignment back to all concrete members of each class.
+The arc list describes the quotient and cannot serve a one-piece checker. -/
+private def expand (s q : Space) (proof : Proof) : Proof :=
+  let rows := s.states.toList.filterMap fun v => do
+    let id ← q.number.get? v
+    let representative ← q.states[id]?
+    let row ← proof.nodes.find representative
+    pure (v, row)
+  { proof with nodes := treeOf rows }
+
+/-- For a response, stop the component walk at the reply. Restore all
+steps for the quotient and check the body from every class. -/
+def responseProof (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
+    (part : Form Nat) (limit : Nat) : Option Proof := do
+  let goal ← match part with
+    | .leadsTo p q => do guard (p.still && q.still); pure q
+    | .always (.eventually q) => do guard q.still; pure q
+    | _ => none
+  let .always body := part.plain | none
+  let waiting := s.states.mapIdx fun i v =>
+    if goal.plain.value (j.reads · v) [] [] then #[] else s.next[i]!
+  let labels := responseLevels (fairConds 0 c.fairness.clauses).toArray waiting
+  let one := { j with form := part }
+  let q ← quotient s labels one limit
+  let p ← judge c { q with next := q.next.map combineMarks } ways one body q.states.toList
+  pure (expand s q p)
+
 /-- Only the quotient enters the bounded search. Expand its node assignment for
     statewise replay, where the kernel recomputes the arcs at every concrete state.
     The arc list describes the quotient and cannot serve a one-piece checker. -/
@@ -298,12 +381,7 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat) : Judged
     let (s, height, ways) ← setup
     let q ← quotient s height j limit
     let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
-    let rows := s.states.toList.filterMap fun v => do
-      let id ← q.number.get? v
-      let representative ← q.states[id]?
-      let row ← proof.nodes.find representative
-      pure (v, row)
-    pure { proof with nodes := treeOf rows }
+    pure (expand s q proof)
 
 /-- What `Search.judge` says of each property, from this search where it has a proof. Only for the others does the older
     one run, which also tells why there is none. -/
