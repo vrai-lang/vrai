@@ -237,6 +237,15 @@ After a notice, the implication holds for either value of the mute bit.
 Lean checks that the operand of a negation yields a Boolean even when
 its value depends on a cell. An invalid operand leaves the question open.
 
+An action choosing from two or more literals can check its body once
+using a fresh cell ranging over the list. Lean checks that the cell
+cannot affect the input state, earlier bindings or facts. It then
+instantiates the proof at each literal. If the check needs a particular
+choice, the evaluator can still check the alternatives separately.
+In [lamps](controls/lamps.spock) the two lamps receive the same
+indication at one crossing. The `prove-cutoff` recipe rejects sending
+it to lamps at different crossings.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of

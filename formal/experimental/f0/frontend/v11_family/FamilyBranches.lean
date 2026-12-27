@@ -82,6 +82,29 @@ def Passed (p : Program) (r : Run) (live : Bool) : Prop :=
   ∃ ws, r = .done ws false ∧ ws.all (nice p.prog p.invariants) = true ∧
     (live = true → ws.isEmpty = false)
 
+theorem Passed.join {p r t b d} (one : Passed p r b) (more : Passed p t d) :
+    Passed p (r.join t) (b || d) := by
+  obtain ⟨ws, e, a, l⟩ := one
+  obtain ⟨ts, h, z, k⟩ := more
+  refine ⟨ws ++ ts, by rw [e, h]; rfl, by simp [List.all_append, a, z], ?_⟩
+  intro live
+  rcases Bool.or_eq_true_iff.mp live with v | v
+  · have hv := l v
+    simp at hv
+    simp [hv]
+  · have hv := k v
+    simp at hv
+    simp [hv]
+
+theorem Passed.all {α p} {f : α → Run} {b : Bool} :
+    ∀ {xs}, (∀ v ∈ xs, Passed p (f v) b) →
+      Passed p (runs f xs) (!xs.isEmpty && b)
+  | [], _ => ⟨[], rfl, rfl, by simp⟩
+  | v :: vs, h => by
+    have tail := Passed.all (xs := vs) fun x m => h x (List.mem_cons_of_mem _ m)
+    have both := (h v List.mem_cons_self).join tail
+    cases b <;> simpa [runs] using both
+
 theorem alternatives_ok {α β} {p : Program} {i : α → β} {f : β → Run} {g : α → Sx Bool}
     (ok : ∀ a b, g a = .ok b → Passed p (f (i a)) b) :
     ∀ {xs live}, combine (· || ·) false g xs = .ok live → Passed p (runs f (xs.map i)) live
@@ -91,18 +114,7 @@ theorem alternatives_ok {α β} {p : Program} {i : α → β} {f : β → Run} {
     obtain ⟨b, hx, h⟩ := bind_ok h
     obtain ⟨bs, hxs, h⟩ := bind_ok h
     cases h
-    obtain ⟨ws, e, a, l⟩ := ok _ _ hx
-    obtain ⟨ts, d, z, k⟩ := alternatives_ok ok hxs
-    refine ⟨ws ++ ts, ?_, by simp [List.all_append, a, z], ?_⟩
-    · simp only [List.map_cons, runs, e, d, Run.join, Bool.or_self]
-    · intro live
-      rcases Bool.or_eq_true_iff.mp live with v | v
-      · have hv := l v
-        simp at hv
-        simp [hv]
-      · have hv := k v
-        simp at hv
-        simp [hv]
+    exact (ok _ _ hx).join (alternatives_ok ok hxs)
 
 theorem cases_ok {α} {g : α → Sx Bool} {live : Bool} :
     ∀ {xs : List α} {x}, combine (· && ·) true g xs = .ok live → x ∈ xs →
@@ -210,10 +222,46 @@ theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
     cases h
   · exact runPart_ok sat pre h
 
+/-- Check a choice of literals with one fresh cell. If the body needs
+a concrete value, fall back to the original list of alternatives. -/
+def shared (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Core → Act → Option Bool
+  | n+1, env, .lit (.list (x :: y :: vs)), a =>
+    if c.wf && s.wf c && wfs c env then
+      match admittedPart p s (c.add [.fin (x :: y :: vs)]) (n+1) (.cell c.doms.length :: env) a with
+      | .ok live => some live
+      | _ => none
+    else none
+  | _, _, _, _ => none
+
+theorem shared_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) {n env d a live}
+    (h : shared p s c n env d a = some live) :
+    Passed p (run p.prog (n+1) (insts ρ env) (.any d a)) live := by
+  unfold shared at h
+  split at h <;> try cases h
+  rename_i n x y vs
+  split at h <;> try cases h
+  rename_i wf
+  simp only [Bool.and_eq_true] at wf
+  split at h <;> try cases h
+  rename_i part
+  change Passed p (runs (fun v => run p.prog (n+1) (v :: insts ρ env) a) (x :: y :: vs)) _
+  refine Passed.all ?_
+  intro v mem
+  have same := same_extend (c := c) (ρ := ρ) (ws := [v])
+  have ext := sat_add sat wf.1.1 (.cons mem .nil)
+  have prev := same_inst same wf.1.2
+  have done := admittedPart_ok ext (by rwa [prev]) part
+  rw [insts, Sv.inst, same_insts same wf.2,
+    show extend ρ c.doms.length [v] c.doms.length = v by simp [extend, nth]] at done
+  exact done
+
 def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
   | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
-  | n + 1, env, .any d a => (sElements c (sev p.prog c n env d)).bind fun xs =>
-    combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
+  | n + 1, env, .any d a => match shared p s c n env d a with
+    | some live => .ok live
+    | none => (sElements c (sev p.prog c n env d)).bind fun xs =>
+      combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
   | n, env, a => focus (fun d => admittedPart p s d n env a) steps steps c
 
 theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
@@ -236,6 +284,9 @@ theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
         (f := run p.prog n (insts ρ env)) (p := p) (fun _ _ => ih) h
     case any d a =>
       rw [branches] at h
+      split at h
+      · cases h
+        exact shared_ok sat pre (by assumption)
       obtain ⟨xs, e, k⟩ := bind_ok h
       have m := elements_agrees sat ((mirror (p := p.prog) sat n).ev env d)
       change sElements c ((sinterp p.prog c n).ev env d) = _ at e
