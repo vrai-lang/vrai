@@ -126,9 +126,9 @@ theorem memberResult {mode bs ctx l s ρ a u ta i j p q r sp}
     (fun n => sourcePair hi hj hc ctx s n p q r) (machinePair hi hj p q)
     (by intro z; simp [mem,TypedTLA.mem_canonSet])
 
-theorem singleResult {mode bs ctx l s ρ a u ta b v tb r sp}
-    (x : Result mode bs ctx l s ρ a .int u ta)
-    (y : Result mode bs ctx l s ρ b .int v tb) :
+theorem singleResult {knd mode bs ctx l s ρ a u ta b v tb r sp}
+    (x : Result mode bs ctx l s ρ a knd u ta)
+    (y : Result mode bs ctx l s ρ b knd v tb) :
     Result mode bs ctx l s ρ (.mk (.binary .in_ a (.mk (.set [b]) r)) sp)
       .flag (node [u,node [v]]) (.member ta (.singleton tb)) := by
   have room {n} (h : 2 * (node [u,node [v]]).expanded ≤ n+1) :
@@ -153,8 +153,7 @@ theorem singleResult {mode bs ctx l s ρ a u ta b v tb r sp}
   · intro Γ scope Φ
     obtain ⟨_,ht,⟨ev⟩⟩ := x.proof scope Φ
     obtain ⟨_,hu,⟨element⟩⟩ := y.proof scope Φ
-    cases Option.some.inj ht
-    cases Option.some.inj hu
+    cases Option.some.inj (ht.symm.trans hu)
     exact ⟨.bool,rfl,⟨.member ev (.singleton element)⟩⟩
   · intro xs n hn depth δ
     obtain ⟨n,rfl⟩ : ∃ n', n = n'+1 := ⟨n-1,by
@@ -169,16 +168,23 @@ theorem singleResult {mode bs ctx l s ρ a u ta b v tb r sp}
     cases ca with
     | fault => exact .fault
     | ok left =>
-      cases left with
-      | int i =>
-        cases cb with
-        | fault => exact .fault
-        | ok right =>
+      cases cb with
+      | fault => exact .fault
+      | ok right =>
+        cases left with
+        | int i =>
           cases right with
           | int k =>
             change Related .flag (.ok (.bool (decide (SourceSem.Val.int i ∈ [.int k]))))
               (.ok (.bool (decide (TypedTLA.Val.int i ∈ [.int k]))))
             simp only [List.mem_singleton,SourceSem.Val.int.injEq,TypedTLA.Val.int.injEq]
+            exact .ok (.flag _)
+        | flag i =>
+          cases right with
+          | flag k =>
+            change Related .flag (.ok (.bool (decide (SourceSem.Val.bool i ∈ [.bool k]))))
+              (.ok (.bool (decide (TypedTLA.Val.bool i ∈ [.bool k]))))
+            simp only [List.mem_singleton,SourceSem.Val.bool.injEq,TypedTLA.Val.bool.injEq]
             exact .ok (.flag _)
 
 end B1.V1.Receiver.Extension

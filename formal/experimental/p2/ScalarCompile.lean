@@ -32,8 +32,8 @@ private theorem children {k u v}
   obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safe a)
   exact ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩
 
-private theorem visitSingle {d : Nat} {l recv names w a ta b tb r sp}
-    (safe : w ≠ some Shape.nat) (hint : Hint .int (Machine.hint l a))
+private theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
+    (safe : w ≠ some Shape.nat) (hint : Hint k (Machine.hint l a))
     (lhs : visit (d+1) l recv names none a = some ta)
     (item : visit d l recv names none b = some tb) :
     visit (d+2) l recv names w (.mk (.binary .in_ a (.mk (.set [b]) r)) sp) =
@@ -41,7 +41,9 @@ private theorem visitSingle {d : Nat} {l recv names w a ta b tb r sp}
   have rhs : visit (d+1) l recv names (operandHint l a) (.mk (.set [b]) r) =
       some (.singleton tb) := by
     unfold operandHint
-    rcases hint with h | h <;> rw [h,visit] <;> simp [shapeOf,Machine.element,item,Machine.nonemptySet]
+    rcases hint with h | h
+    · rw [h,visit]; simp [Machine.element,item,Machine.nonemptySet]
+    · cases k <;> rw [h,visit] <;> simp [shapeOf,Machine.element,item,Machine.nonemptySet]
   rw [visit]
   simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,
     show operandHint l (.mk (.set [b]) r) = none from rfl,lhs,rhs] <;> rfl
@@ -151,12 +153,11 @@ private theorem derive
       | succ i =>
         simp only [singleMembership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
           Option.some.injEq] at ok
-        obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kx,_,ky,eq⟩ := ok
+        obtain ⟨⟨x,u⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := ok
         cases eq
         have ax := ih (i+1) (by omega) hx
         have right := ih i (by omega) hy
-        rw [eq_of_beq kx] at ax
-        rw [eq_of_beq ky] at right
+        rw [← eq_of_beq kind] at right
         intro d hd w nw
         simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
         obtain ⟨j,rfl⟩ : ∃ j, d = j+2 := ⟨d-2,by omega⟩
