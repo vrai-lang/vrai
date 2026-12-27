@@ -461,7 +461,7 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
     Control.prove ns new.program (pure ()) (mapCase := true)
   else
     let layout ← layoutOf new T
-    if layout.hasFixedMap then
+    if layout.hasFixedCollection then
       Control.prove ns new.program (pure ()) (some layout)
     else
       let (shape, state) ← stateShape layout

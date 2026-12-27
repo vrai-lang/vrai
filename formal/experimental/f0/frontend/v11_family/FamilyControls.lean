@@ -4,7 +4,7 @@ import FamilyPath
 /-!
 # Symbolic preservation for finite controls and arbitrary data
 
-Each control case fixes ranged integers and concrete flags, tags or key presence, copying
+Each control case fixes ranged integers and concrete flags, tags, set membership or key presence, copying
 remaining payloads from an arbitrary state. Each choice over the open domain
 binds a new variable. No cardinality is sampled.
 The cases need not exhaust the state type: initialization must enter their union
@@ -137,8 +137,8 @@ def Layout.depends (l : Layout) (test : Ty → Bool) : Nat → Ty → Bool
 def Layout.fixed (l : Layout) (k : Ty) : Bool :=
   !l.depends (fun | .data i => i == l.varying | _ => false) depth k
 
-def Layout.hasFixedMap (l : Layout) : Bool :=
-  l.depends (fun | .map k _ => l.fixed k | _ => false) depth l.state
+def Layout.hasFixedCollection (l : Layout) : Bool :=
+  l.depends (fun | .map k _ | .set k => l.fixed k | _ => false) depth l.state
 
 /-- Each subset in key order, including the empty and total maps. Each
 entry has its own arbitrary value. Closure checks the actual key order,
@@ -162,6 +162,20 @@ private def mapCases (l : Layout) (x : Expr) (k : Ty) : MetaM (List Expr) := do
     maps := maps ++ more
   maps.mapM fun pairs => do return mkApp (mkConst ``V.list) (← mkListLit (mkConst ``V) pairs)
 
+/-- Visit one combination at a time. With several powersets, materializing
+the Cartesian product of field lists before quoting even one record can
+exhaust memory. Choices are in reverse field order. -/
+private def records (tag : Nat) : List (List Expr) → List Expr → List Expr → MetaM (List Expr)
+  | [], fields, acc => do
+    Core.checkSystem "control cases"
+    let args ← mkListLit (mkConst ``V) fields
+    return mkApp2 (mkConst ``V.con) (mkRawNatLit tag) args :: acc
+  | choices :: rest, fields, acc => do
+    let mut out := acc
+    for v in choices do
+      out ← records tag rest (v :: fields) out
+    return out
+
 /-- Enumerate only the declared controls, checking the normal heartbeat
 budget while constructing the product. Erased fields carry arbitrary data. -/
 private def valuesOf (l : Layout) (x : Expr) : Nat → Ty → MetaM (List Expr)
@@ -179,7 +193,13 @@ private def valuesOf (l : Layout) (x : Expr) : Nat → Ty → MetaM (List Expr)
     | .tuple _ => pure ()
     | .map k _ => return ← mapCases l x k
     | .bool => return [toExpr (V.bool false), toExpr (V.bool true)]
-    | .set _ => throwError "the state also holds a set outside the map cases"
+    | .set elem =>
+      -- The marked reader has a concrete list even for the open type.
+      -- Only enumerate a powerset independent of that list.
+      unless l.fixed elem do throwError "the set element type depends on the varying domain"
+      let .lit (.list sets) ← ofM "fixed set" (domainOf l.env t)
+        | throwError "no finite set domain"
+      return sets.map toExpr
     | _ => return [x]
     let rows ← match t with
       | .data d => match nth l.rows d with
@@ -193,16 +213,7 @@ private def valuesOf (l : Layout) (x : Expr) : Nat → Ty → MetaM (List Expr)
       for (field, i) in row.zipIdx do
         let arg := mkApp2 (mkConst ``payload) (mkRawNatLit i) x
         choices := (← valuesOf l arg n field) :: choices
-      let mut args := [[]]
-      for options in choices do
-        let mut next := []
-        for v in options do
-          for rest in args do
-            Core.checkSystem "control cases"
-            next := (v :: rest) :: next
-        args := next
-      for fields in args do
-        vs := mkApp2 (mkConst ``V.con) (mkRawNatLit tag) (← mkListLit (mkConst ``V) fields) :: vs
+      vs ← records tag choices [] vs
     return vs
 
 private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do

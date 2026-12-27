@@ -111,6 +111,21 @@ def main(binary: Path, sets_only: bool = False) -> None:
     seats = prove(EXAMPLES / "seat_reservations.spock", "first_booking_wins", "Guest", exit_code=15)
     assert seats["checked"] == ["fault freedom"], seats
     assert any(s.startswith("step_properties@") for s in seats["omissions"]), seats
+    queue = Path(__file__).with_name("fixed_set_map.spock")
+    sent = prove(queue, "queue", "Payload")
+    assert sent["scope"] == "every" and sent["method"] == "symbolic-preservation", sent
+    assert set(sent["checked"]) == {"fault freedom", "deadlock freedom"}, sent
+    with tempfile.TemporaryDirectory() as temp:
+        blocked = Path(temp) / "blocked.spock"
+        blocked.write_text(queue.read_text().replace("any { self.send(k, x), self.clear(k) }", "self.send(k, x)"))
+        run = subprocess.run([binary, "check", blocked, "--model", "queue", "--json", "--no-cache"],
+                             capture_output=True, text=True)
+        assert run.returncode != 0, run.stdout
+        report = json.loads(run.stdout)
+        assert report["outcome"]["kind"] == "deadlock", report
+        assert len(report["trace"][-1]["state"]["pending"]) == 2, report
+        failed = prove(blocked, "queue", "Payload", exit_code=15)
+        assert not failed["checked"] and "may deadlock" in failed["result"]["reason"], failed
     guarded = Path(__file__).with_name("guarded_range.spock")
     flags = prove(guarded, "guarded", "Item")
     assert flags["scope"] == "every" and flags["method"] == "symbolic-preservation", flags
