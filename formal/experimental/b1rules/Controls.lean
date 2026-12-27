@@ -462,6 +462,17 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def quantMul : Graph := graph% "quantMul"
+def quantMulCtx := ((ready quantMul "toggle").get (by decide +kernel)).1
+
+theorem quantMul_translates : Translates quantMul "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce quantMul "toggle").get (by decide +kernel)) (by rfl')
+theorem quantMul_masked : SourceSem.step quantMulCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+theorem quantMul_fault : SourceSem.step quantMulCtx (bit false) =
+    .done [bit true,bit true] true := by rfl'
+
 def quantRem : Graph := graph% "quantRem"
 def quantRemCtx := ((ready quantRem "toggle").get (by decide +kernel)).1
 
