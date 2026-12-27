@@ -377,6 +377,23 @@ class AttemptReasons(unittest.TestCase):
             self.assertEqual(line["status"], "unverified")
             self.assertIn("interrupted", line["reason"])
 
+    def test_progress_skips_settings_a_whole_progress_proof_cannot_cover(self) -> None:
+        progress = runpy.run_path(str(HERE / "check.py"))["progress"]
+        request = REQUEST | dict(progress=dict(constrained=False, properties=1, strong=[False]))
+        temporal = ("properties", "fairness")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(progress.__globals__, progress_job=lambda *_: {}):
+            log = Path(tmp) / "attempts.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                for setting in ("hidden", "inductive"):
+                    omitted = said("verified-projected", "induction", *temporal, setting)
+                    covered = said("verified-projected", "finite", *temporal)
+                    covered[setting] = dict(position=2, names=["action_or_predicate"])
+                    for previous in (omitted, covered):
+                        self.assertIs(progress(Path("lean"), Path(tmp), request, setting, previous), previous)
+                steps = said("verified-projected", "induction", *temporal, "step_properties")
+                self.assertIs(progress(Path("lean"), Path(tmp), request, "steps", steps), steps)
+            self.assertEqual([json.loads(line)["request"] for line in log.read_text().splitlines()], ["steps"])
+
     def test_progress_reports_its_own_failure_and_never_logs_a_stale_success(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         progress = check["progress"]
