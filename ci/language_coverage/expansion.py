@@ -260,6 +260,7 @@ EXERCISES = {
     "FloatOp.Round": ("float_math", "float_even", "The tie at 2.5 rounds to the even value two. The jump reaches three."),
     "FloatOp.Trunc": ("float_math", "float_truncate", "Truncating negative one half gives negative zero. The jump yields negative one."),
     "FloatOp.Sqrt": ("float_math", "float_root", "The roots of one and zero are finite. A negative argument produces NaN."),
+    "ClosureStyle.Fn": ("fn_closure", "captures", "The fn predicate captures the limit. It keeps 0 and 1 and drops 2."),
 }
 
 
