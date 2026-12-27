@@ -239,6 +239,39 @@ model weak {
 }
 
 #[test]
+fn quantified_preservation_can_need_another_conjunct() {
+    let spec = r#"
+type Slot = 1..=2;
+struct State { value: Int, backup: Int }
+impl State {
+    action init() -> State { State { value: 1, backup: 2 } }
+    action restore(self) -> State { Self { ..self, value: self.backup } }
+    action corrupt(self) -> State { Self { ..self, value: self.backup + 1 } }
+    fn in_range(self) -> Bool { all i: Slot { exists j: Slot { self.value == j && i >= 1 } } }
+    fn valid_backup(self) -> Bool { self.backup == 2 }
+}
+model valid { init = State::init; next = State::restore; invariants = [State::in_range, State::valid_backup]; }
+model invalid { init = State::init; next = State::corrupt; invariants = [State::in_range, State::valid_backup]; }
+"#;
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_secs(4),
+        no_cache: true,
+        ..Default::default()
+    };
+    assert_eq!(prove(&load_inline(spec, Some("valid")), &opts).outcome, ProveOutcome::Proved);
+    let report = prove(&load_inline(spec, Some("invalid")), &opts);
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected an out-of-range restore: {report:?}");
+    };
+    assert!(
+        failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.cti.pre.is_some()
+            && f.cti.post.is_some()),
+        "{failures:?}"
+    );
+}
+
+#[test]
 fn catches_contradictory_assumptions_as_vacuous() {
     let spec = r#"
 const N: Int;
