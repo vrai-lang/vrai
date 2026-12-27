@@ -618,6 +618,28 @@ def Walk.followCall (w : World) (s : Walk) : Expr → Check Unit
     if w.implActions.contains m.text then s.follow w m else .ok ()
   | _ => .ok ()
 
+/-- Tuple destructuring evaluates the values before binding any of the names.
+In particular, a swap must read both old locals and move each exactly once. -/
+def Walk.unpack (w : World) (s : Walk) (ys : List String) (ps : List Pattern) (xs : List Expr) :
+    Check Walk := do
+  ensure (ps.length == xs.length) "tuple arity"
+  ensure (distinct ys) "a name bound twice"
+  let mut cur := s
+  let mut moved : List Held := []
+  for p in ps, e in xs do
+    if let some x := local? e then
+      if s.hidden.contains x then
+        let (h, next) ← cur.use x
+        ensure (w.plainTrait? h.effect).isSome "a value reads a handler, a state or an action"
+        let some y := name? p | throw s!"the instance of {x} is dropped"
+        moved := { h with name := y } :: moved
+        cur := next
+        continue
+    cur.followCall w e
+    cur.pure w "a value" (.expr e)
+  let bound ← ys.foldlM Walk.bind cur
+  return { bound with held := moved ++ bound.held }
+
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
   | .require c _ => do
     ensure (!s.after) "a guard after an operation"
@@ -695,6 +717,9 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         return ← s.hold { h with name := y }
     let some ys := irrefutable deep p | throw "a let with a partial pattern"
     if let some t := t then s.pure w "a type" (.type t)
+    if let (none, .mk (.tuple ps) _, .mk (.tuple xs) _) := (t, p, e) then
+      if xs.any (fun x => (local? x).any s.hidden.contains) then
+        return ← s.unpack w ys ps xs
     match e with
     | .mk (.call (.mk (.path ⟨[f], _⟩) _) xs) _ =>
       if f.text == "one_of" then

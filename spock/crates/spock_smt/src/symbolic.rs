@@ -810,18 +810,14 @@ fn check_branches_eval_checks(
     d: usize,
     step_branch_args: &[StepBranchArgs],
 ) -> Result<Option<SymbolicOutcome>, String> {
-    for (bi, b) in branches.iter().enumerate() {
-        if b.eval_checks.is_empty() && b.choose_defined.is_empty() {
-            continue;
-        }
-        let mut prefix = Source::default();
+    let prepare = |bi: usize, b: &Branch, prefix: &mut Source| {
         let mut renames: Vec<(String, String)> = Vec::with_capacity(b.skolems.len());
         for sk in &b.skolems {
             let new_name = format!("{}_ev{d}_{bi}", sk.name);
-            sk.declare_as(&new_name, &mut prefix);
+            sk.declare_as(&new_name, prefix);
             renames.push((sk.name.clone(), new_name));
         }
-        let rename_all = |mut s: String| -> String {
+        move |mut s: String| -> String {
             if let Some(sv) = state_var {
                 s = replace_ident(&s, "s_cur", sv);
             }
@@ -829,7 +825,44 @@ fn check_branches_eval_checks(
                 s = replace_ident(&s, old, new);
             }
             s
-        };
+        }
+    };
+
+    // A single unreachable disjunction discharges all branch checks at this depth.
+    // Each alternative needs only its own axioms. Neither another branch's axioms nor
+    // the final action guard may exclude an earlier evaluation fault. On SAT or
+    // unknown, replay individually for the original diagnostic order and trace.
+    let count: usize = branches.iter().map(|b| b.eval_checks.len() + b.choose_defined.len()).sum();
+    if count > 1 && enc.abstract_sorts.is_empty() {
+        let mut batch = Source::default();
+        let mut faults = Vec::new();
+        for (bi, b) in branches.iter().enumerate() {
+            if b.eval_checks.is_empty() && b.choose_defined.is_empty() {
+                continue;
+            }
+            let rename = prepare(bi, b, &mut batch);
+            let checks: Vec<_> = b
+                .choose_defined
+                .iter()
+                .chain(b.eval_checks.iter().map(|ev| &ev.smt))
+                .cloned()
+                .collect();
+            let mut terms = b.axioms.clone();
+            terms.push(format!("(not {})", smt_and(&checks)));
+            faults.push(rename(smt_and(&terms)));
+        }
+        writeln!(batch, "(assert {})", smt_or(&faults));
+        if let (CheckSat::Unsat, _) = run_query(enc, solver, session, base_script, &batch, false)? {
+            return Ok(None);
+        }
+    }
+
+    for (bi, b) in branches.iter().enumerate() {
+        if b.eval_checks.is_empty() && b.choose_defined.is_empty() {
+            continue;
+        }
+        let mut prefix = Source::default();
+        let rename_all = prepare(bi, b, &mut prefix);
         for ax in &b.axioms {
             writeln!(prefix, "(assert {})", rename_all(ax.clone()));
         }
