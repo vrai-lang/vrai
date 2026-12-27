@@ -445,6 +445,23 @@ SOURCES = [
          "        let d = c.tick();\n"
          "        State { ..self")],
      "refused stamp: c hides an instance", None),
+    # Full literals must return each moved instance to its original slot.
+    ("full state puts a log back at its key", "keyed_log", "tail", [
+        ("..self, round: self.round + 1, logs: self.logs.update(k, h)",
+         "seen: self.seen, round: self.round + 1, logs: self.logs.update(k, h)")],
+     "safe 83", None),
+    ("full state puts a log at another key", "keyed_log", "tail", [
+        ("let h = self.logs[k].append(self.round + 1);", "let j = 1 - k; let h = self.logs[k].append(self.round + 1);"),
+        ("..self, round: self.round + 1, logs: self.logs.update(k, h)",
+         "seen: self.seen, round: self.round + 1, logs: self.logs.update(j, h)")],
+     "refused write: h does not belong into logs", None),
+    ("full state borrows before moving a trait", "client", "m", [
+        CLIENT_TRAIT, (CLIENT_STEP, "let (h, r) = self.net.send(1); State { net: h, n: h.count() }")],
+     "safe 2", None),
+    ("full state moves a trait before borrowing", "client", "m", [
+        CLIENT_TRAIT, ("n: Int, net: any Net", "net: any Net, n: Int"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); State { n: h.count(), net: h }")],
+     f"refused step: a field {READS}", None),
     # keys
     ("unchanged handlers keep their original keys", "keyed_log", "mem", [
         ("let h = self.logs[k].append(self.round + 1);\n"
