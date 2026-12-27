@@ -38,9 +38,11 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
          *(f"{FRONTEND}/statement_v11/{name}" for name in (
              "p1.json", "p1_assume.json", "p1_behavior.json", "p1_branch.json", "p1_compose.json",
              "p1_confined.json", "p1_fair_refine.json", "p1_omission.json", "p1_orbit.json", "p1_past.json",
-             "p1_placed_behavior.json", "p1_prob.json", "p1_ranking.json", "p1_spec_rank.json", "p1_refine.json", "p1_step.json",
+             "p1_placed_behavior.json", "p1_prob.json", "p1_ranking.json", "p1_recurrence.json", "p1_spec_rank.json",
+             "p1_refine.json", "p1_step.json",
              "p1_temporal.json", "p1_inductive.json", "p1_hidden.json", "p1_progress.json", "p1_continuation.json")),
          *(f"{FRONTEND}/v11_ranked_map/{name}.py" for name in ("spec_run", "ranked", "declared")),
+         f"{FRONTEND}/v11_recurrence/run.py",
          "ci/coverage_guard/observe.py",
          # The automatic proposer, and the parts of the proof engine's lanes that it runs. No table is among them.
          *(f"{FRONTEND}/v11_sym/auto/{name}.py" for name in ("propose", "policy", "syntax", "laws", "pairs", "guards",

@@ -351,6 +351,31 @@ def domainOf (env : Env) (t : Ty) : M Core := do
   let _ ← size env depth t
   pure (.lit (.list (← elementsOf env depth t)))
 
+/-- The parser reads `-` before a float or fixed-width literal as part of it. -/
+def unsignedText (raw : String) : Bool × String := match raw.toList with
+  | '-' :: cs => (true, String.ofList cs)
+  | _ => (false, raw)
+
+/-- As in the bit-vector codec, a separator consumes the preceding digit
+and requires another digit before the suffix or another separator. -/
+private def fixedDigits : List Char → Nat → Bool → Option (Nat × List Char)
+  | [], _, _ => none
+  | c :: cs, n, prevDigit =>
+    if c.isDigit then fixedDigits cs (10 * n + (c.toNat - '0'.toNat)) true
+    else if !prevDigit then none
+    else if c == '_' then fixedDigits cs n false
+    else some (n, c :: cs)
+
+/-- Expressions and patterns use the same literal. Apply the sign before checking
+the bounds so that the minimum signed value fits at its declared width. -/
+def fixedLit (raw : String) (s : Span) : M (V × Ty) := do
+  let (negative, body) := unsignedText raw
+  let some (n, suffix) := fixedDigits body.toList 0 false | no "literal" s
+  let some (sg, w) := fixedWidth (String.ofList suffix) | no "literal" s
+  let z := if negative then -Int.ofNat n else Int.ofNat n
+  let .ok v := fit sg w z | no "literal" s
+  return (v, .bits sg w)
+
 /-! ## Patterns -/
 
 def spreadOr : Nat → Pat → List Pat
@@ -512,7 +537,14 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         -- Spock lowers an integer pattern on a Rational to the exact value z/1.
         let .ok v := ratMk z 1 | no "pattern literal" s
         pure (.plain (.lit v), [])
+      | .bits sg w => do
+        let .ok v := fit sg w z | no "literal" s
+        pure (.plain (.lit v), [])
       | _ => if t.integral then pure (.plain (.lit (.int z)), []) else no "pattern type" s
+    | .bitVec raw => do
+      let (v, u) ← fixedLit raw s
+      unless sameTy depth t u do no "pattern type" s
+      pure (.plain (.lit v), [])
     | .tuple ps => match t with
       | .tuple ts => do let (ps, bs) ← row ts ps; pure (.con 0 ps, bs)
       | _ => no "pattern type" s
@@ -570,7 +602,6 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         | some (f, none) => pattern env n t (.mk (.path ⟨[⟨bare x, f.span⟩], f.span⟩) f.span)
         | none => if rest then pure (.plain .wild, []) else no "missing payload field" s
       pure (.con j (rs.map (·.1)), rs.flatMap (·.2))
-    | .bitVec _ => no "pattern" s
 
 /-- Bring a pattern's names into scope. The last one bound is local 0. -/
 def bindAll (bs : Locals) (ls : Locals) : Locals := bs.foldl (fun ls b => b :: ls) ls
@@ -655,11 +686,6 @@ def mkCon (i : Nat) (args : List Core) : Core :=
 def mkList (args : List Core) : Core :=
   match literals args with | some vs => .lit (.list vs) | none => .list args
 
-/-- The parser reads `-` before a float literal as part of it. -/
-def unsignedText (raw : String) : Bool × String := match raw.toList with
-  | '-' :: cs => (true, String.ofList cs)
-  | _ => (false, raw)
-
 /-- An expression whose type comes only from where it is used. -/
 def needsContext : Nat → Expr → Bool
   | 0, _ => false
@@ -680,21 +706,6 @@ def integerLiteral : Expr → Bool
   | _ => false
 
 def untyped (e : Expr) : Bool := integerLiteral e || needsContext depth e
-
-def digits : List Char → Nat → Nat × List Char
-  | [], acc => (acc, [])
-  | c :: cs, acc =>
-    if c == '_' then digits cs acc
-    else if c.isDigit then digits cs (10 * acc + (c.toNat - '0'.toNat)) else (acc, c :: cs)
-
-/-- `12u8`: digits, then a width. -/
-def fixedLit (raw : String) (s : Span) : M (Core × Ty) :=
-  let (z, suffix) := digits raw.toList 0
-  match fixedWidth (String.ofList suffix) with
-  | some (sg, w) => match fit sg w (Int.ofNat z) with
-    | .ok v => pure (.lit v, .bits sg w)
-    | _ => no "literal" s
-  | none => no "literal" s
 
 /-- Spock removes trailing fractional zeros before checking the scale and
 the magnitude. Integer zeros still count towards the magnitude. -/
@@ -1664,7 +1675,9 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       | _ => match fit true 64 z with
         | .ok v => pure (.lit v, .int)
         | _ => no "literal" s
-    | .bitVec raw => fixedLit raw s
+    | .bitVec raw => do
+      let (v, t) ← fixedLit raw s
+      pure (.lit v, t)
     | .floatLit raw => match hint with
       | some .rat => decimal raw s
       | some (.float w) => floatLit raw (some w) s
