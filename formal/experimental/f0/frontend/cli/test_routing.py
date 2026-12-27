@@ -299,6 +299,17 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
 
 
 class TemporalSlices(unittest.TestCase):
+    def test_unsplit_listed_steps_keep_the_per_state_table_with_a_temporal_product(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=0, steps=True, maps=True, holding=["4.0"],
+                    listedSteps=True, constrained=False, temporal=True, behavior=False,
+                    fair=False, past=False, branching=False, chances=False, confined=False,
+                    composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+        proof = check["slices"](plan, {})["Verify"][1]
+        self.assertIn('tablec "cert.json"', proof)
+        self.assertIn('refineslice listed "slots_.json" ""', proof)
+        self.assertIn(" judged0)", proof)
+
     def test_share_transitions_with_one_product_and_keep_every_judgement(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],
