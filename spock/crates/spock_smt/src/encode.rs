@@ -2384,6 +2384,27 @@ impl<'p> Encoder<'p> {
         self.enumerate_elements(ty, limit, true)
     }
 
+    /// Only expand scalars and sets of scalars. A small number of values need
+    /// not mean small terms for products or recursive datatypes.
+    fn quantifier_elements(&self, ty: Ty, domain: &Domain) -> Option<Vec<String>> {
+        const LIMIT: usize = 8;
+        let scalar = match self.p.tys[ty.index()] {
+            Type::Set(elem) => elem,
+            _ => ty,
+        };
+        match self.p.tys[scalar.index()] {
+            Type::Bool | Type::Range { .. } => {}
+            Type::Def(id) if matches!(self.p.types[id.index()].kind, TypeDefKind::Atoms(_)) => {}
+            _ => return None,
+        }
+        match domain {
+            Domain::Type(t) => self.domain_type_elements(*t, LIMIT),
+            // A computed set may contain values outside a Range annotation.
+            Domain::Set(_) => self.exact_sort_elements(ty, LIMIT),
+            Domain::Seq(_) => None,
+        }
+    }
+
     fn enumerate_elements(&self, ty: Ty, limit: usize, allow_range: bool) -> Option<Vec<String>> {
         match &self.p.tys[ty.index()] {
             Type::Bool => Some(vec!["false".to_owned(), "true".to_owned()]),
@@ -2404,7 +2425,7 @@ impl<'p> Encoder<'p> {
                     return Some(Vec::new());
                 }
                 let count = hi.checked_sub(lo)?.checked_add(1)?;
-                if count as usize > limit {
+                if usize::try_from(count).ok()? > limit {
                     return None;
                 }
                 Some((lo..=hi).map(smt_int).collect())
@@ -4189,6 +4210,22 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 } else {
                     format!("(=> {} {b})", smt_and(&conds))
                 };
+                // Z3 can struggle to instantiate nested quantifiers over arrays and
+                // their indices. Expand the guarded term only after encoding all
+                // domain, short-circuit and body checks in the original scope.
+                if !self.enc.standard_smt
+                    && let ([(_, dom)], [name], [ty]) =
+                        (binders.as_slice(), bnames.as_slice(), btys.as_slice())
+                    && let Some(elements) = self.enc.quantifier_elements(*ty, dom)
+                    // Bound duplication of already-expanded inner terms.
+                    && inner.len().saturating_mul(elements.len()) <= 64 * 1024
+                {
+                    let cases = elements
+                        .iter()
+                        .map(|v| format!("(let (({name} {v})) {inner})"))
+                        .collect::<Vec<_>>();
+                    return Ok(if *exists { smt_or(&cases) } else { smt_and(&cases) });
+                }
                 Ok(format!("({q} ({}) {inner})", decls.join(" ")))
             }
             ExprKind::Choose { local, domain, body } => {

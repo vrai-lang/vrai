@@ -389,6 +389,10 @@ Estimates are [guess] unless a measurement is cited.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
 - **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
+**Small finite quantifiers in Z3**
+
+For a single binder over booleans, atoms, bounded integers or sets of these, the SMT encoder can expand `all` and `exists` into a conjunction or disjunction. A type domain supplies its own bounds. For a computed set, the instances must cover the entire SMT sort because intermediate values can exceed a declared integer range. Each instance retains the domain guard. Domain and body evaluation checks keep their original scope and short-circuit order. The encoder keeps the quantifier if enumeration is unavailable, exceeds eight values or would duplicate more than 64 KiB of guarded terms.
+
 **Checked collection sizes in the SMT encoder (PR #1079)**
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
