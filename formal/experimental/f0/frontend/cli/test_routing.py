@@ -1,6 +1,7 @@
 """How check.py chooses between the proof by induction and the finite route. Lean and the proposer are replaced by
 stubs that end as they can. `just judge-test`."""
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -464,6 +465,41 @@ class Proposer(unittest.TestCase):
 
 
 class Library(unittest.TestCase):
+    def test_writer_seal_covers_the_tail_without_allocating_the_whole_program(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            place = cache / "writer"
+            place.mkdir()
+            program = place / "symhint"
+            payload = b"x" * (8 << 20) + b"!"
+            program.write_bytes(payload)
+            (cache / "seal.json").write_bytes(b"{}")
+            seal = dict(library=sha256(b"{}").hexdigest(), program=sha256(payload).hexdigest())
+            (place / "seal.json").write_text(json.dumps(seal))
+
+            # Measure Python allocations in a fresh process, excluding imports and fixture setup.
+            script = """
+import check, sys, tracemalloc
+from pathlib import Path
+cache = Path(sys.argv[1])
+tracemalloc.start()
+check.writer(cache / "lean", cache / "lib")
+print(tracemalloc.get_traced_memory()[1])
+"""
+            peak = subprocess.check_output([sys.executable, "-B", "-c", script, tmp], cwd=HERE)
+            self.assertLess(int(peak), len(payload), "checking the seal allocated the entire writer")
+            with program.open("r+b") as f:
+                f.seek(-1, os.SEEK_END)
+                f.write(b"?")
+            with self.assertRaisesRegex(check["Refusal"], "stale cache"):
+                check["writer"](cache / "lean", cache / "lib")
+            other = program.rename(place / "other")
+            other.write_bytes(payload)
+            program.symlink_to(other)
+            with self.assertRaisesRegex(check["Refusal"], "stale cache"):
+                check["writer"](cache / "lean", cache / "lib")
+
     def test_concurrent_first_checks_use_only_a_matching_library(self) -> None:
         for same in (True, False):
             with (self.subTest(same_compiler=same), tempfile.TemporaryDirectory() as tmp,

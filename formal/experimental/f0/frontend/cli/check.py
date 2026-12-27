@@ -23,7 +23,7 @@ from typing import Literal, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[1]))
-from cache_build import CacheError, header_imports  # noqa: E402
+from cache_build import CacheError, header_imports, sha256_file  # noqa: E402
 
 SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
@@ -310,9 +310,10 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
 
 
 def digest(file: Path) -> str:
-    if file.is_symlink() or not file.is_file():
-        raise Refusal("stale cache")
-    return sha256(file.read_bytes()).hexdigest()
+    try:
+        return sha256_file(file)
+    except CacheError as error:
+        raise Refusal("stale cache") from error
 
 
 def inventory(lib: Path, lean: Path) -> dict:
