@@ -1136,7 +1136,10 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
   | [f], _ => do
     if ls.any (·.1 == f) then no "call of a local" s
     if let some (i, f) := callable env.funcs "" f then return ← invoke "" i f
-    if let some c := ctorNamed env hint f then return ← construct c
+    -- Spock treats a bare Some call as Option construction even beside a source
+    -- variant named Some. A qualified call still goes through ctorPath below.
+    if f != "Some" then
+      if let some c := ctorNamed env hint f then return ← construct c
     match f, args with
     | "Some", [e] => do
       let inner := match hint with | some (.opt t) => some t | _ => none
@@ -1942,6 +1945,7 @@ def builtinNames : List String :=
 /-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
 that no lookup has to decide between the two.
 
+Qualified `Some` and `None` use their named variant. Bare Option values keep their built-in meaning.
 A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
 both meanings then live side by side: the expected type decides, and `Rational::new` is always the
 built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
@@ -1952,7 +1956,7 @@ def unreserved (env : Env) (consts : List String) : M Env := do
     | _ => []
   let atoms := env.decls.flatMap fun (_, d) => match d with | .atoms ls => ls | _ => []
   let resultCtor := fun (name : String) => name == "Ok" || name == "Err"
-  let ctors := variants.filter (!resultCtor ·) ++ atoms
+  let ctors := variants.filter (fun x => !resultCtor x && x != "Some" && x != "None") ++ atoms
   let free := (env.funcs ++ env.acts).filterMap fun c =>
     if c.owner == "" then some c.item.name.text else none
   let ownRational := match lookup "Rational" env.decls with

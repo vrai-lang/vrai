@@ -1,0 +1,20 @@
+// User constructors occur in the opposite order from Option's constructors.
+type Reply = | Some(Int) | None
+struct State { reply: Reply, other: Option<Int> }
+
+impl State {
+    action init() -> State { State { reply: Reply::None, other: None } }
+    action next(self) -> State { Self { reply: Reply::Some(7), other: Some(8) } }
+
+    fn paired(self) -> Bool {
+        match self.reply {
+            Reply::None => self.other == None,
+            Reply::Some(n) => self.other == Some(n + 1),
+        }
+    }
+
+    fn waiting(self) -> Bool { self.reply == Reply::None }
+}
+
+model paired { init = State::init; next = State::next; invariants = [State::paired]; }
+model waiting { init = State::init; next = State::next; invariants = [State::waiting]; }
