@@ -3268,6 +3268,8 @@ enum ValOrigin {
     BoundedCollection,
     /// All records in the set agree on this integer field.
     FixedField(u32),
+    /// A subset of a small Cartesian product of two integer intervals.
+    IntegerPairs((i64, i64), (i64, i64)),
     /// Inner map obtained by indexing top-level 2D `State` map field `fi` with an in-range key.
     StateField2D(u32),
     /// A struct value whose fields carry known origins (e.g. `as_lock(self)`).
@@ -7023,6 +7025,19 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         let elems = self.enc.exact_sort_elements(et, 64).or_else(|| {
             self.expr_is_typeok(target).then(|| self.enc.domain_type_elements(et, 64)).flatten()
         });
+        let elems = elems.or_else(|| {
+            let ValOrigin::IntegerPairs((x0, x1), (y0, y1)) = self.val_origin(target)? else {
+                return None;
+            };
+            let tuple = self.enc.canon(et).0;
+            let mut pairs = Vec::new();
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    pairs.push(format!("(mk_Tup_{tuple} {} {})", smt_int(x), smt_int(y)));
+                }
+            }
+            Some(pairs)
+        });
         let Some(elems) = elems else {
             return Err(EncodeError::new(
                 "Set::len on an unbounded or out-of-range set is not supported in SMT",
@@ -7743,6 +7758,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             Some(
                 ValOrigin::BoundedCollection
                 | ValOrigin::FixedField(_)
+                | ValOrigin::IntegerPairs(..)
                 | ValOrigin::TotalMapOnType(_),
             ) => return true,
             Some(origin @ (ValOrigin::StateField(_) | ValOrigin::StateElement(_)))
@@ -8315,6 +8331,27 @@ fn record_keys(enc: &Encoder<'_>, ty: Ty, fixed: u32) -> Option<Vec<(usize, Vec<
     Some(keys)
 }
 
+fn returns_pair(value: &Expr, x: LocalId, y: LocalId) -> bool {
+    matches!(&value.kind, ExprKind::Tuple(items) if matches!(items.as_slice(), [a,b]
+        if matches!(a.kind, ExprKind::Local(l) if l == x)
+            && matches!(b.kind, ExprKind::Local(l) if l == y)))
+}
+
+// A destructuring binder lowers to a let for each component. A filter
+// preserves the existing bounds only if the value rebuilds the same pair.
+fn retains_pair(value: &Expr, pair: LocalId) -> bool {
+    if matches!(value.kind, ExprKind::Local(l) if l == pair) {
+        return true;
+    }
+    let ExprKind::Let { local: x, value: a, body } = &value.kind else { return false };
+    let ExprKind::Let { local: y, value: b, body } = &body.kind else { return false };
+    let part = |e: &Expr, i| {
+        matches!(&e.kind, ExprKind::Component(base, j) if *j == i
+        && matches!(base.kind, ExprKind::Local(l) if l == pair))
+    };
+    part(a, 0) && part(b, 1) && returns_pair(body, *x, *y)
+}
+
 fn val_origin_in(
     enc: &Encoder<'_>,
     locals: &[spock_ir::Local],
@@ -8349,6 +8386,7 @@ fn val_origin_in(
                 Some(
                     ValOrigin::BoundedCollection
                         | ValOrigin::FixedField(_)
+                        | ValOrigin::IntegerPairs(..)
                         | ValOrigin::TotalMapOnType(_)
                 )
             )
@@ -8387,16 +8425,42 @@ fn val_origin_in(
                     return Some(ValOrigin::FixedField(*i));
                 }
             }
-            if let Some(fixed @ ValOrigin::FixedField(_)) =
+            if let Some(fixed @ (ValOrigin::FixedField(_) | ValOrigin::IntegerPairs(..))) =
                 val_origin_in(enc, locals, tok, bounds, source, origins, depth + 1)
             {
                 return Some(fixed);
             }
             bounded(source).then_some(ValOrigin::BoundedCollection)
         }
-        ExprKind::SetOf { binders, .. } if matches!(binders.as_slice(),[(_,dom)] if bounded_domain(dom)) => {
-            Some(ValOrigin::BoundedCollection)
-        }
+        ExprKind::SetOf { binders, value, .. } => match binders.as_slice() {
+            [(x, dx), (y, dy)] if returns_pair(value, *x, *y) => {
+                let range = |domain: &Domain| {
+                    let Domain::Set(Expr {
+                        kind: ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _),
+                        ..
+                    }) = domain
+                    else {
+                        return None;
+                    };
+                    domain_int_bounds_in(p, &enc.const_ints, locals, tok, bounds, domain)
+                };
+                let a = range(dx)?;
+                let b = range(dy)?;
+                let width = |(lo, hi): (i64, i64)| lo.abs_diff(hi).saturating_add(1);
+                (width(a).saturating_mul(width(b)) <= 64).then_some(ValOrigin::IntegerPairs(a, b))
+            }
+            [(id, dom)] => {
+                if let Domain::Set(source) = dom
+                    && retains_pair(value, *id)
+                    && let Some(grid @ ValOrigin::IntegerPairs(..)) =
+                        val_origin_in(enc, locals, tok, bounds, source, origins, depth + 1)
+                {
+                    return Some(grid);
+                }
+                bounded_domain(dom).then_some(ValOrigin::BoundedCollection)
+            }
+            _ => None,
+        },
         ExprKind::Local(lid) => origins.get(lid).cloned(),
         ExprKind::Field(base, fi) => {
             match val_origin_in(enc, locals, tok, bounds, base, origins, depth + 1)? {

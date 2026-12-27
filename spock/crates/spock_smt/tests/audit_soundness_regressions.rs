@@ -3375,3 +3375,40 @@ fn enabled_record_choice_must_use_the_first_match_per_binder() {
         assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
     }
 }
+
+#[test]
+fn filtered_integer_pair_counts_respect_filters_and_projection_order() {
+    let check = |output: &str, filter: &str, n: i64| {
+        let source = format!(
+            r#"
+            fn count() -> Int {{
+                let points = {{ (x, y) for x in -1..=1, y in 2..4 if x != 0 }};
+                {{ {output} for (x, y) in points if {filter} }}.len()
+            }}
+            struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: count() }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.n == {n} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let keep = "x + y > 1";
+    assert_eq!(check("(x, y)", keep, 3), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    let (pr, sym) = check("(x, y)", keep, 4);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    let (pr, sym) = check("(x, y)", "1 / (x - 1) == 0", 0);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    // Reusing the old coordinate bounds after a swap would give zero.
+    let (pr, sym) = check("(y, x)", keep, 0);
+    assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+}
