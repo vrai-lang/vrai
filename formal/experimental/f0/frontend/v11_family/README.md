@@ -506,7 +506,10 @@ recipe also tries a stamp below and above the interval.
 In [tags](controls/tags.spock), a worker may sign an empty slot or
 repeat a signature already there. The tests inspect the two fields
 of each pair. The set relation preserves membership but allows the
-view to visit entries in another order.
+view to visit entries in another order. Both insertion and removal
+use a tuple carrying the actor. A view omitting the actor therefore
+sees neither edit. This lowers the cutoff from five to four. Omitting
+the owner check still lets a second worker sign the same slot.
 
 For a flat element type, Lean proves that each entry in the view
 comes from an original member. To retain a particular original
@@ -662,6 +665,19 @@ is the original field and the singleton names the actor. One user
 therefore suffices. The CLI recipe `prove-cutoff` also tries using
 another user's approval, changing the source field and intersecting
 instead of subtracting. Each breaks the invariant at two users.
+
+A singleton may also contain a message. If the constructor stores
+the acting worker in an atom field, every view of that message must
+include the actor. Lean looks up the constructor's row by tag and
+checks the field against the action's bindings. It checks the shape
+of the entire successor independently, including other fields of
+the message. This applies to `PreparedMsg` in `two_phase`.
+
+In [delivery](controls/delivery.spock), marking a recipient done
+also adds a notice with a priority flag and that recipient. A view
+omitting the recipient sees neither change. One recipient suffices
+for the proof. Sending the notice to an independently chosen
+recipient breaks the invariant with two.
 
 ### Testing sets of fixed values
 

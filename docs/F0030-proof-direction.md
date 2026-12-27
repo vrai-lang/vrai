@@ -199,6 +199,13 @@ preserve membership for every retained worker. Intersection can
 remove other workers. The `prove-cutoff` recipe checks all three
 operations on [access grants](../formal/experimental/f0/frontend/v11_family/controls/access.spock).
 
+The same rule applies to messages that store the acting worker in an
+atom field. A view that omits the worker cannot contain the message.
+Lean checks the selected constructor and field, and checks the whole
+successor’s shape before using that fact. In [delivery](../formal/experimental/f0/frontend/v11_family/controls/delivery.spock),
+one recipient suffices. Changing the destination independently
+allows a misdirected delivery with two recipients.
+
 For published
 [`two_phase_btm::three_rms`](../spock/specs/two_phase_btm.spock), resource
 managers update their own entries, while a transaction manager can

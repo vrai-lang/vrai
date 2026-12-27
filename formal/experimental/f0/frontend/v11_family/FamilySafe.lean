@@ -548,13 +548,14 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
   refine ⟨ws, e, fun v m => ?_⟩
   obtain ⟨n, W, l, len, s⟩ := seen (.to v) (by rw [e]; exact m)
   cases l
-  constructor
-  · have := s (List.range N) (Win.all N) (fun i h => List.mem_range.mpr (len.2 i h)) env own
+  have fitted : Fits N S v := by
+    have := s (List.range N) (Win.all N) (fun i h => List.mem_range.mpr (len.2 i h)) env own
     dsimp only at this
     rw [List.length_range, e] at this
     rcases this with h | ⟨w, r, _⟩
     · cases h
     · exact rel_left whole r
+  refine ⟨fitted, ?_⟩
   · cases n : keep N v
     · obtain ⟨tables, only, W', len', small', s'⟩ := (locality N v).2 n
       have different : tables = true → ∀ x ∈ env, Fits N S x → ¬ Writes.sameTables S x v := by
@@ -577,7 +578,7 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
       rcases s with (s | ⟨u, r', m'⟩) | ⟨u, m', r'⟩
       · cases s
       · cases (fail u r').symm.trans (List.all_eq_true.mp good u m')
-      · cases (fail u r').symm.trans (List.all_eq_true.mp prev u m')
+      · cases (fail u (r' fitted)).symm.trans (List.all_eq_true.mp prev u m')
     · rfl
 
 /-- If the state type states a bound, the state keeps it. -/
