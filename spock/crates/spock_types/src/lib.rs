@@ -39,6 +39,21 @@ pub use trace::{
     Probe, check_no_duplicate_json_keys, strict_trace, trace, trace_json_event, trace_line,
 };
 
+/// The language features that this build reads beyond the default ones. They are the same for every request.
+#[cfg(feature = "experimental-source-certificate")]
+pub fn experimental_source_profile() -> Vec<&'static str> {
+    [
+        ("experimental-ghost-carriers", cfg!(feature = "experimental-ghost-carriers")),
+        ("experimental-generic-functions", cfg!(feature = "experimental-generic-functions")),
+        ("experimental-struct-lets", cfg!(feature = "experimental-struct-lets")),
+        ("experimental-predicate-patterns", cfg!(feature = "experimental-predicate-patterns")),
+        ("experimental-action-guards", cfg!(feature = "experimental-action-guards")),
+    ]
+    .into_iter()
+    .filter_map(|(name, on)| on.then_some(name))
+    .collect()
+}
+
 #[inline(always)]
 pub(crate) fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(not(target_arch = "wasm32"))]

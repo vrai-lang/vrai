@@ -3220,24 +3220,12 @@ fn report(model: Option<&str>, reply: &Reply) -> u8 {
         Disposition::Unverified { .. } => UNVERIFIED,
     };
     let result = reply.reported();
+    let profile = spock_types::experimental_source_profile();
     println!(
         "{}",
-        json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
+        json!({"experimental":true,"unsigned":true,"profile":profile,"model":model,"result":result})
     );
     code
-}
-
-/// The language features that this build reads beyond the default ones. They are the same for every request.
-fn profile() -> Vec<&'static str> {
-    [
-        ("experimental-ghost-carriers", true),
-        ("experimental-generic-functions", cfg!(feature = "experimental-generic-functions")),
-        ("experimental-struct-lets", cfg!(feature = "experimental-struct-lets")),
-        ("experimental-predicate-patterns", cfg!(feature = "experimental-predicate-patterns")),
-    ]
-    .into_iter()
-    .filter_map(|(name, on)| on.then_some(name))
-    .collect()
 }
 
 #[cfg(test)]
