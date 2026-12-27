@@ -907,17 +907,26 @@ def Rec.pair (r : Rec) (ls : Locals) (hint : Option Ty) (a b : Expr) (s : Span) 
     let x ← r.inf ls hint a
     meet x (← r.inf ls (some (sibling depth x.2)) b)
 
-/-- Items of one type, the one that says its type first. -/
-def Rec.items (r : Rec) (ls : Locals) (hint : Option Ty) (xs : List Expr) (s : Span) :
-    M (List Core × Ty) := do
-  let seed ← match hint, xs.find? (!untyped ·) with
-    | none, some e => do pure (some (sibling depth (← r.inf ls none e).2))
-    | h, _ => pure h
-  let rs ← xs.mapM (r.inf ls seed)
+/-- Read the item that supplies the type once, without imposing its own sibling
+type on it. As in Spock's `same_type`, the resulting values stay in source order.
+For example, in `[None, Option::Some(n)]` only `None` needs the inferred type. -/
+private def readSiblings {α β} (hint : Option Ty) (xs : List α) (value : α → Expr)
+    (why : String) (s : Span) (read : Option Ty → α → M (β × Ty)) : M (List β × Ty) := do
+  let (before, rest) := if hint.isSome then (xs, []) else xs.span (untyped ∘ value)
+  let rs ← match rest with
+    | [] => xs.mapM (read hint)
+    | x :: after => do
+      let first ← read none x
+      let other := read (some (sibling depth first.2))
+      pure ((← before.mapM other) ++ first :: (← after.mapM other))
   let t ← rs.foldlM (fun t (_, u) => match unify depth t u with
     | some t => pure t
-    | none => no "element types" s) Ty.never
+    | none => no why s) Ty.never
   pure (rs.map (·.1), t)
+
+def Rec.items (r : Rec) (ls : Locals) (hint : Option Ty) (xs : List Expr) (s : Span) :
+    M (List Core × Ty) :=
+  readSiblings hint xs id "element types" s (r.inf ls)
 
 def arithOf : BinaryOp → Option Arith
   | .add => some .add | .sub => some .sub | .mul => some .mul
@@ -1651,27 +1660,15 @@ def Rec.block (r : Rec) (env : Env) (hint : Option Ty) : Locals → List Stmt �
   | _, .require _ s :: _, _ => no "require in a pure block" s
   | _, .requireLet _ _ s :: _, _ => no "require in a pure block" s
 
-/-- Branch results of one type. -/
-def joinArms (rows : List (Pat × Option Core × Core × Ty)) (s : Span) :
-    M (List (Pat × Option Core × Core) × Ty) := do
-  let t ← rows.foldlM (fun t (_, _, _, u) => match unify depth t u with
-    | some t => pure t
-    | none => no "branch types" s) Ty.never
-  pure (rows.map fun (p, g, c, _) => (p, g, c), t)
-
 def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M (Core × Ty)
   | .mk k s => do
     let inner := match hint with | some (.set t) | some (.seq t) => some t | _ => none
     let branches := fun (e : Expr) (arms : List (Arm × Option Expr)) => do
       let (c, t) ← r.inf ls none e
-      -- Prefer a branch that says its type, so that `None` can take it.
-      let seed ← match hint, arms.find? fun (.mk _ b _, _) => !untyped b with
-        | none, some (.mk p b _, _) => do
-          let (_, bs) ← pattern env depth t p
-          pure (some (sibling depth (← r.inf (bindAll bs ls) none b).2))
-        | h, _ => pure h
-      let (c, rows) ← r.arms env ls c t arms (fun ls b => r.inf ls seed b) s
-      let (rows, u) ← joinArms rows s
+      let (c, arms) ← r.arms env ls c t arms (fun ls b => pure (ls, b)) s
+      let (rows, u) ← readSiblings hint arms (fun (_, _, _, b) => b) "branch types" s fun h (p, g, ls, b) => do
+        let (body, ty) ← r.inf ls h b
+        pure ((p, g, body), ty)
       pure (Core.match_ c rows, u)
     match k with
     | .bool b => pure (.lit (.bool b), .bool)
