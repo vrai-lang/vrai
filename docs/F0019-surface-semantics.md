@@ -982,6 +982,14 @@ signatures admit no calls in their bounds. The engine lowers the types
 before it knows a function, and a signature before the functions after
 it, so there the reader refuses some signatures that the engine takes.
 
+The experimental f0 reader evaluates both written bounds even when the
+range is empty. As in Spock's `empty_before_min`, an exclusive upper bound
+at the least `Int` becomes `1..=0`. An empty inline range contributes no
+values to a binder and rejects every integer stored under that bound.
+A set of such elements may still be empty. A named range domain must
+have at least one value. For example, `type Proc = 1..=N` requires
+`N >= 1` when the reader resolves `Proc`.
+
 ### Inlined functions, an action table
 
 `elab` inlines non-recursive `fn`s and methods by `letIn`-bound substitution (`letIn` is strict,
