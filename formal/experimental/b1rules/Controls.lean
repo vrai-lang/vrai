@@ -234,4 +234,18 @@ theorem implication_disabled : SourceSem.step implicationCtx (row 7 0 true) =
 theorem implication_enabled : SourceSem.step implicationCtx (row 8 0 true) =
     .done [row 9 0 true,row 9 0 true,row 8 0 false,row 8 1 true,row 9 0 true] false := by rfl'
 
+-- One times the maximum signed integer fits. Two times it must fault.
+def productGuard : Graph := graph% "productGuard"
+def productGuardCtx := ((ready productGuard "calls").get (by decide +kernel)).1
+
+theorem productGuard_translates : Translates productGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce productGuard "calls").get (by decide +kernel)) (by rfl')
+theorem productGuard_positive : SourceSem.step productGuardCtx (row 1 3 true) =
+    .done [row 2 3 true,row 2 3 true,row 1 3 false,row 1 1 true,row 2 3 true] false := by rfl'
+theorem productGuard_negative : SourceSem.step productGuardCtx (row (-1) 3 true) =
+    .done [row 0 3 true,row 0 3 true,row (-1) 3 false,row 0 3 true] false := by rfl'
+theorem productGuard_overflow : SourceSem.step productGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls

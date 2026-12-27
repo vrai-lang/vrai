@@ -58,6 +58,7 @@ def read (env : Lex.Env) (table : Table) (flat : Bool) : Nat → Expr → Option
   | n+1, e =>
     let child := read env table flat n
     match e with
+    | .mk (.binary .mul a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .div a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .rem a b) _ => binary .int .int (child a) (child b)
     | .mk (.binary .lt a b) _ | .mk (.binary .gt a b) _ => binary .int .flag (child a) (child b)
@@ -104,12 +105,17 @@ private theorem remainder (i j : Int) :
   rw [ite_eq_right minus]
   exact Flat.checked _
 
--- Both operators use the same typing, fuel and strict evaluation rules.
-theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
+-- Arithmetic operators share the typing, fuel and strict evaluation rules.
+inductive Arithmetic (a b : Machine.Term) : BinaryOp → Machine.Term → Prop where
+  | mul : Arithmetic a b .mul (.times a b)
+  | div : Arithmetic a b .div (.quot a b)
+  | rem : Arithmetic a b .rem (.rem a b)
+
+theorem arithmeticResult {op t} (rule : Arithmetic ta tb op t)
+    (x : Result mode bs ctx l s ρ a .int u ta)
     (y : Result mode bs ctx l s ρ b .int v tb) :
-    Result mode bs ctx l s ρ (.mk (.binary .div a b) sp) .int (node [u,v]) (.quot ta tb) ∧
-    Result mode bs ctx l s ρ (.mk (.binary .rem a b) sp) .int (node [u,v]) (.rem ta tb) := by
-  constructor
+    Result mode bs ctx l s ρ (.mk (.binary op a b) sp) .int (node [u,v]) t := by
+  cases rule
   all_goals
     constructor
     · intro n hn
@@ -126,7 +132,10 @@ theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
       obtain ⟨_,hw,⟨q⟩⟩ := y.proof scope Φ
       cases Option.some.inj ht
       cases Option.some.inj hw
-      first | exact ⟨.int,rfl,⟨.quot p q⟩⟩ | exact ⟨.int,rfl,⟨.rem p q⟩⟩
+      first
+      | exact ⟨.int,rfl,⟨.times p q⟩⟩
+      | exact ⟨.int,rfl,⟨.quot p q⟩⟩
+      | exact ⟨.int,rfl,⟨.rem p q⟩⟩
     · intro xs n hn depth δ
       obtain ⟨m,rfl,ha,hb⟩ := room hn
       have ca := x.run xs m ha depth δ
@@ -142,7 +151,13 @@ theorem divRemResult (x : Result mode bs ctx l s ρ a .int u ta)
         | int i =>
           cases cb with
           | fault => exact .fault
-          | ok sb => cases sb with | int j => first | exact quotient i j | exact remainder i j
+          | ok sb =>
+            cases sb with
+            | int j =>
+              first
+              | exact Flat.checked (i * j)
+              | exact quotient i j
+              | exact remainder i j
 
 -- The producer has a single strict comparison. A reversed comparison
 -- must preserve a fault even when it moves to the second operand.

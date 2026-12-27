@@ -1,9 +1,9 @@
 {
   "p2": {
     "ScalarExtension": [
+      "B1.V1.Receiver.Extension.arithmeticResult",
       "B1.V1.Receiver.Extension.comparisonResult",
       "B1.V1.Receiver.Extension.coreDerives",
-      "B1.V1.Receiver.Extension.divRemResult",
       "B1.V1.Receiver.Extension.integerEq",
       "B1.V1.Receiver.Extension.integerNe",
       "B1.V1.Receiver.Extension.negateResult",
@@ -211,6 +211,10 @@
       "B1.V1.Actions.Rules.Controls.no",
       "B1.V1.Actions.Rules.Controls.once_refused",
       "B1.V1.Actions.Rules.Controls.order_refused",
+      "B1.V1.Actions.Rules.Controls.productGuard_negative",
+      "B1.V1.Actions.Rules.Controls.productGuard_overflow",
+      "B1.V1.Actions.Rules.Controls.productGuard_positive",
+      "B1.V1.Actions.Rules.Controls.productGuard_translates",
       "B1.V1.Actions.Rules.Controls.recursive_refused",
       "B1.V1.Actions.Rules.Controls.related",
       "B1.V1.Actions.Rules.Controls.toggle_fault",
