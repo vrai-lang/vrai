@@ -2750,40 +2750,50 @@ fn queue_sample_size(p: &spock_ir::Program, ty: spock_ir::Ty) -> Option<usize> {
     size
 }
 
-/// Try an empty history for direct sequences. Each small
-/// map is total with one symbolic value shared by its keys. A matrix
-/// shares its value across both dimensions. For a small length check,
-/// try a matrix of queues filled with one repeated symbolic message.
+/// Sample empty direct sequences and share one symbolic value across
+/// present keys in small maps. Only top-level Boolean maps can have
+/// holes. For a small length check, try a matrix of queues filled
+/// with one repeated symbolic message.
 fn uniform_queue_maps(enc: &Encoded<'_>, kind: ObligationKind) -> Option<String> {
     use spock_ir::{Ty, Type, TypeDefKind};
 
     let p = enc.program;
     let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
-    let fill = |map_ty: Ty, value: &str| -> Option<String> {
-        let Type::Map(key, ty) = p.tys[map_ty.index()] else { return None };
-        let keys: Vec<_> = match &p.tys[key.index()] {
-            Type::Range { lo, hi } => {
-                let (&start, &end) = (enc.const_ints.get(lo)?, enc.const_ints.get(hi)?);
-                if end.saturating_sub(start) >= 8 {
-                    return None;
+    let fill =
+        |map_ty: Ty, value: &str, field: Option<usize>, out: &mut Source| -> Option<String> {
+            let Type::Map(key, ty) = p.tys[map_ty.index()] else { return None };
+            let keys: Vec<_> = match &p.tys[key.index()] {
+                Type::Range { lo, hi } => {
+                    let (&start, &end) = (enc.const_ints.get(lo)?, enc.const_ints.get(hi)?);
+                    if end.saturating_sub(start) >= 8 {
+                        return None;
+                    }
+                    (start..=end).map(crate::encode::smt_int).collect()
                 }
-                (start..=end).map(crate::encode::smt_int).collect()
+                Type::Def(id)
+                    if let TypeDefKind::Atoms(keys) = &p.types[id.index()].kind
+                        && keys.len() <= 8 =>
+                {
+                    (0..keys.len()).map(|a| format!("T_{}_a{a}", id.0)).collect()
+                }
+                _ => return None,
+            };
+            let cv = enc.canonical_tys[ty.index()].0;
+            let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(map_ty));
+            for (j, k) in keys.into_iter().enumerate() {
+                let mut entry = format!("(OptSome_{cv} {value})");
+                // Even an in-range key can be absent. The full obligation still
+                // enforces every proved domain fact for total maps.
+                if let Some(i) = field
+                    && matches!(p.tys[ty.index()], Type::Bool)
+                {
+                    writeln!(out, "(declare-const present_{i}_{j} Bool)");
+                    entry = format!("(ite present_{i}_{j} {entry} OptNone_{cv})");
+                }
+                map = format!("(store {map} {k} {entry})");
             }
-            Type::Def(id)
-                if let TypeDefKind::Atoms(keys) = &p.types[id.index()].kind
-                    && keys.len() <= 8 =>
-            {
-                (0..keys.len()).map(|a| format!("T_{}_a{a}", id.0)).collect()
-            }
-            _ => return None,
+            Some(map)
         };
-        let cv = enc.canonical_tys[ty.index()].0;
-        let mut map = format!("((as const {}) OptNone_{cv})", enc.sort(map_ty));
-        for k in keys {
-            map = format!("(store {map} {k} (OptSome_{cv} {value}))");
-        }
-        Some(map)
-    };
     let mut out = Source::default();
     let mut rows = Vec::with_capacity(fields.len());
     let mut has_queues = false;
@@ -2804,7 +2814,7 @@ fn uniform_queue_maps(enc: &Encoded<'_>, kind: ObligationKind) -> Option<String>
             for (j, part) in parts.iter().enumerate() {
                 let name = format!("{var}_{j}");
                 if let Type::Map(_, ty) = p.tys[part.ty.index()]
-                    && let Some(map) = fill(part.ty, &name)
+                    && let Some(map) = fill(part.ty, &name, None, &mut out)
                 {
                     writeln!(out, "(declare-const {name} {})", enc.sort(ty));
                     cols.push(map);
@@ -2825,14 +2835,14 @@ fn uniform_queue_maps(enc: &Encoded<'_>, kind: ObligationKind) -> Option<String>
                     let unit = format!("(seq.unit {var})");
                     let queue =
                         if n == 1 { unit } else { format!("(seq.++ {})", vec![unit; n].join(" ")) };
-                    (elem, val, fill(inner, &queue))
+                    (elem, val, fill(inner, &queue, None, &mut out))
                 } else {
-                    (val, val, fill(inner, &var))
+                    (val, val, fill(inner, &var, None, &mut out))
                 }
             } else {
                 (inner, inner, Some(var.clone()))
             };
-            if let Some(map) = cell.and_then(|value| fill(field.ty, &value)) {
+            if let Some(map) = cell.and_then(|value| fill(field.ty, &value, Some(i), &mut out)) {
                 writeln!(out, "(declare-const {var} {})", enc.sort(ty));
                 rows.push(map);
                 has_queues |= matches!(p.tys[leaf.index()], Type::Seq(_));
@@ -4129,6 +4139,44 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
                 );
             }
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn queue_read_can_fail_even_at_an_in_range_key() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/disruptor_mpmc.spock");
+        let source = std::fs::read_to_string(path).expect("read Disruptor");
+        let program = spock_types::load_all(path, &source, Some("mpmc")).expect("Disruptor");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1200),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full, &options);
+        tasks.retain(|task| {
+            task.label == "State::begin_read evaluation well-defined: the key isn't in the map"
+        });
+        assert_eq!(tasks.len(), 3);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        assert!(
+            results.iter().all(|r| matches!(r, VcResult::Failed(f)
+                if f.kind == ObligationKind::WellDefined && f.cti.pre.is_some())),
+            "expected three failed reads, got {:?}",
+            results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>(),
+        );
     }
 
     #[test]
