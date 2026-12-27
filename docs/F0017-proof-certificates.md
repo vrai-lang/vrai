@@ -427,7 +427,7 @@ For an element sort with at most eight possible values (including every variant 
 
 For recursive predicates beginning with an equality on a parameter followed by a disjunction, the experimental encoder can also propagate the upper bound through a quantifier over an exclusive integer range ending at that parameter. Each recursive call must lower the upper bound, which must stay in −8 through 8. An empty range still incurs its evaluation checks. Other quantifiers retain their ordinary short-circuit obligations.
 
-A helper that unions a set with new members and recurs on the union only when the set changed can add each possible member at most once. Experimental SMT can expand this pattern for at most eight concrete atoms. It checks the final union even after exhausting all possible additions.
+A helper that unions a set with new members and recurs on the union only when the set changed can add each possible member at most once. Experimental SMT can expand this pattern for at most eight concrete atoms or when every new element comes from a fixed nonempty inclusive range of up to eight integers. The latter requires projecting the first binder unchanged. It checks the final union even after exhausting all possible additions.
 
 Every argument is evaluated, even at the base case, and the selected arm retains its ordinary checked arithmetic, choice and domain obligations. The encoder allows 128 recursive expansions across the encoding. An unresolved call or exhausted budget still causes refusal. These checks supply no Lean certificate.
 
