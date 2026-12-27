@@ -224,6 +224,11 @@ can keep an owner to witness why a local request fails a subset test.
 The `prove-cutoff` recipe tests exclusive allocation and a copy that
 ignores existing owners.
 
+For [deadlock freedom](../formal/experimental/f0/frontend/v11_family/README.md#when-every-choice-is-disabled),
+the experimental checker can preserve every worker's view of availability
+by keeping one owner of each value in a fixed resource domain. The
+`prove-cutoff` recipe also tests a copy with no way to release a seat.
+
 For experimental requests, syntax errors exit 2. Invalid input, checker
 errors or evidence mismatch exit 150. A reachable violation with a witness
 exits 1. An incomplete proof exits 15 with the blocking obligation, missing

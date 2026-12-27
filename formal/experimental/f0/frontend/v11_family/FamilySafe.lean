@@ -1,4 +1,4 @@
-import FamilyAct
+import FamilyCover
 import FamilyPoint
 import FamilyRead
 
@@ -77,7 +77,7 @@ def widI (fs : List Core) (S : Sh) : List Nat → Option Nat
 
 /-- The atoms that it takes to see that a state has no step, if deadlock is checked. -/
 def widD (fs : List Core) (ts : List Act) (S : Sh) (next : Nat) (stuck : Bool) : Option Nat :=
-  if stuck then ((nth ts next).bind (widB fs ts 1000 [S])).map (·.getD 0) else some 0
+  if stuck then (nth ts next).bind (idleBound fs ts S) else some 0
 
 /-- A failed successor filter needs either the witnesses for an invariant
 failure or just one absent worker view. The invariant itself is always checked
@@ -178,6 +178,7 @@ theorem rel_own {N} : ∀ {s : Sh} {v w}, s.flat = true → Rel N (List.range N)
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     rw [relAt_own f h]
   | .set _, _, _, f, _ => by cases f
+  | .covered _, _, _, f, _ => by cases f
   | .table _, _, _, f, _ => by cases f
 theorem relAt_own {N} : ∀ {rs : List (List Sh)} {t vs ws}, Sh.flatRows rs = true → RelAt N (List.range N) rs t vs ws → vs = ws
   | [], _, _, _, _, h => h.elim
@@ -204,6 +205,7 @@ theorem rel_left {N} : ∀ {s : Sh} {v w}, s.whole = true → Rel N (List.range 
     obtain ⟨xs, _, rfl, _, vx, _⟩ := h
     refine ⟨xs, xs, rfl, rfl, vx, by rwa [List.length_range], fun x y r => ?_⟩
     rw [rel_own o r]
+  | .covered _, _, _, o, _ => by cases o
   | .table s, _, _, o, h => by
     obtain ⟨f, g, rfl, _, h⟩ := h
     refine ⟨f, f, rfl, by rw [List.length_range], fun j i e => ?_⟩
@@ -543,12 +545,10 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
         cases ws with
         | cons => rfl
         | nil =>
-          obtain ⟨o, ho, hd⟩ := Option.map_eq_some_iff.mp hd
-          rw [ha] at ho
-          obtain ⟨m, W, l, len, s⟩ := widB_seen (P := fun N => (P N).prog) (N := N) ⟨U.funcs⟩ U.acts ho (budget - 1) enough [v] hws
-          subst l
-          have hd : m = d := hd
-          obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : m ≤ b)) (by omega)
+          simp only [widD, ite_true, ha, Option.bind_some] at hd
+          obtain ⟨m, W, l, len, s⟩ := idleBound_seen (P := fun N => (P N).prog) ⟨U.funcs⟩ U.acts fits hd enough hws
+          cases l
+          obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : d ≤ b)) (by omega)
           obtain ⟨u, m, r⟩ := pool_view locality whole fits good _ is len w
           have := (small k hk).1 u m
           unfold stepsWell at this

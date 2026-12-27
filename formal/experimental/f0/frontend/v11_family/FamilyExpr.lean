@@ -218,6 +218,16 @@ theorem atoms_range {N} : atoms N = (List.range' 0 N).map atomV := by rw [atoms,
 
 /-! ## The check -/
 
+private def Sh.entry : Sh → Option Sh
+  | .table s | .covered s => some s
+  | _ => none
+
+private theorem table_of_entry {N is m s x y} (h : Sh.entry m = some s) (r : Rel N is m x y) :
+    Rel N is (.table s) x y := by
+  cases m <;> cases h
+  · exact r
+  · exact r.2
+
 /-- The shape of an expression that says it by itself. -/
 def inf : Nat → List Sh → Core → Option Sh
   | 0, _, _ => none
@@ -227,7 +237,7 @@ def inf : Nat → List Sh → Core → Option Sh
       | some (.data [row]) => nth row i
       | _ => none
     | .op .get [m, k] => match inf n Γ m, inf n Γ k with
-      | some (.table s), some .atom => some s
+      | some t, some .atom => t.entry
       | _, _ => none
     | _ => none
 
@@ -345,8 +355,8 @@ theorem inf_rel (W : Win N is) : ∀ {n Γ e s}, inf n Γ e = some s → Agree N
       exact r
     · rename_i m x
       split at h <;> try cases h
-      rename_i e2 e1
-      have a := inf_rel W e1 k le env env' R
+      rename_i t e1 e2
+      have a := (inf_rel W e1 k le env env' R).mono (fun _ _ => table_of_entry h)
       have b := inf_rel W e2 k le env env' R
       simp only [fill, fills, evalAt, evalStep, evals_cons]
       refine SameR.bind (P := RelAll N is [.table s, .atom]) (a.bind fun v w r => ?_) ?_

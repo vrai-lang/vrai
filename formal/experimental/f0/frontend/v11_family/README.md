@@ -149,6 +149,7 @@ under Lean's default heartbeat limit.
 | `FamilyAvailable` | when removing workers can only enlarge the right side of a subset test |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
+| `FamilyCover` | how to preserve every disabled choice by retaining an owner of each fixed resource |
 | `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
 
@@ -216,6 +217,29 @@ evaluation and preserves the first fault or gap.
 The `prove-cutoff` CLI recipe checks print stations with an exclusive
 permission. A copy that ignores existing owners can let two stations
 hold that permission.
+
+### When every choice is disabled
+
+To see that no worker can reserve a seat, a view must preserve all
+the failed attempts at once. A separate witness for each person would
+give no bound independent of the population.
+
+If the ordinary deadlock check has no bound, the checker tries each
+state field that maps workers to sets of fixed, flat values. It adds
+the size of the value domain to the witness bound for that attempt.
+For each value present in the table, Lean chooses one worker whose row
+contains it. Any view retaining those workers has exactly the same
+union of rows. Multiple workers may hold the same value.
+
+Only a collection reading that table directly at the bound worker
+gets this stronger guarantee. Both answers to an availability test
+then survive on the same view. The argument applies to the proof of
+idleness alone. The checks of transitions, states and invariants still
+use ordinary views.
+
+The CLI recipe `prove-cutoff` checks a reservation system. Ignoring
+current owners permits a double booking. Disabling returns can leave
+everyone blocked after one reservation.
 
 ### Matching a local enum
 

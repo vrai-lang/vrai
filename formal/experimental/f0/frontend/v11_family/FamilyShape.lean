@@ -27,12 +27,14 @@ inductive Sh where
   | data (rows : List (List Sh))
   | set (s : Sh)
   | table (s : Sh)
+  /-- Used only in the idle check. The retained rows must cover all members. -/
+  | covered (s : Sh)
 
 mutual
 def Sh.same : Sh → Sh → Bool
   | .bool, .bool | .atom, .atom => true
   | .data a, .data b => Sh.sameRows a b
-  | .set a, .set b | .table a, .table b => Sh.same a b
+  | .set a, .set b | .table a, .table b | .covered a, .covered b => Sh.same a b
   | _, _ => false
 def Sh.sameRows : List (List Sh) → List (List Sh) → Bool
   | [], [] => true
@@ -59,6 +61,10 @@ theorem same_sh : ∀ {s t : Sh}, s.same t = true → s = t
   | .table a, t, h => by
     cases t with
     | table b => exact congrArg _ (same_sh (s := a) h)
+    | _ => cases h
+  | .covered a, t, h => by
+    cases t with
+    | covered b => exact congrArg _ (same_sh (s := a) h)
     | _ => cases h
 theorem sameRows_sh : ∀ {a b : List (List Sh)}, Sh.sameRows a b = true → a = b
   | [], b, h => by cases b <;> first | rfl | cases h
@@ -119,6 +125,7 @@ def Sh.whole : Sh → Bool
   | .data rows => Sh.wholeRows rows
   | .set s => s.flat
   | .table s => s.whole
+  | .covered _ => false
 def Sh.wholeRows : List (List Sh) → Bool
   | [] => true
   | r :: rs => Sh.wholeAll r && Sh.wholeRows rs
@@ -138,6 +145,11 @@ must not contain junk that membership at a related pair would miss. -/
 def ValidSet (N : Nat) (s : Sh) (xs : List V) : Prop :=
   (s = .atom → xs.Nodup ∧ ∀ v ∈ xs, v ∈ atoms N) ∧ FixedMembers s xs
 
+/-- Every member of any row has an owner among the retained workers. -/
+def Covers (N : Nat) (is : List Nat) (v : V) : Prop :=
+  ∀ f, v = .list (tab N f) → ∀ i, i < N → ∀ xs, f i = .list xs →
+    ∀ x ∈ xs, ∃ j ∈ is, ∃ ys, f j = .list ys ∧ x ∈ ys
+
 mutual
 def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
   | .bool, v, w => ∃ b, v = .bool b ∧ w = .bool b
@@ -147,6 +159,9 @@ def Rel (N : Nat) (is : List Nat) : Sh → V → V → Prop
       ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)
   | .table s, v, w => ∃ f g, v = .list (tab N f) ∧ w = .list (tab is.length g) ∧
       ∀ j i, is[j]? = some i → Rel N is s (f i) (g j)
+  | .covered s, v, w => Covers N is v ∧
+      ∃ f g, v = .list (tab N f) ∧ w = .list (tab is.length g) ∧
+        ∀ j i, is[j]? = some i → Rel N is s (f i) (g j)
 def RelAt (N : Nat) (is : List Nat) : List (List Sh) → Nat → List V → List V → Prop
   | [], _, _, _ => False
   | r :: _, 0, vs, ws => RelAll N is r vs ws
@@ -198,6 +213,7 @@ theorem rel_eq {N is} (W : Win N is) : ∀ {s : Sh} {x y x' y'}, s.flat = true �
     · rintro ⟨rfl, e⟩; exact ⟨rfl, (relAt_eq W f h k).mp e⟩
     · rintro ⟨rfl, e⟩; exact ⟨rfl, (relAt_eq W f h k).mpr e⟩
   | .set _, _, _, _, _, f, _, _ => by cases f
+  | .covered _, _, _, _, _, f, _, _ => by cases f
   | .table _, _, _, _, _, f, _, _ => by cases f
 theorem relAt_eq {N is} (W : Win N is) : ∀ {rs : List (List Sh)} {t x y x' y'}, Sh.flatRows rs = true →
     RelAt N is rs t x y → RelAt N is rs t x' y' → (x = x' ↔ y = y')
@@ -225,6 +241,7 @@ theorem rel_still {N is} : ∀ {s : Sh} {x y}, s.flat = true → s.whole = true 
     s.still x = true ∧ s.still y = true
   | .bool, _, _, _, _, h => by obtain ⟨b, rfl, rfl⟩ := h; exact ⟨rfl, rfl⟩
   | .atom, _, _, _, h, _ => by cases h
+  | .covered _, _, _, h, _, _ => by cases h
   | .table _, _, _, h, _, _ | .set _, _, _, h, _, _ => by cases h
   | .data rs, _, _, f, o, h => by
     obtain ⟨t, xs, ys, rfl, rfl, r⟩ := h
@@ -281,6 +298,7 @@ theorem still_rel {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.still v = true →
       exact (rel_eq W h.1 (still_rel W (s := s) (List.all_eq_true.mp h.2 x m)) r).mp rfl ▸ m
     · intro m
       exact (rel_eq W h.1 (still_rel W (s := s) (List.all_eq_true.mp h.2 y m)) r).mpr rfl ▸ m
+  | .covered _, _, h => by cases h
   | .table _, _, h => by cases h
 theorem stillAt_rel {N is} (W : Win N is) : ∀ {rs : List (List Sh)} {t vs}, Sh.stillAt rs t vs = true → RelAt N is rs t vs vs
   | [], _, _, h => by cases h
@@ -326,6 +344,7 @@ def values (k : Nat) : Sh → List V
   | .atom => atoms k
   | .data rows => valuesAt k 0 rows
   | .set s => (subs (values k s)).map .list
+  | .covered _ => []
   | .table s => (tabs (values k s) 0 k).map .list
 def valuesAt (k : Nat) : Nat → List (List Sh) → List V
   | _, [] => []
@@ -357,6 +376,7 @@ theorem rel_values {N is} : ∀ {s : Sh} {v w}, s.flat = true → Rel N is s v w
     have := relAt_values (a := 0) f h
     simpa only [values, Nat.zero_add] using this
   | .set _, _, _, f, _ => by cases f
+  | .covered _, _, _, f, _ => by cases f
   | .table _, _, _, f, _ => by cases f
 theorem relAt_values {N is} : ∀ {rs : List (List Sh)} {t a vs ws}, Sh.flatRows rs = true → RelAt N is rs t vs ws →
     V.con (a + t) ws ∈ valuesAt is.length a rs
@@ -423,6 +443,7 @@ theorem view {N is} (W : Win N is) : ∀ {s : Sh} {v}, s.whole = true → Fits N
       · exact fun m => ⟨rel_values o r, x, m, r⟩
       · rintro ⟨_, x', m, r'⟩
         exact (rel_eq W o r r').mpr rfl ▸ m
+  | .covered _, _, o, _ => by cases o
   | .table s, _, o, h => by
     obtain ⟨f, g, rfl, e, h⟩ := h
     simp only [List.length_range, V.list.injEq] at e
@@ -506,6 +527,7 @@ def ext (k : Nat) : Sh → V → List V
   | .set s, w => match w with
     | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (old ++ new)
     | _ => []
+  | .covered _, _ => []
   | .table s, w => match w with
     | .list es => let last := values (k + 1) s
       (entries (ext k s) es).flatMap fun es => last.map fun w => .list (es ++ [pairOf (atomV k) w])
@@ -530,6 +552,7 @@ theorem holds_rel {N js i} : ∀ {s : Sh} {x y}, Rel N (js ++ [i]) s x y → s.h
     obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
     exact ⟨t, vs, ws, rfl, rfl, holdsAt_rel h b⟩
   | .set _, _, _, _, b => by cases b
+  | .covered _, _, _, _, b => by cases b
   | .table _, _, _, _, b => by cases b
 theorem holdsAt_rel {N js i} : ∀ {rs : List (List Sh)} {t vs ws}, RelAt N (js ++ [i]) rs t vs ws →
     Sh.holdsAt js.length rs t ws = true → RelAt N js rs t vs ws
@@ -612,6 +635,7 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
       · rintro (⟨m, b⟩ | ⟨_, x', m, r'⟩)
         · exact (old b).mpr m
         · exact (rel_eq W o r r').mpr rfl ▸ m
+  | .covered _, _, _, o, _, _ => by cases o
   | .table s, _, _, o, fits, h => by
     obtain ⟨f, g, rfl, rfl, h⟩ := h
     obtain ⟨f', g', e1, e2, fits⟩ := fits

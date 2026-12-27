@@ -38,6 +38,7 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
+        reservations = stages.with_name("seats.spock")
         for source, model, axis, anchor, invariant, guard, weakened, bound in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
@@ -49,6 +50,8 @@ def main(binary: Path, group: str = "") -> None:
              "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 2),
             (stages.with_name("leases.spock"), "leases", "Station", "2", "exclusive",
              "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 3),
+            (reservations, "seats", "Person", "2", "exclusive",
+             "require self.requested <= self.free();", "require self.requested <= {Desk, Booth};", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -70,6 +73,15 @@ def main(binary: Path, group: str = "") -> None:
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            blocked.write_text(reservations.read_text().replace("require !self.held[p].is_empty();", "require false;"))
+            run = subprocess.run([binary, "check", blocked, "--model", "seats", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+            refused = prove(blocked, "seats", "Person", exit_code=15)
+            need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 

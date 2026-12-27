@@ -46,6 +46,7 @@ partial def quoteSh : Sh → Lean.Expr
       rows.map fun r => listExpr (mkConst ``Sh) (r.map quoteSh)
   | .set s => mkApp (mkConst ``Sh.set) (quoteSh s)
   | .table s => mkApp (mkConst ``Sh.table) (quoteSh s)
+  | .covered s => mkApp (mkConst ``Sh.covered) (quoteSh s)
 partial def listExpr (t : Lean.Expr) (es : List Lean.Expr) : Lean.Expr :=
   es.foldr (fun e l => mkApp3 (mkConst ``List.cons [0]) t e l) (mkApp (mkConst ``List.nil [0]) t)
 end
