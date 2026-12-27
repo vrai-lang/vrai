@@ -1032,16 +1032,19 @@ def keepings(plan: dict) -> dict[str, str]:
     """For each fair request that holds, the theorems that its proof passes: a module for each if they are slow."""
     # A single reduction of all stations or paths can retain the transitions
     # of the entire state space. Split the same maps as in fair_pieces.
+    half = "?_"
+    for _ in range((plan["states"] // 64).bit_length()):
+        half = f"(FairPieces.halves {half} {half})"
     proofs = {"Stations": """by
-  refine FairPieces.halves (xs := FairPieces.rows kept{i}.stations) (test := stationOk fairly entry{i}) ?_ ?_
+  refine FairPieces.halves (xs := FairPieces.rows kept{i}.stations) (test := stationOk fairly entry{i}) {half} {half}
   all_goals as_aux_lemma => exact kernel_rfl%""",
               "Closed": """by
   rw [closes, Bool.and_eq_true]
   refine ⟨?_, FairPieces.halves (xs := FairPieces.rows kept{i}.ways)
-    (test := fun x => leads fairly.temporal kept{i}.ways x.1 x.2) ?_ ?_⟩
+    (test := fun x => leads fairly.temporal kept{i}.ways x.1 x.2) {half} {half}⟩
   all_goals as_aux_lemma => exact kernel_rfl%"""}
     parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := "
-             + proofs.get(name, "kernel_rfl%").format(i=i) + "\n"
+             + proofs.get(name, "kernel_rfl%").format(i=i, half=half) + "\n"
              for i in range(len(plan["keeping"])) for name, claim in KEEPS.items()}
     return parts if plan["ms"] * KERNEL_RATE > PART_SECONDS else {"Keep": "".join(parts.values())}
 
