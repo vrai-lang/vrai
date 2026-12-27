@@ -1,0 +1,18 @@
+fn admitted(n: Int) -> Option<Int> { if n < 2 { Some(n) } else { None } }
+fn checked(n: Int) -> Option<Int> { let value = admitted(n)?; Some(value) }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    fn propagated(self) -> Bool { checked(self.n) == Some(self.n) }
+}
+
+model propagated_ok {
+    init = State::init;
+    next = State::toggle;
+    invariants = [State::propagated];
+}
+model propagated_bad { ..propagated_ok; next = State::jump; }
