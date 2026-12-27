@@ -176,6 +176,13 @@ couriers and a fixed set of possible badges per courier. Delivery depends
 on collection by the same courier. A change to the badges can leave their
 membership bits symbolic.
 
+The evaluator can request a membership test of an unknown value, or a
+comparison involving several cells. In [the readings model](controls/readings.spock),
+recording the current connection flag in a set asks the first kind of
+question. The checker tries every value of the flag. For a comparison it
+splits a finite input with more than one value. The evaluator must still
+resolve the question on each branch.
+
 If grouping cannot finish within one proof part, the command tries the
 explicit pool.
 The cutoff, initial-state check, lift to arbitrary size and specialization

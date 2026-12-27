@@ -1,0 +1,53 @@
+// A node records both possible readings of the connection flag.
+// Flushing saves the readings and clears the local buffer.
+type Node;
+
+struct State {
+    connected: Map<Node, Bool>,
+    serving: Set<Node>,
+    readings: Map<Node, Set<Bool>>,
+    saved: Map<Node, Set<Bool>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            connected: { n -> false for n: Node },
+            serving: {},
+            readings: { n -> {} for n: Node },
+            saved: { n -> {} for n: Node },
+        }
+    }
+
+    action next(self) -> State {
+        any n: Node {
+            any {
+                Self {
+                    ..self,
+                    readings: self.readings.update(n, self.readings[n] | {self.connected[n]}),
+                },
+                Self {
+                    ..self,
+                    saved: self.saved.update(n, self.readings[n]),
+                    readings: self.readings.update(n, {}),
+                },
+                Self { ..self, connected: self.connected.update(n, true) },
+                {
+                    require self.connected[n];
+                    Self { ..self, serving: self.serving | {n} }
+                },
+            }
+        }
+    }
+
+    fn ready(self) -> Bool {
+        all n: Node { n in self.serving ==> self.connected[n] }
+    }
+}
+
+model readings {
+    type Node = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ready];
+}

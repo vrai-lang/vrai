@@ -90,9 +90,30 @@ theorem leaf_ok {p : Program} {c s ρ} (sat : c.Sat ρ) (h : leaf p c s = .ok tr
     exact checkNext_ok sat h pre
   | fault | need => rw [e] at h; cases h
 
+/-- A request about membership in a finite domain or a linear comparison
+can be resolved by splitting one of its inputs. The evaluator still has
+to decide the question on each branch. -/
+def refineRequest (c : Cube) : Want → Want
+  | .mark i _ => .split i
+  | .ask a =>
+    let i := a.ts.findSome? fun (_, i) => match nth c.doms i with
+      | some (.fin (_ :: _ :: _)) => some i
+      | _ => none
+    (i.map Want.split).getD (.ask a)
+  | w => w
+
+def attempt (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
+  match leaf p c s with
+  | .need w => .need (refineRequest c w)
+  | x => x
+
+theorem attempt_ok {p c s} (h : attempt p c s = .ok true) : leaf p c s = .ok true := by
+  unfold attempt at h
+  cases e : leaf p c s <;> rw [e] at h <;> first | exact h | cases h
+
 def check (p : Program) (s : Sv) : Nat → Cube → Bool
   | 0, _ => false
-  | n + 1, c => match leaf p c s with
+  | n + 1, c => match attempt p c s with
     | .ok b => b
     | .need (.split i) => match c.casesOf i with
       | some ds => ds.all fun d => check p s n d.2
@@ -107,7 +128,7 @@ theorem check_ok {p : Program} {s : Sv} {ρ} (pre : nice p.prog p.invariants (s.
     rw [check] at h
     split at h
     · rename_i b e
-      exact leaf_ok sat (h ▸ e) pre
+      exact leaf_ok sat (attempt_ok (h ▸ e)) pre
     · split at h
       · rename_i ds e
         obtain ⟨d, m⟩ := casesOf_has sat e

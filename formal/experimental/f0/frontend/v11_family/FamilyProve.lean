@@ -150,7 +150,7 @@ partial def cellShape : Sh → Bool
 search budget only. The proof recomputes every split and checks every leaf. -/
 def casesLeft (p : Program) (s : Sym.Sv) : Nat → Sym.Cube → Nat → Option Nat
   | 0, _, _ | _, _, 0 => none
-  | n + 1, c, left + 1 => match Cells.leaf p c s with
+  | n + 1, c, left + 1 => match Cells.attempt p c s with
     | .ok true => some left
     | .need (.split i) => (c.casesOf i).bind fun ds =>
       ds.foldlM (fun remaining d => casesLeft p s n d.2 remaining) (left + 1)
