@@ -100,6 +100,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
     ("branching",p.branching.isSome), ("forks",toJson forks), ("forked",p.branching.isSome && p.failure.isSome),
     ("chances",p.chances.isSome), ("odds",toJson odds), ("unlikely",p.chances.isSome && p.failure.isSome),
     ("confined",p.confined.isSome), ("within",toJson within),
+    ("responsePieces",!within.isEmpty && p.states > searchable),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
     ("fairPieces",!keeping.isEmpty && p.states > searchable),
     ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
@@ -946,8 +947,24 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
   -- The way to a state or a step is found here, from all of the states, and so is a proof from few of them.
-  if states.isEmpty || failing.isEmpty && states.length > searchable then
-    return ← skipped (noSearch states.length) c.standings
+  if states.isEmpty then return ← skipped (noSearch states.length) c.standings
+  if failing.isEmpty && states.length > searchable then
+    let mut pending := []
+    let mut gaps : List String := []
+    for j in c.judged do
+      unless word j.at_ == "holds" do continue
+      match F0.V11.Search.responsesQ c states j searchable arcs with
+      | .ok ds => pending := (j.at_, ds) :: pending
+      | .error e => gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
+    if pending.isEmpty then
+      return ← skipped (String.intercalate ", " (noSearch states.length :: gaps.reverse)) c.standings
+    let some ways := F0.V11.Search.routesQ searchable arcs c states
+      | return ← skipped "no fair continuation found from every admitted state" c.standings
+    let some ms ← sample s states.toArray | return false
+    let kept := pending.reverse.map fun (k, ds) => (k, (F0.V11.KeptQ.mk ways ds).toJson)
+    write "confined.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
+    certify (claim (.holds (kept.map (·.1)))) ⟨model,none,ordered s states⟩ ms
+    return true
   let trails := F0.V11.Search.trails c.context
   for j in failing do
     if let some tr := F0.V11.Search.exitOf c trails j then

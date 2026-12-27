@@ -89,6 +89,19 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         self.asked.clear()
         self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
 
+    def test_unproved_response_slices_leave_the_safety_projection_available(self) -> None:
+        projection = said("verified-projected", "finite", "properties", "fairness")
+        search = self.check["searched"]
+        for failure in ["Confine0Data failed", "Confine1At010 failed", "Confine0 failed"]:
+            def attempt(lean, lib, request, *args, **kwargs):
+                if "temporal" in request["engine"]:
+                    return dict(status="unverified", reason=failure)
+                return projection
+
+            search.__globals__["attempt"] = attempt
+            engine = dict(temporal=dict(answers=["holds"]), certificate={})
+            self.assertEqual(search(Path("lean"), Path("lib"), REQUEST | dict(engine=engine)), projection)
+
     def test_history_proof_can_strengthen_a_projection_or_fall_back_to_it(self) -> None:
         engine = dict(large=True, history=True)
         partial = said("verified-projected", "induction", "properties")
@@ -323,6 +336,15 @@ class AttemptReasons(unittest.TestCase):
             self.assertEqual("product exceeds budget" in reason, entry["open"])
             self.assertIn("properties@0[1]", reason)
             self.assertNotIn("properties@0[0]", reason)
+
+    def test_pending_refinement_keeps_fairness_open_after_the_property_is_proved(self) -> None:
+        result = said("verified-projected", "finite", "fairness", "refines")
+        result["confined"] = dict(properties=[dict(position=2, index=0, standing={"selected": ["live"]}, open=False)])
+        result["scope"]["pending"] = [[1, ["target"], ["State", "view"]]]
+        reason = self.line(result)["reason"]
+        self.assertNotIn("no temporal proof", reason)
+        self.assertIn("fairness@0", reason)
+        self.assertIn("refines@1 pending for target via State::view", reason)
 
     def test_a_ranking_has_a_property_position_instead_of_a_list_of_open_properties(self) -> None:
         result = said("verified-projected", "induction", "rankings", "refines")
