@@ -358,7 +358,7 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
 }
 
 /// The reason of a bounds VC, and of `MIN / -1`.
-const INT_OVERFLOW: &str = "integer overflow";
+pub(crate) const INT_OVERFLOW: &str = "integer overflow";
 
 const F8_UNSUPPORTED: &str = "SMT does not support f8 (OCP E4M3FN) yet; use f16, f32, or f64";
 

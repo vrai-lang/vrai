@@ -2225,22 +2225,42 @@ fn check_restarting<'t>(
     // Quantified indexing and native sequence membership are equivalent, but
     // Z3 can decide different queries in the two theories. Retry just the first
     // undecided full obligation, leaving the ordinary restarts in place.
-    let mut native = enc.search_preamble.as_deref().filter(|_| {
+    let search = enc.search_preamble.as_deref().filter(|_| {
         options.solver == Solver::Z3
             && enc.abstract_sorts.is_empty()
             && task.body.contains("(spock_has_int ")
     });
+    let budget = if options.timeout.is_zero() {
+        Duration::from_secs(1)
+    } else {
+        options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
+    };
+    let product = search.and_then(|_| sequence_product_sample(enc, task));
+    let mut disputed = false;
+    let mut checked = |session: &mut Session, setup: &str, preamble: &str| {
+        let result = put(session, setup, &task.body, preamble);
+        // Z3 can return SAT with a short sequence that makes the
+        // asserted overflow false. Check the premises and negated goal.
+        if matches!(result, Ok(CheckSat::Sat))
+            && product.is_some()
+            && !model_confirms(session, assumptions, &task.body)
+        {
+            disputed = true;
+            return Ok(CheckSat::Unknown("sequence product witness did not validate".into()));
+        }
+        // A conflicting answer after a rejected witness cannot establish a proof.
+        if disputed && matches!(result, Ok(CheckSat::Unsat)) {
+            return Ok(CheckSat::Unknown("conflicting sequence product answers".into()));
+        }
+        result
+    };
+    let mut native = search;
     let mut full = |session: &mut Session, setup: &str| {
-        let result = put(session, setup, &task.body, &enc.preamble);
+        let result = checked(session, setup, &enc.preamble);
         if matches!(result, Ok(CheckSat::Unknown(_)))
             && let Some(alt) = native.take()
         {
-            let budget = if options.timeout.is_zero() {
-                Duration::from_secs(1)
-            } else {
-                options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
-            };
-            return put(session, &slice(0, budget), &task.body, alt);
+            return checked(session, &slice(0, budget), alt);
         }
         result
     };
@@ -2250,7 +2270,110 @@ fn check_restarting<'t>(
             answer => return (answer, &task.body),
         }
     }
-    (full(session, ""), &task.body)
+    let result = full(session, "");
+    // Only a validated SAT can transfer from the restricted query.
+    if matches!(result, Ok(CheckSat::Unknown(_)))
+        && let Some(sample) = product
+        && let Some(alt) = search
+        && let Ok(mut trial) = Session::start(options.solver, options.timeout, options.dump_smt)
+    {
+        let query = format!("{}(assert {sample})\n", task.body);
+        if let Ok(CheckSat::Sat) = put(&mut trial, &slice(0, budget), &query, alt)
+            && model_confirms(&mut trial, assumptions, &query)
+        {
+            *session = trial;
+            return (Ok(CheckSat::Sat), &task.body);
+        }
+    }
+    (result, &task.body)
+}
+
+fn model_confirms(session: &mut Session, assumptions: &str, body: &str) -> bool {
+    // The emitter writes one assertion per line, interspersed with declarations.
+    let mut claim = String::from("(and");
+    for line in assumptions.lines().chain(body.lines()) {
+        if let Some(assertion) = line.strip_prefix("(assert ") {
+            let Some(term) = assertion.strip_suffix(')') else { return false };
+            claim.push(' ');
+            claim.push_str(term);
+        }
+    }
+    claim.push(')');
+    matches!(session.get_values(&[claim]).as_deref(),
+        Ok([Sexp::Atom(answer)]) if answer == "true")
+}
+
+/// The final assertion of an action evaluation check is the negated
+/// definedness goal. Sample the largest signed length so even a small
+/// factor can overflow. This is never a proof bound. The decoder can
+/// omit a pre-state if Z3 represents a huge sequence with seq.power.
+fn sequence_product_sample(enc: &Encoded<'_>, task: &VcTask) -> Option<String> {
+    use spock_ir::{ExprKind, Type, TypeDefKind};
+
+    if task.kind != ObligationKind::WellDefined
+        || task.target != crate::encode::INT_OVERFLOW
+        || !task.has_pre
+        || task.has_post
+        || enc.has_abstract_model()
+    {
+        return None;
+    }
+    let goal = task.body.lines().next_back()?.strip_prefix("(assert ")?.strip_suffix(')')?;
+    if !goal.contains("(* ")
+        || !goal.contains("(seq.len ")
+        || goal.contains("(forall ")
+        || goal.contains("(exists ")
+    {
+        return None;
+    }
+    let (_, rest) = parse_one(goal).ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let p = enc.program;
+    let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
+    let mut sample = Vec::new();
+    let mut sequences = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        if let Type::Seq(elem) = p.tys[field.ty.index()]
+            && matches!(p.tys[elem.index()], Type::Int)
+        {
+            let term = format!("(T_{}_f{i} s_cur)", p.state.0);
+            let len = format!("(seq.len {term})");
+            if goal.contains(&len) {
+                sample.push(format!("(= {len} {})", i64::MAX));
+                sequences.push(term);
+            }
+        }
+    }
+    if sequences.is_empty() {
+        return None;
+    }
+
+    // Membership of a literal in a compressed repetition can stay
+    // unevaluated. Give the solver a chance to exhibit every queried
+    // literal directly, leaving their positions and all other entries free.
+    let mut keys = std::collections::BTreeSet::new();
+    for function in &p.fns {
+        function.body.visit(&mut |expr| {
+            if let ExprKind::Call(_, args) = &expr.kind
+                && matches!(p.tys[expr.ty.index()], Type::Bool)
+                && args.iter().any(|a| matches!(p.tys[a.ty.index()], Type::Seq(elem) if matches!(p.tys[elem.index()], Type::Int)))
+            {
+                for arg in args {
+                    if let ExprKind::Int(n) = arg.kind && keys.len() < 8 {
+                        keys.insert(n);
+                    }
+                }
+            }
+        });
+    }
+    for term in sequences {
+        for &key in &keys {
+            sample.push(format!("(spock_has_int {term} {})", crate::encode::smt_int(key)));
+        }
+    }
+    Some(crate::encode::smt_and(&sample))
 }
 
 const MAX_ABSTRACT_CROSSCHECK_CARD: usize = 8;
@@ -2712,6 +2835,72 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
             matches!(&broken.1, ObligationOutcome::Error { message } if message.contains("undeclared_constant")),
             "{events:#?}"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn large_sequence_products_can_overflow_during_subset_selection() {
+        check_large_products(
+            "ddmin_dual_minimal",
+            &[
+                ("ConcreteState::subset_hit", 2),
+                ("ConcreteState::subset_miss", 2),
+                ("ConcreteState::complement_hit", 2),
+            ],
+        );
+        check_large_products("ddmin_stateful", &[("ConcreteState::complement_miss", 3)]);
+        check_large_products("ddmin_monotone", &[("ConcreteState::subset_hit", 2)]);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn check_large_products(model: &str, expected: &[(&str, usize)]) {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/ddmin.spock");
+        let source = std::fs::read_to_string(path).expect("read DDMin");
+        let program = spock_types::load_all(path, &source, Some(model)).expect("DDMin");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(1250),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            expected.iter().any(|(action, _)| {
+                task.label == format!("{action} evaluation well-defined: integer overflow")
+            })
+        });
+        assert!(!tasks.is_empty());
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for &(action, count) in expected {
+            let failures: Vec<_> = results
+                .iter()
+                .filter_map(|r| match r {
+                    VcResult::Failed(f) if f.label.starts_with(action) => Some(f),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                failures.len(),
+                count,
+                "expected {count} products to overflow for {action}, got {:?}",
+                results.iter().map(|r| r.progress_outcome()).collect::<Vec<_>>()
+            );
+            // The products require billions of elements. A short decoded
+            // vector would be a spurious witness.
+            assert!(failures.iter().all(|f| f.cti.pre.is_none()), "{failures:?}");
+        }
     }
 
     #[test]

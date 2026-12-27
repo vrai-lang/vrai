@@ -56,6 +56,53 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn short_sequence_products_still_refute_properties_and_report_overflow() {
+    let source = r#"
+const FACTOR: Int;
+fn has(xs: Seq<Int>) -> Bool { exists i in 0..xs.len() { xs[i] == 7 } }
+struct State { values: Seq<Int>, total: Int }
+impl State {
+    action init() -> State { State { values: [7, 8], total: 0 } }
+    action scale(self) -> State {
+        require self.values.len() == 2 && has(self.values);
+        Self { ..self, total: FACTOR * self.values.len() }
+    }
+    fn kept(self) -> Bool { has(self.values) }
+    fn small(self) -> Bool { self.total <= 6 }
+}
+model good {
+    const FACTOR = 3;
+    init = State::init;
+    next = State::scale;
+    invariants = [State::kept, State::small];
+    deadlock = false;
+}
+model wrong { ..good; const FACTOR = 4; }
+model overflow { ..good; const FACTOR = 9223372036854775807; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+            && f.label.contains("State::small")
+            && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+    let overflow = prove(&load_inline(source, Some("overflow")), &opts);
+    assert!(
+        matches!(&overflow.outcome, ProveOutcome::Failed { failures }
+        if failures.iter().any(|f| f.kind == ObligationKind::WellDefined
+            && f.label.contains("State::scale")
+            && f.label.ends_with("integer overflow")
+            && f.cti.pre.is_some())),
+        "{overflow:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());
