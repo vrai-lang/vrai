@@ -462,4 +462,15 @@ theorem intDraw_masked : SourceSem.step intDrawCtx (bit true) =
 theorem intDraw_fault : SourceSem.step intDrawCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def intChoice : Graph := graph% "intChoice"
+def intChoiceCtx := ((ready intChoice "toggle").get (by decide +kernel)).1
+
+theorem intChoice_translates : Translates intChoice "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce intChoice "toggle").get (by decide +kernel)) (by rfl')
+theorem intChoice_ordered : SourceSem.step intChoiceCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem intChoice_fault : SourceSem.step intChoiceCtx (bit false) =
+    .done [bit true,bit true,bit true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
