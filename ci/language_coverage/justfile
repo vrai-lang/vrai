@@ -1,0 +1,17 @@
+pilot revision:
+    cd ../../formal/experimental/f0/frontend/cli && just build
+    cd ../../spock && cargo build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-source-certificate,experimental-ghost-carriers,experimental-generic-functions,experimental-struct-lets
+    cd ../../spock && cargo build --locked --release -p spock_types --example surface_ast_dump
+    cd ../.. && python3 -B ci/language_coverage/run.py {{quote(revision)}}
+
+# Fast, offline check for pull requests and merge groups.
+check:
+    cd ../.. && python3 -B ci/language_coverage/test_matrix.py
+    cd ../.. && python3 -B ci/language_coverage/report.py
+
+report:
+    cd ../.. && python3 -B ci/language_coverage/report.py write
+
+# Print the proposed inventory lock for review after reconciling a source edit.
+sources:
+    cd ../.. && PYTHONPATH=ci/language_coverage python3 -B -c 'import inventory; print(inventory.fingerprints(), end="")'

@@ -2364,6 +2364,12 @@ partial def liveOfStep : Cert (Case Land) → Option (Case Live)
   | .move m kids => (kids.mapM liveOfStep).map (.move m)
   | _ => none
 
+/-- Only that the action runs through. -/
+def running : Goal Unit where
+  land := fun _ _ => pure (.leaf ())
+  weight := fun _ => 3
+  holds := fun _ _ _ => pure true
+
 /-- Every case has a successor, or `terminal` holds there. -/
 partial def living (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (Case Live) := do
   let j ← job
@@ -2416,7 +2422,12 @@ partial def living (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (
   match best with
   | none => match ← close x with
     | some t => pure (Case.into t)
-    | none => stop "a deadlock" x
+    | none => do
+      -- A path also ends at a fault, and a state where the action faults is no deadlock. Run the action
+      -- from this frame alone, as a step obligation does: it stops at a fault.
+      let _ ← withReader (fun j => { j with phase := "step" }) <|
+        acting running x [] budget [j.h.shape] (.call p.next [.var 0])
+      stop "a deadlock" x
   | some (_, m, kids) => .move m <$> kids.mapM fun (y, d) => match d with
     | some d => pure (.move d [])
     | none => living y
@@ -2532,12 +2543,6 @@ partial def Two.asks : Two → List Move
   | .same _ t | .apart _ _ t => Case.asks (fun _ => []) t
   | .parts kids | .each kids => kids.flatMap Two.asks
   | .call kid => Two.asks kid
-
-/-- Only that the action runs through. -/
-def running : Goal Unit where
-  land := fun _ _ => pure (.leaf ())
-  weight := fun _ => 3
-  holds := fun _ _ _ => pure true
 
 partial def leavesOf {α} (T : Tables) (x : Ctx) : Case α → List Ctx
   | .leaf _ => [x]

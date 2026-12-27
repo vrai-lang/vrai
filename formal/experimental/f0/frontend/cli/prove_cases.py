@@ -230,7 +230,7 @@ def main(binary: Path, sets_only: bool = False) -> None:
     clock = SPECS / "real_time_hour_clock.spock"
     mixed = prove(clock, "mc", "RHO", exit_code=15)
     assert not mixed["checked"] and "witness" not in mixed["result"], mixed
-    assert "no proof of safety: a deadlock" in mixed["result"]["reason"], mixed
+    assert "a guard faults in the step obligation" in mixed["result"]["reason"], mixed
     assert "candidate step fault at RHO = 9223372036854775807" in mixed["result"]["reason"], mixed
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / clock.name
