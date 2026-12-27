@@ -274,6 +274,7 @@ EXERCISES = {
     "FloatOp.IsFinite": ("float_order", "finite_inverse", "Both nonzero denominators give finite quotients. Division by zero produces infinity."),
     "FloatOp.IsInfinite": ("float_order", "infinite_product", "Products of 120000 and 90000 overflow half precision. The jump gives the finite product 60000."),
     "FloatOp.IsNan": ("float_order", "invalid_root", "Negative inputs have NaN roots. The jump reaches zero with a defined root."),
+    "Item.Spec": ("spec_decl", "safe_spec", "Two specs share initialization. The second chooses a jump that reaches 2."),
 }
 
 
