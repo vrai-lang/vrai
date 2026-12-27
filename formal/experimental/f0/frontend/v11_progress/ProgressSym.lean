@@ -183,6 +183,8 @@ def dutyOf : Form Nat → Option Duty
   | .leadsTo p q => if p.still && q.still then some ⟨true, some p, q, true, false⟩ else none
   | .eventually (.always q) => if q.still then some ⟨false, none, q, true, true⟩ else none
   | .eventually q => if q.still then some ⟨false, none, q, true, false⟩ else none
+  | .implies (.always p) (.eventually q) =>
+    if p.still && q.still then some ⟨false, none, .implies p q, true, false⟩ else none
   | .implies p (.eventually q) => if p.still && q.still then some ⟨false, some p, q, true, false⟩ else none
   | .implies p (.always q) => if p.still && q.still then some ⟨false, some p, q, false, true⟩ else none
   | .always (.eventually q) => if q.still then some ⟨true, none, q, true, false⟩ else none
@@ -228,6 +230,10 @@ theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (me
   · rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still).mp goal⟩
+  · intro throughout
+    rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
+    · cases no
+    · exact ⟨k, le, (at_run still.2).mp (goal ((at_run still.1).mpr (throughout k le)))⟩
   · intro given
     rcases met 0 (.inr rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no

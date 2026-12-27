@@ -275,6 +275,7 @@ def main() -> None:
          ("holds", "escaping", "blocked", "raising", "unfair")),
         ("parked", f"{PLACE}/parked.spock", ("holds", "escaping")),
         ("stride", f"{PLACE}/stride.spock", ("holds", "escaping")),
+        ("shipment", f"{PLACE}/shipment.spock", ("holds", "stalled", "initially")),
     ):
         for model in models:
             print(guarded(paths, file, entry, model), flush=True)
