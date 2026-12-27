@@ -175,20 +175,14 @@
 
 (use_wildcard) @character.special
 
+; The imported name and its alias follow the same rules.
 (use_item
-  name: (identifier) @type
-  (#match? @type "^[A-Z]"))
+  (identifier) @type
+  (#match? @type "^[A-Z]")
+  (#not-match? @type "^(Some|None)$"))
 
 (use_item
-  name: (identifier) @function
-  (#match? @function "^[a-z_]"))
-
-(use_item
-  alias: (identifier) @type
-  (#match? @type "^[A-Z]"))
-
-(use_item
-  alias: (identifier) @function
+  (identifier) @function
   (#match? @function "^[a-z_]"))
 
 (spec_declaration
