@@ -1305,11 +1305,29 @@ def cert_nodes(term: object) -> int:
     return count
 
 
+def frame_cut(frame: object) -> int | None:
+    """Balance the children of a top-level move (Enc Frame and encCase in SymHint)."""
+    match frame:
+        case [0, _, _, _, _, [1, _, [_, _, *_] as children], _, _]:
+            sizes = [cert_nodes(child) for child in children]
+            total = sum(sizes)
+            left, best, cut = 0, total, None
+            for i, size in enumerate(sizes[:-1], 1):
+                left += size
+                difference = abs(total - 2 * left)
+                if difference < best:
+                    best, cut = difference, i
+            return cut
+        case _:
+            return None
+
+
 class SymbolicClaim(NamedTuple):
     family: str | None
     name: str
     test: str
     weight: int
+    proof: str = "kernel_rfl%"
 
 
 SymbolicParts = tuple[dict[str, tuple[set[str], str]], dict[str, list[SymbolicClaim]]]
@@ -1340,7 +1358,7 @@ def render_claims(claims: list[SymbolicClaim]) -> str:
         left = claims[i]
         i += 1
         if left.family is None or i == len(claims) or claims[i].family != left.family:
-            lines.append(f"theorem {left.name} : {left.test} = true := kernel_rfl%\n")
+            lines.append(f"theorem {left.name} : {left.test} = true := {left.proof}\n")
             continue
         right = claims[i]
         i += 1
@@ -1408,16 +1426,25 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
 """ + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
     pending: list[SymbolicClaim] = []
 
-    def theorems(name: str, claims: list[str], weights: list[int], *, share: bool) -> list[str]:
+    def theorems(name: str, claims: list[str], weights: list[int]) -> list[str]:
         for i, (claim, weight) in enumerate(zip(claims, weights, strict=True)):
-            pending.append(SymbolicClaim(name if share else None, f"{name}{i}", claim, weight))
+            pending.append(SymbolicClaim(name, f"{name}{i}", claim, weight))
         return [f"{name}{i}" for i in range(len(claims))]
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
-        weights = [cert_nodes(terms[a:b]) for a, b in ranges]
-        # Disjoint frame checks have no common run to share. Release each reduction separately.
-        tests = [f"decided (tables context.base.prog hint) {of} {a:d} {b:d}" for a, b in ranges]
-        names = theorems(name, tests, weights, share=False)
+        names = []
+        for i, (a, b) in enumerate(ranges):
+            test = f"decided (tables context.base.prog hint) {of} {a:d} {b:d}"
+            weight = cert_nodes(terms[a:b])
+            proof = "kernel_rfl%"
+            # A singleton larger than an even share of a batch cannot be cut between frames.
+            if b == a + 1 and weight > SYM_PART_NODES // SYM_PART_CLAIMS:
+                cut = frame_cut(terms[a])
+                if cut is not None:
+                    proof = (f"by\n  refine decided_halves {cut} (i := {a:d}) ?_ ?_\n"
+                             "  all_goals as_aux_lemma => exact kernel_rfl%")
+            names.append(f"{name}{i}")
+            pending.append(SymbolicClaim(None, names[-1], test, weight, proof))
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
@@ -1429,7 +1456,7 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
             for a, (b, parts) in ranges for p, q in parts
         ]
         names = iter(theorems(name, [f"{run} {args} {a:d} {b:d} {p:d} {q:d}"
-                                     for a, (b, parts) in ranges for p, q in parts], weights, share=True))
+                                     for a, (b, parts) in ranges for p, q in parts], weights))
         return neighbours(f"{run}_groups", [neighbours(f"{run}_parts", [next(names) for _ in parts])
                                             for _, (_, parts) in ranges])
 

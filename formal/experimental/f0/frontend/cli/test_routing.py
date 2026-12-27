@@ -578,6 +578,21 @@ class SymbolicBatching(unittest.TestCase):
         ):
             self.assertIn(expected, part_text)
 
+        # A single heavy frame has no gap between frames where the driver can cut.
+        # Only its proof should change, even when retrying it outside its original batch.
+        leaf = [0, 0]
+        branch = [1, [0, 1], [leaf] * 300]
+        tree = [1, [0, 0], [leaf, leaf, branch, branch]]
+        cert["step"][1][1] = [0, 0, 0, [], [], tree, [], False]
+        modules, batches = symbolic(plan, cert)
+        frames = [c for batch in batches.values() for c in batch if c.name.startswith("frame")]
+        self.assertEqual([c.name for c in frames], ["frame0", "frame1"])
+        self.assertNotIn("decided_halves", self.check["render_claims"](frames[:1]))
+        retry = self.check["render_claims"](frames[1:])
+        self.assertIn("decided_halves 3", retry)
+        self.assertIn("step.frames 1 2 = true", retry)
+        self.assertIn("(decided_join frame0 frame1)", modules["Verify"][1])
+
     def three_claims(self, job: Path) -> None:
         plan = dict(route="symbolic", composed=False, steps=False, maps=False, past=False,
                     ranking=False, constrained=False, behavior=False, fair=False, temporal=False,
