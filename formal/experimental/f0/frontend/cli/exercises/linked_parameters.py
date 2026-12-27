@@ -54,13 +54,18 @@ def linked_parameters(exercise: Exercise) -> None:
     shifted = exercise.run(str(entry), "good", "refuted", room=())
     assert shifted["states"] == 1, shifted
 
-    # Each copy needs a different child here. Reusing the first one would
-    # lose a binding, so keep refusing these until the linker models both.
+    # Each copy passes its own N to the child. Reach the child both from
+    # the parent and by walking the complete path from the entry.
     helper.write_text("const M: Int;\nfn value() -> Int { M }\n")
     level.write_text("const N: Int;\nuse extra { const M = N; }\nfn bound() -> Int { extra::value() }\n")
-    assert exercise.report(str(entry), "good")["outcome"]["kind"] == "ok"
-    refused = exercise.run(str(entry), "good", "unverified", room=())
-    assert "multiple parameterized instances" in refused["reason"], refused
+    check_bounds()
+    entry.write_text(DIRECT + SOURCE.replace("::bound()", "::extra::value()"))
+    check_bounds()
+    # Change just the argument in the middle of the chain.
+    level.write_text(level.read_text().replace("M = N", "M = 1 - N"))
+    assert exercise.report(str(entry), "good")["outcome"]["kind"] == "invariant"
+    changed = exercise.run(str(entry), "good", "refuted", room=())
+    assert changed["states"] == 1, changed
 
     # The two parents use the same alias and a constant of the same name.
     # Resolving either import in the other parent's scope breaks the bounds.
