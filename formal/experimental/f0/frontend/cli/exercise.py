@@ -874,10 +874,10 @@ class Exercise:
 
         # Both ends of a large choice give a step, even though the last
         # target is outside the table. A prefix alone cannot close the proof.
-        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..16 {{
-            require i == 0 || i == 7 || i == 15;
+        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..129 {{
+            require i == 0 || i == 7 || i == 128;
             Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 71 }} }}
-        }}""").replace("<= 8", "<= 70").format(bound="self.credit <= 86")
+        }}""").replace("<= 8", "<= 70").format(bound="self.credit <= 199")
         (self.home / "wide.spock").write_text(wide.replace(
             "deadlock = false;", "constraints = [State::low];deadlock = false;"))
         job, inputs = self.job("wide-slots", "wide.spock", "counter", self.home)
