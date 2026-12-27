@@ -175,22 +175,30 @@ def formsOf (c : Cube) : List Sv → Option (List Atom)
     | some a, some as => some (a :: as)
     | _, _ => none
 
-/-- The case where `a` attains the minimum. Ties may satisfy several cases. -/
-def minimumCase (x : Ctx) (as : List Atom) (a : Atom) : Ctx × Sv :=
-  let facts := as.map (fun b => a.sub b) ++ x.cube.facts
+/-- The case where `a` attains the minimum (`least = true`) or maximum (`least = false`).
+Ties may satisfy several cases. -/
+def extremumCase (least : Bool) (x : Ctx) (as : List Atom) (a : Atom) : Ctx × Sv :=
+  let facts := as.map (fun b => if least then a.sub b else b.sub a) ++ x.cube.facts
   ({ x with cube := { x.cube with facts } }, a.term)
 
-/-- Split on the result of a minimum instead of the comparison history. Evaluate the whole
-list at its original fuel, two operators below the binding. An empty set has no minimum. -/
+/-- Split on the result of a minimum or maximum instead of the comparison history. Evaluate the
+whole list at its original fuel, two operators below the binding. An empty set has neither. -/
 def minimumCases (p : Prog) (x : Ctx) (n : Nat) (env : List Sv) (e : Core) : Option (List (Ctx × Sv)) :=
   match n, e with
-  | m + 2, .op .min [.op .toSet [arg]] => match sev p x.cube m env arg with
-    | .ok r => match r.elems x.cube with
-      | some ss => match formsOf x.cube ss with
-        | some (a :: as) => some ((a :: as).map (minimumCase x (a :: as)))
-        | _ => none
-      | none => none
-    | _ => none
+  | m + 2, .op o [.op .toSet [arg]] =>
+    let least? : Option Bool := match o with
+      | .min => some true
+      | .max => some false
+      | _ => none
+    match least? with
+    | some least => match sev p x.cube m env arg with
+      | .ok r => match r.elems x.cube with
+        | some ss => match formsOf x.cube ss with
+          | some (a :: as) => some ((a :: as).map (extremumCase least x (a :: as)))
+          | _ => none
+        | none => none
+      | _ => none
+    | none => none
   | _, _ => none
 
 section
@@ -582,12 +590,57 @@ theorem minimum_attained (ρ : Nat → V) (a : Atom) (as : List Atom) :
     · exact Int.le_of_eq (V.int.inj same).symm
     · exact Int.le_of_lt (icmp_lt.mp (asc.1 _ tail))
 
+private theorem getLast?_mem : ∀ {xs : List V} {v : V}, xs.getLast? = some v → v ∈ xs
+  | [], _, h => by cases h
+  | [_], _, h => by simp only [List.getLast?_singleton, Option.some.injEq] at h; subst h; exact List.mem_cons_self
+  | _ :: y :: ys, _, h => by
+    simp only [List.getLast?_cons_cons] at h
+    exact List.mem_cons_of_mem _ (getLast?_mem h)
+
+private theorem ascending_le_last : ∀ {xs v}, Ascending xs → xs.getLast? = some v →
+    ∀ u ∈ xs, u = v ∨ V.cmp u v = .lt
+  | [], _, _, h, _, m => by cases m
+  | [w], v, _, h, u, m => by
+    simp only [List.getLast?_singleton, Option.some.injEq] at h
+    subst h
+    exact .inl (List.mem_singleton.mp m)
+  | w :: x :: xs, v, asc, h, u, m => by
+    simp only [List.getLast?_cons_cons] at h
+    rcases List.mem_cons.mp m with rfl | m
+    · exact .inr (asc.1 v (getLast?_mem h))
+    · exact ascending_le_last asc.2 h u m
+
+/-- The last value of the ordered set comes from an input and is at least every input. -/
+theorem maximum_attained (ρ : Nat → V) (a : Atom) (as : List Atom) :
+    ∃ b ∈ a :: as, orFault (toSet ((a :: as).map fun d => V.int (d.eval ρ))).getLast? = .ok (.int (b.eval ρ)) ∧
+      ∀ d ∈ a :: as, d.eval ρ ≤ b.eval ρ := by
+  let vs := (a :: as).map fun d => V.int (d.eval ρ)
+  have mem : ∀ d ∈ a :: as, V.int (d.eval ρ) ∈ toSet vs :=
+    fun d hd => mem_toSet.mpr (List.mem_map.mpr ⟨d, hd, rfl⟩)
+  have asc := toSet_ascending vs
+  change ∃ b ∈ a :: as, orFault (toSet vs).getLast? = _ ∧ _
+  cases e : (toSet vs).getLast? with
+  | none =>
+    have h := mem a List.mem_cons_self
+    cases l : toSet vs with
+    | nil => rw [l] at h; cases h
+    | cons _ _ => rw [l, List.getLast?_cons] at e; cases e
+  | some v =>
+    obtain ⟨b, hb, rfl⟩ := List.mem_map.mp (mem_toSet.mp (getLast?_mem e))
+    refine ⟨b, hb, rfl, fun d hd => ?_⟩
+    rcases ascending_le_last asc e _ (mem d hd) with same | lt
+    · exact Int.le_of_eq (V.int.inj same)
+    · exact Int.le_of_lt (icmp_lt.mp lt)
+
 theorem minimumCases_sound {T : Tables} {x : Ctx} {ρ n env e cs} (v : x.Valid T ρ)
     (h : minimumCases (T .model) x n env e = some cs) :
     ∃ y ∈ cs, y.1.Valid T ρ ∧ eval (T .model) n (env.map (Sv.inst ρ)) e = .ok (y.2.inst ρ) := by
   unfold minimumCases at h
   split at h <;> try contradiction
-  rename_i m arg
+  rename_i m o arg
+  dsimp only at h
+  split at h <;> try contradiction
+  rename_i least hleast
   split at h <;> try contradiction
   rename_i r he
   split at h <;> try contradiction
@@ -595,23 +648,35 @@ theorem minimumCases_sound {T : Tables} {x : Ctx} {ρ n env e cs} (v : x.Valid T
   split at h <;> try contradiction
   rename_i a as ha
   cases h
-  obtain ⟨b, hb, val, le⟩ := minimum_attained ρ a as
-  refine ⟨minimumCase x (a :: as) b, List.mem_map.mpr ⟨b, hb, rfl⟩, ?_, ?_⟩
-  · refine ⟨⟨v.sat.1, fun f hf => ?_⟩, v.hyps⟩
-    rcases List.mem_append.mp hf with new | old
-    · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp new
-      simp only [Atom.Holds, sub_eval]
-      exact Int.sub_nonpos_of_le (le d hd)
-    · exact v.sat.2 f old
-  · have argVal := sev_ok v.sat he
-    rw [elems_sound v.sat hs, formsOf_sound v.sat ha] at argVal
-    have setVal : eval (T .model) (m + 1) (env.map (Sv.inst ρ)) (.op .toSet [arg]) =
-        .ok (.list (toSet ((a :: as).map fun d => V.int (d.eval ρ)))) := by
-      change (evals (eval (T .model) m _) [arg]).bind (apply .toSet) = _
-      simp only [evals, argVal, Res.bind, apply, opList]
-    change (evals (eval (T .model) (m + 1) _) [.op .toSet [arg]]).bind (apply .min) = .ok (b.term.inst ρ)
-    simp only [evals, setVal, Res.bind, apply, opList, term_inst]
-    exact val
+  have argVal := sev_ok v.sat he
+  rw [elems_sound v.sat hs, formsOf_sound v.sat ha] at argVal
+  have setVal : eval (T .model) (m + 1) (env.map (Sv.inst ρ)) (.op .toSet [arg]) =
+      .ok (.list (toSet ((a :: as).map fun d => V.int (d.eval ρ)))) := by
+    change (evals (eval (T .model) m _) [arg]).bind (apply .toSet) = _
+    simp only [evals, argVal, Res.bind, apply, opList]
+  cases o <;> simp only at hleast <;> try cases hleast
+  · obtain ⟨b, hb, val, le⟩ := minimum_attained ρ a as
+    refine ⟨extremumCase true x (a :: as) b, List.mem_map.mpr ⟨b, hb, rfl⟩, ?_, ?_⟩
+    · refine ⟨⟨v.sat.1, fun f hf => ?_⟩, v.hyps⟩
+      rcases List.mem_append.mp hf with new | old
+      · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp new
+        simp only [Atom.Holds, ite_true, sub_eval]
+        exact Int.sub_nonpos_of_le (le d hd)
+      · exact v.sat.2 f old
+    · change (evals (eval (T .model) (m + 1) _) [.op .toSet [arg]]).bind (apply .min) = .ok (b.term.inst ρ)
+      simp only [evals, setVal, Res.bind, apply, opList, term_inst]
+      exact val
+  · obtain ⟨b, hb, val, le⟩ := maximum_attained ρ a as
+    refine ⟨extremumCase false x (a :: as) b, List.mem_map.mpr ⟨b, hb, rfl⟩, ?_, ?_⟩
+    · refine ⟨⟨v.sat.1, fun f hf => ?_⟩, v.hyps⟩
+      rcases List.mem_append.mp hf with new | old
+      · obtain ⟨d, hd, rfl⟩ := List.mem_map.mp new
+        simp only [Atom.Holds, Bool.false_eq_true, ite_false, sub_eval]
+        exact Int.sub_nonpos_of_le (le d hd)
+      · exact v.sat.2 f old
+    · change (evals (eval (T .model) (m + 1) _) [.op .toSet [arg]]).bind (apply .max) = .ok (b.term.inst ρ)
+      simp only [evals, setVal, Res.bind, apply, opList, term_inst]
+      exact val
 
 theorem valid_between {T : Tables} {x : Ctx} {s env u v z ρ} (valid : x.Valid T ρ) (closed : x.closed s env = true)
     (hu : x.cube.terms u.ts = true) (hv : x.cube.terms v.ts = true) (low : u.eval ρ ≤ z) (high : z ≤ v.eval ρ) :

@@ -672,7 +672,8 @@ theorem TemporalContext.same {c d : TemporalContext} (base : c.refined = d.refin
 
 theorem behaviors_older {g m plan fs xs f as} (p : prepare g m = .ok (plan, fs)) (placed : placed g m .finite = .ok xs)
     (all : answers g m = .ok (f, as)) (some_ : ∃ a ∈ as, a.judged.isSome) :
-    ∃ x dues, behaviors g m = .ok ⟨⟨x, []⟩, as, dues⟩ ∧ x.vacant = [] ∧ SameFair x.fairness f := by
+    ∃ x bs dues, behaviors g m = .ok ⟨⟨x, []⟩, bs, dues⟩ ∧ x.vacant = [] ∧ SameFair x.fairness f ∧
+      bs.map (·.query) = as.map (·.query) ∧ ∀ a ∈ as, a.judged.isSome → a ∈ bs := by
   have shutOff : ∀ {w : AskedT} {qs : List Query}, as = qs.map (Answer.mk · w .none) → False := by
     rintro w qs rfl
     obtain ⟨a, ha, yes⟩ := some_
@@ -704,33 +705,35 @@ theorem behaviors_older {g m plan fs xs f as} (p : prepare g m = .ok (plan, fs))
   rename_i f' model
   cases all
   obtain ⟨x, reads, full, same⟩ := reading_older model
-  refine ⟨x, xs.map (dueWith (judgedDue env defs owner)), ?_, full, same⟩
-  have older : answerB plan m env defs state (expandQueries env defs state fair qs) = answerTo env defs state := by
-    have any_ : (qs.map (answerTo env defs state)).any (·.judged.isSome) = true := List.any_eq_true.mpr some_
-    have noMore : expandQueries env defs state fair qs = false := by
-      unfold expandQueries
-      rw [model, any_]
-      rfl
-    rw [noMore]
-    funext q
-    unfold answerB answerTo
-    cases judgedOfT env defs state q <;> rfl
-  unfold behaviors
-  simp only [placed, p, asks, fairly, symmetric, s, place, reads, older]
-  have needs : qs.isEmpty = false := by
-    cases qs with
-    | nil => exact (nonempty rfl).elim
-    | cons => rfl
-  rw [ite_eq_right (by simp [needs]), ite_eq_right free, ite_eq_right whole]
+  refine ⟨x, qs.map (answerB plan m env defs state (expandQueries env defs state fair qs)), xs.map (dueWith (judgedDue env defs owner)), ?_, full, same, ?_, ?_⟩
+  · unfold behaviors
+    simp only [placed, p, asks, fairly, symmetric, s, place, reads]
+    have needs : qs.isEmpty = false := by
+      cases qs with
+      | nil => exact (nonempty rfl).elim
+      | cons => rfl
+    rw [ite_eq_right (by simp [needs]), ite_eq_right free, ite_eq_right whole]
+  · have older : ∀ q, (answerTo env defs state q).query = q := by
+      intro q
+      unfold answerTo
+      split <;> rfl
+    simp [Function.comp_def, answerB_query, older]
+  · intro a ha yes
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp ha
+    refine List.mem_map.mpr ⟨q, hq, ?_⟩
+    unfold answerTo at yes ⊢
+    unfold answerB
+    cases hq' : judgedOfT env defs state q <;> simp [hq'] at yes ⊢
 
-/-- **Agreement with `V11Temporal`.** Every property has the same standing, and the judged ones hold there exactly if
-they hold here, and fail there exactly if they fail here. -/
+/-- **Agreement with `V11Temporal`.** Both readers see every position in order. Each property the older
+reader judges is identical here, and at those positions truth and refutation agree in both directions.
+The newer reader can additionally judge a quantified neighbor. -/
 theorem agreeT {g m c} (h : readT g m = .ok c) (some_ : c.judged ≠ [])
     (settled : ∀ v, Reached c.base v → c.fairness.Settled v) :
-    ∃ b, readB g m = .ok b ∧ b.refined = c.refined ∧ b.asks = c.standings ∧ b.judged = c.judged ∧
-      b.model.views = [] ∧ b.model.expansion.vacant = [] ∧ ∀ scope,
-        (∀ ks, SafeB g m scope ks [] ↔ SafeT g m scope ks) ∧
-            ∀ k l, ViolationB g m scope k l ↔ ViolationT g m scope k l := by
+    ∃ b, readB g m = .ok b ∧ b.refined = c.refined ∧ b.asks.map (·.1) = c.standings.map (·.1) ∧
+      c.judged ⊆ b.judged ∧ b.model.views = [] ∧ b.model.expansion.vacant = [] ∧ ∀ scope,
+        (∀ ks, ks ⊆ c.judged.map (·.at_) → (SafeB g m scope ks [] ↔ SafeT g m scope ks)) ∧
+        ∀ k l, k ∈ c.judged.map (·.at_) → (ViolationB g m scope k l ↔ ViolationT g m scope k l) := by
   obtain ⟨base, as, all, standings, judged⟩ := readT_parts h
   obtain ⟨_, xs, placed, _⟩ := readR_parts base
   have prepared : ∃ x, prepare g m = .ok x := by
@@ -740,12 +743,24 @@ theorem agreeT {g m c} (h : readT g m = .ok c) (some_ : c.judged ≠ [])
   obtain ⟨⟨plan, fs⟩, p⟩ := prepared
   obtain ⟨j, hj⟩ := List.exists_mem_of_ne_nil _ some_
   obtain ⟨a, ha, e⟩ := List.mem_filterMap.mp (judged ▸ hj)
-  obtain ⟨x, dues, read, full, same⟩ := behaviors_older p placed all ⟨a, ha, by rw [e]; rfl⟩
+  obtain ⟨x, bs, dues, read, full, same, order, keep⟩ :=
+    behaviors_older p placed all ⟨a, ha, by rw [e]; rfl⟩
   have whole := readB_of base read
   generalize made : BehaviorContext.mk _ _ _ _ _ _ _ = b at whole
   have refined : b.refined = c.refined := by rw [← made]
   have model : b.model = ⟨x, []⟩ := by rw [← made]
-  have props : b.judged = c.judged := by rw [← made, judged]
+  have positions : b.asks.map (·.1) = c.standings.map (·.1) := by
+    rw [← made, standings]
+    simpa [Function.comp_def, Answer.brief] using congrArg (List.map Query.at_) order
+  have props : c.judged ⊆ b.judged := by
+    rw [← made, judged]
+    intro j hj
+    obtain ⟨a, ha, e⟩ := List.mem_filterMap.mp hj
+    exact List.mem_filterMap.mpr ⟨a, keep a ha (by rw [e]; rfl), e⟩
+  have back : ∀ {j k}, j ∈ b.judged → j.at_ = k → k ∈ c.judged.map (·.at_) → j ∈ c.judged := by
+    intro j k hj place hk
+    obtain ⟨i, hi, at_⟩ := List.mem_map.mp hk
+    exact (uniqueB whole).1 i (props hi) j hj (at_.trans place.symm) ▸ hi
   have fair : SameFair b.temporal.fairness c.fairness := by
     show SameFair b.model.expansion.fairness _
     rw [model]
@@ -756,26 +771,26 @@ theorem agreeT {g m c} (h : readT g m = .ok c) (some_ : c.judged ≠ [])
     unfold BoundB BoundT
     rw [show b.program = c.base from congrArg (·.steps.context.base) refined]
     simp only [whole, h]
-  refine ⟨b, whole, refined, by rw [← made, standings], props, by rw [model], by rw [model]; exact full,
-    fun scope => ⟨fun ks => ⟨?_, ?_⟩, fun k l => ⟨?_, ?_⟩⟩⟩
+  refine ⟨b, whole, refined, positions, props, by rw [model], by rw [model]; exact full,
+    fun scope => ⟨fun ks known => ⟨?_, ?_⟩, fun k l known => ⟨?_, ?_⟩⟩⟩
   · rintro ⟨d, hd, safe, holds, _⟩
     cases Except.ok.inj (whole.symm.trans hd.1)
     refine ⟨c, bounds.mp hd, refined ▸ safe, fun k hk => ?_⟩
     obtain ⟨j, hj, place, h'⟩ := holds k hk
-    exact ⟨j, props ▸ hj, place, each.1.mp h'⟩
+    exact ⟨j, back hj place (known hk), place, each.1.mp h'⟩
   · rintro ⟨d, hd, safe, holds⟩
     cases Except.ok.inj (h.symm.trans hd.1)
     refine ⟨b, bounds.mpr hd, refined ▸ safe, fun k hk => ?_, by simp⟩
     obtain ⟨j, hj, place, h'⟩ := holds k hk
-    exact ⟨j, props ▸ hj, place, each.1.mpr h'⟩
+    exact ⟨j, props hj, place, each.1.mpr h'⟩
   · rintro ⟨d, hd, _, j, hj, place, bad⟩
     cases Except.ok.inj (whole.symm.trans hd.1)
-    exact ⟨c, bounds.mp hd, j, props ▸ hj, place, (each.2 _).mp bad⟩
+    exact ⟨c, bounds.mp hd, j, back hj place known, place, (each.2 _).mp bad⟩
   · rintro ⟨d, hd, j, hj, place, bad⟩
     cases Except.ok.inj (h.symm.trans hd.1)
-    exact ⟨b, bounds.mpr hd, fun views => absurd (by rw [model]) views, j, props ▸ hj, place, (each.2 _).mpr bad⟩
+    exact ⟨b, bounds.mpr hd, fun views => absurd (by rw [model]) views, j, props hj, place, (each.2 _).mpr bad⟩
 
-/-! ## Fairness formulas for finishing actions -/
+/-! ## Weak fairness as a requested property -/
 
 private theorem filter_moves (p : Prog) (v : V) (xs ws : List V) :
     runs (fun w => run p (budget - 5) (w :: v :: xs)
@@ -794,8 +809,8 @@ private theorem filter_moves (p : Prog) (v : V) (xs ws : List V) :
     rw [test]
     cases v.same w <;> rfl
 
-private theorem movingResults_ok {f : Fairness} {k : Clause} {v xs ws}
-    (ok : run f.table (budget - 4) (v :: xs) (movingResults k.act) = .done ws false) :
+private theorem changingResults_ok {f : Fairness} {k : Clause} {v xs ws}
+    (ok : run f.table (budget - 4) (v :: xs) (changingResults k.act) = .done ws false) :
     f.changes k v = .ok ws := by
   change rnBind (run f.table (budget - 5)) (v :: xs)
     (.require (.op .ne [.var 1, .var 0]) (.ret (.var 0)))
@@ -825,7 +840,73 @@ private theorem all_empty {f : V → Run} {ws} (h : runs f ws = .done [] false) 
     exact List.forall_mem_cons.mpr ⟨one, ih more⟩
 
 /-- If the guard returns a Boolean, it reports exactly whether the clause is disabled, and
-no changing result permits a further change of the model. The second evaluation can have extra locals. -/
+every changing result disables the same instance. The second evaluation can have extra locals. -/
+private theorem weakAtom_ok {j : JudgedT} {i : Nat} {k : Clause} {v b}
+    (entry : nth j.table.funcs i = some (weakAtom k.act)) (ok : j.truth i v = .ok b) :
+    ∃ ws, (Fairness.mk j.table [k]).changes k v = .ok ws ∧ b = ws.isEmpty ∧
+      ∀ w ∈ ws, (Fairness.mk j.table [k]).Disabled k w := by
+  have call : eval j.table budget [] (.call i [.lit v]) =
+      eval j.table (budget - 1) [v] (weakAtom k.act) := by
+    change evCall j.table (interp j.table (budget - 1)).ev [] i [.lit v] = _
+    unfold evCall
+    rw [show evals ((interp j.table (budget - 1)).ev []) [.lit v] = .ok [v] from rfl]
+    simp only [Res.bind, entry]
+    rfl
+  unfold JudgedT.truth at ok
+  rw [call] at ok
+  let again := fun w => run j.table (budget - 4) [w, v] (changingResults k.act)
+  have guard_eq : eval j.table (budget - 1) [v] (weakAtom k.act) =
+      let once := run j.table (budget - 4) [v] (changingResults k.act)
+      let twice := rnBind (run j.table (budget - 4)) [v] (changingResults k.act) once
+      onBool (evEnabled twice) (fun _ => bad "unused function")
+        (fun _ => onBool (evEnabled once) (fun _ => .ok (.bool false))
+          (fun _ => .ok (.bool true)) .fault .gap) .fault .gap := by rfl
+  rw [guard_eq] at ok
+  cases once : run j.table (budget - 4) [v] (changingResults k.act) with
+  | gap => rw [once] at ok; cases ok
+  | done ws fault =>
+    have twice : runs (fun w => run j.table (budget - 4) [w, v] (changingResults k.act)) ws =
+        runs again ws := rfl
+    rw [once] at ok
+    dsimp only [rnBind] at ok
+    rw [twice] at ok
+    cases second : runs again ws with
+    | gap => rw [second] at ok; cases ok
+    | done ts fault' =>
+      cases fault <;> cases fault' <;> cases ts <;> rw [second] at ok <;>
+        try cases ok
+      refine ⟨ws, changingResults_ok once, ?_, fun w hw => ?_⟩
+      · cases ws <;> cases ok <;> rfl
+      · exact changingResults_ok (xs := [v]) (all_empty second w hw)
+
+/-- Under the same totality requirement as a proof or a lasso, the guarded recurrence
+has exactly the weak fairness meaning. A taken step at m gives a disabled state at m+1. -/
+theorem weakAtom_keeps {j : JudgedT} {i : Nat} {k : Clause} {σ : Nat → V}
+    (weak : k.strong = false) (entry : nth j.table.funcs i = some (weakAtom k.act))
+    (total : ∀ n, ∃ b, j.truth i (σ n) = .ok b) :
+    (Form.always (.eventually (.atom i))).Sat (fun a v => j.truth a v = .ok true) σ 0 ↔
+      (Fairness.mk j.table [k]).Keeps σ k := by
+  let f : Fairness := ⟨j.table, [k]⟩
+  have disabled (n) : j.truth i (σ n) = .ok true ↔ f.Disabled k (σ n) := by
+    obtain ⟨b, ok⟩ := total n
+    obtain ⟨ws, hs, rfl, _⟩ := weakAtom_ok entry ok
+    unfold Fairness.Disabled
+    dsimp only [f]
+    rw [ok, hs]
+    cases ws <;> simp
+  simp only [Form.Sat, Fairness.Keeps, weak, Nat.zero_le, forall_const, disabled]
+  refine ⟨Or.inl, ?_⟩
+  rintro (often | taken)
+  · exact often
+  · intro n
+    obtain ⟨m, le, ws, at_m, hw⟩ := taken n
+    obtain ⟨b, ok⟩ := total m
+    obtain ⟨vs, hs, _, after⟩ := weakAtom_ok entry ok
+    cases Res.ok.inj (hs.symm.trans at_m)
+    exact ⟨m + 1, Nat.le.step le, after _ hw⟩
+
+/-! ## Fairness formulas for finishing actions -/
+
 private theorem finishingAtom_ok {j : JudgedT} {i step : Nat} {k : Clause} {v b}
     (entry : nth j.table.funcs i = some (finishingAtom k.act step)) (ok : j.truth i v = .ok b) :
     ∃ ws, (Fairness.mk j.table [k]).changes k v = .ok ws ∧ b = ws.isEmpty ∧
@@ -839,18 +920,18 @@ private theorem finishingAtom_ok {j : JudgedT} {i step : Nat} {k : Clause} {v b}
     rfl
   unfold JudgedT.truth at ok
   rw [call] at ok
-  let again := fun w => run j.table (budget - 4) [w, v] (movingResults step)
+  let again := fun w => run j.table (budget - 4) [w, v] (changingResults step)
   have guard_eq : eval j.table (budget - 1) [v] (finishingAtom k.act step) =
-      let once := run j.table (budget - 4) [v] (movingResults k.act)
-      let twice := rnBind (run j.table (budget - 4)) [v] (movingResults step) once
+      let once := run j.table (budget - 4) [v] (changingResults k.act)
+      let twice := rnBind (run j.table (budget - 4)) [v] (changingResults step) once
       onBool (evEnabled twice) (fun _ => bad "unused function")
         (fun _ => onBool (evEnabled once) (fun _ => .ok (.bool false))
           (fun _ => .ok (.bool true)) .fault .gap) .fault .gap := by rfl
   rw [guard_eq] at ok
-  cases once : run j.table (budget - 4) [v] (movingResults k.act) with
+  cases once : run j.table (budget - 4) [v] (changingResults k.act) with
   | gap => rw [once] at ok; cases ok
   | done ws fault =>
-    have twice : runs (fun w => run j.table (budget - 4) [w, v] (movingResults step)) ws =
+    have twice : runs (fun w => run j.table (budget - 4) [w, v] (changingResults step)) ws =
         runs again ws := rfl
     rw [once] at ok
     dsimp only [rnBind] at ok
@@ -860,9 +941,9 @@ private theorem finishingAtom_ok {j : JudgedT} {i step : Nat} {k : Clause} {v b}
     | done ts fault' =>
       cases fault <;> cases fault' <;> cases ts <;> rw [second] at ok <;>
         try cases ok
-      refine ⟨ws, movingResults_ok once, ?_, fun w hw => ?_⟩
+      refine ⟨ws, changingResults_ok once, ?_, fun w hw => ?_⟩
       · cases ws <;> cases ok <;> rfl
-      · exact movingResults_ok (xs := [v]) (all_empty second w hw)
+      · exact changingResults_ok (xs := [v]) (all_empty second w hw)
 
 /-- A checked absence of changing results for the loaded next action forces
 every model move here to stutter, including explicit self transitions. -/

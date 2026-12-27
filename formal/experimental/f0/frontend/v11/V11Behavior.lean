@@ -20,7 +20,7 @@ of these faults or has no value here, the action has no meaning at that state (`
 nor disabled. Nothing holds then, and nothing fails: with a view, a failure asks for a meaning at every reachable
 state too (`Sees`). Without a view a lasso stands by itself, as before.
 
-When the older reader judges no property, this reading can also bind values in a property. A nonempty finite `all` conjoins its instances
+Each property the older reader cannot judge gets a separate attempt with binders. A nonempty finite `all` conjoins its instances
 and `exists` disjoins them. Each instance closes its state predicates over its own values. A predicate of a step still
 needs the separate history semantics of `V11Two`. A clause of the model without an instance says nothing, and the
 claim keeps the setting open for it.
@@ -478,15 +478,15 @@ def requestedClause (env : Env) (state : Nat) : Nat → Nat → Expr → Option 
       return k
     | _ => none
 
-/-- Discard stuttering results, both for the requested action and for the selected next. -/
-def movingResults (a : Nat) : Act :=
+/-- Restrict the action to its changing results, just as in Fairness.changes. -/
+def changingResults (a : Nat) : Act :=
   .bind (.call a [.var 0]) (.require (.op .ne [.var 1, .var 0]) (.ret (.var 0)))
 
 /-- Return whether a changing result is absent. If one can be followed by another
 change of the model, return a gap. Both a proof and a lasso require a Boolean. -/
 def finishingAtom (a step : Nat) : Core :=
-  .ite (.enabled (.bind (movingResults a) (movingResults step))) .unused
-    (.ite (.enabled (movingResults a)) (.lit (.bool false)) (.lit (.bool true)))
+  .ite (.enabled (.bind (changingResults a) (changingResults step))) .unused
+    (.ite (.enabled (changingResults a)) (.lit (.bool false)) (.lit (.bool true)))
 
 /-- An action that finishes a run cannot be taken infinitely often. Strong fairness
 requires that it eventually stay disabled. Weak fairness requires recurring disabled states.
@@ -502,22 +502,49 @@ def finishingFormula (plan : Plan) (m : String) (env : Env) (state : Nat) (e : E
     let f := if k.strong then Form.eventually (.always (.atom i)) else .always (.eventually (.atom i))
     return (t, f)
 
-def expandedProperty (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (e : Expr) :
-    Option (Prog × Form Nat) :=
-  boundFormula env defs state e <|> finishingFormula plan m env state e
-
-/-- Keep all the older answers together whenever the older reading can judge a property (agreeT). -/
+/-- Gate only the fallback for finishing actions. Ordinary and independently expanded queries always go first. -/
 def expandQueries (env : Env) (defs : Defs) (state : Nat) (fair : Option (Nat × Expr)) (qs : List Query) : Bool :=
   (fairnessOf env defs state fair).toOption.isNone || !(qs.map (answerTo env defs state)).any (·.judged.isSome)
 
+/-- Weak fairness asks for infinitely many disabled states or infinitely many changing steps.
+If each change disables the action, the second implies the first. Check that premise at the
+state itself. Two consecutive changes produce an evaluator gap (.unused), never a Boolean.
+Both a proof and a counterexample require a Boolean at every state they use. See weakAtom_keeps. -/
+def weakAtom (a : Nat) : Core :=
+  .ite (.enabled (.bind (changingResults a) (changingResults a))) .unused
+    (.ite (.enabled (changingResults a)) (.lit (.bool false)) (.lit (.bool true)))
+
+/-- Expand the property separately from the model's assumptions. Each instance must meet
+its own recurrence obligation. No empty family, strong clause or change of view here. -/
+def weakFormula (env : Env) (defs : Defs) (state : Nat) (q : Query) : Option (Prog × Form Nat) := do
+  let x ← (expansionOf env defs state (some (q.at_.position, q.written))).toOption
+  let cs := x.fairness.clauses
+  guard (x.vacant.isEmpty && cs.all (!·.strong))
+  let checks := cs.map fun k => weakAtom k.act
+  let first :: rest := checks.zipIdx.map (fun (_, i) =>
+    Form.always (.eventually (.atom (x.table.funcs.length + i)))) | none
+  return ({ x.table with funcs := x.table.funcs ++ checks }, rest.foldl Form.and first)
+
+def expandedFormula (env : Env) (defs : Defs) (state : Nat) (q : Query) : Option (Prog × Form Nat) :=
+  boundFormula env defs state q.written <|> weakFormula env defs state q
+
+def expandedProperty (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) :
+    Option (Prog × Form Nat) :=
+  expandedFormula env defs state q <|> if more then finishingFormula plan m env state q.written else none
+
+/-- Keep each ordinary answer. A neighboring formula cannot prevent a finite expansion here. -/
 def answerB (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) : Answer :=
   match judgedOfT env defs state q with
   | .ok j => ⟨q, .selected j.form.parts, some j⟩
-  | .error w =>
-    if more then match expandedProperty plan m env defs state q.written with
-      | some (t, f) => ⟨q, .selected f.parts, some ⟨q.at_, t, f⟩⟩
-      | none => ⟨q, .unsupported w, none⟩
-    else ⟨q, .unsupported w, none⟩
+  | .error w => match expandedProperty plan m env defs state more q with
+    | some (t, f) => ⟨q, .selected f.parts, some ⟨q.at_, t, f⟩⟩
+    | none => ⟨q, .unsupported w, none⟩
+
+theorem answerB_query {plan m env defs state more q} : (answerB plan m env defs state more q).query = q := by
+  unfold answerB
+  split
+  · rfl
+  · split <;> rfl
 
 /-- The one fairness of a model, every property, and every request, each with what becomes of it. -/
 structure Behaviors where
@@ -677,7 +704,7 @@ and the whole formula, including every instance. -/
 structure JudgedT.ReadsB (j : JudgedT) (plan : Plan) (m : String) (env : Env) (state : Nat) (q : Query) : Prop where
   place : j.at_ = q.at_
   form : j.Reads env state q ∨ ∃ defs, defsOf env = .ok defs ∧
-    expandedProperty plan m env defs state q.written = some (j.table, j.form)
+    expandedProperty plan m env defs state true q = some (j.table, j.form)
 
 /-- A property is judged exactly if it is selected, and then as it is written, under the fairness that the model
 sets. -/
@@ -761,15 +788,7 @@ theorem behaviors_fits {g m plan fs b} (p : prepare g m = .ok (plan, fs)) (h : b
   rename_i x model
   cases h
   have sets : Sets plan m x env owner state := ⟨reads, place, fair, fairly, readingOf_reads types model⟩
-  have same : ∀ q, (answerB plan m env defs state (expandQueries env defs state fair qs) q).query = q := by
-    intro q
-    unfold answerB
-    split
-    · rfl
-    · split
-      · split <;> rfl
-      · rfl
-  refine ⟨by simpa [Function.comp_def, same] using asks, shape fun q => ?_, fun a ha => ?_, fun r hr => ?_,
+  refine ⟨by simpa [Function.comp_def, answerB_query] using asks, shape fun q => ?_, fun a ha => ?_, fun r hr => ?_,
     fun _ => by simpa using free⟩
   · unfold judgedDue
     split
@@ -782,10 +801,12 @@ theorem behaviors_fits {g m plan fs b} (p : prepare g m = .ok (plan, fs)) (h : b
       have old := judgedOfT_reads types e
       exact ⟨rfl, env, owner, state, sets, old.place, Or.inl old⟩
     · split
-      · split
-        · rename_i t f bound
-          exact ⟨rfl, env, owner, state, sets, rfl, Or.inr ⟨defs, types, bound⟩⟩
-        · rfl
+      · rename_i t f bound
+        refine ⟨rfl, env, owner, state, sets, rfl, Or.inr ⟨defs, types, ?_⟩⟩
+        unfold expandedProperty at bound ⊢
+        cases h : expandedFormula env defs state q <;> rw [h] at bound
+        · split at bound <;> first | exact bound | contradiction
+        · exact bound
       · rfl
   · obtain ⟨y, _, rfl⟩ := List.mem_map.mp hr
     refine dueWith_fits (fun q => ?_) y

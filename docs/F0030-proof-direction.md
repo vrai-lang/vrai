@@ -137,9 +137,12 @@ and points to `--vary RM`. Plain SMT keeps its grading and exits. Experimental
 SMT evidence never earns kernel credit.
 
 The checkout build with `experimental-source-certificate` accepts one local
-source and model for an experimental request. A `--vary` request selects the
-kernel unless the user explicitly selects `--backend smt`. SMT can open bare
-names together. The kernel can open one atom type for every positive size or
+source and model for an experimental request. Selecting either backend
+explicitly requires a proof even without `--vary`. For example, an expected
+invariant failure can pass a plain suite run but cannot pass `--backend smt`.
+A `--vary` request selects the kernel unless the user explicitly selects
+`--backend smt`. SMT can open bare names together.
+The kernel can open one atom type for every positive size or
 one integer for an inclusive nonnegative interval. For example, `--vary RM`
 on `tcommit` asks for every positive count. On `barrier`, `--vary N=1..16777216`
 asks for a range. The reader’s upper limit cannot supply a missing bound.
@@ -158,7 +161,11 @@ by initialization and each branch. It handles records, tuples, options,
 results, sets, sequences and maps, including their keys. The cases must
 close under all steps within the proof budget. A container whose length
 depends on the open domain can still block this method.
-Each case copies the other fields independently from an arbitrary state,
+Range checking can erase fields that guards and pattern matches still read.
+Each case retains concrete Booleans and constructor tags in those positions,
+including inside map entries. For example, a match can distinguish `None`
+from `Some(item)` while the item itself stays symbolic.
+It copies the remaining fields independently from an arbitrary state,
 leaving the domain size symbolic. A start or successor must equal the case
 reconstructed from its own fields, so a write outside the range cannot
 match. The kernel checks range membership, invariants and any requested
@@ -278,8 +285,11 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    For finite property binders, expand the source domains and retain the
-   original property position. A positive claim needs every conjunct. A
-   counterexample must replay the loop under the same expanded fairness.
+   original property position. A positive claim needs every conjunct. For
+   one-state recurrence and response, the experimental behavior checker can
+   check the body of each outer `always` from every reachable state. All
+   conjuncts share the property's arc budget and the full source fairness.
+   A counterexample must replay the loop under the same expanded fairness.
    The experimental CLI exercises both in the `bound_properties` group of
    `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
    separates reader gaps from missing certificates.

@@ -1,3 +1,4 @@
+import V11Cert
 import FamilyBreak
 
 set_option maxRecDepth 65536
@@ -5,6 +6,20 @@ open Surface F0.V11 F0.V11.Family FamilyStatementV11
 
 def cache : Graph := inputGraph% "cache.json"
 example : (domains cache "two_procs" "Adr").map List.length = [1] := rfl
+
+-- An imported constructor's local spelling is fresh at the entry. A single
+-- allowed list that makes the linker reject the graph rules out every claim.
+private def collision : List Ident := [⟨"Rd", default⟩]
+private theorem blocked :
+    readC (withAtoms cache "two_procs" "Adr" collision) "two_procs" =
+      .error (.admission "modules: ambiguous name Rd") := kernel_rfl%
+
+theorem cacheCollision (scope ks pending dl) :
+    ¬ FamilyClaim cache "two_procs" "Adr" scope ks pending dl := by
+  have free : fresh cache "Adr" collision = true := kernel_rfl%
+  intro h
+  obtain ⟨_, _, _, c, ⟨load, _⟩, _⟩ := h.every 1 (by decide) collision rfl free
+  cases blocked.symm.trans load
 
 def source : Graph := inputGraph% "entry.json"
 example : varies source "sample" "Adr" = true := rfl

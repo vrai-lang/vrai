@@ -1,3 +1,4 @@
+import FamilySet
 import FamilyInduct
 import FamilyProve
 import FamilyControls
@@ -226,13 +227,16 @@ partial def kdOf : Sh → MetaM Kd
 /-- What a cell is called in the source, and its constructors. For the report only. -/
 partial def cellName (env : Env) (t : Ty) : List Nat → String × Option Ty
   | [] => ("", some t)
-  | i :: path => match t with
-    | .data d => match signature env d with
-      | .ok [row] => match nth row i with
-        | some (x, u) => let (rest, u) := cellName env u path; (if path.isEmpty then x else s!"{x}.{rest}", u)
-        | none => ("?", none)
-      | _ => ("?", none)
-    | _ => ("?", none)
+  | i :: path =>
+    let field := match t with
+      | .data d => match signature env d with
+        | .ok [row] => nth row i
+        | _ => none
+      | .tuple ts => (nth ts i).map fun u => (toString i, u)
+      | _ => none
+    match field with
+    | some (x, u) => let (rest, u) := cellName env u path; (if path.isEmpty then x else s!"{x}.{rest}", u)
+    | none => ("?", none)
 
 def constructors (env : Env) : Ty → List String
   | .bool => ["false", "true"]
@@ -281,17 +285,42 @@ structure Asked where
   about : List String
   say : Hyp → String
 
-/-- Read the obligations of a model, or say why there are none. -/
-def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) : MetaM Asked := do
-  let program := new.program
-  let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
-  let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
+/-- The compiler can fold an entire record or map to one literal. -/
+private partial def integerValues : V → List V
+  | .int i => [.int i]
+  | .con _ vs | .list vs => vs.flatMap integerValues
+  | _ => []
+
+/-- Integer keys have no finite type domain. Use just the literal integers
+in a direct initializer as candidate slots. Any other write must fail closure. -/
+private partial def literals : Core → List V
+  | .lit v => integerValues v
+  | .op _ es | .con _ es | .list es => es.flatMap literals
+  | _ => []
+
+def layoutOf (new : Parts) (T : String) : MetaM Control.Layout := do
   -- The kind of a state.
   let d ← ofOption "type" (declAt new.env T)
   let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
     | .ok r => pure r
     | _ => throwError "state type"
-  let S ← kdOf (← shapeOf new.env d 32 typed.state)
+
+  let integers := match nth new.program.prog.acts new.init with
+    | some (.ret e) => literals e
+    | _ => []
+  return ⟨new.env, new.rows, d, typed.state, integers⟩
+
+/-- Resolve the shape only after checking for fixed keys, which shapeOf rejects. -/
+def stateShape (layout : Control.Layout) : MetaM (Sh × Ty) := do
+  let shape ← shapeOf layout.env layout.varying 32 layout.state
+  return (shape, layout.state)
+
+/-- Read the obligations of a model, or say why there are none. -/
+def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) (shape : Sh) (state : Ty) : MetaM Asked := do
+  let program := new.program
+  let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
+  let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
+  let S ← kdOf shape
   -- The clauses: what is declared, and what the author calls inductive.
   let name (i : Nat) := ((nth new.env.funcs i).map (·.item.name.text)).getD s!"function {i}"
   let some own := bodies fs program.invariants | throwError "invariants"
@@ -309,7 +338,7 @@ def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) : MetaM Asked := d
   unless t.fine do no "an expression of the model has no kind here"
   let some goals := obligations t | no "a guard or a clause says something that no formula here can say"
   pure { script := t, next := program.next, invariants := program.invariants, more, goals,
-         about := labels t (program.invariants.map name ++ moreNames), say := say new.env typed.state }
+         about := labels t (program.invariants.map name ++ moreNames), say := say new.env state }
 
 /-- Find a certificate for each goal, or say which goal has none. -/
 def Asked.prove (t : Asked) (m T : String) : MetaM (List Cert) := do
@@ -407,6 +436,18 @@ private def checkMapBudget (ns : Name) (g : Graph) (m T : String) (program : Pro
   if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
     throwError "the reader exceeds the set budget at {names.length} atoms of {T}"
 
+/-- An open key domain cannot be split into individual slots. Try a
+single arbitrary list for a map when there are no state clauses to track. -/
+private def partialMap (new : Parts) (T : String) : Bool := Id.run do
+  unless new.program.invariants.isEmpty do return false
+  let some (.ret (.lit (.con 0 [.list []]))) := nth new.program.prog.acts new.init | return false
+  let some d := declAt new.env T | return false
+  let .ok (typed, _, _) := front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs
+    | return false
+  let .data i := typed.state | return false
+  let .ok [[(_, .map (.data k) _)]] := signature new.env i | return false
+  return k == d
+
 /-- See the head of this file. -/
 elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
   let (m, T, ns) := (model.getString, T.getString, p.getId)
@@ -416,8 +457,17 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   if new.program.bounded then
     Control.prove ns new.program (checkMapBudget ns g m T new.program)
+  else if partialMap new T then
+    Control.prove ns new.program (pure ()) (mapCase := true)
   else
-    proveClauses ns m T (← taskOf g m T n new)
+    let layout ← layoutOf new T
+    if layout.hasFixedMap then
+      Control.prove ns new.program (pure ()) (some layout)
+    else
+      let (shape, state) ← stateShape layout
+      match shape with
+      | .data [[.set .atom]] => Sets.prove ns new.program
+      | _ => proveClauses ns m T (← taskOf g m T n new shape state)
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true

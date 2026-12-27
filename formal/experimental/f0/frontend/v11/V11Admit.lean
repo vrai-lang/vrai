@@ -10,10 +10,10 @@ only a setting that no safety claim reads:
 - an excluded setting with an empty list, as in `step_properties = []`;
 - `fairness` of any shape, which v1.0 reads in two shapes only;
 - `rankings`, which guide a liveness proof, and `hidden` and `log`, which only trace checking reads;
-- lists of property functions, including free functions and requests for fairness, or inline formulas.
+- property functions, including free functions and requests for fairness, or inline formulas, singly or in a list.
   The temporal readers decide each occurrence separately. A request for fairness is never an assumption;
-- a test expectation, `expect = ok`, `deadlock` or `empty_init`. It says what a test run should find. A claim
-  that drops one says why in `OmissionStatementV11`.
+- test expectations, including `property` and `property(f)`. These say what a test run should find.
+  They remain omissions of the claim.
 
 Their values are not read, and each is listed among the omissions of the claim, an empty list too.
 `terminal` is no omission. It stays in the graph, and `loadWith` reads it like `deadlock`.
@@ -48,7 +48,7 @@ inductive Expectation where
   | ok | deadlock | emptyInit
   deriving DecidableEq, Repr
 
-/-- The value of an `expect` that is a bare word of the three. Every other value stays with the v1.0 validator. -/
+/-- The value of an `expect` that is a bare word of the three. Property expectations are checked together with the properties. -/
 def expectationOf : ModelEntry → Option Expectation
   | .set k v _ => if k.text != "expect" then none else match SourceSem.bare v with
     | some x => if x.text == "ok" then some .ok else if x.text == "deadlock" then some .deadlock
@@ -99,27 +99,42 @@ private def formulaPath (items : List Item) (p : Path) : Bool :=
     (typeName? f.ret).any (fun name => name == "Temporal" || name == "Fairness") &&
     (f.body matches Surface.Block.mk [] _ _)
 
-/-- Only the list shape and named references are needed for admission. The original expressions
-stay in the plan, including any formula the property reader cannot interpret. -/
-private def propertyList (items : List Item) (xs : List Expr) : Bool := Id.run do
-  let mut names : List (List String) := []
-  for x in xs do
-    match x with
-    | .mk (.path p) _ =>
-      unless formulaPath items p do return false
-      names := p.segments.map (·.text) :: names
-    | .mk (.call ..) _ | .mk (.quant ..) _ | .mk (.within ..) _ | .mk (.unary .not _) _
-    | .mk (.binary .and ..) _ | .mk (.binary .or ..) _ | .mk (.binary .implies ..) _ => pure ()
-    | _ => return false
-  return names.eraseDups.length == names.length
+/-- The entries of a list. Rust takes an expression that is no list as a list of one. -/
+def listOf : Expr → List Expr
+  | .mk (.seq xs) _ => xs
+  | e => [e]
+
+/-- A named property must resolve to a formula. A function literal is an initial predicate.
+Repeated references have different positions. The plan keeps every occurrence, even an open one. -/
+private def propertyEntry (items : List Item) : Expr → Bool
+  | .mk (.path p) _ => formulaPath items p
+  | .mk (.lambda .fn [_] ..) _ | .mk (.closure [_] _) _
+  | .mk (.call ..) _ | .mk (.quant ..) _ | .mk (.within ..) _ | .mk (.unary .not _) _
+  | .mk (.binary .and ..) _ | .mk (.binary .or ..) _ | .mk (.binary .implies ..) _ => true
+  | _ => false
+
+/-- A suite may expect a failure of any property, or of a named one in this same setting.
+Compare the whole linked path. As with a method, the claim leaves the expectation out. -/
+private def expectsProperty (xs : List Expr) : ModelEntry → Bool
+  | .set k e _ => k.text == "expect" && match e with
+    | .mk (.call c [.mk none (.mk (.path p) _)]) _ =>
+      (SourceSem.bare c).any (·.text == "property") && xs.any fun
+        | .mk (.path q) _ => p.segments.map (·.text) == q.segments.map (·.text)
+        | _ => false
+    | _ => !xs.isEmpty && (SourceSem.bare e).any (·.text == "property")
+  | _ => false
 
 private def validateSettings (items : List Item) (es : List ModelEntry) : Except String Unit := do
   match validate items es with
   | .ok _ => return ()
   | .error why =>
-    let [.set _ (.mk (.seq xs) _) _] := es.filter (sets ["properties"]) | throw why
-    unless propertyList items xs do throw why
-    validate items (es.filter (!sets ["properties"] ·))
+    let [.set _ v _] := es.filter (sets ["properties"]) | throw why
+    let xs := listOf v
+    unless xs.all (propertyEntry items) do throw why
+    let rest := es.filter (!sets ["properties"] ·)
+    match rest.filter (sets ["expect"]) with
+    | [e] => if expectsProperty xs e then validate items (rest.filter (!sets ["expect"] ·)) else validate items rest
+    | _ => validate items rest
 
 /-- The plan of a model with entries `es`, of which the loader reads those in `rest` from `base`.
 Every position is the canonical one. -/

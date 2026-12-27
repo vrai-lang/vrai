@@ -52,10 +52,6 @@ MODELS: dict[tuple[str, str], str] = {
 
 # Cases that Rust accepts and this lane refuses, with the reason.
 STRICTER = {
-    "ok_t_const_set_iface": "C names a handler, an effect or the state",
-    "ok_t_fn_param_iface": "g names a handler, an effect or the state",
-    "ok_t_other_action_returns_carrier": "Other names a handler, an effect or the state",
-    "ok_t_variant_payload_carrier": "Box names a handler, an effect or the state",
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
     "ok_s_alias": "an effect is not bound",
@@ -117,6 +113,13 @@ struct State {"""),
 ]
 
 
+# Nothing calls these helpers until a model names the predicate.
+SPARE = [("struct State {", """const Spare: Set<any Net> = {};
+fn empty_spare() -> Bool { Spare.len() == 0 }
+fn available() -> Bool { empty_spare() }
+struct State {""")]
+
+
 CLIENT_TRAIT = ("effect Net", "trait Net")
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
@@ -129,6 +132,15 @@ PAIR_REFUSED = "refused pair: an action result reads a handler, a state or an ac
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("unused effect type behind helpers", "post", "slot", SPARE, "safe 32", None),
+    ("effect type reached through helpers", "post", "slot", [
+        *SPARE, ("self.sent <= 2", "available() && self.sent <= 2")],
+     "refused Spare names a handler, an effect or the state", None),
+    ("another model reaches the effect type", "post", "slot", [
+        *SPARE, ("model bag {", "model bag {\n    const Ready = available();"),
+        ("model slot {", "model slot {\n    const Ready = true;"),
+        ("struct Slot {", "const Ready: Bool;\nstruct Slot {")],
+     "refused Spare names a handler, an effect or the state", None),
     *((f"pair borrows the returned {kind} instance", "client", "m", [
         ("effect Net", f"{kind} Net"),
         (CLIENT_RETURN, "let (h, r) = self.net.send(1); (State { ..self, net: h }, h.count())")],
@@ -514,7 +526,7 @@ SOURCES = [
          "Sent::Delivered) } }\n"
          "    }\n"
          "    action recv(self) -> (Slot")],
-     "uncommitted", "safe 41"),
+     "uncommitted", "safe 32"),
     ("a nonempty choice cannot hide a disabled second operation", "post", "slot", [
         ("let (n, r) = self.net.send(t % 2);",
          "let x = one_of({0, 1}); let (n, r) = self.net.recv();")],

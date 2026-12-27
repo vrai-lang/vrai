@@ -36,6 +36,55 @@ theorem holdsT_of {g : Graph} {m : String} {scope : Coverage} {c ks k all p} (bo
   · exact proves_sound reached h
   · exact holds i mem
 
+/-! ## Temporal checks on a covered table
+
+`legal.steps` evaluates the range and invariants again via `Program.look`. A slot proof
+already supplies the successful look for every state of the table. Only there can
+we use the raw transition instead. The loop case of `leads` still checks every
+state of the loop, which need not be in the table. -/
+
+namespace Fast
+
+def onSteps (p : Program) (test : V → List V → Bool) (v : V) : Bool :=
+  match p.transition v with
+  | .done ws false => test v ws
+  | _ => false
+
+private theorem same_steps {p : Program} {v ws us}
+    (look : p.look v = .ok (ws, none)) (ran : p.transition v = .done us false) : us = ws := by
+  unfold Program.look at look
+  rw [ran] at look
+  dsimp only at look
+  repeat' first | (cases look <;> rfl) | split at look
+
+theorem each_steps {p : Program} {all t : Tree} (body : Covered p all t) (test : V → List V → Bool)
+    (h : EachState (onSteps p test) t) : EachState (fun v => test v (legal.steps p v)) t := by
+  induction t with
+  | leaf => rfl
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at h
+    refine EachState.node (left (fun w m => body w (.inl m)) h.1) ?_
+      (right (fun w m => body w (.inr (.inr m))) h.2.2)
+    obtain ⟨ws, look, _⟩ := body v (.inr (.inl rfl))
+    simp only [legal.steps, look]
+    have k := h.2.1
+    unfold onSteps at k
+    split at k
+    · rename_i us ran
+      rw [← same_steps look ran]
+      exact k
+    · cases k
+
+theorem judged {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : c.at_ k = some j)
+    (reached : ∀ v, Reached c.base v → all.Mem v) (body : Covered c.base all all)
+    (on : EachState (onSteps c.base (c.goesOnWith ways)) all)
+    (each : EachState (onSteps c.base (c.passesWith j ns p suffix)) all)
+    (first : c.startsFor j ns suffix = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j :=
+  judged_each suffix at_ reached (each_steps body (c.goesOnWith ways) on)
+    (each_steps body (c.passesWith j ns p suffix) each) first
+
+end Fast
+
 /-! ## Slices
 
 The commands only write terms, and the kernel checks each of them. -/
@@ -59,6 +108,15 @@ def EachProof.ofJson (j : Json) : Except String EachProof := do
 private def literal (name : String) (type value : Expr) : CommandElabM Unit :=
   liftCoreM <| addDecl <| .defnDecl { name := .mkSimple name, levelParams := [], type, value, hints := .abbrev,
                                       safety := .safe }
+
+/-- A predicate over the same literals. Like its tables it is only used by the kernel. -/
+elab "statecheck " name:ident " := " value:term : command => do
+  let type := Lean.mkForall .anonymous .default (mkConst ``V) (mkConst ``Bool)
+  let term ← liftTermElabM do
+    let e ← Term.elabTermEnsuringType value type
+    Term.synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars e
+  literal name.getId.toString type term
 
 /-- `waytable "temporal.json" "4.0"` defines `ways_`, from what the file has for that property. -/
 elab "waytable " path:str key:str : command => do

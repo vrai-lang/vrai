@@ -79,6 +79,31 @@ judges each step by `SymEdge` on pairs with one number. A range in the state typ
 others. For a half-open type `0..N`, the reader stores the upper endpoint as `N - 1`. The proof checks `x < N` and shows that this
 agrees with `x <= N - 1` for every integer. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
 
+### Initial paths
+
+Different inputs can need different choices to get a first state. The writer first tries one path for the whole interval.
+If comparisons with the input block that search, it uses their integer boundaries to partition the interval. Each piece
+needs a path that succeeds throughout it and a certificate for **every** start on that piece. `starts_cover` shows that each
+requested input belongs to a piece checked by `startCheck`. The step proof and invariant still cover the entire request.
+The same rule applies to the step property table.
+
+Only comparisons from the first search supply arithmetic cuts. This handles a choice between zero and positive inputs over
+the full nonnegative domain. It does not build a new case for each successive unfolding of a recursive function.
+
+Some operations need the input itself. For example, `one_of(maps(keys, values))` needs the possible values at each key,
+even when `values` is a range bound in a preceding `let`. If the path is stuck, the writer can ask whether the evaluator
+would split the input cell on a short interval (at most `spanMost` inputs, with upper endpoint at most `listed`).
+If so, it tries checked singleton pieces. Each has a known input, and the map check still uses one independent cell per
+key. The path search visits candidate maps in product order and stops at a witness. It shares its budget across pieces.
+
+The reader can fold a short range to a list or keep a long one as an operator. When this distinction prevents the
+linker from reducing with a variable input, `number_read` can prove the same reader equation for each requested literal
+on a short interval. The kernel checks every equation and the proof that these literals cover the interval.
+
+The existing `opMaps` bound applies even when only the first map is needed as a witness. For two keys and values
+`0..=n`, `(n + 1)²` first exceeds `mostMaps` at 189812531. That prevents a proof over the full range of Bakery's
+`MAX_NAT`. A size reported for a stalled first choice is a search diagnostic and gives no verdict or coverage credit.
+
 ### Invariants derived from `init`
 
 If the declared invariants and the types are not enough, the search also tries what `init` requires of its choices, found by `guards.py` of
@@ -120,6 +145,13 @@ no other, and then has these refused:
 
 A copy of `coffee_can` whose last step builds an equal state has to stay safe.
 For a field of type `0..STOCK`, starting at `STOCK - 1` must prove safe for every positive stock. Starting at `STOCK` must stay open.
+
+`initial_paths.spock` checks a choice that depends on the input and a recursive initializer with a step property. The
+negative controls remove the only start at an interior value and try to reuse a certificate beyond its last endpoint.
+
+`map_values.spock` checks map values over four input sizes. The first map always gives zero. A second model requires
+zero for every map, which fails as soon as the second key can hold one. Another control reuses the original proof
+after doubling the value read from the map.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the
 claim. On GitHub, `just hosted <branch> number` in `v11_sym` runs `check`.

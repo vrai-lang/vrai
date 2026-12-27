@@ -47,6 +47,8 @@ use crate::{hash, pack::Codec};
 
 use raw::{Inner, TAG_SHIFT, Table};
 
+pub(crate) mod frontier;
+
 /// A stored state: the worker that found it and its position in that worker's arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StateId(u64);

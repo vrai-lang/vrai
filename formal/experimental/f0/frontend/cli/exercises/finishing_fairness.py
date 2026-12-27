@@ -16,6 +16,7 @@ struct State { n: Int }
 impl State {
     action init() -> State { State { n: 0 } }
     action turn(self) -> State { require self.n < 2; State { n: 1 - self.n } }
+    action first(self) -> State { require self.n == 0; State { n: 1 } }
     action leave(self) -> State { require self.n == 1; any { self, State { n: 2 } } }
     action run(self) -> State { any { self.turn(), self.leave(), self } }
     action restart(self) -> State {
@@ -33,6 +34,11 @@ model base {
 model missed { ..base; properties = [State::strong]; }
 model direct { ..base; properties = [strongly_fair(State::leave)]; }
 model enough { ..missed; fairness = [strongly_fair(State::leave)]; }
+model mixed {
+    ..enough;
+    fairness = [weakly_fair(State::turn), strongly_fair(State::leave)];
+    properties = [weakly_fair(State::first), State::strong];
+}
 model parked { ..base; fairness = []; properties = [weakly_fair(State::leave)]; }
 model again { ..enough; next = State::restart; }
 model missed_restart { ..missed; next = State::restart; }
@@ -52,6 +58,10 @@ model counted { ..base; properties = [strongly_fair(State::turn)]; }
     for model in ("base", "enough"):
         full = compare(model, "verified-full")
         assert [p["open"] for p in full["behavior"]["properties"]] == [False], full
+    # first disables itself but leaves turn enabled. Only independent weak expansion
+    # can prove that request. The strong request needs the finishing action.
+    mixed = compare("mixed", "verified-full")
+    assert [p["open"] for p in mixed["behavior"]["properties"]] == [False, False], mixed
     # No assumption forces a move from 1. A self result does not count as taking the action.
     parked = compare("parked", "refuted", "property 1")
     assert parked["failure"] == broken(3), parked

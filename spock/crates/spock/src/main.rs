@@ -395,8 +395,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     #[cfg(feature = "experimental-compat-profile")]
     eprintln!(
-        "warning: experimental upstream-compatible profile; struct patterns in `let` are admitted \
-         and execution under it is unverified"
+        "warning: experimental upstream-compatible profile; struct patterns in `let`, generic functions \
+         and ghost fields are admitted. Execution is unverified"
     );
     match cli.command {
         Some(Command::Init(args)) => init_cmd::run(args),
@@ -799,6 +799,20 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     if let Some(path) = &args.ir_json {
         return certificate::ir_json(&program, path);
     }
+    let refuse = |message: &str| {
+        if suite.json {
+            println!("{}", json::spec_error(spec, Some(&program.model.name), message, None));
+        }
+        eprintln!("{message}");
+        ExitCode::from(SPEC_ERROR)
+    };
+    #[cfg(feature = "experimental-history-goals")]
+    let searches_history = args.cover.contains(&Cover::History);
+    #[cfg(not(feature = "experimental-history-goals"))]
+    let searches_history = false;
+    if !searches_history && let Some(message) = spock_report::cover_refusal(&program) {
+        return refuse(message);
+    }
     let max_memory_bytes = match check_memory_limit(args.max_memory.as_deref(), suite.json) {
         Ok(limit) => limit,
         Err(exit) => return exit,
@@ -843,13 +857,8 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
             return cover_walks::run(spec, &source, &program, &options, &cover, &walks, out);
         }
     }
-    // Unlike IR export and sampled walks, each remaining mode prints a model verdict.
-    if let Some(message) = suite::run::setting_refusal(&program) {
-        if suite.json {
-            println!("{}", json::spec_error(spec, Some(&program.model.name), message, None));
-        }
-        eprintln!("{message}");
-        return ExitCode::from(SPEC_ERROR);
+    if let Some(message) = suite::run::view_refusal(&program) {
+        return refuse(message);
     }
     if let Some(path) = &args.certificate {
         return certificate::run(spec, &source, &program, &options, args.refinement, path);
