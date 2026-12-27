@@ -97,6 +97,52 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn record_map_updates_can_fail_only_with_different_values_and_a_nonempty_set() {
+    let source = r#"
+type Key;
+const FIRST: Key;
+struct Item { flag: Bool }
+struct State { items: Map<Key, Item>, pending: Set<Item>, marked: Bool }
+impl State {
+    action init() -> State {
+        State {
+            items: { k -> Item { flag: k == FIRST } for k: Key },
+            pending: {Item { flag: true }},
+            marked: false,
+        }
+    }
+    action mark(self) -> State {
+        require !self.pending.is_empty();
+        require exists x: Key, y: Key { self.items[x].flag != self.items[y].flag };
+        Self { ..self, marked: true }
+    }
+    fn has_work(self) -> Bool { !self.pending.is_empty() }
+    fn unmarked(self) -> Bool { !self.marked }
+}
+model good {
+    type Key = {a, b};
+    const FIRST = a;
+    init = State::init;
+    next = State::mark;
+    invariants = [State::has_work];
+    deadlock = false;
+}
+model wrong { ..good; invariants = [State::has_work, State::unmarked]; }
+"#;
+    let opts = ProveOptions { no_cache: true, ..Default::default() };
+    let good = prove(&load_inline(source, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = prove(&load_inline(source, Some("wrong")), &opts);
+    assert!(
+        matches!(&bad.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::unmarked")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn proves_ewd840_safety_and_refinement() {
     let program = load_spec("ewd840.spock", Some("ring_of_3"));
     let report = prove(&program, &ProveOptions::default());

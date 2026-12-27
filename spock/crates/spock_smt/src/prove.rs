@@ -2256,7 +2256,9 @@ fn check_restarting<'t>(
 
 /// Restrict a counterexample search to sets of records that agree on
 /// their payload. Give a record with an atom key one entry per key and
-/// other records a singleton. No cardinality bound transfers to a proof.
+/// other records a singleton. For records stored in atom-keyed maps,
+/// try a shared record at every key and leave separate record sets
+/// empty. No cardinality bound transfers to a proof.
 fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
     use spock_ir::{Type, TypeDefKind};
 
@@ -2264,6 +2266,14 @@ fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
     let TypeDefKind::Struct(fields) = &p.types[p.state.index()].kind else { return None };
     let mut out = Source::default();
     let mut members = Vec::with_capacity(fields.len());
+    let record_maps = fields.iter().any(|field| {
+        let Type::Map(key, val) = p.tys[field.ty.index()] else { return false };
+        let (Type::Def(k), Type::Def(v)) = (&p.tys[key.index()], &p.tys[val.index()]) else {
+            return false;
+        };
+        matches!(p.types[k.index()].kind, TypeDefKind::Atoms(_))
+            && matches!(p.types[v.index()].kind, TypeDefKind::Struct(_))
+    });
     let mut keyed = false;
     for (i, field) in fields.iter().enumerate() {
         if let Type::Set(elem) = p.tys[field.ty.index()]
@@ -2272,6 +2282,10 @@ fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
             && !parts.is_empty()
         {
             let mut set = format!("((as const {}) false)", enc.sort(field.ty));
+            if record_maps {
+                members.push(set);
+                continue;
+            }
             let (prefixes, payload) = if let Some((first, rest)) = parts.split_first()
                 && let Type::Def(key) = p.tys[first.ty.index()]
                 && let TypeDefKind::Atoms(atoms) = &p.types[key.index()].kind
@@ -2308,7 +2322,7 @@ fn uniform_record_witness(enc: &Encoded<'_>) -> Option<String> {
             members.push(format!("full_{i}"));
         }
     }
-    if !keyed {
+    if !keyed && !record_maps {
         return None;
     }
     writeln!(out, "(assert (= s_cur (mk_T_{} {})))", p.state.0, members.join(" "));
@@ -2793,6 +2807,45 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
         let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
         tasks.retain(|task| task.label == "State::phase2a preserves State::inv3#2");
+        assert_eq!(tasks.len(), 1);
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &ProveProgress::new(&Silent),
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("solver pool");
+        for (task, result) in tasks.iter().zip(results) {
+            let VcResult::Failed(failure) = result else {
+                panic!("{}: {:?}", task.label, result.progress_outcome());
+            };
+            assert_eq!(failure.kind, ObligationKind::StepInductive);
+            assert!(failure.cti.pre.is_some() && failure.cti.post.is_some(), "{failure:#?}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn moving_beyond_a_riders_floor_breaks_the_direction_invariant() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/elevator.spock");
+        let source = std::fs::read_to_string(path).expect("read Elevator");
+        let program = spock_types::load_all(path, &source, Some("safety_large")).expect("Elevator");
+        let options = ProveOptions {
+            timeout: Duration::from_millis(900),
+            no_cache: true,
+            workers: 2,
+            ..Default::default()
+        };
+        let enc = encode_for(&program, options.solver).expect("encodes");
+        let assumptions = assumptions_smt(&enc);
+        let (domains, _) = prove_total_maps(&enc, &assumptions, None, &options).expect("domains");
+        let Plan { mut tasks, .. } = build_tasks(&enc, &domains, Scope::Full);
+        tasks.retain(|task| {
+            task.label == "State::move_elevator preserves State::safety_invariant#2"
+        });
         assert_eq!(tasks.len(), 1);
         let results = solve_tasks(
             &enc,
