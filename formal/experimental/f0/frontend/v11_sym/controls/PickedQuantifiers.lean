@@ -41,6 +41,9 @@ def main (args : List String) : IO Unit := do
     | throw (.userError "present row missing or reordered")
   let some [.val (.bool true), .val (.bool true)] := rows.elems (c.fix 0 (.bool false))
     | throw (.userError "absent row retained")
+  let sparse := Sv.pick [.lit false, .lit false, .cell 0] [bool true, bool true, bool false]
+  unless (sparse.elems c).isNone do throw (.userError "absent rows hid an undecided tail")
+  let some [] := sparse.elems (c.fix 0 (.bool false)) | throw (.userError "retained an absent row")
   let marked : Cube := ⟨[.fin [.bool false], .fin [.bool true], .mark 0 [.bool false]], []⟩
   let mixed := Sv.pick [.cell 1, .cell 2, .cell 0, .cell 0, .any [0, 1]]
     ([1, 2, 3, 4, 5].map fun i => .val (.int i))
