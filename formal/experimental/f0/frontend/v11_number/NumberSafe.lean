@@ -72,6 +72,29 @@ def startCheck (l : Lifted) (h : Hint) (lo hi : Int) (frames : List Frame) (cert
     (decided (tables l.wrapped.base.prog h) frames 0 frames.length && (frames.all (Frame.placed h) &&
       startRun l h lo hi frames cert subs))
 
+/-- The upper endpoint, a witness and the proof about *all* starts on this interval.
+The first lower endpoint comes from the request. Each following one is forced. -/
+abbrev StartPiece := Int × List Pick × Cert Landing × Subs Landing
+
+def startChecks (l : Lifted) (h : Hint) (hi : Int) (frames : List Frame) : Int → List StartPiece → Bool
+  | lo, [] => decide (hi < lo)
+  | lo, (last, pick, cert, subs) :: rest =>
+    decide (lo ≤ last ∧ last ≤ hi) && (startCheck l h lo last frames cert subs pick &&
+      startChecks l h hi frames (last + 1) rest)
+
+/-- For each requested number we can apply the original start theorem on a checked interval containing it. -/
+theorem starts_cover {l h hi frames n} (high : n ≤ hi) : ∀ {lo pieces}, lo ≤ n →
+    startChecks l h hi frames lo pieces = true →
+    ∃ a b cert subs pick, a ≤ n ∧ n ≤ b ∧ startCheck l h a b frames cert subs pick = true
+  | _, [], low, ok => by
+    simp only [startChecks, decide_eq_true_eq] at ok
+    omega
+  | lo, (last, pick, cert, subs) :: _, low, ok => by
+    simp only [startChecks, Bool.and_eq_true] at ok
+    by_cases atMost : n ≤ last
+    · exact ⟨lo, last, cert, subs, pick, low, atMost, ok.2.1⟩
+    · exact starts_cover high (by omega : last + 1 ≤ n) ok.2.2
+
 /-- The program starts, and nothing that it reaches fails. -/
 def SafeFrom (p : Program) (init : Nat) : Prop :=
   ∃ vs, run p.prog budget [] (.call init []) = .done vs false ∧ vs ≠ [] ∧

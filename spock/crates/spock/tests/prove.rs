@@ -921,3 +921,64 @@ model child { ..base; }
     assert!(row["result"]["failed"].as_u64().unwrap() > 0);
     assert_eq!(std::fs::read_to_string(&spec).unwrap(), text);
 }
+
+#[cfg(feature = "experimental-source-certificate")]
+#[test]
+fn explicit_smt_requires_a_proof_even_without_a_vary_flag() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let spec = write_spec(
+        &dir,
+        "expected.spock",
+        r#"
+const START: Int;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: START } }
+    action next(self) -> State { self }
+    fn nonzero(self) -> Bool { self.x != 0 }
+}
+model open {
+    init = State::init;
+    next = State::next;
+    invariants = [State::nonzero];
+    deadlock = false;
+    expect = invariant(State::nonzero);
+}
+model fixed { ..open; const START = 0; }
+model safe { ..open; const START = 1; }
+"#,
+    );
+    let run = |model: &str, args: &[&str], code: i32| {
+        let out = spock()
+            .args(["prove", "--local", "--json", "--no-cache", &spec, "--model", model])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{model} {args:?} {out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    // Plain suite grading still matches an expected initiation failure.
+    run("fixed", &[], 0);
+    let smt = ["--backend", "smt"];
+    for model in ["fixed", "open"] {
+        let row = run(model, &smt, 15);
+        assert_eq!(row["status"], "incomplete");
+        assert!(row["proved_scope"].is_null());
+        assert_eq!(row["backend"], "smt");
+        assert_eq!(row["corpus_credit"], false);
+        assert!(row["result"]["failed"].as_u64().unwrap() > 0);
+        if model == "open" {
+            assert_eq!(row["scope"], "range");
+            assert_eq!(row["varying"][0]["name"], "START");
+        } else {
+            assert_eq!(row["scope"], "instance");
+            assert_eq!(row["fixed"]["START"], "0");
+        }
+    }
+    let safe = run("safe", &smt, 0);
+    assert_eq!(safe["proved_scope"], "instance");
+    assert_eq!(safe["checked"], safe["requested"]);
+}

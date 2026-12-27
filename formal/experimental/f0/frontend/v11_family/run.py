@@ -503,14 +503,63 @@ def asked(family: Family, request: Request) -> None:
     print(f"safe     {label}, {method(ran)}, {how}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
+def assumption_controls(family: Family) -> None:
+    """Both tests pass at the source and marker sizes. Only one holds for a singleton."""
+    text = (HERE / "controls/plain.spock").read_text()
+    for name, condition in (("populatedDomain", "!{x for x: RM}.is_empty()"), ("needsTwo", "{x for x: RM}.len() >= 2")):
+        family.edited(name, text, [
+            ("struct State", f"fn enough() -> Bool {{ {condition} }}\n\nstruct State"),
+            ("    init =", "    assumptions = [enough];\n    init ="),
+        ])
+    family.proved("Populated", family.read("populatedDomain", "three", "RM"), ["populatedDomain.reads"])
+    witness = family.compile("Singleton", HEADER + """
+open Surface FamilyStatementV11
+def needsTwo : Graph := inputGraph% "needsTwo.json"
+example : (readC needsTwo "three").toOption.isSome = true := rfl
+example : fresh needsTwo "RM" [⟨"free", default⟩] = true := rfl
+example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three" =
+    .error (.stop (.assumptionFalse 0)) := rfl
+""")
+    need(witness.code == 0, witness.log[:2000])
+    family.refused("NeedsTwo", family.read("needsTwo", "three", "RM"), "(kernel) application type mismatch")
+
+
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
+    family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
+    family.refused("CacheCollision", family.read("cache", "two_procs", "Adr"),
+                   "fresh Adr atom Rd at size 1 fails with modules: ambiguous name Rd")
+    family.graph("entry", HERE / "controls/entry.spock")
+    entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
+    need(entry.code == 0, entry.log[:4000])
     # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
     # Check the reader's conditional result, leaving safety as a hypothesis.
     family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))
     text = family.read("voucher", "three_vouchers", "Voucher")
     family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
                   [f"voucher.{p}" for p in READ])
+    # Temporal built-ins must stay unshadowed for every fresh list of clients.
+    family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
+    family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
+                  [f"allocator.{p}" for p in READ])
+    # Returning a kernel type error here used to hide the binder budget.
+    # The same model just proved above has Set<Resource> fields when Client varies.
+    family.refused("AllocatorSets", family.read("allocator", "three_clients", "Resource"),
+                   "Set<Resource> binder exceeds the binder budget")
+    family.proved("AllocatorBudget", """
+open Surface FamilyStatementV11
+def sourceGraph : Graph := inputGraph% "allocator.json"
+def resources : List Ident := (List.range 21).map fun i => ⟨"fresh" ++ toString i, default⟩
+theorem noFamily (scope ks pending dl) :
+    ¬ FamilyClaim sourceGraph "three_clients" "Resource" scope ks pending dl := by
+  have free : fresh sourceGraph "Resource" resources = true := rfl
+  have blocked : readC (withAtoms sourceGraph "three_clients" "Resource" resources) "three_clients" =
+      .error (.gap (.frame "binder budget")) := rfl
+  intro h
+  obtain ⟨_, _, _, c, ⟨load, _⟩, _⟩ := h.every 21 (by decide) resources rfl free
+  rw [blocked] at load
+  contradiction
+""", ["noFamily"])
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
@@ -528,6 +577,20 @@ def linker_controls(family: Family) -> None:
             edits += [("    fn known", "    fn identity(self) -> State { self }\n    fn known"),
                       ("    deadlock", "    refines = [main via State::identity];\n    deadlock")]
         family.edited(name, text, edits)
+    # The same binding stays fixed when RM varies and loses its referent when Site varies.
+    family.edited("fixed", text, [
+        ("type RM;", "type RM;\ntype Site;\nconst HOME: Site;"),
+        ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    type Site = {east, west};\n    const HOME = west;"),
+        ("rm -> false", "rm -> HOME != HOME"),
+    ])
+    family.edited("chosen", text, [
+        ("type RM;", "type RM;\nconst FIRST: RM = choose p: RM { true };"),
+        ("rm -> false", "rm -> FIRST != FIRST"),
+    ])
+    family.edited("sized", text, [
+        ("type RM;", "type RM;\nconst SIZE: Int = { p for p: RM }.len();"),
+        ("rm -> false", "rm -> SIZE == 3"),
+    ])
     family.proved("RefinedRead", family.read("refined", "three", "RM"), [f"refined.{p}" for p in READ])
     checks = family.compile("Free", HEADER + """
 open Surface FamilyStatementV11
@@ -535,6 +598,7 @@ def linked : Graph := inputGraph% "linked.json"
 example : fresh linked "RM" [⟨"main", default⟩] = false := rfl
 example : fresh linked "RM" [⟨"three", default⟩] = false := rfl
 example : fresh linked "RM" [⟨"Off", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"leads_to", default⟩] = false := rfl
 example : prepare (withAtoms linked "three" "RM" [⟨"main", default⟩]) "three" = .error "modules: ambiguous atom" := rfl
 def imported : Graph := inputGraph% "imports.json"
 example : fresh imported "Proc" [⟨"reachable", default⟩] = false := rfl
@@ -550,10 +614,15 @@ example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
 example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
 """)
     need(checks.code == 0, checks.log[:2000])
-    for name in ("linked", "shared"):
+    family.refused("Moving", family.read("fixed", "three", "Site"), "environment: renaming Site atom west to")
+    family.refused("Sized", family.read("sized", "three", "RM"), "constants: bindings change when resizing RM")
+    for name in ("linked", "shared", "fixed", "chosen"):
         family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
                       [f"{name}.every", f"{name}.source"])
-    family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
+    family.refused("Dependent", family.read("dependent", "three", "RM"), "renaming RM atom r1 to ")
+    # An unresolved name in the original graph is not caused by varying the domain.
+    family.changed("unbound", (family.out / "dependent.spock").read_text(), "const LEADER = r1;", "const LEADER = typo;")
+    family.refused("Unbound", family.read("unbound", "three", "RM"), "admission: modules: unresolved name typo")
 
 
 def main() -> None:
@@ -606,6 +675,7 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
+    assumption_controls(family)
     linker_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
@@ -643,7 +713,7 @@ def main() -> None:
     print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
-    family.refused("Sized", family.read("sized", "three", kind), "(kernel) application type mismatch")
+    family.refused("Sized", family.read("sized", "three", kind), "cannot establish constant bindings")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")
