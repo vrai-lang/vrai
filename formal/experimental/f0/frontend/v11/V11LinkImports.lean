@@ -21,7 +21,8 @@ Nothing else changes: no expression is evaluated, and no span moves. `Flat` says
 entry which file and which place it comes from, so an occurrence of the source is a file, a place and a span.
 
 - One struct may handle two effects. Then the model has one copy of the struct for each of them, with the `impl` of
-  that effect alone. So an operation is found by its effect, its handler and its name, and an instance of one
+  that effect alone. Local effects can share the same implementation if their operations agree.
+  So an operation is found by its effect, its handler and its name, and an instance of one
   effect is never one of the other. The state of a handler has the same fields in each copy, and nothing outside a
   handler can tell the copies apart, because nothing outside may name one.
 
@@ -209,6 +210,15 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
         if binding then
           fresh x
           return (.mk k a, [x.text])
+        -- An arm can name a constructor of the scrutinee without importing it.
+        -- Keep the owner explicit so a mismatch cannot turn into a binder.
+        if x.text.toList.head?.any Char.isUpper && x.text != "None" &&
+            !s.locals.contains x.text && (Link.find s.scope.visible x.text).isNone then
+          if let [c] := s.ctors.filter (·.key == x.text) then
+            if let some owner := c.owner then
+              let ty := { x with text := ← s.flat owner }
+              let ctor := { x with text := ← s.flat c.target }
+              return (.mk (.path { p with segments := [ty, ctor] }) a, [])
         if let some c ← s.ctor? x then return (.mk (.path { p with segments := [c] }) a, [])
         if s.builtin values x.text then return (.mk k a, [])
         if x.text.toList.head?.any Char.isLower then return (.mk k a, [x.text])
@@ -627,6 +637,20 @@ def Flat.sound (n : Flat) (g : Graph) (m : String) : Bool := match n.graph.files
       | _, _ => false
   | _ => false
 
+/-- Rust lifts local effects before looking up operations on the handler. A single
+implementation can supply several effects with the same operations. Keep each
+copy separate and let Handle.conforms check its signatures against that effect. -/
+private def sharedOperations (items : List Item) (handler source dest : String) : Bool := Id.run do
+  let [i] := (items.filterMap fun
+    | .impl i => if i.ty.text == handler && i.traitPath.isSome then some i else none
+    | _ => none) | return false
+  let effect := fun name => (Handle.traitsOf items).find? fun t =>
+    t.name.text == name && t.keyword == .effect && t.typeParams.isEmpty
+  let some src := effect source | return false
+  let some dst := effect dest | return false
+  return i.traitArgs.isEmpty && src.items.length == dst.items.length &&
+    src.items.all fun a => dst.items.any fun b => a.name.text == b.name.text
+
 /-- The walk over all files. -/
 def build (g : Graph) (m : String) : Check Flat := do
   ensure (!g.files.any (·.ast.items.any fun | .test _ | .interface _ => true | _ => false)) "a test or an interface"
@@ -738,9 +762,18 @@ def build (g : Graph) (m : String) : Check Flat := do
           let plain ← implItem s x
           let cs ← copied (target x.ty)
           match plain.traitPath with
-          -- An operation goes to the copy for its effect, and nowhere else.
+          -- Distinct implementations stay with the effect that declared them.
           | some p => match cs.find? fun (c, _) => texts p == [c.effect] with
-            | some (_, s) => do pure [.impl (← implItem s x)]
+            | some (own, ownEnv) => do
+              let mut impls := [Item.impl (← implItem ownEnv x)]
+              if g.files.length == 1 then
+                for (other, copy) in cs do
+                  if other.effect != own.effect &&
+                      sharedOperations f.ast.items x.ty.text own.effect other.effect then
+                    let cloned ← implItem copy x
+                    let path := { p with segments := p.segments.map fun id => { id with text := other.effect } }
+                    impls := impls ++ [.impl { cloned with traitPath := some path }]
+              pure impls
             | none => pure [.impl plain]
           | none => do pure (.impl plain :: (← cs.mapM fun (_, s) => .impl <$> implItem s x))
         | .fn f => do pure [.fn (← function s false f)]

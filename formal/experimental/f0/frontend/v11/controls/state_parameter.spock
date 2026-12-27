@@ -1,0 +1,26 @@
+struct State { x: Int }
+struct Other { x: Int }
+
+impl State {
+    action start() -> State { State { x: 0 } }
+    action step(self) -> State {
+        require self.x < 2;
+        State { x: self.x + 1 }
+    }
+    fn done(last: State) -> Bool { last.x == 2 }
+    fn bounded(s: State) -> Bool { s.x <= 2 }
+    fn smaller(s: State) -> Bool { s.x < 2 }
+}
+
+model bounded {
+    init = State::start;
+    next = State::step;
+    invariants = [State::bounded];
+    terminal = State::done;
+    deadlock = true;
+}
+
+model too_small {
+    ..bounded;
+    invariants = [State::smaller];
+}

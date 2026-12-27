@@ -27,6 +27,15 @@ impl Timer {
     fn finishes() -> Temporal {
         !Timer::stopped ==> eventually(fn(t: Timer) { t.left == 0 })
     }
+
+    // The first local slot means "running" here and "parked" in the next property.
+    fn active() -> Temporal {
+        (fn(t: Timer) { !t.stopped() }) ==> eventually(fn(t: Timer) { t.left == 0 })
+    }
+
+    fn responds() -> Temporal {
+        leads_to(!(fn(t: Timer) { t.parked }), fn(t: Timer) { t.left == 0 })
+    }
 }
 
 model holds {
@@ -41,4 +50,14 @@ model holds {
 model escaping {
     ..holds;
     next = Timer::pause;
+}
+
+model inline {
+    ..holds;
+    properties = [Timer::active, Timer::responds];
+}
+
+model interrupted {
+    ..escaping;
+    properties = [Timer::responds];
 }

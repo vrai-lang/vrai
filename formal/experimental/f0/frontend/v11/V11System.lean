@@ -54,7 +54,90 @@ theorem coverageOf_eq (c : F0.Canonical.Context) : coverageOf c.plan = c.coverag
 
 /-! ## The environment -/
 
+/-! A model can choose a concrete state in its endpoints. Model composition has
+already selected one model, so its receiver has one instantiation. Reuse the
+linker's scoped walk for the fields, signatures and local type annotations. -/
+namespace StateRoot
+
+private def names (ts : List TypeExpr) : Option (List String) :=
+  ts.mapM fun
+    | .mk (.path ⟨[x], _⟩ []) _ => some x.text
+    | _ => none
+
+private def receiver (es : List ModelEntry) : Option (String × List String) := do
+  let (.mk (.genericPath ⟨[o], _⟩ ts (some _)) _, _) ← SourceSem.setting es "init" | none
+  guard (!ts.isEmpty)
+  return (o.text, ← names ts)
+
+/-- Only strip the type arguments from references to the same concrete receiver.
+A mismatched path stays unreadable by the ordinary endpoint reader. -/
+private def value (owner : String) (args : List String) (key : String) (e : Expr) : Expr :=
+  let member := fun (e : Expr) => match e with
+    | Expr.mk (.genericPath ⟨[o], _⟩ ts (some f)) s =>
+      if o.text == owner && names ts == some args then .mk (.path ⟨[o, f], s⟩) s else e
+    | _ => e
+  if key == "invariants" then
+    match e with
+    | .mk (.seq xs) pos => .mk (.seq (xs.map member)) pos
+    | _ => member e
+  else if ["init", "next", "terminal"].contains key then member e
+  else e
+
+def entries (es : List ModelEntry) : List ModelEntry :=
+  match receiver es with
+  | none => es
+  | some (owner, args) => es.map fun
+    | .set k e s => .set k (value owner args k.text e) s
+    | e => e
+
+theorem source_setting {es k v s} (h : ModelEntry.set k v s ∈ entries es) :
+    ∃ e, ModelEntry.set k e s ∈ es := by
+  unfold entries at h
+  split at h
+  · exact ⟨_, h⟩
+  · obtain ⟨x, mem, eq⟩ := List.mem_map.mp h
+    cases x <;> cases eq
+    exact ⟨_, mem⟩
+
+private def bind (scope : F0.Modules.Scope) (params : List Ident) (args : List String) :
+    Except String F0.Modules.Scope := do
+  let ps := params.map (·.text)
+  unless ps.length == args.length && distinct ps && ps.all (fun p =>
+      p != "Self" && !builtinTypes.contains p && !scope.visible.any (·.key == p)) do
+    throw "state type parameters"
+  let bound := (ps.zip args).map fun (p, a) => ({ key := p, kind := .ty, target := a } : F0.Modules.Symbol)
+  return { scope with visible := bound ++ scope.visible }
+
+def items (all : List Item) : Except String (List Item) := do
+  let [model] := all.filterMap (fun | .model x => some x | _ => none) | return all
+  let some (owner, args) := receiver model.entries | return all
+  let [st] := all.filterMap (fun
+    | .struct s => if s.name.text == owner then some s else none
+    | _ => none) | throw "generic state"
+  let [impl] := all.filterMap (fun
+    | .impl i => if i.ty.text == owner then some i else none
+    | _ => none) | throw "generic state impl"
+  unless names impl.tyArgs == some (impl.typeParams.map (·.text)) do throw "state impl parameters"
+  let headers : List Item := all.map fun
+    | .struct s => if s.name.text == owner then Item.struct { s with typeParams := [] } else .struct s
+    | .impl i => if i.ty.text == owner then .impl { i with typeParams := [], tyArgs := [] } else .impl i
+    | i => i
+  let unit ← Link.describe ⟨"", none, ⟨headers⟩⟩ true
+  let scope ← Link.scope [unit] unit
+  unless args.all (fun a => builtinTypes.contains a || scope.visible.any (fun x => x.key == a && x.kind == .ty)) do
+    throw "unknown state argument"
+  let fields ← Link.fieldDecls (← bind scope st.typeParams args) st.fields
+  let localScope ← bind { scope with receiver := some owner } impl.typeParams args
+  let methods ← impl.items.mapM (Link.function localScope)
+  return headers.map fun
+    | .struct s => if s.name.text == owner then .struct { s with fields } else .struct s
+    | .impl i => if i.ty.text == owner then .impl { i with items := methods } else .impl i
+    | i => i
+
+end StateRoot
+
 def declsOf (items : List Item) (es : List ModelEntry) : M (List (String × Decl)) := do
+  let .ok items := StateRoot.items items | throw (.frame "generic state")
   let rows ← items.mapM fun
     | .struct ⟨n, [], fs, _, _⟩ => pure [(n.text, Decl.struct fs)]
     | .type ⟨n, [], .variant cs, _⟩ => pure [(n.text, Decl.variant cs)]
@@ -72,7 +155,8 @@ def callablesOf (action : Bool) (items : List Item) : List Callable :=
   let want := fun (f : FnItem) => match f.kind with
     | .action => action
     | .fn => !action
-  items.flatMap fun
+  -- declsOf rejects an invalid receiver before the table can be used.
+  ((StateRoot.items items).toOption.getD []).flatMap fun
     | .impl i => if i.traitPath.isNone && i.typeParams.isEmpty && i.tyArgs.isEmpty then
         (i.items.filter want).map (⟨i.ty.text, ·⟩) else []
     | .struct s => if !action && s.typeParams.isEmpty then
@@ -152,8 +236,18 @@ def constPass (env : Env) : List Given → List Given → Load (Env × List Give
       if env.waiting.contains x then constPass env rest (g :: later) else .gap (.name x)
     | .error w => .gap w
 
+/-- A call in a range type is evaluated like an integer constant, with no
+locals from the function that contains the type. A fault is a loading gap. -/
+def withBoundCalls (env : Env) : Env :=
+  { env with boundCall := fun decls e => do
+      match ← closed { env with decls } .int e with
+      | .ok (.int n) => pure n
+      | .ok _ => throw (.frame "range bound type")
+      | .fault => throw (.frame "range bound fault")
+      | .gap why => throw why }
+
 def constants : Nat → Env → List Given → Load Env
-  | _, env, [] => pure env
+  | _, env, [] => pure (withBoundCalls env)
   | 0, _, g :: _ => .gap (.name g.name)
   | n + 1, env, gs => do
     let (env, rest) ← constPass env gs []
@@ -195,8 +289,16 @@ def defsOf (env : Env) : M Defs := do
 def functionNamed (env : Env) (owner name : String) : M Nat :=
   match callable env.funcs owner name with
   | some (i, f) => do
-    unless f.params.isEmpty && f.selfParam.isSome == (owner != "") do
-      throw (.frame "predicate signature")
+    -- Rust counts the state once, whether written as self or a named parameter.
+    match f.params with
+    | [] =>
+      unless f.selfParam.isSome == (owner != "") do throw (.frame "predicate signature")
+    | [.mk _ t _] =>
+      unless owner != "" && f.selfParam.isNone do throw (.frame "predicate signature")
+      let some d := declAt env owner | throw (.name owner)
+      unless sameTy depth (← typeOf { env with owner } depth t) (.data d) do
+        throw (.frame "predicate signature")
+    | _ => throw (.frame "predicate signature")
     match ← result env owner f with
     | .bool => pure i
     | _ => throw (.frame "predicate signature")
@@ -283,13 +385,30 @@ def environment (items : List Item) (es : List ModelEntry) : Load (List Given ×
 
 /-- The entries that the loader reads. Refinement requests are read from the plan. -/
 def entriesOf (model : ModelItem) : List ModelEntry :=
-  model.entries.filter fun | .refines .. => false | _ => true
+  StateRoot.entries (model.entries.filter fun | .refines .. => false | _ => true)
 
 /-- A `test` tells a driver how to run a model against an implementation. It is no declaration that a
 model could use, and no setting of one. -/
 def isTest : Item → Bool
   | .test _ => true
   | _ => false
+
+private def namedState (env : Env) (owner : String) (f : FnItem) : Bool :=
+  match f.selfParam, f.params, declAt env owner with
+  | none, [.mk _ t _], some d =>
+    (typeOf { env with owner } depth t).toOption.any (sameTy depth (.data d))
+  | _, _, _ => false
+
+/-- The next action takes the state once, either as self or as its sole
+named parameter. The compiler binds either form at the same position. -/
+def stateAction (env : Env) (es : List ModelEntry) (key : String) : Load (String × Nat × Bool) :=
+  Load.of <| do
+    let some (e, _) := SourceSem.setting es key | throw (.frame key)
+    let some (o, a) := SourceSem.pair e | throw (.frame key)
+    let some (i, f) := callable env.acts o.text a.text | throw (.name a.text)
+    let named := key == "next" && namedState env o.text f
+    unless f.params.isEmpty || named do throw (.frame "action signature")
+    pure (o.text, i, f.selfParam.isSome || named)
 
 /-- Load a model, and compile further predicates of its state into the same function table. The
 result gives their indices in order. `extra` has the constraints a model lists, by kind and name. -/
@@ -305,14 +424,8 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   let (gs, env) ← environment items es
   let defs ← Load.of (defsOf env)
   constBounds defs gs env.consts
-  let action := fun (key : String) => Load.of <| do
-    let some (e, _) := SourceSem.setting es key | throw (.frame key)
-    let some (o, a) := SourceSem.pair e | throw (.frame key)
-    let some (i, f) := callable env.acts o.text a.text | throw (.name a.text)
-    unless f.params.isEmpty do throw (.frame "action signature")
-    pure (o.text, i, f.selfParam.isSome)
-  let (owner, init, false) ← action "init" | .gap (.frame "init signature")
-  let (owner', next, true) ← action "next" | .gap (.frame "next signature")
+  let (owner, init, false) ← stateAction env es "init" | .gap (.frame "init signature")
+  let (owner', next, true) ← stateAction env es "next" | .gap (.frame "next signature")
   if owner != owner' then .gap (.frame "init and next owners") else
   let some d := declAt env owner | .gap (.name owner)
   let .struct _ ← Load.of (decl env d) | .gap (.frame "state type")

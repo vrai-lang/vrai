@@ -218,6 +218,16 @@ def stateType (g : Graph) (m : String) : Except String (Env × Ty) := do
   let some d := declAt env owner.text | throw "state"
   pure (env, .data d)
 
+/-- Skeleton names follow fields from the root state. Keep the original path for
+nested cells and point to the declaration of the field that contains them. -/
+private def fieldFailure (g : Graph) (env : Env) (t : Ty) (reason : String) : Option String := do
+  let [file] := g.files | none
+  let .data d := t | none
+  let (owner, .struct fields) ← env.decls[d]? | none
+  let rest ← reason.dropPrefix? "no skeleton for s."
+  let field ← fields.find? (fun f => f.name.text == (rest.takeWhile fun c => c != '.' && c != '[').toString)
+  return s!"{reason}, field {owner}.{field.name.text} at {file.path} byte {field.span.lo}"
+
 /-- Candidate values by field position for types that cannot be listed.
 The shape is still an invariant to prove at every start and successor. -/
 abbrev Domains := List (List Nat × List V)
@@ -3236,6 +3246,12 @@ def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
   | .ok c => pure { c with base := { c.base with starts := [] } }
   | .error (.admission w) => throw (.userError s!"admission: {w}")
+  | .error (.gap (.construct what span)) =>
+    -- A construct span carries no file identity when there are imports.
+    let site := match g.files with
+      | [file] => s!"{file.path} bytes {span.lo}..{span.hi}"
+      | _ => s!"bytes {span.lo}..{span.hi}"
+    throw (.userError s!"the model {m} does not load: {what} at {site}")
   | .error _ => throw (.userError "the model does not load")
 
 def Options.read (o : Options) (text : String) : Except String Options := do
@@ -3399,6 +3415,35 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
     pure rs
   | some _, .error e => throw (.userError e)
 
+/-- Locate the action selected by the original model, before names are rewritten. A spec
+reference locates the selection in the entry file, even when its actions live elsewhere. -/
+private def actionSite (g : Graph) (model key : String) : Option String := do
+  let file ← g.files.find? (·.path == g.entry)
+  let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+  let selected ← models.find? (·.name.text == model)
+  let entries ← (F0.Modules.inherited models selected models.length).toOption
+  if let some (.mk (.path p) _, span) := SourceSem.setting entries key then
+    let name := String.intercalate "::" (p.segments.map (·.text))
+    return s!"{key} = {name} at {file.path} byte {span.lo}"
+  let .spec p span ← entries.find? (· matches .spec ..) | none
+  let name := String.intercalate "::" (p.segments.map (·.text))
+  return s!"{key} from spec {name} at {file.path} byte {span.lo}"
+
+/-- Only annotate the exception that corresponds to this branch. A lost predicate has
+its own location in the hint and the report remains the input to the proposer. -/
+private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.Error) : Option String := do
+  let .userError msg := e | none
+  let phase ← (branch.getObjValAs? String "phase").toOption
+  let what ← (branch.getObjValAs? String "obligation").toOption
+  guard (msg.startsWith (what ++ "\n") && (branch.getObjVal? "predicate").toOption == some .null)
+  let (label, key) ← match phase with
+    | "start" => some ("start", "init")
+    | "step" => some ("step", "next")
+    | "own" => if what == "a deadlock" then some ("successor", "next") else none
+    | _ => none
+  let site ← actionSite g model key
+  return s!"{what} in the {label} obligation, {site}{msg.drop what.length}"
+
 private def writeAttempt (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json)))
     (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
@@ -3407,10 +3452,11 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
+  let (env, t) ← IO.ofExcept (stateType g model)
   let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
+  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
     | .ok r => pure r
-    | .error e => throw (.userError e)
+    | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
   let h := adjust h
   let sources := fun () => splitSources c.base q.base h places
@@ -3443,12 +3489,35 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
            guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
-  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
+  -- A killed process cannot write a failure report. Flush each announcement before the
+  -- work it describes. The model itself is the location for obligations with no single action.
+  let site : Option (String → String) := do
+    let file ← g.files.find? (·.path == g.entry)
+    let models := file.ast.items.filterMap fun | .model m => some m | _ => none
+    let selected ← models.find? (·.name.text == model)
+    let es := (F0.Modules.inherited models selected models.length).toOption.getD []
+    return fun phase =>
+      let (label, key) := match phase with
+        | "start" => ("start", "init")
+        | "step" => ("step", "next")
+        | "own" => ("state checks", "")
+        | "edges" => ("step properties", "step_properties")
+        | "table" => ("step property initialization", "step_properties")
+        | _ => (s!"refinement ({phase})", "")
+      let span := ((SourceSem.setting es key).map (·.2)).getD selected.span
+      s!"{label} for {model} at {file.path} byte {span.lo}"
+  let announce := fun (phase : String) => do
+    if let some where_ := site then
+      let stdout ← IO.getStdout
+      stdout.putStrLn s!"obligation\t{where_ phase}"
+      stdout.flush
+  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try announce j.phase *> m.run j catch e => do
     if let some again := retry then
       if ← again.get then throw e
     if let some (branch, x) ← failed.get then
       if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
+      if let some msg := actionFailure g model branch e then throw (.userError msg)
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
   let placed ← requestsOf g model opts

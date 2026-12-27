@@ -1,5 +1,6 @@
 """End-to-end proof and refusal cases for the experimental command."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,12 +19,14 @@ def need(condition: bool, detail: object = "") -> None:
 
 
 def main(binary: Path, group: str = "") -> None:
-    def prove(source: Path, model: str, *vary: str, exit_code: int = 0, backend: str = "kernel") -> dict:
+    def prove(source: Path, model: str, *vary: str, exit_code: int = 0, backend: str = "kernel",
+              costs: Path | None = None) -> dict:
         before = source.read_bytes()
         args = [binary, "prove", source, "--local", "--json", "--model", model, "--backend", backend]
         for axis in vary:
             args.extend(["--vary", axis])
-        out = subprocess.run(args, capture_output=True, text=True)
+        env = dict(os.environ, SPOCK_SOURCE_COSTS=str(costs)) if costs else None
+        out = subprocess.run(args, capture_output=True, text=True, env=env)
         need(before == source.read_bytes(), source)
         need(out.returncode == exit_code, (args, out.returncode, out.stdout, out.stderr))
         row = json.loads(out.stdout)
@@ -35,6 +38,20 @@ def main(binary: Path, group: str = "") -> None:
             need(row["checked"] == row["requested"] and row["checked"], row)
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
+
+    if group in ("", "counterexamples"):
+        for filename, model, position in (("retry_delivery", "scheduler_can_refuse", 3),
+                                          ("recovery_routes", "recovery_not_inevitable", 2)):
+            with tempfile.TemporaryDirectory() as temp:
+                costs = Path(temp) / "attempts.jsonl"
+                row = prove(EXAMPLES / f"{filename}.spock", model, exit_code=1, costs=costs)
+                need(row["status"] == "refuted" and row["method"] == "finite", row)
+                need(row["result"]["failure"] == {"propertyFalse": {"position": position, "index": 0}}, row)
+                attempts = [json.loads(line) for line in costs.read_text().splitlines()]
+                need(any(a["status"] == "refuted" and a["request"] == row["request"] for a in attempts), attempts)
+                need(all(a["route"] != "proposed" for a in attempts), attempts)
+        if group:
+            return
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"

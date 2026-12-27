@@ -11,7 +11,7 @@ never agrees with anything.
 
 | File | Rules |
 |---|---|
-| `ActionRules` | `require`, `let`, block, `any { .. }`, terminal `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
+| `ActionRules` | `require`, `let`, block, action `if` with `else`, `any { .. }`, choice over one or two literals of the same Boolean or integer type, terminal `self` and `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
 | `RecordRule` | Complete record literals and partial updates of `self`, with explicit or shorthand fields. A fault of any written field is the fault of the update. |
 | `ActionReader` | One total reader for all these forms and its soundness (`walks`), a method body as the producer reads it (`method`), and a table of methods in declaration order (`table`). |
 
@@ -27,11 +27,27 @@ may call only methods declared before it, which is also what the producer accept
 
 | File | Contents |
 |---|---|
-| `ScalarReaders` | Three proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and the `/`, `%`, `&&` and two-integer membership rules of `../p2` (`extended`). |
+| `ScalarReaders` | Three proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and local references and Boolean literals with the `+`, `-`, `*`, `/`, `%`, `<`, `>`, `>=`, `<=`, `==`, `!=`, `!`, `&&`, `\|\|`, `==>` and singleton and pair membership rules of `../p2` (`extended`). |
 | `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `translated`: every program that `admit` admits, in every layout of functions and methods that the producer can reach. `refused`: a core model that differs in one state is not a translation. |
 | `ProducerRule` | `accepted g m` reads the requested source only: `admit` on its frame, and a file with one state, one `impl` and no type or constant. `emitted`: for every accepted source, every core model that the producer issues has the source transition. The proof follows the producer through its passes over functions, methods and helpers (`linked`), so no emitted term is computed or compared. |
 | `Models` | `die_hard`, `two_phase_handshake` and `hour_clock` from the exporter's output for the unchanged corpus files, and one changed guard for each of the first two, which is refused. |
-| `Controls` | `calls.spock`: nested calls, a repeated call, a fault beside four candidates, and a caller's local with the callee's name. The division variant checks a zero divisor, a short-circuited fault and truncation toward zero. Another order, a missing repetition and a removed fault are refused. A forward call and a recursive call are not admitted, also not by the producer. |
+| `Controls` | `calls.spock`: nested calls, a repeated call, a fault beside four candidates, and a caller's local with the callee's name. Another order, a missing repetition and a removed fault are refused. A forward call and a recursive call are not admitted, also not by the producer. |
+
+The extended reader also accepts a scalar `if` with statement-free arms of
+the same type and a computed condition or arm. It uses the existing rule
+for evaluating only the selected arm. The simple reader still handles
+conditionals whose three children are all literals or local names.
+
+An action `if` uses the producer's two complementary guards. Its test can fault,
+and the selected arm can disable the action or emit repeated choices. The
+source charge covers the test and both arms and consumes one action step.
+
+The guard variants of `calls.spock` test division by zero, truncation toward zero,
+a strict comparison between quotient and remainder, and an operand fault on the right.
+For disjunction, a true left comparison enables the branch without dividing. A false
+one exposes the division fault or takes the result of the right comparison.
+`toggle.spock` tests both states of a Boolean record with a partial integer guard
+between two identical choices.
 
 `emitted` does not say that the producer issues a core model. For each program in `Models` the
 kernel still runs the producer once to see that it does.
@@ -40,8 +56,9 @@ kernel still runs the producer once to see that it does.
 
 * `emitted` is about the transition. The initial states and the predicates of a program
   outside the B1 classifier are not covered. For `die_hard`, `Production.Produced` covers them.
-* No model constants, draws, `if` between actions, call with arguments, or call whose
-  result is bound. Remainder, `&&` and membership do not yet nest under a comparison or a sum.
+* No model constants or method calls with arguments or a bound result.
+  An action `if` needs an `else`. A draw binds one name over a set of one or two
+  Boolean literals or one or two integer literals that fit the producer's bounds.
 * The exporter and the graph decoder are trusted, as in `../p2`.
 * No safety verdict. `Translates` relates the translated model, not a search result.
 
