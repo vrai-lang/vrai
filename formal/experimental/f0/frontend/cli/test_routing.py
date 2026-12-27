@@ -91,6 +91,24 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
         self.asked.clear()
         self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
 
+    def test_a_failure_without_a_loop_gets_the_closure_before_induction(self) -> None:
+        refuted = said("refuted")
+        partial = said("verified-projected", "induction", "properties")
+        for engine in (dict(certificate={}, temporal=dict(answers=["holds", "fails"]), chances=True),
+                       dict(certificate={}, fair=["fails"])):
+            with self.subTest(engine=engine):
+                self.asked.clear()
+                self.assertIs(self.route(partial, refuted, engine=engine), refuted)
+                self.assertEqual(self.asked, ["finite"])
+                # An engine answer alone establishes nothing. Retain both fallbacks.
+                self.asked.clear()
+                self.assertIs(self.route(partial, said("unverified"), engine=engine), partial)
+                self.assertEqual(self.asked, ["finite", "induction"])
+                self.asked.clear()
+                full = said("verified-full")
+                self.assertIs(self.route(partial, full, engine=engine), full)
+                self.assertEqual(self.asked, ["finite", "induction"])
+
     def test_unproved_response_slices_leave_the_safety_projection_available(self) -> None:
         projection = said("verified-projected", "finite", "properties", "fairness")
         search = self.check["searched"]

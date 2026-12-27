@@ -59,6 +59,10 @@ corpus-compare binary out workers +models:
 prove-scopes binary:
     python3 -B prove_cases.py {{quote(binary)}}
 
+# Replay failed properties without a supplied loop before spending time on induction.
+prove-counterexamples binary:
+    python3 -B prove_cases.py {{quote(binary)}} counterexamples
+
 # Cardinality proofs and ordinary Spock counterexamples, from prove-scopes.
 prove-sets binary:
     python3 -B prove_cases.py {{quote(binary)}} sets
