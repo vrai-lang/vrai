@@ -1,4 +1,3 @@
-import QuantifiedRule
 import ActionReader
 
 /- Four proved scalar readers and a union, as parameters of the action

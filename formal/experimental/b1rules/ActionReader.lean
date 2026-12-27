@@ -1,6 +1,5 @@
 import RecordRule
-import RangeRule
-import ScalarCompile
+import QuantifiedRule
 
 /- One total reader for blocks, guards, bindings, choices, record results
    and terminal self calls. It returns the source fuel that suffices. The
@@ -35,7 +34,7 @@ def boundCost (read : Reads) (visit : Lex.Env → Expr → Option Nat) (env : Le
     return most (← es.mapM (visit env))
 
 private def integerItem (env : Lex.Env) (e : Expr) : Option Size := do
-  let (v,q) ← Extension.read env [] true 127 e
+  let (v,q) ← choiceItem env e
   guard (v.kind == .int)
   guard (decide (q.height ≤ 255))
   return q
@@ -44,9 +43,9 @@ private theorem integerItemReads {u} (want : Option Machine.Shape) (safe : want 
     (h : Runtime (.method cs) env.vars ctx l s ρ) (hit : integerItem env e = some u) :
     ∃ t, Emitted (.method cs) ctx l env.vars e .int u 255 want t := by
   simp only [integerItem,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-  obtain ⟨⟨v,q⟩,lex,_,kind,_,room,rfl⟩ := hit
+  obtain ⟨⟨v,q⟩,lex,_,kind,_,_,rfl⟩ := hit
   rw [← show v.kind = .int from eq_of_beq kind]
-  exact Extension.compile (mode := .method cs) (S.fields g).1 h lex (of_decide_eq_true room) safe
+  exact choiceItemCompile (S.fields g).1 h lex want safe
 
 def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → Expr → Option Nat
   | 0,_,_ => none

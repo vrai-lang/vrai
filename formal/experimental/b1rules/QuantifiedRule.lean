@@ -919,4 +919,13 @@ theorem quantifiedCompile {v} (fields : env.fields = cs.map Column.binder)
     ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u 256 w t :=
   (nestedCompile fields h 253).1 hit w safe
 
+/-- A choice domain spends the first visit on the range or set constructor. -/
+def choiceItem := operand 255 (nested 252).1
+
+theorem choiceItemCompile {v} (fields : env.fields = cs.map Column.binder)
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (hit : choiceItem env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
+    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u 255 w t :=
+  operandCompile fields h (nestedCompile fields h 252).1 hit w safe
+
 end B1.V1.Actions.Rules

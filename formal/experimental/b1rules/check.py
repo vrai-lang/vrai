@@ -501,6 +501,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantChoiceRange",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any i in 0..=(if (exists f in {true} { f == self.on }) { 1 } else { 7 / 0 }) { Self { ..self, on: i == 0 } }",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (

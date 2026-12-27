@@ -118,19 +118,8 @@
       "B1.V1.Actions.Rules.update",
       "B1.V1.Actions.Rules.written"
     ],
-    "ActionReader": [
-      "B1.V1.Actions.Rules.integerItemReads",
-      "B1.V1.Actions.Rules.Method.agrees",
-      "B1.V1.Actions.Rules.Method.read",
-      "B1.V1.Actions.Rules.Method.runs",
-      "B1.V1.Actions.Rules.grow",
-      "B1.V1.Actions.Rules.method",
-      "B1.V1.Actions.Rules.boundWalk",
-      "B1.V1.Actions.Rules.sequence",
-      "B1.V1.Actions.Rules.table",
-      "B1.V1.Actions.Rules.walks"
-    ],
     "QuantifiedRule": [
+      "B1.V1.Actions.Rules.choiceItemCompile",
       "B1.V1.Actions.Rules.computedQuant",
       "B1.V1.Actions.Rules.intervalQuant",
       "B1.V1.Actions.Rules.typedQuant",
@@ -152,6 +141,18 @@
       "B1.V1.Actions.Rules.independentArm",
       "B1.V1.Actions.Rules.quantifiedDirect",
       "B1.V1.Actions.Rules.quantifiedCompile"
+    ],
+    "ActionReader": [
+      "B1.V1.Actions.Rules.integerItemReads",
+      "B1.V1.Actions.Rules.Method.agrees",
+      "B1.V1.Actions.Rules.Method.read",
+      "B1.V1.Actions.Rules.Method.runs",
+      "B1.V1.Actions.Rules.grow",
+      "B1.V1.Actions.Rules.method",
+      "B1.V1.Actions.Rules.boundWalk",
+      "B1.V1.Actions.Rules.sequence",
+      "B1.V1.Actions.Rules.table",
+      "B1.V1.Actions.Rules.walks"
     ],
     "ScalarReaders": [
       "B1.V1.Actions.Rules.Own.under",
@@ -492,6 +493,9 @@
       "B1.V1.Actions.Rules.Controls.quantDomainRange_fault",
       "B1.V1.Actions.Rules.Controls.quantDomainRange_masked",
       "B1.V1.Actions.Rules.Controls.quantDomainRange_translates",
+      "B1.V1.Actions.Rules.Controls.quantChoiceRange_fault",
+      "B1.V1.Actions.Rules.Controls.quantChoiceRange_masked",
+      "B1.V1.Actions.Rules.Controls.quantChoiceRange_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",
