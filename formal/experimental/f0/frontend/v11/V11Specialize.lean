@@ -1107,6 +1107,21 @@ def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (ar
     pure (Arm.mk p (← go c ls hint b) s, ← g.mapM (go c ls (some .bool)))
   return (e, rows)
 
+/-- Spock's same_type reads the first independent item once. Its type
+guides generic calls on either side, without moving the item. -/
+private def Ctx.items (go : Go) (c : Ctx) (ls : Locals) (elem : Option Ty)
+    (xs : List Expr) : T (List Expr) := do
+  if elem.isSome || xs.all (fun x => every c.free.unnamed deep (.expr x)) then
+    return ← xs.mapM (go c ls elem)
+  let (before, rest) := xs.span (needsContext depth)
+  let first :: after := rest | return ← xs.mapM (go c ls none)
+  let first ← go c ls none first
+  let want := match (elaborator elabFuel (← c.env)).inf ls none first with
+    | .ok (_, t) => some (sibling depth t)
+    | _ => none
+  let other := go c ls want
+  return (← before.mapM other) ++ first :: (← after.mapM other)
+
 def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
   | .mk k s => do
     let sub := go c ls none
@@ -1125,8 +1140,8 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .tuple xs => do
         let hs := match hint with | some (.tuple ts) => ts.map some | _ => []
         ExprKind.tuple <$> xs.zipIdx.mapM fun (x, i) => go c ls (nth hs i).join x
-      | .set xs => .set <$> xs.mapM (go c ls elem)
-      | .seq xs => .seq <$> xs.mapM (go c ls elem)
+      | .set xs => .set <$> c.items go ls elem xs
+      | .seq xs => .seq <$> c.items go ls elem xs
       | .setOf v bs f => do
         let (bs, ls) ← binders go c ls bs
         pure (.setOf (← go c ls elem v) bs (← f.mapM (go c ls (some .bool))))

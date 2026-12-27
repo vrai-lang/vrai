@@ -770,7 +770,10 @@ The qualified constructor `Option::Some(x)` can infer its type from `x`.
 When a collection literal or match takes its type from one item or
 arm, the reader keeps that expression and uses the inferred type for
 its siblings. In `[None, Option::Some(n)]`, the second item supplies
-the type of the first. Evaluation stays in source order.
+the type of the first. In a sequence or set, the inferred element type
+can also specialize a generic call. In `[Ok(missing()), reply]` with
+`reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+Evaluation stays in source order.
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method
