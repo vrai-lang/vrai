@@ -1165,7 +1165,8 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
            and plan["states"] > 2 ** (depth + 2) and depth < DEPTH):
         depth += 1
     # The safety sample does not measure replay of the products at each state.
-    suffixes = plan.get("suffixes")
+    suffixes = plan.get("suffixes", [])
+    layered = list(state_checks(plan).values()) if plan.get("layeredBehavior") else []
     if suffixes:
         depth = max(depth, min(DEPTH, (plan["states"] // 4).bit_length()))
     # A model with constraints must also admit each state, and may exclude only sound ones.
@@ -1177,22 +1178,26 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     inner = [at for d in reversed(range(depth)) for at in turns(d)]
     data = f'closureTable "cert.json" {depth}\n'
     data += f"theorem starts : {first} = true := kernel_rfl%\n"
-    if suffixes:
+    if suffixes or layered:
         data += OPENS.replace("mapped", "entire")
         parts = {f"Part{at}": "" for at in turns(depth)}
         join = ""
         # Share one reduction of judging.base.look across safety, step properties and
         # temporal products. Spell out heldAt with that same projection. The kernel
         # checks definitional equality to stepped.heldAt when extracting h below.
-        keys = " ".join(json.dumps(plan["holding"][i]) for i in suffixes)
-        data += f'behaviorProofs "temporal.json" {keys}\n'
-        for n, i in enumerate(suffixes):
-            # holdingAt% reads the request during elaboration. Bind the same
-            # occurrence for the row predicate and its final proof in Verify.
-            data += (f"def suffixAt{n} : Occurrence := holdingAt% {i}\n"
-                     f"noncomputable def passes{i} : V → Bool := "
-                     f"BehaviorProof.checkAt judging suffixAt{n} suffixProof{n}\n")
-        checks = ", ".join(f"passes{i}" for i in suffixes)
+        if layered:
+            data += "".join(test.declarations for test in layered)
+            checks = ", ".join(test.predicate for test in layered)
+        else:
+            keys = " ".join(json.dumps(plan["holding"][i]) for i in suffixes)
+            data += f'behaviorProofs "temporal.json" {keys}\n'
+            for n, i in enumerate(suffixes):
+                # holdingAt% reads the request during elaboration. Bind the same
+                # occurrence for the row predicate and its final proof in Verify.
+                data += (f"def suffixAt{n} : Occurrence := holdingAt% {i}\n"
+                         f"noncomputable def passes{i} : V → Bool := "
+                         f"BehaviorProof.checkAt judging suffixAt{n} suffixProof{n}\n")
+            checks = ", ".join(f"passes{i}" for i in suffixes)
         data += f"""noncomputable def checks : List (V → Bool) :=
   [good judging.base t,
    (fun v => match judging.base.look v with | .ok (ws, _) => ws.all (stepped.keeps v) | _ => false),
@@ -1214,6 +1219,10 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
 theorem h : Held stepped t := EachState.atIndex (f := stepped.heldAt) checks 1 kernel_rfl% j_
 theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks 2 kernel_rfl% j_
 """
+        # A layered proof needs the shared way table and a separate judgment per product.
+        for index, test in enumerate(layered, 3):
+            join += (f"theorem {test.each}_ : EachState {test.predicate} t := "
+                     f"EachState.atIndex checks {index} kernel_rfl% j_\n")
         for n, i in enumerate(suffixes):
             join += f"""theorem judged{i} : provesBehavior judging suffixAt{n} t suffixProof{n} = true :=
   provesBehavior_of_each (p := suffixProof{n}) (c := judging) (k := suffixAt{n})
@@ -1255,19 +1264,8 @@ theorem m{at} : Refines {of} t t{at} := checked{at}.2.2
             data += OPENS.replace("mapped", of)
             join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                             f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan.get("layeredBehavior"):
-        # Share the way table, then replay each state check in its own subtree module.
-        for name, (declarations, h, _, predicate) in state_checks(plan).items():
-            data += declarations
-            for at in turns(depth):
-                target = f"{name}At{at}" if depth else "Part"
-                parts[target] = parts.get(target, "") + (
-                    f"theorem {h}_{at} : EachState {predicate} t{at} := "
-                    f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
-            join += "".join(f"theorem {h}_{at} : EachState {predicate} t{at} := EachState.node {h}_{at}0 "
-                            f"(kernel_rfl% : {predicate} v{at} = true) {h}_{at}1\n" for at in inner)
-    elif plan.get("continuation") or any(plan[kind] for kind in (
-            "temporal", "past", "branching", "chances", "confined", "behavior")):
+    if not layered and (plan.get("continuation") or any(plan[kind] for kind in (
+            "temporal", "past", "branching", "chances", "confined", "behavior"))):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
         if depth:
