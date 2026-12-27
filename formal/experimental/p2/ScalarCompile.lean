@@ -32,7 +32,7 @@ private theorem children {k u v}
   obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safe a)
   exact ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩
 
-private theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
+theorem visitSingle {d : Nat} {k l recv names w a ta b tb r sp}
     (safe : w ≠ some Shape.nat) (hint : Hint k (Machine.hint l a))
     (lhs : visit (d+1) l recv names none a = some ta)
     (item : visit d l recv names none b = some tb) :

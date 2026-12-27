@@ -601,16 +601,28 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
         (m := m) (sp := sp) step em test h).infer scope Φ
     · exact fun rel => singleQuant (ex := ex) step em test rel
 
-/-- A child can be a quantifier or a scalar, with one visit spent on the parent. -/
-private def operand (depth : Nat) (child : Reads) : Reads := fun env e => (child env e).or (do
+private def scalarAt (depth : Nat) : Reads := fun env e => do
   let (v,q) ← Extension.read env [] true 127 e
   guard (decide (q.height ≤ depth))
-  return (v,q))
+  return (v,q)
+
+/-- A child can be a quantifier or a scalar, with one visit spent on the parent. -/
+private def operand (depth : Nat) (child : Reads) : Reads := fun env e =>
+  (child env e).or (scalarAt depth env e)
 
 private def Compiles (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout)
     (env : Lex.Env) (depth : Nat) (reader : Reads) : Prop :=
   ∀ {e v u}, reader env e = some (v,u) → ∀ w, w ≠ some Machine.Shape.nat →
     ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u depth w t
+
+private theorem scalarAtCompile {depth} (fields : env.fields = cs.map Column.binder)
+    (h : Runtime (.method cs) env.vars ctx l s ρ) :
+    Compiles cs ctx l env depth (scalarAt depth) := by
+  intro e v u hit w safe
+  simp only [scalarAt,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
+  obtain ⟨⟨_,_⟩,lex,_,room,eq⟩ := hit
+  cases eq
+  exact Extension.compile (mode := .method cs) fields h lex (of_decide_eq_true room) safe
 
 private theorem operandCompile {depth child} (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
@@ -619,10 +631,7 @@ private theorem operandCompile {depth child} (fields : env.fields = cs.map Colum
   intro e v u hit w safe
   rcases Option.or_eq_some_iff.mp hit with quant | ⟨_,scalar⟩
   · exact ih quant w safe
-  · simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at scalar
-    obtain ⟨⟨_,_⟩,lex,_,room,eq⟩ := scalar
-    cases eq
-    exact Extension.compile (mode := .method cs) fields h lex (of_decide_eq_true room) safe
+  · exact scalarAtCompile fields h scalar w safe
 
 private theorem siblingSafe (l e) : Machine.operandHint l e ≠ some Machine.Shape.nat := by
   unfold Machine.operandHint
@@ -632,6 +641,8 @@ private def layer (n : Nat) (child : Reads) : Reads := fun env e =>
   let arg := operand (n+3) child env
   match e with
   | .mk (.unary .not a) _ => Extension.negate (arg a)
+  | .mk (.binary .in_ a (.mk (.set [b]) _)) _ =>
+    Extension.singleMembership (arg a) (scalarAt (n+2) env b)
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .ne a b) _ => Extension.binary .flag .flag (arg a) (arg b)
@@ -677,6 +688,19 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       have read : Machine.visit (n+3) l true (Flat.names env.vars) none a = some t := em.read
       rw [Machine.visit]
       simp only [Mode.recv,beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,read] <;> rfl
+    next a b r sp =>
+      simp only [Extension.singleMembership,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,
+        Option.some.injEq] at hit
+      obtain ⟨⟨x,q⟩,hx,⟨y,z⟩,hy,_,kind,eq⟩ := hit
+      cases eq
+      obtain ⟨ta,pa⟩ := operandCompile fields h ih hx none (by decide)
+      obtain ⟨tb,pb⟩ := scalarAtCompile fields h hy none (by decide)
+      rw [← eq_of_beq kind] at pb
+      refine ⟨.member ta (.singleton tb),?_,
+        fun scope Φ => (Extension.singleResult (sp := sp) (r := r)
+          (pa.uniform h) (pb.uniform h)).infer scope Φ,
+        fun rel => Extension.singleResult (pa.uniform rel) (pb.uniform rel)⟩
+      exact Extension.visitSingle safe (pa.uniform h).hint pa.read pb.read
     all_goals try exact quantifiedAtCompile fields h hit w safe
     all_goals
       rename_i a b sp
