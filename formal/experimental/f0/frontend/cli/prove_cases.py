@@ -346,6 +346,8 @@ model m {
              "require i == j;", "require true;", 3),
             (stages.with_name("voyages.spock"), "voyages", "Sailor", "2", "signed_by_captain",
              "require i == j;", "require true;", 4),
+            (stages.with_name("archives.spock"), "archives", "Article", "2", "available",
+             "require i == j;", "require true;", 3),
             (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
              "require i == j;", "require true;", 3),
             (stages.with_name("captains.spock"), "captains", "Crew", "2", "qualified",

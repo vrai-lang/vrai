@@ -287,7 +287,10 @@ alternative must guarantee a successor in all its cases. When that choice
 depends on a common input, Lean can check a different guarantee for
 each value of that input. A universal test on an output element can
 also follow from the same test on an input element when Lean checks
-equality of all its operands. For a conditional, Lean can check the
+equality of all its operands. Positive membership in a union also
+survives when the key stays the same and Lean verifies that every
+input member remains in at least one output set. This implication
+does not transfer absence. For a conditional, Lean can check the
 guard and chosen result on each possible input path separately. A
 failed alternative may only be dismissed on inputs that Lean shows
 violate the declared invariant. If both branches of a conditional
