@@ -407,6 +407,8 @@ For a helper that returns its sequence once the length meets a target and otherw
 
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
+Experimental SMT represents unsigned scalar state fields at their declared bit width. For integer conversions it checks that the operand fits before conversion. For checked addition it verifies that the unsigned result is at least the first operand. Wrapping addition uses modular arithmetic. Other fixed-width operations, signed types and programs combining these fields with collections or tuples remain unsupported.
+
 Experimental SMT choice over sets of tuples, records and variants with integer, Boolean or concrete atom fields follows the engine's lexicographic order. The symbolic path checks for a least satisfying member before constraining the choice. A missing minimum fails the witness obligation. This path limits the type traversal to eight levels and excludes collection fields.
 
 The experimental SMT encoder counts a filtered integer range when the comprehension returns the index itself. A recursive SMT definition visits exactly the checked range length, adding one for each retained index. The result cannot exceed the materialized domain size. Projecting another value can introduce duplicates and needs a different encoding.
