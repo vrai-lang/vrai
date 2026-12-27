@@ -1,0 +1,12 @@
+use labels;
+
+struct State { pc: labels::Pc }
+impl State {
+    action start() -> State { State { pc: labels::Pc::Cs } }
+    action stay(self) -> State { self }
+    fn here(self) -> Bool { Cs == self.pc && Out != self.pc }
+    fn away(self) -> Bool { Cs != self.pc }
+}
+
+model at_cs { init = State::start; next = State::stay; invariants = [State::here]; }
+model not_at_cs { init = State::start; next = State::stay; invariants = [State::away]; }

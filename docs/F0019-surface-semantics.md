@@ -1761,6 +1761,11 @@ inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
 first component even if `Wrap` is also a constructor. Match arms and
 `require let` still test constructors.
 
+In the experimental fallback linker, a bare constructor from a used file
+can take its type from the right operand of `==` or `!=`. For example,
+`Cs == self.pc` can name the `Cs` of the field's imported type. A local
+binding still wins. Two bare imported constructors provide no type.
+
 Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
 `experimental-compat-profile` combines that flag with generic functions and
 ghost fields so a standalone VM can run the order, generic and escrow examples.

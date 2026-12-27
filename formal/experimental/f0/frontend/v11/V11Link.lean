@@ -406,6 +406,14 @@ def visitType (w : Walker) (s : Scope) : TypeExpr → Check TypeExpr
       | .anyTrait .. => throw "trait type"
     return .mk kind loc
 
+/-- Like Spock's `needs_context`, a bare `None` or a constructor available
+only through a used file can take its type from the other operand. -/
+private def needsOwner (s : Scope) : Expr → Bool
+  | .mk (.path ⟨[x], _⟩) _ =>
+    !s.locals.contains x.text && (x.text == "None" ||
+      (!s.visible.any (·.key == x.text) && isCtor s x.text))
+  | _ => false
+
 def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   let plain := s.expecting .unknown
   let ev := w.expr plain
@@ -482,6 +490,9 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .index a b => return .index (← ev a) (← ev b)
   | .unary op a => return .unary op (← ev a)
   | .binary op a b =>
+    if (op matches .eq | .ne) && needsOwner s a && !needsOwner s b then
+      let rhs ← ev b
+      return .binary op (← w.expr (s.expecting (infer s rhs)) a) rhs
     let same := match op with
       | .union | .intersect | .sub | .concat => true
       | _ => false
