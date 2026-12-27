@@ -75,12 +75,56 @@ theorem each_steps {p : Program} {all t : Tree} (body : Covered p all t) (test :
       exact k
     · cases k
 
+/-- Checking viability at the target can run its actions again for each
+    incoming edge. Try the arc first. If it is missing or fails, we still
+    have to show that the target guess is impossible. -/
+private def onward (x : Product) (p : Empty) (v w : V)
+    (there : List (List Bool × Nat)) (bs : List Bool) (i : Nat) : Bool :=
+  (vectors x.bodies.length).all fun cs =>
+    !carries (x.values · v) x.bodies bs cs ||
+    (match numberOf cs there with
+     | some k => p.fine x.conds ⟨i, k, x.marks v bs w⟩
+     | none => false) || !viable (x.values · w) x.bodies cs
+
+private theorem onward_eq (x : Product) (p v w there bs i) :
+    onward x p v w there bs i = x.onward x.context.fairness p v w there bs i := by
+  have reorder (a b r : Bool) : (!a || r || !b) = (!(a && b) || r) := by
+    cases a <;> cases b <;> cases r <;> rfl
+  simp only [onward, Product.onward, Product.marks, reorder]
+  rfl
+
+private def tight (x : Product) (ns : Nodes) (p : Empty) (v : V) (steps : List V) : Bool :=
+  match ns.find v with
+  | none => true
+  | some rows => (v :: steps).all fun w =>
+    rows.all fun r => onward x p v w ((ns.find w).getD []) r.1 r.2
+
+private theorem tight_eq (x : Product) (ns p v steps) :
+    tight x ns p v steps = x.tight ns p v steps := by
+  simp only [tight, Product.tight, Product.tightWith, onward_eq]
+  rfl
+
+def passesWith (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (suffix : Bool)
+    (v : V) (steps : List V) : Bool :=
+  c.answered j v && if suffix then
+    match j.form.plain with
+    | .always f => (c.forFormula j f).beginsAt ns f v && tight (c.forFormula j f) ns p v steps
+    | _ => false
+  else tight (c.product j) ns p v steps
+
+theorem passesWith_eq (c : TemporalContext) (j ns p suffix) :
+    passesWith c j ns p suffix = c.passesWith j ns p suffix := by
+  funext v steps
+  simp only [passesWith, TemporalContext.passesWith, tight_eq]
+  rfl
+
 theorem judged {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : c.at_ k = some j)
     (reached : ∀ v, Reached c.base v → all.Mem v) (body : Covered c.base all all)
     (on : EachState (onSteps c.base (c.goesOnWith ways)) all)
-    (each : EachState (onSteps c.base (c.passesWith j ns p suffix)) all)
-    (first : c.startsFor j ns suffix = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j :=
-  judged_each suffix at_ reached (each_steps body (c.goesOnWith ways) on)
+    (each : EachState (onSteps c.base (passesWith c j ns p suffix)) all)
+    (first : c.startsFor j ns suffix = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
+  rw [passesWith_eq] at each
+  exact judged_each suffix at_ reached (each_steps body (c.goesOnWith ways) on)
     (each_steps body (c.passesWith j ns p suffix) each) first
 
 end Fast

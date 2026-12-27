@@ -953,7 +953,8 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
 
     def predicate(name: str, args: str) -> str:
         if plan["route"] == "slots":
-            return f"Fast.onSteps judging.base (judging.{name}With {args})"
+            test = "Fast.passesWith judging" if name == "passes" else f"judging.{name}With"
+            return f"Fast.onSteps judging.base ({test} {args})"
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
