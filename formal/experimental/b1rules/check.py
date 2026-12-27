@@ -197,6 +197,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantSingleton",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require all d in {if self.on { 1 } else { 0 }} { 7 / d > 0 }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
