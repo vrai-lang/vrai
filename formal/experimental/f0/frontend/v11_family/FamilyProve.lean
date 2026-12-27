@@ -316,8 +316,15 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     if let some (count, _) := retry.fails new.init b then
       let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
       let some samples := replay 3 | throw reason
-      let pairs := Replay.pairs (pairViews shape samples)
+      let peers := pairViews shape samples
+      let pairs := Replay.pairs peers
       let some limit := width pairs | throw reason
+      -- A worker can observe an action by a different worker. Try the
+      -- individual views from this same replay if they save a witness.
+      if b < limit then
+        let singles := Replay.workers peers.keys
+        let projected := candidate singles
+        if (projected.fails new.init b).isNone then return (singles, b, projected)
       let paired := candidate pairs
       if let some (k, _) := paired.fails new.init limit then
         throw fun why => m!"{reason why}. The pair views do not suffice with {someAtoms k}"
