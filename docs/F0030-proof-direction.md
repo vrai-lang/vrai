@@ -233,7 +233,11 @@ a deadlock must leave every choice on the smaller view disabled.
 
 For [equality of fixed sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-fixed-sets),
 Lean checks that the sets are in the evaluator's order and that the
-view preserves all members. This works also for entries of a worker map.
+view preserves all members. Thus projection and extension can reuse
+the same list even inside a worker map. A new worker still gets all
+possible entries. In [simple_allocator](../spock/specs/simple_allocator.spock),
+`prove-cutoff` checks this with a fixed resource set and a varying client
+count. Ignoring resource availability breaks mutual exclusion.
 
 For [equality of worker sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-worker-sets),
 a difference needs only one worker, including when one set is

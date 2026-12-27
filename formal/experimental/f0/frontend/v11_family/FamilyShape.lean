@@ -650,6 +650,26 @@ theorem viewAll {N is} (W : Win N is) : ∀ {ss : List Sh} {vs}, Sh.wholeAll ss 
     exact ⟨u, m, us, m', rfl⟩
 end
 
+theorem member_still {n s x} (o : Sh.whole s = true) (m : Member n s x) : s.still x = true :=
+  (rel_still m.1 o (m.2 n (Nat.le_refl _))).1
+
+theorem fixed_mem {N is} (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
+    (a : ∀ x ∈ xs, Member N s x) (b : ∀ y ∈ ys, Member is.length s y)
+    (h : ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)) : ∀ x, x ∈ xs ↔ x ∈ ys :=
+  fun x => ⟨fun m => (h x x (still_rel W (member_still o (a x m)))).mp m,
+    fun m => (h x x (still_rel W (member_still o (b x m)))).mpr m⟩
+
+/-- A fixed set has both the same members and the same strict order. -/
+theorem fixed_set_eq {N is} (W : Win N is) {s : Sh} {v w} (c : s.whole = true)
+    (r : Rel N is (.set s) v w) : v = w := by
+  obtain ⟨xs, ys, rfl, rfl, vx, vy, m⟩ := r
+  exact congrArg V.list (ascending_ext (vx.ordered c) (vy.ordered c) (fixed_mem W c vx.2 vy.2 m))
+
+theorem fixed_set_view {N is} (W : Win N is) {s : Sh} {v} (c : s.whole = true)
+    (o : s.flat = true) (h : Fits N (.set s) v) : Rel N is (.set s) v v := by
+  obtain ⟨_, _, r⟩ := view W (s := .set s) o h
+  rwa [← fixed_set_eq W c r] at r
+
 end
 
 /-! ## One more atom -/
@@ -681,7 +701,7 @@ mutual
 def ext (k : Nat) : Sh → V → List V
   | .bool, w | .range .., w | .atom, w => [w]
   | .data rows, w => match w with | .con t ws => (extAt k rows t ws).map (.con t) | _ => []
-  | .set s, w => match w with
+  | .set s, w => if s.whole then [w] else match w with
     | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (setView s (old ++ new))
     | _ => []
   | .covered _, _ | .ordered .., _ => []
@@ -784,12 +804,17 @@ theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole 
     cases e'
     obtain ⟨us, m, r⟩ := extAt_view W o fits h
     exact ⟨.con t us, by simp only [ext, List.mem_map]; exact ⟨us, m, rfl⟩, t, vs, us, rfl, rfl, r⟩
-  | .set s, _, _, o, _, h => by
+  | .set s, _, _, o, fits, h => by
+    by_cases c : s.whole = true
+    · have prev : Win N js :=
+        ⟨fun i m => W.small i (List.mem_append_left _ m), (List.pairwise_append.mp W.rising).1⟩
+      rw [← fixed_set_eq prev c h]
+      exact ⟨_, by simp [ext, c], fixed_set_view W c o fits⟩
     obtain ⟨xs, ys, rfl, rfl, vx, vy, h⟩ := h
     classical
     refine ⟨.list (setView s (ys.filter (s.holds js.length) ++ ((values (js.length + 1) s).filter (!s.holds js.length ·)).filter
       fun y => decide (∃ x ∈ xs, Rel N (js ++ [i]) s x y))), ?_, xs, _, rfl, rfl, vx, ?_, fun x y r => ?_⟩
-    · simp only [ext, List.mem_map]
+    · simp only [ext, ite_eq_right c, List.mem_map]
       exact ⟨_, filter_subs _ _, rfl⟩
     · rw [List.length_append, List.length_singleton]
       refine valid_ext vy _ fun y e => ?_

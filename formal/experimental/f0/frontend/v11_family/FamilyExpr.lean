@@ -554,15 +554,6 @@ theorem distinct_values : ∀ {xs}, Ascending xs → xs.Nodup
     rw [cmp_eq.mpr rfl] at this
     cases this
 
-theorem member_still {n s x} (o : Sh.whole s = true) (m : Member n s x) : s.still x = true :=
-  (rel_still m.1 o (m.2 n (Nat.le_refl _))).1
-
-theorem fixed_mem (W : Win N is) {s : Sh} {xs ys : List V} (o : s.whole = true)
-    (a : ∀ x ∈ xs, Member N s x) (b : ∀ y ∈ ys, Member is.length s y)
-    (h : ∀ x y, Rel N is s x y → (x ∈ xs ↔ y ∈ ys)) : ∀ x, x ∈ xs ↔ x ∈ ys :=
-  fun x => ⟨fun m => (h x x (still_rel W (member_still o (a x m)))).mp m,
-    fun m => (h x x (still_rel W (member_still o (b x m)))).mpr m⟩
-
 private theorem comparable_eq {N is} (W : Win N is) :
     ∀ {s : Sh} {x y x' y'}, s.comparable = true → Rel N is s x y → Rel N is s x' y' →
       (x = x' ↔ y = y')
@@ -575,10 +566,7 @@ private theorem comparable_eq {N is} (W : Win N is) :
   | .bool, _, _, _, _, c, r, r' | .atom, _, _, _, _, c, r, r'
   | .range .., _, _, _, _, c, r, r' | .data _, _, _, _, _, c, r, r' => rel_eq W c r r'
   | .set s, _, _, _, _, c, r, r' => by
-    have eq : ∀ {v w}, Rel N is (.set s) v w → v = w := by
-      rintro _ _ ⟨xs, ys, rfl, rfl, vx, vy, m⟩
-      exact congrArg V.list (ascending_ext (vx.ordered c) (vy.ordered c) (fixed_mem W c vx.2 vy.2 m))
-    rw [eq r, eq r']
+    rw [fixed_set_eq W (s := s) c r, fixed_set_eq W (s := s) c r']
   | .table _, _, _, _, _, c, _, _ => by cases c
 
 private theorem member_lists (W : Win N is) {s : Sh} (f : s.flat = true) : ∀ {es : List Core} {vs ws},
