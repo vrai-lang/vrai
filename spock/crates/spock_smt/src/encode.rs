@@ -5047,6 +5047,26 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    /// The members of an identity filter over a literal range stay in
+    /// that range even when a helper returns an unrestricted Set<Int>.
+    fn filtered_range_elements(&self, target: &Expr) -> Option<Vec<String>> {
+        let source = match &target.kind {
+            ExprKind::Call(id, _) if !self.enc.p.fns[id.index()].recursive => {
+                &self.enc.p.fns[id.index()].body
+            }
+            _ => target,
+        };
+        let ExprKind::SetOf { binders, value, .. } = &source.kind else { return None };
+        let [(id, dom @ Domain::Set(set))] = binders.as_slice() else { return None };
+        if !matches!(value.kind, ExprKind::Local(v) if v == *id)
+            || !matches!(set.kind, ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _))
+        {
+            return None;
+        }
+        let (lo, hi) = self.domain_int_bounds(dom)?;
+        (lo.abs_diff(hi) < 16).then(|| (lo..=hi).map(smt_int).collect())
+    }
+
     fn builtin(
         &mut self,
         b: Builtin,
@@ -5232,9 +5252,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let Type::Set(et) = self.enc.p.tys[target.ty.index()] else { unreachable!() };
                 // Fast quantifier-free chain ONLY when `target` is syntactically guaranteed to
                 // contain only in-range elements (e.g. a `State` field like `self.towers[to]`).
-                if self.expr_is_typeok(target)
-                    && let Some(elems) = self.enc.domain_type_elements(et, 64)
-                {
+                let elems = self.filtered_range_elements(target).or_else(|| {
+                    self.expr_is_typeok(target)
+                        .then(|| self.enc.domain_type_elements(et, 64))
+                        .flatten()
+                });
+                if let Some(elems) = elems {
                     let ordered: Vec<String> =
                         if b == Builtin::Min { elems } else { elems.into_iter().rev().collect() };
                     if let Some((last, earlier)) = ordered.split_last() {

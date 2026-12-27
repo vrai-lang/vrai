@@ -547,6 +547,69 @@ model sc5 { init = State::init; next = State::next; step_constraints = [State::s
 }
 
 #[test]
+fn filtered_range_extrema_keep_the_lease_index_in_bounds() {
+    use spock_smt::{ObligationOutcome, ProveEvent, prove_with_progress};
+
+    let program = load_spec("checkpoint_coordination.spock", Some("three"));
+    let result = std::sync::Mutex::new(None);
+    let options = ProveOptions {
+        timeout: std::time::Duration::from_secs(2),
+        no_cache: true,
+        workers: 3,
+        ..Default::default()
+    };
+    // Other steps have genuine counterexamples to induction. Observe the
+    // obligation that uses the minimum of the unwritten log indices.
+    prove_with_progress(&program, &options, &|event| {
+        if let ProveEvent::ObligationFinished { label, outcome, .. } = event
+            && label == "State::send_replicated_request preserves State::type_invariant"
+        {
+            *result.lock().unwrap() = Some(outcome);
+        }
+    });
+    let result = result.into_inner().unwrap();
+    assert!(matches!(result, Some(ObligationOutcome::Proved(_))), "{result:?}");
+}
+
+#[test]
+fn filtered_range_extrema_respect_filters_and_empty_sets() {
+    let source = r#"
+struct State { skip: Int }
+impl State {
+    action init() -> State { State { skip: 1 } }
+    action next(self) -> State { self }
+    fn slots(self) -> Set<Int> { {i for i in 1..4 if i != self.skip} }
+    fn bounds(self) -> Bool { self.slots().min() == 2 && self.slots().max() == 3 }
+    fn wrong_min(self) -> Bool { self.slots().min() == 1 }
+    fn wrong_max(self) -> Bool { self.slots().max() == 4 }
+    fn undefined(self) -> Bool { {i for i in 1..=3 if i < self.skip}.min() == 3 }
+}
+model valid { init = State::init; next = State::next; invariants = [State::bounds]; }
+model low { init = State::init; next = State::next; invariants = [State::wrong_min]; }
+model high { init = State::init; next = State::next; invariants = [State::wrong_max]; }
+model empty { init = State::init; next = State::next; invariants = [State::undefined]; }
+"#;
+    let check = |model| {
+        prove(
+            &load_inline(source, Some(model)),
+            &ProveOptions { no_cache: true, ..Default::default() },
+        )
+    };
+    assert_eq!(check("valid").outcome, ProveOutcome::Proved);
+    for (model, kind) in [
+        ("low", ObligationKind::InitInductive),
+        ("high", ObligationKind::InitInductive),
+        ("empty", ObligationKind::WellDefined),
+    ] {
+        let report = check(model);
+        let ProveOutcome::Failed { failures } = &report.outcome else {
+            panic!("{model}: {report:?}");
+        };
+        assert!(failures.iter().any(|f| f.kind == kind), "{model}: {failures:?}");
+    }
+}
+
+#[test]
 fn skolems_inside_helpers_lets_quantifiers_and_comprehensions_prove_cleanly() {
     let helpers = r#"
 fn least(s: Set<Int>) -> Int { s.min() }
