@@ -18,6 +18,11 @@ stores its input on the first step and doubles the old value on the next.
 The [interface](interface.spock) uses a local non-generic effect, which
 [Spock lifts to Item.Interface](../../../spock/crates/spock_types/src/effects/traits.rs#L65).
 
+Run `just probe TraitKeyword.Trait` to check [a pure trait method](trait_call.spock).
+The toggle reaches 0 and 1, so adding one keeps the result at most 2. The
+jump reaches 2 and `lift` returns 3. The probe requires a full proof on the
+toggle and a refutation of `State::safe` at invariant slot 0 on the jump.
+
 The [constrained recurrence](admitted.spock) fails on a path that stays at
 2 only when the constraint admits it. A plain `always(State::small)` would
 be an invariant checked even at the excluded successor. The
@@ -59,7 +64,6 @@ failure. The experimental command returns `unverified` on both sides.
 | ID | Source and reader diagnostic |
 |---|---|
 | effect-handler | [Returning the whole state after a read](handler.spock) gives “a step changes self, and init does not”. Changing the binding makes the read return 2. |
-| TraitKeyword.Trait | [A pure method on Int](trait_call.spock) gives “gap: declaration”. |
 | function-constant | [A function-valued constant](function_const.spock) gives “gap: type at 35”. |
 | generic-impl | [A generic accessor](generic_method.spock) stops at its receiver, “gap: expression at 327”. |
 | generic-struct | [A generic literal](generic_record.spock) gives “gap: expression at 292”. |
