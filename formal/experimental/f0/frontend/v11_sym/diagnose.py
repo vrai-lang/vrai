@@ -38,7 +38,7 @@ MUTANTS = [
     ("with a predicate that no start has", None, ("State::prepared", PREPARED), "start", "State::prepared"),
 ]
 # Models of controls/seat.spock, and the phase in which an integer has no value.
-SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step")]
+SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step"), ("step_above_bound", "step")]
 SOON = 60  # seconds. The writer needs less than one for these
 # The provider commits before everybody is prepared.
 GUARDS = ("        require self.vtp_prepared_h == { h for h: Holder };\n",
@@ -140,6 +140,12 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     setting = source[offset:source.index(b";", offset)].decode()
     expected = f"{phase} obligation, {setting} at {row['entry']} byte {offset}"
     need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
+    if name == "step_above_bound":
+        need(found["lost"] is None and (found["cti"] or {}).get("successor") is not None, f"{name}: {found}")
+        need("induction example (reachability unknown) has a successor where model invariants[1] is false" in done.stderr,
+             f"{name}: missed invariant on the concrete successor: {done.stderr[:300]}")
+    else:
+        need("induction example" not in done.stderr, f"{name}: blamed an invariant for a domain miss")
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
 
 

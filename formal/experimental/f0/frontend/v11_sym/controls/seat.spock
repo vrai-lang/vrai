@@ -28,6 +28,10 @@ impl State {
     fn short(self) -> Bool {
         self.row.len() <= 2
     }
+
+    fn below_three(self) -> Bool {
+        all n in self.row.elements() { n < 3 }
+    }
 }
 
 model start_below {
@@ -46,4 +50,11 @@ model step_above {
     init = State::fits;
     next = State::leave;
     invariants = [State::short];
+}
+
+// Same missed domain as step_above, but the successor also breaks a declaration.
+model step_above_bound {
+    ..step_above;
+    next = State::leave;
+    invariants = [State::short, State::below_three];
 }
