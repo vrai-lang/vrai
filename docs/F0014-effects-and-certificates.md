@@ -81,8 +81,18 @@ instance to the new name. Earlier names can still supply data fields. Only
 the current name can supply an instance, serve as an update base or return
 the state. A move requires all instances back in place. Returning a pair
 moves the state before checking the data, so the second component cannot
-borrow a returned instance. Calling a method on `self` passes every plain
-trait field, so each must still be live. After a move, the reader only
+borrow a returned instance.
+
+In a full state literal, Spock checks plain trait moves in field declaration
+order. If `net` is declared before `n`, then `State { n: h.count(), net: h }`
+moves `h` before the borrow even though the borrow is written first.
+Shorthand fields follow the same rule. An update with `..base` checks
+explicit fields in written order. Writing `net: self.net` moves a plain
+trait instance immediately, so
+`n: self.net.count()` can precede that field but cannot follow it. Omitted
+fields move last. An effect permits either order for this borrow.
+Calling a method on `self` passes every plain trait field, so each must
+still be live. After a move, the reader only
 allows helpers that cannot reach a handler read. Direct data projections
 remain available. The reader treats each bound action as a possible commit
 and still checks compiled progress.

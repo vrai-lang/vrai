@@ -124,14 +124,50 @@ CLIENT_TRAIT = ("effect Net", "trait Net")
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
+CLIENT_STEP = """let (s2, k) = self.pair();
+        State { ..s2, n: k }"""
 CLIENT_OTHER = ("impl State {", """impl State {
     action other(self) -> State { let (h, r) = self.net.send(1); State { ..self, net: h } }""")
 HELPER_REFUSED = "refused step: a value reads a handler, a state or an action"
 PAIR_REFUSED = "refused pair: an action result reads a handler, a state or an action"
+NET_FIRST = ("n: Int,\n    net: any Net,", "net: any Net,\n    n: Int,")
+INIT_READ_REFUSED = f"refused init: a field {READS}"
 
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    # Plain traits move in declaration order in a full literal, in written order in an update.
+    ("literal puts the handler before its borrow", "literal_order", "m", [
+        NET_FIRST], INIT_READ_REFUSED, None),
+    ("literal borrows before placing the handler", "literal_order", "m", [
+        ("n: h.count(), net: h", "net: h, n: h.count()")], "safe 1", None),
+    ("literal uses shorthand before a nested borrow", "literal_order", "m", [
+        NET_FIRST, ("let h =", "let net ="),
+        ("State { n: h.count(), net: h }", "Self { n: if true { net.count() } else { 0 }, net }")],
+     INIT_READ_REFUSED, None),
+    *((f"literal reads the {slot} of two slots", "literal_order", "m", [
+        ("n: Int,\n    net: any Net,", "left: any Net, n: Int, right: any Net,"),
+        ("let h = Net::new();", "let left = Net::new(); let right = Net::new();"),
+        ("n: h.count(), net: h", f"right, n: {slot}.count(), left")], want, None)
+      for slot, want in [("left", INIT_READ_REFUSED), ("right", "safe 1")]),
+    ("update borrows before explicit carry despite declaration order", "literal_order", "m", [
+        NET_FIRST, ("n: h.count()", "n: 0"), ("n: self.n", "n: self.net.count(), net: self.net")],
+     "safe 1", None),
+    *((f"explicit carry {kind} {order}", "client", "m", [
+        ("effect Net", f"{kind} Net"), (CLIENT_STEP, f"State {{ ..self, {fields} }}")],
+       want, None) for kind, order, fields, want in [
+           ("trait", "then borrow", "net: self.net, n: self.net.count()", f"refused step: a field {READS}"),
+           ("trait", "after borrow", "n: self.net.count(), net: self.net", "safe 1"),
+           ("effect", "then borrow", "net: self.net, n: self.net.count()", "safe 1"),
+           ("effect", "after borrow", "n: self.net.count(), net: self.net", "safe 1"),
+       ]),
+    ("explicit carry then borrow on a bound state", "client", "m", [
+        CLIENT_TRAIT, ("State { ..s2, n: k }", "State { ..s2, net: s2.net, n: s2.net.count() }")],
+     f"refused step: a field {READS}", None),
+    ("explicit carry then pass self to a helper", "client", "m", [
+        CLIENT_TRAIT, ("impl State {", "impl State { fn data(self) -> Int { self.n }"),
+        (CLIENT_STEP, "State { ..self, net: self.net, n: self.data() }")],
+     f"refused step: a field {READS}", None),
     ("unused effect type behind helpers", "post", "slot", SPARE, "safe 32", None),
     ("effect type reached through helpers", "post", "slot", [
         *SPARE, ("self.sent <= 2", "available() && self.sent <= 2")],
