@@ -178,6 +178,10 @@ Each retained worker must have the same membership on both sides.
 Keeping a chosen worker preserves a branch. In the other direction,
 a deadlock must leave every choice on the smaller view disabled.
 
+For [equality of fixed sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-fixed-sets),
+Lean checks that the sets are in the evaluator's order and that the
+view preserves all members. This works also for entries of a worker map.
+
 For [equality of worker sets](../formal/experimental/f0/frontend/v11_family/README.md#equality-of-worker-sets),
 a difference needs only one worker, including when one set is
 the entire population. The proof uses the checked order of both

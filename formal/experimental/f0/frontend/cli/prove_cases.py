@@ -214,6 +214,8 @@ model m {
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
+            (stages.with_name("seals.spock"), "seals", "Worker", "2", "confirmed",
+             "require i == j;", "require true;", 3),
             (stages.with_name("roll.spock"), "release", "Worker", "2", "confirmed",
              "require self.ready == {w for w: Worker};",
              "require !self.ready.is_empty() && self.ready != {w for w: Worker};", 2),

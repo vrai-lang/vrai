@@ -1,0 +1,44 @@
+// Each worker needs its own complete set of seals before release.
+type Seal;
+type Worker;
+
+struct State {
+    seals: Map<Worker, Set<Seal>>,
+    released: Map<Worker, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            seals: {w -> {} for w: Worker},
+            released: {w -> false for w: Worker},
+        }
+    }
+
+    action next(self) -> State {
+        any i: Worker {
+            any {
+                any s: Seal {
+                    Self { ..self, seals: self.seals.update(i, self.seals[i] | {s}) }
+                },
+                any j: Worker {
+                    require i == j;
+                    require self.seals[i] == {s for s: Seal};
+                    Self { ..self, released: self.released.update(j, true) }
+                },
+            }
+        }
+    }
+
+    fn confirmed(self) -> Bool {
+        all i: Worker { self.released[i] ==> all s: Seal { s in self.seals[i] } }
+    }
+}
+
+model seals {
+    type Worker = {east, west};
+    type Seal = {red, blue};
+    init = State::init;
+    next = State::next;
+    invariants = [State::confirmed];
+}
