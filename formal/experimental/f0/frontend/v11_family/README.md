@@ -91,6 +91,13 @@ the varying type for a second match. Fresh names cannot match that atom. A choic
 element can use constructor zero because the domain is nonempty. The rest of the domain stays symbolic.
 A constant that actually counts the elements cannot reuse the original count.
 
+For `p.today`, the list of starts is taken directly from the run of `init`. For an `any` over a nonempty
+domain, `FamilyRead` can prove once for an arbitrary choice that the body returns a nonempty list
+without a fault. Induction over the domain then covers every branch, even for nested choices whose
+product would be too large to write out. If the proof needs particular values (for example, a guard
+filters some choices), the kernel evaluates the enclosing choice. Both paths must establish the same
+successful run, including its full list of starts.
+
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
 

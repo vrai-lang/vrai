@@ -101,6 +101,7 @@ private def missedBase (p : Prog) (init : Nat) : Option (Int × Int × Int) := d
   let stride ← match arg with
     | .op (.arith .add _ _) [.var 0, .lit (.int k)] => some k
     | .op (.arith .sub _ _) [.var 0, .lit (.int k)] => some (-k)
+    | .var 0 => some 0
     | _ => none
   let distance := target - start
   guard (distance != 0 && (stride == 0 || distance * stride < 0 || distance % stride != 0))
