@@ -1876,19 +1876,17 @@ model m {
 
     // 2. Positive regression controls: valid models using `.is_empty()` or `.len() == 0 / 1`
     // alongside ranges, `Subsets`, or 2-binder `SetOf` must continue to prove and check cleanly.
-    // Corpus spec `spock/specs/paxos.spock` (`three_ballots`) uses `q1bv.is_empty()` over
-    // `Set<Phase1b>` (`|Phase1b| = 108`) with `0..b` quantifiers.
-    let paxos_path = format!("{}/../../specs/paxos.spock", env!("CARGO_MANIFEST_DIR"));
-    let paxos_src = std::fs::read_to_string(&paxos_path).expect("read paxos.spock");
-    let paxos_prog = spock_types::load_all(&paxos_path, &paxos_src, Some("three_ballots"))
-        .expect("load paxos three_ballots");
-    let paxos_sym =
-        check_symbolic(&paxos_prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
-    assert_eq!(
-        paxos_sym.outcome,
-        SymbolicOutcome::Ok,
-        "paxos three_ballots symbolic check must succeed"
-    );
+    // A finite compound type, an intermediate received-message map, and
+    // nested mailboxes whose integer ids are copied from the input graph.
+    for (spec, name) in
+        [("paxos", "three_ballots"), ("bcast_folklore", "four"), ("yo_yo", "five_nodes")]
+    {
+        let path = format!("{}/../../specs/{spec}.spock", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        let prog = spock_types::load_all(&path, &src, Some(name)).unwrap();
+        let sym = check_symbolic(&prog, &SymbolicOptions { depth: 1, ..Default::default() });
+        assert_eq!(sym.outcome, SymbolicOutcome::Ok, "{spec}::{name}");
+    }
 
     let msg_with_ballot_src = r#"
 type Acceptor;
@@ -2028,9 +2026,154 @@ model m {
 }
 "#,
         ),
-        (
-            "vary_node_set_pair_is_empty",
+    ];
+
+    for (name, src) in positive_abstract_cases {
+        let prog = load_abstract(src, "m");
+        assert_eq!(
+            prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+            ProveOutcome::Proved,
+            "{name}: valid abstract model must prove cleanly"
+        );
+    }
+}
+
+#[test]
+fn checked_domains_survive_body_and_length_optimizations() {
+    let mut missed = Vec::new();
+    let mut reject = |name: &str, src: &str, varying: bool| {
+        let p = if varying { load_abstract(src, "m") } else { load(src, "m") };
+        if !varying {
+            assert!(
+                matches!(
+                    engine_check(&p, &EngineOptions { workers: 1, ..Default::default() }).outcome,
+                    EngineOutcome::Error { .. }
+                ),
+                "{name}"
+            );
+        }
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        if !prove_rejected_soundly(&pr)
+            || !matches!(&sym,SymbolicOutcome::Error{message,..} if !message.contains("z3"))
+        {
+            missed.push(format!("{name}: {pr:?} {sym:?}"));
+        }
+    };
+    let model = |decl: &str, expr: &str, assumptions: &str| {
+        format!(
             r#"
+        {decl}
+        struct State {{ x: Int }}
+        impl State {{
+            action init() -> State {{ State {{ x: 0 }} }}
+            action next(self) -> State {{ self }}
+            fn ok(self) -> Bool {{ {expr} }}
+        }}
+        model m {{ init = State::init; next = State::next; {assumptions} invariants = [State::ok]; deadlock = false; }}
+    "#
+        )
+    };
+    let types = "type Big = -1..=9223372036854775807; type S = Set<0..=62>;
+        type B = (Bool,Bool,Bool,Bool,Bool,Bool,Bool,Bool,Bool,Bool);
+        type Huge = (B,B,B,B,B,B,Bool,Bool,Bool);";
+    for expr in [
+        "(choose x in {1} { exists y: Big { y == 0 } }) == 1",
+        "(choose x in {1} { exists y: S { y == {} } }) == 1",
+        "(choose x in {1} { {} in { y for y: S } }) == 1",
+        "(choose x in {1} { ({ k -> 0 for k: S }).contains_key({}) }) == 1",
+        "(choose x in 0..=100 { exists y: Big { y == 0 } }) == 0",
+        "(choose x in 0..=100 { exists y: Huge { y.6 } }) == 0",
+    ] {
+        reject(expr, &model(types, expr, ""), false);
+    }
+    for (decl, expr) in [
+        (
+            "fn hi(x: Small) -> Set<Int> { 0..=x } fn lo(x: Small) -> Set<Int> { x..=-1 }",
+            "(hi(5000000000000000000) | lo(-5000000000000000000)).len() > 0",
+        ),
+        ("fn pow(x: Small) -> Bool { (0..=x).subsets().len() > 0 }", "pow(62)"),
+        (
+            "fn prod(x: Small) -> Bool { ({ (a,b) for a in 0..=x, b in 0..=x }).len() > 0 }",
+            "prod(4000000000)",
+        ),
+    ] {
+        reject(expr, &model(&format!("type Small = 0..=10; {decl}"), expr, ""), false);
+    }
+    let wide = "((0..=5000000000000000000) | (-5000000000000000000..=-1))";
+    let tautology = "s.len() == 0 || s.len() > 0";
+    for expr in [
+        format!("all s in {wide}.subsets() {{ {tautology} }}"),
+        format!("all m in maps({wide}, {{true}}) {{ m.len() > 0 }}"),
+    ] {
+        reject(&expr, &model("", &expr, ""), false);
+    }
+    let split = r#"
+        any a in (0..=5000000000000000000).subsets() {
+            any b in (-5000000000000000000..=-1).subsets() { State { s: a | b } }
+        }
+    "#;
+    for (ty, init) in [
+        ("Set<Int>", format!("any s in {wide}.subsets() {{ State {{ s }} }}")),
+        ("Map<Int,Bool>", format!("any s in maps({wide}, {{true}}) {{ State {{ s }} }}")),
+        ("Set<Int>", split.to_owned()),
+    ] {
+        let src = format!(
+            r#"
+            struct State {{ s: {ty} }}
+            impl State {{
+                action init() -> State {{ {init} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.s.len() == 0 || self.s.len() > 0 }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        reject(&init, &src, false);
+    }
+    for (body, assumes) in [
+        ("((0..=N).subsets()).len() > 0 && N <= 10", "a"),
+        ("((0..=N).subsets()).len() > 0", "a,b"),
+        ("({ (x,y) for x in 1..=N, y in 1..=N }).len() > 0 && N <= 10", "a"),
+    ] {
+        reject(
+            body,
+            &model(
+                &format!("const N: Nat; fn a() -> Bool {{ {body} }} fn b() -> Bool {{ N <= 10 }}"),
+                "true",
+                &format!("assumptions = [{assumes}];"),
+            ),
+            true,
+        );
+    }
+    for (ty, n, expr) in [
+        ("(Id,Id)", 1, "exists p: T { p.0 == 1 }"),
+        ("(Id,Id)", 1, "(1,1) in { p for p: T }"),
+        ("(Id,Id)", 1, "({ k -> 0 for k: T })[(1,1)] == 0"),
+        ("Set<Id>", 63, "exists s: T { s == {} }"),
+        ("Map<Id,Bool>", 40, "exists m: T { m == {} }"),
+        ("(Id,Id)", 4000000000_i64, "exists p: T { p.0 == 1 }"),
+    ] {
+        reject(
+            expr,
+            &model(
+                &format!(
+                    "const N: Nat; type Id = 1..=N; type T = {ty}; fn big() -> Bool {{ N >= {n} }}"
+                ),
+                expr,
+                "assumptions = [big];",
+            ),
+            true,
+        );
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+#[test]
+fn repeated_insertions_need_a_bound_on_the_whole_reachable_support() {
+    // At 3,037,000,500 atoms, the set of pairs can contain more than MAX
+    // distinct values. A single insertion per step doesn't bound its length.
+    let pairs = r#"
 type Node;
 struct State { edges: Set<(Node, Node)> }
 impl State {
@@ -2043,16 +2186,94 @@ impl State {
     fn ok(self) -> Bool { self.edges.is_empty() || exists p in self.edges { p.0 == p.0 } }
 }
 model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
-"#,
-        ),
-    ];
+"#;
+    let fixed = load(&pairs.replace("model m {", "model m { type Node = {a,b,c};"), "m");
+    assert_eq!(
+        prove(&fixed, &ProveOptions { no_cache: true, ..Default::default() }).outcome,
+        ProveOutcome::Proved
+    );
+    let mut cases = vec![load_abstract(pairs, "m")];
+    for (ty, update) in
+        [("Set<Int>", "self.s | {self.c}"), ("Map<Int,Bool>", "self.s.update(self.c,true)")]
+    {
+        let src = format!(
+            r#"
+            struct State {{ s: {ty}, c: Int }}
+            impl State {{
+                action init() -> State {{ State {{ s: {{}}, c: -9223372036854775808 }} }}
+                action next(self) -> State {{
+                    if self.c < 9223372036854775807 {{
+                        State {{ s: {update}, c: self.c + 1 }}
+                    }} else {{ self }}
+                }}
+                fn ok(self) -> Bool {{ self.s.len() == 0 || self.s.len() > 0 }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        cases.push(load(&src, "m"));
+    }
+    let split = r#"
+        struct State { s: Set<Int> }
+        impl State {
+            action init() -> State { State { s: {} } }
+            action next(self) -> State {
+                any {
+                    any i in 0..=5000000000000000000 { State { s: self.s | {i} } },
+                    any j in -5000000000000000000..=-1 { State { s: self.s | {j} } }
+                }
+            }
+            fn ok(self) -> Bool { self.s.len() == 0 || self.s.len() > 0 }
+        }
+        model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+    "#;
+    cases.push(load(split, "m"));
+    for p in cases {
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        assert!(
+            matches!(pr, ProveOutcome::Error{ref message,..} if message.contains("not supported in SMT")),
+            "{pr:?}"
+        );
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        assert!(
+            matches!(sym, SymbolicOutcome::Error{ref message,..} if message.contains("not supported in SMT")),
+            "{sym:?}"
+        );
+    }
+}
 
-    for (name, src) in positive_abstract_cases {
-        let prog = load_abstract(src, "m");
+#[test]
+fn symbolic_compound_sizes_at_the_last_fitting_exponent() {
+    for (domain, n, size) in [
+        ("Set<Id>", 62, 1_i64 << 62),
+        ("Map<Id,Bool>", 39, 3_i64.pow(39)),
+        ("(Id,Id)", 3_037_000_499_i64, 3_037_000_499_i64.pow(2)),
+    ] {
+        let src = format!(
+            r#"
+            const N: Nat;
+            type Id = 1..=N;
+            type T = {domain};
+            fn bound() -> Bool {{ N == {n} }}
+            struct State {{ x: Int }}
+            impl State {{
+                action init() -> State {{ State {{ x: 0 }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ ({{ x for x: T }}).len() == {size} }}
+            }}
+            model m {{ init = State::init; next = State::next; assumptions = [bound]; invariants = [State::ok]; deadlock = false; }}
+        "#
+        );
+        let p = load_abstract(&src, "m");
         assert_eq!(
-            prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+            prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome,
             ProveOutcome::Proved,
-            "{name}: valid abstract model must prove cleanly"
+            "{domain}"
+        );
+        assert_eq!(
+            check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome,
+            SymbolicOutcome::Ok,
+            "{domain}"
         );
     }
 }
