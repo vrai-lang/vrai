@@ -628,7 +628,13 @@ bound. Application uses the same generated variants and dispatch as
 generic callbacks. A method that applies a callback can also take a
 locally bound function. For example, a set can reuse a predicate in
 `filter` and `count`, and a map can apply a captured function to its values
-with `map_values`. An escaping closure still gives no verdict.
+with `map_values`.
+
+A non-generic free function can return a closure literal directly. In
+`let add3 = make_adder(3);`, the reader checks the literal against the
+declared function type and captures the arguments of that call. The local
+can be called or passed as a callback. Storing it in a sequence or in
+the state still gives no verdict.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when

@@ -210,12 +210,19 @@ REPEAT = """fn repeat(f: fn(Int) -> Int, n: Int, x: Int) -> Int {
 }
 fn double(x: Int) -> Int { x * 2 }
 """
+ADDER = "fn adder(n: Int) -> fn(Int) -> Int { fn(x) { n + x } }\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
     ("recursive callback by name", REPEAT, "repeat(double, 2, self.n) == self.n * 4", MANY, None),
     ("recursive callback keeps its capture", REPEAT,
      "let n = self.n; repeat(fn(x) { x + n }, 2, 0) == n", FALSE, None),
+    ("returned callback captures its argument", ADDER,
+     "let f = adder(self.n); let g = adder(1); f(2) == self.n + 2 && g(2) == 3", MANY, None),
+    ("returned callbacks have different captures", ADDER,
+     "let f = adder(self.n); let g = adder(1); f(2) == g(2)", FALSE, None),
+    ("returned callback cannot escape into a sequence", ADDER,
+     "let f = adder(1); [f].len() == 1", "refused ok: the closure f escapes", "safe 3"),
     ("callback argument captures a local", "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n", """
         let n = self.n; apply(fn(x) { x + n }, 2) == n + 2""", MANY, None),
     ("callback argument called twice", "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n", """
