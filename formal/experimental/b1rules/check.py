@@ -67,6 +67,16 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
     ("hour_clock", SPECS / "hour_clock.spock", None),
     ("toggle", HERE / "toggle.spock", None),
     (
+        "emptyDraw",
+        HERE / "toggle.spock",
+        ("Self { ..self, on: self.on }", "any d in 0..-9223372036854775808 { self }"),
+    ),
+    (
+        "exclusiveMin",
+        HERE / "toggle.spock",
+        ("Self { ..self, on: self.on }", "any d: 0..-9223372036854775808 { self }"),
+    ),
+    (
         "intChoice",
         HERE / "toggle.spock",
         (
@@ -80,6 +90,230 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         (
             "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
             "any allow in {true} { require self.on && allow || 7 / 0 < 1; self }",
+        ),
+    ),
+    (
+        "inclusiveDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in 0..=2 { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "typedDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d: 0..=1 { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "exclusiveType",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d: 0..2 { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "exclusiveDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in 0..2 { require self.on || 7 / d > 1; Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "boundArms",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any b in {true, false} { { require !b || self.on || 7 / 0 < 1; self }, Self { ..self, on: b } }",
+        ),
+    ),
+    (
+        "rangeArms",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in 0..2 { Self { ..self, on: d > 0 }, { require self.on || 7 / d > 1; self } }",
+        ),
+    ),
+    (
+        "computedDraw",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in {7 / (if self.on { 1 } else { 0 })} { require d > 0; self }",
+        ),
+    ),
+    (
+        "computedRange",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in (1 - 1)..=(1 / (if self.on { 1 } else { 0 })) { Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "computedPair",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in {1 + 0, 0 / (if self.on { 1 } else { 0 })} { Self { ..self, on: d > 0 } }",
+        ),
+    ),
+    (
+        "computedFlags",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "any d in {self.on, self.on || 7 / 0 > 0} { Self { ..self, on: d } }",
+        ),
+    ),
+    (
+        "flagMembership",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require (self.on in {true, true}) || 7 / 0 > 0; self",
+        ),
+    ),
+    (
+        "allFlags",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require all d in {true, false} { if d { 7 / 0 > 0 } else { !self.on } }; self",
+        ),
+    ),
+    (
+        "existsFlags",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in {true, false} { if d { 7 / 0 > 0 } else { self.on } }; self",
+        ),
+    ),
+    (
+        "quantSingleton",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require all d in {if self.on { 1 } else { 0 }} { 7 / d > 0 }; self",
+        ),
+    ),
+    (
+        "quantIntegers",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in {1, 0} { (d == 0 && self.on) || 7 / (1 - d) < 0 }; self",
+        ),
+    ),
+    (
+        "quantRanges",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in 0..3 { (d == 1 && self.on) || 7 / (2 - d) < 0 }; self",
+        ),
+    ),
+    (
+        "quantTyped",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require all d: 0..=2 { self.on || 7 / (2 - d) > 0 }; self",
+        ),
+    ),
+    (
+        "computedFlagMember",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require self.on in {self.on, self.on || 7 / 0 > 0}; self",
+        ),
+    ),
+    (
+        "computedIntMember",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require 1 in {2 - 1, 1 / (if self.on { 1 } else { 0 })}; self",
+        ),
+    ),
+    (
+        "quantComputedFlags",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in {true, self.on || 7 / 0 > 0} { d }; self",
+        ),
+    ),
+    (
+        "quantComputedInts",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in {2 - 1, 1 / (if self.on { 1 } else { 0 })} { d == 1 }; self",
+        ),
+    ),
+    (
+        "quantEndpoints",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require exists d in (1 - 1)..=(1 / (if self.on { 1 } else { 0 })) { d == 0 }; self",
+        ),
+    ),
+    (
+        "quantNot",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require !(exists d in {0, 1} { !self.on && 7 / d < 1 }); self",
+        ),
+    ),
+    (
+        "quantOr",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require self.on || (exists d in {0} { 7 / d < 1 }); self",
+        ),
+    ),
+    (
+        "quantAnd",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require !self.on && (exists d in {0} { 7 / d < 1 }); self",
+        ),
+    ),
+    (
+        "quantImplies",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require (exists d in {false} { d == self.on }) ==> 7 / 0 < 1; self",
+        ),
+    ),
+    (
+        "quantEq",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require (exists f in {true} { f == self.on }) == (all d in {0} { self.on || 7 / d < 1 }); self",
+        ),
+    ),
+    (
+        "quantNe",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require (all d in {0} { self.on || 7 / d < 1 }) != (exists f in {false} { f }); self",
         ),
     ),
     (

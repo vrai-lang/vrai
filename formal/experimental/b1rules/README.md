@@ -11,7 +11,8 @@ never agrees with anything.
 
 | File | Rules |
 |---|---|
-| `ActionRules` | `require`, `let`, block, action `if` with `else`, `any { .. }`, choice over one or two literals of the same Boolean or integer type, terminal `self` and `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
+| `RangeRule` | Literal integer ranges support blocks and ordered arms with inclusive and half-open bounds. Inclusive expression ranges also allow computed integer endpoints. At the minimum exclusive endpoint, a domain is empty and a range type is refused. Candidates follow ascending binder order, including an empty run when the upper endpoint is smaller. |
+| `ActionRules` | `require`, `let`, block, action `if` with `else`, `any { .. }`, choice with a block or ordered arms over a computed scalar singleton, two Boolean expressions or two integer literals or arithmetic expressions, terminal `self` and `self.method()`. `unique`: one source meaning has one emitted observation. `rejected`: a step with another observation in one related state, such as a changed guard, is not a translation. |
 | `RecordRule` | Complete record literals and partial updates of `self`, with explicit or shorthand fields. A fault of any written field is the fault of the update. |
 | `ActionReader` | One total reader for all these forms and its soundness (`walks`), a method body as the producer reads it (`method`), and a table of methods in declaration order (`table`). |
 
@@ -27,7 +28,8 @@ may call only methods declared before it, which is also what the producer accept
 
 | File | Contents |
 |---|---|
-| `ScalarReaders` | Three proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and local references and Boolean literals with the `+`, `-`, `*`, `/`, `%`, `<`, `>`, `>=`, `<=`, `==`, `!=`, `!`, `&&`, `\|\|`, `==>` and singleton and pair membership rules of `../p2` (`extended`). |
+| `QuantifiedRule` | Universal and existential guards, optionally negated or used on either side of disjunction, conjunction, implication, Boolean equality or inequality, over literal integer ranges (expression or type), inclusive ranges with computed endpoints, computed Boolean or arithmetic integer pairs and computed scalar singletons. The statement-free body uses the extended reader. Evaluation stops at the first decisive result or fault. |
+| `ScalarReaders` | Four proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and local references and Boolean literals with the `+`, `-`, `*`, `/`, `%`, `<`, `>`, `>=`, `<=`, `==`, `!=`, `!`, `&&`, `\|\|`, `==>` and singleton and pair membership rules of `../p2` (`extended`), plus `quantified`. |
 | `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `translated`: every program that `admit` admits, in every layout of functions and methods that the producer can reach. `refused`: a core model that differs in one state is not a translation. |
 | `ProducerRule` | `accepted g m` reads the requested source only: `admit` on its frame, and a file with one state, one `impl` and no type or constant. `emitted`: for every accepted source, every core model that the producer issues has the source transition. The proof follows the producer through its passes over functions, methods and helpers (`linked`), so no emitted term is computed or compared. |
 | `Models` | `die_hard`, `two_phase_handshake` and `hour_clock` from the exporter's output for the unchanged corpus files, and one changed guard for each of the first two, which is refused. |
@@ -56,9 +58,8 @@ kernel still runs the producer once to see that it does.
 
 * `emitted` is about the transition. The initial states and the predicates of a program
   outside the B1 classifier are not covered. For `die_hard`, `Production.Produced` covers them.
-* No model constants or method calls with arguments or a bound result.
-  An action `if` needs an `else`. A draw binds one name over a set of one or two
-  Boolean literals or one or two integer literals that fit the producer's bounds.
+* No model constants, `one_of` draws, method calls with arguments or calls whose result is bound.
+  An action `if` needs an `else`. A draw binds one name over a supported set or integer range.
 * The exporter and the graph decoder are trusted, as in `../p2`.
 * No safety verdict. `Translates` relates the translated model, not a search result.
 
