@@ -9,6 +9,7 @@ again and also accepts:
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
+- a statement-free `within` block around a deadline property;
 - separate parameters on direct imports of the same leaf module;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and named invariant and property expectations, where it links only the reference.
@@ -506,6 +507,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
       pure (Arm.mk pat (← w.expr (env.expecting s.expected) b) pos)
     return .match_ scrutinee ys
   | .block b => return .block (← w.block s b)
+  | .within k b@(.mk [] _ _) => return .within k (← w.block s b)
   | .quant q bs b =>
     let (binds,env) ← binders w s bs
     return .quant q binds (← w.block env b)
