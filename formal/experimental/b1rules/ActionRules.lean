@@ -195,6 +195,58 @@ theorem any {es : List Expr} {sp : Span} (ne : es ≠ [])
     | zero => omega
     | succ j => exact (run r j (by omega) depth).finish
 
+def flagDomain (x : Ident) (p q r i j k : Span) (a b : Bool) : Binder :=
+  .mk (.mk (.path ⟨[x],p⟩) q) (.in_ (.mk (.set [.mk (.bool a) i,.mk (.bool b) j]) r)) k
+
+def flagValues (i j : Span) (a b : Bool) : Machine.Term :=
+  .insert (Flat.raw (.mk (.bool a) i)) (.singleton (Flat.raw (.mk (.bool b) j)))
+
+private theorem iterations {x : Ident} {p q r i j k a b}
+    (valid : Machine.variableName l x.text = true) (ne : x.text.isEmpty = false) :
+    Machine.iterations Machine.expression l true (Flat.names bs) [flagDomain x p q r i j k a b] =
+      some (push l x.text none,x.text :: Flat.names bs,[⟨x.text,flagValues i j a b,[]⟩]) := by
+  have values : Machine.expression l true (Flat.names bs) none
+      (.mk (.set [.mk (.bool a) i,.mk (.bool b) j]) r) = some (flagValues i j a b) := by rfl
+  have notEmpty : x.text ≠ "" := by intro eq; rw [eq] at ne; contradiction
+  simp [flagDomain,Machine.iterations,values,valid,notEmpty,Machine.distinct,guard,
+    Machine.hint,Machine.element,push] <;> rfl
+
+/-- The two written Booleans form a set. Equal entries run once and
+distinct entries run false first, regardless of the written order. -/
+theorem chooseFlags {x : Ident} {p q r i j k a b u sp}
+    (h : Runtime (.method cs) env.vars ctx l s ρ)
+    (step : Lex.extend env.vars ⟨x.text,x.span,.flag⟩ = some (⟨x.text,x.span,.flag⟩ :: env.vars))
+    (body : Sequence cs ctx (push l x.text none)
+      {env with vars := ⟨x.text,x.span,.flag⟩ :: env.vars} fuel
+      (fun c ys => Machine.walk hs true d c ys e) ss e) :
+    Walks cs ctx hs l env.vars (d+1) (max 3 fuel + 1)
+      (.mk (.any [flagDomain x p q r i j k a b] (.block (.mk ss e u))) sp) := by
+  obtain ⟨code,hit,typed,go⟩ := body
+  obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
+  refine ⟨.over x.text (flagValues i j a b) code,?_,?_,?_⟩
+  · rw [Machine.walk]
+    simp only [List.isEmpty_cons,Bool.false_eq_true,ite_false,iterations valid ne,
+      bind,Option.bind_some]
+    change (do
+      let act ← Machine.statements true (fun c ys => Machine.walk hs true d c ys e)
+        ss (push l x.text none) (Flat.names (⟨x.text,x.span,.flag⟩ :: env.vars))
+      return Machine.Step.over x.text (flagValues i j a b) act) = _
+    rw [hit]; rfl
+  · intro Γ scope
+    obtain ⟨inner⟩ := typed (scope.under step (show shapeOf .flag = some .bool from rfl))
+    have lit (f : Bool) (p : Span) :
+        Machine.ValueIn Machine.Signatures.empty Γ (Flat.raw (.mk (.bool f) p)) .bool :=
+      .piece (.raw (t := .scalar .bool) rfl rfl (.bool f (.inl rfl)))
+    exact ⟨.over _ (.insert (lit a i) (.singleton (lit b j))) inner⟩
+  · intro s ρ rel n enough depth
+    obtain ⟨n,rfl⟩ : ∃ j, n = j+4 := ⟨n-4,by omega⟩
+    have one (v : Bool) := go (rel.enter step (.flag v) .flag (.inl rfl) []) (n+3) (by omega) depth
+    cases a <;> cases b
+    · exact (one false).join (empty false)
+    · exact (one false).join ((one true).join (empty false))
+    · exact (one false).join ((one true).join (empty false))
+    · exact (one true).join (empty false)
+
 /-- A bare receiver contributes one unchanged candidate, even among duplicates. -/
 theorem stutter {sp : Span} (nonempty : cs ≠ []) :
     Walks cs ctx hs l bs (d+1) 2 (.mk .selfValue sp) := by

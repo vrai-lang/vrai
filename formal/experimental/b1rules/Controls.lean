@@ -431,4 +431,24 @@ theorem stutter_masked : SourceSem.step stutterCtx (bit true) =
 theorem stutter_fault : SourceSem.step stutterCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+def flagChoice : Graph := graph% "flagChoice"
+def flagChoiceCtx := ((ready flagChoice "toggle").get (by decide +kernel)).1
+
+theorem flagChoice_translates : Translates flagChoice "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagChoice "toggle").get (by decide +kernel)) (by rfl')
+theorem flagChoice_masked : SourceSem.step flagChoiceCtx (bit true) =
+    .done [bit false,bit false,bit true,bit false] false := by rfl'
+theorem flagChoice_fault : SourceSem.step flagChoiceCtx (bit false) =
+    .done [bit true,bit false,bit true] true := by rfl'
+
+def sameFlag : Graph := graph% "sameFlag"
+def sameFlagCtx := ((ready sameFlag "toggle").get (by decide +kernel)).1
+
+theorem sameFlag_translates : Translates sameFlag "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce sameFlag "toggle").get (by decide +kernel)) (by rfl')
+theorem sameFlag_once : SourceSem.step sameFlagCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+
 end B1.V1.Actions.Rules.Controls
