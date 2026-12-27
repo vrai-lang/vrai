@@ -405,6 +405,68 @@ model sub_union { ..len_union; invariants = [State::sub_union]; }
 }
 
 #[test]
+fn preserves_types_across_queue_updates() {
+    let program = load_spec("readers_writers.spock", Some("three"));
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(4),
+        ..ProveOptions::default()
+    };
+    let report = prove(&program, &opts);
+    assert_eq!(report.outcome, ProveOutcome::Proved, "{report:#?}");
+    assert_eq!(report.proved, report.obligations);
+}
+
+#[test]
+fn sequence_typing_respects_discarded_elements_and_checks_new_ones() {
+    let source = r#"
+struct State { pending: Seq<0..=2> }
+impl State {
+    action init() -> State { State { pending: [0] } }
+    action trim(self) -> State { Self { pending: ([9] ++ self.pending).tail() } }
+    action append(self) -> State { Self { pending: self.pending.push(9) } }
+    action prepend(self) -> State {
+        require self.pending == [0];
+        Self { pending: [9] ++ self.pending.tail() }
+    }
+    action choose_bad(self) -> State {
+        require self.pending == [0];
+        let longer = self.pending.push(9);
+        Self { pending: if self.pending.is_empty() { self.pending } else { longer } }
+    }
+    action valid(self) -> State { Self { pending: self.pending.push(2) } }
+    fn unchanged(self) -> Bool { self.pending.len() == 1 }
+}
+model trim { init = State::init; next = State::trim; deadlock = false; }
+model append { ..trim; next = State::append; }
+model prepend { ..trim; next = State::prepend; }
+model choice { ..trim; next = State::choose_bad; }
+model valid { ..trim; next = State::valid; invariants = [State::unchanged]; }
+"#;
+    let opts = ProveOptions {
+        no_cache: true,
+        timeout: std::time::Duration::from_secs(3),
+        ..ProveOptions::default()
+    };
+    let good = prove(&load_inline(source, Some("trim")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:#?}");
+    for (model, kind) in [
+        ("append", ObligationKind::StepType),
+        ("prepend", ObligationKind::StepType),
+        ("choice", ObligationKind::StepType),
+        ("valid", ObligationKind::StepInductive),
+    ] {
+        let program = load_inline(source, Some(model));
+        let report = prove(&program, &opts);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|failure| failure.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn subsets_fast_path_is_sound_on_range_types() {
     let spec = r#"
 type Node = 0..=3;

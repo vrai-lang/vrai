@@ -189,7 +189,7 @@ struct VcTask {
     label: String,
     action: Option<ActionId>,
     target: String,
-    /// Optional stronger queries (short-circuit-free and/or without `wd(Ind)(s_cur)` hypotheses)
+    /// Optional stronger queries (e.g. type checking the operands of a sequence update)
     /// tried in order first; if any is `Unsat`, `body` is guaranteed `Unsat`.
     fast_bodies: Vec<String>,
     /// `body` without its hypothesis that the constraints hold of the successor: a stronger
@@ -1463,7 +1463,10 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
                         label: format!("{act_name} preserves State types"),
                         action: Some(b.action),
                         target: "State types".to_owned(),
-                        fast_bodies: Vec::new(),
+                        fast_bodies: sequence_type_goal(enc, b, fi)
+                            .map(|goal| format!("{step_prefix}(assert (not {goal}))\n"))
+                            .into_iter()
+                            .collect(),
                         relaxed: None,
                         body: body.into_string(),
                         has_pre: true,
@@ -1971,6 +1974,67 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Pl
     live.agree(&mut tasks);
 
     Plan { tasks, statically_proved, required }
+}
+
+/// A sufficient type check for sequence constructors. A slice of a typed
+/// sequence is typed, as is a choice between two typed sequences. The converse
+/// need not hold (e.g. a slice can drop an out-of-range element). Only unsat
+/// can discharge the original goal, which we keep for every other answer.
+fn sequence_type_goal(enc: &Encoded<'_>, branch: &Branch, field: usize) -> Option<String> {
+    let ty = enc.program.state_fields().get(field)?.ty;
+    let spock_ir::Type::Seq(elem) = enc.program.tys[ty.index()] else { return None };
+    let term = branch.next_fields.as_ref()?.get(field)?;
+
+    // Keep the exact source slices, including quoting and escaping of literals.
+    fn args<'a>(term: &'a str, op: &str) -> Option<Vec<&'a str>> {
+        let (head, mut rest) = term.strip_prefix('(')?.strip_suffix(')')?.split_once(' ')?;
+        if head != op {
+            return None;
+        }
+        let mut args = Vec::new();
+        while !rest.is_empty() {
+            let (_, tail) = parse_one(rest).ok()?;
+            args.push(rest.get(..rest.len() - tail.len())?);
+            rest = tail.trim_start();
+        }
+        Some(args)
+    }
+
+    // Action-local lets are guarded equalities. Follow one level of
+    // unconditional equality so a local denoting an append is checked
+    // compositionally too. Never look inside a disjunction or implication.
+    let guards = args(&branch.guard, "and").unwrap_or_else(|| vec![branch.guard.as_str()]);
+    let mut pending = vec![(term.as_str(), true)];
+    let mut goals = Vec::new();
+    while let Some((s, follow)) = pending.pop() {
+        if follow
+            && !s.starts_with('(')
+            && let Some(rhs) = guards.iter().find_map(|guard| {
+                let eq = args(guard, "=")?;
+                let [lhs, rhs] = eq.as_slice() else { return None };
+                (*lhs == s).then_some(*rhs)
+            })
+        {
+            pending.push((rhs, false));
+        } else if let Some([value]) = args(s, "seq.unit").as_deref() {
+            goals.push(format!("(typeok_{} {value})", elem.0));
+        } else if let Some([source, _, _]) = args(s, "seq.extract").as_deref() {
+            pending.push((*source, follow));
+        } else if let Some(parts) = args(s, "seq.++")
+            && parts.len() >= 2
+        {
+            pending.extend(parts.into_iter().map(|part| (part, follow)));
+        } else if let Some([_, yes, no]) = args(s, "ite").as_deref() {
+            pending.extend([(*yes, follow), (*no, follow)]);
+        } else if s == term {
+            return None;
+        } else {
+            goals.push(format!("(typeok_{} {s})", ty.0));
+        }
+    }
+    goals.sort_unstable();
+    goals.dedup();
+    Some(crate::encode::smt_and(&goals))
 }
 
 fn state_field_count(program: &Program) -> usize {
