@@ -57,7 +57,7 @@ structure Cube where
 /-! ## Meaning -/
 
 /-- What a value counts for in a linear form: an integer itself, and `true` one. -/
-def num : V → Int
+@[inline] def num : V → Int
   | .int z => z
   | .bool true => 1
   | _ => 0
