@@ -1,0 +1,35 @@
+// Both exits must occur infinitely often. Each trip back to the fork
+// crosses the same edge from 1 to 2, after the first visit to the goal.
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action left(self) -> State { require self.n == 2; State { n: 3 } }
+    action right(self) -> State { require self.n == 2; State { n: 4 } }
+    action advance(self) -> State {
+        match self.n {
+            1 => State { n: 2 },
+            2 => any { self.left(), self.right() },
+            _ => State { n: 1 },
+        }
+    }
+    action park(self) -> State { State { n: 1 } }
+    action single(self) -> State {
+        if self.n == 2 { self.left() } else { self.advance() }
+    }
+    fn goal(self) -> Bool { self.n == 1 }
+    fn extendible() -> Temporal { possibly_fair(State::goal) }
+    fn prompt() -> Temporal { within(1) { possibly_fair(State::goal) } }
+}
+
+model fork {
+    init = State::init;
+    next = State::advance;
+    fairness = [weakly_fair(State::advance), strongly_fair(State::left), strongly_fair(State::right)];
+    properties = [State::extendible];
+    deadlock = false;
+}
+model parked { ..fork; next = State::park; }
+model one_change { ..fork; properties = [State::prompt]; }
+model parked_one_change { ..parked; properties = [State::prompt]; }
+// The right exit stays enabled at every return to 2, but next omits it.
+model one_exit { ..one_change; next = State::single; }
