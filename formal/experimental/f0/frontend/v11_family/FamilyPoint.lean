@@ -133,6 +133,20 @@ theorem points_view {N is} (W : Win N is) {j i} (at_ : is[j]? = some i) :
     simp only [points, point_view W at_ (s := s) o.1 a, points_view W at_ (ss := ss) o.2 b]
 end
 
+/-- The entries of the top-level worker tables in one point. A pair of
+these keys can constrain two workers independently of the shared fields. -/
+def tableEntries : List Sh → List V → List V
+  | s :: ss, x :: xs =>
+    let rest := tableEntries ss xs
+    match s with
+    | .table _ => x :: rest
+    | _ => rest
+  | _, _ => []
+
+def tableKey : Sh → V → V
+  | .data [ss], .con 0 xs => .list (tableEntries ss xs)
+  | _, _ => .list []
+
 /-- A point can occur on its own, and it has a set of possible peers.
 The proposer uses a single bit for each distinct point and a mask of bits
 for the points seen on *other* workers in the same state. No property of
@@ -155,14 +169,14 @@ def Peers.allow (rows : Peers) (same : Bool) (x y : V) : Bool :=
   let (bit, mask) := rows.lookup x
   if same then !(bit == 0) else !((mask &&& (rows.lookup y).1) == 0)
 
-def Peers.keep (rows : Peers) (S : Sh) (N : Nat) (v : V) : Bool :=
+def Peers.keep (rows : Peers) (key : V → V) (S : Sh) (N : Nat) (v : V) : Bool :=
   (List.range N).all fun i => (List.range N).all fun j =>
-    rows.allow (i == j) (point i S v) (point j S v)
+    rows.allow (i == j) (key (point i S v)) (key (point j S v))
 
-theorem Peers.view {N is} {i j x y : Nat} {S : Sh} {v w} (rows : Peers) (W : Win N is)
+theorem Peers.view {N is} {i j x y : Nat} {S : Sh} {v w} (rows : Peers) (key : V → V) (W : Win N is)
     (a : is[i]? = some x) (b : is[j]? = some y) (whole : S.whole = true) (r : Rel N is S v w) :
-    rows.allow (x == y) (point x S v) (point y S v) =
-      rows.allow (i == j) (point i S w) (point j S w) := by
+    rows.allow (x == y) (key (point x S v)) (key (point y S v)) =
+      rows.allow (i == j) (key (point i S w)) (key (point j S w)) := by
   rw [point_view W a whole r, point_view W b whole r]
   by_cases e : x = y
   · subst y
@@ -180,6 +194,7 @@ inductive Replay where
   | invariants
   | workers (rows : Peers)
   | pairs (rows : Peers)
+  | split (workers tables : Peers)
 
 /-! ## Starting a replay from its shared fields
 

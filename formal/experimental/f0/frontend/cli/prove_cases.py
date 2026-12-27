@@ -138,7 +138,7 @@ model m {
         need(set(projected["checked"]) == {"fault freedom", "deadlock freedom", "State::consistency"}, projected)
         result = projected["result"]
         print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
-        need(result["detail"] == "cutoff-enumeration (bound=3)", projected)
+        need(result["detail"] == "cutoff-enumeration (bound=2)", projected)
         need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, projected)
         with tempfile.TemporaryDirectory() as temp:
             broken = Path(temp) / "unguarded.spock"
@@ -214,6 +214,12 @@ model m {
              "require i == j;", "require true;", 5),
             (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
              "require i == j;", "require true;", 5),
+            # After adjournment, two speakers may coexist only in the
+            # second model. It needs pairs that retain the session field.
+            (stages.with_name("floor.spock"), "floor", "Candidate", "2", "one_speaker",
+             "if all d: Candidate", "if exists d: Candidate", 2),
+            (stages.with_name("floor.spock"), "discussion", "Candidate", "2", "one_speaker",
+             "if all d: Candidate", "if exists d: Candidate", 3),
             (stages.with_name("election.spock"), "election", "Worker", "2", "unique",
              "} else {\n            self", "} else {\n            Self { ..self, flags: self.flags.update(w, 1) }", 2),
             (stages.with_name("poll.spock"), "poll", "Member", "2", "unanimous",
