@@ -1048,8 +1048,8 @@ private def suffixProof (c : TemporalContext) (space : F0.V11.Search.Linear.Spac
     parts := parts.push (Json.mkObj [("nodes", p.nodes.toJson toJson), ("empty", p.empty.toJson)])
   return Json.mkObj [("ways", ways.toJson F0.V11.Way.toJson), ("suffixes", .arr parts)]
 
-/-- Try the conjunction as separate products only where the combined recurrence or
-    response product is too large. The arc budget belongs to the source occurrence. -/
+/-- Prove every conjunct from the initial states. The arc budget belongs
+    to the source occurrence, not to each of its parts. -/
 private def separateProducts (verdict : F0.V11.JudgedT → F0.V11.Search.FoundT)
     (j : F0.V11.JudgedT) : Except String Json := do
   let mut proofs := #[]
@@ -1162,6 +1162,16 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
         | .error why =>
           gaps := s!"{key}: product needs at least {least} arcs, {why}, limit {arcs}" :: gaps
         continue
+      -- Independent visits need not recur. Try smaller initial-state products
+      -- before enumerating a truth vector per state for the entire conjunction.
+      -- The estimate counts candidates, not required arcs, so retain the whole
+      -- product as a fallback when the parts do not fit together.
+      let parts := j.form.conjuncts
+      if parts.length > 1 && parts.all (fun | .eventually q => q.still | _ => false) &&
+          states.length * 2 ^ parts.length > arcs then
+        if let .ok ps := separateProducts verdict j then
+          proofs := proofs ++ [(j.at_, ps)]
+          continue
     match verdict j with
     | .holds p =>
       if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
