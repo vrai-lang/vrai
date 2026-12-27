@@ -213,6 +213,12 @@ structure World where
   slots : List Slot
   /-- The actions of the state. -/
   actions : List String
+  /-- Top-level actions without `self`. -/
+  freeActions : List String
+  /-- Associated actions on types without `self`. -/
+  staticActions : List String
+  /-- Method actions on types with `self`. -/
+  methodActions : List String
   /-- Client actions returning the next state with a separate value. -/
   paired : List String
   /-- This method and every method it can reach avoid handler fields. -/
@@ -555,6 +561,16 @@ def Walk.follow (w : World) (s : Walk) (m : Ident) : Check Unit := do
   if s.after then
     ensure (w.canFollow m.text) s!"{m.text} may stop after a trait move"
 
+/-- Check any non-state action call form that `V11Elab.Rec.action?` accepts. -/
+def Walk.followCall (w : World) (s : Walk) : Expr → Check Unit
+  | .mk (.call (.mk (.path ⟨[f], _⟩) _) _) _ =>
+    if f.text != "one_of" && w.freeActions.contains f.text then s.follow w f else .ok ()
+  | .mk (.call (.mk (.path ⟨[_, f], _⟩) _) _) _ =>
+    if w.staticActions.contains f.text then s.follow w f else .ok ()
+  | .mk (.method _ m _) _ =>
+    if w.methodActions.contains m.text then s.follow w m else .ok ()
+  | _ => .ok ()
+
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
   | .require c _ => do
     ensure (!s.after) "a guard after an operation"
@@ -573,6 +589,7 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
       ensure (init && t.isNone) "a constructor outside init"
       let some op := w.op? effect c.text | throw s!"{effect} has no {c.text}"
       ensure op.ctor s!"{c.text} is no constructor"
+      s.follow w c
       for .mk _ x in xs do s.pure w "an argument" (.expr x)
       let some x := name? p | throw "a constructor's result binds a name"
       return ← s.hold ⟨x, effect, none⟩
@@ -635,8 +652,12 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
           let [.mk none set] := xs | throw "a choice after an operation"
           ensure (nonemptyLiteral set) "a choice after an operation"
         for .mk _ x in xs do s.pure w "a choice" (.expr x)
-      else s.pure w "a value" (.expr e)
-    | _ => s.pure w "a value" (.expr e)
+      else
+        s.followCall w e
+        s.pure w "a value" (.expr e)
+    | _ =>
+      s.followCall w e
+      s.pure w "a value" (.expr e)
     ys.foldlM Walk.bind s
 
 /-- Put an instance back into its slot. -/
@@ -797,7 +818,7 @@ def observersOf (methods : List FnItem) (roots : List String) : List String :=
 
 /-- Spock's commit check looks for stops even in branches that are never
 taken. Inspect each block before `parts` flattens its statements. -/
-private def noStop (x : Node) : Bool :=
+private def noStop (inhabited : TypeExpr → Bool) (x : Node) : Bool :=
   let straight := fun
     | Block.mk ss _ _ => ss.all fun
       | .let_ p _ _ _ => (irrefutable deep p).isSome
@@ -809,7 +830,7 @@ private def noStop (x : Node) : Bool :=
     | .any bs body =>
       (bs.all fun
         | .mk _ (.in_ e) _ => nonemptyLiteral e
-        | .mk _ (.type _) _ => true) &&
+        | .mk _ (.type t) _ => inhabited t) &&
       (match body with
         | .arms es => !es.isEmpty
         | .block b => straight b)
@@ -1090,14 +1111,26 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let actions := (methods.filter (·.kind == .action)).map (·.name.text)
   let hasPlain := slots.any fun s => traits.any fun t =>
     t.keyword == .trait && t.name.text == s.effect
+  let freeActions := items.filterMap fun
+    | .fn f => if f.kind == .action && f.selfParam.isNone then some f.name.text else none
+    | _ => none
+  let implActions := (items.flatMap fun
+    | .impl i => i.items
+    | _ => []).filter (·.kind == .action)
+  let staticActions := implActions.filterMap fun f =>
+    if f.selfParam.isNone then some f.name.text else none
+  let methodActions := implActions.filterMap fun f =>
+    if f.selfParam.isSome then some f.name.text else none
   let allActions := (items.flatMap fun
     | .impl i => i.items
     | .fn f => [f]
     | .struct s => s.derived
     | _ => []).filter (·.kind == .action)
+  let inhabited := inhabitedDomain items x.entries
   let steps := stepsOf owner items
   return {
     effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
+    freeActions, staticActions, methodActions
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
       | _, _ => none
@@ -1115,7 +1148,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
       if !hasPlain then true else
       let outside := observersOf allActions [name]
       allActions.any (·.name.text == name) && allActions.all fun f =>
-        outside.contains f.name.text || every noStop deep (.expr (.mk (.block f.body) f.span))
+        outside.contains f.name.text || every (noStop inhabited) deep (.expr (.mk (.block f.body) f.span))
     unreferenced := fun name =>
       let nodes := methods.flatMap ofFn ++ x.entries.flatMap fun
         | .set _ e _ | .const _ e _ => [Node.expr e]
@@ -1132,7 +1165,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
     observers := observersOf methods (actions ++ steps)
     unused := unusedActions methods x.entries
     dormant := dormantOf items owner handlers
-    inhabited := inhabitedDomain items x.entries }
+    inhabited }
 
 /-! ## The substitution -/
 

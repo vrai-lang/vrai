@@ -9,7 +9,7 @@ only a setting that no safety claim reads:
 
 - an excluded setting with an empty list, as in `step_properties = []`;
 - `fairness` of any shape, which v1.0 reads in two shapes only;
-- `rankings`, which guide a liveness proof, and `hidden` and `log`, which only trace checking reads;
+- `rankings`, which guide a liveness proof, and the trace settings `hidden`, `inputs`, `environment` and `log`;
 - property functions, including free functions and requests for fairness, or inline formulas, singly or in a list.
   The temporal readers decide each occurrence separately. A request for fairness is never an assumption;
 - test expectations, including `property` and `property(f)`. These say what a test run should find.
@@ -33,14 +33,16 @@ def sets (keys : List String) : ModelEntry → Bool
 def isTerminal : ModelEntry → Bool := sets ["terminal"]
 
 /-- A setting that the outcome does not cover. -/
-def omits (e : ModelEntry) : Bool := excluded e || sets ["rankings", "hidden", "log"] e
+def omits (e : ModelEntry) : Bool :=
+  excluded e || sets ["rankings", "hidden", "inputs", "environment", "log"] e
 
 /-- Only the trace checker calls the log decoder. Its setting must be a path, never a list. -/
 def unread (e : ModelEntry) : Bool :=
   match e with
   | .set k v _ =>
     if k.text == "log" then (v matches .mk (.path _) _)
-    else sets ["fairness", "rankings", "hidden"] e || (omits e && (v matches .mk (.seq []) _))
+    else sets ["fairness", "rankings", "hidden", "inputs", "environment"] e ||
+      (omits e && (v matches .mk (.seq []) _))
   | _ => false
 
 /-- What a test run is expected to find. -/

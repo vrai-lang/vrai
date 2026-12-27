@@ -37,7 +37,7 @@ def variants(source):
                 start = i + 1
             elif char in "{(<[":
                 depth += 1
-            elif char in "})>]":
+            elif char in "})>]" and source[i-1:i+1] != "->":
                 depth -= 1
         else:
             raise ValueError(match[1])
@@ -72,7 +72,8 @@ def symbols():
 def fingerprints():
     paths = [TYPES / "Cargo.toml", CRATES / "spock/Cargo.toml"]
     for root in (SYNTAX, IR, TYPES / "src"):
-        paths.extend(sorted(root.rglob("*.rs")))
+        paths.extend(sorted(p for p in root.rglob("*.rs")
+                            if not {"formatter", "formatter.rs", "tests.rs", "tests_check.rs"} & set(p.parts)))
     return "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p}\n" for p in paths)
 
 

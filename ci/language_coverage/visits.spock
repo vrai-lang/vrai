@@ -1,0 +1,42 @@
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    action jump(self) -> State { State { n: 2 - self.n } }
+    action dual(self) -> State { any { self.toggle(), State { n: 2 } } }
+    action reverse(self) -> State { State { n: -1 - self.n } }
+    action stuck(self) -> State { any { self.reverse(), State { n: 2 } } }
+    fn small(self) -> Bool { self.n <= 1 }
+    fn visits() -> Temporal {
+        all i in 0..2 { eventually(fn(s: State) { s.n == i }) }
+    }
+    fn bounded() -> Temporal {
+        all i in 0..2 { eventually(fn(s: State) { s.n == i }) }
+    }
+}
+model visits_ok {
+    init = State::init;
+    next = State::toggle;
+    fairness = [weakly_fair(State::toggle)];
+    properties = [State::visits];
+}
+model visits_bad {
+    init = State::init;
+    next = State::jump;
+    fairness = [weakly_fair(State::jump)];
+    properties = [State::visits];
+}
+model bounded_ok {
+    init = State::init;
+    next = State::dual;
+    constraints = [State::small];
+    fairness = [weakly_fair(State::toggle)];
+    properties = [State::bounded];
+}
+model bounded_bad {
+    init = State::init;
+    next = State::stuck;
+    constraints = [State::small];
+    fairness = [weakly_fair(State::reverse)];
+    properties = [State::bounded];
+}

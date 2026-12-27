@@ -92,8 +92,10 @@ decides the request that it names and no other. Every open request is in `pendin
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
 
-The trace checker uses `log` to decode a line into steps. The experimental source
-checker follows `next` and lists `log` in `omitted`, so a result needs projection consent.
+The experimental source checker follows all of `next`, including hidden environment
+steps. It lists the log decoder (`log`) and the trace roles (`inputs` and
+`environment`) in `omitted` at their model positions. Even an explicit empty
+role list needs projection consent.
 
 A list of `properties` may mix named functions, free functions and inline formulas.
 A function returning `Fairness` there asks whether the behavior is fair. That entry
@@ -440,7 +442,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
-| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. For expanded fairness, `checkedPropertyB` checks one or more ordinary products with `propertyB` or checks every conjunct from every state with `sat_suffixes` |
+| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. For expanded fairness, `checkedPropertyB` checks ordinary products with `propertyB`, every conjunct from every state with `sat_suffixes`, or layered rows with `judged_each` |
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
@@ -476,6 +478,12 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   `Bound` uses that equality when it checks the table linked with the step
   predicates. Both reads of the initializer remain kernel checked. See the
   `step_binding` group of `just exercise-some`.
+  For a search tree, `closureTable` reads `cert.json` once and names each
+  subtree and intervening root at the chosen depth. `behaviorProofs` reads
+  `temporal.json` once for the suffix proofs. Consecutive properties can
+  share a literal for their fair paths only if the entire maps match.
+  Each proof still comes from its own source occurrence and has to pass
+  at every state. The `fair_response_quotient` group checks both bindings.
 * `Verify` holds the final theorem. `check.py` writes it for a replay, and
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
@@ -550,7 +558,13 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   It keeps the marked transitions of every member. A proof uses the same node numbers for members of a group,
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
-  finite evidence for a temporal replay. See `just exercise-some` group `temporal_quotient`.
+  finite evidence for a temporal replay. With expanded fairness the experimental selector can also use this
+  search for `eventually(P)` where `P` reads one state. It separates stutters by the enabled fairness instances
+  so states that enable different actions cannot create an artificial fair loop.
+  Above the search threshold, a fair refinement certificate takes priority.
+  Only when no such certificate is selected does the expanded fairness route
+  try layered eventualities. It checks each occurrence separately and leaves
+  other obligations open. See the `temporal_quotient` and `layered_behavior` groups of `just exercise-some`.
 * For a larger closure with a fair refinement, the experimental selector looks
   for a path from every state to a fair stutter. For each target clause it
   groups states on steps that can avoid the clause. If the smaller graph

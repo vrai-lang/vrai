@@ -377,9 +377,9 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
   let setup := do
     let s ← spaceOf c states
     let (height, ways) ← layers c s
-    -- For expanded fairness, different instances may be enabled at different states
-    -- of one height. Combining their stutters can create a fair loop with no concrete
-    -- counterpart. The first edge from spaceOf is always the stutter.
+    -- For a family, different instances may be the only fair action enabled
+    -- in different states at one height. Combining their stutters can
+    -- manufacture a fair loop. The first edge from spaceOf is the stutter.
     let labels := if byEnabled then
       height.mapIdx fun i h => (h <<< (2 * c.fairness.clauses.length)) ||| s.next[i]![0]!.2
       else height

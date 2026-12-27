@@ -1,7 +1,6 @@
 import V11Behavior
 import V11TemporalSplit
 import V11FairRefineCert
-import V11TemporalSplit
 
 /-!
 # Certificates for properties and fair requests under one fairness
@@ -234,6 +233,16 @@ theorem checkedRows {s all passes t} (h : EachState (checkRow s all passes) t) :
     simp only [checkRow, Bool.and_eq_true] at mid
     exact ⟨Clean.node cl mid.1.1 cr, Held.node hl mid.1.2 hr, EachState.node pl mid.2 pr⟩
 
+/-- Project one check from a shared reduction on the same concrete tree. -/
+theorem EachState.atIndex {all : Tree} {f : V → Bool} (fs : List (V → Bool)) (i : Nat)
+    (entry : fs[i]? = some f) (each : EachState (fun v => fs.all (· v)) all) : EachState f all := by
+  induction all with
+  | leaf => rfl
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at each
+    exact EachState.node (left each.1)
+      (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? entry)) (right each.2.2)
+
 /-- Check the properties together so the kernel can reuse reductions of
 the steps and fairness clauses. Extract one property's check by its index. -/
 theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
@@ -245,23 +254,16 @@ theorem provesBehavior_of_each {c : TemporalContext} {k all} {p : BehaviorProof}
   | products => contradiction
   | suffixes ways parts =>
     refine Bool.and_eq_true_iff.mpr ⟨found, ?_⟩
-    induction all with
-    | leaf => rfl
-    | node l v r left right =>
-      simp only [EachState, Tree.every, Bool.and_eq_true] at each
-      exact EachState.node (left each.1)
-        (List.all_eq_true.mp each.2.1 _ (List.mem_of_getElem? atIndex)) (right each.2.2)
+    exact EachState.atIndex fs i atIndex each
 
-/-- A property can be checked via `provesBehavior` (ordinary products or suffix
-    products) or at every state of the concrete closure via `judged_each`. -/
+/-- A property can be checked by products, suffixes or at every state of the concrete
+    closure. The latter reconstructs the arcs, including stutters, instead of
+    trusting the graph used to search for the proof. -/
 inductive PropertyCheck (c : TemporalContext) (k : Occurrence) (all : Tree) : Prop where
   | whole {p} (passed : provesBehavior c k all p = true)
-  | rows {j ways ns p} (suffix : Bool) (placed : c.at_ k = some j)
-      (on : EachState (c.goesOn ways) all)
-      (each : EachState (c.passes j ns p suffix) all)
-      (first : c.startsFor j ns suffix = true)
+  | rows {j ways ns p} (placed : c.at_ k = some j) (on : EachState (c.goesOn ways) all)
+      (each : EachState (c.passes j ns p false) all) (first : c.startsFor j ns false = true)
 
-/-- Either certificate establishes the same property on the original behavior context. -/
 theorem checkedPropertyB {g m scope c ps ks k all} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
     (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
     (h : PropertyCheck c.temporal k all) : SafeB g m scope (k :: ps) ks := by
@@ -289,12 +291,12 @@ theorem checkedPropertyB {g m scope c ps ks k all} (bound : BoundB g m scope c) 
         | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
         | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
       · exact props i mem
-  | rows suffix placed on each first =>
+  | rows placed on each first =>
     obtain ⟨d, b, safe, props, goals⟩ := older
     cases Except.ok.inj (bound.1.symm.trans b.1)
     refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
     rcases List.mem_cons.mp mem with rfl | mem
-    · exact judged_each suffix placed (reached_mem starts body) on each first
+    · exact judged_each false placed (reached_mem starts body) on each first
     · exact props i mem
 
 /-- **One more fair request holds**, by the check of `V11FairRefineCert`. -/

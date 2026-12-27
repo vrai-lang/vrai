@@ -640,7 +640,8 @@ def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificat
 /-- The same bounded search for either reading of fairness. Only the statewise
     checker may use these proofs, since the arcs describe the quotient. -/
 private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
-    (byEnabled : Bool := false) : List (Occurrence × Json) :=
+    (byEnabled : Bool := false) :
+    List (Occurrence × Json) :=
   let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
   holding.filterMap fun j => do
     let p ← proof j
@@ -1079,10 +1080,10 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
     return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks
   if large && !responses then
-    let holding := c.judged.filter (word ·.at_ == "holds")
-    let proofs := if holding.isEmpty then [] else layered c.temporal states holding (byEnabled := true)
     let rs := c.fair.judged.filter (word ·.refined.at_ == "holds")
     let requests := quotientRequests c.fair states rs
+    let holding := c.judged.filter (word ·.at_ == "holds")
+    let proofs := if holding.isEmpty then [] else layered c.temporal states holding (byEnabled := true)
     if proofs.isEmpty && requests.isEmpty then
       let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
       let why := if holding.isEmpty && rs.isEmpty then noSearch states.length

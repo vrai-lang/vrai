@@ -168,6 +168,82 @@ SOURCES = [
     action wrap(self) -> State { self.guarded() }"""),
         (CLIENT_STEP, "let (b, k) = self.pair(); b.wrap()")],
      "refused step: wrap may stop after a trait move", None),
+    ("plain trait calls a guarded top-level action after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {", "action gate(x: Int) -> Int { require x == 0; x }\nstruct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = gate(self.n); State { ..self, net: h, n: y }")],
+     "refused step: gate may stop after a trait move", None),
+    ("plain trait calls a guarded helper method action after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {",
+                       "struct Helper { v: Int }\n"
+                       "impl Helper { action gate(self) -> Int { require self.v == 0; self.v } }\n"
+                       "struct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = Helper { v: self.n }.gate(); State { ..self, net: h, n: y }")],
+     "refused step: gate may stop after a trait move", None),
+    ("plain trait calls a guarded helper static action after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {",
+                       "struct Helper { v: Int }\n"
+                       "impl Helper { action gate(x: Int) -> Int { require x == 0; x } }\n"
+                       "struct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = Helper::gate(self.n); State { ..self, net: h, n: y }")],
+     "refused step: gate may stop after a trait move", None),
+    ("plain trait calls a guarded variant method action after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {",
+                       "impl Sent { action gate(self) -> Int { require self == Sent::Delivered; 1 } }\n"
+                       "struct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = r.gate(); State { ..self, net: h, n: y }")],
+     "refused step: gate may stop after a trait move", None),
+    ("plain trait calls a guarded top-level action after a state action", "client", "m", [
+        CLIENT_TRAIT, ("struct State {", "action gate(x: Int) -> Int { require x == 0; x }\nstruct State {"),
+        (CLIENT_STEP, "let (s2, k) = self.pair(); let y = gate(k); State { ..s2, n: y }")],
+     "refused step: gate may stop after a trait move", None),
+    ("plain trait calls a guarded top-level action in a branch after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {", "action gate(x: Int) -> Int { require x == 0; x }\nstruct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); match r { "
+                      "Sent::Delivered => State { ..self, net: h }, "
+                      "Sent::Lost => { let y = gate(self.n); State { ..self, net: h, n: y } }, }")],
+     "refused step: gate may stop after a trait move", None),
+    ("plain trait calls a top-level action with an empty choice after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {", "action pick(x: Int) -> Int { let y = one_of({1} - {x}); y }\nstruct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = pick(self.n); State { ..self, net: h, n: y }")],
+     "refused step: pick may stop after a trait move", None),
+    ("plain trait calls a guarded constructor after a move in init", "client", "m", [
+        CLIENT_TRAIT,
+        ("action new() -> Bag { Bag { flight: {} } }", "action new() -> Bag { require true; Bag { flight: {} } }"),
+        ("struct State { n: Int, net: any Net }", "struct State { n: Int, left: any Net, right: any Net }"),
+        ("action init() -> State { let net = Net::new(); State { n: 0, net } }",
+         "action init() -> State { let a = Net::new(); let (a2, r) = a.send(1); let b = Net::new(); State { n: 0, left: a2, right: b } }"),
+        (CLIENT_RETURN, "let (h, r) = self.left.send(1); let n = h.count(); (State { ..self, left: h }, n)"),
+        (CLIENT_STEP, "State { ..self }")],
+     "refused init: new may stop after a trait move", None),
+    ("plain trait calls total helper actions after a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {",
+                       "action bump(x: Int) -> Int { any { x, 1 } }\n"
+                       "struct Helper { v: Int }\n"
+                       "impl Helper { action keep(self) -> Int { self.v } action pass(x: Int) -> Int { x } }\n"
+                       "struct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let a = bump(self.n); "
+                      "let b = Helper::pass(a); let c = Helper { v: b }.keep(); State { ..self, net: h, n: c }")],
+     "safe 3", None),
+    ("plain trait calls a guarded top-level action before a move", "client", "m", [
+        CLIENT_TRAIT, ("struct State {", "action gate(x: Int) -> Int { require x == 0; x }\nstruct State {"),
+        (CLIENT_STEP, "let y = gate(self.n); let (h, r) = self.net.send(1); State { ..self, net: h, n: y }")],
+     "safe 2", None),
+    ("plain trait calls a total constructor after a move in init", "client", "m", [
+        CLIENT_TRAIT,
+        ("struct State { n: Int, net: any Net }", "struct State { n: Int, left: any Net, right: any Net }"),
+        ("action init() -> State { let net = Net::new(); State { n: 0, net } }",
+         "action init() -> State { let a = Net::new(); let (a2, r) = a.send(1); let b = Net::new(); State { n: 0, left: a2, right: b } }"),
+        (CLIENT_RETURN, "let (h, r) = self.left.send(1); let n = h.count(); (State { ..self, left: h }, n)"),
+        (CLIENT_STEP, "State { ..self }")],
+     "safe 1", None),
+    ("plain trait calls a pure function sharing a name with a guarded method action", "client", "m", [
+        CLIENT_TRAIT, ("struct State {",
+                       "struct Helper { v: Int }\n"
+                       "impl Helper { action f(self) -> Int { require false; 0 } }\n"
+                       "fn f(x: Int) -> Int { x }\n"
+                       "struct State {"),
+        (CLIENT_STEP, "let (h, r) = self.net.send(1); let y = f(self.n); State { ..self, net: h, n: y }")],
+     "safe 2", None),
     ("branch inside an effect pair", "client", "m", [
         (CLIENT_RETURN, "(if self.n == 0 { self } else { self }, 0)")],
      "refused pair: a pair must give the state directly", None),

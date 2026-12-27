@@ -48,6 +48,7 @@ def main(binary: Path, sets_only: bool = False) -> None:
             assert not refused["checked"], refused
 
     check_open_collection("open_set_map.spock", "pool", "active")
+    check_open_collection("mixed_maps.spock", "jobs", "assigned")
 
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],

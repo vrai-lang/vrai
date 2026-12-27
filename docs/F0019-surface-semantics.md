@@ -654,7 +654,11 @@ with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
 `Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
 a missing half returns `None` from the callback. The enclosing `map`
-therefore returns `Some(None)`.
+therefore returns `Some(None)`. Following Spock's `try_op` and `compatible`,
+`?` requires an exact error type match (`Nat`, ranges and `Int` do not
+convert), `Result` types do not implicitly coerce in either parameter, and
+an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
+payload type; explicit `Err(...)` still coerces its argument.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
@@ -853,8 +857,10 @@ an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
 
-A `log` path selects a decoder for trace checking. Source safety uses `next`
-and records the decoder as an omission.
+A `log` path selects a decoder for trace checking. `inputs` lists the actions a test
+supplies and `environment` lists hidden actions taken by the environment.
+Experimental source safety follows all of `next` and records each of these
+settings as an omission, even when a role list is empty.
 
 The experimental behavior reader first expands each property independently.
 If the older reader judges no property or cannot read the fairness setting,
