@@ -38,6 +38,62 @@ fn z3_gave_up(what: &str, unknown: bool) -> bool {
 }
 
 #[test]
+fn range_difference_exposes_out_of_range_ticket() {
+    let program = load_spec("boulanger.spock", Some("three_procs"));
+    let options = ProveOptions {
+        timeout: std::time::Duration::from_secs(2),
+        workers: 3,
+        no_cache: true,
+        ..Default::default()
+    };
+    let report = prove(&program, &options);
+    // At E3 the invariant admits max[p] == MAX_NAT. The next ticket
+    // exceeds its type even though the successor would be excluded.
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepType
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "expected a type counterexample, got {:?}, unknowns: {:?}",
+        report.outcome,
+        report.unknowns
+    );
+}
+
+#[test]
+fn range_difference_keeps_membership_guards_and_evaluation_checks() {
+    let source = r#"
+struct State { skip: Set<Int>, data: Map<Int, Int> }
+impl State {
+    action init() -> State { State { skip: {2}, data: {3 -> 1} } }
+    action stay(self) -> State { self }
+    fn valid(self) -> Bool { all i in (1..=3) - self.skip - {1} { self.data[i] == 1 } }
+    fn wrong(self) -> Bool { all i in (1..=3) - self.skip { i < 3 } }
+    fn removed(self) -> Bool { exists i in (1..3) - self.skip { i == 2 } }
+    fn missing(self) -> Bool { all i in (1..=3) - self.skip { self.data[i] == 1 } }
+}
+model good { init = State::init; next = State::stay; invariants = [State::valid]; deadlock = false; }
+model upper { ..good; invariants = [State::wrong]; }
+model absent { ..good; invariants = [State::removed]; }
+model error { ..good; invariants = [State::missing]; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let valid = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(valid.outcome, ProveOutcome::Proved, "{valid:#?}");
+    for (model, kind) in [
+        ("upper", ObligationKind::InitInductive),
+        ("absent", ObligationKind::InitInductive),
+        ("error", ObligationKind::WellDefined),
+    ] {
+        let report = prove(&load_inline(source, Some(model)), &options);
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Failed { failures }
+                if failures.iter().any(|f| f.kind == kind)),
+            "{model}: {report:#?}"
+        );
+    }
+}
+
+#[test]
 fn proves_tcommit_directly() {
     let program = load_spec("tcommit.spock", Some("three_rms"));
     let report = prove(&program, &ProveOptions::default());

@@ -4855,6 +4855,33 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         .collect::<Vec<_>>();
                     return Ok(smt_or(&cases));
                 }
+                // A chain of set differences only removes members from its
+                // leftmost range. Keep the entire membership guard on each
+                // candidate, including exclusions that depend on the state.
+                // The domain and body have already emitted their usual checks.
+                if !self.enc.standard_smt
+                    && self.enc.constants_ready
+                    && let [(_, dom @ Domain::Set(set))] = binders.as_slice()
+                    && let [name] = bnames.as_slice()
+                    && let ExprKind::Binary(BinOp::Diff, left, _) = &set.kind
+                {
+                    let mut base = left.as_ref();
+                    while let ExprKind::Binary(BinOp::Diff, next, _) = &base.kind {
+                        base = next;
+                    }
+                    if matches!(
+                        &base.kind,
+                        ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _)
+                    ) && let Some((lo, hi)) = self.domain_int_bounds(dom)
+                        && hi.saturating_sub(lo) < 8
+                        && inner.len() <= 8192
+                    {
+                        let cases = (lo..=hi)
+                            .map(|n| format!("(let (({name} {})) {inner})", smt_int(n)))
+                            .collect::<Vec<_>>();
+                        return Ok(if *exists { smt_or(&cases) } else { smt_and(&cases) });
+                    }
+                }
                 Ok(format!("({q} ({}) {inner})", decls.join(" ")))
             }
             ExprKind::Choose { local, domain, body } => {
