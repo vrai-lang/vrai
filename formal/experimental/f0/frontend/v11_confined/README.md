@@ -102,9 +102,10 @@ proved of each. The first three have the start 0, only the move from 0 to 1, and
 
 ## The corpus
 
-What became of the 13 models of the corpus that seemed to lack only such properties:
+These were the results for 13 corpus models before the reader expanded finite binders and the driver
+checked pending responses. See [Certificates](#certificates) for what the checker supports today.
 
-| Models | Now |
+| Models | Original result |
 | --- | --- |
 | `replicated_log`: `stuttering`, `insufficiently_fair_a`, `_b`, `_c` | refuted, by a fair behavior within the constraints |
 | `replicated_log`: `mc`, `exec_fair`, `effectively_false_a`, `_b` | open: a binder in the formula |

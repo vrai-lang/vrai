@@ -2028,6 +2028,19 @@ partial def stays (T : Tables) (truth : Cube → Sx Bool) (x : Ctx) : Cert (Case
   | .guard .. => false
   | _ => match truth x.cube with | .ok b => b | _ => false
 
+/-- Replay takes leading moves before evaluating a binding. A split can turn a cell
+in a linear form into a constant, so a guard decided by a fact about the old form
+may now need its own proof. Rebuild only where replay binds a different term. -/
+partial def rebind (T : Tables) (eval : Cube → Sr) (prior : Sv)
+    (again : Ctx → Make (Cert (Case δ))) (x : Ctx) (t : Cert (Case δ)) : Make (Cert (Case δ)) := do
+  match t with
+  | .move m kids =>
+    .move m <$> ((m.cases T x).zip kids).mapM fun (y, kid) => rebind T eval prior again y kid
+  | _ =>
+    if let .ok v := eval x.cube then
+      if v == prior then return t
+    again x
+
 /-- Separate the finite cases of one comprehension row. A later row can read
 different cells, so its splits need not repeat the work of this one. -/
 partial def rowCases (ev : Cube → Sx (List Item)) (c : Cube) : StateT Nat Option (Case (List V)) := do
@@ -2165,7 +2178,10 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
           match ← dead y with
           | some d => pure (.move d [])
           | none => acting y s k (v :: env) a
-    on r "binding" fun v => acting x s k (v :: env) a
+    on r "binding" fun v => do
+      let kid ← acting x s k (v :: env) a
+      let .move .. := kid | return kid
+      rebind T (fun c => sev (T .model) c k env e) v (fun y => acting y s n env (.let_ e a)) x kid
   | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) "condition" fun b' => acting x s k env (if b' then a else b)
   | .any d a =>
     if j.sets && x.cube.doms.isEmpty && x.hyps.isEmpty && isSet d then

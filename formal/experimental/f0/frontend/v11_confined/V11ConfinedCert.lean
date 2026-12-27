@@ -201,13 +201,9 @@ theorem ConfinedContext.Continues.before {c : ConfinedContext} {v w} (h : c.Cont
   refine ⟨fun | 0 => v | n + 1 => σ n, rfl, fun | 0 => e | n + 1 => runs n, ?_⟩
   exact (Fairness.fair_shift (n := 1) fun i => by rw [Nat.add_comm]).mpr fair
 
-namespace Recurrence
-
 /-- The check of closesQ, split by reachable state for kernel replay. -/
-def route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
+def Recurrence.route (c : ConfinedContext) (ways : Map Way) (v : V) : Bool :=
   (ways.find v).any (leadsQ c ways v)
-
-end Recurrence
 
 open Recurrence in
 theorem Recurrence.continuation {c : ConfinedContext} {ways : Map Way}

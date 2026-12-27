@@ -98,9 +98,10 @@ steps. It lists the log decoder (`log`) and the trace roles (`inputs` and
 role list needs projection consent.
 
 A list of `properties` may mix named functions, free functions and inline formulas.
-A function returning `Fairness` there asks whether the behavior is fair. That entry
-stays open and supplies no hypothesis for its neighbors. If the claim decides an
-entry, the result has all of them under `temporal`, in the order of the source:
+A function returning `Fairness` there asks whether the behavior is fair. It supplies no
+hypothesis for its neighbors. The behavior reader can decide some of these requests
+under `behavior`. If the ordinary temporal reader decides an entry, the result lists
+all of them under `temporal`, in the order of the source:
 
 ```json
 {"request": "e9ca...", "properties": [{"position": 3, "index": 0, "standing": "selected", "open": false}], "lasso": {"states": [["Closed"], ["Open"]], "back": 0}}
@@ -222,6 +223,15 @@ and the property that it names. The result has them under `ranking`. Such a clai
 and `rankings` if that has no other entry. Whatever else the model sets stays omitted. If nothing would be, [check.py](check.py) and the binary
 still refuse a full claim, and the model ends as `unverified`.
 
+The experimental [conditional recurrence](../v11_recurrence) result covers one
+constrained implication. Both the headline and the receipt include
+`conditional_recurrence` with the property `position` and `index`,
+`condition: each-guard-eventually-always` and `premise` (default `unknown`).
+Each binder assignment must eventually hold on every subsequent step,
+with a separate cutoff per assignment. Only checked evidence gives
+`witnessed` or `impossible`. Even a vacuous implication can be verified.
+No status here asserts unconditional convergence or nonvacuity.
+
 Every conclusion has a `receipt` with the SHA-256 of the `request` and the name of the `statement` that is proved:
 
 ```json
@@ -240,6 +250,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `RefineStatementV11.Claim` | `refinements` | `step_properties` |
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
+| `RecurrenceStatementV11.Claim` | `conditional_recurrence`, `confined` | |
 | `ProgressStatementV11.Claim` | `progress` | `step_properties` |
 | `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
 | `ProbStatementV11.Claim` | `chances` | `step_properties`, `refinements` |
@@ -637,6 +648,13 @@ unsupported property, which stays open. Suffix search coalesces identical steps 
 concrete step. All products for one property together must fit the 1,250-arc limit. Each product
 search takes at most 512 input states. See `bound_properties` in `just exercise-some`.
 
+For a conjunction of `eventually(q)` visits with one-state predicates, each visit
+can happen at a different time. The experimental behavior selector tries a separate
+product from the initial states for each visit when the number of states times
+the number of truth vectors exceeds the arc budget. This estimates search cost.
+If the separate proofs do not fit the shared budget, the selector still tries the
+whole conjunction. See `eventual_visits` in `just exercise-some`.
+
 For a one-state response the experimental selector can also group states before searching.
 It stops at the reply predicate, then labels the remaining components by the fairness clause
 a run would miss if it stayed there. States in the same class agree on the label and every atom
@@ -648,7 +666,11 @@ See `fair_response_quotient` in `just exercise-some`.
 
 A weak fairness request in `properties` can be checked on the unconstrained behavior route if each changing
 result disables the same action instance. The reader checks this at each state used for the proof or lasso.
-A second consecutive change blocks that answer. Strong fairness requests and requests with a view stay open.
+For a single weak fairness request naming `next`, another reading permits consecutive changes.
+It checks that there is one initial state, that a change is possible there and at each changing
+successor, and that every change from those successors returns to the initial state. The property
+then requires recurring visits both to the initial state and away from it. Stutters count as neither
+departures nor returns. A request with a view stays open.
 Only the model's `fairness` setting supplies assumptions. See `property_forms` in `just exercise-some`.
 
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of

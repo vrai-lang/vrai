@@ -602,6 +602,12 @@ The reader evaluates a map once and visits its entries in key order.
 and `all` take the key first and the corresponding value second. As in
 Spock, `any` and `all` stop at the first decisive entry.
 
+The experimental f0 reader parses fixed-width literals in expressions and
+match patterns alike. As in Spock, the sign belongs to the literal, so
+`-128i8` fits and the outer negation in `-(-128i8)` remains a checked
+operation. An unsuffixed integer pattern takes the scrutinee's signedness
+and width and must fit without wrapping. An explicit suffix must match both.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence. Spock defines `to_nat` on integers and ranges only.
@@ -851,6 +857,13 @@ position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
 tries finite quantifier expansion independently for each open formula.
 
+The experimental f0 ranking reader accepts a single `ranking(...)`, a
+single property path and a single `weakly_fair(...)` with or without
+the outer brackets on each setting. The proof still needs one weakly
+fair helper and one unguarded level. [The countdown exercise](../formal/experimental/f0/frontend/cli/exercises/ranking_settings.py)
+checks the same source positions in both spellings and a helper that
+stops before the goal.
+
 A function returning `Fairness` in that list asks for a proof. Only the
 model's `fairness` setting can restrict the behaviors under consideration.
 Spock's weak fairness formula asks for infinitely many disabled states or
@@ -862,6 +875,17 @@ with this premise guarded at every state used in a proof or lasso
 an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
+
+For a single request for weak fairness of the model's own `next`, the
+experimental reader also checks for recurring returns. There must be one
+initial state with at least one changing successor. From every such
+successor there must be a change, and every change must return to that
+initial state. Explicit stutters are allowed. The action is then enabled
+throughout each behavior and it changes infinitely often exactly when
+both the initial state and its complement recur
+(`returningFormula_keeps`). The ordinary behavior check still has to prove
+both recurrences under the declared assumptions or exhibit a fair run
+that breaks one. Other cases retain the previous readings.
 
 A `log` path selects a decoder for trace checking. `inputs` lists the actions a test
 supplies and `environment` lists hidden actions taken by the environment.
