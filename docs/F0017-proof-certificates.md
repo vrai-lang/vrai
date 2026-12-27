@@ -405,6 +405,8 @@ Experimental SMT choice over sets of tuples, records and variants with integer, 
 
 The experimental SMT encoder counts a filtered integer range when the comprehension returns the index itself. A recursive SMT definition visits exactly the checked range length, adding one for each retained index. The result cannot exceed the materialized domain size. Projecting another value can introduce duplicates and needs a different encoding.
 
+A named integer threshold can use the same small-count comparison as a literal. The experimental SMT encoder can evaluate the size of an identity comprehension over a concrete atom type when computing such constants. Constant definitions retain their evaluation checks.
+
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
 
 **Action evaluation during bounded symbolic checking**
