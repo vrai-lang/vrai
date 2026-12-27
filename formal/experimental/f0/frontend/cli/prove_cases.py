@@ -64,6 +64,23 @@ def main(binary: Path, group: str = "") -> None:
                 refused = prove(broken, model, axis, exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
+        # Each action checks the same readiness predicate on the same state.
+        signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
+        signed = prove(signers, "document", "Signer")
+        need(signed["scope"] == "every" and signed["result"]["detail"] == "cutoff-enumeration (bound=2)", signed)
+        need(set(signed["checked"]) == {"deadlock freedom", "fault freedom", "State::signed_first"}, signed)
+        need(signed["result"]["cpu_seconds"] <= 600 and signed["result"]["peak_mb"] <= 8000, signed)
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "partial.spock"
+            broken.write_text(signers.read_text().replace(
+                "any s: Signer {", "require all t: Signer { !(t in self.signed) };\n        any s: Signer {"))
+            check = subprocess.run([binary, "check", broken, "--model", "document", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            witness = json.loads(check.stdout)
+            need(check.returncode == 1 and witness["outcome"]["kind"] == "deadlock", witness)
+            need(len(witness["trace"][-1]["state"]["signed"]) == 1, witness)
+            refused = prove(broken, "document", "Signer", exit_code=15)
+            need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
 

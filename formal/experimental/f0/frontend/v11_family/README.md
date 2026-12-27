@@ -146,12 +146,29 @@ under Lean's default heartbeat limit.
 | `FamilyExpr` | an expression that uses only atoms it holds gives the same on a state and on its view |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
+| `FamilyIdle` | share witnesses for repeated failed guards on the same state |
 | `FamilyPoint` | a retained worker has the same one-worker view |
 | `FamilySafe` | `safe_every` |
 
 The same theorems apply to any program in the fragment. A refusal can report
 a failed check at a small size even when that state is unreachable.
 `family_breaks` replays a real trace when the source has one and the search finds it.
+
+### Repeated guards
+
+For deadlock, every alternative must be idle. The ordinary bound adds
+the numbers of workers needed to show this for each alternative.
+`IdleCheck.best` can use a smaller bound when several alternatives test
+the same predicate just before returning. In `controls/signers.spock`,
+one missing signature shows that all three calls to `ready` fail. The
+step and invariant still need two signers, so the overall cutoff is two.
+
+Lean checks that the predicate gets the unchanged state and the same
+evaluation budget in each occurrence. It follows choices, action calls
+that forward just the state, and guards that the local expression checker
+accepts. Other subtrees keep their ordinary bound. Sharing affects only
+the proof that there is no step. Faults and successors keep their original
+bounds, and a gap in a restricted view still fails the check.
 
 ### Matching a local enum
 
