@@ -228,7 +228,7 @@ def rankWith (args : List String) (adjust : Hint → Hint)
   let (_, v) ← firstStart c init (opts.sets > 0)
   let (shape, sk) ← match do
       let (env, t) ← stateType g model
-      (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single, observed := opts.observed } with
+      opts.stateSkeleton c.base env t v with
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape sk opts.marks

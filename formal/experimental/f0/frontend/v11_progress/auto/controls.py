@@ -308,6 +308,7 @@ def main() -> None:
         print(won(paths, "batch", model), flush=True)
     for file, entry, models in (
         ("batch", f"{PLACE}/batch.spock", ("refilled",)),
+        ("delivery", f"{PLACE}/delivery.spock", ("holds", "stalled")),
         ("queue", f"{HERE.parent.relative_to(auto['prove']['ROOT'])}/controls/queue.spock",
          ("holds", "escaping", "blocked", "raising", "unfair")),
         ("parked", f"{PLACE}/parked.spock", ("holds", "escaping", "inline", "interrupted")),

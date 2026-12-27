@@ -3137,6 +3137,13 @@ structure Options where
   /-- The greatest integer in a sequence of integers, which are positive. With 0 there is no such sequence. -/
   ints : Nat := 0
 
+/-- Writers extending a safety proof must assign the same cells to the state.
+In particular, the source invariants determine which set rows use membership bits. -/
+def Options.stateSkeleton (opts : Options) (p : Program) (env : Env) (t : Ty) (v : V) :
+    Except String (Sv × Skeleton) :=
+  (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run
+    { single := opts.single, observed := opts.observed, byMember := memberRows p }
+
 /-- The first state that `init` gives within the constraints, and its path. -/
 def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) := do
   let nil : Cube := ⟨[], []⟩
@@ -3487,8 +3494,7 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
   let (env, t) ← IO.ofExcept (stateType g model)
-  let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
-  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
+  let (shape, sk) ← match opts.stateSkeleton c.base env t v with
     | .ok r => pure r
     | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
