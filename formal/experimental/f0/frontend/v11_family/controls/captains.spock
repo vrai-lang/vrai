@@ -1,0 +1,36 @@
+// A ship records its captain, who must be a trained crew member.
+type Crew;
+
+struct State {
+    trained: Map<Crew, Bool>,
+    captain: Option<Crew>,
+}
+
+impl State {
+    action init() -> State {
+        State { trained: { i -> false for i: Crew }, captain: None }
+    }
+
+    action next(self) -> State {
+        any i: Crew {
+            any {
+                Self { ..self, trained: self.trained.update(i, true) },
+                {
+                    require self.trained[i];
+                    Self { ..self, captain: Some(i) }
+                },
+            }
+        }
+    }
+
+    fn qualified(self) -> Bool {
+        all i: Crew { self.captain == Some(i) ==> self.trained[i] }
+    }
+}
+
+model captains {
+    type Crew = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::qualified];
+}

@@ -70,8 +70,16 @@ theorem reading : {reader} graph {name} subject place = some {claims} := kernel_
         predicates["excludedAt"] = "RecurrenceStatementV11.excludes subject rule"
     for p in leaves:
         part = "import Data\n" + OPTIONS
-        for label, pred in predicates.items():
-            part += f"theorem {label}{p} : t{p}.every ({pred}) = true := kernel_rfl%\n"
+        checks = {label: f"t{p}.every ({pred}) = true" for label, pred in predicates.items()}
+        # Closure and the route to a fair loop both evaluate the transition.
+        # Keep both equations in one reduction cache, then project the original proofs.
+        if not response:
+            safe, fair = checks.pop("safe"), checks.pop("fair")
+            part += (f"private theorem moves{p} : {safe} ∧ {fair} := ⟨kernel_rfl%, kernel_rfl%⟩\n"
+                     f"theorem safe{p} : {safe} := moves{p}.1\n"
+                     f"theorem fair{p} : {fair} := moves{p}.2\n")
+        for label, claim in checks.items():
+            part += f"theorem {label}{p} : {claim} := kernel_rfl%\n"
         result["Part" + p] = part
     for p in parents:
         for label, pred in predicates.items():

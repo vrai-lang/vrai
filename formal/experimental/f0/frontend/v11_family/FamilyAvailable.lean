@@ -31,9 +31,9 @@ def moves (fs : List Core) (s : Sh) : Nat → List Sh → Bool → Core → Bool
   | 0, _, _, _ => false
   | n + 1, Γ, up, e => match e with
     | rowUnion b => (!up || (Nat.ble 6 n && coveredRead Γ b)) &&
-        (Nat.ble 3 n && chk (n - 3) (.atom :: Γ) b (.set s))
-    | .op .diff [a, b] => chk n Γ a (.set s) && moves fs s n Γ (!up) b
-    | .op .inter [a, b] => moves fs s n Γ up a && chk n Γ b (.set s)
+        (Nat.ble 3 n && chk fs (n - 3) (.atom :: Γ) b (.set s))
+    | .op .diff [a, b] => chk fs n Γ a (.set s) && moves fs s n Γ (!up) b
+    | .op .inter [a, b] => moves fs s n Γ up a && chk fs n Γ b (.set s)
     | .call f es => match infs (inf n Γ) es, nth fs f with
       | some ss, some b => moves fs s n ss.reverse up b
       | _, _ => false
@@ -61,11 +61,11 @@ private def Local (N : Nat) (Γ : List Sh) (env : List V) (a : Res V) (f : EvalV
   ∀ is vs, Win N is → RelAll N is Γ env vs → SameR (fun x y =>
     ∃ xs ys, x = .list xs ∧ y = .list ys ∧ ∀ v, mem v ys = mem v xs) a (f is vs)
 
-private theorem local_of {k n e} {P : Nat → Prog} (whole : s.whole = true)
-    (h : chk n Γ e (.set s) = true) (le : n ≤ k) :
+private theorem local_of {k n e fs} {P : Nat → Prog} (T : Text P fs) (whole : s.whole = true)
+    (h : chk fs n Γ e (.set s) = true) (le : n ≤ k) :
     Local N Γ env (eval (P N) k env (fill N e)) (fun is vs => eval (P is.length) k vs (fill is.length e)) := by
   intro is vs W R
-  refine (chk_rel W h k le env vs R).mono ?_
+  refine (chk_rel W (T.funcs _) (T.funcs _) h k le env vs R).mono ?_
   rintro _ _ ⟨xs, ys, rfl, rfl, a, b, r⟩
   exact ⟨xs, ys, rfl, rfl, fun v => (mem_same (fixed_mem W whole a.2 b.2 r v)).symm⟩
 
@@ -302,17 +302,17 @@ private theorem moves_change (T : Text P fs) (whole : s.whole = true) :
       obtain ⟨k, rfl⟩ : ∃ m, k = m + 3 := ⟨k - 3, by omega⟩
       simp only [eval_rows]
       refine change_rows whole (fun is vs W R j i at_ =>
-        chk_rel W chk k (by omega) _ _ ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩) ?_
+        chk_rel W (T.funcs _) (T.funcs _) chk k (by omega) _ _ ⟨_, _, _, _, rfl, rfl, ⟨j, i, at_, rfl, rfl⟩, R⟩) ?_
       rintro rfl is vs W R
       simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true] at dir
       have := Nat.le_of_ble_eq_true dir.1
       exact kept_owner W R dir.2 (by omega)
     · have h := Bool.and_eq_true_iff.mp h
       simp only [eval_binary]
-      exact diff_change (local_of (P := P) whole h.1 le) (moves_change T whole h.2 k le env)
+      exact diff_change (local_of (P := P) T whole h.1 le) (moves_change T whole h.2 k le env)
     · have h := Bool.and_eq_true_iff.mp h
       simp only [eval_binary]
-      exact inter_change (moves_change T whole h.1 k le env) (local_of (P := P) whole h.2 le)
+      exact inter_change (moves_change T whole h.1 k le env) (local_of (P := P) T whole h.2 le)
     · rename_i f es
       split at h <;> try cases h
       rename_i ss b e1 e2
@@ -416,13 +416,13 @@ private theorem test_seen {full : Bool} (l : Local N Γ env a f) (r : Change N �
   · exact vacuous no _
 
 theorem subset_seen (T : Text P fs) {n Γ a b} (whole : s.whole = true)
-    (left : chk n Γ a (.set s) = true) (right : moves fs s n Γ true b = true) {k} (le : n ≤ k) (env) :
+    (left : chk fs n Γ a (.set s) = true) (right : moves fs s n Γ true b = true) {k} (le : n ≤ k) (env) :
     Seen N Γ env (Wd.lim ⟨some 0, some (if moves fs s n Γ false b then 0 else 1), 1⟩ (eval (P N) (k + 1) env (fill N (.op .subset [a, b]))))
       fun is vs => SameR (Rel N is .bool)
         (eval (P N) (k + 1) env (fill N (.op .subset [a, b])))
         (eval (P is.length) (k + 1) vs (fill is.length (.op .subset [a, b]))) := by
   simp only [eval_binary]
-  exact test_seen (local_of (P := P) whole left le) (moves_change T whole right k le env)
+  exact test_seen (local_of (P := P) T whole left le) (moves_change T whole right k le env)
     fun h => moves_change T whole h k le env
 
 end Availability

@@ -1,0 +1,56 @@
+// A worker may sign off only after passing their own inspection.
+type Worker;
+type Site;
+
+struct State {
+    pending: Map<Site, Bool>,
+    passed: Map<Worker, Bool>,
+    done: Map<Worker, Bool>,
+}
+
+fn clear() -> Map<Site, Bool> {
+    { s -> false for s: Site }
+}
+
+fn record(previous: Bool, pending: Bool) -> Bool {
+    previous || pending
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pending: clear(),
+            passed: { i -> false for i: Worker },
+            done: { i -> false for i: Worker },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any s: Site { Self { ..self, pending: self.pending.update(s, true) } },
+            any i: Worker, s: Site {
+                Self {
+                    ..self,
+                    pending: clear(),
+                    passed: self.passed.update(i, record(self.passed[i], self.pending[s])),
+                }
+            },
+            any i: Worker {
+                require self.pending == clear() && self.passed[i];
+                Self { ..self, done: self.done.update(i, true) }
+            },
+        }
+    }
+
+    fn inspected(self) -> Bool {
+        all i: Worker { self.done[i] ==> self.passed[i] }
+    }
+}
+
+model inspections {
+    type Site = {east, west};
+    type Worker = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::inspected];
+}

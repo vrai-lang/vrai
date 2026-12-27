@@ -1,0 +1,50 @@
+// Changing an edition sends a notice. A reader may silence notices.
+type Reader;
+type Edition = | Original | Revised | Final
+
+struct State {
+    previous: Map<Reader, Edition>,
+    latest: Map<Reader, Edition>,
+    muted: Set<Reader>,
+    notified: Set<Reader>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            previous: { i -> Original for i: Reader },
+            latest: { i -> Original for i: Reader },
+            muted: {},
+            notified: {},
+        }
+    }
+
+    action next(self) -> State {
+        any i: Reader {
+            any {
+                Self { ..self, muted: self.muted | {i} },
+                any j: Reader, e: Edition {
+                    require i == j;
+                    Self {
+                        ..self,
+                        latest: self.latest.update(i, e),
+                        notified: self.notified | {j},
+                    }
+                },
+            }
+        }
+    }
+
+    fn announced(self) -> Bool {
+        all i: Reader {
+            self.latest[i] != self.previous[i] && !(i in self.muted) ==> i in self.notified
+        }
+    }
+}
+
+model notices {
+    type Reader = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::announced];
+}

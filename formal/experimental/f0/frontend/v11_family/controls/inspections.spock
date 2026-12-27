@@ -1,0 +1,47 @@
+// Checkpoints and phases share constructor tags in the decoded program.
+type Train;
+type Phase = | Boarding | Waiting | Departing
+type Checkpoint = | Brakes | Doors
+
+struct State {
+    phase: Phase,
+    passed: Map<Train, Set<Checkpoint>>,
+    departed: Map<Train, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: Boarding,
+            passed: { t -> {} for t: Train },
+            departed: { t -> false for t: Train },
+        }
+    }
+
+    action next(self) -> State {
+        any t: Train {
+            any {
+                Self {
+                    ..self,
+                    phase: Waiting,
+                    passed: self.passed.update(t, {Brakes, Doors}),
+                },
+                {
+                    require !(exists c: Checkpoint { !(c in self.passed[t]) });
+                    Self { ..self, phase: Departing, departed: self.departed.update(t, true) }
+                },
+            }
+        }
+    }
+
+    fn inspected(self) -> Bool {
+        all c: Checkpoint { all t: Train { self.departed[t] ==> c in self.passed[t] } }
+    }
+}
+
+model inspections {
+    type Train = {north, south};
+    init = State::init;
+    next = State::next;
+    invariants = [State::inspected];
+}
