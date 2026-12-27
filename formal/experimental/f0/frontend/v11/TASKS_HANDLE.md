@@ -149,6 +149,11 @@ And for a program with `commits`:
 8. A statement that uses `SafeH` rests on `V11Handle`, `V11HandleCommit` and `V11HandleRead` as well. They need to
    go on its list of files. This lane writes no `p1` list, since it has no statement of its own.
 
+An action may return a full state literal. It must give every declared field
+once. A slot can carry its current instance or take the latest result of its
+operation. For plain traits the move check follows declaration order in a
+literal and written order in an update, matching the lowered expressions.
+
 ## Where this is stricter than Rust
 
 Rust accepts these, and they have no verdict here. `STRICTER` in `controls/handle/run.py` lists every such case
@@ -159,7 +164,6 @@ of the Rust corpus.
   as a parameter.
 - A choice with a binder after an operation in a reachable action, even from a type that has values.
   `any { a, b }` is accepted.
-- `let s = self.step();` in the client, and steps that write every field without `..self`.
 
 Rust refuses nothing in its corpus that is accepted here. An action that ends with nothing after an operation
 is an error of the search in Rust. Here the source is refused.

@@ -691,14 +691,16 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
     (fs : List (Ident × Option Expr)) (base : Option Expr) : Check Unit := do
   ensure (ts.isEmpty && (texts p == ["Self"] || texts p == [w.owner])) "a step gives a state"
   ensure (distinct (fs.map (·.1.text))) "a field given twice"
-  ensure (match base with
-    | none => init
-    | some r => !init && s.current r) "a step changes self, and init does not"
+  match base with
+  | some r => ensure (!init && s.current r) "a step changes self, and init does not"
+  | none =>
+    ensure (fs.length == w.stateFields.length) "a state literal needs every field"
+    for (f, _) in fs do
+      ensure (w.stateFields.contains f.text) s!"unknown state field {f.text}"
   -- Spock checks plain trait moves on the lowered expression. A full
   -- literal is positional there, but an update retains written order.
   -- The effect-only source walk checks the fields as written.
   let fields ← if base.isNone && w.slots.any (fun slot => (w.plainTrait? slot.effect).isSome) then do
-      ensure (fs.length == w.stateFields.length) "a state literal needs every field"
       w.stateFields.mapM fun name => do
         let some field := fs.find? (·.1.text == name) | throw s!"missing field {name}"
         return field
