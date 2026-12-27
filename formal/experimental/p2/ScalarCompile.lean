@@ -20,15 +20,16 @@ private theorem safeHint (l e) : operandHint l e ≠ some Shape.nat := by
 
 private theorem children {k u v}
     (x : Good mode bs ctx l s ρ a k u) (y : Good mode bs ctx l s ρ b k v)
-    {d} (hd : (node [u,v]).height ≤ d) :
+    {d} (hd : (node [u,v]).height ≤ d)
+    {hint : Expr → Option Shape} (safe : ∀ e, hint e ≠ some Shape.nat) :
     ∃ j ta tb, d = j+1 ∧
-      visit j l mode.recv (Flat.names bs) (operandHint l b) a = some ta ∧
-      visit j l mode.recv (Flat.names bs) (operandHint l a) b = some tb ∧
+      visit j l mode.recv (Flat.names bs) (hint b) a = some ta ∧
+      visit j l mode.recv (Flat.names bs) (hint a) b = some tb ∧
       Result mode bs ctx l s ρ a k u ta ∧ Result mode bs ctx l s ρ b k v tb := by
   simp only [node,maxOf,List.map_cons,List.map_nil,List.foldr_cons,List.foldr_nil] at hd
   obtain ⟨j,rfl⟩ : ∃ j, d = j+1 := ⟨d-1,by omega⟩
-  obtain ⟨ta,ra,pa⟩ := x j (by omega) _ (safeHint l b)
-  obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safeHint l a)
+  obtain ⟨ta,ra,pa⟩ := x j (by omega) _ (safe b)
+  obtain ⟨tb,rb,pb⟩ := y j (by omega) _ (safe a)
   exact ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩
 
 private theorem visitMember {d : Nat} {l recv names w a ta i j p q r sp}
@@ -86,11 +87,18 @@ private theorem derive
       rw [kx] at ax
       rw [ky] at right
       intro d hd w nw
-      obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ := children ax right hd
+      -- The producer requests integers on both sides of <. Other
+      -- operators infer each operand's hint from its sibling.
       first
-      | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
-      | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
-      | refine ⟨.conj ta tb,?_,andResult pa pb⟩
+      | obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
+          children ax right hd (hint := fun _ => some .int) (by intro; decide)
+        refine ⟨.lt ta tb,?_,lessResult pa pb⟩
+      | obtain ⟨j,ta,tb,rfl,ra,rb,pa,pb⟩ :=
+          children ax right hd (hint := operandHint l) (safeHint l)
+        first
+        | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
+        | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
+        | refine ⟨.conj ta tb,?_,andResult pa pb⟩
       rw [visit]
       simp only [beq_eq_false_iff_ne.mpr nw,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
 
