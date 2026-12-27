@@ -692,6 +692,11 @@ and `remove` use the same probe type as ordinary Spock, so probing a
 map keyed by `Nat` with a negative integer finds no entry. The ordinary
 argument and storage checks still apply.
 
+In `missing() in seen`, a set of optional commands gives the generic
+call its result type. The reader uses Spock's membership rule, so a
+probe of a set of natural numbers may be negative. An empty set still
+gets its type from the expression on the left.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
@@ -699,6 +704,12 @@ resolves fields, signatures and local annotations under those bindings.
 A [control](../formal/experimental/f0/frontend/cli/generic_state.spock)
 changes just the next action. Mixing arguments across the endpoints or
 the invariant gives no verdict.
+
+In the experimental f0 reader, a named variant payload supplies the
+expected type of each field to nested generic calls. In
+`Ack { val: missing(), cmd: missing() }`, the two calls can return
+different option types. Field names determine the types even when
+the literal reverses the declaration order.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
@@ -759,7 +770,10 @@ For example, two different inputs to `(x, _)` can contribute the same
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
-no verdict. For concrete functions and actions, `State::step(s, x)` supplies
+no verdict. When specializing a callback, the reader takes the type of
+`let reading = sample(self);` from the free action's result. Each choice
+supplies its own reading to the rest of the action.
+For concrete functions and actions, `State::step(s, x)` supplies
 `s` for a declared `self`. Conversely, `s.step(x)` can fill the first
 explicit parameter when its type matches the receiver exactly.
 Both forms evaluate the receiver once, before the remaining arguments.
@@ -845,15 +859,22 @@ the computations before the question mark. For example, a false
 call. On success the reader resumes the comparison with the payload.
 A second `?` in that comparison runs only after the first succeeds.
 
+When specializing a function, f0 lowers early returns before inferring
+the types of its local bindings. In `let due = check(input)?.subtotal - 1;`
+the field belongs to the successful order. A failed check returns the
+original error before the projection or subtraction.
+
 The experimental reader applies these rules inside a literal callback
 with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
 `Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
 a missing half returns `None` from the callback. The enclosing `map`
 therefore returns `Some(None)`. For a sequence callback passed to a generic
-function or used by `map`, the reader handles early returns before combining
-callbacks into a single dispatch function. An error is one result in the
-output sequence. Later elements still run with the original captures.
+function or used by `map`, the reader handles early returns before inferring
+local types and combining callbacks into a single dispatch function. In
+`let scaled = validate(v)? + 6 / v;` a failed validation skips the division.
+The error occupies one position in the output sequence. Later elements
+still run with the original captures.
 
 Following Spock's `try_op` and `compatible`,
 `?` requires an exact error type match (`Nat`, ranges and `Int` do not
@@ -979,6 +1000,12 @@ to the enclosing implementation.
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
+
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
 
 With experimental struct lets, the f0 module linker resolves the name in
 `let bits::Pair { right, left } = pair;` as a type. The elaborator checks

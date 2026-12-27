@@ -13,6 +13,9 @@ again and also accepts:
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
 - separate parameters on repeated imports and their nested imports;
+- applications of past-time operators to linked predicates;
+- a statement-free `within` block around a deadline property;
+- a one-state `fn` predicate with a named parameter and optional type annotations;
 - a bare `expect = ok`, `deadlock`, `empty_init`, `invariant`, `step_property` or `property`, whose word it keeps,
   and named invariant and property expectations, where it links only the reference.
 
@@ -513,6 +516,14 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
     return .struct name (← ts.mapM (w.ty s)) fs (← base.mapM ev)
   | .call f xs =>
     if let .mk (.path ⟨[x],_⟩) _ := f then
+      -- Keep a history operator in call position. Its operands still need their own
+      -- module scope, and V11Past checks the formula after linking.
+      let history := match xs with
+        | [.mk none _] => ["once", "historically", "previously", "weak_previously", "prev_distinct"].contains x.text
+        | [.mk none _, .mk none _] => x.text == "since"
+        | _ => false
+      if history && !s.locals.contains x.text && (find s.visible x.text).isNone then
+        return .call f (← args xs)
       if x.text == "Some" && !s.locals.contains x.text && !s.visible.any (·.key == x.text) then
         let [.mk id arg] := xs | throw "Some arity"
         return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
@@ -576,6 +587,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
       pure (Arm.mk pat (← w.expr (env.expecting s.expected) b) pos)
     return .match_ scrutinee ys
   | .block b => return .block (← w.block s b)
+  | .within k b@(.mk [] _ _) => return .within k (← w.block s b)
   | .quant q bs b =>
     let (binds,env) ← binders w s bs
     return .quant q binds (← w.block env b)
@@ -587,6 +599,14 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .closure ps b =>
     let (params,env) ← params w s ps
     return .closure params (← w.expr env b)
+  | .lambda .fn [.mk p@(.mk (.path ⟨[x], _⟩) _) t a] ret body =>
+    let t ← t.mapM (w.ty s)
+    let ret ← ret.mapM (w.ty s)
+    let env := match t with
+      | some ty => (typed s ty).bind x.text (hint ty)
+      | none => s.bind x.text
+    let body ← w.expr (env.expecting ((ret.map hint).getD .unknown)) body
+    return .lambda .fn [.mk p t a] ret body
   | .genericPath .. | .hole | .guardedMatch .. | .within .. | .random .. | .lambda .. =>
     throw "unsupported expression"
 
