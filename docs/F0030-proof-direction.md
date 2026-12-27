@@ -156,6 +156,17 @@ input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
 
+For a
+[conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence),
+the experimental `prove --backend kernel` headline identifies the constrained
+implication on admitted fair runs. For each binding, all steps after its own
+cutoff must take that action or stutter. Under that premise the goal recurs.
+In JSON, `conditional_recurrence` carries the same occurrence, condition
+and premise as `result.receipt.conditional_recurrence`.
+A proved implication with an impossible premise is vacuous. An open sibling
+keeps the overall request incomplete even when the implication is proved.
+The CLI recipe `prove-recurrence` exercises these cases.
+
 The experimental cutoff checker can follow a [match on a local enum](../formal/experimental/f0/frontend/v11_family/README.md#matching-a-local-enum).
 For `voucher_life_cycle::three_vouchers`, [updates by one worker](../formal/experimental/f0/frontend/v11_family/README.md#when-a-worker-updates-only-its-own-entries)
 leave every other voucher’s view unchanged. One voucher suffices to

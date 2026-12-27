@@ -26,6 +26,9 @@ def conditional_recurrence(exercise) -> None:
         assert result["receipt"]["statement"] == "RecurrenceStatementV11.Claim", result
         proof = result["conditional_recurrence"]
         assert proof["index"] == 0 and proof["premise"] == premise, result
+        if model == "finished":
+            # A complete witnessed reply cannot replace another model's vacuous implication.
+            exercise.tampered("another recurrence request", f"result = {result!r}", "stale receipt", source, "separate")
         if model == "siblings":
             assert {key for key, _ in result["scope"]["omitted"]} == {"properties", "fairness"}, result
             assert result["confined"]["properties"][1]["open"], result
