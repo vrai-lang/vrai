@@ -575,10 +575,6 @@ private def fieldless : Payload → Bool
   | .none | .positional [] | .named [] => true
   | _ => false
 
-private def charValue (c : Char) : V := .int (Int.ofNat c.toNat)
-
-private def stringValue (cs : List Char) : V := .list (cs.map charValue)
-
 /-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
 def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
   | 0, _, _ => .error .fuel
@@ -612,11 +608,11 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         pure (.plain (.lit v), [])
       | _ => if t.integral then pure (.plain (.lit (.int z)), []) else no "pattern type" s
     | .bitVec raw => match raw.toList, t with
-      -- Surface.Json retains the leading quote in the raw pattern slot.
-      | ['\'', c], .char =>
-        if env.ownChar then no "reserved name" s else pure (.plain (.lit (charValue c)), [])
-      | '"' :: cs, .text =>
-        if env.ownChar then no "reserved name" s else pure (.plain (.lit (stringValue cs)), [])
+      -- Surface.Json retains the leading quote in the raw pattern slot. The values are those that `charLit` and
+      -- `strLit` build. Only a built-in character or string has these types: under a source alias `Char` the name
+      -- resolves to the aliased range, which the next arm refuses.
+      | ['\'', c], .char => pure (.plain (.lit (.int (Int.ofNat c.toNat))), [])
+      | '"' :: cs, .text => pure (.plain (.lit (.ofString (String.ofList cs))), [])
       | '\'' :: _, _ | '"' :: _, _ => no "pattern type" s
       | _, _ => do
         -- Surface.Json preserves Float in the raw slot with a leading F.

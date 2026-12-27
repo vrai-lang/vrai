@@ -11,6 +11,9 @@ def literal_patterns(exercise: Exercise) -> None:
     cases = {
         "letter": "match 'x' { 'x' => true, _ => false }",
         "word": 'match "x" { "x" => true, _ => false }',
+        "prefix": 'match "ab" { "a" => false, "abc" => false, "ab" => true, _ => false }',
+        "empty": 'match "" { "a" => false, "" => true, _ => false }',
+        "nested": """match (Some("λb"), 'c') { (Some("z" | "λb"), 'b' | 'c') => true, _ => false }""",
         "one": "let r: Rational = 1.0; r == Rational::new(1, 1)",
         "zero": "let r: Rational = 0.0; r == Rational::new(0, 1)",
         "integer_arm": "let r: Rational = 0.0; match r { 0 => true, _ => false }",
@@ -62,9 +65,18 @@ model bad {{ ..good; next = State::jump; }}
 
     # The source's Char is a numeric range, even beside a built-in literal.
     alias = "formal/experimental/f0/frontend/v11/controls/own_char.spock"
-    for i, literal in enumerate(("'λ'", '"λ"')):
-        expr = f"match self.last {{ {literal} => true, _ => false }}"
-        path = exercise.mutate(f"alias_mismatch{i}.spock", alias, ("self.last < 2", expr))
+    for i, (expr, why) in enumerate((
+        ("match self.last { 'λ' => true, _ => false }", "pattern type"),
+        ('match self.last { "λ" => true, _ => false }', "pattern type"),
+        ("match self.last { Char::A => true, _ => false }", "unknown constructor"),
+        ("match 'a' { 'a' => Char::from_code(97) == None, _ => false }", "reserved name"),
+    )):
+        path = exercise.mutate(f"alias_guard{i}.spock", alias, ("self.last < 2", expr))
         request = dict(graph=exercise.graph(path, exercise.home), model="large_letter", consent=False, limit=10000)
         result = exercise.finite(request)
-        assert result["status"] == "unverified" and "pattern type" in result["reason"], result
+        assert result["status"] == "unverified" and why in result["reason"], (expr, result)
+    # An integer arm still reads the alias as the range that it names.
+    path = exercise.mutate("alias_range.spock", alias, ("self.last < 2", "match self.last { 0 | 1 => true, _ => false }"))
+    report = exercise.report(str(exercise.home / path), "large_letter")
+    assert report["outcome"]["kind"] == "invariant", report
+    exercise.run(path, "large_letter", "refuted", cwd=exercise.home, room=())
