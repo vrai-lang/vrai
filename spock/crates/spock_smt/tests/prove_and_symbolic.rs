@@ -971,6 +971,51 @@ model weak {
 }
 
 #[test]
+fn quantified_preservation_checks_new_members_and_can_need_a_different_instance() {
+    let spec = r#"
+type Slot = 0..=2;
+struct State { live: Set<Slot>, ready: Set<Slot> }
+impl State {
+    action init() -> State { State { live: {0}, ready: {0} } }
+    action copy(self) -> State {
+        require 0 in self.live;
+        Self {
+            live: self.live | {1},
+            ready: if 0 in self.ready { self.ready | {1} } else { self.ready },
+        }
+    }
+    action lose(self) -> State { Self { ..self, live: self.live | {1} } }
+    fn covered(self) -> Bool {
+        all i in self.live { exists j in self.ready { i == j } }
+    }
+}
+model good { init = State::init; next = State::copy; invariants = [State::covered]; deadlock = false; }
+model bad { ..good; next = State::lose; }
+"#;
+    let opts = ProveOptions {
+        timeout: std::time::Duration::from_secs(4),
+        no_cache: true,
+        ..Default::default()
+    };
+    // Covering slot 1 after the copy needs the precondition at slot 0.
+    let good = prove(&load_inline(spec, Some("good")), &opts);
+    assert_eq!(good.outcome, ProveOutcome::Proved, "{good:?}");
+    let bad = load_inline(spec, Some("bad"));
+    let report = prove(&bad, &opts);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&bad, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+}
+
+#[test]
 fn quantified_preservation_can_need_another_conjunct() {
     let spec = r#"
 type Slot = 1..=2;

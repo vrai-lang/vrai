@@ -1109,6 +1109,22 @@ fn set_map_type_goal(enc: &Encoded<'_>, field: usize) -> Option<String> {
     ))
 }
 
+/// If P(s, x) implies P(s', x) for every x, then a universal invariant
+/// is preserved. The converse need not hold: the step might need P(s, y)
+/// for a different y. Only UNSAT on this stronger query can prove the step.
+fn pointwise_preservation(ind: &NamedPred, post: &str) -> Option<String> {
+    let pre = ind.smt.as_str();
+    if !ind.skolems.is_empty() || !ind.axioms.is_empty() || !pre.contains("(exists ") {
+        return None;
+    }
+    let (vars, _) = parse_one(pre.strip_prefix("(forall ")?).ok()?;
+    let prefix = format!("(forall {} ", crate::decode::format_sexp(&vars));
+    // Require identical, byte-exact binders and leave both guarded bodies intact.
+    let before = pre.strip_prefix(&prefix)?.strip_suffix(')')?;
+    let after = post.strip_prefix(&prefix)?.strip_suffix(')')?;
+    Some(format!("{prefix}(=> {before} {after}))"))
+}
+
 fn build_tasks(
     enc: &Encoded<'_>,
     proved_dom_fns: &[String],
@@ -1161,7 +1177,7 @@ fn build_tasks(
         enc.abstract_sorts.is_empty() && (!enc.inductive.is_empty() || !enc.constraints.is_empty());
     // Save the typed pre-state before adding constraints and induction hypotheses.
     // Bound this extra attempt. Session::reset restores the ordinary query timeout.
-    let eval_pre =
+    let fast_pre =
         (options.solver == Solver::Z3 && !options.timeout.is_zero() && type_pre).then(|| {
             let ms = options.timeout.as_millis().clamp(1, 500);
             format!("(set-option :timeout {ms})\n{pre_block}")
@@ -1574,7 +1590,7 @@ fn build_tasks(
     let eval_bodies = |no_wd: &str, full: &str, ev: &EvalCheck| {
         let mut bodies =
             wd_fast_bodies(has_pre_wd.then_some(no_wd), full, &ev.smt, ev.simple_smt.as_deref());
-        if let Some(pre) = &eval_pre
+        if let Some(pre) = &fast_pre
             && let Some(step) = no_wd.strip_prefix(pre_block.as_str())
         {
             let goal = ev.simple_smt.as_ref().unwrap_or(&ev.smt);
@@ -1854,7 +1870,17 @@ fn build_tasks(
                 label: format!("{act_name} preserves {}", ind.name),
                 action: Some(b.action),
                 target: ind.name.clone(),
-                fast_bodies: sequence_guard_query(enc, b, &post_smt, &sk).into_iter().collect(),
+                fast_bodies: sequence_guard_query(enc, b, &post_smt, &sk)
+                    .or_else(|| {
+                        let pre = fast_pre.as_deref()?;
+                        if enc.has_abstract_model() {
+                            return None;
+                        }
+                        let goal = pointwise_preservation(ind, &post_smt)?;
+                        Some(format!("{pre}{branch_str}(assert (not {goal}))\n"))
+                    })
+                    .into_iter()
+                    .collect(),
                 relaxed,
                 body: body.into_string(),
                 has_pre: true,
@@ -3621,9 +3647,16 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn preserves_quantified_message_invariant_across_acceptor_steps() {
+        for model in ["three_acceptors", "three_ballots"] {
+            check_acceptor_steps(model);
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn check_acceptor_steps(model: &str) {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs/paxos.spock");
         let source = std::fs::read_to_string(path).expect("read Paxos");
-        let program = spock_types::load_all(path, &source, Some("three_acceptors")).expect("Paxos");
+        let program = spock_types::load_all(path, &source, Some(model)).expect("Paxos");
         let options = ProveOptions {
             timeout: Duration::from_secs(4),
             no_cache: true,
@@ -3655,7 +3688,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         for (task, result) in tasks.iter().zip(results) {
             assert!(
                 matches!(result, VcResult::Proved(_)),
-                "{}: {:?}",
+                "{model} {}: {:?}",
                 task.label,
                 result.progress_outcome()
             );
