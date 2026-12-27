@@ -21,14 +21,9 @@
     ],
     "ScalarPair": [
       "B1.V1.Receiver.Extension.canon",
-      "B1.V1.Receiver.Extension.literal",
-      "B1.V1.Receiver.Extension.machineLiteral",
-      "B1.V1.Receiver.Extension.machinePair",
       "B1.V1.Receiver.Extension.memberResult",
-      "B1.V1.Receiver.Extension.pairEvidence",
       "B1.V1.Receiver.Extension.restored",
-      "B1.V1.Receiver.Extension.singleResult",
-      "B1.V1.Receiver.Extension.sourcePair"
+      "B1.V1.Receiver.Extension.singleResult"
     ],
     "ScalarCompile": [
       "B1.V1.Receiver.Extension.children",
@@ -145,7 +140,6 @@
       "B1.V1.Actions.Rules.quantResult",
       "B1.V1.Actions.Rules.visitQuant",
       "B1.V1.Actions.Rules.singleQuant",
-      "B1.V1.Actions.Rules.integerQuant",
       "B1.V1.Actions.Rules.quantifiedDirect",
       "B1.V1.Actions.Rules.quantifiedCompile"
     ],
@@ -395,6 +389,9 @@
       "B1.V1.Actions.Rules.Controls.quantComputedFlags_fault",
       "B1.V1.Actions.Rules.Controls.quantComputedFlags_masked",
       "B1.V1.Actions.Rules.Controls.quantComputedFlags_translates",
+      "B1.V1.Actions.Rules.Controls.quantComputedInts_fault",
+      "B1.V1.Actions.Rules.Controls.quantComputedInts_masked",
+      "B1.V1.Actions.Rules.Controls.quantComputedInts_translates",
       "B1.V1.Actions.Rules.Controls.intDraw_fault",
       "B1.V1.Actions.Rules.Controls.intDraw_masked",
       "B1.V1.Actions.Rules.Controls.intDraw_translates",

@@ -6,9 +6,6 @@ open Surface F0029 Strict
 def pair (i j : Int) (p q r : Span) : Expr :=
   .mk (.set [.mk (.int i) p,.mk (.int j) q]) r
 
-def pairTerm (i j : Int) (p q : Span) : Machine.Term :=
-  .insert (Flat.raw (.mk (.int i) p)) (.singleton (Flat.raw (.mk (.int j) q)))
-
 private theorem canon (i j : Int) :
     ∃ vs, SourceSem.canon [.int i,.int j] = some vs ∧
       ∀ z : Int, (SourceSem.Val.int z ∈ vs ↔ z = i ∨ z = j) := by
@@ -22,44 +19,6 @@ private theorem canon (i j : Int) :
   · exact ⟨[.int j,.int i],by
       simp [SourceSem.canon,SourceSem.insert,SourceSem.before,SourceSem.scalarKey,eq,lt],
       by simp [or_comm]⟩
-
-private theorem literal {i} (hi : Lex.fits i = true) (ctx s n p) :
-    SourceSem.eval (n+1) ctx s (.mk (.int i) p) = .ok (.int i) := by
-  have ok : SourceSem.inRange i = true := by
-    have bounds := of_decide_eq_true hi
-    simp [SourceSem.inRange,SourceSem.minI64,SourceSem.maxI64,bounds]
-  rw [SourceSem.eval]
-  simp only [SourceSem.support,ok,ite_true]
-
-theorem sourcePair {i j vs} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
-    (hc : SourceSem.canon [.int i,.int j] = some vs) (ctx s n p q r) :
-    SourceSem.eval (n+2) ctx s (pair i j p q r) =
-      .ok (.set (.ofList vs)) := by
-  rw [pair,SourceSem.eval]
-  simp only [SourceSem.support,SourceSem.mapM',literal hi,literal hj]
-  change (match SourceSem.canon [.int i,.int j] with
-    | some c => SourceSem.Res.ok (SourceSem.Val.set (.ofList c))
-    | none => .gap (.construct "set element" r)) = _
-  rw [hc]
-
-private theorem machineLiteral {i} (hi : Lex.fits i = true) (p depth δ ρ) :
-    (Flat.raw (.mk (.int i) p)).evalIn depth δ ρ = .ok (.int i) := by
-  have bounds := of_decide_eq_true hi
-  simp only [Flat.raw,Machine.Term.evalIn,Machine.Site.eval,Raw.observeRaw,
-    Raw.literal,bounds] <;> rfl
-
-theorem machinePair {i j} (hi : Lex.fits i = true) (hj : Lex.fits j = true)
-    (p q depth δ ρ) :
-    (pairTerm i j p q).evalIn depth δ ρ =
-      .ok (.set (TypedTLA.canonSet [.int i,.int j])) := by
-  rw [pairTerm,Machine.Term.evalIn,machineLiteral hi,Machine.Term.evalIn,machineLiteral hj]
-
-theorem pairEvidence (i j p q) {Φ Γ} :
-    Nonempty (Machine.ValueIn Φ Γ (pairTerm i j p q) (.set .int)) := by
-  have lit (z : Int) (sp : Span) :
-      Machine.ValueIn Φ Γ (Flat.raw (.mk (.int z) sp)) .int :=
-    .piece (.raw (t := .scalar .int) rfl rfl (.int z (.inl rfl)))
-  exact ⟨.insert (lit i p) (.singleton (lit j q))⟩
 
 private theorem restored (xs : List SourceSem.Val) :
     (SourceSem.Vals.ofList xs).toList = xs := by
