@@ -61,6 +61,8 @@ def main(binary: Path, group: str = "") -> None:
              "require Hammer in self.kits[w];", "require exists j: Workshop { Hammer in self.kits[j] };", 2),
             (stages.with_name("bins.spock"), "bins", "Node", "2", "clear",
              "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 2),
+            (stages.with_name("leases.spock"), "leases", "Station", "2", "exclusive",
+             "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
