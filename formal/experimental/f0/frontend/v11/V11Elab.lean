@@ -1301,11 +1301,24 @@ where
       .mk (.match_ e [arm "Ok" body,
         arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
 
+/-- In return position each arm has the function's result type. Lower its
+bindings locally, so a skipped arm cannot evaluate or propagate a failure.
+Value-position conditionals would instead need to resume a continuation. -/
+private def earlyBranches (opt : Bool) : Nat → Expr → Expr
+  | n + 1, .mk (.if_ c (.mk ss t b) (some other)) s =>
+    let (ss, t) := early opt ss (earlyBranches opt n t)
+    .mk (.if_ c (.mk ss t b) (some (earlyBranches opt n other))) s
+  | n + 1, .mk (.block (.mk ss t b)) s =>
+    let (ss, t) := early opt ss (earlyBranches opt n t)
+    .mk (.block (.mk ss t b)) s
+  | _, e => e
+
 private def returnBlock (env : Env) (ret : Ty) (body : Block) (span : Span) : Expr :=
   let .mk ss tail s := body
+  let lower := fun opt => early opt ss (earlyBranches opt depth tail)
   let (ss, tail) := match ret with
-    | .opt _ => early true ss tail
-    | .res .. => if env.ownOk then (ss, tail) else early false ss tail
+    | .opt _ => lower true
+    | .res .. => if env.ownOk then (ss, tail) else lower false
     | _ => (ss, tail)
   .mk (.block (.mk ss tail s)) span
 
