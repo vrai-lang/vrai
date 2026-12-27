@@ -23,6 +23,12 @@ def main (args : List String) : IO Unit := do
   checkModel dump "mc_reachability" "graph_7" (steps := 3)
   -- The fifth step adds a vertex outside INITIALS and a pair to the search tree.
   checkModel dump "tlcmc" "graph_7" (steps := 5)
+  -- Only the zero integer and false flag together satisfy the tight bound.
+  let bound := fun (k : Int) => (⟨[.fin [.int 2, .int 0], .fin [.bool false, .bool true], .mark 1 [.bool true]],
+    [⟨k, [(2, 0), (3, 1)]⟩]⟩ : Cube)
+  let some ws := contradiction (bound 1) | throw (.userError "lost a strict positive lower bound")
+  unless (bound 1).refutes ws && (contradiction (bound 0)).isNone do
+    throw (.userError "lost the satisfying zero values")
   checkModel dump "btree" "mc" (proposedOnly := true)
   -- The first pivot has ratio zero. The next fixes y = 1, so
   -- 3x - 2y = 0 needs a fractional x, and 3x + 2y = 0 is impossible.
