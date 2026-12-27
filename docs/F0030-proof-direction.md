@@ -193,7 +193,9 @@ safety for the guarded action without deciding the guard. No successor
 is guaranteed by this rule. For membership or emptiness of a union,
 intersection or difference, Lean can prove the guard returns a Boolean
 by checking that both operands return lists and any membership key
-evaluates successfully. The method remains `cutoff-enumeration`.
+evaluates successfully. For a union, a positive membership test on
+either side then settles the result even when other membership bits
+are unknown. The method remains `cutoff-enumeration`.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.

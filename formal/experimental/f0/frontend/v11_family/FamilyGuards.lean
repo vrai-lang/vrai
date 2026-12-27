@@ -170,19 +170,75 @@ private theorem emptyAnswer_ok {p c n env e ρ} (sat : c.Sat ρ) :
   rw [evals, h]
   exact ⟨_, rfl⟩
 
+private def includesKey (c : Cube) (x : Sv) : Sr → Bool
+  | .ok y => ((sMem c [x, y]).bind (Sv.truth c) matches .ok true)
+  | _ => false
+
+private theorem includesKey_ok {p c n env e ρ x xs} (sat : c.Sat ρ)
+    (list : eval p n (insts ρ env) e = .ok (.list xs))
+    (h : includesKey c x (sev p c n env e) = true) : x.inst ρ ∈ xs := by
+  unfold includesKey at h
+  split at h <;> try cases h
+  rename_i y ev
+  rw [insts_map, sev_ok sat ev] at list
+  have val : y.inst ρ = .list xs := SourceSem.Res.ok.inj list
+  cases m : sMem c [x, y] <;> rw [m] at h <;> try cases h
+  rename_i r
+  have yes : r.truth c = .ok true := by
+    change (match r.truth c with | .ok true => true | _ => false) = true at h
+    split at h <;> first | assumption | cases h
+  have agrees := mem_agrees (ss := [x, y]) sat
+  rw [m] at agrees
+  change apply .mem [x.inst ρ, y.inst ρ] = .ok (r.inst ρ) at agrees
+  rw [val, truth_sound sat yes] at agrees
+  exact mem_iff.mp (by simpa [apply, opTwo] using agrees)
+
+/-- A union can settle a membership test without settling any other bit.
+The caller must still establish that both operands return lists. -/
+private def inUnion (p : Prog) (c : Cube) (env : List Sv) (x : Sv) : Nat → Core → Bool
+  | n+1, .op .union [a,b] => includesKey c x (sev p c n env a) || includesKey c x (sev p c n env b)
+  | _, _ => false
+
+private theorem inUnion_ok {p c n env e ρ x xs} (sat : c.Sat ρ)
+    (hs : setResult p c env n e = true) (list : eval p n (insts ρ env) e = .ok (.list xs))
+    (h : inUnion p c env x n e = true) : x.inst ρ ∈ xs := by
+  unfold inUnion at h
+  split at h <;> try cases h
+  rename_i n a b
+  rw [setResult] at hs
+  obtain ⟨ha, hb⟩ := Bool.and_eq_true_iff.mp hs
+  obtain ⟨ys, y⟩ := listValue_ok sat ha
+  obtain ⟨zs, z⟩ := listValue_ok sat hb
+  change (evals (eval p n (insts ρ env)) [a,b]).bind (apply .union) = _ at list
+  simp only [evals, y, z] at list
+  cases list
+  exact mem_toSet.mpr (List.mem_append.mpr
+    ((Bool.or_eq_true_iff.mp h).imp (includesKey_ok sat y) (includesKey_ok sat z)))
+
+private def memberAnswer (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (a b : Core) : Answer :=
+  match sev p c n env a with
+  | .ok x => if setResult p c env n b then
+      if inUnion p c env x n b then .known true else .both
+    else .unknown
+  | _ => .unknown
+
 private theorem memberAnswer_ok {p c n env a b ρ} (sat : c.Sat ρ) :
-    Answer.Holds (eval p (n+1) (insts ρ env) (.op .mem [a,b]))
-      (match sev p c n env a with
-       | .ok _ => if setResult p c env n b then .both else .unknown
-       | _ => .unknown) := by
+    Answer.Holds (eval p (n+1) (insts ρ env) (.op .mem [a,b])) (memberAnswer p c n env a b) := by
+  unfold memberAnswer
   split <;> try trivial
   rename_i x e
   split <;> try trivial
   rename_i hs
   obtain ⟨xs, h⟩ := setResult_ok sat hs
-  change ∃ z, (evals (eval p n (insts ρ env)) [a,b]).bind (apply .mem) = .ok (.bool z)
-  rw [evals, evals, h, insts_map, sev_ok sat e]
-  exact ⟨_, rfl⟩
+  have read : eval p (n+1) (insts ρ env) (.op .mem [a,b]) = .ok (.bool (mem (x.inst ρ) xs)) := by
+    change (evals (eval p n (insts ρ env)) [a,b]).bind (apply .mem) = _
+    rw [evals, evals, h, insts_map, sev_ok sat e]
+    rfl
+  rw [read]
+  split
+  · rw [mem_iff.mpr (inUnion_ok sat hs h (by assumption))]
+    rfl
+  · exact ⟨_, rfl⟩
 
 def answer (p : Prog) (c : Cube) (env : List Sv) : Nat → Core → Answer
   | 0, _ => .unknown
@@ -190,9 +246,7 @@ def answer (p : Prog) (c : Cube) (env : List Sv) : Nat → Core → Answer
     | .unknown => match e with
       | .op .eq [a,b] | .op .ne [a,b] => comparison p c n env a b
       | .op .isEmpty [a] => if setResult p c env n a then .both else .unknown
-      | .op .mem [a,b] => match sev p c n env a with
-        | .ok _ => if setResult p c env n b then .both else .unknown
-        | _ => .unknown
+      | .op .mem [a,b] => memberAnswer p c n env a b
       | .op .not [a] => (answer p c env n a).negate
       | .ite g a b => chooseAnswer (answer p c env n g)
         (fun _ => answer p c env n a) (fun _ => answer p c env n b)
