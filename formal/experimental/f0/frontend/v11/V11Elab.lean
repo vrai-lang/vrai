@@ -845,19 +845,29 @@ def Rec.choice (r : Rec) (ls : Locals) (e : Expr) (c : Core) : M Core :=
     return .op .maps [ck, cv]
   | _, _ => pure c
 
+/-- As in Spock's map_of, only a single binder used directly as the key gets
+the declared key type as context for its set. Tuple keys use ordinary binders. -/
+def mapDomainHint (hint : Option Ty) (key : Expr) (bs : List Binder) : Option Ty :=
+  match hint, key, bs with
+  | some (.map k _), .mk (.path ⟨[x], _⟩) _, [.mk (.mk (.path ⟨[y], _⟩) _) (.in_ _) _] =>
+    if x.text == y.text then some (.set k) else none
+  | _, _, _ => none
+
 /-- Binders as nested domains, outermost first, each with a pattern to take its element apart.
 Only a comprehension that keeps order, or a sum, may read a sequence. With `acts` they are the choices of an action. -/
 def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
-    Locals → List Binder → M (List (Core × Option Pat) × Locals)
-  | ls, [] => pure ([], ls)
-  | ls, .mk p d s :: rest => do
+    Locals → List Binder → Option Ty → M (List (Core × Option Pat) × Locals)
+  | ls, [], _ => pure ([], ls)
+  | ls, .mk p d s :: rest, hint => do
     let (dom, t) ← match d with
       | .type t => do
         let t ← typeOf env depth t
         pure (← domainOf env t, t)
       | .in_ e => do
-        match ← r.inf ls none e with
-        | (c, .set t) => pure (← if acts then r.choice ls e c else pure c, t)
+        match ← r.inf ls hint e with
+        | (c, .set t) =>
+          let t := match t, hint with | .never, some (.set k) => k | _, _ => t
+          pure (← if acts then r.choice ls e c else pure c, t)
         | (c, .seq t) => if sequences then pure (c, t) else no "sequence domain" s
         | _ => no "binder domain" s
     let (step, ls) ← match p with
@@ -866,11 +876,12 @@ def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
         let (q, bs) ← letPattern env t p s
         pure ((dom, some q), bindAll bs (("", t) :: ls))
       | _ => no "a binder is a name or a tuple of names" s
-    let (steps, ls) ← r.bindersOf env sequences acts ls rest
+    let (steps, ls) ← r.bindersOf env sequences acts ls rest none
     pure (step :: steps, ls)
 
-def Rec.binders (r : Rec) (env : Env) (sequences : Bool) : Locals → List Binder → M (List (Core × Option Pat) × Locals) :=
-  r.bindersOf env sequences false
+def Rec.binders (r : Rec) (env : Env) (sequences : Bool) (ls : Locals) (bs : List Binder)
+    (hint : Option Ty := none) : M (List (Core × Option Pat) × Locals) :=
+  r.bindersOf env sequences false ls bs hint
 
 def nest (f : Core → Core → Core) (steps : List (Core × Option Pat)) (body : Core) : Core :=
   steps.foldr (fun (d, p) b => f d (match p with
@@ -1737,7 +1748,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
           | _ => none
         | _ => []
       unless distinct names && keys == names.map some do no "table key" s
-      let (steps, ls') ← r.binders env false ls bs
+      let (steps, ls') ← r.binders env false ls bs (mapDomainHint hint key bs)
       -- The last binder is variable 0.
       let bound := ((ls'.take names.length).zipIdx.map fun ((_, t), i) => (Core.var i, t)).reverse
       let (k, tk) ← match bound with
@@ -1880,7 +1891,7 @@ def Rec.action (r : Rec) (env : Env) (ls : Locals) (state : Ty) : Expr → M Act
     | .match_ e arms => branches e (arms.map (·, none))
     | .guardedMatch e arms => branches e arms
     | .any bs body => do
-      let (steps, ls) ← r.bindersOf env false true ls bs
+      let (steps, ls) ← r.bindersOf env false true ls bs none
       let a ← match body with
         | .arms as => do pure (Act.arms (← as.mapM (r.act ls state)))
         | .block (.mk ss t _) => r.actionBlock env state ls ss t

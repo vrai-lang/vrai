@@ -342,6 +342,21 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
     ("bits full unsigned width", "", """
         let top = 1u64 << 63u64;
         top > 0u64 && (top >> 63) == 1u64 && (top ^ top) == 0u64""", SAFE, None),
+    ("map domain uses the declared key width", "", """
+        let m: Map<u8, Int> = {k -> k.to_int() + self.n for k in {1, 2}};
+        m[2u8] == self.n + 2""", SAFE, None),
+    ("map domain preserves signed keys", "", """
+        let m: Map<i8, Int> = {k -> k.to_int() + self.n for k in {-1, 1}};
+        m[-1i8] == self.n + 1""", FALSE, None),
+    ("map domain types the empty set without computing values", "", """
+        let m: Map<u8, Int> = {k -> k.to_int() / 0 for k in {}};
+        m.is_empty()""", SAFE, None),
+    ("map domain gives the predicate its element type", "", """
+        let m: Map<u8, Bool> = {k -> {k}.all(fn(x) { x == 2u8 }) for k in {1, 2}};
+        !m[1u8] && m[2u8]""", SAFE, None),
+    ("map domain still faults on a missing key", "", """
+        let m: Map<u8, Int> = {k -> self.n for k in {1}};
+        m[2u8] == self.n""", FAULT, None),
     ("map callbacks see entries in key order", "", """
         let m = {2 -> 0, 1 -> self.n};
         m.any(fn(k, v) { k == 1 || 1 / v > 0 }) && !m.all(fn(k, v) { k > 1 && 1 / v > 0 })""", SAFE, None),

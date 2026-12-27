@@ -864,22 +864,24 @@ def body (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Block → T Bloc
 
 /-- A copy of a function does not enumerate its type parameter: a range and `Int` differ there, and inference may
 choose either. -/
-def binder (go : Go) (c : Ctx) (ls : Locals) : Binder → T (Binder × Locals)
+def binder (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Binder → T (Binder × Locals)
   | .mk p d s => do
     let d ← match d with
-      | .in_ e => Domain.in_ <$> go c ls none e
+      | .in_ e => Domain.in_ <$> go c ls hint e
       | .type t => do
         need ((allNames deep (.type t)).all fun x => (lookup x c.subst).isNone) "a type parameter as a domain"
         pure (.type t)
     let env ← c.env
-    let (_, ls) ← lift "binder" ((elaborator elabFuel env).binders env true ls [.mk p d s])
+    let (_, ls) ← lift "binder" ((elaborator elabFuel env).binders env true ls [.mk p d s] hint)
     return (.mk p d s, ls)
 
-def binders (go : Go) (c : Ctx) : Locals → List Binder → T (List Binder × Locals)
-  | ls, [] => pure ([], ls)
-  | ls, b :: bs => do
-    let (b, ls) ← binder go c ls b
-    let (bs, ls) ← binders go c ls bs
+def binders (go : Go) (c : Ctx) (ls : Locals) (bs : List Binder) (hint : Option Ty := none) :
+    T (List Binder × Locals) :=
+  match bs with
+  | [] => pure ([], ls)
+  | b :: bs => do
+    let (b, ls) ← binder go c ls hint b
+    let (bs, ls) ← binders go c ls bs none
     return (b :: bs, ls)
 
 /-! ### Expressions -/
@@ -1026,7 +1028,7 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
         ExprKind.map <$> xs.mapM fun (x, y) => do pure (← go c ls a x, ← go c ls b y)
       | .mapOf a b bs => do
         let t := match hint with | some (.map _ t) => some t | _ => none
-        let (bs, ls) ← binders go c ls bs
+        let (bs, ls) ← binders go c ls bs (mapDomainHint hint a bs)
         pure (.mapOf (← go c ls none a) (← go c ls t b) bs)
       | .struct p ts fs base => do
         let want ← c.fieldWants p
