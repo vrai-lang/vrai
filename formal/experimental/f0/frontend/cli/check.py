@@ -1032,6 +1032,37 @@ def safe(plan: dict, proof: str, reached: str) -> str:
     return claimed(plan, ".holds holding%", proof)
 
 
+LOOP_STEPS = 32
+
+
+def loop_rows(plan: dict, properties: dict) -> dict[str, int]:
+    """Locate likely large reductions in the balanced closure. The position is
+    just a scheduling estimate. Lean looks up each way at the actual state."""
+    rows: dict[str, int] = {}
+    for i in plan["suffixes"]:
+        ways = properties[plan["holding"][i]]["proof"].get("ways")
+        if not isinstance(ways, list):
+            continue
+        for n, row in enumerate(ways):
+            if n >= plan["states"]:
+                break
+            match row:
+                case [_, {"states": list(states)}]:
+                    size = len(states)
+                case _:
+                    continue
+            if size <= LOOP_STEPS:
+                continue
+            lo, hi, path = 0, plan["states"], ""
+            while (mid := (lo + hi) // 2) != n:
+                if n < mid:
+                    hi, path = mid, path + "0"
+                else:
+                    lo, path = mid + 1, path + "1"
+            rows[path] = max(rows.get(path, 0), size)
+    return rows
+
+
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
@@ -1074,21 +1105,39 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
         # Each reduction retains the products of every conjunct for every
         # state it visits. Keep at most a node and its two children together
         # so parallel parts can release those reductions between declarations.
-        piece = "?_"
-        rows = plan["states"] >> depth
-        while rows > 3:
-            piece = f"(EachState.node {piece} ?_ {piece})"
-            rows //= 2
-        leaf = f"""by
-  refine {piece}
+        loops = plan.get("loopRows", {})
+        requests = ", ".join(f"(holdingAt% {i}, suffixProof{n})" for n, i in enumerate(suffixes))
+
+        def steps(count: int) -> str:
+            if count <= LOOP_STEPS:
+                return "?_"
+            half = count // 2
+            return f"(BehaviorProof.both {half} {steps(half)} {steps(count - half)})"
+
+        def state(at: str) -> str:
+            if at not in loops:
+                return "?_"
+            return f"(BehaviorProof.together judging (checks.take 3) [{requests}] _ ?_ {steps(loops[at])})"
+
+        def piece(at: str, rows: int) -> str:
+            if rows <= 3 and not any(p.startswith(at) for p in loops):
+                return "?_"
+            left, right = piece(at + "0", rows // 2), piece(at + "1", rows // 2)
+            return f"(EachState.node {left} {state(at)} {right})"
+
+        def split(term: str) -> str:
+            return f"""by
+  refine {term}
   all_goals try unfold EachState
   all_goals as_aux_lemma => exact kernel_rfl%"""
         for at in turns(depth):
-            check_rows = leaf if piece != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
+            term = piece(at, plan["states"] >> depth)
+            check_rows = split(term) if term != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
             parts[f"Part{at}"] += f"theorem j_{at} : EachState passes t{at} := {check_rows}\n"
         for at in inner:
             right = (at + "1").ljust(depth, "0")
-            parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := kernel_rfl%\n"
+            proof = split(state(at)) if at in loops else "kernel_rfl%"
+            parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := {proof}\n"
             join += (f"theorem j_{at} : EachState passes t{at} := "
                      f"EachState.node j_{at}0 k_{at} j_{at}1\n")
         join += """theorem c : Clean context.base t t := EachState.atIndex (f := good judging.base t) checks 0 kernel_rfl% j_
@@ -1803,6 +1852,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
         properties = json.loads((job / "temporal.json").read_bytes())["properties"]
         plan["suffixes"] = [i for i, key in enumerate(plan["holding"])
                             if isinstance(properties[key]["proof"], dict) and "suffixes" in properties[key]["proof"]]
+        plan["loopRows"] = loop_rows(plan, properties)
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:
