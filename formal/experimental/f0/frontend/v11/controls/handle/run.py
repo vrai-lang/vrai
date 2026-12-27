@@ -54,9 +54,7 @@ MODELS: dict[tuple[str, str], str] = {
 STRICTER = {
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
-    "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
-    "s_ok": "an effect is not bound",
 }
 # These fixtures increment an unbounded counter. Expect the search cutoff.
 ENDLESS = {"ok_block", "ok_bind_then_op"}

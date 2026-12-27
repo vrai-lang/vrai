@@ -205,7 +205,7 @@ theorem ensure_bind {β} {b why} {f : Unit → Check β} {c} (h : (ensure b why 
 
 /-- What `worldOf` says of the bindings. -/
 theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
-    bindingsOf x.entries = .ok w.bindings ∧ (traitsOf items).mapM effectOf = .ok w.effects ∧
+    bindingsOf x.entries = .ok w.bindings ∧ (modelTraits items x).mapM effectOf = .ok w.effects ∧
       distinct (w.bindings.map (·.effect)) = true ∧ distinct (w.bindings.map (·.handler)) = true ∧
       (∀ e ∈ w.effects, ∃ b ∈ w.bindings, b.effect = e.name) ∧ w.bindings ≠ [] := by
   unfold worldOf at h
@@ -238,7 +238,7 @@ theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
   refine ⟨bindings, effects, once, own, every, ?_⟩
   intro none
   subst none
-  cases t : traitsOf items with
+  cases t : modelTraits items x with
   | nil => rw [t] at some_; cases some_
   | cons d ds =>
     obtain ⟨e, m, _⟩ := (mapM_mem effects).1 d (by rw [t]; exact List.mem_cons_self)
@@ -320,17 +320,17 @@ theorem declared {g m n f x w} (h : Normalizes g m n f x w) :
 
 /-- The operations of a handler are those of the source, body and all. The block only stops being about an
 effect. -/
-theorem handler_kept {w : World} {m} {i : ImplItem} (h : i.traitPath.isSome = true) :
+theorem handler_kept {w : World} {m} {i : ImplItem} (handler : i.ty.text ≠ w.owner) :
     ∃ t, w.image m (.impl i) = some (.impl { i with traitPath := t }) := by
-  unfold World.image
-  dsimp only
+  simp only [World.image, beq_iff_eq, ite_eq_right handler]
   split
-  · split
-    · exact ⟨_, rfl⟩
-    · exact ⟨_, rfl⟩
-  · rename_i none
-    rw [none] at h
-    cases h
+  · split <;> exact ⟨_, rfl⟩
+  · exact ⟨_, rfl⟩
+
+/-- A state implementation always goes through the client substitution. -/
+theorem client_image {w : World} {m} {i : ImplItem} (client : i.ty.text = w.owner) :
+    w.image m (.impl i) = some (.impl { i with traitPath := none, items := i.items.map w.body }) := by
+  simp [World.image, client]
 
 /-- Outside the state, implementations and selected model, only a constant's
 type can change. Its initializer is kept verbatim. -/
