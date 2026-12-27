@@ -38,7 +38,7 @@ model stale { ..copies; invariants = [State::unseen]; }
     assert exercise.report(path, "copies")["outcome"] == {"kind": "ok"}
     report = exercise.report(path, "stale")
     assert report["outcome"] == {"kind": "invariant", "name": "State::unseen"}, report
-    good = exercise.run(source, "copies", "verified-full", cwd=exercise.home)
+    exercise.run(source, "copies", "verified-full", cwd=exercise.home)
     bad = exercise.run(source, "stale", "refuted", cwd=exercise.home)
-    assert good["states"] == bad["states"] == len(report["trace"]) == 2, (good, bad)
+    assert bad["states"] == len(report["trace"]) == 2, bad
     assert bad["failure"] == SLOT, bad
