@@ -365,7 +365,17 @@ private theorem computedQuant {ex : Bool} {a b low high ta tb}
             change SourceSem.Res.ok (SourceSem.ascending i j true) = _
             simp [SourceSem.ascending,intervalValues,Function.comp_def]
 
-def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
+private def Compiles (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout)
+    (env : Lex.Env) (depth : Nat) (reader : Reads) : Prop :=
+  ∀ {e v u}, reader env e = some (v,u) → ∀ w, w ≠ some Machine.Shape.nat →
+    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u depth w t
+
+-- A body is translated under the binder's extended environment.
+private def UnderBinder (cs : Columns) (ctx : SourceSem.Ctx) (depth : Nat) (reader : Reads) :=
+  ∀ {env : Lex.Env} {l s ρ}, env.fields = cs.map Column.binder →
+    Runtime (.method cs) env.vars ctx l s ρ → Compiles cs ctx l env depth reader
+
+def quantifiedAt (fuel : Nat) (test : Reads) : Reads := fun env e => match e with
   | .mk (.quant quant [.mk (.mk (.path ⟨[x],_⟩) _)
       (.in_ (.mk (.set [a,b]) _)) _] (.mk [] body _)) _ => do
     guard (quant == .all || quant == .exists_)
@@ -376,7 +386,7 @@ def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
     guard (decide (q₁.height ≤ (fuel+1)))
     guard (decide (q₂.height ≤ (fuel+1)))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,v₁.kind⟩
-    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    let (v,q) ← test {env with vars := bs} body
     guard (v.kind == .flag)
     guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [node [q₁,q₂],q])
@@ -386,7 +396,7 @@ def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
     guard (Lex.fits a)
     guard (Lex.fits b)
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
-    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    let (v,q) ← test {env with vars := bs} body
     guard (v.kind == .flag)
     guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [Extension.pairSize,q])
@@ -400,7 +410,7 @@ def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
     guard (decide (q₁.height ≤ (fuel+1)))
     guard (decide (q₂.height ≤ (fuel+1)))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
-    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    let (v,q) ← test {env with vars := bs} body
     guard (v.kind == .flag)
     guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [node [q₁,q₂],q])
@@ -411,7 +421,7 @@ def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
     guard (Lex.fits b)
     guard (Lex.fits (lastValue b inc))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,.int⟩
-    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    let (v,q) ← test {env with vars := bs} body
     guard (v.kind == .flag)
     guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [Extension.pairSize,q])
@@ -421,26 +431,27 @@ def quantifiedAt (fuel : Nat) : Reads := fun env e => match e with
     let (value,size) ← Extension.read env [] true 127 item
     guard (decide (size.height ≤ (fuel+1)))
     let bs ← Lex.extend env.vars ⟨x.text,x.span,value.kind⟩
-    let (v,q) ← Extension.read {env with vars := bs} [] true 127 body
+    let (v,q) ← test {env with vars := bs} body
     guard (v.kind == .flag)
     guard (decide (q.height ≤ (fuel+2)))
     return (⟨.flag,[]⟩,node [node [size],q])
   | _ => none
 
-theorem quantifiedAtDirect {v} (hit : quantifiedAt fuel env e = some (v,u)) : Direct l e := by
+theorem quantifiedAtDirect {v test} (hit : quantifiedAt fuel test env e = some (v,u)) : Direct l e := by
   unfold quantifiedAt at hit
   split at hit <;> first | contradiction | exact ⟨rfl,rfl,fun _ _ => rfl⟩
 
-theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
+private theorem quantifiedAtCompile {v test} (body : UnderBinder cs ctx (fuel+2) test)
+    (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ)
-    (hit : quantifiedAt fuel env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
+    (hit : quantifiedAt fuel test env e = some (v,u)) (w) (safe : w ≠ some Machine.Shape.nat) :
     ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u (fuel+3) w t := by
   unfold quantifiedAt at hit
   split at hit <;> try contradiction
   next quant x p q a b r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
     obtain ⟨_,allowed,⟨v₁,q₁⟩,ha,⟨v₂,q₂⟩,hb,_,same,_,plain,_,fa,_,fb,
-      bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+      bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
     obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
       cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
     cases eq
@@ -452,9 +463,9 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
       (of_decide_eq_true fb) (w := none) (by decide)
     rw [← eq_of_beq same] at hi
     obtain ⟨_,_,seed⟩ := h.seed step ((lo.uniform h).known (2*q₁.expanded) (Nat.le_refl _)) (.inl rfl)
-    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+    obtain ⟨t,em⟩ := body
       (env := {env with vars := ⟨x.text,x.span,v₁.kind⟩ :: env.vars}) fields seed lex
-      (of_decide_eq_true room) (w := some .bool) (by decide)
+      (some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (.insert left (.singleton right)) t,?_,?_,?_⟩
     · refine visitQuant valid ne safe ?_ em.read
@@ -468,16 +479,16 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
 
   next quant x p q a i b j inc r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-    obtain ⟨_,allowed,_,ha,_,hb,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨_,allowed,_,ha,_,hb,bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
     obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
       cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
     cases eq
     cases (step_eq step).1
     obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
     have seed := h.enter step (.int 0) .int (.inr rfl) []
-    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+    obtain ⟨t,em⟩ := body
       (env := {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars}) fields seed lex
-      (of_decide_eq_true room) (w := some .bool) (by decide)
+      (some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (rangeTerm i j a b inc) t,?_,?_,?_⟩
     · have it : Machine.iterations (Machine.visit (fuel+2)) l true (Flat.names env.vars)
@@ -504,7 +515,7 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
 
   next quant x p q a b r k e m sp _ =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-    obtain ⟨_,allowed,⟨v₁,q₁⟩,ha,⟨v₂,q₂⟩,hb,_,ka,_,kb,_,fa,_,fb,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨_,allowed,⟨v₁,q₁⟩,ha,⟨v₂,q₂⟩,hb,_,ka,_,kb,_,fa,_,fb,bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
     obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
       cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
     cases eq
@@ -517,9 +528,9 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
     rw [eq_of_beq ka] at lo
     rw [eq_of_beq kb] at hi
     have seed := h.enter step (.int 0) .int (.inr rfl) []
-    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+    obtain ⟨t,em⟩ := body
       (env := {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars}) fields seed lex
-      (of_decide_eq_true room) (w := some .bool) (by decide)
+      (some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (.range ta tb) t,?_,?_,?_⟩
     · have it : Machine.iterations (Machine.visit (fuel+2)) l true (Flat.names env.vars)
@@ -550,16 +561,16 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
 
   next quant x p q a i b j inc r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-    obtain ⟨_,allowed,_,ha,_,hb,_,top,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨_,allowed,_,ha,_,hb,_,top,bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
     obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
       cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
     cases eq
     cases (step_eq step).1
     obtain ⟨valid,ne⟩ := h.locals.variable (step_eq step).2
     have seed := h.enter step (.int 0) .int (.inl rfl) []
-    obtain ⟨t,em⟩ := Extension.compile (mode := .method cs)
+    obtain ⟨t,em⟩ := body
       (env := {env with vars := ⟨x.text,x.span,.int⟩ :: env.vars}) fields seed lex
-      (of_decide_eq_true room) (w := some .bool) (by decide)
+      (some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at em
     refine ⟨quantTerm ex x.text (typedTerm i j a b inc) t,?_,?_,?_⟩
     · have it := typedIterations (x := x) (p := p) (q := q) (r := r) (i := i) (j := j)
@@ -579,7 +590,7 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
 
   next quant x p q item r k e m sp =>
     simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-    obtain ⟨_,allowed,⟨value,size⟩,val,_,fits,bs,step,⟨v,u⟩,lex,_,kind,_,room,eq⟩ := hit
+    obtain ⟨_,allowed,⟨value,size⟩,val,_,fits,bs,step,⟨v,u⟩,lex,_,kind,_,_,eq⟩ := hit
     obtain ⟨ex,rfl⟩ : ∃ ex : Bool, quant = if ex then .exists_ else .all := by
       cases quant <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩ | contradiction
     cases eq
@@ -588,9 +599,9 @@ theorem quantifiedAtCompile {v} (fields : env.fields = cs.map Column.binder)
     obtain ⟨term,em⟩ := Extension.compile (mode := .method cs) fields h val
       (of_decide_eq_true fits) (w := none) (by decide)
     obtain ⟨_,_,seed⟩ := h.seed step ((em.uniform h).known (2*size.expanded) (Nat.le_refl _)) (.inl rfl)
-    obtain ⟨t,test⟩ := Extension.compile (mode := .method cs)
+    obtain ⟨t,test⟩ := body
       (env := {env with vars := ⟨x.text,x.span,value.kind⟩ :: env.vars}) fields seed lex
-      (of_decide_eq_true room) (w := some .bool) (by decide)
+      (some .bool) (by decide)
     rw [show v.kind = .flag from eq_of_beq kind] at test
     refine ⟨quantTerm ex x.text (.singleton term) t,?_,?_,?_⟩
     · refine visitQuant valid ne safe ?_ test.read
@@ -609,11 +620,6 @@ private def scalarAt (depth : Nat) : Reads := fun env e => do
 /-- A child can be a quantifier or a scalar, with one visit spent on the parent. -/
 private def operand (depth : Nat) (child : Reads) : Reads := fun env e =>
   (child env e).or (scalarAt depth env e)
-
-private def Compiles (cs : Columns) (ctx : SourceSem.Ctx) (l : Machine.Layout)
-    (env : Lex.Env) (depth : Nat) (reader : Reads) : Prop :=
-  ∀ {e v u}, reader env e = some (v,u) → ∀ w, w ≠ some Machine.Shape.nat →
-    ∃ t, Emitted (.method cs) ctx l env.vars e v.kind u depth w t
 
 private theorem scalarAtCompile {depth} (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ) :
@@ -679,12 +685,12 @@ private def layer (n : Nat) (child item : Reads) : Reads := fun env e =>
   | .mk (.binary .or a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .and a b) _ => Extension.binary .flag .flag (arg a) (arg b)
   | .mk (.binary .implies a b) _ => Extension.binary .flag .flag (arg a) (arg b)
-  | _ => quantifiedAt (n+1) env e
+  | _ => quantifiedAt (n+1) (operand (n+3) child) env e
 
 /-- Each connective spends one producer visit. The final three suffice for a
     quantifier with a singleton domain and an atomic predicate. -/
 private def nested : Nat → Reads × Reads
-  | 0 => (quantifiedAt 0,fun _ _ => none)
+  | 0 => (quantifiedAt 0 (scalarAt 2),fun _ _ => none)
   | n+1 =>
     -- Set elements spend a second visit on the set constructor.
     let prev := nested n
@@ -756,13 +762,16 @@ private theorem equalCompile (neg : Bool) {a b v n w}
 private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
     (h : Runtime (.method cs) env.vars ctx l s ρ) (n : Nat) :
     Compiles cs ctx l env (n+3) (nested n).1 ∧ Compiles cs ctx l env (n+2) (nested n).2 := by
-  induction n with
+  induction n generalizing env l s ρ with
   | zero =>
-    refine ⟨fun hit w safe => quantifiedAtCompile fields h hit w safe,?_⟩
+    have base : UnderBinder cs ctx 2 (scalarAt 2) := fun f r => scalarAtCompile f r
+    refine ⟨fun hit w safe => quantifiedAtCompile base fields h hit w safe,?_⟩
     intro e v u hit
     contradiction
   | succ n both =>
-    obtain ⟨ih,item⟩ := both
+    have body : UnderBinder cs ctx (n+3) (operand (n+3) (nested n).1) :=
+      fun f r => operandCompile f r (both f r).1
+    obtain ⟨ih,item⟩ := both fields h
     refine ⟨?_,ih⟩
     intro e v u hit w safe
     change layer n (nested n).1 (nested n).2 env e = _ at hit
@@ -849,7 +858,7 @@ private theorem nestedCompile (fields : env.fields = cs.map Column.binder)
       have rb := pb.read
       rw [Machine.visit]
       simp only [beq_eq_false_iff_ne.mpr safe,Bool.false_eq_true,ite_false,ra,rb] <;> rfl
-    all_goals try exact quantifiedAtCompile fields h hit w safe
+    all_goals try exact quantifiedAtCompile body fields h hit w safe
     all_goals
       rename_i a b sp
       simp only [Extension.binary,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,

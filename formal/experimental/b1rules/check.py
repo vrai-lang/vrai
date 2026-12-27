@@ -469,6 +469,14 @@ GRAPHS: tuple[tuple[str, Path, tuple[str, str] | None], ...] = (
         ),
     ),
     (
+        "quantBody",
+        HERE / "toggle.spock",
+        (
+            "require self.on || 7 / 0 < 1;\n                Self { ..self, on: self.on }",
+            "require all d in {1, 2} { exists e in {d} { self.on || 7 / (e - d) < 1 } }; self",
+        ),
+    ),
+    (
         "intDraw",
         HERE / "toggle.spock",
         (
