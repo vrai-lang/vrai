@@ -124,6 +124,8 @@ def main(binary: Path, group: str = "") -> None:
              "require self.report[i] != blank();", "require exists j: Member { self.report[j] != blank() };"),
             (stages.with_name("filings.spock"), "filings", "Clerk", "2", "authorized",
              "require self.registered[i];", "require exists j: Clerk { self.registered[j] };"),
+            (stages.with_name("relays.spock"), "relays", "Relay", "2", "agree",
+             "sent: self.sent.update(i, true),", "sent: { j -> true for j: Relay },"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)

@@ -249,8 +249,8 @@ def Sh.comparable : Sh → Bool
   | s => s.flat
 
 private theorem tab_eq_iff {m : Nat} {f g : Nat → V} :
-    @tab atomElems m f = @tab atomElems m g ↔ ∀ i, i < m → f i = g i := by
-  refine ⟨@tab_inj atomElems m f g, fun h => List.map_congr_left fun i hi => ?_⟩
+    tab m f = tab m g ↔ ∀ i, i < m → f i = g i := by
+  refine ⟨@tab_inj _ m f g, fun h => List.map_congr_left fun i hi => ?_⟩
   rw [h i (List.mem_range.mp hi)]
 
 private theorem comparable_eq {N is} (W : Win N is) :
@@ -259,7 +259,7 @@ private theorem comparable_eq {N is} (W : Win N is) :
   | .keyed m s, _, _, _, _, c, r, r' => by
     obtain ⟨f, g, rfl, rfl, h⟩ := r
     obtain ⟨f', g', rfl, rfl, h'⟩ := r'
-    rw [V.list.injEq, V.list.injEq, tab_eq_iff, tab_eq_iff]
+    rw [V.list.injEq, V.list.injEq, @tab_eq_iff atomElems, @tab_eq_iff atomElems]
     exact forall_congr' fun i => forall_congr' fun hi =>
       comparable_eq W (s := s) c (h i hi) (h' i hi)
   | .bool, _, _, _, _, c, r, r' | .atom, _, _, _, _, c, r, r'
@@ -458,6 +458,41 @@ theorem one (a : Core) (s : Sh) {k env env'} (h : SameR (Rel N is s) (eval p k e
 theorem same_eq {v w v' w' : V} (h : v = v' ↔ w = w') : v.same v' = w.same w' := by
   rw [Bool.eq_iff_iff, same_iff, same_iff]
   exact h
+
+/-- Equal total maps agree on every restriction. If they differ, keep
+one differing row. No view is assumed to exist for malformed values. -/
+theorem compare_tables {N : Nat} {s : Sh} (comp : s.comparable = true) (x y : V) :
+    ∃ ids : List Nat, (ids.length ≤ (if x.same y then 0 else 1) ∧ ∀ i ∈ ids, i < N) ∧
+      ∀ is, Win N is → (∀ i ∈ ids, i ∈ is) → ∀ u v,
+        Rel N is (.table s) x u → Rel N is (.table s) y v → x.same y = u.same v := by
+  have support : ∃ ids : List Nat, (ids.length ≤ (if x.same y then 0 else 1) ∧ ∀ i ∈ ids, i < N) ∧
+      ∀ f g, x = .list (tab N f) → y = .list (tab N g) → (∀ i ∈ ids, f i = g i) → x = y := by
+    by_cases eq : x = y
+    · exact ⟨[], ⟨Nat.zero_le _, by simp⟩, fun _ _ _ _ _ => eq⟩
+    by_cases maps : ∃ f g, x = .list (tab N f) ∧ y = .list (tab N g)
+    · obtain ⟨f, g, rfl, rfl⟩ := maps
+      have diff : ∃ i, i < N ∧ f i ≠ g i := by
+        apply Classical.byContradiction
+        intro h
+        exact eq (congrArg V.list (tab_eq_iff.mpr fun i hi =>
+          Classical.byContradiction fun ne => h ⟨i, hi, ne⟩))
+      obtain ⟨i, hi, diff⟩ := diff
+      refine ⟨[i], ⟨by simp [same_iff, eq], by simpa using hi⟩, fun a b e d h => ?_⟩
+      exact (diff ((tab_inj (V.list.inj e) i hi).trans
+        ((h i (by simp)).trans (tab_inj (V.list.inj d) i hi).symm))).elim
+    · exact ⟨[], ⟨Nat.zero_le _, by simp⟩, fun f g a b _ => (maps ⟨f, g, a, b⟩).elim⟩
+  obtain ⟨ids, size, use⟩ := support
+  refine ⟨ids, size, ?_⟩
+  rintro is W sub _ _ ⟨f, a, rfl, rfl, r⟩ ⟨g, b, rfl, rfl, t⟩
+  refine same_eq ⟨fun eq => congrArg V.list (tab_eq_iff.mpr ?_), fun eq => use f g rfl rfl ?_⟩
+  · intro j hj
+    have at_ := List.getElem?_eq_getElem hj
+    exact (comparable_eq W comp (r _ _ at_) (t _ _ at_)).mp
+      (tab_inj (V.list.inj eq) _ (W.small _ (List.mem_of_getElem? at_)))
+  · intro i hi
+    obtain ⟨j, at_⟩ := List.mem_iff_getElem?.mp (sub i hi)
+    exact (comparable_eq W comp (r _ _ at_) (t _ _ at_)).mpr
+      (tab_inj (V.list.inj eq) j (List.getElem?_eq_some_iff.mp at_).1)
 
 theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem w ys := by
   rw [Bool.eq_iff_iff, mem_iff, mem_iff]

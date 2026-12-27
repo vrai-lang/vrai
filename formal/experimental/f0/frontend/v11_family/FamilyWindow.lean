@@ -210,6 +210,17 @@ private def orderedWidth (b : Bool) (w : Wd) : Option Wd :=
   | some (_ + 1) => none
   | _ => some (if b then { w with t := some 0 } else { w with f := some 0 })
 
+/-- One retained key can witness inequality. Equality survives every view. -/
+private def mapWidth (equal : Bool) : Wd :=
+  if equal then ⟨some 0, some 1, 0⟩ else ⟨some 1, some 0, 0⟩
+
+private def mapTest (fs : List Core) (n : Nat) (Γ : List Sh) (equal : Bool) (a b : Core) : Option Wd :=
+  match inf n Γ a <|> inf n Γ b with
+  | some (.table s) =>
+    if s.comparable && chk fs n Γ a (.table s) && chk fs n Γ b (.table s) then some (mapWidth equal)
+    else none
+  | _ => none
+
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
   | n + 1, Γ, e => match e with
@@ -245,7 +256,10 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
             some ⟨some 0, some (if moves fs s n Γ false b then 0 else 1), 1⟩
           else none
         | _ => none
-    | e => if chk fs (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else none
+    | e => if chk fs (n + 1) Γ e .bool then some ⟨some 0, some 0, 0⟩ else match e with
+      | .op .eq [a,b] => mapTest fs n Γ true a b
+      | .op .ne [a,b] => mapTest fs n Γ false a b
+      | _ => none
 
 /-- The result with `N` atoms is seen on the views that keep enough of them. -/
 def Shows (P : Nat → Prog) (N : Nat) (Γ : List Sh) (n : Nat) (e : Core) (w : Wd) : Prop :=
@@ -820,6 +834,65 @@ private theorem chk_shows (T : Text P fs) {n Γ e} (c : chk fs n Γ e .bool = tr
     · exact e _
   rw [this]
   exact .always fun is env' W R => chk_rel W (T.funcs _) (T.funcs _) c k le env env' R
+private def compared (equal : Bool) (x y : Res V) : Res V :=
+  x.bind fun a => y.bind fun b => .ok (.bool (if equal then a.same b else !a.same b))
+
+private theorem compared_seen {s : Sh} {Γ env x y} {u v : List Nat → List V → Res V}
+    (equal : Bool) (c : s.comparable = true)
+    (left : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.table s)) x (u is env'))
+    (right : ∀ is env', Win N is → RelAll N is Γ env env' → SameR (Rel N is (.table s)) y (v is env')) :
+    Seen N Γ env ((mapWidth equal).lim (compared equal x y)) fun is env' =>
+      SameR (Rel N is .bool) (compared equal x y) (compared equal (u is env') (v is env')) := by
+  cases x with
+  | fault | gap =>
+    refine Seen.always (k := (mapWidth equal).x) fun is env' W R => ?_
+    have t := left is env' W R
+    generalize u is env' = z at t ⊢
+    cases z <;> first | exact t.elim | trivial
+  | ok a =>
+    cases y with
+    | fault | gap =>
+      refine Seen.always (k := (mapWidth equal).x) fun is env' W R => ?_
+      have l := left is env' W R
+      generalize u is env' = val at l ⊢
+      cases val <;> try exact l.elim
+      have t := right is env' W R
+      generalize v is env' = z at t ⊢
+      cases z <;> first | exact t.elim | trivial
+    | ok b =>
+      obtain ⟨ids, len, see⟩ := compare_tables (N := N) c a b
+      refine ⟨if a.same b then 0 else 1, ids, ?_, len, fun is W sub env' R => ?_⟩
+      · cases equal <;> simp only [mapWidth, compared, Res.bind] <;> cases a.same b <;> rfl
+      · dsimp only
+        have l := left is env' W R
+        have r := right is env' W R
+        generalize u is env' = z at l ⊢
+        generalize v is env' = t at r ⊢
+        cases z <;> try exact l.elim
+        cases t <;> try exact r.elim
+        simp only [compared, Res.bind, see is W sub _ _ l r]
+        exact ⟨_, rfl, rfl⟩
+
+private theorem mapTest_seen (T : Text P fs) {n Γ a b w} (equal : Bool) (h : mapTest fs n Γ equal a b = some w) :
+    Shows P N Γ (n + 1) (.op (if equal then .eq else .ne) [a, b]) w := by
+  unfold mapTest at h
+  split at h <;> try cases h
+  rename_i s _
+  split at h <;> cases h
+  rename_i good
+  simp only [Bool.and_eq_true] at good
+  intro k le env
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+  have step : ∀ M e, eval (P M) (k + 1) e (fill M (.op (if equal then .eq else .ne) [a, b])) =
+      compared equal (eval (P M) k e (fill M a)) (eval (P M) k e (fill M b)) := by
+    intro M e
+    change (evals (eval (P M) k e) [fill M a, fill M b]).bind (apply (if equal then .eq else .ne)) = _
+    rw [evals_cons, evals_cons]
+    cases eval (P M) k e (fill M a) <;> cases eval (P M) k e (fill M b) <;> cases equal <;> rfl
+  simp only [step]
+  exact compared_seen equal good.1.1
+    (fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) good.1.2 k (by omega) _ _ R)
+    (fun _ _ W R => chk_rel W (T.funcs _) (T.funcs _) good.2 k (by omega) _ _ R)
 
 theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Shows P N Γ n e w
   | 0, _, _, _, h => by cases h
@@ -960,8 +1033,13 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
         intro k le env
         obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
         exact Availability.subset_seen T ok.1 ok.2.1 ok.2.2 (by omega) env
-    · split at h <;> cases h
-      exact chk_shows T (by assumption)
+    · split at h
+      · cases h
+        exact chk_shows T (by assumption)
+      · split at h
+        · exact mapTest_seen T true h
+        · exact mapTest_seen T false h
+        · cases h
 end
 
 end F0.V11.Family

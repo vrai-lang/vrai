@@ -199,6 +199,9 @@ For [arguments passed to actions](../formal/experimental/f0/frontend/v11_family/
 the cutoff checker can try a local shape when a constructor alone leaves
 it ambiguous. Lean checks both the argument and the called action at
 that shape.
+For maps indexed by the varying workers, Lean can
+prove equality on every view and preserve inequality by keeping one
+differing key, with the same requirement on the values.
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
