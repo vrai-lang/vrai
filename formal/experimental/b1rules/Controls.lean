@@ -276,4 +276,18 @@ theorem differenceGuard_overflow : SourceSem.step differenceGuardCtx (row (-1) 3
 theorem differenceGuard_fault : SourceSem.step differenceGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Read the caller's binding inside a partial guard without changing the sibling choices.
+def localGuard : Graph := graph% "localGuard"
+def localGuardCtx := ((ready localGuard "calls").get (by decide +kernel)).1
+
+theorem localGuard_translates : Translates localGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce localGuard "calls").get (by decide +kernel)) (by rfl')
+theorem localGuard_enabled : SourceSem.step localGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 2 1 true,row 3 3 true] false := by rfl'
+theorem localGuard_disabled : SourceSem.step localGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 8 3 true] false := by rfl'
+theorem localGuard_fault : SourceSem.step localGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
