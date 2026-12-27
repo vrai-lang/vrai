@@ -60,12 +60,6 @@ def Bit.ask {α} (c : Cube) (g : Bit) : Sx α :=
   | some i => .need (.split i)
   | none => .need .stuck
 
-/-- A decided bit as a literal. -/
-def Bit.now (c : Cube) (g : Bit) : Bit :=
-  match g.known c with
-  | some b => .lit b
-  | none => g
-
 /-- A list of known elements, each with its bit. -/
 def Sv.bits (c : Cube) (s : Sv) : Option (List Bit × List V) :=
   match s.head c with
@@ -473,6 +467,17 @@ def Sv.items (c : Cube) (s : Sv) : Option (List Item) :=
   | none => match s.head c with
     | .pick gs xs => some ((gs.map (Bit.now c)).zip xs)
     | _ => none
+
+def Sv.itemsScan (c : Cube) (s : Sv) : Option (List Item) :=
+  match s.elems c with
+  | some ss => some (ss.map fun s => (.lit true, s))
+  | none => match s.head c with
+    | .pick gs xs => some (guarded c gs xs)
+    | _ => none
+
+@[csimp] theorem items_scan : @Sv.items = @Sv.itemsScan := by
+  funext c s
+  simp only [Sv.items, Sv.itemsScan, guarded_eq]
 
 def itemsSv (xs : List Item) : Sv :=
   if xs.all fun x => (match x.1 with | .lit true => true | _ => false) then .list (xs.map (·.2)) else
