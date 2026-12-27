@@ -399,6 +399,8 @@ Both SMT routes check that materialized integer ranges, enumerated type domains 
 
 Experimental SMT choice over sets of tuples, records and variants with integer, Boolean or concrete atom fields follows the engine's lexicographic order. The symbolic path checks for a least satisfying member before constraining the choice. A missing minimum fails the witness obligation. This path limits the type traversal to eight levels and excludes collection fields.
 
+The experimental SMT encoder counts a filtered integer range when the comprehension returns the index itself. A recursive SMT definition visits exactly the checked range length, adding one for each retained index. The result cannot exceed the materialized domain size. Projecting another value can introduce duplicates and needs a different encoding.
+
 A length comparison can use array emptiness or a small-count formula only with a bound on the collection. For a state field, one possible bound is a common interval containing every key inserted by initialization and every successor. Counting insertions in one step alone cannot justify the rewrite. When the encoder has neither a sufficient bound nor an exact length encoding, it reports unsupported. This also applies to `is_empty()`, which lowers to `len() == 0`. The explicit engine's memory limits remain separate from integer overflow.
 
 **Action evaluation during bounded symbolic checking**

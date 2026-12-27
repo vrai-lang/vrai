@@ -2557,3 +2557,43 @@ fn countdown_keeps_every_length_in_the_action_domain() {
         assert!(matches!(pr, ProveOutcome::Error { .. }), "{pr:?}");
     }
 }
+
+#[test]
+fn filtered_range_counts_preserve_bounds_and_evaluation_errors() {
+    let check = |count: &str, expected: i64| {
+        let source = format!(
+            r#"
+            struct State {{ count: Int }}
+            impl State {{
+                action init() -> State {{ State {{ count: {count} }} }}
+                action next(self) -> State {{ self }}
+                fn ok(self) -> Bool {{ self.count == {expected} }}
+            }}
+            model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}
+            "#
+        );
+        let p = load(&source, "m");
+        let pr = prove(&p, &ProveOptions { no_cache: true, ..Default::default() }).outcome;
+        let sym = check_symbolic(&p, &SymbolicOptions { depth: 1, ..Default::default() }).outcome;
+        (pr, sym)
+    };
+    let count = "{ i for i in -2..=2 if i != 0 }.len()";
+    for (term, expected) in [
+        (count, 4),
+        ("{ i for i in -2..2 if i != 0 }.len()", 3),
+        ("{ i for i in 3..1 if 1 / i == 0 }.len()", 0),
+    ] {
+        assert_eq!(check(term, expected), (ProveOutcome::Proved, SymbolicOutcome::Ok));
+    }
+    let (pr, sym) = check(count, 3);
+    assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+    assert!(matches!(sym, SymbolicOutcome::InvariantViolated { .. }), "{sym:?}");
+    for term in [
+        "{ i for i in 0..2 if 1 / i == 0 }.len()",
+        "{ i for i in -1..=9223372036854775807 if false }.len()",
+    ] {
+        let (pr, sym) = check(term, 0);
+        assert!(matches!(pr, ProveOutcome::Failed { .. }), "{pr:?}");
+        assert!(matches!(sym, SymbolicOutcome::Error { .. }), "{sym:?}");
+    }
+}
