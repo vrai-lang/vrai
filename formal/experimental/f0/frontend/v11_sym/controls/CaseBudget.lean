@@ -38,7 +38,7 @@ private def wider (j : Job) : IO Unit := do
 
 -- Four independent clauses of the form b || !b need four questions.
 -- Flattening the conjunction asks all fifteen questions of a binary tree.
-private def clauses (c : Context) : IO Unit := do
+private def clauses (c : Context) (opts : Options) : IO Unit := do
   let fields := List.range 4
   let field := fun i => Core.op (.proj i) [.var 0]
   let both := fun b => Core.ite b yes (.op .not [b])
@@ -48,7 +48,7 @@ private def clauses (c : Context) : IO Unit := do
   let shape := Sv.con 0 (fields.map Sv.cell)
   let h : Hint := { shape, cube, q := prog, preds := [] }
   let x : Ctx := ⟨cube, []⟩
-  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} { own := 4096 } "own"
+  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} opts "own"
   let some w ← (whyTrue x .model 0 shape none none).run j | throw (.userError "lost a tautology")
   unless w.check j.T [] x .model 0 true shape do throw (.userError "invalid conjunction proof")
   let questions := (Why.asks w).length
@@ -56,12 +56,32 @@ private def clauses (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved that an unconstrained flag must be set")
 
+-- The same cost bound applies to a source quantifier over independent rows.
+private def rows (c : Context) : IO Unit := do
+  let ids : List V := [.int 3, .int 5, .int 7, .int 9]
+  let read := Core.op .get [.var 1, .var 0]
+  let every := Core.all (.lit (.list ids))
+  let prog : Prog := ⟨[every (.ite read yes (.op .not [read])), every read], [], []⟩
+  let cube : Cube := ⟨ids.map fun _ => .fin [.bool false, .bool true], []⟩
+  let shape := Sv.list (ids.zipIdx.map fun (key, i) => .con 0 [.val key, .cell i])
+  let h : Hint := { shape, cube, q := prog, preds := [] }
+  let x : Ctx := ⟨cube, []⟩
+  let j ← Probe.jobOf { c with base := { c.base with prog } } h {} {} "own"
+  let some w ← (whyTrue x .model 0 shape none none).run j | throw (.userError "lost a quantified tautology")
+  unless w.check j.T [] x .model 0 true shape do throw (.userError "invalid quantified proof")
+  let questions := (Why.asks w).length
+  if questions > ids.length then throw (.userError s!"asked {questions} questions for four rows")
+  if (← (whyTrue x .model 1 shape none none).run j).isSome then
+    throw (.userError "proved every unconstrained row true")
+
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
   let j ← Probe.jobOf c h {} {} "step"
-  clauses c
+  clauses c { own := 4096 }
+  rows c
+  clauses c {}
   alternatives j
   wider j
   let both : Ctx := ⟨cube, []⟩
