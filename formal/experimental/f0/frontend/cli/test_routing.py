@@ -734,6 +734,19 @@ class Library(unittest.TestCase):
                         loser.result()
 
 
+class SuffixReplay(unittest.TestCase):
+    def test_read_each_suffix_occurrence_once_across_subject_and_join(self) -> None:
+        closure = runpy.run_path(str(HERE / "check.py"))["closure"]
+        plan = dict(route="whole", states=540, ms=0, steps=True, maps=True, behavior=True,
+                    layeredBehavior=False, composed=False, constrained=False, temporal=False,
+                    past=False, branching=False, chances=False, confined=False, fair=False,
+                    forked=False, unlikely=False, within=[], recalled=[], odds=[], forks=[],
+                    keeping=[], holding=["3.0", "3.1", "3.2"], suffixes=[1, 2])
+        subject, _, join = closure(plan)
+        for i in plan["suffixes"]:
+            self.assertEqual((subject + join).count(f"holdingAt% {i}"), 1)
+
+
 class Imports(unittest.TestCase):
     def test_what_the_proposer_loads_opens_no_file_later(self) -> None:
         """It may open none while it proposes, so a helper that is loaded on its first use stops it."""
