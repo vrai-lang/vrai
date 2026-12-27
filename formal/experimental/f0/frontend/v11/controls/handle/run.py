@@ -121,6 +121,18 @@ struct State {""")]
 
 
 CLIENT_TRAIT = ("effect Net", "trait Net")
+SAVED_SEND = ("let (h, r) = self.net.send(1);",
+              "let saved = self.net.send(1); let (h, r) = saved.0.send(1);")
+SAVED_NETS = [
+    CLIENT_TRAIT, ("net: any Net", "net: any Net, spare: any Net"),
+    ("State { n: 0, net }", "let spare = Net::new(); State { n: 0, net, spare }"),
+    ("let n = h.count();", """let (k, _) = self.spare.send(0);
+        let saved = (k, h);
+        let (a, _) = saved.1.send(1);
+        let (b, _) = saved.0.send(0);
+        let n = a.count();"""),
+    ("net: h", "net: a, spare: b"),
+]
 CLIENT_RETURN = """let (h, r) = self.net.send(1);
         let n = h.count();
         (State { ..self, net: h }, n)"""
@@ -141,6 +153,15 @@ INIT_READ_REFUSED = f"refused init: a field {READS}"
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("saved trait result", "client", "m", [CLIENT_TRAIT, SAVED_SEND], "safe 2", None),
+    ("saved trait components in reverse order", "client", "m", [
+        *SAVED_NETS, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("saved trait component cannot move twice", "client", "m", [
+        *SAVED_NETS, ("saved.0.send(0)", "saved.1.send(0)")], "refused pair: saved is stale", None),
+    ("saved trait components hide the original locals", "client", "m", [
+        *SAVED_NETS, ("saved.0.send(0)", "k.send(0)")], "refused pair: k is stale", None),
+    ("saved trait result excludes effects", "client", "m", [SAVED_SEND],
+     "refused pair: send returns two values", None),
     ("plain trait followed by a guarded borrow", "client", "m", [
         CLIENT_TRAIT, ("fn count(&self) -> Int;", "action peek(&self) -> Int; fn count(&self) -> Int;"),
         ("fn count(&self) -> Int {", "action peek(&self) -> Int { require true; self.flight.len() } fn count(&self) -> Int {"),

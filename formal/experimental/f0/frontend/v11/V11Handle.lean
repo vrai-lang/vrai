@@ -368,6 +368,8 @@ structure Held where
   name : String
   effect : String
   home : Option Home
+  /-- A tuple local can hold a different instance at each position. -/
+  component : Option Nat
 
 structure Walk where
   /-- The latest name owns the state. Older names can still project data. -/
@@ -402,7 +404,7 @@ def Walk.borrow? (w : World) (s : Walk) (r : Expr) (name : String) : Option Trai
       guard (slot.key.isNone && !s.taken.any (·.1 == f.text))
       pure slot.effect
     | .mk (.path ⟨[x], _⟩) _ => do
-      let h ← s.held.find? (·.name == x.text)
+      let h ← s.held.find? fun h => h.name == x.text && h.component.isNone
       pure h.effect
     | _ => none
   let t ← w.traits.find? (·.name.text == effect)
@@ -464,10 +466,11 @@ def Walk.hold (s : Walk) (h : Held) : Check Walk := do
   return { s with held := h :: s.held }
 
 /-- The instance that a local holds. It is gone from there afterwards. -/
-def Walk.use (s : Walk) (x : String) : Check (Held × Walk) := do
-  let some h := s.held.find? (·.name == x) |
+def Walk.use (s : Walk) (x : String) (component : Option Nat := none) : Check (Held × Walk) := do
+  let selected := fun (h : Held) => h.name == x && h.component == component
+  let some h := s.held.find? selected |
     throw (if s.spent.contains x then s!"{x} is stale" else s!"{x} holds no instance")
-  return (h, { s with held := s.held.filter (·.name != x), spent := x :: s.spent })
+  return (h, { s with held := s.held.filter (!selected ·), spent := x :: s.spent })
 
 /-- As in Spock's `bind_pattern` and the elaborator's `binding`, every unqualified
 name in a let or a binder binds. Match arms have their own rule. -/
@@ -497,6 +500,10 @@ def written : Nat → Pattern → List String
 
 /-- The instance that an operation runs on, if the receiver is one. -/
 def Walk.receiver (w : World) (s : Walk) : Expr → Check (Option (String × Option Home × Walk))
+  | .mk (.component (.mk (.path ⟨[x], _⟩) _) i _) _ => do
+    if !s.hidden.contains x.text then return none
+    let (h, s) ← s.use x.text (some i)
+    return some (h.effect, h.home, s)
   | .mk (.path ⟨[x], _⟩) _ =>
     if s.hidden.contains x.text then do
       let (h, s) ← s.use x.text
@@ -569,6 +576,19 @@ def Walk.followCall (w : World) (s : Walk) : Expr → Check Unit
     if w.implActions.contains m.text then s.follow w m else .ok ()
   | _ => .ok ()
 
+/-- Packing plain trait locals moves them all before introducing the tuple name.
+The stored instances can then be consumed in any order. -/
+def Walk.pack (w : World) (s : Walk) (name : String) (xs : List String) : Check Walk := do
+  let mut cur := s
+  let mut saved : List Held := []
+  for (x, i) in xs.zipIdx do
+    let (h, next) ← cur.use x
+    ensure (w.plainTrait? h.effect).isSome "a tuple holds an effect"
+    saved := { h with name, component := some i } :: saved
+    cur := next
+  let bound ← cur.bind name
+  return { bound with held := saved ++ bound.held }
+
 def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
   | .require c _ => do
     ensure (!s.after) "a guard after an operation"
@@ -590,7 +610,7 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
       s.follow w c
       for .mk _ x in xs do s.pure w "an argument" (.expr x)
       let some x := name? p | throw "a constructor's result binds a name"
-      return ← s.hold ⟨x, effect, none⟩
+      return ← s.hold ⟨x, effect, none, none⟩
     if let .mk (.method r m xs) _ := e then
       if !init && s.current r && w.actions.contains m.text then
         ensure (m.text != w.init && t.isNone) "a state action"
@@ -622,15 +642,24 @@ def Walk.stmt (w : World) (init : Bool) (s : Walk) : Stmt → Check Walk
         -- it contributes no F0014 operation mark.
         let s := { s' with after := true }
         if op.pair then
+          if let some x := name? p then
+            if let some t := w.plainTrait? effect then
+              let some method := t.items.find? (·.name.text == m.text) | throw "no method"
+              let .mk (.tuple ts) _ := method.ret | throw "no pair"
+              let some i := ts.findIdx? (fun ty => plain? ty == some "Self") | throw "no Self"
+              return ← s.hold ⟨x, effect, home, some i⟩
           let .mk (.tuple [p, q]) _ := p | throw s!"{m.text} returns two values"
           let some x := name? p | throw s!"the instance that {m.text} returns is dropped"
           let some ys := irrefutable deep q | throw "a partial match after an operation"
           ensure (distinct (x :: ys)) "a name bound twice"
           let s ← ys.foldlM Walk.bind s
-          return ← s.hold ⟨x, effect, home⟩
+          return ← s.hold ⟨x, effect, home, none⟩
         else
           let some x := name? p | throw s!"the instance that {m.text} returns is dropped"
-          return ← s.hold ⟨x, effect, home⟩
+          return ← s.hold ⟨x, effect, home, none⟩
+    if let (none, some name, .mk (.tuple es) _) := (t, name? p, e) then
+      if let some xs := es.mapM local? then
+        if !xs.isEmpty && xs.all s.hidden.contains then return ← s.pack w name xs
     if let some x := local? e then
       if s.hidden.contains x then
         ensure t.isNone "the type of an instance"
@@ -668,7 +697,7 @@ def Walk.give (s : Walk) (slot : Slot) (value : Expr) : Check Walk := do
   match slot.key, value with
   | none, _ => do
     let some x := local? value | throw s!"{slot.field} takes an instance"
-    let some h := s.held.find? (·.name == x) | throw s!"{x} holds no instance"
+    let some h := s.held.find? (fun h => h.name == x && h.component.isNone) | throw s!"{x} holds no instance"
     if h.home.isNone && h.effect == slot.effect then return (← s.use x).2
     put x none
   | some _, .mk (.method (.mk (.field base f) _) u [.mk _ k, .mk _ h]) _ => do
