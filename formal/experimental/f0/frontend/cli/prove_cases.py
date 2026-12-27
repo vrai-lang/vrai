@@ -38,6 +38,7 @@ def main(binary: Path, group: str = "") -> None:
 
     if group != "sets":
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
+        tickets = stages.with_name("tickets.spock")
         meeting = stages.with_name("meeting.spock")
         reservations = stages.with_name("seats.spock")
         for source, model, axis, anchor, invariant, guard, weakened, bound in (
@@ -68,6 +69,8 @@ def main(binary: Path, group: str = "") -> None:
              "require self.requested <= self.free();", "require self.requested <= {Desk, Booth};", 2),
             (stages.with_name("facility.spock"), "facility", "Worker", "2", "occupied",
              "inside: self.inside.update(w, {})", "inside: self.inside.update(w, {}), open: false", 1),
+            (tickets, "tickets", "Ticket", "2", "opened_first", "any t in self.opened {",
+             "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -130,6 +133,16 @@ def main(binary: Path, group: str = "") -> None:
             report = json.loads(run.stdout)
             need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
             refused = prove(blocked, "seats", "Person", exit_code=15)
+            need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
+        with tempfile.TemporaryDirectory() as temp:
+            blocked = Path(temp) / "blocked.spock"
+            choice = "any t in self.opened {"
+            blocked.write_text(tickets.read_text().replace(choice, choice + " require false;"))
+            run = subprocess.run([binary, "check", blocked, "--model", "tickets", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+            refused = prove(blocked, "tickets", "Ticket", exit_code=15)
             need(not refused["checked"] and "without a step, seen on 1 atom" in refused["result"]["reason"], refused)
         if group == "cutoff":
             return
