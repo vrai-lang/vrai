@@ -146,8 +146,10 @@ structure Lists where
   `all` and `exists` in formulas over state predicates. An instance that reads two successive
   states requires the separate history semantics.
 - A requested weak fairness clause can use state predicates when each changing result disables
-  the action (`weakAtom_keeps`). The atom withholds an answer if this fails. A strong clause,
-  a view or a vacant family in the requested property keeps the whole request open.
+  the action (`weakAtom_keeps`). A single weak clause for `next` also admits recurring departures
+  from and returns to one start when every change away enables only changes back
+  (`returningFormula_keeps`). A separate reading covers finishing actions
+  (`finishingFormula_keeps`). A view or a vacant family in the request keeps it open.
 - A view must be written as a closure whose parameter is a name. The engine takes a pattern as well.
 - `agreeT` needs its hypothesis. An action that needs the last steps of the fuel has an answer in 14T and a gap here.
 - The search needs the whole state set, up to its limit, and proves nothing about a model that is not machine closed.

@@ -877,6 +877,20 @@ def checked(lean: Lean, cwd: Path, name: str, imports: str, rows: list[tuple[str
     return [f"{'accepted' if value else 'false'}\t{label}" for label, _, value in rows]
 
 
+def reader(lean: Lean, cwd: Path) -> list[str]:
+    """Read two fields, then replace the file with different text of the same length."""
+    (cwd / "reader.json").write_text('{"a":1,"b":2}')
+    lean.must(cwd, "Reader", """import SymRead
+set_option Elab.async false
+def first : Nat := sym% "reader.json" "a"
+def second : Nat := sym% "reader.json" "b"
+run_elab IO.FS.writeFile "reader.json" r#"{"a":3,"b":4}"#
+def changed : Nat := sym% "reader.json" "a"
+example : [first, second, changed] = [1, 2, 3] := rfl
+""")
+    return ["accepted\tsymbolic fields follow a same-length change to the certificate"]
+
+
 def source(lean: Lean, out: Path, i: int) -> str:
     label, old, new, starts, steps = SOURCES[i]
     text = SOURCE.read_text()
@@ -970,7 +984,8 @@ def main() -> None:
     with ThreadPoolExecutor(limited(4)) as pool:
         jobs = [pool.submit(checked, lean, rules, "Checks", "import Rules\nimport SourceStatementV11", CHECKS),
                 pool.submit(checked, lean, out / "relay", "Checked", "import Data", RELAY),
-                pool.submit(audits, lean, out / "relay")]
+                pool.submit(audits, lean, out / "relay"),
+                pool.submit(reader, lean, rules)]
         sources = [pool.submit(source, lean, out, i) for i in range(len(SOURCES))]
         sources.append(pool.submit(deadlock, lean, out))
     wrong = [str(e) for job in (*jobs, *sources) if (e := job.exception())]
