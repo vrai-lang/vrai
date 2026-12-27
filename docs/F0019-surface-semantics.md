@@ -649,10 +649,11 @@ the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
 or `Err` value.
 
-For tuple, sequence and set literals the same rule follows the first
-element. For maps it follows the first key. In
-`Some({read(n)? -> value(n)})`, a missing key returns `None` without
-evaluating `value(n)`. A `?` in a later element still gives no verdict.
+The reader follows `?` in tuple, sequence and set elements in source
+order. In a map it visits each key before its value. In
+`Some({n -> read(n)?, 0 -> value(n)})`, a missing value returns `None`
+without evaluating `value(n)`. A fault computing the first key still
+precedes the call to `read`.
 
 For eager binary operators, `?` can occur on either or both sides.
 This includes indexing and ranges. In `xs[i()?]`, the reader evaluates

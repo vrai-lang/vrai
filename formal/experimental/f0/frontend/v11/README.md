@@ -265,6 +265,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   `Some(ready && read()?)`. For eager binary operators such as
   `+`, the reader evaluates computed left operands before the right-hand `?`.
   This order also applies to `xs[i()?]` and `lo..=hi()?`.
+  Tuple, sequence and set elements follow source order. Each map key
+  precedes its value, and a failure skips every remaining entry.
   In `Ok(first(n)? + second(n)?)`, only a successful first call reaches the second.
   In a callback with a declared `Option` or `Result` return type, the same
   forms of `?` return from the callback alone.
