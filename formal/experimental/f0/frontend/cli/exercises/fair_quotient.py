@@ -1,7 +1,10 @@
 """Fair target requests on closures larger than the temporal search graph."""
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
+
+import check
 
 if TYPE_CHECKING:
     from exercise import Exercise
@@ -28,6 +31,11 @@ spec goal {
     fairness = [weakly_fair(Target::finish)];
 }
 
+spec either {
+    init = Target::start;
+    next = Target::finish;
+    fairness = [weakly_fair(Target::finish), strongly_fair(Target::finish)];
+}
 struct State { stage: Int, tag: Int }
 impl State {
     action start() -> State {
@@ -51,11 +59,26 @@ model exits {
     refines = [goal via State::image];
     deadlock = false;
 }
+model both {
+    ..exits;
+    refines = [goal via State::image, either via State::image];
+}
 model cycles {
     ..exits;
     fairness = [weakly_fair(State::next)];
 }
 """)
+    # Two requests on the same closure have different target clauses.
+    request = exercise.sent(path, "both", cwd=exercise.home)
+    job = exercise.home / "jobs" / "fair-both"
+    job.mkdir(parents=True)
+    inputs = check.stage(job, request)
+    check.propose(exercise.lean, exercise.lib, job, inputs)
+    plan = json.loads((job / "plan.json").read_bytes())
+    proofs = json.loads((job / "fair.json").read_bytes())["requests"]
+    assert plan["fairPieces"] and len(plan["keeping"]) == 2, plan
+    assert [len(proofs[k]["proof"]["graphs"]) for k in plan["keeping"]] == [1, 2], plan
+
     good, bad = [exercise.sent(path, model, cwd=exercise.home) for model in ("exits", "cycles")]
     for request, word in [(good, "holds"), (bad, "fails")]:
         engine = request["engine"]
