@@ -299,7 +299,8 @@ panel already sealed by another inspector.
 An `any` over a literal list can choose the same value in every view. The
 checker tries Boolean and local field shapes and requires every value to be
 its own view at the selected shape (`Sh.still`). It then checks the body at
-that shape. A particular result, fault or gap needs only the witnesses of
+that shape. If the body fails to check, the checker tries the remaining
+shapes. A particular result, fault or gap needs only the witnesses of
 that alternative. To see that no choice has a step, Lean combines the
 witnesses for *all* the alternatives, including none for an empty list.
 
@@ -309,6 +310,25 @@ color set stays fixed. Letting another station’s readiness bypass the guard
 allows a finished batch to lack its base color. This rule does not apply
 to a powerset that grows with the population.
 
+In [ports](controls/ports.spock) either permission also fits the first two
+tags of the status type. Updating the permission map requires the narrower
+shape. The same recipe checks that only ports with permission can activate
+and rejects a copy that lets a different port supply permission.
+
+### Passing values to actions
+
+Action arguments can include constructors such as `Some(t)` and `None`.
+When an expression does not specify its own shape, the checker tries
+shapes from the local context and Boolean. The same constructor tag may
+fit several shapes. A candidate works only if the argument checks at that
+shape and the callee checks with it in its frame. Lean checks the argument
+evaluations, including a fault or gap before the callee runs. Both the
+step and deadlock analyses use this rule.
+
+In `controls/tokens.spock`, the two token colors and the optional token
+share a constructor tag. An action records both grants and revocations.
+The `prove-cutoff` recipe rejects a copy where one operator can obtain a
+token on another operator's training.
 ### Set intersection and difference
 
 For each retained element, membership agrees in both inputs. The

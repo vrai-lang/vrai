@@ -185,6 +185,11 @@ For [quantifiers over a fixed list](../formal/experimental/f0/frontend/v11_famil
 the cutoff can include witnesses from every visited element. Lean checks
 the short-circuit order and that the same literals occur in every view.
 
+For [arguments passed to actions](../formal/experimental/f0/frontend/v11_family/README.md#passing-values-to-actions),
+the cutoff checker can try a local shape when a constructor alone leaves
+it ambiguous. Lean checks both the argument and the called action at
+that shape.
+
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
 Symbolic preservation follows the range values and container shapes returned
@@ -228,9 +233,10 @@ The invariant check needs only enough workers to witness a failed clause.
 The kernel still checks transitions through the full bound, including any
 additional workers needed to witness a violation of successor closure.
 A choice from a fixed literal domain can use the same value in every view
-when Lean checks that each value is preserved by restriction. A deadlock
-then needs evidence for every alternative, including every fixed subset
-when the choice ranges over a fixed powerset.
+when Lean checks that each value is preserved by restriction. For values
+that fit several shapes, Lean checks the choice and the action body at
+the same candidate shape. A deadlock needs evidence for every alternative,
+including every fixed subset when the choice ranges over a fixed powerset.
 Set intersection and difference preserve membership at each retained
 element, so both can occur in guards and updates on this route.
 The CLI recipe `prove-cutoff` checks this route and its negative controls.

@@ -99,6 +99,10 @@ def main(binary: Path, group: str = "") -> None:
             (stages.with_name("panel.spock"), "panel", "Inspector", "2", "isolated",
              "require all i: Inspector { !self.sealed[i] };",
              "require exists i: Inspector { !self.sealed[i] };", 2),
+            (stages.with_name("tokens.spock"), "tokens", "Operator", "2", "qualified",
+             "require self.trained[i];", "require exists j: Operator { self.trained[j] };"),
+            (stages.with_name("ports.spock"), "ports", "Port", "2", "permitted",
+             "require self.permission[p] == grant;", "require exists q: Port { self.permission[q] == grant };"),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
