@@ -308,6 +308,20 @@ fn calc(n: Int) -> Option<Int> { Some([8 / (n - 3), 1, 2][half(n)?]) }
     ("range try returns the error from the upper bound", HELP + """
 fn calc(n: Int) -> Result<Set<Int>, Int> { Ok((n - 1)..=low(n)?) }
 """, "calc(self.n) == (if self.n == 2 { Ok({1, 2}) } else { Err(self.n) })", SAFE, None),
+    ("argument try preserves earlier values", HELP + """
+fn combine(a: Int, b: Int, c: Int) -> Int { 10 * a + 2 * b + c }
+fn calc(n: Int) -> Result<Int, Int> { Ok(combine(n + 1, n - 1, low(n)?)) }
+""", "calc(self.n) == (if self.n == 2 { Ok(34) } else { Err(self.n) })", SAFE, None),
+    ("argument try evaluates a faulty argument before None", HELP + """
+fn first(a: Int, b: Int) -> Int { a }
+fn calc(n: Int) -> Option<Int> { Some(first(8 / (n - 3), half(n)?)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("argument try propagates from a method argument", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([n].push(half(n)?)) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("argument try evaluates the receiver before None", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([8 / (n - 3)].push(half(n)?)) }
+""", "calc(self.n).is_some()", FAULT, None),
     ("later try keeps distinct tuple components", HELP + """
 fn calc(n: Int) -> Result<(Int, Int, Int), Int> { Ok((n + 1, n - 1, low(n)?)) }
 """, "calc(self.n) == (if self.n == 2 { Ok((3, 1, 2)) } else { Err(self.n) })", SAFE, None),

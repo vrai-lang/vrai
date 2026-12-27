@@ -1293,11 +1293,16 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
         return ([], e, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
       | _ => strictPair a b (ExprKind.binary op)
     | .unary op a => follow a fun x => .unary op x
-    | .method a m args => follow a fun x => .method x m args
+    | .method a m args =>
+      let xs ← (plain args s).toOption
+      strict (a :: xs) fun
+        | recv :: ys => some (.method recv m (ys.map (Arg.mk none)))
+        | [] => none
     | .field a f => follow a fun x => .field x f
     | .component a i u => follow a fun x => .component x i u
-    | .call (.mk (.path p) u) (.mk none a :: args) =>
-      follow a fun x => .call (.mk (.path p) u) (.mk none x :: args)
+    | .call (.mk (.path p) u) args =>
+      let xs ← (plain args s).toOption
+      strict xs fun ys => some (.call (.mk (.path p) u) (ys.map (Arg.mk none)))
     | _ => none
 
 /-- Peel one `?` at a time. The success arm may reach another `?` in the

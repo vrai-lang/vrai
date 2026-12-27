@@ -264,7 +264,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   ending in `?` also works under `&&`, `||` and `==>`, as in
   `Some(ready && read()?)`. For eager binary operators such as
   `+`, the reader evaluates computed left operands before the right-hand `?`.
-  This order also applies to `xs[i()?]` and `lo..=hi()?`.
+  This order also applies to `xs[i()?]`, `lo..=hi()?` and positional arguments
+  such as `f(a(), b()?)` and `xs().push(read(n)?)`.
   Tuple, sequence and set elements follow source order. Each map key
   precedes its value, and a failure skips every remaining entry.
   In `Ok(first(n)? + second(n)?)`, only a successful first call reaches the second.
