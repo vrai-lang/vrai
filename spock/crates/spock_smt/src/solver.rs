@@ -441,13 +441,19 @@ impl Session {
                 let ms = self.timeout_ms;
                 self.send(&format!("(set-option :timeout {ms})\n"))?;
             }
-            self.send("(set-option :model.compact true)\n")?;
+            // Z3 keeps both seeds across (reset). A restart trial must not
+            // choose the seed for the full query or the next pooled task.
+            self.send(
+                "(set-option :model.compact true)\n\
+                 (set-option :smt.random_seed 0)\n\
+                 (set-option :sat.random_seed 0)\n",
+            )?;
         }
         Ok(())
     }
 
     /// Resets the warm solver process back to a clean non-incremental state (no `(push)`/`(pop)`),
-    /// re-applying timeout and model options. Proactively respawns Z3 whenever the remaining `-T`
+    /// re-applying timeout, model and seed options. Proactively respawns Z3 whenever the remaining `-T`
     /// process budget could be less than a full query timeout + grace.
     pub fn reset(&mut self) -> Result<(), String> {
         if self.solver == Solver::Z3 && !self.timeout.is_zero() {
@@ -787,6 +793,25 @@ mod tests {
         for malformed in ["x", "()", "(x)", "(x 42 extra)"] {
             assert!(pair_value(parse(malformed)).is_err(), "{malformed}");
         }
+    }
+
+    #[test]
+    fn warm_z3_reset_restores_both_restart_seeds() {
+        fn seeds(session: &mut Session) -> [Sexp; 2] {
+            session.send("(get-option :smt.random_seed)\n(get-option :sat.random_seed)\n").unwrap();
+            [session.read_sexp().unwrap(), session.read_sexp().unwrap()]
+        }
+
+        // A respawn would hide options retained by the warm process.
+        let mut session = Session::start(Solver::Z3, Duration::ZERO, false).unwrap();
+        let pid = session.child.id();
+        let defaults = [Sexp::Atom("0".into()), Sexp::Atom("0".into())];
+        assert_eq!(seeds(&mut session), defaults);
+        session.send("(set-option :smt.random_seed 3)\n(set-option :sat.random_seed 3)\n").unwrap();
+        assert_eq!(seeds(&mut session), [Sexp::Atom("3".into()), Sexp::Atom("3".into())]);
+        session.reset().unwrap();
+        assert_eq!(session.child.id(), pid);
+        assert_eq!(seeds(&mut session), defaults);
     }
 
     #[test]

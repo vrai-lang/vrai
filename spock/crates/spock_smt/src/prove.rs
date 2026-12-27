@@ -2466,16 +2466,21 @@ fn run_task_pooled(
     res
 }
 
-/// The slices an obligation's query first runs for, each under its own solver seed, the first
-/// under the solver's default. z3's time on one query is heavy-tailed in the seed: a refinement
-/// VC of ewd998 at N = 6 took from 0.2 s to over 15 s across ten seeds (F0017 M1c), so a short
-/// run under another seed usually answers before a long run under the first.
-const RESTART_SLICES: [Duration; 3] =
-    [Duration::from_secs(1), Duration::from_secs(1), Duration::from_secs(2)];
+/// Z3's time on quantified queries is heavy-tailed across seeds (F0017 M1c).
+/// Spend the same two or four seconds of restart time on distinct one-second
+/// trials before giving the default seed its full timeout.
+fn restart_seeds(options: &ProveOptions) -> std::ops::Range<usize> {
+    let count = match (options.solver, options.timeout.as_secs()) {
+        (Solver::Z3, 8..) => 4,
+        (Solver::Z3, 4..) => 2,
+        _ => 0,
+    };
+    0..count
+}
 
 /// Answers an obligation's query, and names the body the answer is of. The runs, in order: the
 /// task's `relaxed` body for the first slice, where `unsat` is the answer; `body` under other
-/// seeds ([`RESTART_SLICES`]), where `sat` or `unsat` is; `body` for the whole timeout under the
+/// seeds ([`restart_seeds`]), where `sat` or `unsat` is; `body` for the whole timeout under the
 /// default seed, the query as it was always put. So the earlier runs change an answer only from
 /// `unknown` to one they decide. Slices over a quarter of the timeout are not run, nor any
 /// under a solver other than z3. An undecided integer sequence search can also
@@ -2505,11 +2510,11 @@ fn check_restarting<'t>(
             slice.as_millis()
         )
     };
-    let slices = RESTART_SLICES
-        .iter()
-        .filter(|s| options.solver == Solver::Z3 && s.saturating_mul(4) <= options.timeout);
-    if let (Some(relaxed), Some(&first)) = (&task.relaxed, slices.clone().next())
-        && let Ok(CheckSat::Unsat) = put(session, &slice(0, first), relaxed, &enc.preamble)
+    let seeds = restart_seeds(options);
+    if let Some(relaxed) = &task.relaxed
+        && !seeds.is_empty()
+        && let Ok(CheckSat::Unsat) =
+            put(session, &slice(0, Duration::from_secs(1)), relaxed, &enc.preamble)
     {
         return (Ok(CheckSat::Unsat), relaxed);
     }
@@ -2535,8 +2540,8 @@ fn check_restarting<'t>(
         }
         result
     };
-    for (seed, &s) in slices.enumerate() {
-        match full(session, &slice(seed, s)) {
+    for seed in seeds {
+        match full(session, &slice(seed, Duration::from_secs(1))) {
             Ok(CheckSat::Unknown(_)) => {}
             answer => return (answer, &task.body),
         }
