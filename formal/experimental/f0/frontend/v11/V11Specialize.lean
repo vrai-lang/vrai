@@ -306,30 +306,6 @@ def spend (env : Env) : Nat → Nat → Ty → Nat
 def withinLimits (env : Env) (copies : Nat) (args : List Ty) : Bool :=
   Nat.blt copies maxInstances && !Nat.beq (args.foldl (spend env maxNodes) maxNodes) 0
 
-/-! ## The types that Rust lets meet -/
-
-/-- `needs_coerce`: the value has to be rebuilt, or an integer checked. -/
-def rebuilt : Nat → Ty → Ty → Bool
-  | 0, _, _ => true
-  | n + 1, a, b => !sameTy depth a b && match a, b with
-    | a, .nat => a.integral
-    | .opt _, .opt _ => true
-    | .set a, .set b | .seq a, .seq b => rebuilt n a b
-    | .map k v, .map k' v' => rebuilt n k k' || rebuilt n v v'
-    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).any fun (a, b) => rebuilt n a b
-    | _, _ => false
-
-/-- `compatible`: a value of the first type goes where the second is expected. -/
-def fits : Nat → Ty → Ty → Bool
-  | 0, _, _ => false
-  | n + 1, a, b => sameTy depth a b || match a, b with
-    | .never, _ => true
-    | .opt a, .opt b | .set a, .set b => fits n a b
-    | .seq a, .seq b => fits n a b && !rebuilt n a b
-    | .map k v, .map k' v' => fits n k k' && !rebuilt n k k' && fits n v v'
-    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => fits n a b
-    | a, b => a.integral && b.integral
-
 /-! ## The state of the walk -/
 
 /-- One closure, or one function taken as a value: the constructor, the locals it holds, and its arm. -/
@@ -544,8 +520,8 @@ def learn (ps : List String) : Nat → TypeExpr → Ty → Found → Check Found
         match lookup x.text found with
         | none => .ok (replace x.text wide found)
         | some old =>
-          if sameTy depth old wide || fits depth t old then .ok found
-          else if fits depth old wide then .ok (replace x.text wide found)
+          if sameTy depth old wide || Ty.fits depth t old then .ok found
+          else if Ty.fits depth old wide then .ok (replace x.text wide found)
           else .error s!"type parameter {x.text} matched two types"
       | [a], .set t => if x.text == "Set" then learn ps n a t found else .ok found
       | [a], .seq t => if x.text == "Seq" then learn ps n a t found else .ok found
@@ -623,7 +599,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
-      need (h.all (fits depth t)) "the type of a closure parameter"
+      need (h.all (Ty.meets t)) "the type of a closure parameter"
       pure t
     | none, some t => pure t
     | none, none => throw "a closure parameter needs a type"
@@ -646,7 +622,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let inner ← (ps.zip ts).foldlM (fun ls ((p, _), t) => c'.pattern ls p t) inner
   let declared ← ret.mapM c.known
   if let (some t, some w) := (declared, want) then
-    need (fits depth t w) "the result type of a closure"
+    need (Ty.fits depth t w) "the result type of a closure"
   let body ← go c' inner (declared <|> want) body
   if used.contains "Self" then
     need (every (fun n => !(names n).contains "Self") deep (.expr body)) "unresolved Self in a closure"
@@ -685,13 +661,15 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
     closure go c ls (ps.map fun | .mk x t u => (.mk (.path ⟨[x], x.span⟩) u, some t)) none body hints want s
   | .mk (.lambda .pipe ..) _ => throw "a closure between bars"
   | .mk (.path ⟨[x], a⟩) s => do
-    let arity := fun (n : Nat) => need (hints.all (·.length == n))
-      s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {n}"
+    let signature := fun (ts : List Ty) => do
+      need (hints.all (·.length == ts.length))
+        s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {ts.length}"
+      need (hints.all fun hs => (ts.zip hs).all fun (t, h) => Ty.meets t h) "the type of a callback parameter"
     let g ← get
     match lookup x.text ls with
     | some t => do
       let some k := fnAt g t | throw s!"{x.text} is no function"
-      arity (((nth g.fnTypes k).map (·.params.length)).getD 0)
+      signature (((nth g.fnTypes k).map (·.params)).getD [])
       return (.mk (.path ⟨[x], a⟩) s, k)
     | none => do
       let f ← match c.free.generic? x.text with
@@ -702,9 +680,10 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
           let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
           pure f
       need (!f.isSpec) "a spec function as a value"
-      arity f.params.length
       let top := { c with owner := "", subst := [] }
-      let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
+      let ts ← f.params.mapM fun | .mk _ t _ => top.known t
+      signature ts
+      let k ← intern s ts (← top.known f.ret)
       let some t := nth (← get).fnTypes k | throw "an unknown type of function"
       match t.sites.find? (·.function == some f.name.text) with
       | some site => return (var s site.ctor, k)

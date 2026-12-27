@@ -35,7 +35,7 @@ structure Env where
   consts : List (String × Ty × V) := []
   /-- Declared constants without a value yet. Naming one is an error, never another lookup. -/
   waiting : List String := []
-  /-- Only model-supplied constants can resolve shared atom labels by type. -/
+  /-- Only the values that a model gives to constants can name its atoms. -/
   modelValue : Bool := false
   funcs : List Callable
   acts : List Callable
@@ -147,6 +147,33 @@ def probe : Ty → Ty
   | .nat => .int
   | .set .nat => .set .int
   | t => t
+
+/-- `needs_coerce`: the value has to be rebuilt, or an integer checked. -/
+def Ty.rebuilt : Nat → Ty → Ty → Bool
+  | 0, _, _ => true
+  | n + 1, a, b => !sameTy depth a b && match a, b with
+    | a, .nat => a.integral
+    | .opt _, .opt _ => true
+    | .set a, .set b | .seq a, .seq b => Ty.rebuilt n a b
+    | .map k v, .map k' v' => Ty.rebuilt n k k' || Ty.rebuilt n v v'
+    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).any fun (a, b) => Ty.rebuilt n a b
+    | _, _ => false
+
+/-- `compatible`: a value of the first type goes where the second is expected. -/
+def Ty.fits : Nat → Ty → Ty → Bool
+  | 0, _, _ => false
+  | n + 1, a, b => sameTy depth a b || match a, b with
+    | .never, _ => true
+    | .opt a, .opt b | .set a, .set b => Ty.fits n a b
+    | .seq a, .seq b => Ty.fits n a b && !Ty.rebuilt n a b
+    | .map k v, .map k' v' => Ty.fits n k k' && !Ty.rebuilt n k k' && Ty.fits n v v'
+    | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => Ty.fits n a b
+    | a, b => a.integral && b.integral
+
+/-- A callback parameter and what the callback is applied to. Spock checks only that the declared type fits
+the actual one, and then converts the other way. It leaves the elements of a sequence and the keys of a map
+unchecked there, which no term of this core says. So both ways must fit, and the conversion is the usual one. -/
+def Ty.meets (declared actual : Ty) : Bool := Ty.fits depth declared actual && Ty.fits depth actual declared
 
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
 declarations and aliases? Skip a name already being checked. Treat unread types as unordered. -/
@@ -934,6 +961,23 @@ def mapDomainHint (hint : Option Ty) (key : Expr) (bs : List Binder) : Option Ty
     if x.text == y.text then some (.set k) else none
   | _, _, _ => none
 
+/-- A map's domain read against the declared key type, as Spock's value_domain does with expr. The elements
+take the key type where the conversion rebuilds them. A negative literal never becomes a `Nat`. -/
+def domainAs (key elem : Ty) (c : Core) (s : Span) : M (Core × Ty) := do
+  unless Ty.fits depth elem key do no "type mismatch" s
+  if elem matches .never then return (c, key)
+  if !Ty.rebuilt depth elem key then return (c, elem)
+  if !key.hasNat then return (c, key)
+  let parts := match c with
+    | .op .toSet [.list es] => es
+    | c => [c]
+  for part in parts do
+    if let .lit v := part then
+      let t := if c matches .lit _ then Ty.set key else key
+      unless (natural [] typeDepth t v) matches .ok true do no "a negative Nat" s
+  if c matches .lit _ then return (c, key)
+  return (.store (.set key) c, key)
+
 /-- Binders as nested domains, outermost first, each with a pattern to take its element apart.
 Only a comprehension that keeps order, or a sum, may read a sequence. With `acts` they are the choices of an action. -/
 def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
@@ -947,7 +991,9 @@ def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
       | .in_ e => do
         match ← r.inf ls hint e with
         | (c, .set t) =>
-          let t := match t, hint with | .never, some (.set k) => k | _, _ => t
+          let (c, t) ← match hint with
+            | some (.set k) => domainAs k t c s
+            | _ => pure (c, t)
           pure (← if acts then r.choice ls e c else pure c, t)
         | (c, .seq t) => if sequences then pure (c, t) else no "sequence domain" s
         | _ => no "binder domain" s
@@ -1190,7 +1236,25 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
   | some (d, j, .named ds), none => r.record ls d j (← fieldTypes env ds) fs none s
   | _, _ => no "record type" s
 
-/-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
+/-- The local that a callback is applied to. No source can write this name. Spock reads the body of a
+callback as that of a function, so no atom of the model has a name there. -/
+def callbackInput : String := "?applied"
+
+/-- The atom that a value given by the model names, as in Spock's path_expr: one of the expected type, or
+without an expected type the only one of that name. An expected type that is no domain has none. -/
+def atomNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat) :=
+  let at_ := fun (i : Nat) (d : Decl) => match d with
+    | .atoms xs => (position (· == x) xs).map (i, ·)
+    | _ => none
+  match hint with
+  | some (.data i) => (nth env.decls i).bind (at_ i ·.2)
+  | some (.opt _) | some (.res ..) => none
+  | _ => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
+    | [r] => some r
+    | _ => none
+
+/-- A name: a local, a constant, an atom in a value given by the model, the expected type's constructor,
+any constructor. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
   let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
   let value := fun (d, j, (load : Payload)) =>
@@ -1201,23 +1265,17 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
+    -- A spec cannot name atoms, so elsewhere the name is a constructor or nothing.
+    if env.modelValue && !ls.any (·.1 == callbackInput) then
+      if let some (d, j) := atomNamed env hint x.text then return (.lit (.con j []), .data d)
     if x.text == "None" then
       -- A source variant wins only when the expected type declares this constructor.
       if let some (.data d) := hint then
         if let some r := ctorNamed env hint x.text then
           if d == r.1 then return ← value r
       return absent
-    if let some r := ctorNamed env hint x.text then return ← value r
-    -- Without the expected domain of a model binding, a label must
-    -- be unique across all atom domains.
-    let eligible := fun (i : Nat) => match env.modelValue, hint with
-      | true, some (.data d) => i == d
-      | _, _ => true
-    let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
-      | .atoms ls => if eligible i then (position (· == x.text) ls).map (i, ·) else none
-      | _ => none
-    let [(d, j)] := atoms | throw (.name x.text)
-    return (.lit (.con j []), .data d)
+    let some r := ctorNamed env hint x.text | throw (.name x.text)
+    value r
   | [owner, x] => do
     if owner.text == "?" && x.text == "None" then return absent
     match ctorPath env hint p with
@@ -1429,6 +1487,8 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
     | .field a f => follow a fun x => .field x f
     | .component a i u => follow a fun x => .component x i u
     | .call (.mk (.path p) u) args =>
+      -- Spock moves a whole argument with a question mark out of the call. An action is no value there.
+      if ["enabled", "steps_to"].any ([·] == p.segments.map (·.text)) then none
       let xs ← (plain args s).toOption
       strict xs fun ys => some (.call (.mk (.path p) u) (ys.map (Arg.mk none)))
     | _ => none
@@ -1509,8 +1569,14 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
   let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
-    -- No source can write the empty name of the payload.
-    let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    let payload := Expr.mk (.path ⟨[⟨callbackInput, s⟩], s⟩) s
+    let written_ := fun (t : Option TypeExpr) (actual : Ty) => do
+      if let some t := t then
+        unless Ty.meets (← typeOf env depth t) actual do no "callback parameter type" s
+    match key, ps with
+    | none, [(_, t)] => written_ t u
+    | some k, [(_, a), (_, b)] => do written_ a k; written_ b u
+    | _, _ => pure ()
     let (params, input) ← match key, ps with
       | none, [(p, t)] => pure ([Stmt.let_ p t payload s], u)
       | some k, [(p, none), (q, none)] =>
@@ -1527,7 +1593,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     let body := match resultTy, body with
       | some ret, .mk (.block b) span => returnBlock env ret b span
       | _, _ => body
-    let (c, t) ← r.inf (("", input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
+    let (c, t) ← r.inf ((callbackInput, input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
@@ -1538,7 +1604,9 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
       | some k => [(k, .op (.proj 0) [.var 0]), (u, .op (.proj 1) [.var 0])]
     unless f.params.length == inputs.length do no "argument count" s
     let args ← (f.params.zip inputs).mapM fun (.mk _ t _, (actual, arg)) => do
-      coerce (← typeOf { env with owner } depth t) actual arg s
+      let t ← typeOf { env with owner } depth t
+      unless Ty.meets t actual do no "callback parameter type" s
+      coerce t actual arg s
     finish want (.call i args) (← result env owner f)
   match f with
   | .mk (.closure ps body) _ =>

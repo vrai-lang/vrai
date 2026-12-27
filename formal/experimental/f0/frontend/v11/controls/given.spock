@@ -1,0 +1,2 @@
+// Imported by spec_atom.spock, which gives the value.
+const Flag: Bool;
