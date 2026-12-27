@@ -1,0 +1,20 @@
+struct State { sent: Int }
+
+impl State {
+    action init() -> State { State { sent: 0 } }
+    action next(self) -> State { State { sent: 1 } }
+    fn bounded(self) -> Bool { self.sent <= 1 }
+    fn idle(self) -> Bool { self.sent == 0 }
+}
+
+model delivery {
+    init = State::init;
+    next = State::next;
+    inductive = [State::bounded];
+    expect = invariant(State::bounded);
+}
+
+model stays_idle {
+    ..delivery;
+    invariants = [State::idle];
+}
