@@ -619,6 +619,11 @@ shared label. For example, if `Node` and `Role` both contain `left`,
 a binding of `left` to a constant of type `Role` selects the `Role` atom.
 Without a known domain, the shared label remains ambiguous.
 
+The experimental f0 reader resolves a bare pattern as a constructor
+only when matching a variant. On other types the name binds a value,
+unless it names a declared uppercase constructor. Qualified paths
+cannot introduce bindings.
+
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
 `-128i8` fits and the outer negation in `-(-128i8)` remains a checked
