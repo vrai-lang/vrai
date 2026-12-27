@@ -469,15 +469,17 @@ def Sv.items (c : Cube) (s : Sv) : Option (List Item) :=
     | _ => none
 
 def Sv.itemsScan (c : Cube) (s : Sv) : Option (List Item) :=
-  match s.elems c with
-  | some ss => some (ss.map fun s => (.lit true, s))
-  | none => match s.head c with
-    | .pick gs xs => some (guarded c gs xs)
-    | _ => none
+  match s.head c with
+  | .pick gs xs => some (listed c gs xs)
+  | _ => (s.elems c).map fun ss => ss.map fun s => (.lit true, s)
 
 @[csimp] theorem items_scan : @Sv.items = @Sv.itemsScan := by
   funext c s
-  simp only [Sv.items, Sv.itemsScan, guarded_eq]
+  simp only [Sv.items, Sv.itemsScan, Sv.elems, listed_eq]
+  cases s.head c with
+  | pick gs xs => cases h : picked c gs xs <;> simp only [h]
+  | val v => cases v <;> rfl
+  | _ => rfl
 
 def itemsSv (xs : List Item) : Sv :=
   if xs.all fun x => (match x.1 with | .lit true => true | _ => false) then .list (xs.map (·.2)) else
