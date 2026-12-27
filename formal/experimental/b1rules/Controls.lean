@@ -176,4 +176,18 @@ theorem atMostGuard_above : SourceSem.step atMostGuardCtx (row 2 3 true) =
 theorem atMostGuard_fault : SourceSem.step atMostGuardCtx (row 0 3 true) =
     .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
 
+-- Equality tests the computed integers, including the faulting case.
+def equalGuard : Graph := graph% "equalGuard"
+def equalGuardCtx := ((ready equalGuard "calls").get (by decide +kernel)).1
+
+theorem equalGuard_translates : Translates equalGuard "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce equalGuard "calls").get (by decide +kernel)) (by rfl')
+theorem equalGuard_equal : SourceSem.step equalGuardCtx (row 7 3 true) =
+    .done [row 8 3 true,row 8 3 true,row 7 3 false,row 7 1 true,row 8 3 true] false := by rfl'
+theorem equalGuard_different : SourceSem.step equalGuardCtx (row 2 3 true) =
+    .done [row 3 3 true,row 3 3 true,row 2 3 false,row 3 3 true] false := by rfl'
+theorem equalGuard_fault : SourceSem.step equalGuardCtx (row 0 3 true) =
+    .done [row 1 3 true,row 1 3 true,row 0 3 false,row 1 3 true] true := by rfl'
+
 end B1.V1.Actions.Rules.Controls
