@@ -260,7 +260,8 @@ class Auto(Progress):
                 if said is None or at and (int(at[2]), int(at[3])) > here:
                     self.behind(said)
                     return guess
-                if at is None and re.match(r"(serve|answer)\d", said):
+                # These checks do not depend on the proposed rank or helper.
+                if re.match(r"(serve|answer|preserve)\d", said):
                     raise Open("safety", said)
                 if at and (int(at[2]), int(at[3])) < here:
                     # That duty was closed with its measure. A part without one never was, and then the invariant is too weak.

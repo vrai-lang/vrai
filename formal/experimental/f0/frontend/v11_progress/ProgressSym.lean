@@ -14,6 +14,7 @@ invariant that `Sym.covers` proves, and lists no state:
   path to another state;
 - `near` follows `next`: a step reaches the goal, or stays in the region and lowers the rank or keeps rank and clause;
 - `falls` follows the action of each clause: where it is the one that helps, it reaches the goal or lowers the rank.
+- For eventual stability, `preserveTask` checks the goal on both ends of every step of `next`.
 
 Two checks belong to the model and to no duty. `serves` follows the action of each clause and finds each change among the
 steps of `next`, so that a fair behavior goes on from every state. `answers` shows that no atom faults.
@@ -179,6 +180,7 @@ structure Duty where
 /-- The duty of a part of a formula. Other shapes have none, and a property with such a part is not proved here. -/
 def dutyOf : Form Nat → Option Duty
   | .leadsTo p q => if p.still && q.still then some ⟨true, some p, q, true, false⟩ else none
+  | .eventually (.always q) => if q.still then some ⟨false, none, q, true, true⟩ else none
   | .eventually q => if q.still then some ⟨false, none, q, true, false⟩ else none
   | .implies p (.eventually q) => if p.still && q.still then some ⟨false, some p, q, true, false⟩ else none
   | .implies p (.always q) => if p.still && q.still then some ⟨false, some p, q, false, true⟩ else none
@@ -189,10 +191,13 @@ def dutyOf : Form Nat → Option Duty
 
 def Duty.Given (j : JudgedT) (d : Duty) (v : V) : Prop := ∀ p, d.given = some p → At j p v
 
+def Duty.ReachedGoal (j : JudgedT) (d : Duty) (σ : Nat → V) (n : Nat) : Prop :=
+  At j d.goal (σ n) ∧ (d.persistent = true → ∀ m, n ≤ m → At j d.goal (σ m))
+
 def Duty.Met (j : JudgedT) (d : Duty) (σ : Nat → V) : Prop :=
   ∀ n, (d.every = true ∨ n = 0) → d.Given j (σ n) →
-    (d.later = false ∧ At j d.goal (σ n) ∧ (d.persistent = true → ∀ m, n ≤ m → At j d.goal (σ m))) ∨
-    (d.later = true ∧ ∃ m, n ≤ m ∧ At j d.goal (σ m))
+    (d.later = false ∧ d.ReachedGoal j σ n) ∨
+    (d.later = true ∧ ∃ m, n ≤ m ∧ d.ReachedGoal j σ m)
 
 /-- **The translation is right.** Who meets the duty of a part satisfies the part. -/
 theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (met : d.Met j σ) :
@@ -201,14 +206,17 @@ theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (me
   split at h <;> split at h <;> cases h <;> rename_i still
   all_goals try simp only [Bool.and_eq_true] at still
   · intro m _ given
-    rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
+    rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still.2).mp goal⟩
-  · rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
+  · rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, _, kept⟩
+    · cases no
+    · exact ⟨k, le, fun m after => (at_run still).mp (kept rfl m after)⟩
+  · rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still).mp goal⟩
   · intro given
-    rcases met 0 (.inr rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
+    rcases met 0 (.inr rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still.2).mp goal⟩
   · intro given m le
@@ -216,11 +224,11 @@ theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (me
     · exact (at_run still.2).mp (all rfl m le)
     · cases no
   · intro m _
-    rcases met m (.inl rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
+    rcases met m (.inl rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still).mp goal⟩
   · intro m _ given
-    rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
+    rcases met m (.inl rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal, _⟩
     · cases no
     · exact ⟨k, le, (at_run still.2).mp goal⟩
   · intro m _
@@ -566,6 +574,14 @@ def nearTask (goal : Form Nat) (r : Measure) : Task Reason :=
   let T := views c.base.prog h j.table
   ⟨T, source c h, budget + 1, [h.shape], paired c.base.next, pairGoal T (reasons T goal (nearCore r))⟩
 
+/-- After reaching the goal, every step must preserve it, including steps outside the fair actions. -/
+def preserveCore (goal : Form Nat) : Core := .ite (coreAt 0 goal) (coreAt 1 goal) yes
+
+def preserveTask (goal : Form Nat) : Task Total :=
+  let T := views c.base.prog h j.table
+  ⟨T, source c h, budget + 1, [h.shape], paired c.base.next,
+    pairGoal T fun a s x => tells T .steps true x [a, s] (preserveCore goal)⟩
+
 def fallTask (goal : Form Nat) (r : Measure) (k : Nat) (l : Clause) : Task Reason :=
   let T := views f.table h j.table
   ⟨T, source c h, budget + 1, [h.shape], paired l.act, pairGoal T (reasons T goal (fallCore r k))⟩
@@ -791,11 +807,38 @@ theorem entry_sound {d : Duty} {region t raw} (hint : hinted c h = true)
     cases ran.symm.trans ran'
     exact all v m
 
+def Retained (c : Context) (h : Hint) (j : JudgedT) (d : Duty) : Prop :=
+  d.persistent = false ∨ ∃ t, Done (preserveTask c h j d.goal) t
+
+private theorem preserves {T : Tables} {goal a s x t ρ} (atoms : T .steps = j.table) (valid : x.Valid T ρ)
+    (ok : tells T .steps true x [a, s] (preserveCore goal) t = true) :
+    At j goal (a.inst ρ) → At j goal (s.inst ρ) := by
+  intro before
+  have checked := tells_sound valid ok
+  rw [atoms] at checked
+  rcases ite_ok (n := budget - 1) checked with ⟨_, after⟩ | ⟨off, _⟩
+  · exact (core_means (i := 1) (by decide) rfl after).mpr rfl
+  · cases (core_means (i := 0) (by decide) rfl off).mp before
+
+private theorem reachedGoal {d : Duty} {σ : Nat → V} {n} (hint : hinted c h = true) (steps : Steps c h)
+    (inside : ∀ n, Inside c h (σ n)) (runs : c.base.Runs σ) (keep : Retained c h j d)
+    (goal : At j d.goal (σ n)) : d.ReachedGoal j σ n := by
+  refine ⟨goal, fun persistent m le => ?_⟩
+  obtain ⟨t, proof⟩ := keep.resolve_left (by simp [persistent])
+  induction le with
+  | refl => exact goal
+  | @step m _ ih =>
+    rcases runs m with same | edge
+    · rw [same]; exact ih
+    obtain ⟨ws, ran, each⟩ := pair_sound (P := fun a b => At j d.goal a → At j d.goal b)
+      hint (inside m) (preserves (j := j) rfl) proof
+    exact each _ ((steps_of steps (inside m) ran).mp edge) ih
+
 inductive DutyCheck (c : Context) (h : Hint) (i : Nat) (f : Fairness) (j : JudgedT) (d : Duty) : Prop where
-  | now (once : d.persistent = false) (t : Track Opening) (entry : Done (entryTask c h i j d none) t)
-  | window (later : d.later = true) (k l : Clause)
+  | now (keep : Retained c h j d) (t : Track Opening) (entry : Done (entryTask c h i j d none) t)
+  | window (keep : Retained c h j d) (later : d.later = true) (k l : Clause)
       (rule : Window f k l (h.Inv (tables c.base.prog h)) (At j d.goal))
-  | later (later : d.later = true) (r : Measure) (t : Track Opening) (u : Track Rest) (n : Track Reason)
+  | later (keep : Retained c h j d) (later : d.later = true) (r : Measure) (t : Track Opening) (u : Track Rest) (n : Track Reason)
       (entry : Done (entryTask c h i j d (some r.region)) t) (rest : Done (restTask c h f j d.goal r) u)
       (near : Done (nearTask c h j d.goal r) n) (falls : Falls c h f j d.goal r 0 f.clauses)
   | kept (first : d.every = false) (now : d.later = false) (R : V → Prop)
@@ -841,14 +884,17 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
     have from_ : d.every = true ∨ σ n ∈ raw := begins.imp id fun zero => by
       subst zero
       exact mem_compact.mp behaves.1
+    have arrived := fun {k} => reachedGoal (j := j) (d := d) (n := k) (σ := σ) hint steps
+      (fun m => reached _ (at_ m)) behaves.2
     cases check with
-    | window later _ _ rule =>
-      exact .inr ⟨later, rule.eventually (fun m => reached _ (at_ m)) fairly n⟩
-    | now once t entry =>
+    | window keep later _ _ rule =>
+      obtain ⟨k, le, goal⟩ := rule.eventually (fun m => reached _ (at_ m)) fairly n
+      exact .inr ⟨later, k, le, arrived keep goal⟩
+    | now keep t entry =>
       rcases entry_sound hint ran entry inv from_ given with goal | ⟨_, none_, _⟩
       · by_cases later : d.later = true
-        · exact .inr ⟨later, n, Nat.le_refl _, goal⟩
-        · exact .inl ⟨by simpa using later, goal, fun h => by cases once.symm.trans h⟩
+        · exact .inr ⟨later, n, Nat.le_refl _, arrived keep goal⟩
+        · exact .inl ⟨by simpa using later, arrived keep goal⟩
       · cases none_
     | kept first now R start stay goal =>
       have zero := begins.resolve_left (by simp [first])
@@ -862,12 +908,13 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
           · rw [same]; exact ih
           · exact stay steps _ (reached _ (at_ m)) ih _ edge
       exact .inl ⟨now, goal _ (all 0), fun _ m _ => goal _ (all m)⟩
-    | later later r t u near entry rest near' falls =>
+    | later keep later r t u near entry rest near' falls =>
       refine .inr ⟨later, ?_⟩
       rcases entry_sound hint ran entry inv from_ given with goal | ⟨_, some_, region⟩
-      · exact ⟨n, Nat.le_refl _, goal⟩
+      · exact ⟨n, Nat.le_refl _, arrived keep goal⟩
       · cases some_
-        exact (measured hint steps rest near' falls).eventually behaves.2 fairly ⟨inv, region⟩
+        obtain ⟨k, le, goal⟩ := (measured hint steps rest near' falls).eventually behaves.2 fairly (n := n) ⟨inv, region⟩
+        exact ⟨k, le, arrived keep goal⟩
 end
 
 end F0.V11.Progress

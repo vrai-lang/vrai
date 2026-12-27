@@ -196,6 +196,29 @@ def faults(paths: dict[str, Path]) -> str:
     return "fault\tgap::both: a file that was left, an earlier duty, and a writer that says nothing"
 
 
+def stability(paths: dict[str, Path]) -> str:
+    """The same fair cycle satisfies recurrence and violates eventual stability."""
+    entry = f"{PLACE}/stable.spock"
+    lines = []
+    for model in ("holds", "already", "recurrent"):
+        run, row = attempt(paths, entry, model, "stable")
+        need(row["outcome"] == "won", f"stable::{model}: {row}")
+        lines.append(f"won\tstable::{model}")
+        if model == "holds":
+            piece = (run.dir / "Preserve0x0p0.lean").read_text()
+            lines.append(fixed["rejected"](run, 0, "cooling fails to preserve the opposite goal",
+                                          piece.replace("duty0x0.goal", "(.not duty0x0.goal)")))
+    for model, blame in (("cycling", "safety"), ("stalled", "enabledness")):
+        run, row = attempt(paths, entry, model, "stable")
+        label = f"stable::{model}"
+        need(row["outcome"] == "open" and row["blame"] == blame, f"{label}: {row}")
+        lines.append(f"no proof\t{label}, {fixed['disproved'](run, label)}")
+    _, row = attempt(paths, f"{PLACE}/windows.spock", "stable", "windows")
+    need(row["outcome"] == "won" and row["helper"] == "window", f"windows::stable: {row}")
+    lines.append("won\twindows::stable")
+    return "\n".join(lines)
+
+
 def conditional(paths: dict[str, Path]) -> str:
     """Recheck the start, the step and the end of a guarded invariant independently."""
     entry = f"{PLACE}/parcel.spock"
@@ -241,7 +264,8 @@ def main() -> None:
     ):
         for model in models:
             print(guarded(paths, file, entry, model), flush=True)
-    jobs = [lambda: combined(paths), lambda: conditional(paths), lambda: windows(paths), lambda: mixed(paths)] + \
+    jobs = [lambda: stability(paths), lambda: combined(paths), lambda: conditional(paths),
+            lambda: windows(paths), lambda: mixed(paths)] + \
         [lambda f=f: won(paths, f) for f in FAMILIES] + \
         [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \

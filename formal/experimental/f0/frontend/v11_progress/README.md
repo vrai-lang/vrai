@@ -127,7 +127,7 @@ claim then names every one of them, in the order of the source. It cannot leave 
 (`claim_fixed`), and without the option the kernel refuses the proof, since the source does not pass for one without step properties.
 
 A stutter changes nothing, so it keeps the region and the rank, and fairness is what ends it. The forms with a rule are
-`eventually(q)`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and
+`eventually(q)`, `eventually(always(q))`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and
 `p`, `always(p)` and `p ==> always(q)` without progress, where `p` and `q` have no temporal operator, and conjunctions of these.
 
 The experimental checker can also discharge an eventuality at entry. In that case `immediate` in the proposal asks
@@ -137,6 +137,16 @@ For `p ==> always(q)`, [ProgressGuard.lean](ProgressGuard.lean) checks a second 
 falsify `p` or enter that invariant. Every successor must stay in the invariant even if `p` no longer holds. Every
 state of the invariant must satisfy `q`. Stuttering preserves the invariant by equality. The proof still requires
 the original global safety, totality and fair continuation checks, including on starts where `p` is false.
+
+For `eventually(always(q))`, the proof reaches `q` at entry, by a rank or by intermittent enablement.
+[ProgressSym.lean](ProgressSym.lean) also checks `q` before and after every step of `next` from the invariant.
+If `q` holds before the step it must hold afterward, even on an action outside the fairness clauses.
+Induction from the first witness covers the rest of the behavior, including stutters. This sufficient
+condition can miss a goal that becomes false again before settling permanently.
+
+In `just auto-controls`, [a cooling oven](auto/controls/stable.spock) reaches zero under weak fairness.
+Adding a restart preserves recurrence but breaks stability. Without fairness the oven can stutter
+while hot. The kernel checks a fair counterexample for each failure.
 
 | Proved | States | Claim |
 | --- | --- | --- |
@@ -195,10 +205,12 @@ What it does not do:
 - a strong action that needs several intermittent opportunities to reach the goal. The window rule needs
   one change to suffice, and the ranked rule needs the helper enabled until the rank falls or the goal holds;
 - constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
-- `eventually(always(p))`, a rank with several levels, or one that needs the past;
-- fairness of an action with arguments or of a named list, which `answers` refuses.
+- a rank with several levels, or one that needs the past;
+- temporal binders and fairness of an action with arguments. For instance, the existential sender
+  in `bcast_folklore::four`'s `reliable_chan` is outside [the statement reader](../v11/V11Temporal.lean).
+  The other three properties alone cannot establish the progress claim for that model.
 
-`requests.tsv` has the 84 of the 294 requests of `cli/corpus.tsv` that ask for a linear-time progress property:
+`requests.tsv` records the original classification of the 84 requests for linear-time progress in `cli/corpus.tsv`.
 
 | Standing | Requests | What is missing |
 | --- | --- | --- |

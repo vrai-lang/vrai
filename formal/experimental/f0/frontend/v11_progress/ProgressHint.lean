@@ -27,7 +27,7 @@ From this the writer finds the case analysis with the search of `SymHint`. Nothi
 namespace F0.V11.Sym.Make
 open Lean Surface
 open F0.V11.Progress (Reason Opening Serve Measure Duty coreAt on readyCore fallCore dutyOf tells reasons enters
-  served answered oneGoal differ Opportunity opportunity)
+  served answered oneGoal differ Opportunity opportunity preserveCore)
 abbrev PRest := F0.V11.Progress.Rest
 
 instance : Enc Reason := ⟨fun
@@ -101,6 +101,10 @@ partial def reasoning (what : Ctx → Sv → Make String) (goal : Form Nat) (e :
   if let .ok true := same then return .leaf .same
   oneOf (← what x s) x [⟨.hint, [a, s], e, true, .measured⟩, ⟨.steps, [a], coreAt 0 goal, true, .past⟩,
     ⟨.steps, [s], coreAt 0 goal, true, .goal⟩] (needs same) (reasoning what goal e · p)
+
+partial def preserving (goal : Form Nat) (x : Ctx) (p : Sv) : Make (Case Total) := do
+  let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
+  oneOf "a step may lose the goal" x [⟨.steps, [a, s], preserveCore goal, true, id⟩] [] (preserving goal · p)
 
 /-- What is lost if a step is in no order: the region, or else the rank. -/
 def leaves (r : Measure) (x : Ctx) (s : Sv) : Make String := do
@@ -365,7 +369,7 @@ def progressMain (args : List String) : IO UInt32 := do
       for (p, m) in j.form.conjuncts.zipIdx do
         let at_ := s!"{n}x{m}"
         let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
-        if d.persistent then
+        if d.persistent && !d.later then
           let cube ← guarded s!"guard{at_}" here (guardCube init d)
           let a : Job := { here with
             h := { here.h with cube }
@@ -382,6 +386,10 @@ def progressMain (args : List String) : IO UInt32 := do
             written entryWeight opts.piece s!"goal{at_}" w
           duties := duties ++ [Json.mkObj [("later", .bool false), ("persistent", .bool true)]]
           continue
+        if d.persistent then
+          let t ← guarded s!"preserve{at_}" here (pair (pairs₁ Total.weight (preserving d.goal)
+            (fun T a s x => tells T .steps true x [a, s] (preserveCore d.goal))) c.base.next)
+          parts := parts ++ written Total.weight opts.piece s!"preserve{at_}" t
         if let some [_, _, u, v] := windows.find? (fun w => w[0]? == some n && w[1]? == some m) then
           let some k := nth f.clauses u | throw (.userError "missing finishing clause")
           let some l := nth f.clauses v | throw (.userError "missing opening clause")

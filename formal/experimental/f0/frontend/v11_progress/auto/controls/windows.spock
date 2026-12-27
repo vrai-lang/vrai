@@ -43,6 +43,10 @@ impl Printer {
     fn progress() -> Temporal {
         eventually(Printer::served) && leads_to(Printer::pending, Printer::served)
     }
+
+    fn settled() -> Temporal {
+        eventually(always(Printer::served))
+    }
 }
 
 model holds {
@@ -51,6 +55,11 @@ model holds {
     next = Printer::step;
     fairness = [strongly_fair(Printer::reserve), weakly_fair(Printer::toggle)];
     properties = [Printer::progress];
+}
+
+model stable {
+    ..holds;
+    properties = [Printer::settled];
 }
 
 // An opening can be missed every time.
