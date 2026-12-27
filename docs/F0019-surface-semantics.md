@@ -740,6 +740,14 @@ ConstId }`, `spock_ir/src/lib.rs:157-163`; 113 models), while Typed TLA's `range
 takes integers. So the pipeline is `check` with a constant evaluator interleaved, not a straight
 `check → elab → eval`.
 
+The experimental f0 reader evaluates both written bounds even when the
+range is empty. As in Spock's `empty_before_min`, an exclusive upper bound
+at the least `Int` becomes `1..=0`. An empty inline range contributes no
+values to a binder and rejects every integer stored under that bound.
+A set of such elements may still be empty. A named range domain must
+have at least one value. For example, `type Proc = 1..=N` requires
+`N >= 1` when the reader resolves `Proc`.
+
 ### Inlined functions, an action table
 
 `elab` inlines non-recursive `fn`s and methods by `letIn`-bound substitution (`letIn` is strict,
