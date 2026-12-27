@@ -1768,3 +1768,291 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
         ProveOutcome::Proved
     );
 }
+
+#[test]
+fn compound_domain_type_overflow_and_is_empty_regression_controls() {
+    // 1. Failing controls: compound `Domain::Type` exceeding `i64::MAX` (`Set<0..=62>`,
+    // `Set<B6>`, `HugeBool`, `Map<0..=39, Bool>`, 7-tuples and 7-field structs of `0..=1023`)
+    // must fail `prove` and `check_symbolic` rather than falsely proving.
+    let compound_decls = r#"
+type S63 = Set<0..=62>;
+type B6 = (Bool, Bool, Bool, Bool, Bool, Bool);
+type S64 = Set<B6>;
+type B10 = (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool);
+type HugeBool = (B10, B10, B10, B10, B10, B10, Bool, Bool, Bool);
+type M40 = Map<0..=39, Bool>;
+type Small = 0..=1023;
+type Huge = (Small, Small, Small, Small, Small, Small, Small);
+struct HugeStruct { a: Small, b: Small, c: Small, d: Small, e: Small, f: Small, g: Small }
+"#;
+    let compound_fail_cases: &[(&str, &str)] = &[
+        ("s63_setof_len", "({ x for x: S63 }).len() > 0"),
+        ("s63_mapof_index", "({ k -> 0 for k: S63 })[{}] == 0"),
+        ("s63_in_setof", "{} in { x for x: S63 }"),
+        ("s63_quant", "exists x: S63 { x == {} }"),
+        ("s64_setof_len", "({ x for x: S64 }).len() > 0"),
+        ("s64_mapof_index", "({ k -> 0 for k: S64 })[{}] == 0"),
+        ("s64_in_setof", "{} in { x for x: S64 }"),
+        ("s64_quant", "exists x: S64 { x == {} }"),
+        ("huge_bool_setof_len", "({ x for x: HugeBool }).len() > 0"),
+        ("huge_bool_mapof_len", "({ k -> 0 for k: HugeBool }).len() > 0"),
+        ("huge_bool_quant", "exists x: HugeBool { x.6 }"),
+        ("m40_setof_len", "({ x for x: M40 }).len() > 0"),
+        ("m40_mapof_index", "({ k -> 0 for k: M40 })[{}] == 0"),
+        ("m40_quant", "exists x: M40 { x == {} }"),
+        ("huge_tuple_setof_len", "({ x for x: Huge }).len() > 0"),
+        ("huge_tuple_mapof_len", "({ k -> 0 for k: Huge }).len() > 0"),
+        ("huge_tuple_mapof_index", "({ k -> 0 for k: Huge })[(0, 0, 0, 0, 0, 0, 0)] == 0"),
+        ("huge_tuple_in_setof", "(0, 0, 0, 0, 0, 0, 0) in { x for x: Huge }"),
+        ("huge_tuple_quant", "exists x: Huge { x.0 == 0 }"),
+        ("huge_struct_setof_len", "({ x for x: HugeStruct }).len() > 0"),
+        ("huge_struct_quant", "exists x: HugeStruct { x.a == 0 }"),
+        (
+            "huge_bool_inner_tuple",
+            "!((99, ((false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), (false, false, false, false, false, false, false, false, false, false), false, false, false)) in { (a, b) for a in { 1 }, b: HugeBool })",
+        ),
+    ];
+
+    for (name, expr) in compound_fail_cases {
+        let src = format!(
+            "{compound_decls}\n\
+             struct State {{ x: Int }}\n\
+             impl State {{\n\
+                 action init() -> State {{ State {{ x: 0 }} }}\n\
+                 action next(self) -> State {{ self }}\n\
+                 fn ok(self) -> Bool {{ {expr} }}\n\
+             }}\n\
+             model m {{ init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }}\n"
+        );
+        let prog = load(&src, "m");
+        assert!(
+            matches!(
+                engine_check(&prog, &EngineOptions { workers: 1, ..EngineOptions::default() })
+                    .outcome,
+                EngineOutcome::Error { .. }
+            ),
+            "{name}: engine must error"
+        );
+        let pr = prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+        assert!(
+            matches!(pr.outcome, ProveOutcome::Failed { .. }),
+            "{name}: prove must fail on compound Domain::Type exceeding i64::MAX, got {:?}",
+            pr.outcome
+        );
+        let sym =
+            check_symbolic(&prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+        assert!(
+            matches!(sym.outcome, SymbolicOutcome::Error { ref message, .. } if !message.contains("z3")),
+            "{name}: check_symbolic must error on compound Domain::Type exceeding i64::MAX, got {:?}",
+            sym.outcome
+        );
+    }
+
+    // Symbolic product type `(1..=N, 1..=N)` can exceed `i64::MAX` at `N >= 4_000_000_000`.
+    let vary_pair_src = r#"
+const N: Nat;
+fn pos() -> Bool { N >= 1 }
+type Id = 1..=N;
+type Pair = (Id, Id);
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { ({ p for p: Pair }).len() > 0 }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    assumptions = [pos];
+    invariants = [State::ok];
+    deadlock = false;
+}
+"#;
+    let vary_pair_prog = load_abstract(vary_pair_src, "m");
+    assert!(prove_rejected_soundly(
+        &prove(&vary_pair_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() })
+            .outcome
+    ));
+
+    // 2. Positive regression controls: valid models using `.is_empty()` or `.len() == 0 / 1`
+    // alongside ranges, `Subsets`, or 2-binder `SetOf` must continue to prove and check cleanly.
+    // Corpus spec `spock/specs/paxos.spock` (`three_ballots`) uses `q1bv.is_empty()` over
+    // `Set<Phase1b>` (`|Phase1b| = 108`) with `0..b` quantifiers.
+    let paxos_path = format!("{}/../../specs/paxos.spock", env!("CARGO_MANIFEST_DIR"));
+    let paxos_src = std::fs::read_to_string(&paxos_path).expect("read paxos.spock");
+    let paxos_prog = spock_types::load_all(&paxos_path, &paxos_src, Some("three_ballots"))
+        .expect("load paxos three_ballots");
+    let paxos_sym =
+        check_symbolic(&paxos_prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() });
+    assert_eq!(
+        paxos_sym.outcome,
+        SymbolicOutcome::Ok,
+        "paxos three_ballots symbolic check must succeed"
+    );
+
+    let msg_with_ballot_src = r#"
+type Acceptor;
+type Value;
+const MAX_BALLOT: Int;
+type Ballot = 0..=MAX_BALLOT;
+struct Msg { acc: Acceptor, bal: Ballot, val: Value }
+struct State { msgs: Set<Msg> }
+impl State {
+    action init() -> State { State { msgs: {} } }
+    action next(self) -> State {
+        any a: Acceptor, b: Ballot, v: Value {
+            require all c in 0..b { c >= 0 };
+            if self.msgs.is_empty() {
+                State { msgs: self.msgs | { Msg { acc: a, bal: b, val: v } } }
+            } else { self }
+        }
+    }
+    fn ok(self) -> Bool { self.msgs.is_empty() || exists m in self.msgs { m.bal >= 0 } }
+}
+model m {
+    type Acceptor = {a1, a2, a3};
+    type Value = {v1, v2, v3};
+    const MAX_BALLOT = 10;
+    init = State::init; next = State::next; invariants = [State::ok]; deadlock = false;
+}
+"#;
+    let msg_prog = load(msg_with_ballot_src, "m");
+    assert_eq!(
+        prove(&msg_prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+        ProveOutcome::Proved
+    );
+    assert_eq!(
+        check_symbolic(&msg_prog, &SymbolicOptions { depth: 1, ..SymbolicOptions::default() })
+            .outcome,
+        SymbolicOutcome::Ok
+    );
+
+    let positive_abstract_cases: &[(&str, &str)] = &[
+        (
+            "vary_set_int_len_eq_1_with_2binder_setof",
+            r#"
+type Client;
+struct State { nums: Set<Int>, pairs: Set<(Client, Client)> }
+impl State {
+    action init() -> State {
+        State { nums: { 42 }, pairs: { (a, b) for a: Client, b: Client } }
+    }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { self.nums.len() == 1 }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_set_set_node_is_empty_with_subsets",
+            r#"
+type Node;
+struct State { quorums: Set<Set<Node>> }
+impl State {
+    action init() -> State { State { quorums: {} } }
+    action next(self) -> State {
+        any q in ({ n for n: Node }).subsets() {
+            if self.quorums.is_empty() { State { quorums: self.quorums | { q } } } else { self }
+        }
+    }
+    fn ok(self) -> Bool { self.quorums.is_empty() || exists q in self.quorums { q <= { n for n: Node } } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_set_int_is_empty",
+            r#"
+const N: Nat;
+struct State { s: Set<Int> }
+impl State {
+    action init() -> State { State { s: {} } }
+    action next(self) -> State {
+        any i in 1..=N { State { s: self.s | { i } } }
+    }
+    fn ok(self) -> Bool { self.s.is_empty() || exists x in self.s { x >= 1 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_map_int_is_empty",
+            r#"
+const N: Nat;
+struct State { m: Map<Int, Bool> }
+impl State {
+    action init() -> State { State { m: {} } }
+    action next(self) -> State {
+        any i in 1..=N { State { m: self.m.update(i, true) } }
+    }
+    fn ok(self) -> Bool { self.m.is_empty() || all k in self.m.keys() { self.m[k] } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_set_nat_is_empty",
+            r#"
+const N: Nat;
+struct State { s: Set<Nat> }
+impl State {
+    action init() -> State { State { s: {} } }
+    action next(self) -> State {
+        any i in 1..=N { State { s: self.s | { i } } }
+    }
+    fn ok(self) -> Bool { self.s.is_empty() || exists x in self.s { x >= 0 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+        (
+            "vary_n_set_0_to_n_is_empty_with_range_use",
+            r#"
+const N: Nat;
+type Ticket = 0..=N;
+fn bounded() -> Bool { N <= 100 }
+struct State { tickets: Set<Ticket> }
+impl State {
+    action init() -> State { State { tickets: {} } }
+    action next(self) -> State {
+        any t in 0..=N { State { tickets: self.tickets | { t } } }
+    }
+    fn ok(self) -> Bool { self.tickets.is_empty() || exists t in self.tickets { t <= N } }
+}
+model m {
+    init = State::init;
+    next = State::next;
+    assumptions = [bounded];
+    invariants = [State::ok];
+    deadlock = false;
+}
+"#,
+        ),
+        (
+            "vary_node_set_pair_is_empty",
+            r#"
+type Node;
+struct State { edges: Set<(Node, Node)> }
+impl State {
+    action init() -> State { State { edges: {} } }
+    action next(self) -> State {
+        any p in { (a, b) for a: Node, b: Node } {
+            State { edges: self.edges | { p } }
+        }
+    }
+    fn ok(self) -> Bool { self.edges.is_empty() || exists p in self.edges { p.0 == p.0 } }
+}
+model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+"#,
+        ),
+    ];
+
+    for (name, src) in positive_abstract_cases {
+        let prog = load_abstract(src, "m");
+        assert_eq!(
+            prove(&prog, &ProveOptions { no_cache: true, ..ProveOptions::default() }).outcome,
+            ProveOutcome::Proved,
+            "{name}: valid abstract model must prove cleanly"
+        );
+    }
+}

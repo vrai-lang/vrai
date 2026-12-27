@@ -434,10 +434,19 @@ struct Encoder<'p> {
     /// Whether `enabled(a)` owes the bounds of the arithmetic `a` evaluates (F0017 §7, VC 4):
     /// set while the obligations of `rankings` are encoded.
     enabled_owes_bounds: bool,
-    /// True when the program contains any collection builder that could produce a large set/map
-    /// (wide or symbolic range, `Subsets`, `Maps`, or wide multi-binder product), so
-    /// `try_encode_len_zero_cmp` may only fire on sets/maps whose domain is bounded by `i64::MAX`.
-    program_has_large_set_builders: bool,
+    /// Constant integer bounds narrowed by `model.assumptions` (populated after `define_consts`
+    /// so constant definitions are still checked before assumptions take effect).
+    const_bounds_assumed: Option<FxHashMap<ConstId, (i64, i64)>>,
+    /// Canonical element/key sorts whose `Set`/`Map` values in this program could reach
+    /// `> i64::MAX` elements, so `try_encode_len_zero_cmp` may only fire when the collection's
+    /// domain type is proven `<= i64::MAX`.
+    overflowable_collections: OverflowableCollections,
+}
+
+#[derive(Default)]
+struct OverflowableCollections {
+    sets: FxHashSet<Ty>,
+    maps: FxHashSet<Ty>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -552,7 +561,8 @@ impl<'p> Encoder<'p> {
             init_instances: None,
             fresh_id: 0,
             enabled_owes_bounds: false,
-            program_has_large_set_builders: false,
+            const_bounds_assumed: None,
+            overflowable_collections: OverflowableCollections::default(),
         }
     }
 
@@ -598,14 +608,25 @@ impl<'p> Encoder<'p> {
         // Compute static constant integers and TypeOK flags before emitting constants so
         // constant comprehensions like `{ n for n: Node }` see `typeok_*`.
         self.eval_const_ints();
-        self.program_has_large_set_builders =
-            program_has_large_set_builders(self.p, &self.const_ints);
+        self.overflowable_collections =
+            collect_overflowable_collections(self.p, &self.const_ints, None, &self.canonical_tys);
 
         // Declare all constant symbols, emit TypeOK predicates referencing range bounds,
         // then assert each constant's defining value.
         self.declare_consts();
         self.emit_typeok_fns()?;
         self.define_consts()?;
+
+        // Once constants are defined, model assumptions are in force for functions, init, next,
+        // and invariants; refine constant bounds and overflowable collection sorts with them.
+        let assumed = collect_assumed_const_bounds(self.p, &self.const_ints);
+        self.overflowable_collections = collect_overflowable_collections(
+            self.p,
+            &self.const_ints,
+            Some(&assumed),
+            &self.canonical_tys,
+        );
+        self.const_bounds_assumed = Some(assumed);
 
         // Emit non-recursive pure functions that don't require extra Skolem axioms.
         self.emit_functions()?;
@@ -4453,6 +4474,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     && matches!(&value.kind, ExprKind::Local(v) if v == lid)
                     && !self.enc.ty_needs_typeok(*dty)
                 {
+                    self.emit_type_domain_cardinality_check(*dty);
                     let sort = self.enc.sort(e.ty);
                     return Ok(format!("((as const {sort}) true)"));
                 }
@@ -4719,7 +4741,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     ) -> Result<(), EncodeError> {
         let needs_dom_scan = binders.iter().enumerate().any(|(i, (_, d))| match d {
             Domain::Set(s) => i > 0 || matches!(&s.kind, ExprKind::SetOf { .. }),
-            Domain::Type(t) => i > 0 && type_has_range(self.enc.p, *t),
+            Domain::Type(t) => {
+                i > 0
+                    && (type_has_range(self.enc.p, *t)
+                        || type_card_range(self.enc.p, &self.enc.const_ints, None, *t, true)
+                            .exceeds_i64())
+            }
             Domain::Seq(_) => false,
         });
         if filter.is_none() && !needs_dom_scan {
@@ -5802,23 +5829,31 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         } else {
             return Ok(None);
         };
-        // Keep exact arithmetic `.len()` for range sets (and wrappers over them) so 64-bit
+        // Keep exact arithmetic `.len()` for range sets (and wrappers over them) and decline
+        // direct overflowable builders (`Subsets`, `Maps`, wide multi-binder `SetOf`) so 64-bit
         // cardinality overflow checks are never bypassed by the emptiness/small-count shortcut.
-        if is_arith_range_len(self.enc.p, coll, 0) {
+        if is_arith_range_len(self.enc.p, coll, 0)
+            || expr_is_direct_overflowable_len_target(
+                self.enc.p,
+                &self.enc.const_ints,
+                self.enc.const_bounds_assumed.as_ref(),
+                coll,
+            )
+        {
             return Ok(None);
         }
         // Soundness (F0017): lowering `coll.len() <cmp> 0/1/2` to emptiness/small-count formulas
-        // assumes `|coll| <= i64::MAX` (so `.len()` does not overflow signed 64-bit `Int`). When
-        // the program can build large sets/maps, only take this shortcut when `coll`'s element/key
-        // domain is guaranteed to contain at most `i64::MAX` elements.
+        // assumes `|coll| <= i64::MAX` (so `.len()` does not overflow signed 64-bit `Int`). Only
+        // take this shortcut when `coll`'s element/key domain fits in `i64` or the program has no
+        // builder that can produce an `> i64::MAX` collection of this canonical sort.
         match self.enc.p.tys[coll.ty.index()] {
             Type::Set(et) => {
-                if !self.domain_cardinality_fits_i64(coll, et) {
+                if !self.domain_cardinality_fits_i64(coll, et, false) {
                     return Ok(None);
                 }
             }
             Type::Map(kt, _) => {
-                if !self.domain_cardinality_fits_i64(coll, kt) {
+                if !self.domain_cardinality_fits_i64(coll, kt, true) {
                     return Ok(None);
                 }
             }
@@ -5997,13 +6032,18 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         if let ExprKind::SetOf { binders, filter: None, value } = &target.kind
             && let [(lid, Domain::Type(dty))] = binders.as_slice()
             && matches!(&value.kind, ExprKind::Local(v) if v == lid)
-            && let Type::Range { lo, hi } = self.enc.p.tys[dty.index()]
         {
-            let lo_smt = const_int_smt(&self.enc.const_ints, lo);
-            let hi_smt = const_int_smt(&self.enc.const_ints, hi);
-            let res = format!("(ite (<= {lo_smt} {hi_smt}) (+ (- {hi_smt} {lo_smt}) 1) 0)");
-            self.emit_int_overflow_check(&[&lo_smt, &hi_smt], &res);
-            return Ok(res);
+            if let Type::Range { lo, hi } = self.enc.p.tys[dty.index()] {
+                let lo_smt = const_int_smt(&self.enc.const_ints, lo);
+                let hi_smt = const_int_smt(&self.enc.const_ints, hi);
+                let res = format!("(ite (<= {lo_smt} {hi_smt}) (+ (- {hi_smt} {lo_smt}) 1) 0)");
+                self.emit_int_overflow_check(&[&lo_smt, &hi_smt], &res);
+                return Ok(res);
+            }
+            if type_card_range(self.enc.p, &self.enc.const_ints, None, *dty, true).exceeds_i64() {
+                self.emit_type_domain_cardinality_check(*dty);
+                return Ok("0".to_owned());
+            }
         }
         // 2. `base | {e1, ..., ek}` or `{e1, ..., ek} | base`: exact `len(base) + new_elems`.
         if let ExprKind::Binary(BinOp::Union, a, b) = &target.kind {
@@ -6127,6 +6167,12 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                         let hi_smt = const_int_smt(&self.enc.const_ints, hi);
                         self.emit_range_cardinality_check(&lo_smt, &hi_smt, true);
                         Some(format!("(ite (<= {lo_smt} {hi_smt}) (+ (- {hi_smt} {lo_smt}) 1) 0)"))
+                    }
+                    _ if type_card_range(self.enc.p, &self.enc.const_ints, None, *dty, true)
+                        .exceeds_i64() =>
+                    {
+                        self.emit_type_domain_cardinality_check(*dty);
+                        Some("0".to_owned())
                     }
                     _ => self.enc.domain_type_elements(*dty, 64).map(|keys| keys.len().to_string()),
                 },
@@ -6427,6 +6473,14 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         self.emit_int_overflow_check(&[lo, hi], &count);
     }
 
+    fn emit_type_domain_cardinality_check(&mut self, ty: Ty) {
+        if type_card_range(self.enc.p, &self.enc.const_ints, None, ty, true).exceeds_i64() {
+            self.emit_eval_check(INT_OVERFLOW, "false".to_owned());
+            return;
+        }
+        self.emit_type_range_cardinality_check(ty);
+    }
+
     fn emit_type_range_cardinality_check(&mut self, ty: Ty) {
         let mut seen = FxHashSet::default();
         self.emit_type_range_cardinality_check_inner(ty, &mut seen);
@@ -6475,22 +6529,29 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
-    fn domain_cardinality_fits_i64(&self, coll: &Expr, dom_ty: Ty) -> bool {
-        if !self.enc.program_has_large_set_builders {
+    fn domain_cardinality_fits_i64(&self, coll: &Expr, dom_ty: Ty, is_map: bool) -> bool {
+        let assumed = self.enc.const_bounds_assumed.as_ref();
+        if type_card_range(self.enc.p, &self.enc.const_ints, assumed, dom_ty, false).fits_i64() {
             return true;
         }
-        if type_max_card_fits_i64_exact(self.enc.p, dom_ty) {
+        if self.expr_is_typeok(coll)
+            && type_card_range(self.enc.p, &self.enc.const_ints, assumed, dom_ty, true).fits_i64()
+        {
             return true;
         }
-        self.expr_is_typeok(coll)
-            && type_range_card_fits_i64(self.enc.p, &self.enc.const_ints, dom_ty)
+        let canon_dom = self.enc.canon(dom_ty);
+        if is_map {
+            !self.enc.overflowable_collections.maps.contains(&canon_dom)
+        } else {
+            !self.enc.overflowable_collections.sets.contains(&canon_dom)
+        }
     }
 
     fn in_domain(&mut self, var: &str, ty: Ty, dom: &Domain) -> Result<String, EncodeError> {
         match dom {
             Domain::Seq(seq) => Err(fold_error(Some(seq.span))),
             Domain::Type(t) => {
-                self.emit_type_range_cardinality_check(*t);
+                self.emit_type_domain_cardinality_check(*t);
                 let check_ty = if self.enc.ty_needs_typeok(*t) { *t } else { ty };
                 if self.enc.ty_needs_typeok(check_ty) {
                     Ok(format!("(typeok_{} {var})", check_ty.0))
@@ -7358,405 +7419,812 @@ fn type_has_range(p: &Program, ty: Ty) -> bool {
     go(p, ty, &mut FxHashSet::default())
 }
 
-/// Exact upper bound on the number of inhabitants of an unconstrained SMT sort (`<= i64::MAX`),
-/// independent of `TypeOK` range predicates.
-fn type_max_card_fits_i64_exact(p: &Program, ty: Ty) -> bool {
-    const LIMIT: u128 = i64::MAX as u128;
-    fn card(p: &Program, ty: Ty, seen: &mut FxHashSet<TypeId>) -> Option<u128> {
-        match &p.tys[ty.index()] {
-            Type::Bool => Some(2),
-            Type::Char => Some(1_114_112),
-            Type::Float(spock_ir::float::FloatType::F16) => Some(1u128 << 16),
-            Type::Float(spock_ir::float::FloatType::F32) => Some(1u128 << 32),
-            Type::Tuple(elems) => {
-                let mut prod: u128 = 1;
-                for &et in elems {
-                    let c = card(p, et, seen)?;
-                    prod = prod.checked_mul(c)?;
-                    if prod > LIMIT {
-                        return None;
-                    }
-                }
-                Some(prod)
-            }
-            Type::Def(tid) => {
-                if !seen.insert(*tid) {
-                    return None;
-                }
-                let res = match &p.types[tid.index()].kind {
-                    TypeDefKind::Atoms(names) => Some(names.len() as u128),
-                    // Atom types in Spock are indexed by `u32` (finite models).
-                    TypeDefKind::Abstract => Some(u32::MAX as u128),
-                    TypeDefKind::Struct(fields) => {
-                        let mut prod: u128 = 1;
-                        for f in fields {
-                            let c = card(p, f.ty, seen)?;
-                            prod = prod.checked_mul(c)?;
-                            if prod > LIMIT {
-                                return None;
-                            }
-                        }
-                        Some(prod)
-                    }
-                    TypeDefKind::Variant(ctors) => {
-                        let mut sum: u128 = 0;
-                        for c in ctors {
-                            let mut prod: u128 = 1;
-                            for f in &c.fields {
-                                let fc = card(p, f.ty, seen)?;
-                                prod = prod.checked_mul(fc)?;
-                                if prod > LIMIT {
-                                    return None;
-                                }
-                            }
-                            sum = sum.checked_add(prod)?;
-                            if sum > LIMIT {
-                                return None;
-                            }
-                        }
-                        Some(sum)
-                    }
-                };
-                seen.remove(tid);
-                res
-            }
-            _ => None,
-        }
-    }
-    card(p, ty, &mut FxHashSet::default()).is_some_and(|c| c <= LIMIT)
+/// Saturated threshold `i64::MAX + 1` (`2^63`): any cardinality `>= I64_CARD_CAP` exceeds signed
+/// 64-bit `Int`.
+const I64_CARD_CAP: u128 = (i64::MAX as u128) + 1;
+
+/// Saturated lower/upper cardinality interval (`0..=I64_CARD_CAP`) for a Spock type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CardRange {
+    min: u128,
+    max: u128,
 }
 
-fn type_range_card_fits_i64(p: &Program, const_ints: &FxHashMap<ConstId, i64>, ty: Ty) -> bool {
-    let Type::Range { lo, hi } = p.tys[ty.index()] else { return false };
-    match (const_ints.get(&lo), const_ints.get(&hi)) {
-        (Some(&a), Some(&b)) => (i128::from(b) - i128::from(a) + 1) <= i128::from(i64::MAX),
-        (Some(&a), None) => a >= 1,
-        (None, Some(&b)) => {
-            b <= -2 || (matches!(p.tys[p.consts[lo.index()].ty.index()], Type::Nat) && b < i64::MAX)
+impl CardRange {
+    fn exact(n: u128) -> Self {
+        let c = n.min(I64_CARD_CAP);
+        Self { min: c, max: c }
+    }
+
+    fn exceeds_i64(self) -> bool {
+        self.min >= I64_CARD_CAP
+    }
+
+    fn fits_i64(self) -> bool {
+        self.max < I64_CARD_CAP
+    }
+
+    fn mul(self, other: Self) -> Self {
+        Self {
+            min: self.min.saturating_mul(other.min).min(I64_CARD_CAP),
+            max: self.max.saturating_mul(other.max).min(I64_CARD_CAP),
         }
-        (None, None) => false,
+    }
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            min: self.min.saturating_add(other.min).min(I64_CARD_CAP),
+            max: self.max.saturating_add(other.max).min(I64_CARD_CAP),
+        }
     }
 }
 
-fn static_type_card_upper(
+fn pow2_cap(exp: u128) -> u128 {
+    if exp >= 63 { I64_CARD_CAP } else { 1u128 << (exp as u32) }
+}
+
+fn pow_cap(base: u128, exp: u128) -> u128 {
+    if exp == 0 {
+        return 1;
+    }
+    if base <= 1 {
+        return base;
+    }
+    if base >= I64_CARD_CAP {
+        return I64_CARD_CAP;
+    }
+    let mut acc: u128 = 1;
+    let mut i: u128 = 0;
+    while i < exp {
+        acc = acc.saturating_mul(base);
+        if acc >= I64_CARD_CAP {
+            return I64_CARD_CAP;
+        }
+        i += 1;
+    }
+    acc
+}
+
+fn base_const_bound(p: &Program, const_ints: &FxHashMap<ConstId, i64>, cid: ConstId) -> (i64, i64) {
+    if let Some(&v) = const_ints.get(&cid) {
+        return (v, v);
+    }
+    match p.tys[p.consts[cid.index()].ty.index()] {
+        Type::Nat => (0, i64::MAX),
+        _ => (i64::MIN, i64::MAX),
+    }
+}
+
+/// Extracts simple constant integer bounds (`c <= k`, `c < k`, `c >= k`, `c > k`, `c == k`) from
+/// `model.assumptions` conjuncts to refine `const_ints` once assumptions are in force.
+fn collect_assumed_const_bounds(
     p: &Program,
     const_ints: &FxHashMap<ConstId, i64>,
+) -> FxHashMap<ConstId, (i64, i64)> {
+    let mut bounds: FxHashMap<ConstId, (i64, i64)> = (0..p.consts.len())
+        .map(|i| {
+            let cid = ConstId(i as u32);
+            (cid, base_const_bound(p, const_ints, cid))
+        })
+        .collect();
+    let mut conjs = Vec::new();
+    for &fid in &p.model.assumptions {
+        conjs.clear();
+        collect_conjuncts(&p.fns[fid.index()].body, &mut conjs);
+        for c in &conjs {
+            let ExprKind::Binary(op, lhs, rhs) = &c.kind else { continue };
+            let (cid, op, k) = if let (ExprKind::Const(cid), Some(k)) =
+                (&lhs.kind, const_int_of(const_ints, rhs))
+            {
+                (*cid, *op, k)
+            } else if let (Some(k), ExprKind::Const(cid)) =
+                (const_int_of(const_ints, lhs), &rhs.kind)
+            {
+                let flipped = match *op {
+                    BinOp::Eq => BinOp::Eq,
+                    BinOp::Le => BinOp::Ge,
+                    BinOp::Lt => BinOp::Gt,
+                    BinOp::Ge => BinOp::Le,
+                    BinOp::Gt => BinOp::Lt,
+                    _ => continue,
+                };
+                (*cid, flipped, k)
+            } else {
+                continue;
+            };
+            if let Some((lo, hi)) = bounds.get_mut(&cid) {
+                match op {
+                    BinOp::Eq => {
+                        *lo = (*lo).max(k);
+                        *hi = (*hi).min(k);
+                    }
+                    BinOp::Le => *hi = (*hi).min(k),
+                    BinOp::Lt => {
+                        if let Some(k1) = k.checked_sub(1) {
+                            *hi = (*hi).min(k1);
+                        }
+                    }
+                    BinOp::Ge => *lo = (*lo).max(k),
+                    BinOp::Gt => {
+                        if let Some(k1) = k.checked_add(1) {
+                            *lo = (*lo).max(k1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    bounds
+}
+
+fn const_bound(
+    p: &Program,
+    const_ints: &FxHashMap<ConstId, i64>,
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
+    cid: ConstId,
+) -> (i64, i64) {
+    if let Some(map) = assumed
+        && let Some(&b) = map.get(&cid)
+    {
+        return b;
+    }
+    base_const_bound(p, const_ints, cid)
+}
+
+fn expr_int_bound(
+    p: &Program,
+    const_ints: &FxHashMap<ConstId, i64>,
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
+    e: &Expr,
+) -> (i64, i64) {
+    if let Some(v) = const_int_of(const_ints, e) {
+        return (v, v);
+    }
+    if let ExprKind::Const(cid) = &e.kind {
+        return const_bound(p, const_ints, assumed, *cid);
+    }
+    match p.tys[e.ty.index()] {
+        Type::Nat => (0, i64::MAX),
+        Type::Range { lo, hi } => {
+            let (lo_min, _) = const_bound(p, const_ints, assumed, lo);
+            let (_, hi_max) = const_bound(p, const_ints, assumed, hi);
+            (lo_min, hi_max)
+        }
+        _ => (i64::MIN, i64::MAX),
+    }
+}
+
+/// Computes a sound cardinality interval `[min, max]` (saturated at `i64::MAX + 1`) for `ty`.
+/// When `check_ranges` is `true`, `Type::Range` bounds are respected (valid under `TypeOK` or
+/// `Domain::Type`); when `false`, `Type::Range` is treated as unconstrained `Int`.
+fn type_card_range(
+    p: &Program,
+    const_ints: &FxHashMap<ConstId, i64>,
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
     ty: Ty,
-) -> Option<u128> {
-    const LIMIT: u128 = 1_000_000;
+    check_ranges: bool,
+) -> CardRange {
     fn go(
         p: &Program,
         const_ints: &FxHashMap<ConstId, i64>,
+        assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
         ty: Ty,
+        check_ranges: bool,
         seen: &mut FxHashSet<TypeId>,
-    ) -> Option<u128> {
+    ) -> CardRange {
         match &p.tys[ty.index()] {
-            Type::Bool => Some(2),
-            Type::Range { lo, hi } => {
-                let a = *const_ints.get(lo)?;
-                let b = *const_ints.get(hi)?;
-                let n = (i128::from(b) - i128::from(a) + 1).max(0) as u128;
-                (n <= LIMIT).then_some(n)
+            Type::Bool => CardRange::exact(2),
+            Type::Char => CardRange::exact(1_112_064),
+            Type::Float(spock_ir::float::FloatType::F8) => CardRange::exact(256),
+            Type::Float(spock_ir::float::FloatType::F16) => CardRange::exact(1u128 << 16),
+            Type::Float(spock_ir::float::FloatType::F32) => CardRange::exact(1u128 << 32),
+            Type::Float(spock_ir::float::FloatType::F64) => CardRange::exact(I64_CARD_CAP),
+            Type::BitVec(w) => CardRange::exact(pow2_cap(u128::from(w.width.bits()))),
+            Type::Int | Type::Nat | Type::String | Type::Rational | Type::Seq(_) => {
+                CardRange::exact(I64_CARD_CAP)
             }
-            Type::Tuple(elems) => {
-                let mut prod: u128 = 1;
-                for &et in elems {
-                    prod = prod.checked_mul(go(p, const_ints, et, seen)?)?;
-                    if prod > LIMIT {
-                        return None;
-                    }
+            Type::Range { lo, hi } => {
+                if !check_ranges {
+                    return CardRange::exact(I64_CARD_CAP);
                 }
-                Some(prod)
+                let (lo_min, lo_max) = const_bound(p, const_ints, assumed, *lo);
+                let (hi_min, hi_max) = const_bound(p, const_ints, assumed, *hi);
+                let min = (i128::from(hi_min) - i128::from(lo_max) + 1).max(0) as u128;
+                let max = (i128::from(hi_max) - i128::from(lo_min) + 1).max(0) as u128;
+                CardRange { min: min.min(I64_CARD_CAP), max: max.min(I64_CARD_CAP) }
+            }
+            Type::Tuple(elems) => elems.iter().fold(CardRange::exact(1), |acc, &et| {
+                acc.mul(go(p, const_ints, assumed, et, check_ranges, seen))
+            }),
+            Type::Set(et) => {
+                let c = go(p, const_ints, assumed, *et, check_ranges, seen);
+                CardRange { min: pow2_cap(c.min), max: pow2_cap(c.max) }
+            }
+            Type::Map(kt, vt) => {
+                let kc = go(p, const_ints, assumed, *kt, check_ranges, seen);
+                let vc = go(p, const_ints, assumed, *vt, check_ranges, seen);
+                CardRange {
+                    min: pow_cap(vc.min.saturating_add(1).min(I64_CARD_CAP), kc.min),
+                    max: pow_cap(vc.max.saturating_add(1).min(I64_CARD_CAP), kc.max),
+                }
             }
             Type::Def(tid) => {
                 if !seen.insert(*tid) {
-                    return None;
+                    return CardRange { min: 0, max: I64_CARD_CAP };
                 }
                 let res = match &p.types[tid.index()].kind {
-                    TypeDefKind::Atoms(names) => Some(names.len() as u128),
-                    TypeDefKind::Abstract => None,
+                    TypeDefKind::Atoms(names) => CardRange::exact(names.len() as u128),
+                    // Abstract atom types in Spock are nonempty and indexed by `u32`.
+                    TypeDefKind::Abstract => CardRange { min: 1, max: u32::MAX as u128 },
                     TypeDefKind::Struct(fields) => {
-                        let mut prod: u128 = 1;
-                        for f in fields {
-                            prod = prod.checked_mul(go(p, const_ints, f.ty, seen)?)?;
-                            if prod > LIMIT {
-                                return None;
-                            }
-                        }
-                        Some(prod)
+                        fields.iter().fold(CardRange::exact(1), |acc, f| {
+                            acc.mul(go(p, const_ints, assumed, f.ty, check_ranges, seen))
+                        })
                     }
                     TypeDefKind::Variant(ctors) => {
-                        let mut sum: u128 = 0;
-                        for c in ctors {
-                            let mut prod: u128 = 1;
-                            for f in &c.fields {
-                                prod = prod.checked_mul(go(p, const_ints, f.ty, seen)?)?;
-                                if prod > LIMIT {
-                                    return None;
-                                }
-                            }
-                            sum = sum.checked_add(prod)?;
-                            if sum > LIMIT {
-                                return None;
-                            }
-                        }
-                        Some(sum)
+                        ctors.iter().fold(CardRange::exact(0), |acc, c| {
+                            let prod = c.fields.iter().fold(CardRange::exact(1), |p_acc, f| {
+                                p_acc.mul(go(p, const_ints, assumed, f.ty, check_ranges, seen))
+                            });
+                            acc.add(prod)
+                        })
                     }
                 };
                 seen.remove(tid);
                 res
             }
-            _ => None,
         }
     }
-    go(p, const_ints, ty, &mut FxHashSet::default())
+    go(p, const_ints, assumed, ty, check_ranges, &mut FxHashSet::default())
 }
 
-fn static_set_card_upper(const_ints: &FxHashMap<ConstId, i64>, e: &Expr) -> Option<u128> {
+fn expr_set_card_upper(
+    p: &Program,
+    const_ints: &FxHashMap<ConstId, i64>,
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
+    e: &Expr,
+) -> u128 {
     match &e.kind {
-        ExprKind::Set(elems) => Some(elems.len() as u128),
+        ExprKind::Set(elems) => (elems.len() as u128).min(I64_CARD_CAP),
         ExprKind::Builtin(b @ (Builtin::RangeSet | Builtin::RangeSetExcl), args)
             if args.len() == 2 =>
         {
-            let lo = const_int_of(const_ints, &args[0])?;
-            let hi = const_int_of(const_ints, &args[1])?;
+            let (lo_min, _) = expr_int_bound(p, const_ints, assumed, &args[0]);
+            let (_, hi_max) = expr_int_bound(p, const_ints, assumed, &args[1]);
             let n = if *b == Builtin::RangeSet {
-                i128::from(hi) - i128::from(lo) + 1
+                i128::from(hi_max) - i128::from(lo_min) + 1
             } else {
-                i128::from(hi) - i128::from(lo)
+                i128::from(hi_max) - i128::from(lo_min)
             };
-            Some(n.max(0) as u128)
+            (n.max(0) as u128).min(I64_CARD_CAP)
         }
-        _ => None,
+        ExprKind::SetOf { binders, .. } => binders.iter().fold(1u128, |acc, (_, d)| {
+            acc.saturating_mul(domain_card_upper(p, const_ints, assumed, d)).min(I64_CARD_CAP)
+        }),
+        _ => match p.tys[e.ty.index()] {
+            Type::Set(et) => type_card_range(p, const_ints, assumed, et, false).max,
+            _ => I64_CARD_CAP,
+        },
     }
 }
 
-fn static_domain_card_upper(
+fn domain_card_upper(
     p: &Program,
     const_ints: &FxHashMap<ConstId, i64>,
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
     dom: &Domain,
-) -> Option<u128> {
+) -> u128 {
     match dom {
-        Domain::Type(ty) => static_type_card_upper(p, const_ints, *ty),
-        Domain::Set(s) => static_set_card_upper(const_ints, s),
-        Domain::Seq(_) => None,
+        Domain::Type(ty) => type_card_range(p, const_ints, assumed, *ty, true).max,
+        Domain::Set(s) => expr_set_card_upper(p, const_ints, assumed, s),
+        Domain::Seq(_) => I64_CARD_CAP,
     }
 }
 
-fn type_has_large_range(p: &Program, const_ints: &FxHashMap<ConstId, i64>, ty: Ty) -> bool {
-    fn go(
-        p: &Program,
-        const_ints: &FxHashMap<ConstId, i64>,
-        ty: Ty,
-        seen: &mut FxHashSet<TypeId>,
-    ) -> bool {
-        match &p.tys[ty.index()] {
-            Type::Range { lo, hi } => match (const_ints.get(lo), const_ints.get(hi)) {
-                (Some(&a), Some(&b)) => (i128::from(b) - i128::from(a) + 1) > 1024,
-                _ => true,
-            },
-            Type::Tuple(elems) => elems.iter().any(|&et| go(p, const_ints, et, seen)),
-            Type::Set(et) | Type::Seq(et) => go(p, const_ints, *et, seen),
-            Type::Map(kt, vt) => go(p, const_ints, *kt, seen) || go(p, const_ints, *vt, seen),
-            Type::Def(tid) => {
-                if !seen.insert(*tid) {
-                    return false;
-                }
-                match &p.types[tid.index()].kind {
-                    TypeDefKind::Struct(fields) => {
-                        fields.iter().any(|f| go(p, const_ints, f.ty, seen))
-                    }
-                    TypeDefKind::Variant(ctors) => {
-                        ctors.iter().any(|c| c.fields.iter().any(|f| go(p, const_ints, f.ty, seen)))
-                    }
-                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
-                }
-            }
-            _ => false,
-        }
-    }
-    go(p, const_ints, ty, &mut FxHashSet::default())
-}
-
-fn domain_has_large_set_builder(
+/// True when `coll` is directly a builder (`Subsets`, `Maps`, or multi-binder `SetOf`) whose
+/// static upper bound can exceed `i64::MAX`, so `try_encode_len_zero_cmp` must not bypass `.len()`.
+fn expr_is_direct_overflowable_len_target(
     p: &Program,
     const_ints: &FxHashMap<ConstId, i64>,
-    dom: &Domain,
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
+    coll: &Expr,
 ) -> bool {
-    match dom {
-        Domain::Type(ty) => type_has_large_range(p, const_ints, *ty),
-        Domain::Set(s) | Domain::Seq(s) => expr_has_large_set_builder(p, const_ints, s),
-    }
-}
-
-fn expr_has_large_set_builder(p: &Program, const_ints: &FxHashMap<ConstId, i64>, e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Binary(BinOp::In, a, b) => {
-            if expr_has_large_set_builder(p, const_ints, a) {
-                return true;
-            }
-            // Bare `x in (lo..=hi)` / `x in (lo..hi)` does not materialize the range.
-            if let ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, args) = &b.kind {
-                return args.iter().any(|arg| expr_has_large_set_builder(p, const_ints, arg));
-            }
-            expr_has_large_set_builder(p, const_ints, b)
-        }
-        ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, args) => {
-            let small = static_set_card_upper(const_ints, e).is_some_and(|n| n <= 1024);
-            !small || args.iter().any(|arg| expr_has_large_set_builder(p, const_ints, arg))
-        }
+    match &coll.kind {
         ExprKind::Builtin(Builtin::Subsets, args) => {
-            let small = static_set_card_upper(const_ints, &args[0]).is_some_and(|n| n <= 20);
-            !small || args.iter().any(|arg| expr_has_large_set_builder(p, const_ints, arg))
+            pow2_cap(expr_set_card_upper(p, const_ints, assumed, &args[0])) >= I64_CARD_CAP
         }
         ExprKind::Builtin(Builtin::Maps, args) => {
-            let small = matches!(
-                (
-                    static_set_card_upper(const_ints, &args[0]),
-                    static_set_card_upper(const_ints, &args[1]),
-                ),
-                (Some(k), Some(v)) if k <= 32 && v.checked_pow(k as u32).is_some_and(|c| c <= 1024)
-            );
-            !small || args.iter().any(|arg| expr_has_large_set_builder(p, const_ints, arg))
+            let k = expr_set_card_upper(p, const_ints, assumed, &args[0]);
+            let v = expr_set_card_upper(p, const_ints, assumed, &args[1]);
+            pow_cap(v, k) >= I64_CARD_CAP
         }
-        ExprKind::SetOf { binders, filter, value } => {
-            if binders.iter().any(|(_, d)| domain_has_large_set_builder(p, const_ints, d)) {
-                return true;
-            }
-            if binders.len() >= 2 {
-                let mut prod: u128 = 1;
-                for (_, d) in binders {
-                    let Some(c) = static_domain_card_upper(p, const_ints, d) else {
-                        return true;
-                    };
-                    let Some(next) = prod.checked_mul(c) else {
-                        return true;
-                    };
-                    if next > 1_000_000 {
-                        return true;
-                    }
-                    prod = next;
-                }
-            }
-            filter.as_deref().is_some_and(|f| expr_has_large_set_builder(p, const_ints, f))
-                || expr_has_large_set_builder(p, const_ints, value)
+        ExprKind::SetOf { binders, .. } if binders.len() >= 2 => {
+            let prod = binders.iter().fold(1u128, |acc, (_, d)| {
+                acc.saturating_mul(domain_card_upper(p, const_ints, assumed, d)).min(I64_CARD_CAP)
+            });
+            prod >= I64_CARD_CAP
         }
-        ExprKind::MapOf { domain, value, .. } => {
-            domain_has_large_set_builder(p, const_ints, domain)
-                || expr_has_large_set_builder(p, const_ints, value)
-        }
-        ExprKind::Quant { binders, body, .. } => {
-            binders.iter().any(|(_, d)| domain_has_large_set_builder(p, const_ints, d))
-                || expr_has_large_set_builder(p, const_ints, body)
-        }
-        ExprKind::Choose { domain, body, .. } => {
-            domain_has_large_set_builder(p, const_ints, domain)
-                || expr_has_large_set_builder(p, const_ints, body)
-        }
-        ExprKind::SeqOf { binders, filter, value } => {
-            binders.iter().any(|(_, d)| domain_has_large_set_builder(p, const_ints, d))
-                || filter.as_deref().is_some_and(|f| expr_has_large_set_builder(p, const_ints, f))
-                || expr_has_large_set_builder(p, const_ints, value)
-        }
-        ExprKind::SumOf { binders, value } => {
-            binders.iter().any(|(_, d)| domain_has_large_set_builder(p, const_ints, d))
-                || expr_has_large_set_builder(p, const_ints, value)
-        }
-        ExprKind::Bool(_)
-        | ExprKind::Int(_)
-        | ExprKind::BitVec(_)
-        | ExprKind::Float(_)
-        | ExprKind::Rational(_)
-        | ExprKind::Char(_)
-        | ExprKind::Str(_)
-        | ExprKind::Atom(..)
-        | ExprKind::Const(_)
-        | ExprKind::Local(_) => false,
-        ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
-            expr_has_large_set_builder(p, const_ints, x)
-        }
-        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-            expr_has_large_set_builder(p, const_ints, a)
-                || expr_has_large_set_builder(p, const_ints, b)
-        }
-        ExprKind::Builtin(_, xs)
-        | ExprKind::Call(_, xs)
-        | ExprKind::Enabled(_, xs)
-        | ExprKind::Struct(_, xs)
-        | ExprKind::Ctor(_, _, xs)
-        | ExprKind::Tuple(xs)
-        | ExprKind::Set(xs)
-        | ExprKind::Seq(xs) => xs.iter().any(|x| expr_has_large_set_builder(p, const_ints, x)),
-        ExprKind::Map(ps) => ps.iter().any(|(k, v)| {
-            expr_has_large_set_builder(p, const_ints, k)
-                || expr_has_large_set_builder(p, const_ints, v)
-        }),
-        ExprKind::If { cond, then, otherwise } => {
-            expr_has_large_set_builder(p, const_ints, cond)
-                || expr_has_large_set_builder(p, const_ints, then)
-                || expr_has_large_set_builder(p, const_ints, otherwise)
-        }
-        ExprKind::Match { scrutinee, arms } => {
-            expr_has_large_set_builder(p, const_ints, scrutinee)
-                || arms.iter().any(|(_, b)| expr_has_large_set_builder(p, const_ints, b))
-        }
-        ExprKind::Let { value, body, .. } => {
-            expr_has_large_set_builder(p, const_ints, value)
-                || expr_has_large_set_builder(p, const_ints, body)
-        }
-        ExprKind::Update { base, updates } => {
-            expr_has_large_set_builder(p, const_ints, base)
-                || updates.iter().any(|(path, v)| {
-                    expr_has_large_set_builder(p, const_ints, v)
-                        || path.iter().any(|step| {
-                            matches!(step, PathStep::Index(i) if expr_has_large_set_builder(p, const_ints, i))
-                        })
-                })
-        }
+        _ => false,
     }
 }
 
-fn step_has_large_set_builder(
+/// Computes the canonical element/key sorts for which this program can construct a `Set` or `Map`
+/// value exceeding `i64::MAX` elements. Domain-only positions (`Quant`, `Choose`, `Step::OneOf`,
+/// `in`, `<=`, bare range `.len()`) do not materialize stored collections and do not poison
+/// unrelated `.is_empty()` / `.len() == 0` checks.
+fn collect_overflowable_collections(
     p: &Program,
     const_ints: &FxHashMap<ConstId, i64>,
-    step: &Step,
-) -> bool {
-    match step {
-        Step::Stop => false,
-        Step::Yield(e) => expr_has_large_set_builder(p, const_ints, e),
-        Step::Let { value, then, .. } => {
-            expr_has_large_set_builder(p, const_ints, value)
-                || step_has_large_set_builder(p, const_ints, then)
-        }
-        Step::OneOf { domain, then, .. } => {
-            domain_has_large_set_builder(p, const_ints, domain)
-                || step_has_large_set_builder(p, const_ints, then)
-        }
-        Step::Any(bs) => bs.iter().any(|b| step_has_large_set_builder(p, const_ints, b)),
-        Step::If { cond, then, otherwise } => {
-            expr_has_large_set_builder(p, const_ints, cond)
-                || step_has_large_set_builder(p, const_ints, then)
-                || step_has_large_set_builder(p, const_ints, otherwise)
-        }
-        Step::Match { scrutinee, arms } => {
-            expr_has_large_set_builder(p, const_ints, scrutinee)
-                || arms.iter().any(|(_, s)| step_has_large_set_builder(p, const_ints, s))
-        }
-        Step::Bind { args, then, .. } => {
-            args.iter().any(|a| expr_has_large_set_builder(p, const_ints, a))
-                || step_has_large_set_builder(p, const_ints, then)
-        }
-        Step::Random { outcome, .. } => expr_has_large_set_builder(p, const_ints, outcome),
+    assumed: Option<&FxHashMap<ConstId, (i64, i64)>>,
+    canon_tys: &[Ty],
+) -> OverflowableCollections {
+    struct Collector<'a> {
+        p: &'a Program,
+        const_ints: &'a FxHashMap<ConstId, i64>,
+        assumed: Option<&'a FxHashMap<ConstId, (i64, i64)>>,
+        canon_tys: &'a [Ty],
+        large_set_vals: FxHashSet<Ty>,
+        large_map_vals: FxHashSet<Ty>,
+        overflow_sets: FxHashSet<Ty>,
+        overflow_maps: FxHashSet<Ty>,
+        set_unions: FxHashSet<Ty>,
+        map_updates: FxHashSet<Ty>,
+        set_to_set: Vec<(Ty, Ty)>,
+        set_to_map: Vec<(Ty, Ty)>,
+        map_to_set: Vec<(Ty, Ty)>,
     }
-}
 
-fn program_has_large_set_builders(p: &Program, const_ints: &FxHashMap<ConstId, i64>) -> bool {
-    p.consts
-        .iter()
-        .filter_map(|c| c.value.as_ref())
-        .any(|v| expr_has_large_set_builder(p, const_ints, v))
-        || p.fns.iter().any(|f| expr_has_large_set_builder(p, const_ints, &f.body))
-        || p.actions.iter().any(|a| step_has_large_set_builder(p, const_ints, &a.body))
+    impl Collector<'_> {
+        fn canon(&self, ty: Ty) -> Ty {
+            self.canon_tys[ty.index()]
+        }
+
+        fn set_elem_canon(&self, ty: Ty) -> Option<Ty> {
+            match self.p.tys[ty.index()] {
+                Type::Set(et) => Some(self.canon(et)),
+                _ => None,
+            }
+        }
+
+        fn map_kv_canon(&self, ty: Ty) -> Option<(Ty, Ty)> {
+            match self.p.tys[ty.index()] {
+                Type::Map(kt, vt) => Some((self.canon(kt), self.canon(vt))),
+                _ => None,
+            }
+        }
+
+        fn walk_domain_expr(&mut self, e: &Expr) {
+            match &e.kind {
+                ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, args) => {
+                    for arg in args {
+                        self.walk_expr(arg);
+                    }
+                }
+                ExprKind::Builtin(Builtin::Subsets, args) => {
+                    self.walk_domain_expr(&args[0]);
+                }
+                ExprKind::Builtin(Builtin::Maps, args) => {
+                    self.walk_domain_expr(&args[0]);
+                    self.walk_domain_expr(&args[1]);
+                }
+                ExprKind::Binary(BinOp::Union | BinOp::Intersect | BinOp::Diff, a, b) => {
+                    self.walk_domain_expr(a);
+                    self.walk_domain_expr(b);
+                }
+                ExprKind::SetOf { binders, filter, value } => {
+                    for (_, d) in binders {
+                        if let Domain::Set(s) | Domain::Seq(s) = d {
+                            self.walk_domain_expr(s);
+                        }
+                    }
+                    if let Some(f) = filter {
+                        self.walk_expr(f);
+                    }
+                    self.walk_expr(value);
+                }
+                _ => self.walk_expr(e),
+            }
+        }
+
+        fn walk_expr(&mut self, e: &Expr) {
+            match &e.kind {
+                ExprKind::Binary(BinOp::In | BinOp::Subset, a, b) => {
+                    self.walk_expr(a);
+                    self.walk_domain_expr(b);
+                }
+                ExprKind::Binary(BinOp::Union, a, b) => {
+                    if let Some(ec) = self.set_elem_canon(e.ty) {
+                        self.set_unions.insert(ec);
+                    }
+                    self.walk_expr(a);
+                    self.walk_expr(b);
+                }
+                ExprKind::Builtin(Builtin::Len, args) => {
+                    // Bare `(lo..=hi).len()` / `(lo..hi).len()` is handled by checked exact
+                    // arithmetic and does not escape as a stored `Set` value.
+                    if let ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, rargs) =
+                        &args[0].kind
+                    {
+                        for arg in rargs {
+                            self.walk_expr(arg);
+                        }
+                    } else {
+                        self.walk_expr(&args[0]);
+                    }
+                }
+                ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, args) => {
+                    if expr_set_card_upper(self.p, self.const_ints, self.assumed, e) > 1024
+                        && let Some(ec) = self.set_elem_canon(e.ty)
+                    {
+                        self.large_set_vals.insert(ec);
+                    }
+                    for arg in args {
+                        self.walk_expr(arg);
+                    }
+                }
+                ExprKind::Builtin(Builtin::Subsets, args) => {
+                    let card = pow2_cap(expr_set_card_upper(
+                        self.p,
+                        self.const_ints,
+                        self.assumed,
+                        &args[0],
+                    ));
+                    if let Some(ec) = self.set_elem_canon(e.ty) {
+                        if card >= I64_CARD_CAP {
+                            self.overflow_sets.insert(ec);
+                            self.large_set_vals.insert(ec);
+                        } else if card > 1024 {
+                            self.large_set_vals.insert(ec);
+                        }
+                    }
+                    self.walk_expr(&args[0]);
+                }
+                ExprKind::Builtin(Builtin::Maps, args) => {
+                    let k = expr_set_card_upper(self.p, self.const_ints, self.assumed, &args[0]);
+                    let v = expr_set_card_upper(self.p, self.const_ints, self.assumed, &args[1]);
+                    let card = pow_cap(v, k);
+                    if let Some(ec) = self.set_elem_canon(e.ty) {
+                        if card >= I64_CARD_CAP {
+                            self.overflow_sets.insert(ec);
+                            self.large_set_vals.insert(ec);
+                        } else if card > 1024 {
+                            self.large_set_vals.insert(ec);
+                        }
+                    }
+                    self.walk_expr(&args[0]);
+                    self.walk_expr(&args[1]);
+                }
+                ExprKind::Builtin(Builtin::Keys, args) => {
+                    if let Some((kc, _)) = self.map_kv_canon(args[0].ty) {
+                        self.map_to_set.push((kc, kc));
+                    }
+                    self.walk_expr(&args[0]);
+                }
+                ExprKind::Builtin(Builtin::UnionAll, args) => {
+                    if let (Some(src), Some(dst)) =
+                        (self.set_elem_canon(args[0].ty), self.set_elem_canon(e.ty))
+                    {
+                        self.set_to_set.push((src, dst));
+                        self.set_unions.insert(dst);
+                    }
+                    self.walk_expr(&args[0]);
+                }
+                ExprKind::SetOf { binders, filter, value } => {
+                    let out_ec = self.set_elem_canon(e.ty);
+                    if binders.len() == 1 {
+                        match &binders[0].1 {
+                            Domain::Type(ty) => {
+                                let c = type_card_range(
+                                    self.p,
+                                    self.const_ints,
+                                    self.assumed,
+                                    *ty,
+                                    true,
+                                );
+                                if let Some(ec) = out_ec {
+                                    if !c.fits_i64() {
+                                        self.overflow_sets.insert(ec);
+                                        self.large_set_vals.insert(ec);
+                                    } else if c.max > 1024 {
+                                        self.large_set_vals.insert(ec);
+                                    }
+                                }
+                            }
+                            Domain::Set(s) => {
+                                if let (Some(src), Some(dst)) = (self.set_elem_canon(s.ty), out_ec)
+                                {
+                                    self.set_to_set.push((src, dst));
+                                }
+                                self.walk_expr(s);
+                            }
+                            Domain::Seq(s) => self.walk_expr(s),
+                        }
+                    } else if binders.len() >= 2 {
+                        let prod = binders.iter().fold(1u128, |acc, (_, d)| {
+                            acc.saturating_mul(domain_card_upper(
+                                self.p,
+                                self.const_ints,
+                                self.assumed,
+                                d,
+                            ))
+                            .min(I64_CARD_CAP)
+                        });
+                        if let Some(ec) = out_ec {
+                            if prod >= I64_CARD_CAP {
+                                self.overflow_sets.insert(ec);
+                                self.large_set_vals.insert(ec);
+                            } else if prod > 1024 {
+                                self.large_set_vals.insert(ec);
+                            }
+                        }
+                        for (_, d) in binders {
+                            if let Domain::Set(s) | Domain::Seq(s) = d {
+                                self.walk_expr(s);
+                            }
+                        }
+                    }
+                    if let Some(f) = filter {
+                        self.walk_expr(f);
+                    }
+                    self.walk_expr(value);
+                }
+                ExprKind::MapOf { domain, value, .. } => {
+                    let out_kc = self.map_kv_canon(e.ty).map(|(kc, _)| kc);
+                    match domain.as_ref() {
+                        Domain::Type(ty) => {
+                            let c =
+                                type_card_range(self.p, self.const_ints, self.assumed, *ty, true);
+                            if let Some(kc) = out_kc {
+                                if !c.fits_i64() {
+                                    self.overflow_maps.insert(kc);
+                                    self.large_map_vals.insert(kc);
+                                } else if c.max > 1024 {
+                                    self.large_map_vals.insert(kc);
+                                }
+                            }
+                        }
+                        Domain::Set(s) => {
+                            if let (Some(src), Some(dst)) = (self.set_elem_canon(s.ty), out_kc) {
+                                self.set_to_map.push((src, dst));
+                            }
+                            self.walk_expr(s);
+                        }
+                        Domain::Seq(s) => self.walk_expr(s),
+                    }
+                    self.walk_expr(value);
+                }
+                ExprKind::Quant { binders, body, .. } => {
+                    for (_, d) in binders {
+                        if let Domain::Set(s) | Domain::Seq(s) = d {
+                            self.walk_domain_expr(s);
+                        }
+                    }
+                    self.walk_expr(body);
+                }
+                ExprKind::Choose { domain, body, .. } => {
+                    if let Domain::Set(s) | Domain::Seq(s) = domain.as_ref() {
+                        self.walk_domain_expr(s);
+                    }
+                    self.walk_expr(body);
+                }
+                ExprKind::SeqOf { binders, filter, value } => {
+                    for (_, d) in binders {
+                        if let Domain::Set(s) | Domain::Seq(s) = d {
+                            self.walk_domain_expr(s);
+                        }
+                    }
+                    if let Some(f) = filter {
+                        self.walk_expr(f);
+                    }
+                    self.walk_expr(value);
+                }
+                ExprKind::SumOf { binders, value } => {
+                    for (_, d) in binders {
+                        if let Domain::Set(s) | Domain::Seq(s) = d {
+                            self.walk_domain_expr(s);
+                        }
+                    }
+                    self.walk_expr(value);
+                }
+                ExprKind::Update { base, updates } => {
+                    self.walk_expr(base);
+                    for (path, v) in updates {
+                        let mut cur_ty = base.ty;
+                        for step in path {
+                            match step {
+                                PathStep::Field(fi) => {
+                                    if let Type::Def(tid) = self.p.tys[cur_ty.index()]
+                                        && let TypeDefKind::Struct(fields) =
+                                            &self.p.types[tid.index()].kind
+                                        && let Some(f) = fields.get(*fi as usize)
+                                    {
+                                        cur_ty = f.ty;
+                                    }
+                                }
+                                PathStep::Component(ci) => {
+                                    if let Type::Tuple(ts) = &self.p.tys[cur_ty.index()]
+                                        && let Some(&ct) = ts.get(*ci as usize)
+                                    {
+                                        cur_ty = ct;
+                                    }
+                                }
+                                PathStep::Index(i) => {
+                                    self.walk_expr(i);
+                                    if let Type::Map(kt, vt) = self.p.tys[cur_ty.index()] {
+                                        self.map_updates.insert(self.canon(kt));
+                                        cur_ty = vt;
+                                    } else if let Type::Seq(vt) = self.p.tys[cur_ty.index()] {
+                                        cur_ty = vt;
+                                    }
+                                }
+                            }
+                        }
+                        self.walk_expr(v);
+                    }
+                }
+                ExprKind::Bool(_)
+                | ExprKind::Int(_)
+                | ExprKind::BitVec(_)
+                | ExprKind::Float(_)
+                | ExprKind::Rational(_)
+                | ExprKind::Char(_)
+                | ExprKind::Str(_)
+                | ExprKind::Atom(..)
+                | ExprKind::Const(_)
+                | ExprKind::Local(_) => {}
+                ExprKind::Field(x, _) | ExprKind::Component(x, _) | ExprKind::Unary(_, x) => {
+                    self.walk_expr(x);
+                }
+                ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+                    self.walk_expr(a);
+                    self.walk_expr(b);
+                }
+                ExprKind::Builtin(_, xs)
+                | ExprKind::Call(_, xs)
+                | ExprKind::Enabled(_, xs)
+                | ExprKind::Struct(_, xs)
+                | ExprKind::Ctor(_, _, xs)
+                | ExprKind::Tuple(xs)
+                | ExprKind::Set(xs)
+                | ExprKind::Seq(xs) => {
+                    for x in xs {
+                        self.walk_expr(x);
+                    }
+                }
+                ExprKind::Map(ps) => {
+                    for (k, v) in ps {
+                        self.walk_expr(k);
+                        self.walk_expr(v);
+                    }
+                }
+                ExprKind::If { cond, then, otherwise } => {
+                    self.walk_expr(cond);
+                    self.walk_expr(then);
+                    self.walk_expr(otherwise);
+                }
+                ExprKind::Match { scrutinee, arms } => {
+                    self.walk_expr(scrutinee);
+                    for (_, b) in arms {
+                        self.walk_expr(b);
+                    }
+                }
+                ExprKind::Let { value, body, .. } => {
+                    self.walk_expr(value);
+                    self.walk_expr(body);
+                }
+            }
+        }
+
+        fn walk_step(&mut self, step: &Step) {
+            match step {
+                Step::Stop => {}
+                Step::Yield(e) | Step::Random { outcome: e, .. } => self.walk_expr(e),
+                Step::Let { value, then, .. } => {
+                    self.walk_expr(value);
+                    self.walk_step(then);
+                }
+                Step::OneOf { domain, then, .. } => {
+                    if let Domain::Set(s) | Domain::Seq(s) = domain {
+                        self.walk_domain_expr(s);
+                    }
+                    self.walk_step(then);
+                }
+                Step::Any(bs) => {
+                    for b in bs {
+                        self.walk_step(b);
+                    }
+                }
+                Step::If { cond, then, otherwise } => {
+                    self.walk_expr(cond);
+                    self.walk_step(then);
+                    self.walk_step(otherwise);
+                }
+                Step::Match { scrutinee, arms } => {
+                    self.walk_expr(scrutinee);
+                    for (_, s) in arms {
+                        self.walk_step(s);
+                    }
+                }
+                Step::Bind { args, then, .. } => {
+                    for a in args {
+                        self.walk_expr(a);
+                    }
+                    self.walk_step(then);
+                }
+            }
+        }
+    }
+
+    let mut c = Collector {
+        p,
+        const_ints,
+        assumed,
+        canon_tys,
+        large_set_vals: FxHashSet::default(),
+        large_map_vals: FxHashSet::default(),
+        overflow_sets: FxHashSet::default(),
+        overflow_maps: FxHashSet::default(),
+        set_unions: FxHashSet::default(),
+        map_updates: FxHashSet::default(),
+        set_to_set: Vec::new(),
+        set_to_map: Vec::new(),
+        map_to_set: Vec::new(),
+    };
+    for konst in &p.consts {
+        if let Some(v) = &konst.value {
+            c.walk_expr(v);
+        }
+    }
+    for f in &p.fns {
+        c.walk_expr(&f.body);
+    }
+    for a in &p.actions {
+        c.walk_step(&a.body);
+    }
+
+    loop {
+        let mut changed = false;
+        for &(src, dst) in &c.set_to_set {
+            if c.large_set_vals.contains(&src) {
+                changed |= c.large_set_vals.insert(dst);
+            }
+            if c.overflow_sets.contains(&src) {
+                changed |= c.overflow_sets.insert(dst);
+            }
+        }
+        for &(src, dst) in &c.set_to_map {
+            if c.large_set_vals.contains(&src) {
+                changed |= c.large_map_vals.insert(dst);
+            }
+            if c.overflow_sets.contains(&src) {
+                changed |= c.overflow_maps.insert(dst);
+            }
+        }
+        for &(src, dst) in &c.map_to_set {
+            if c.large_map_vals.contains(&src) {
+                changed |= c.large_set_vals.insert(dst);
+            }
+            if c.overflow_maps.contains(&src) {
+                changed |= c.overflow_sets.insert(dst);
+            }
+        }
+        for &s in &c.set_unions {
+            if c.large_set_vals.contains(&s) {
+                changed |= c.overflow_sets.insert(s);
+            }
+        }
+        for &k in &c.map_updates {
+            if c.large_map_vals.contains(&k) {
+                changed |= c.overflow_maps.insert(k);
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    OverflowableCollections { sets: c.overflow_sets, maps: c.overflow_maps }
 }
 
 fn is_arith_range_len(p: &Program, e: &Expr, depth: usize) -> bool {
