@@ -402,9 +402,9 @@ Boolean branches, calls and loops over workers or ordered groups.
 It allows the two views to disagree on earlier tests. The deciding
 test itself must still agree by the ordinary witness rule.
 
-This saves workers only for a successful existential or a failed
-universal. A full traversal, fault or gap keeps the old bound, as
-does any test whose totality is unknown.
+This saves workers for a successful existential or a failed
+universal. A full traversal keeps the old bound, as does any
+test whose totality is unknown.
 
 ### Stopping early on a computed list
 
@@ -433,6 +433,22 @@ This check runs at each operation. An intermediate underflow can
 survive even if later terms would cancel it. The `prove-cutoff`
 control makes the first candidate underflow while the second would
 succeed. The shorter bound is unavailable in that case.
+
+### The witness for a fault inside a loop
+
+A guard such as the one in [bands](controls/bands.spock) might
+require different workers to rule out each of several clearances.
+If the loop stops with a fault, must the proof also keep all
+those workers to rule out an earlier successful clearance?
+
+When Lean has proved totality in the smaller view, it suffices
+to keep the witnesses for the stopping test itself. In every
+related view keeping them, the test must agree with the original
+result at that member. Since it returns a Boolean in that view,
+the original result there cannot be a fault, gap or non-Boolean.
+The argument needs the witnesses even for this contradiction.
+It does not assume that arbitrary original environments are typed.
+The domain is still checked separately before any iteration.
 
 ### Maps indexed by a fixed enumeration
 
