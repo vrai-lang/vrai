@@ -97,6 +97,7 @@ private theorem derive
           children ax right hd (hint := operandHint l) (safeHint l)
         first
         | refine ⟨.lt tb ta,?_,comparisonResult .gt pa pb⟩
+        | refine ⟨.negate (.lt ta tb),?_,comparisonResult .ge pa pb⟩
         | refine ⟨.quot ta tb,?_,(divRemResult pa pb).1⟩
         | refine ⟨.rem ta tb,?_,(divRemResult pa pb).2⟩
         | refine ⟨.conj ta tb,?_,(shortCircuitResult pa pb).1⟩

@@ -4,6 +4,7 @@
       "B1.V1.Receiver.Extension.comparisonResult",
       "B1.V1.Receiver.Extension.coreDerives",
       "B1.V1.Receiver.Extension.divRemResult",
+      "B1.V1.Receiver.Extension.notLess",
       "B1.V1.Receiver.Extension.quotient",
       "B1.V1.Receiver.Extension.remainder",
       "B1.V1.Receiver.Extension.room",
@@ -160,6 +161,10 @@
     "Controls": [
       "B1.V1.Actions.Rules.Controls.admitted",
       "B1.V1.Actions.Rules.Controls.agrees",
+      "B1.V1.Actions.Rules.Controls.atLeastGuard_below",
+      "B1.V1.Actions.Rules.Controls.atLeastGuard_equal",
+      "B1.V1.Actions.Rules.Controls.atLeastGuard_fault",
+      "B1.V1.Actions.Rules.Controls.atLeastGuard_translates",
       "B1.V1.Actions.Rules.Controls.beside",
       "B1.V1.Actions.Rules.Controls.calm_refused",
       "B1.V1.Actions.Rules.Controls.comparison_admitted",
