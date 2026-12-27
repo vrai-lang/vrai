@@ -193,6 +193,21 @@ def boundedWidth (b : Bool) (w : Wd) (cap : Nat) : Wd :=
 def widFixed (b : Bool) (Γ : List Sh) (vs : List V) (body : Sh → Option Wd) : Option Wd :=
   (fixedChoice Γ vs).bind fun s => (body s).map fun w => fixedWidth b w vs.length
 
+/-- Keep the ordinary check when possible. Only retry the true arm if
+the condition supplies a tighter interval for a local. -/
+def underGuard (Γ : List Sh) (c : Core) (check : List Sh → Option Wd) : Option Wd :=
+  match check Γ with
+  | some w => some w
+  | none => (Guard.branch Γ c).bind check
+
+theorem underGuard_some {Γ c check w} (h : underGuard Γ c check = some w) :
+    check Γ = some w ∨ ∃ Δ, Guard.branch Γ c = some Δ ∧ check Δ = some w := by
+  unfold underGuard at h
+  split at h
+  · cases h
+    exact .inl (by assumption)
+  · exact .inr (Option.bind_eq_some_iff.mp h)
+
 def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
   | 0, _, _ => none
   | n + 1, Γ, e => match e with
@@ -212,7 +227,7 @@ def wid (fs : List Core) : Nat → List Sh → Core → Option Wd
         | _ => none
       | _ => none
     | .op .not [a] => (wid fs n Γ a).map fun w => ⟨w.f, w.t, w.x⟩
-    | .ite c a b => match wid fs n Γ c, wid fs n Γ a, wid fs n Γ b with
+    | .ite c a b => match wid fs n Γ c, underGuard Γ c (fun Δ => wid fs n Δ a), wid fs n Γ b with
       | some c, some a, some b => some (widIte c a b)
       | _, _, _ => none
     | .all (.lit (.list vs)) b => widFixed true Γ vs fun s => wid fs n (s :: Γ) b
@@ -572,12 +587,23 @@ private theorem quant_seen (b : Bool) {n Γ d body w w' k}
         obtain ⟨_, _, vx, _⟩ := members is env' W R
         exact absurd ((vx.1 rfl).2 x mx) ok
 
-theorem ite_seen {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc) (ha : Shows P N Γ n a wa) (hb : Shows P N Γ n b wb) :
+private theorem guarded_seen {n Γ c a wa}
+    (ha : Shows P N Γ n a wa ∨ ∃ Δ, Guard.branch Γ c = some Δ ∧ Shows P N Δ n a wa)
+    {k env} (le : n ≤ k) (yes : eval (P N) k env (fill N c) = .ok (.bool true)) :
+    Seen N Γ env (wa.lim (eval (P N) k env (fill N a))) fun is env' =>
+      SameR (Rel N is .bool) (eval (P N) k env (fill N a)) (eval (P is.length) k env' (fill is.length a)) := by
+  rcases ha with h | ⟨Δ, cond, h⟩
+  · exact h k le env
+  obtain ⟨m, js, e, len, keep⟩ := h k le env
+  exact ⟨m, js, e, len, fun is W sub env' R => keep is W sub env' (Guard.sound cond yes R)⟩
+
+theorem ite_seen {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc)
+    (ha : Shows P N Γ n a wa ∨ ∃ Δ, Guard.branch Γ c = some Δ ∧ Shows P N Δ n a wa)
+    (hb : Shows P N Γ n b wb) :
     Shows P N Γ (n + 1) (.ite c a b) (widIte wc wa wb) := by
   intro k le env
   obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
   have hc := hc k (by omega) env
-  have ha := ha k (by omega) env
   have hb := hb k (by omega) env
   have step : ∀ M e, eval (P M) (k + 1) e (fill M (.ite c a b)) =
       onBool (eval (P M) k e (fill M c)) (fun _ => eval (P M) k e (fill M a)) (fun _ => eval (P M) k e (fill M b)) .fault .gap :=
@@ -585,6 +611,7 @@ theorem ite_seen {n Γ c a b wc wa wb} (hc : Shows P N Γ n c wc) (ha : Shows P 
   simp only [step]
   rcases three (eval (P N) k env (fill N c)) with e | e | ⟨x, y⟩
   · rw [e] at hc ⊢
+    have ha := guarded_seen ha (by omega) e
     refine (hc.both ha fun is env' W R s s' => ?_).mono (lim_ite_true _) fun _ _ _ _ h => h
     simp only [same_bool s, onBool]
     exact s'
@@ -863,7 +890,11 @@ theorem wid_seen (T : Text P fs) : ∀ {n Γ e w}, wid fs n Γ e = some w → Sh
       obtain ⟨b, rfl, rfl⟩ := r
       exact ⟨!b, rfl, rfl⟩
     · split at h <;> cases h
-      exact ite_seen (wid_seen T (by assumption)) (wid_seen T (by assumption)) (wid_seen T (by assumption))
+      rename_i check guard other
+      refine ite_seen (wid_seen T check) ?_ (wid_seen T other)
+      rcases underGuard_some guard with plain | ⟨Δ, cond, narrowed⟩
+      · exact .inl (wid_seen T plain)
+      · exact .inr ⟨Δ, cond, wid_seen T narrowed⟩
     · obtain ⟨s, choice, h⟩ := Option.bind_eq_some_iff.mp h
       obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp h
       intro k le env

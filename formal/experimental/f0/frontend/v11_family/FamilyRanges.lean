@@ -69,4 +69,73 @@ theorem agree {N is n Γ inc a b s cap env env' k} {p q : Prog}
 
 end Interval
 
+namespace Guard
+
+/-- A test excludes one endpoint of an integer local. The remaining
+interval can be empty, in which case no related environment takes it. -/
+def exclude (z : Int) : List Sh → Nat → Option (List Sh)
+  | .range lo hi :: Γ, 0 =>
+    if z = lo then some (.range (lo + 1) hi :: Γ)
+    else if z = hi then some (.range lo (hi - 1) :: Γ)
+    else none
+  | s :: Γ, i+1 => (exclude z Γ i).map (s :: ·)
+  | _, _ => none
+
+def branch (Γ : List Sh) : Core → Option (List Sh)
+  | .op .ne [.var i, .lit (.int z)] => exclude z Γ i
+  | _ => none
+
+private theorem entry {lo hi v} :
+    v ∈ rangeEntries lo hi ↔ ∃ z : Int, lo ≤ z ∧ z ≤ hi ∧ v = .int z := by
+  simp only [rangeEntries, rangeSet, ite_true, List.mem_map, List.mem_range, Int.ofNat_eq_natCast]
+  constructor
+  · rintro ⟨i, h, rfl⟩
+    exact ⟨_, by omega, by omega, rfl⟩
+  · rintro ⟨z, hl, hu, rfl⟩
+    exact ⟨(z - lo).toNat, by omega, by congr 1; omega⟩
+
+private theorem exclude_rel {N is z} : ∀ {Γ i Δ env env'},
+    exclude z Γ i = some Δ → nth env i ≠ some (.int z) →
+    RelAll N is Γ env env' → RelAll N is Δ env env'
+  | [], _, _, _, _, h, _, _ => by cases h
+  | s :: Γ, 0, _, _, _, h, ne, r => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, rel, rest⟩ := r
+    cases s <;> try cases h
+    obtain ⟨rfl, m⟩ := rel
+    obtain ⟨x, lo, hi, rfl⟩ := entry.mp m
+    have diff : x ≠ z := by rintro rfl; exact ne rfl
+    simp only [exclude] at h
+    split at h
+    · cases h
+      exact ⟨_, _, _, _, rfl, rfl, ⟨rfl, entry.mpr ⟨x, by omega, hi, rfl⟩⟩, rest⟩
+    · split at h <;> cases h
+      exact ⟨_, _, _, _, rfl, rfl, ⟨rfl, entry.mpr ⟨x, lo, by omega, rfl⟩⟩, rest⟩
+  | s :: Γ, i+1, _, _, _, h, ne, r => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, rel, rest⟩ := r
+    simp only [exclude] at h
+    obtain ⟨Δ, check, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_, _, _, _, rfl, rfl, rel, exclude_rel check (show nth vs i ≠ _ from ne) rest⟩
+
+theorem sound {p N is k env env' c Γ Δ} (h : branch Γ c = some Δ)
+    (yes : eval p k env (fill N c) = .ok (.bool true))
+    (r : RelAll N is Γ env env') : RelAll N is Δ env env' := by
+  unfold branch at h
+  split at h <;> try cases h
+  rename_i i z
+  apply exclude_rel h _ r
+  intro eq
+  match k with
+  | 0 | 1 => cases yes
+  | k + 2 =>
+    have val : eval p (k + 1) env (fill N (.var i)) = .ok (.int z) := by
+      simp only [evalAt, evalStep, fill, evLocal, eq]
+    change (evals (eval p (k + 1) env) [fill N (.var i), fill N (.lit (.int z))]).bind
+      (apply .ne) = _ at yes
+    rw [evals_cons, val] at yes
+    change Res.ok (V.bool (! (V.int z).same (.int z))) = .ok (.bool true) at yes
+    rw [same_iff.mpr rfl] at yes
+    cases yes
+
+end Guard
+
 end F0.V11.Family
