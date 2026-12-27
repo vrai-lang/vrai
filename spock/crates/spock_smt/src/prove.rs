@@ -2236,14 +2236,14 @@ fn check_restarting<'t>(
         options.timeout.clamp(Duration::from_millis(1), Duration::from_secs(1))
     };
     let mut disputed = false;
-    let mut checked = |session: &mut Session, setup: &str, preamble: &str| {
-        let result = put(session, setup, &task.body, preamble);
+    let mut checked = |session: &mut Session, setup: &str, body: &str, preamble: &str| {
+        let result = put(session, setup, body, preamble);
         // Either encoding can return SAT for a model that violates a
         // premise or the negated goal. Check every search witness, even
         // when the length expression has no direct field we can sample.
         if matches!(result, Ok(CheckSat::Sat))
             && search.is_some()
-            && !model_confirms(session, assumptions, &task.body)
+            && !model_confirms(session, assumptions, body)
         {
             disputed = true;
             return Ok(CheckSat::Unknown("sequence search witness did not validate".into()));
@@ -2256,11 +2256,23 @@ fn check_restarting<'t>(
     };
     let mut native = search;
     let mut full = |session: &mut Session, setup: &str| {
-        let result = checked(session, setup, &enc.preamble);
+        let result = checked(session, setup, &task.body, &enc.preamble);
         if matches!(result, Ok(CheckSat::Unknown(_)))
             && let Some(alt) = native.take()
         {
-            return checked(session, &slice(0, budget), alt);
+            // A quantified goal can stay unevaluated even in a SAT model.
+            // Try a fresh witness in a separate session. Only validated SAT
+            // transfers. Keep the ordinary native retry on any other result.
+            if !enc.has_abstract_model()
+                && let Some(query) = indexed_violation(task)
+                && let Ok(mut trial) =
+                    Session::start(options.solver, options.timeout, options.dump_smt)
+                && let Ok(CheckSat::Sat) = checked(&mut trial, &slice(0, budget), &query, alt)
+            {
+                *session = trial;
+                return Ok(CheckSat::Sat);
+            }
+            return checked(session, &slice(0, budget), &task.body, alt);
         }
         result
     };
@@ -2301,6 +2313,48 @@ fn model_confirms(session: &mut Session, assumptions: &str, body: &str) -> bool 
     claim.push(')');
     matches!(session.get_values(&[claim]).as_deref(),
         Ok([Sexp::Atom(answer)]) if answer == "true")
+}
+
+/// A counterexample to a universal can name the violating integer. Keep
+/// every guard in the body. Only descend through positive positions in
+/// the goal, so falsifying the instance implies falsifying the goal.
+fn indexed_violation(task: &VcTask) -> Option<String> {
+    use crate::decode::format_sexp;
+    use Sexp::{Atom, List};
+
+    const INDEX: &str = "spock_counterexample_index";
+    fn instantiate(term: &mut Sexp) -> bool {
+        let List(parts) = term else { return false };
+        match parts.as_mut_slice() {
+            [Atom(op), args @ ..] if op == "and" || op == "or" => args.iter_mut().any(instantiate),
+            [Atom(op), List(vars), _] if op == "forall" => {
+                let [List(var)] = vars.as_mut_slice() else { return false };
+                let [Atom(_), Atom(sort)] = var.as_mut_slice() else { return false };
+                if sort != "Int" {
+                    return false;
+                }
+                *op = "let".into();
+                *sort = INDEX.into();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    if task.kind != ObligationKind::StepInductive || task.body.contains(INDEX) {
+        return None;
+    }
+    let (prefix, last) = task.body.strip_suffix('\n')?.rsplit_once('\n')?;
+    let goal = last.strip_prefix("(assert (not ")?.strip_suffix("))")?;
+    if !goal.contains("(forall ") {
+        return None;
+    }
+    // Quoted symbols can lose their spelling in the response parser.
+    let (mut term, rest) = parse_one(goal).ok()?;
+    if !rest.is_empty() || format_sexp(&term) != goal || !instantiate(&mut term) {
+        return None;
+    }
+    Some(format!("{prefix}\n(declare-const {INDEX} Int)\n(assert (not {}))\n", format_sexp(&term)))
 }
 
 /// The final assertion of an action evaluation check is the negated

@@ -56,6 +56,54 @@ fn proves_simple_allocator_without_proof_script() {
 }
 
 #[test]
+fn a_later_position_can_refute_a_quantified_sequence_invariant() {
+    let source = r#"
+fn has(xs: Seq<Int>, value: Int) -> Bool {
+    exists i in 0..xs.len() { xs[i] == value }
+}
+struct State { values: Seq<Int>, check_all: Bool }
+impl State {
+    action init() -> State { State { values: [7, 7, 2], check_all: false } }
+    action check(self) -> State {
+        require !self.check_all && self.values.len() >= 3;
+        require has(self.values, 2);
+        Self { ..self, check_all: true }
+    }
+    fn valid(self) -> Bool {
+        !self.check_all || all i in 0..self.values.len() { i < 2 || !has(self.values, i) }
+    }
+    fn outside(self) -> Bool {
+        !self.check_all || all i in 0..self.values.len() { i < self.values.len() }
+    }
+}
+model bad {
+    init = State::init;
+    next = State::check;
+    invariants = [State::valid];
+    deadlock = false;
+}
+model good { ..bad; invariants = [State::outside]; }
+"#;
+    let options = ProveOptions { no_cache: true, ..Default::default() };
+    let program = load_inline(source, Some("bad"));
+    let report = prove(&program, &options);
+    assert!(
+        matches!(&report.outcome, ProveOutcome::Failed { failures }
+            if failures.iter().any(|f| f.kind == ObligationKind::StepInductive
+                && f.label.contains("State::valid")
+                && f.cti.pre.is_some() && f.cti.post.is_some())),
+        "{report:?}"
+    );
+    let symbolic = check_symbolic(&program, &SymbolicOptions { depth: 1, ..Default::default() });
+    assert!(
+        matches!(&symbolic.outcome, SymbolicOutcome::InvariantViolated { trace, .. } if trace.len() == 2),
+        "{symbolic:?}"
+    );
+    let valid = prove(&load_inline(source, Some("good")), &options);
+    assert_eq!(valid.outcome, ProveOutcome::Proved, "{valid:?}");
+}
+
+#[test]
 fn short_sequence_products_still_refute_properties_and_report_overflow() {
     let source = r#"
 const FACTOR: Int;
