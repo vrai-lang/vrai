@@ -734,6 +734,10 @@ trimming trailing fractional zeros before checking the scale. Zero needs
 no power of ten. A nonzero value must fit the intermediate integer format
 and reduce to a signed 64-bit numerator and positive 64-bit denominator.
 
+When matching a `Rational`, an integer pattern denotes that integer over
+one. For example, `-1` matches `Rational::new(-2, 2)` and `0` does not
+match `Rational::new(1, 2)`. The reader compares normalized values directly.
+
 The experimental reader uses the normalized numerator and positive
 denominator for rational methods. As in Spock's `Rational::round`, a tie
 rounds away from zero. Comparing the magnitude of the remainder with the

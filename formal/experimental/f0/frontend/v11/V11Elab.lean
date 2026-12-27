@@ -544,6 +544,10 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
     | .wild => pure (.plain .wild, [])
     | .bool b => match t with | .bool => pure (.plain (.lit (.bool b)), []) | _ => no "pattern type" s
     | .int z => match t with
+      | .rat => do
+        -- Spock lowers an integer pattern on a Rational to the exact value z/1.
+        let .ok v := ratMk z 1 | no "pattern literal" s
+        pure (.plain (.lit v), [])
       | .bits sg w => do
         let .ok v := fit sg w z | no "literal" s
         pure (.plain (.lit v), [])
