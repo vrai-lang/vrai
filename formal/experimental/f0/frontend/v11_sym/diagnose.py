@@ -151,6 +151,60 @@ def counters(paths: dict[str, Path]) -> str:
     return "counters\tbounds proved, excess service, excess issue and missing ticket refused"
 
 
+def slot_values(paths: dict[str, Path]) -> str:
+    """Check a constructor with a bounded integer payload and a fault in that same expression."""
+    row = dict(entry=str((HERE / "controls/slot_values.spock").relative_to(prove["ROOT"])), adds="-", model="bounded",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"bounded payload: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "overflow"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "overflow", [])
+    need((found["phase"], found["obligation"]) == ("step", "result faults"), f"overflowing payload: {found}")
+    return "slot values\tbounded payload proved, overflow refused"
+
+
+def sequence_frame(paths: dict[str, Path]) -> str:
+    """Preserve the quantified predicate only across the unrelated write."""
+    row = dict(entry=str((HERE / "controls/sequence_frame.spock").relative_to(prove["ROOT"])), adds="-",
+               model="unchanged", exclusions="-", constraints="-", states="-", hint="-", options="seq=8", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"unchanged sequence: {record['detail']}")
+    changed = prove["Model"]({**row, "model": "changed"}, paths)
+    changed.graph("graph.json")
+    found = refused(changed, "graph.json", "changed", [])
+    need(found["phase"] == "step" and found["lost"] is not None, f"changed sequence: {found}")
+
+    # Same function number in a different program. The weaker predicate
+    # survives the write of None, but cannot establish the source assertion.
+    text = (prove["ROOT"] / row["entry"]).read_text()
+    out = paths["out"] / "weaker"
+    out.mkdir()
+    weak_model = prove["Model"](changed.row, {**paths, "out": out})
+    weak_model.graph("graph.json")
+    weak_model.source("weak", text.replace("None => false", "None => true"))
+    found = refused(weak_model, "weak.json", "changed", [])
+    need(found["phase"] == "own" and "does not follow" in found["obligation"],
+         f"weaker sequence predicate: {found}")
+    return "sequence frame\tunrelated write proved, invalid write and weaker predicate refused"
+
+
+def split_assertion(paths: dict[str, Path]) -> str:
+    """Preserve both the length condition and the quantified payload check."""
+    row = dict(entry=str((HERE / "controls/split_assertion.spock").relative_to(prove["ROOT"])), adds="-",
+               model="retained", exclusions="-", constraints="-", states="-", hint="-", options="seq=8", each="8")
+    retained = prove["Model"](row, paths)
+    record = retained.attempt()
+    need(record["outcome"] == "safe", f"split assertion: {record['detail']}")
+    need(not (retained.dir / "cert.json.failure").exists(), "stale failure for proved assertion")
+    for name in ("cleared", "corrupted"):
+        model = prove["Model"]({**row, "model": name}, paths)
+        model.graph("graph.json")
+        found = refused(model, "graph.json", name, [])
+        need(found["phase"] == "step", f"{name}: {found}")
+    return "split assertion\tboth parts preserved, empty history and absent payload refused"
+
+
 def switches(paths: dict[str, Path]) -> str:
     """Independent map entries must still give the right whole state in every branch."""
     row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
@@ -233,6 +287,9 @@ def main() -> None:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
+    lines.append(slot_values(paths))
+    lines.append(sequence_frame(paths))
+    lines.append(split_assertion(paths))
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))

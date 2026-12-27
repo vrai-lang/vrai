@@ -1129,6 +1129,12 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
+  -- A skipped Boolean operand completes successfully in the evaluated arm's type.
+  -- The internal qualifier cannot be shadowed by a source binding.
+  | ["?", "success"], [.mk (.bool b) _] => match hint with
+    | some (.opt .bool) => pure (mkCon 1 [.lit (.bool b)], .opt .bool)
+    | some (.res .bool u) => pure (mkCon 0 [.lit (.bool b)], .res .bool u)
+    | _ => no "Boolean try operand" s
   | ["?", "Err"], [e] => failure e
   | ["Option", "Some"], [e] => do
     -- Spock infers this qualified form from the payload only.
@@ -1211,17 +1217,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | _ => no "callback" s
   | _ => no "callback" s
 
-/-- Evaluating it gives a value and never a fault. So nobody can tell whether it was evaluated. -/
-def faultless : Nat → Core → Bool
-  | 0, _ => false
-  | n + 1, c => match c with
-    | .lit _ | .var _ => true
-    | .op (.proj _) [c] => faultless n c
-    | .con _ cs => cs.all (faultless n)
-    | _ => false
-
-/-- `c` is the receiver, of type `t`. In `unwrap_or(d)` Rust evaluates `d` only if it is needed, and no document
-says so. The two orders differ only if `d` can fault, and such a default is refused. -/
+/-- As in Spock's lower/hofs.rs, the None and Err arms of unwrap_or bind no locals.
+Check the default in the caller's scope and evaluate it only in that arm. -/
 def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (name : String) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let decided := fun (t : Ty) => !anyIn (fun | .never => true | _ => false) depth t
@@ -1229,10 +1226,6 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
   let cases := fun (first second : Pat × Core) (u : Ty) => do
     unless decided u do no "a type that nothing decides" s
     pure (Core.match_ c [(first.1, none, first.2), (second.1, none, second.2)], u)
-  let default_ := fun (u : Ty) (d : Expr) => do
-    let d ← r.check ls u d
-    unless faultless depth d do no "a default that can fault" s
-    pure d
   let nothing := Core.lit (.con 0 [])
   let none_ := Pat.con 0 []
   let some_ := Pat.con 1 [.bind]
@@ -1243,7 +1236,7 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
   match t, name, args with
   | .opt _, "is_none", [] => cases (none_, truth true) (some_, truth false) .bool
   | .opt _, "is_some", [] => cases (none_, truth false) (some_, truth true) .bool
-  | .opt u, "unwrap_or", [d] => cases (none_, ← default_ u d) (some_, .var 0) u
+  | .opt u, "unwrap_or", [d] => cases (none_, ← r.check ls u d) (some_, .var 0) u
   | .opt u, "map", [f] => do
     let (y, v) ← r.callback env ls u none f
     cases (none_, nothing) (some_, .con 1 [y]) (.opt v)
@@ -1255,7 +1248,7 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
     cases (none_, nothing) (some_, .ite y (same 1) nothing) t
   | .res _ _, "is_ok", [] => cases (ok, truth true) (error, truth false) .bool
   | .res _ _, "is_err", [] => cases (ok, truth false) (error, truth true) .bool
-  | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← default_ u d) u
+  | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← r.check ls u d) u
   | .res u e, "map", [f] => do
     let (y, v) ← r.callback env ls u none f
     cases (ok, .con 0 [y]) (error, same 1) (.res v e)
@@ -1826,19 +1819,66 @@ def parameters (env : Env) (c : Callable) : M Locals := do
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
   pure (bindAll (self ++ ps) [])
 
-/- Follow only the operand that runs first. A later operand might never
-run, or an earlier one might fault. Leave those cases for refusal. -/
+/-- Keep each guard inside the scrutinee of the generated match. For example,
+`a && b?` matches on `if a { b } else { success(false) }`. The evaluated arm
+comes first so the skipped arm learns the wrapper and error type from it. -/
+private def guardedTry : Nat → Expr → Option Expr
+  | 0, _ => none
+  | _ + 1, .mk (.try_ e) _ => some e
+  | n + 1, .mk (.binary op a b) s => do
+    let (test, skipped) ← match op with
+      | .and => some (a, false)
+      | .or => some (Expr.mk (.unary .not a) s, true)
+      | .implies => some (a, true)
+      | _ => none
+    let rhs ← guardedTry n b
+    let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
+    let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
+    return .mk (.if_ test (.mk [] rhs s) (some done)) s
+  | _, _ => none
+
+/- Follow the first operand. Only descend on the right when guardedTry
+can preserve every preceding test and its short-circuit result. -/
 private def leadingTry : Nat → Expr → Option (Expr × Expr)
   | 0, _ => none
   | n + 1, .mk k s => do
     match k with
     | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
-    | .binary op a b =>
+    | .tuple (a :: rest) =>
       let (e, a) ← leadingTry n a
-      return (e, .mk (.binary op a b) s)
+      return (e, .mk (.tuple (a :: rest)) s)
+    | .seq (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.seq (a :: rest)) s)
+    | .set (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.set (a :: rest)) s)
+    | .map ((key, value) :: rest) =>
+      let (e, key) ← leadingTry n key
+      return (e, .mk (.map ((key, value) :: rest)) s)
+    | .range lo hi inclusive =>
+      let (e, lo) ← leadingTry n lo
+      return (e, .mk (.range lo hi inclusive) s)
+    | .binary op a b =>
+      if let some (e, lhs) := leadingTry n a then
+        return (e, .mk (.binary op lhs b) s)
+      let e ← guardedTry (n + 1) (.mk k s)
+      return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
     | .unary op a =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.unary op a) s)
+    | .method a m args =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.method a m args) s)
+    | .field a f =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.field a f) s)
+    | .component a i u =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.component a i u) s)
+    | .index a i =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.index a i) s)
     | .call (.mk (.path p) u) (.mk none a :: args) =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)

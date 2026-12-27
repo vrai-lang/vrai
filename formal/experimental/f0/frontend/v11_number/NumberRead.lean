@@ -7,13 +7,12 @@ import CanonicalQuote
 /-!
 # A constant as a variable: the reader's part as one command
 
-`number_read p "graph.json" "model" "X"` takes a graph, the name of a model and the name of the constant that varies, and nothing
-else. It declares:
+`number_read p "graph.json" "model" "X" lo hi` takes the graph, model, constant and requested interval. It declares:
 
 - `p.graph`, the graph as it is in the file, and `p.owner`, the model that gives `X` its value;
 - `p.lifted`, one program for all values, and `p.program n`, the program for the value `n`;
 - `p.lifts`: `p.lifted` at `n` is `p.program n`, for every integer `n`;
-- `p.reads`: today's reader `readC` gives `p.program n` for the graph with the number `n`, for each `n` that a literal can be, if the
+- `p.reads`: today's reader `readC` gives `p.program n` for the graph with the number `n`, for each requested literal, if the
   assumptions hold and `init` runs;
 - `p.described`: the claim describes the source in the same way for every `n`.
 
@@ -100,9 +99,9 @@ theorem read_number {g : Graph} {m x : String} {n : Int} {v : Expr} {plan y all 
 
 /-! ## What the command declares -/
 
-/-- What today's reader makes of the graph with each number that a literal can be. -/
-def ReadsAs (g : Graph) (m o x : String) (P : Int → Program) (init : Nat) (asms : List Nat) : Prop :=
-  ∀ n, 0 ≤ n → n ≤ highest true 64 → assumptions (P n).prog 0 asms = .ok () →
+/-- What today's reader makes of the graph with each requested literal. -/
+def ReadsAs (g : Graph) (m o x : String) (lo hi : Int) (P : Int → Program) (init : Nat) (asms : List Nat) : Prop :=
+  ∀ n, lo ≤ n → n ≤ hi → 0 ≤ n → n ≤ highest true 64 → assumptions (P n).prog 0 asms = .ok () →
     ∀ vs, run (P n).prog budget [] (.call init []) = .done vs false → vs ≠ [] →
       readC (withNumber g o x n) m = .ok ⟨{ P n with starts := compact vs }, []⟩
 
@@ -149,7 +148,7 @@ theorem untyped {n : Int} (plain : l.types = none) : l.typed n := by
 
 /-- A program that the reader gives for a number has the claim's outcome if its runs have it. -/
 theorem claim_of {n : Int} {out} (dom : domainOk lo hi = true) (low : lo ≤ n) (high : n ≤ hi) (shaped : l.shaped = true)
-    (assumed : l.assumed lo hi = true) (reads : ReadsAs g m o x P l.init l.asms) (lifts : LiftsTo l P)
+    (assumed : l.assumed lo hi = true) (reads : ReadsAs g m o x lo hi P l.init l.asms) (lifts : LiftsTo l P)
     (described : DescribedAs g m o x scope pending coverage) (covers : l.base.scope = coverage)
     (runs : ∃ vs, run (P n).prog budget [] (.call l.init []) = .done vs false ∧ vs ≠ [] ∧
       match out with
@@ -158,7 +157,7 @@ theorem claim_of {n : Int} {out} (dom : domainOk lo hi = true) (low : lo ≤ n) 
     Claim (withNumber g o x n) m scope [] pending out := by
   obtain ⟨zero, _, top⟩ := domainOk_iff dom
   obtain ⟨vs, start, some_, ok⟩ := runs
-  have read := reads n (Int.le_trans zero low) (Int.le_trans high top) (assumed_sound assumed shaped (lifts n) low high) vs
+  have read := reads n low high (Int.le_trans zero low) (Int.le_trans high top) (assumed_sound assumed shaped (lifts n) low high) vs
     start some_
   obtain ⟨d, rfl⟩ := described n
   obtain ⟨plan, fs, d, covered⟩ := describes_sound d
@@ -170,20 +169,22 @@ theorem claim_of {n : Int} {out} (dom : domainOk lo hi = true) (low : lo ≤ n) 
   | safe => exact ⟨_, ⟨read, same⟩, ok⟩
   | violation => exact ⟨_, ⟨read, same⟩, ok⟩
 
-theorem safe_claim {h : Sym.Hint} {frames cert subs pick t} (dom : domainOk lo hi = true) (owned : ownerOf g m x = some o)
-    (once : values g o x = [v]) (reads : ReadsAs g m o x P l.init l.asms) (lifts : LiftsTo l P)
+theorem safe_claim {h : Sym.Hint} {frames pieces t} (dom : domainOk lo hi = true) (owned : ownerOf g m x = some o)
+    (once : values g o x = [v]) (reads : ReadsAs g m o x lo hi P l.init l.asms) (lifts : LiftsTo l P)
     (described : DescribedAs g m o x scope pending coverage) (covers : l.base.scope = coverage) (shaped : l.shaped = true)
-    (plain : l.types = none) (assumed : l.assumed lo hi = true) (starts : startCheck l h lo hi frames cert subs pick = true)
+    (plain : l.types = none) (assumed : l.assumed lo hi = true) (starts : startChecks l h hi frames lo pieces = true)
     (body : Sym.stepCheck l.wrapped h t = true) : NumberClaim g m o x lo hi scope [] pending fun _ => .safe where
   natural := (domainOk_iff dom).1
   inhabited := (domainOk_iff dom).2.1
   owned := owned
   once := ⟨v, once⟩
-  every n low high := claim_of dom low high shaped assumed reads lifts described covers
-    (safe_at shaped starts body low high (lifts n) (untyped plain))
+  every n low high := by
+    obtain ⟨_, _, _, _, _, a, b, piece⟩ := starts_cover high low starts
+    exact claim_of dom low high shaped assumed reads lifts described covers
+      (safe_at shaped piece body a b (lifts n) (untyped plain))
 
 theorem loss_claim {tr : List Sym.Sv} {f : Failure} {t : Sym.Case Unit} (dom : domainOk lo hi = true)
-    (owned : ownerOf g m x = some o) (once : values g o x = [v]) (reads : ReadsAs g m o x P l.init l.asms)
+    (owned : ownerOf g m x = some o) (once : values g o x = [v]) (reads : ReadsAs g m o x lo hi P l.init l.asms)
     (lifts : LiftsTo l P) (described : DescribedAs g m o x scope pending coverage) (covers : l.base.scope = coverage)
     (shaped : l.shaped = true) (plain : l.types = none) (assumed : l.assumed lo hi = true) (lost : lossCheck l lo hi tr f t = true) :
     NumberClaim g m o x lo hi scope [] pending fun n => .violation (statesAt tr n) f where
@@ -342,7 +343,9 @@ partial def fitsOf (defs : Defs) (left : Nat) (t : Ty) : Except String Fits := d
     if near z then throw "a type has a bound that is computed from the number" else pure (Bound.const z)
   match t with
   | .never => pure .free
-  | .range a b => pure (.range (← bound a) (← bound b))
+  | .range a b =>
+    if b == marker - 1 then pure (.range (← bound a) .num false)
+    else pure (.range (← bound a) (← bound b) true)
   | t => match elemOf t, armsOf defs t with
     | some t, _ => .list <$> fitsOf defs (left - 1) t
     | none, [] => throw "a type of another form has a bound that varies"
@@ -364,10 +367,11 @@ def Parts.lifted (p : Parts) (x : String) : Except String Lifted := do
     let ds := p.program.prog.defs
     let fits ← fitsOf ds 32 p.program.state
     let at_ := fun (n z : Int) => if z == marker then n else z
-    let open_ := fun (a b : Int) => if a == marker || b == marker then Ty.int else .range a b
+    let upper := fun (n b : Int) => if b == marker - 1 then n - 1 else at_ n b
+    let open_ := fun (a b : Int) => if a == marker || b == marker || b == marker - 1 then Ty.int else .range a b
     pure { whole with
       base := { p.program with prog := { prog with defs := reboundAll open_ ds } }
-      types := some { defs := fun n => reboundAll (fun a b => .range (at_ n a) (at_ n b)) ds, depth := fits.deep, fits } }
+      types := some { defs := fun n => reboundAll (fun a b => .range (at_ n a) (upper n b)) ds, depth := fits.deep, fits } }
   | r => do pure { whole with base := { p.program with prog := ← ofM "lifting" r } }
 
 /-- The program for one number. The last case does not occur, and `p.lifts` says so. -/
@@ -410,15 +414,39 @@ private def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
   let some (a, _, r) := p.eq? | throwError "not an equation"
   pure (mkApp2 (mkConst ``id [0]) p (mkApp2 (mkConst ``Eq.refl [← getLevel a]) a r))
 
-/-- The theorem with these arguments. Each hypothesis that is not among them is left to the kernel. -/
-private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Expr := do
+theorem readLast (P : Int → Prop) (hi : Int) (h : P hi) : ∀ n, hi ≤ n → n ≤ hi → P n := by
+  intro n low high
+  exact (Int.le_antisymm low high) ▸ h
+
+theorem readNext (P : Int → Prop) (lo hi : Int) (h : P lo)
+    (tail : ∀ n, lo + 1 ≤ n → n ≤ hi → P n) : ∀ n, lo ≤ n → n ≤ hi → P n := by
+  intro n low high
+  by_cases same : lo = n
+  · exact same ▸ h
+  · exact tail n (by omega) high
+
+/-- The linker inspects the shape of folded ranges to collect calls. When it
+cannot reduce with a variable endpoint, check the very same front equation
+at every requested literal of a short interval. -/
+private def readFront (lo hi : Int) (n low high t : Lean.Expr) : MetaM Lean.Expr := do
+  if hi < lo || (hi - lo + 1).toNat > Sym.spanMost then return ← evaluated t
+  let some (_, lhs, rhs) := t.eq? | throwError "expected the reader equation"
+  if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) lhs rhs then return ← evaluated t
+  let pred ← mkLambdaFVars #[n] t
+  let at_ := fun z => evaluated (t.replaceFVars #[n] #[toExpr (z : Int)])
+  let mut proof := mkApp3 (mkConst ``readLast) pred (toExpr hi) (← at_ hi)
+  for z in (Sym.intsFrom lo (hi - lo).toNat).reverse do
+    proof := mkApp5 (mkConst ``readNext) pred (toExpr z) (toExpr hi) (← at_ z) proof
+  return mkApp3 proof n low high
+
+private def fill (thm : Name) (known : List (Name × Lean.Expr)) (frontProof : Lean.Expr → MetaM Lean.Expr) : MetaM Lean.Expr := do
   let mut proof := mkConst thm
   let mut type := (← getConstInfo thm).type
   while type.isForall do
     let .forallE x t b _ := type | unreachable!
     let arg ← match known.lookup x with
       | some e => pure e
-      | none => evaluated t
+      | none => if x == `h8 then frontProof t else evaluated t
     proof := mkApp proof arg
     type := b.instantiate1 arg
   pure proof
@@ -441,7 +469,7 @@ def quoteBound : Bound → Lean.Expr
 
 partial def quoteFits : Fits → Lean.Expr
   | .free => mkConst ``Fits.free
-  | .range a b => mkApp2 (mkConst ``Fits.range) (quoteBound a) (quoteBound b)
+  | .range a b inc => mkApp3 (mkConst ``Fits.range) (quoteBound a) (quoteBound b) (toExpr inc)
   | .list t => mkApp (mkConst ``Fits.list) (quoteFits t)
   | .con arms =>
     let list := fun (α : Lean.Expr) (es : List Lean.Expr) => es.foldr (mkApp3 (mkConst ``List.cons [0]) α) (mkApp (mkConst ``List.nil [0]) α)
@@ -464,7 +492,8 @@ def readGraph (path : String) : IO Graph := do
   | .error e => throw (.userError s!"{path}: {e}")
 
 /-- See the head of this file. -/
-elab "number_read " p:ident path:str model:str const:str : command => liftTermElabM do
+elab "number_read " p:ident path:str model:str const:str lower:num upper:num : command => liftTermElabM do
+  let (lo, hi) := (Int.ofNat lower.getNat, Int.ofNat upper.getNat)
   let (m, x) := (model.getString, const.getString)
   let g ← readGraph path.getString
   let some o := ownerOf g m x | throwError "model {m} gives {x} no value, or its name is in two files"
@@ -507,10 +536,10 @@ elab "number_read " p:ident path:str model:str const:str : command => liftTermEl
     mkLambdaFVars #[n] (← mkAppM ``And.intro #[a, b])
   declare "the description of the source" (ns ++ `described) described proof true
   -- The reader.
-  let readsAs := mkAppN (mkConst ``ReadsAs) #[graph, mE, owner, xE, program, init, asms]
+  let readsAs := mkAppN (mkConst ``ReadsAs) #[graph, mE, owner, xE, toExpr lo, toExpr hi, program, init, asms]
   let some target ← unfoldDefinition? readsAs | throwError "ReadsAs"
   let proof ← forallTelescope target.headBeta fun xs _ => do
-    let #[n, low, high, assumed, vs, start, some_] := xs | throwError "ReadsAs"
+    let #[n, from_, to_, low, high, assumed, vs, start, some_] := xs | throwError "ReadsAs"
     let g' ← graphAt n
     let (plan, _) ← both (← value "admission" (← mkAppM ``prepare #[g', mE]))
     let shown ← mkAppM ``Frontend.SafetyProjection.graph #[← mkAppM ``Loading.Plan.view #[plan]]
@@ -524,7 +553,7 @@ elab "number_read " p:ident path:str model:str const:str : command => liftTermEl
     let known : List (Name × Lean.Expr) := [(`g, g'), (`m, mE), (`x, xE), (`n, n), (`v, vE), (`plan, plan), (`y, y),
       (`all, all), (`model, model), (`gs, gs), (`env, env), (`defs, defs), (`P, mkApp program n), (`init, init), (`asms, asms), (`vs, vs),
       (`low, low), (`high, high), (`assumed, assumed), (`start, start), (`some_, some_)]
-    mkLambdaFVars xs (← fill ``read_number known)
+    mkLambdaFVars xs (← fill ``read_number known (readFront lo hi n from_ to_))
   declare "the reader gives another program for other numbers" (ns ++ `reads) readsAs proof true
 
 end F0.V11.Number

@@ -59,6 +59,7 @@ jobs:
       # commit that passed them.
       corpus-counts: ${{ steps.pathspecs.outputs.corpus-counts }}
       coverage-guard: ${{ steps.pathspecs.outputs.coverage-guard }}
+      f0-family: ${{ steps.pathspecs.outputs.f0-family }}
       diffo: ${{ github.event_name == 'push' || steps.filter.outputs.diffo }}
       fragment-hit: ${{ steps.fragment-memo.outputs.fragment-hit }}
       fragment-key: ${{ steps.fragment-memo.outputs.fragment-key }}
@@ -288,6 +289,27 @@ jobs:
             ci/coverage_guard \
             .github/actions/lean \
             .github/workflows/coverage-guard.yml \
+            .github/workflows/gate.yml
+          # The family build uses the shared f0 library. Targets and controls also read
+          # pinned sources and imports through surface_ast_dump.
+          check_suite f0-family \
+            formal/experimental/f0 \
+            formal/experimental/f0029/B0V1Inventory.lean \
+            formal/experimental/scope \
+            formal/experimental/semantics \
+            formal/Surface \
+            spock/crates \
+            spock/Cargo.toml \
+            spock/Cargo.lock \
+            spock/rust-toolchain.toml \
+            spock/.cargo \
+            .cargo/config.toml \
+            .cargo/config \
+            '*.spock' \
+            .github/actions/lean \
+            .github/actions/f0-lean \
+            .github/actions/f0-build \
+            .github/workflows/f0-family.yml \
             .github/workflows/gate.yml
           check_suite spock-perf \
             spock/crates \
@@ -588,6 +610,12 @@ jobs:
     permissions: *scan-permissions
     uses: ./.github/workflows/coverage-guard.yml
 
+  f0-family:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.f0-family == 'true'
+    permissions: *scan-permissions
+    uses: ./.github/workflows/f0-family.yml
+
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
@@ -751,7 +779,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, spock-bins, corpus-counts, coverage-guard, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, corpus-counts, coverage-guard, f0-family, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -777,6 +805,8 @@ jobs:
               .["corpus-counts"].result == "success") and
             ($event == "push" or .changes.outputs["coverage-guard"] != "true" or
               .["coverage-guard"].result == "success") and
+            ($event == "push" or .changes.outputs["f0-family"] != "true" or
+              .["f0-family"].result == "success") and
             .changes.result == "success" and
             ($event != "merge_group" or .changes.outputs["lean-queue"] != "true" or
               .changes.outputs["lean-queue-hit"] == "true" or .["lean-queue"].result == "success") and
@@ -913,7 +943,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [changes, spock-bins, corpus-counts, coverage-guard, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    needs: [changes, spock-bins, corpus-counts, coverage-guard, f0-family, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
     permissions:
       actions: read
       contents: read

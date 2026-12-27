@@ -1,6 +1,7 @@
 """What corpus.py accepts as a decided fair refinement, and as a claim that reads one fairness for everything, covers a
 symmetry or proves a ranking. It runs nothing: `just judge-test`."""
 import copy
+from hashlib import sha256
 import itertools
 import json
 import os
@@ -44,6 +45,89 @@ FULL = claim(11, "spock/specs/reachable.spock#main", "as_reachable", "verified-f
 # par_reach::mc if its request failed at a start. A request that fails leaves its fairness omitted.
 FAILED = FULL | dict(status="refuted", failure=dict(refinementStart=dict(position=11, index=0)), states=1,
                      scope=dict(omitted=[["fairness", 10]], constraints=[], pending=[]))
+
+
+class Continuation(unittest.TestCase):
+    key = ("formal/experimental/f0/frontend/cli/continuation.spock", "both")
+    row = dict(outcome="safe", scope="projected", exclusions="fairness@2", constraints="-", states="3")
+
+    def setUp(self) -> None:
+        self.clauses = [CLAUSE, dict(CLAUSE, index=1, strong=True)]
+        self.receipt = dict(request="4d" * 32, statement="SourceStatementV11.Claim")
+        self.result = dict(status="verified-full", engine="finite", semantics="v1.1",
+                           receipt=self.receipt, continuation=self.clauses)
+        self.bind([self.key[0]])
+
+    def bind(self, files: list[str], root: Path = corpus["ROOT"]) -> None:
+        sources = [[name, sha256((root / name).read_bytes()).hexdigest()] for name in files]
+        evidence = [self.receipt["request"], self.receipt["statement"], self.key[1], sources, self.clauses]
+        digest = sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        self.receipt["continuation"] = dict(files=files, digest=digest)
+
+    def test_only_the_bound_fairness_disappears(self) -> None:
+        corpus["shaped"](self.result)
+        corpus["parity"](self.key, self.result, self.row)
+        extra = dict(self.row, exclusions="fairness@2,expect@4")
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, extra)
+        projected = dict(self.result, status="verified-projected",
+                         scope=dict(omitted=[["expect", 4]], constraints=[], pending=[]))
+        corpus["parity"](self.key, projected, extra)
+
+    def test_no_evidence(self) -> None:
+        unbound = dict(self.result, receipt={k: v for k, v in self.receipt.items() if k != "continuation"})
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, unbound, self.row)
+        del self.result["continuation"]
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](self.result)
+        del self.receipt["continuation"]
+        corpus["shaped"](self.result)
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, self.row)
+
+    def test_other_source_model_or_request(self) -> None:
+        for key in ((RING[0], self.key[1]), (self.key[0], "trapped")):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                corpus["parity"](key, self.result, self.row)
+        self.receipt["request"] = "ab" * 32
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, self.row)
+
+    def test_different_occurrence_or_strategy(self) -> None:
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, self.result, dict(self.row, exclusions="fairness@3"))
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, dict(self.result, engine="induction"), self.row)
+
+    def test_changed_import(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with mock.patch.dict(corpus["parity"].__globals__, ROOT=root):
+                self.key = ("entry.spock", "both")
+                (root / "entry.spock").write_text("use other; model both {}")
+                imported = root / "other.spock"
+                imported.write_text("struct State { x: Int }")
+                self.bind(["entry.spock", "other.spock"], root)
+                corpus["parity"](self.key, self.result, self.row)
+                imported.write_text("struct State { x: Bool }")
+                with self.assertRaises(AssertionError):
+                    corpus["parity"](self.key, self.result, self.row)
+
+    def test_changed_clauses(self) -> None:
+        for clauses in ([], [CLAUSE], [CLAUSE, dict(CLAUSE, index=1)], self.clauses[::-1]):
+            with self.subTest(clauses=clauses), self.assertRaises(AssertionError):
+                corpus["parity"](self.key, dict(self.result, continuation=clauses), self.row)
+
+    def test_property_keeps_the_old_rule(self) -> None:
+        # Even a matching digest cannot turn a temporal model into a standalone one.
+        self.key = ("spock/specs/elevator.spock", "liveness_medium")
+        self.clauses[:] = [dict(c, position=8) for c in self.clauses]
+        self.bind([self.key[0]])
+        projected = dict(self.result, status="verified-projected",
+                         scope=dict(omitted=[["properties", 7]], constraints=[], pending=[]))
+        with self.assertRaises(AssertionError):
+            corpus["parity"](self.key, projected)
 
 
 class Judging(unittest.TestCase):

@@ -22,7 +22,7 @@ impl Search<'_, '_> {
             return (Outcome::Ok, Vec::new());
         };
         let initial = first.len();
-        let ids: Vec<_> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
+        let ids: Vec<_> = self.frontiers.iter().flat_map(|f| f.iter()).collect();
         let mdp = match self.replay_choices(&ids) {
             Ok(mdp) => mdp,
             Err(err) => return (temporal_error(err), unchecked(0)),
