@@ -254,9 +254,6 @@ def orderedFiles (source : Graph) : M Unit :=
     | .const c => c.value.map (c.name.text, ·)
     | _ => none)
 
-/-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
-private def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
-
 /-- A linker writes the values of the source's own constants, and what an import gives, as entries of the model.
 The first keep the place of the declaration. The second are for constants of another file, and those have a
 qualified name, which no source can write. Neither can name atoms: `from_model` of Spock is false for both. -/

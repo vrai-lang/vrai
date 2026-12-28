@@ -122,6 +122,15 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("require assertions", run.stderr)
 
+    def test_optimized_comparison_with_ordinary_spock_still_fails(self) -> None:
+        script = "from ordinary import Comparison; c = Comparison(None, ''); c.wrong.append('they differ'); c.finish()"
+        for optimize in ("0", "2"):
+            with self.subTest(optimize=optimize):
+                run = subprocess.run([sys.executable, "-B", "-c", script], cwd=HERE, capture_output=True, text=True,
+                                     env=dict(os.environ, PYTHONOPTIMIZE=optimize))
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("they differ", run.stderr)
+
     def test_ranked_map_replay_imports_the_map_and_rank_proofs(self) -> None:
         folder = HERE.parent / "v11_ranked_map"
         with mock.patch.object(sys, "path", [str(folder), *sys.path]):
