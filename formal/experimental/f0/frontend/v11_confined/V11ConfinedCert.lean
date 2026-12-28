@@ -191,9 +191,12 @@ theorem lassoQ {g m scope c k l} (bound : BoundQ g m scope c) (h : refutedQ c k 
 
 /-! ## A fair behavior from every state -/
 
-def leadsQ (c : ConfinedContext) (ways : Map Way) (v : V) : Way → Bool
+def leadsQWith (c : ConfinedContext) (ways : Map Way) (v : V) (next : List V) : Way → Bool
   | .loop l => l.stem.isEmpty && l.head.same v && c.fairly l
-  | .step n w => mem w (onward c.context v) && match ways.find w with | some x => Nat.blt x.left n | none => false
+  | .step n w => mem w next && match ways.find w with | some x => Nat.blt x.left n | none => false
+
+def leadsQ (c : ConfinedContext) (ways : Map Way) (v : V) : Way → Bool :=
+  leadsQWith c ways v (onward c.context v)
 
 theorem ConfinedContext.Continues.before {c : ConfinedContext} {v w} (h : c.Continues w) (e : c.context.Moves v w) :
     c.Continues v := by
@@ -219,14 +222,14 @@ theorem Recurrence.continuation {c : ConfinedContext} {ways : Map Way}
       simp only [route, found, Option.any_some] at ok
       cases x with
       | loop l =>
-        simp only [leadsQ, Bool.and_eq_true] at ok
+        simp only [leadsQ, leadsQWith, Bool.and_eq_true] at ok
         obtain ⟨⟨stem, head⟩, fair⟩ := ok
         obtain ⟨runs, fair⟩ := ConfinedContext.fairly_sound fair
         refine ⟨l.run, ?_, runs, fair⟩
         rw [Loop.run, List.isEmpty_iff.mp stem, ← same_iff.mp head]
         simp [Loop.after]
       | step m w =>
-        simp only [leadsQ, Bool.and_eq_true] at ok
+        simp only [leadsQ, leadsQWith, Bool.and_eq_true] at ok
         obtain ⟨go, next⟩ := ok
         have edge := mem_onward.mp (mem_iff.mp go)
         split at next
@@ -352,9 +355,13 @@ theorem ConfinedContext.excludes_sound {c : ConfinedContext} {j f d each σ n}
 
 /-- A grouped product records only the search arcs. Check the expanded assignment
 on every concrete admitted edge and stutter, using the raw fairness marks. -/
-def ConfinedContext.suffixRow (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V) : Bool :=
+def ConfinedContext.suffixRowWith (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V)
+    (next : List V) : Bool :=
   let x := c.product j f
-  x.beginsAt d.nodes f v && (!d.grouped || x.tight d.nodes d.empty v (onward c.context v))
+  x.beginsAt d.nodes f v && (!d.grouped || x.tight d.nodes d.empty v next)
+
+def ConfinedContext.suffixRow (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V) : Bool :=
+  c.suffixRowWith j f d v (onward c.context v)
 
 def ConfinedContext.suffixGraph (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) : Bool :=
   if d.grouped then Empty.check (c.product j f).conds d.empty d.arcs
@@ -384,7 +391,7 @@ theorem ConfinedContext.always_sound {c : ConfinedContext} {j all p d}
     have atState := fun m => Tree.every_mem rows (inside _ (behaves.within m))
     cases grouped : d.grouped with
     | true =>
-      simp only [suffixRow, grouped, Bool.not_true, Bool.false_or, Bool.and_eq_true] at atState
+      simp only [suffixRow, suffixRowWith, grouped, Bool.not_true, Bool.false_or, Bool.and_eq_true] at atState
       exact sat_each_by (c := c.strict) (j := j.about p) (f := f) (p := d.empty)
         (Context.runs_onward behaves.runs) fair (atState n).1 fun m => (atState m).2
     | false =>
@@ -462,12 +469,122 @@ structure KeptQ where
   ways : Map Way
   dead : List Dead
 
+namespace Recurrence
+
+theorem no_self {f : Fairness} {k v} (h : f.Takes k v v) : False := by
+  obtain ⟨ws, eq, mem⟩ := h
+  unfold Fairness.changes at eq
+  split at eq <;> try contradiction
+  cases eq
+  have := (List.mem_filter.mp mem).2
+  simp [same_refl] at this
+
+theorem quiet {f : Fairness} {σ k n} (fair : f.Keeps σ k)
+    (still : ∀ m, n ≤ m → σ m = σ n) : f.Disabled k (σ n) := by
+  rcases fair with h | h
+  · split at h
+    · obtain ⟨m, ge, d⟩ := h n
+      rwa [still m ge] at d
+    · obtain ⟨m, d⟩ := h
+      have := d (max n m) (by omega)
+      rwa [still _ (by omega)] at this
+  · obtain ⟨m, ge, t⟩ := h n
+    rw [still m ge, still (m + 1) (by omega)] at t
+    exact False.elim (no_self t)
+
+end Recurrence
+
+/-- A strict descent on every change forces an eventually constant run. -/
+theorem constant_of_descent {σ : Nat → V} (rank : V → Nat)
+    (step : ∀ n, σ (n+1) = σ n ∨ rank (σ (n+1)) < rank (σ n)) :
+    ∃ n, ∀ m, n ≤ m → σ m = σ n := by
+  have down (n m : Nat) (le : n ≤ m) : rank (σ m) ≤ rank (σ n) := by
+    induction le with
+    | refl => exact Nat.le_refl _
+    | @step m _ ih =>
+      rcases step m with same | lt
+      · rwa [same]
+      · exact Nat.le_trans (Nat.le_of_lt lt) ih
+  suffices ∀ a n, rank (σ n) = a → ∃ k, ∀ m, k ≤ m → σ m = σ k from this _ 0 rfl
+  intro a
+  induction a using Nat.strongRecOn with
+  | ind a ih =>
+    intro n eq
+    by_cases change : ∃ m, n ≤ m ∧ σ (m+1) ≠ σ m
+    · obtain ⟨m, le, diff⟩ := change
+      have lt := Nat.lt_of_lt_of_le ((step m).resolve_left diff) (down n m le)
+      exact ih _ (eq ▸ lt) (m+1) rfl
+    · refine ⟨n, ?_⟩
+      intro m le
+      induction le with
+      | refl => rfl
+      | @step m le prev =>
+        exact (Classical.byContradiction fun ne => change ⟨m, le, ne⟩ : σ (m+1) = σ m).trans prev
+
+namespace StabilityQ
+
+/-- An empty product list can serve live duties only through a separate
+check of every eventual stability goal and every admitted change. -/
+def applies (j : JudgedQ) (p : KeptQ) : Bool :=
+  p.dead.isEmpty && j.duties.any (·.matter == .live)
+
+def height (ways : Map Way) (v : V) : Nat :=
+  ((ways.find v).map Way.left).getD 0
+
+def goal (j : JudgedQ) (v : V) (idle : Bool) : Duty → Bool
+  | .live (.eventually (.always (.atom i))) =>
+    let answer := (j.about (.atom i)).truth i v
+    isOk answer && (!idle || said answer)
+  | _ => false
+
+/-- The continuation witness supplies a candidate height. Its ordinary
+check only looks at one successor. Here all admitted changes must lower it. -/
+def row (c : ConfinedContext) (j : JudgedQ) (ways : Map Way) (v : V) (next : List V) : Bool :=
+  (next.all fun w => w.same v || decide (height ways w < height ways v)) &&
+    j.duties.all (goal j v (c.fairness.clauses.all fun k => c.fairness.idle k v))
+
+theorem sound {c : ConfinedContext} {j ways all} (inside : ∀ v, c.context.Within v → Tree.Mem v all)
+    (begins : ∃ v, c.context.Within v)
+    (rows : all.every (fun v => row c j ways v (onward c.context v)) = true) :
+    ∀ d ∈ j.duties, c.Owes j d := by
+  have check := fun v hv => Tree.every_mem rows (inside v hv)
+  simp only [row, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, same_iff, decide_eq_true_eq] at check
+  intro d hd
+  have tests := fun v hv => (check v hv).2 d hd
+  have shape : ∃ i, d = .live (.eventually (.always (.atom i))) := by
+    obtain ⟨v, hv⟩ := begins
+    have ok := tests v hv
+    unfold goal at ok
+    split at ok <;> try contradiction
+    exact ⟨_, by first | assumption | rfl⟩
+  obtain ⟨i, rfl⟩ := shape
+  simp only [goal, Bool.and_eq_true] at tests
+  constructor
+  · intro v hv a ha
+    have : a = i := by simpa [Form.atoms] using ha
+    subst a
+    exact isOk_iff.mp (tests v hv).1
+  · intro σ run fair
+    obtain ⟨n, tail⟩ := constant_of_descent (σ := σ) (height ways) fun m =>
+      (Context.runs_onward run.runs m).elim Or.inl ((check _ (run.within m)).1 _)
+    have idle : (c.fairness.clauses.all fun k => c.fairness.idle k (σ n)) = true :=
+      List.all_eq_true.mpr fun k hk => Fairness.idle_iff.mpr (Recurrence.quiet (fair k hk) tail)
+    have ok := (tests _ (run.within n)).2
+    rw [idle, Bool.not_true, Bool.false_or] at ok
+    refine ⟨n, Nat.zero_le _, fun m ge => ?_⟩
+    change (j.about (.atom i)).truth i (σ m) = .ok true
+    rw [tail m ge]
+    exact said_iff.mp ok
+
+end StabilityQ
+
 /-- Everything that a proof must pass for the property at a place, but for what is about the states alone. -/
 def provesQ (c : ConfinedContext) (k : Occurrence) (all : Tree) (p : KeptQ) : Bool :=
   match c.at_ k with
   | none => false
   | some j => c.base.starts.any (admitted c.context none) && all.every c.fairness.answered && closesQ c all p.ways &&
-      c.owesAll j all j.duties p.dead
+      (if StabilityQ.applies j p then all.every fun v => StabilityQ.row c j p.ways v (onward c.context v)
+       else c.owesAll j all j.duties p.dead)
 
 theorem provesQ_sound {c : ConfinedContext} {k all p} (inside : ∀ v, c.context.Within v → all.Mem v)
     (h : provesQ c k all p = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
@@ -478,9 +595,12 @@ theorem provesQ_sound {c : ConfinedContext} {k all p} (inside : ∀ v, c.context
     simp only [Bool.and_eq_true, List.any_eq_true] at h
     obtain ⟨⟨⟨⟨v, hv, ok⟩, answers⟩, closed⟩, owed⟩ := h
     obtain ⟨mem, place⟩ := ConfinedContext.at_some e
-    exact ⟨j, mem, place, ⟨v, hv, admitted_iff.mp ok⟩,
+    refine ⟨j, mem, place, ⟨v, hv, admitted_iff.mp ok⟩,
       fun v r => Fairness.answered_iff.mp (Tree.every_mem answers (inside v r)),
-      closesQ_sound inside closed, ConfinedContext.owesAll_sound inside owed⟩
+      closesQ_sound inside closed, ?_⟩
+    split at owed
+    · exact StabilityQ.sound inside ⟨v, .start hv (admitted_iff.mp ok)⟩ owed
+    · exact ConfinedContext.owesAll_sound inside owed
 
 /-- **Safe, and one more property holds.** `older` is the proof of the states, the steps and the refinements as it is. Start with
 `safeQ_nil`, and add the properties one by one. -/

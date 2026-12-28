@@ -43,7 +43,10 @@ and a proof that needs a hint, a template or a setting of its own does not count
   hypothesis is reused only for the same table and function, at no more fuel (`Hyp.says`).
   The arguments must be equal or the reader must prove that the predicate evaluates identically on
   them (`sameInput_sound`). For example, a quantifier over an unchanged sequence can reuse the source
-  hypothesis if the body only reads the element. The reader checks guards and match arms too.
+  hypothesis if the body only reads the element. For a helper called with different arguments, the
+  reader can also compare the reads in its body when both argument lists evaluate symbolically.
+  It uses the actual argument order and fuel, checks guards and match arms, and stops expanding
+  calls inside the helper.
   It compares the entire result, including faults and gaps, without deciding the predicate on each input.
 - A hypothesis is the invariant or a constraint on the *source* state, or a guard that this branch has
   passed. `init` starts with none. The checker hands them down a branch, never up or across.
@@ -61,6 +64,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
   factor must be constant for this rule to apply. `sClamp` splits at the signed or unsigned bounds and
   keeps the linear result between them. `saturating_agrees` checks this against the canonical evaluator.
   The CLI exercise `saturation` checks a [counter](../cli/saturation.spock) over all 65,536 levels.
+- For `wrapping_add`, `wrapping_sub` and multiplication by a constant (`wrapping_mul`), `sWrap`
+  takes the low bits of the linear result as a Euclidean remainder modulo `2^w`. A signed result
+  with its high bit set loses one modulus. `wrapping_agrees` proves agreement with `wrap`.
+  The CLI exercise `wrapping` compares a [16-bit sequence counter](../cli/wrapping.spock) with
+  the Rust engine through a full cycle, including the transition from 65,535 to zero.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `sInter_agrees`, `disjoint_agrees`, `subset_agrees`, `mem_agrees` and `sameSet_tells` check
@@ -403,7 +411,9 @@ seconds to 64. `pin=N` lets the writer take a cell value by value, up to N of th
 theorem. `single` has one bit for each number of the state with a range, in the order of the skeleton, and lists the values of those whose bit is set. With
 `drawn=1` an integer from a domain that is not the range of a key is one new cell. `images` is `span` for the images of a refinement. `each` is the least number of theorems in a process: neighbours share one while their parts of the
 certificate have at most `GROUP` nodes together, and a group that reaches the memory limit is checked again piece by piece. `cap` is the most values that a cell lists: a set with
-more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
+more gets a bit for each possible element. Without an explicit `cap`, the safety writer can also list
+a multi-constructor field with an exact domain of up to 128 values, the automatic proposer's ceiling.
+This fallback never guesses integer bounds from constants. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
 may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
 clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
 answer, which makes the answers facts. `sets=1` follows the starts by kinds of element.

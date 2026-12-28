@@ -8,6 +8,8 @@ impl State {
     fn advances() -> Temporal { eventually(State::forward) }
     fn increases() -> Temporal { always(fn(s: State, t: State) { s.n < t.n }) }
     fn old() -> Temporal { always(fn(s: State) { s.n < 3 }) }
+    fn visits() -> Temporal { eventually(fn(s: State) { s.n == 1 }) }
+    fn possible() -> Temporal { possibly(fn(s: State) { s.n == 1 }) }
 }
 
 model sibling {
@@ -15,6 +17,10 @@ model sibling {
     next = State::cycle;
     properties = [State::old, State::follows];
 }
+// A stutter at zero refutes the state property even when every step follows.
+model missed { ..sibling; properties = [State::follows, State::visits]; }
+// Neither temporal reader handles branching. Keep the setting omitted.
+model branching { ..sibling; properties = [State::possible, State::follows]; }
 // Even a valid cycle can stutter forever before the first change.
 model stutter { ..sibling; properties = [State::follows, State::advances]; }
 // Only the closing edge from 2 to 0 violates increases.

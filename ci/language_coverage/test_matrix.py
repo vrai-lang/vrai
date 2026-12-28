@@ -10,13 +10,14 @@ import tempfile
 import unittest
 
 from cases import HERE
-from expansion import PAIRS
+from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
-from hosted import affected
+from hosted import affected, check_selected_candidates
 from report import render
 from run import digest
-from validate import ALL, evaluate, read_evidence
+from test_candidates import controls
+from validate import ALL, evaluate, read_evidence, snapshot_cases
 
 
 class Controls(unittest.TestCase):
@@ -119,10 +120,10 @@ class Refresh(unittest.TestCase):
                     render(snapshot())
                 (HERE / "sources.sha256").write_text(fingerprints())
                 data = snapshot()
-                evaluate(data, data["revision"], ALL)
+                evaluate(data, data["revision"], snapshot_cases(data))
                 data["run"] = "0" * 32
                 with self.assertRaisesRegex(ValueError, "stale harness"):
-                    evaluate(data, data["revision"], ALL)
+                    evaluate(data, data["revision"], snapshot_cases(data))
                 catalog = HERE / "catalog.tsv"
                 with catalog.open("a") as f:
                     f.write("Interactions\tnew.untested\tUntested interaction\t-\n")
@@ -181,7 +182,56 @@ class Refresh(unittest.TestCase):
         self.assertCountEqual(affected([str(PAIRS / "middle/sequence.spock")]), [
             "Builtin.Slice", "Builtin.Tail", "seq.is_empty", "seq.len", "seq.update",
         ])
-        self.assertEqual(affected([str(PAIRS / "first/probe.py"), str(PAIRS / "last/paths.spock")]), [])
+        self.assertEqual(affected([str(PAIRS / "first/probe.py"), str(PAIRS / "last/continuation.spock")]), [])
+
+    def test_candidate_selection_and_sources(self):
+        self.assertTrue(CANDIDATES.keys().isdisjoint(BASELINE))
+        self.assertEqual(ALL.keys(), BASELINE.keys() | CANDIDATES.keys())
+        self.assertEqual(affected([str(PAIRS / "middle/receipt_checks.py")]), list(ALL))
+        self.assertEqual(affected([str(PAIRS / "first/target.spock")]), ["refinement.fair"])
+        self.assertCountEqual(affected([str(PAIRS / "last/schedule.spock")]),
+                              ["setting.fairness", "fairness.changes", "fairness.strong"])
+        self.assertCountEqual(affected([str(PAIRS / "last/paths.spock")]),
+                              [k for k, item in CANDIDATES.items() if item.file == "last/paths"])
+        self.assertNotEqual(ALL["Temporal.And"][0], ALL["BranchFormula.And"][0])
+        self.assertEqual(ALL["Temporal.And"][0][1], ALL["BranchFormula.And"][0][1])
+        paths = {path for k in CANDIDATES for entry, _ in ALL[k] for path in files(entry)}
+        self.assertEqual({path: digest(path) for path in paths}, SOURCES)
+
+    def test_candidates_require_a_new_measurement(self):
+        data = snapshot()
+        if snapshot_cases(data) is BASELINE:
+            with self.assertRaisesRegex(ValueError, "missing"):
+                evaluate(data, data["revision"], ALL)
+            data["run"] = "0" * 32
+            with self.assertRaisesRegex(ValueError, "stale harness"):
+                render(data)
+            data["harness"]["expansion.py"] = digest(HERE / "expansion.py")
+            with self.assertRaisesRegex(ValueError, "missing"):
+                render(data)
+
+    def test_hosted_candidate_controls_follow_selection(self):
+        baseline = affected([str(HERE / "bounds.spock")])
+        candidate = affected([str(PAIRS / "first/target.spock")])
+        data = snapshot()
+        cases = {k: data["cases"][k] for k in baseline}
+        check_selected_candidates(baseline, cases)
+        # Missing candidate observations must never turn off selected controls.
+        for selected in (candidate, baseline + candidate, list(ALL)):
+            with self.subTest(size=len(selected)), self.assertRaisesRegex(ValueError, "no candidate controls"):
+                check_selected_candidates(selected, cases)
+
+    def test_candidate_controls_require_a_candidate(self):
+        baseline = snapshot()["cases"]["option.present"]
+        for cases in ({}, {"option.present": baseline}):
+            with self.subTest(keys=list(cases)), self.assertRaisesRegex(ValueError, "no candidate controls"):
+                controls(cases)
+
+    def test_registered_refinement_receipts(self):
+        key = "ModelEntry.Refines"
+        saved = json.loads((PAIRS / "middle/receipts.json").read_text())
+        cases = {key: [saved[m] for _, m in ALL[key]]}
+        controls(cases)
 
     def test_retired_ids_are_not_regressions(self):
         delta = comparison({"a": "checked", "b": "checked", "c": "partial"},
@@ -200,11 +250,11 @@ class Refresh(unittest.TestCase):
         attempt, = case["attempts"]
         attempt["route"] = "lasso"
         with self.assertRaisesRegex(ValueError, "audit mismatch"):
-            evaluate(data, data["revision"], ALL)
+            evaluate(data, data["revision"], snapshot_cases(data))
         attempt["route"] = "round"
         case["answer"][1]["result"]["confined"]["lasso"]["back"] = 1
         with self.assertRaisesRegex(ValueError, "wrong counterexample loop"):
-            evaluate(data, data["revision"], ALL)
+            evaluate(data, data["revision"], snapshot_cases(data))
 
     def test_unfair_stutter_requires_the_audited_loop(self):
         data = snapshot()
@@ -212,18 +262,18 @@ class Refresh(unittest.TestCase):
         attempt, = case["attempts"]
         attempt["route"] = "whole"
         with self.assertRaisesRegex(ValueError, "audit mismatch"):
-            evaluate(data, data["revision"], ALL)
+            evaluate(data, data["revision"], snapshot_cases(data))
         attempt["route"] = "lasso"
         case["answer"][1]["result"]["behavior"]["lasso"]["states"] = [{"n": 1}]
         with self.assertRaisesRegex(ValueError, "wrong stuttering counterexample"):
-            evaluate(data, data["revision"], ALL)
+            evaluate(data, data["revision"], snapshot_cases(data))
 
     def test_import_drift(self):
         data = snapshot()
         case = data["cases"]["UseImports.Path"][0]
         del case["files"][str(HERE / "bounds.spock")]
         with self.assertRaisesRegex(ValueError, "stale source"):
-            evaluate(data, data["revision"], ALL)
+            evaluate(data, data["revision"], snapshot_cases(data))
 
     def test_full_and_subset_are_distinct(self):
         data = snapshot()
@@ -241,7 +291,7 @@ class Refresh(unittest.TestCase):
         data = snapshot()
         data["measurement"]["peak_child_kib"] = True
         with self.assertRaisesRegex(ValueError, "measurement"):
-            evaluate(data, data["revision"], ALL)
+            evaluate(data, data["revision"], snapshot_cases(data))
 
 
 if __name__ == "__main__":

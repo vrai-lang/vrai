@@ -21,15 +21,20 @@ def main() -> None:
                               cwd=ROOT, capture_output=True, text=True, timeout=120)
         report = json.loads(proc.stdout)
         want = {"kind": failure[0], "name": f"State::{failure[1]}"} if failure else {"kind": "ok"}
-        assert proc.returncode == int(bool(failure)) and report["outcome"] == want and not report["unchecked"], report
+        # Not `assert`: PYTHONOPTIMIZE removes it.
+        if not (proc.returncode == int(bool(failure)) and report["outcome"] == want and not report["unchecked"]):
+            raise AssertionError(report)
         found = request(lane, lane.out / model, entry, model)
-        assert found == [decision, 'omitted [["properties",2]]' if sibling else "omitted []",
-                         f'open ["{sibling}"]' if sibling else "open []"], (model, found)
+        if found != [decision, 'omitted [["properties",2]]' if sibling else "omitted []",
+                     f'open ["{sibling}"]' if sibling else "open []"]:
+            raise AssertionError((model, found))
         print(model, *found, flush=True)
 
     check(PAIR, "unit_steps_ok", None, "holds 2.0")
     check(PAIR, "unit_steps_bad", ("step_property", "unit_steps"), "refuted 2.0")
-    check(EDGES, "sibling", None, "holds 2.1", "2.0")
+    check(EDGES, "sibling", None, "holds 2.0 2.1")
+    check(EDGES, "missed", ("property", "visits"), "refuted 2.1", "2.0")
+    check(EDGES, "branching", None, "holds 2.1", "2.0")
     check(EDGES, "stutter", ("property", "advances"), "refuted 2.1", "2.0")
     check(EDGES, "closing", ("step_property", "increases"), "refuted 2.1", "2.0")
     check(CLOCK, "live", None, "holds 3.0 3.1")

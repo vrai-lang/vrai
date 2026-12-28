@@ -34,4 +34,4 @@ def sibling_context(exercise: Exercise) -> None:
     wrong = exercise.mutate("sibling_type.spock", source, ("Some(3)];", "Some(true)];"))
     graph = exercise.graph(wrong, exercise.home)
     result = exercise.finite(dict(graph=graph, model="selected_ok", consent=False, limit=10000))
-    assert result["status"] == "unverified" and "element types" in result["reason"], result
+    assert result["status"] == "unverified" and "type mismatch" in result["reason"], result

@@ -11,6 +11,7 @@ OUT must not exist yet. The toy model is proved and audited first. Then:
 - A `rejected` control passes only if Lean refuses the file with the expected message.
 """
 import re
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -578,6 +579,11 @@ CHECKS = [
      "runs (ctx []) [] (maps (many 20) (many 10)) (.maps (.done (.case (.leaf ()))))", False),
     # Frames.
     ("reuse a quantified hypothesis with symbolic sequence membership and payloads", "maskedHistory", True),
+    ("reuse a helper reading an unchanged field", "helperRead (bool true) false", True),
+    ("the helper reads a changed field", "helperRead (bool true) true", False),
+    ("the helper receives a changed gate", "helperRead (.op (.proj 1) [.var 0]) false", False),
+    ("the helper argument faults after the write",
+     "helperRead (.ite (.op (.proj 1) [.var 0]) (bool true) (.op (.arith .div true 64) [int 1, int 0])) false", False),
     ("reuse a quantified hypothesis across an unrelated write",
      "preserved (int 0) (pair (.list [.con 1 [val 1]]) (val 2))", True),
     ("a sequence gains an invalid element",
@@ -909,7 +915,29 @@ open F0.V11.Sym
 def certRows : List (Cert Nat) × List (Cert Int) := sym% "rows.json" "rows"
 example : certRows = ([.done 1, .done 1], [.done 1, .done 2]) := rfl
 """)
-    return ["accepted\tsymbolic fields follow a same-length change to the certificate",
+    # Leave asynchronous elaboration at its default here. Alternate files
+    # with the same field, then corrupt a previously successful input.
+    (cwd / "other.json").write_text('{"a":4}')
+    (cwd / "nested.json").write_text('{"rows":[[[1,[[7,1],[6]]],[1,[[7,1],[6]]]],[[1,[[7,1],[6]]],[1,[[7,2],[6]]]]]}')
+    lean.must(cwd, "Nested", """import SymRead
+open F0.V11.Sym
+def a : Nat := sym% "reader.json" "a"
+def b : Nat := sym% "other.json" "a"
+def c : Nat := sym% "reader.json" "a"
+example : [a, b, c] = [3, 4, 3] := rfl
+def trees : List (Cert Nat) × List (Cert Int) := sym% "nested.json" "rows"
+example : trees = ([.arms [.done 1, .off], .arms [.done 1, .off]],
+                   [.arms [.done 1, .off], .arms [.done 2, .off]]) := rfl
+""")
+    corrupt = rejected(lean, cwd, "Corrupt", "malformed overwritten certificate", """import SymRead
+set_option Elab.async false
+def before : Nat := sym% "other.json" "a"
+example : before = 4 := rfl
+run_elab IO.FS.writeFile "other.json" "{"
+def after : Nat := sym% "other.json" "a"
+""", "other.json:")
+    return [corrupt, "accepted\tinterleaved files and nested certificates at two types",
+            "accepted\tsymbolic fields follow a same-length change to the certificate",
             "accepted\trepeated symbolic subtrees respect their expected types and differing leaves"]
 
 
@@ -997,6 +1025,8 @@ def main() -> None:
     build, out, exe, dump = (Path(x).resolve() for x in sys.argv[1:5])
     out.mkdir(parents=True)
     lean = Lean(build, exe, dump)
+    subprocess.run(["just", "skeleton-control", build, exe, dump, "NumericRows", "PickedQuantifiers", "CaseBudget"],
+                   cwd=HERE, check=True)
     toy.relay(lean, out)
     lean.must(out, "Rules", (HERE / "controls/Rules.lean").read_text())
     for model in LIMITS:

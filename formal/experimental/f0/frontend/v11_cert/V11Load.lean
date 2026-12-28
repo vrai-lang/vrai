@@ -363,11 +363,14 @@ elab "initPlace% " path:str model:str : term => do
   | some i => pure (toExpr i)
   | none => throwError "no init"
 
-/-- The first choice of `init`. `focus` checks it. -/
+/-- The first choice of `init`. `focus` checks it against the actual program.
+Quoting the choice only needs the action table. As in `contextStub%`, let
+the loader finish without enumerating the starts that the pieces check. -/
 elab "choice% " path:str model:str : term => do
   let g ← graphFile path.getString
-  let p := (← contextFile path.getString model.getString).base
-  match choiceOf g model.getString p with
+  let .ok ctx := readCR (fun _ _ => .done [.bool false] false) g model.getString
+    | throwError "the model does not load"
+  match choiceOf g model.getString ctx.base with
   | .ok (_, c) => pure (toExpr c)
   | .error e => throwError e
 

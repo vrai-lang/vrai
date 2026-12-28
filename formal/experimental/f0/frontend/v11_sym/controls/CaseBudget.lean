@@ -124,6 +124,25 @@ private def rows (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "proved every unconstrained row true")
 
+  -- A step turns on every lamp. Each previous value is independent.
+  -- Reuse the source rows, taking three so the flat proof also fits.
+  let old := Core.op .get [.var 2, .var 0]
+  let rule := Core.all (.lit (.list (ids.take 3))) (.ite old read yes)
+  let steps : Prog := ⟨[rule], [], []⟩
+  let edge ← Probe.jobOf c { h with steps } {} {} "edges"
+  let lights := fun (on_ : Bool) => Sv.list (ids.zipIdx.map fun (key, i) =>
+    .con 0 [.val key, .val (.bool (i != 2 || on_))])
+  let call := Core.call 0 [.var 0, .var 1]
+  let env := [shape, lights true]
+  let some proof ← (total .steps (some true) x budget env call).run edge
+    | throw (.userError "lost the step property")
+  unless proof.check edge.T .steps deep (some true) x budget env call do
+    throw (.userError "the step property did not replay")
+  if proof.check edge.T .steps deep (some true) x budget [shape, lights false] call then
+    throw (.userError "missed the last lamp going out")
+  let asks := (Total.asks proof).length
+  if asks > 3 then throw (.userError s!"asked {asks} questions for three independent step rows")
+
 -- The empty branch needs no element proof. The present branch needs a
 -- Boolean split, so swapping the two children breaks replay.
 private def optionalRow (c : Context) : IO Unit := do
@@ -139,6 +158,39 @@ private def optionalRow (c : Context) : IO Unit := do
   if (← (whyTrue x .model 1 shape none none).run j).isSome then
     throw (.userError "ignored a present false row")
 
+-- Make the traversal order observable without a timeout. A present row
+-- immediately refutes the goal. The other branch would request a new
+-- quotient cell and restart the search. Disable the flat fallback here.
+private def presentFirst (c : Context) : IO Unit := do
+  let cube : Cube := ⟨[.fin [.bool false, .bool true], .int], [⟨0, [(-1, 1)]⟩]⟩
+  let h : Hint := { shape := .cell 0, cube, q := c.base.prog, preds := [] }
+  let j ← Probe.jobOf c h {} { limit := 0 } "own"
+  let divided := Core.op (.arith .div true 64) [.var 1, .lit (.int 2)]
+  let expensive := Core.list [.op .eq [divided, .lit (.int 0)]]
+  let search := fun a b =>
+    (total .model (some true) ⟨cube, []⟩ budget [.cell 0, .cell 1] (.all (.ite (.var 0) a b) (.var 0))).run j
+  if (← search (.list [no]) expensive).isSome then throw (.userError "proved a present false element")
+  -- Swap the branches to establish that the quotient request is live.
+  let .error _ ← (search expensive (.list [no])).toBaseIO
+    | throw (.userError "did not inspect the present branch first")
+  unless (← j.divided.get).isSome do throw (.userError "missing quotient request")
+
+-- A failed speculative landing records a diagnosis. If ordinary
+-- splitting then succeeds, the rejected branch must leave no failure.
+private def retry (j : Job) (x : Ctx) (env : List Sv) (a : Act) : IO Unit := do
+  let first ← IO.mkRef true
+  let failed ← IO.mkRef none
+  let g := { entering with land := fun y v => do
+    if ← first.get then
+      first.set false
+      stop "reject first landing" y
+    entering.land y v }
+  let t ← (acting g x [] budget env a).run { j with failed }
+  if (← first.get) || (← failed.get).isSome then
+    throw (.userError "speculative landing was skipped or kept its failure")
+  unless check j.T (lands j.c j.h []) noHoles deep x [] budget env a t do
+    throw (.userError "retry did not replay")
+
 -- A fresh subset is one finite cell. After taking that choice, reading
 -- membership in the union can need just one bit of the old set.
 private def unionChoice (j : Job) : IO Unit := do
@@ -150,6 +202,7 @@ private def unionChoice (j : Job) : IO Unit := do
   let action := fun fallback => Act.any domain (.let_ (.op .union [.var 1, .var 0])
     (.ite (.op .mem [.lit (.int 1), .var 0]) (.ret yes) (.ret fallback)))
   let t ← (acting entering x [] budget [old] (action no)).run j
+  retry j x [old] (action no)
   let replay := fun e => check j.T (lands j.c j.h []) noHoles deep x [] budget [old] (action e) t
   unless replay no do throw (.userError "the union choice did not replay")
   if replay (.op .head [.list []]) then throw (.userError "lost a choice with an absent member")
@@ -189,6 +242,7 @@ private def sharedGuard (j : Job) : IO Unit := do
   let a := Act.require enabled (.ret yes)
   let t ← (acting entering x [] budget env a).run j
   let accepts := check j.T (lands j.c j.h []) noHoles deep x [] budget env
+  retry j x env a
   unless accepts a t do throw (.userError "shared guard did not replay")
   if t.splits 0 then throw (.userError "each enabled value repeated the same continuation")
   let broken := Core.ite enabled yes (.op .head [.list []])
@@ -198,7 +252,57 @@ private def sharedGuard (j : Job) : IO Unit := do
   let u ← (acting entering x [] budget env different).run j
   unless accepts different u do throw (.userError "lost a value-dependent continuation")
 
+  -- Two local bindings can compute the same result for every enabled value.
+  -- The second reads the first, and the return reads both.
+  let bound := fun e => Act.require enabled
+    (.let_ e (.let_ (.op .not [.var 0]) (.ret (.ite (.var 0) no (.var 1)))))
+  let v ← (acting entering x [] budget env (bound yes)).run j
+  unless accepts (bound yes) v do throw (.userError "guarded bindings did not replay")
+  if accepts (bound (.op .head [.list []])) v then throw (.userError "ignored a fault in a binding")
+  if v.splits 0 then throw (.userError "repeated the bound return for each enabled value")
+  let w ← (acting entering x [] budget env (bound value)).run j
+  unless accepts (bound value) w do throw (.userError "lost a value-dependent binding")
+
+  -- A choice adds a local too. Keep its branches, but check them just once
+  -- across the three old values that allow this step.
+  let choose := fun vs => Act.require enabled (.any (.lit (.list vs))
+    (.require (.var 0) (.let_ (.op .not [.var 0]) (.ret (.var 0)))))
+  let picks := choose [.bool false, .bool true]
+  let proof ← (acting entering x [] budget env picks).run j
+  unless accepts picks proof do throw (.userError "guarded choice did not replay")
+  if accepts (choose [.bool false]) proof then throw (.userError "accepted a different choice domain")
+  if proof.splits 0 then throw (.userError "repeated the choice for each enabled value")
+
+-- Matching selectors on a wide state must reduce without inspecting its domains.
+example (c : Cube) : sameBits c [.cell 8, .cell 127] [.cell 8, .cell 127] = true := rfl
+
+-- Only the selected element needs its membership bit reduced. The
+-- disjunction guarding the other element can be arbitrarily large.
+private def membership (n : Nat) : IO Nat := do
+  let last := V.int (Int.ofNat (n - 1))
+  let choices : Cube := ⟨.fin [.bool false, .bool true] :: .fin [.int (-1), last] ::
+    (List.range n).map (fun i => .mark 1 [.int (Int.ofNat i)]), []⟩
+  let c := choices.fix 1 (.int (-1))
+  let flags := (List.range n).map (· + 2)
+  let a := Sv.pick [.cell 0, .any flags] [.val (.int 4), .val (.int 9)]
+  let before ← IO.getNumHeartbeats
+  let .ok (.cell 0) := sMem c [.val (.int 4), a] | throw (.userError "lost the symbolic member")
+  let cost := (← IO.getNumHeartbeats) - before
+  let .ok (.val (.bool false)) := sMem c [.val (.int 9), a] | throw (.userError "missed an absent member")
+  let .ok (.val (.bool true)) := sMem (choices.fix 1 last) [.val (.int 9), a]
+    | throw (.userError "missed a membership mark")
+  let .ok (.val (.bool false)) := sMem c [.val (.int 3), a] | throw (.userError "invented a key")
+  -- A second occurrence could make the first answer wrong.
+  let repeated := Sv.pick [.cell 0, .lit true] [.val (.int 4), .val (.int 4)]
+  let .need _ := sMem c [.val (.int 4), repeated] | throw (.userError "ignored a duplicate key")
+  return cost
+
 def main : IO Unit := do
+  let _ ← membership 1
+  let short ← membership 2
+  let long ← membership 512
+  unless long < 2 * short do
+    throw (.userError s!"an unrelated membership bit cost {long} vs {short} heartbeats")
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let ev := fun n => sev c.base.prog cube n [.cell 0]
@@ -207,6 +311,27 @@ def main : IO Unit := do
   let .ok (.val (.int 7)) := ev 1 (.lit (.int 7)) | throw (.userError "lost a literal at fuel one")
   let .ok (.cell 0) := ev 1 (.var 0) | throw (.userError "lost a symbolic local at fuel one")
   let .need .stuck := ev 1 (.var 1) | throw (.userError "read past the local environment")
+  -- Two occurrences of a key contribute one membership bit. Comparing
+  -- that set with itself must not require choosing either occurrence.
+  let bits : Cube := ⟨List.replicate 3 (.fin [.bool false, .bool true]), []⟩
+  let slot := fun i => Sv.pick [(Bit.cell 0).join (.cell i)] [.val (.int 5)]
+  unless bits.equal (slot 1) (slot 1) do throw (.userError "a shared membership test required a split")
+  if bits.equal (slot 1) (slot 2) then throw (.userError "ignored the second membership bit")
+  -- Different selectors can still agree once the first bit is true.
+  let fixed := bits.fix 0 (.bool true)
+  unless sameSlots fixed (fixed.same sameDepth) (slot 1) (slot 2) do
+    throw (.userError "lost equality after fixing a bit")
+  -- A set of records may have a fixed key universe but a symbolic id.
+  -- The first flag rules out the first key. A positional match
+  -- would stop there instead of asking about the second key's id.
+  let key := fun flag id => Sv.val (.con 0 [.bool flag, .int id])
+  let pat := Sv.pick [.cell 0, .cell 1] [key false 0, key true 2]
+  let returned := Sv.list [.con 0 [.val (.bool true), .cell 0]]
+  let fit := fun c => fitting c pat returned #[none, none]
+  let .need (.ask _) := fit ⟨[.int], []⟩ | throw (.userError "unresolved record id")
+  let .ok slots := fit ⟨[.fin [.int 2]], []⟩ | throw (.userError "lost fixed key")
+  unless slots == #[some (bool false), some (bool true)] do throw (.userError "wrong membership")
+  let .fault := fit ⟨[.fin [.int 1]], []⟩ | throw (.userError "accepted a gap between keys")
   let same := Core.op .eq [.lit (.int 7), .lit (.int 7)]
   let .need .stuck := ev 1 same | throw (.userError "an operator skipped its argument fuel")
   let .ok (.val (.bool true)) := ev 2 same | throw (.userError "lost a decided equality")
@@ -216,6 +341,10 @@ def main : IO Unit := do
     | .var 0 => (Sx.need (.split 0) : Sr)
     | .var _ => .fault
     | _ => .ok (bool true)
+  let .need .stuck := sOperator cube operand .eq []
+    | throw (.userError "accepted equality without operands")
+  let .ok (.val (.bool true)) := sOperator cube operand .eq [yes, yes]
+    | throw (.userError "lost a resolved binary equality")
   let .need (.split 0) := sOperator cube operand .eq [.var 0, .var 1]
     | throw (.userError "a later operand hid a split")
   let .fault := sOperator cube operand .eq [.var 1, .var 0]
@@ -231,6 +360,7 @@ def main : IO Unit := do
   clauses c { own := 4096 }
   rows c
   optionalRow c
+  presentFirst c
   clauses c {}
   alternatives j
   repeatedBounds j

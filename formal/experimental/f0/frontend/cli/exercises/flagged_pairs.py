@@ -84,3 +84,5 @@ def flagged_pairs(exercise: Exercise) -> None:
             exercise.place(path, source.replace("#count: 0", f"#count: {count}"))
             refused = exercise.run(path, "m", "unverified", CONSENT, cwd=home, room=())
             assert "covers goals" in refused["reason"], refused
+            raw = exercise.finite(dict(graph=exercise.graph(path, home), model="m", consent=True, limit=10_000))
+            assert raw["status"] == "unverified" and raw["reason"] == "unsupported source: unknown: covers", raw

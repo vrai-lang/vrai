@@ -28,6 +28,36 @@ def said(status: str, engine: str = "finite", *omitted: str) -> dict:
     return result
 
 
+class RecurrenceReplay(unittest.TestCase):
+    def test_only_recurrence_shares_the_transition_reduction(self) -> None:
+        with mock.patch.object(sys, "path", sys.path.copy()):
+            modules = runpy.run_path(str(HERE.parent / "v11_recurrence" / "run.py"))["modules"]
+
+        for count, leaves, premise in ((2, [""], "witnessed"), (35, ["0", "1"], "impossible")):
+            for response in (False, True):
+                sources = modules("clock", "4.0", count, response, None if response else premise)
+                for p in leaves:
+                    with self.subTest(count=count, response=response, leaf=p):
+                        part = sources["Part" + p]
+                        lines = part.splitlines()
+                        safe = f"t{p}.every (goodC subject.context t) = true"
+                        fair = f"t{p}.every (route subject ways) = true"
+                        space = "Response" if response else "Recurrence"
+                        good = f"t{p}.every ({space}.row subject rule) = true"
+                        self.assertIn(f"theorem good{p} : {good} := kernel_rfl%", lines)
+                        if response:
+                            self.assertNotIn("moves", part)
+                            self.assertIn(f"theorem safe{p} : {safe} := kernel_rfl%", lines)
+                            self.assertIn(f"theorem fair{p} : {fair} := kernel_rfl%", lines)
+                            continue
+                        self.assertIn(f"private theorem moves{p} : {safe} ∧ {fair} := ⟨kernel_rfl%, kernel_rfl%⟩", lines)
+                        self.assertIn(f"theorem safe{p} : {safe} := moves{p}.1", lines)
+                        self.assertIn(f"theorem fair{p} : {fair} := moves{p}.2", lines)
+                        if premise == "impossible":
+                            excluded = f"t{p}.every (RecurrenceStatementV11.excludes subject rule) = true"
+                            self.assertIn(f"theorem excludedAt{p} : {excluded} := kernel_rfl%", lines)
+
+
 class Routing(unittest.TestCase):
     def setUp(self) -> None:
         self.check = runpy.run_path(str(HERE / "check.py"))
@@ -45,6 +75,26 @@ class Routing(unittest.TestCase):
         self.check["check"].__globals__.update(compiler=lambda: Path("lean"), library=lambda lean: Path("lib"),
                                                induced=induced, searched=searched)
         return self.check["check"](REQUEST | request)
+
+    def test_plain_continuation_needs_only_one_replay_per_slot_slice(self) -> None:
+        plan = dict(route="slots", depth=2, continuation=True, constrained=False, maps=False, steps=False,
+                    listedSteps=False, composed=False, temporal=False, past=False, branching=False, chances=False,
+                    confined=False, behavior=False, fair=False, holding=[], within=[], recalled=[], odds=[],
+                    forks=[], forked=False, unlikely=False)
+        modules = self.check["slices"](plan, {})
+        self.assertEqual({name for name in modules if name.startswith(("Part", "ContinuationAt"))},
+                         {"Part00", "Part01", "Part10", "Part11"})
+        self.assertIn("ContinuationStatementV11.checked", modules["Verify"][1])
+
+        # In a 255-state tree, position 7 separates slices 000001 and 000010.
+        # A retry may split their batch. The loop must stay with its separator.
+        batches: dict[str, list[str]] = {}
+        modules = self.check["slices"](dict(plan, states=255, depth=6, loopSizes=[[7, 65]]), batches)
+        commands = [command for group in batches.values() for command in group]
+        [loop] = [command for command in commands if "Fast.Continuation.both" in command]
+        self.assertIn('sliceWith aside "slots_000001.json"', loop)
+        self.assertIn("theorem full_s_0000 ", loop)
+        self.assertIn("full_s_0000", modules["Verify"][1])
 
     def test_spec_wrapper_limits_leave_the_ordinary_route_available(self) -> None:
         full = said("verified-full", "induction")
@@ -299,6 +349,17 @@ echo '{"result":{"status":"unverified","receipt":{"statement":"WRONG"},"spec_ran
 
 
 class TemporalSlices(unittest.TestCase):
+    def test_unsplit_listed_steps_keep_the_per_state_table_with_a_temporal_product(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        plan = dict(route="slots", depth=0, steps=True, maps=True, holding=["4.0"],
+                    listedSteps=True, constrained=False, temporal=True, behavior=False,
+                    fair=False, past=False, branching=False, chances=False, confined=False,
+                    composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+        proof = check["slices"](plan, {})["Verify"][1]
+        self.assertIn('tablec "cert.json"', proof)
+        self.assertIn('refineslice listed "slots_.json" ""', proof)
+        self.assertIn(" judged0)", proof)
+
     def test_share_transitions_with_one_product_and_keep_every_judgement(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],

@@ -120,12 +120,26 @@ open F0.V11 F0.V11.Search
     assert exercise.stated[source, "strong"] == "ConfinedStatementV11.Claim"
     assert good["scope"]["constraints"] == [["constraints", 2], ["step_constraints", 3]], good
     assert within(good) == [("live live live", True)] and not good["scope"]["omitted"], good
-    # The closure slice must also reject a missing continuation at its last state.
     job, inputs = exercise.job("pending-last", source, "strong", exercise.home,
                                engine=exercise.exported(source, "strong", cwd=exercise.home))
     plan = json.loads((job / "plan.json").read_bytes())
     assert plan["route"] == "slotsC" and plan["responsePieces"], plan
     (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+    check.prove(exercise.lean, exercise.lib, job, inputs)
+    assert check.inspect_job(exercise.lean, exercise.lib, job, inputs)["status"] == "verified-full-constrained"
+    # State 0 can reach admitted states and also the excluded exit. Neither
+    # kind of edge may be disguised as the other in the response proof.
+    slots = job / "slots_00.json"
+    hints = json.loads(slots.read_bytes())
+    row = hints["slots"][0]
+    excluded, admitted = row.index(0), next(i for i, n in enumerate(row) if n)
+    row[excluded], row[admitted] = row[admitted], row[excluded]
+    slots.write_text(json.dumps(hints))
+    (job / "Part00.olean").unlink()
+    exercise.rejected("admitted and excluded edges swapped", "Part00 failed", check.compile_module,
+                      exercise.lean, exercise.lib, job, "Part00")
+    assert "(kernel)" in (job / "Part00.log").read_text()
+    # An independent slice must still reject a missing final continuation.
     last = json.loads((job / "cert.json").read_bytes())["states"][-1]
     certificate = job / "confined.json"
     proof = json.loads(certificate.read_bytes())
@@ -133,8 +147,10 @@ open F0.V11 F0.V11.Search
     [missing] = [row for row in ways if row[0] == last]
     ways.remove(missing)
     certificate.write_text(json.dumps(proof, separators=(",", ":")))
-    exercise.rejected("missing last continuation", "Part11 failed", check.prove, exercise.lean,
-                      exercise.lib, job, inputs)
+    check.compile_module(exercise.lean, exercise.lib, job, "Confine0Data")
+    (job / "Part11.olean").unlink()
+    exercise.rejected("missing last continuation", "Part11 failed", check.compile_module,
+                      exercise.lean, exercise.lib, job, "Part11")
     assert "(kernel)" in (job / "Part11.log").read_text()
     # A trigger at 1 also obliges 0 and then 2. Only the raw exit leaves low.
     kept = run("persists", "verified-full-constrained")

@@ -75,6 +75,77 @@ def main(binary: Path, group: str = "") -> None:
         if group:
             return
 
+    if group in ("", "widths"):
+        # An alias's own parameter comes before a built-in type of that name, so `Pick<i8>` is an i8. Reading it as the
+        # built-in type once proved false models for every size and refuted true ones.
+        level = """type Holder;
+type Pick<PARAM> = PARAM;
+struct State { level: Pick<0..=2>, seen: Set<Bool> }
+impl State {
+    action init() -> State { State { level: 0, seen: {} } }
+    action next(self) -> State { any h: Holder { Self { level: START, seen: self.seen | {true} } } }
+    fn ok(self) -> Bool { true }
+}
+model m {
+    type Holder = {a};
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}
+"""
+        value = """const N: Nat;
+type Pick<PARAM> = PARAM;
+struct State { x: 0..=1 }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { Self { x: 1 - self.x } }
+    fn ok(self) -> Bool { let a: Pick<ARG> = START; CLAIM }
+}
+model m {
+    const N = 0;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}
+"""
+        step = value.replace("fn ok(self)", "fn ok(self, after: State)").replace("invariants =", "step_properties =")
+        unset = level.replace("    type Holder = {a};\n", "")
+        atoms = [("{a};", "{a, b};"), ("{a};", "{a, b, c};")]
+        numbers = [("N = 0;", "N = 1;"), ("N = 0;", "N = 5;")]
+        for name, text, param, arg, start, claim, axis, scope, sizes, outcome, status in (
+            ("level_out", level, "u8", "", "5", "", "Holder", "every", atoms, "invariant", "incomplete"),
+            ("level_in", level, "u8", "", "2", "", "Holder", "every", atoms, "ok", "proved"),
+            ("level_out_unset", unset, "u8", "", "5", "", "", "every", None, "", "incomplete"),
+            ("level_in_unset", unset, "u8", "", "2", "", "", "every", None, "", "proved"),
+            ("not_false", value, "u8", "i8", "0", "!a > 0", "N=0..=5", "range", numbers, "invariant", "refuted"),
+            ("not_true", value, "u8", "i8", "0", "!a < 0", "N=0..=5", "range", numbers, "ok", "proved"),
+            ("overflow", value, "u16", "u8", "200", "a + 100 > 0", "N=0..=5", "range", numbers, "error", "refuted"),
+            ("no_overflow", value, "i8", "Int", "100", "a + 100 > 0", "N=0..=5", "range", numbers, "ok", "proved"),
+            ("step_false", step, "u8", "i8", "0", "!a > 0", "N=0..=5", "range", numbers, "step_property", "incomplete"),
+            ("step_true", step, "u8", "i8", "0", "!a < 0", "N=0..=5", "range", numbers, "ok", "proved"),
+        ):
+            text = text.replace("ARG", arg).replace("START", start).replace("CLAIM", claim)
+            with tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / f"{name}.spock"
+                for old, new in [("", ""), *sizes] if sizes else ():
+                    need(old in text, (name, old))
+                    source.write_text(text.replace("PARAM", param).replace(old, new, 1))
+                    check = subprocess.run([binary, "check", source, "--model", "m", "--json", "--no-cache"],
+                                           capture_output=True, text=True, timeout=60)
+                    need(json.loads(check.stdout)["outcome"]["kind"] == outcome, (name, new, check.stdout))
+                answers = []
+                # A parameter with a name of its own never had the problem.
+                for word in (param, "T"):
+                    source.write_text(text.replace("PARAM", word))
+                    row = prove(source, "m", *([axis] if axis else []),
+                                exit_code={"proved": 0, "refuted": 1, "incomplete": 15}[status])
+                    need(row["status"] == status and row["scope"] == scope, row)
+                    need(row["omissions"] == (["step_properties@3"] if name == "step_false" else []), row)
+                    answers.append((row["method"], row["result"].get("witness"), row["result"].get("reason")))
+                need(answers[0] == answers[1], (name, answers))
+        if group:
+            return
+
     if group in ("", "bounds"):
         # Spock evaluates each range bound as a constant in 64 bits, whatever varies and whatever is reached.
         plain = """const N: Nat;
@@ -314,6 +385,24 @@ model m {
                 need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
                 refused = prove(invalid, "admissions", "Holder", exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
+                need("no fixed number of atoms decides a step" in refused["result"]["reason"], refused)
+
+        # One worker can sign at the south desk, which belongs to no team.
+        # No second worker's signature is needed to break this guard.
+        with tempfile.TemporaryDirectory() as temp:
+            outside = Path(temp) / "outside.spock"
+            control = stages.with_name("teams.spock").read_text()
+            outside.write_text(control.replace("{first, second}", "{first}").replace(
+                "require d in team && i in self.signed[d];", "require i in self.signed[d];"))
+            run = subprocess.run([binary, "check", outside, "--model", "teams", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"] == {"kind": "invariant", "name": "State::on_duty"}
+                 and report["trace"], report)
+            refused = prove(outside, "teams", "Worker", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need(refused["varying"][0]["anchor"] == "1", refused)
+            need("the invariants are not preserved by a step that involves 1 atom" in refused["result"]["reason"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")
@@ -434,12 +523,23 @@ model m {
 
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "choices.spock"
+        # The strict guard admits the first choice. The strict invariant excludes two.
+        strict = consensus.read_text().replace("self.chosen.is_empty()", "self.chosen.len() < 1")
+        strict = strict.replace("self.chosen.len() <= 1", "self.chosen.len() < 2")
+        source.write_text(strict)
+        single = prove(source, "three_values", "Value")
+        need(single["checked"] == votes["checked"] and not single["omissions"], single)
+        need(single["result"]["detail"] == result["detail"], single)
+        need(single["result"]["cpu_seconds"] <= 600 and single["result"]["peak_mb"] <= 8000, single)
         # A repeated member and two independent choices. At one atom all three alias.
         pair = consensus.read_text().replace("State { chosen: {v} }",
                                              "any w: Value { State { chosen: {v, w, v} } }")
         source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() <= 2"))
         allowed = prove(source, "three_values", "Value")
         need(allowed["result"]["detail"] == "cutoff-enumeration (bound=5)", allowed)
+        source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() < 2"))
+        strict_refusal = prove(source, "three_values", "Value", exit_code=15)
+        need(strict_refusal["scope"] == "every" and not strict_refusal["checked"], strict_refusal)
         source.write_text(pair)
         run = subprocess.run([binary, "check", source, "--model", "three_values", "--json", "--no-cache"],
                              capture_output=True, text=True, timeout=60)

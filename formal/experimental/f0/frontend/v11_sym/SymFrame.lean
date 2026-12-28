@@ -547,24 +547,31 @@ theorem read_sound {p c ρ n as bs e} (sat : Cube.Sat c ρ) (h : sameRead p c n 
 
 /-- At depth zero the symbolic environments describe every local. Let bindings
 may hold different states whose projections still agree. At positive depth we
-only rely on the shared prefix, without guessing the values bound there. -/
-def unchanged (p : Prog) (c : Cube) : Nat → List Sv → List Sv → Nat → Core → Bool
-  | 0, _, _, _, _ => false
-  | n + 1, as, bs, d, e =>
-    let check := unchanged p c n as bs d
+only rely on the shared prefix, without guessing the values bound there.
+When arguments differ, look inside the immediate helper with its actual
+argument frames. Disable further expansion there to avoid unfolding recursion. -/
+def unchanged (p : Prog) (c : Cube) : Nat → Bool → List Sv → List Sv → Nat → Core → Bool
+  | 0, _, _, _, _, _ => false
+  | n + 1, follow, as, bs, d, e =>
+    let check := unchanged p c n follow as bs d
     match e with
     | .lit _ => true
     | .var i => Nat.blt i d || (Nat.beq d 0 && sameRead p c (n + 1) as bs e)
     | .op _ args => args.all check || (Nat.beq d 0 && sameRead p c (n + 1) as bs e)
-    | .con _ args | .list args | .call _ args => args.all check
+    | .con _ args | .list args => args.all check
+    | .call f args =>
+      args.all check || (follow && Nat.beq d 0 &&
+        match sEvals (sev p c n as) args, sEvals (sev p c n bs) args, nth p.funcs f with
+        | .ok vs, .ok ws, some body => unchanged p c n false (sFrame vs []) (sFrame ws []) 0 body
+        | _, _, _ => false)
     | .ite g t f => check g && check t && check f
     | .let_ a b => match d with
       | 0 => match sev p c n as a, sev p c n bs a with
-        | .ok v, .ok w => unchanged p c n (v :: as) (w :: bs) 0 b
+        | .ok v, .ok w => unchanged p c n follow (v :: as) (w :: bs) 0 b
         | _, _ => false
-      | k + 1 => check a && unchanged p c n as bs (k + 2) b
+      | k + 1 => check a && unchanged p c n follow as bs (k + 2) b
     | .all a b | .exists_ a b | .choose a b | .collect a b =>
-      check a && unchanged p c n as bs (d + 1) b
+      check a && unchanged p c n follow as bs (d + 1) b
     | .match_ a arms => Nat.blt 0 d && check a && arms.all fun (_, g, b) => (g.all check && check b)
     | .store _ a => check a
     | _ => false
@@ -657,13 +664,23 @@ private theorem local_same (a b : List V) : ∀ (xs : List V) i, i < xs.length �
 private theorem step {p n env e} : eval p (n + 1) env e = evalStep p (interp p n) env e := rfl
 private theorem ev {p n} : (interp p n).ev = eval p n := rfl
 
+private theorem enterCall {p c ρ n env args vs f body} (sat : Cube.Sat c ρ)
+    (vals : sEvals (sev p c n env) args = .ok vs) (found : nth p.funcs f = some body) :
+    eval p (n + 1) (env.map (Sv.inst ρ)) (.call f args) =
+      eval p n ((sFrame vs []).map (Sv.inst ρ)) body := by
+  have h := evals_agrees (es := args)
+    fun e => sev_agrees (p := p) (n := n) (env := env) (e := e) sat
+  rw [vals] at h
+  simp only [step, evalStep, evCall, ev, show evals _ _ = _ from h, Res.bind, found]
+  rw [show ([] : List V) = insts ρ [] from rfl, frame_insts, insts_map]
+
 theorem unchanged_sound {p c ρ} (sat : Cube.Sat c ρ) :
-    ∀ n as bs d xs, d ≤ List.length xs → (d = 0 → xs = []) → ∀ e, unchanged p c n as bs d e = true →
+    ∀ n follow as bs d xs, d ≤ List.length xs → (d = 0 → xs = []) → ∀ e, unchanged p c n follow as bs d e = true →
       eval p n (xs ++ as.map (Sv.inst ρ)) e = eval p n (xs ++ bs.map (Sv.inst ρ)) e
-  | 0, _, _, _, _, _, _, _, h => by cases h
-  | n + 1, as, bs, d, xs, le, zero, e, h => by
-    have ih := unchanged_sound (p := p) sat n as bs d xs le zero
-    have under := fun v => unchanged_sound (p := p) sat n as bs (d + 1) (v :: xs) (Nat.succ_le_succ le) (by nofun)
+  | 0, _, _, _, _, _, _, _, _, h => by cases h
+  | n + 1, follow, as, bs, d, xs, le, zero, e, h => by
+    have ih := unchanged_sound (p := p) sat n follow as bs d xs le zero
+    have under := fun v => unchanged_sound (p := p) sat n follow as bs (d + 1) (v :: xs) (Nat.succ_le_succ le) (by nofun)
     have bind := fun e h => funext fun v => under v e h
     have direct : ∀ e, d = 0 → sameRead p c (n + 1) as bs e = true →
         eval p (n + 1) (xs ++ as.map (Sv.inst ρ)) e = eval p (n + 1) (xs ++ bs.map (Sv.inst ρ)) e := by
@@ -684,9 +701,18 @@ theorem unchanged_sound {p c ρ} (sat : Cube.Sat c ρ) :
       rcases h with h | ⟨z, h⟩
       · simp only [step, evalStep, ev, args_same ih _ h]
       · exact direct _ (Nat.eq_of_beq_eq_true z) h
-    | con _ args | list args | call _ args =>
+    | con _ args | list args =>
       simp only [unchanged] at h
-      simp only [step, evalStep, evCall, ev, args_same ih _ h]
+      simp only [step, evalStep, ev, args_same ih _ h]
+    | call f args =>
+      simp only [unchanged, Bool.or_eq_true, Bool.and_eq_true] at h
+      rcases h with h | ⟨⟨_, z⟩, h⟩
+      · simp only [step, evalStep, evCall, ev, args_same ih _ h]
+      · split at h <;> try contradiction
+        rename_i vs ws body hv hw hb
+        rw [zero (Nat.eq_of_beq_eq_true z), List.nil_append, List.nil_append,
+            enterCall sat hv hb, enterCall sat hw hb]
+        exact unchanged_sound (p := p) sat n false _ _ 0 [] (by decide) (by simp) body h
     | ite g t f =>
       simp only [unchanged, Bool.and_eq_true] at h
       simp only [step, evalStep, ev, ih _ h.1.1, ih _ h.1.2, ih _ h.2]
@@ -698,7 +724,7 @@ theorem unchanged_sound {p c ρ} (sat : Cube.Sat c ρ) :
         rename_i v w hv hw
         rw [zero rfl]
         simp only [step, evalStep, ev, List.nil_append, sev_ok sat hv, sev_ok sat hw, Res.bind]
-        exact unchanged_sound (p := p) sat n (v :: as) (w :: bs) 0 [] (by decide) (by simp) body h
+        exact unchanged_sound (p := p) sat n follow (v :: as) (w :: bs) 0 [] (by decide) (by simp) body h
       | succ k =>
         simp only [unchanged, Bool.and_eq_true] at h
         have bodyEq : (fun v => eval p n (v :: (xs ++ as.map (Sv.inst ρ))) body) =
@@ -713,7 +739,7 @@ theorem unchanged_sound {p c ρ} (sat : Cube.Sat c ρ) :
       simp only [unchanged, Bool.and_eq_true] at h
       have pos := Nat.blt_eq.mp h.1.1
       have armsEq := fun v => arms_same (fun ys more =>
-        unchanged_sound (p := p) sat n as bs d ys more (by omega)) xs le v arms h.2
+        unchanged_sound (p := p) sat n follow as bs d ys more (by omega)) xs le v arms h.2
       simp only [step, evalStep, evMatch, ev, ih _ h.1.2]
       exact congrArg _ (funext armsEq)
     | store _ v =>
@@ -726,7 +752,7 @@ end Projection
 /-- Equal arguments or a body that only reads equal fields. -/
 def Cube.sameInput (c : Cube) (p : Prog) (f : Nat) (a b : Sv) : Bool :=
   c.equal a b || match nth p.funcs f with
-    | some body => Projection.unchanged p c (budget - 1) [a] [b] 0 body
+    | some body => Projection.unchanged p c (budget - 1) true [a] [b] 0 body
     | none => false
 
 theorem sameInput_sound {c ρ p f a b} (sat : Cube.Sat c ρ) (h : c.sameInput p f a b = true) :
@@ -737,7 +763,7 @@ theorem sameInput_sound {c ρ p f a b} (sat : Cube.Sat c ρ) (h : c.sameInput p 
   · split at h <;> try contradiction
     rename_i body e
     rw [show budget = budget - 2 + 2 from rfl, call_body, call_body, e]
-    exact Projection.unchanged_sound sat (budget - 1) [a] [b] 0 [] (by decide) (by simp) body h
+    exact Projection.unchanged_sound sat (budget - 1) true [a] [b] 0 [] (by decide) (by simp) body h
 
 /-- The hypothesis is the same function of the same table, applied to inputs it cannot distinguish. -/
 def Hyp.says (T : Tables) (c : Cube) (h : Hyp) (tb : Table) (f : Nat) (b : Bool) (s : Sv) : Bool :=

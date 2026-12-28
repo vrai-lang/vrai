@@ -67,27 +67,6 @@ theorem common {P : Clause → Nat → Prop} {ks : List Clause}
     · exact a m (by omega)
     · exact b m (by omega) i mem
 
-theorem no_self {f : Fairness} {k v} (h : f.Takes k v v) : False := by
-  obtain ⟨ws, eq, mem⟩ := h
-  unfold Fairness.changes at eq
-  split at eq <;> try contradiction
-  cases eq
-  have := (List.mem_filter.mp mem).2
-  simp [same_refl] at this
-
-theorem quiet {f : Fairness} {σ k n} (fair : f.Keeps σ k)
-    (still : ∀ m, n ≤ m → σ m = σ n) : f.Disabled k (σ n) := by
-  rcases fair with h | h
-  · split at h
-    · obtain ⟨m, ge, d⟩ := h n
-      rwa [still m ge] at d
-    · obtain ⟨m, d⟩ := h
-      have := d (max n m) (by omega)
-      rwa [still _ (by omega)] at this
-  · obtain ⟨m, ge, t⟩ := h n
-    rw [still m ge, still (m + 1) (by omega)] at t
-    exact False.elim (no_self t)
-
 theorem recurrent {c : ConfinedContext} {r : Rule} (check : ∀ v, c.context.Within v → row c r v = true)
     {σ} (run : c.context.Behaves σ) (fair : c.fairness.Fair σ) (guards : r.Assumes σ) (n : Nat) :
     ∃ m, n ≤ m ∧ r.goal.truth r.atom (σ m) = .ok true := by

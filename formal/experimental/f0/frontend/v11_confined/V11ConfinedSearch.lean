@@ -165,6 +165,39 @@ def routesQ (nodes arcs : Nat) (c : ConfinedContext) (states : List V) : Option 
   guard (states.all ways.contains)
   pure (treeOf ways.toList)
 
+/-- Longest distances to leaves of the changing graph. The last
+successor removed gives a continuation as well as a height.
+A changing cycle leaves some count positive. -/
+def descendingWaysQ (c : ConfinedContext) (vs : List V) : Option (List (V × Way)) := do
+  let mut back : Std.TreeMap V (List V) V.cmp := ∅
+  let mut count : Std.TreeMap V Nat V.cmp := ∅
+  let mut work : Array (V × Way) := #[]
+  for v in vs do
+    let ws := (onward c.context v).filter (!v.same ·)
+    count := count.insert v ws.length
+    for w in ws do back := back.insert w (v :: back.getD w [])
+    if ws.isEmpty then work := work.push (v, .loop ⟨[], v, []⟩)
+  let mut i := 0
+  let mut rank : Std.TreeMap V Way V.cmp := ∅
+  while h : i < work.size do
+    let (v, way) := work[i]
+    i := i + 1
+    rank := rank.insert v way
+    for w in back.getD v [] do
+      let m := count.getD w 0
+      if m == 1 then work := work.push (w, .step (way.left + 1) v)
+      count := count.insert w (m-1)
+  guard (rank.size == vs.length)
+  return rank.toList
+
+/-- Reuse the continuation checks, including raw fairness at leaves.
+Check idle states even when admitted changes are also available. -/
+def stabilityQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (ways : Map Way) : Bool :=
+  states.all fun v =>
+    let next := onward c.context v
+    (ways.find v).any (leadsQWith c ways v next) && c.fairness.answered v &&
+      StabilityQ.row c j ways v next
+
 private structure PendingQ where
   ids : Std.TreeMap V Nat V.cmp := ∅
   todo : Array V := #[]

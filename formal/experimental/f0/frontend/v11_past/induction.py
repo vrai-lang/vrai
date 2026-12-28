@@ -15,6 +15,8 @@ MUTATIONS = (
          "f.first b.atom)))", "advance_sound"),
     Rule("assume destination stutter", "V11PastSym", "!a.diagonal f || b.allows",
          "!a.diagonal f || !b.diagonal f || b.allows", "advance_sound"),
+    Rule("drop the true history when the update depends on it", "V11PastInduct",
+         "else fork l r", "else [.node (update false) l r]", "outcome_mem"),
     Rule("ignore previous distinct", "V11PastInduct", ".prevDistinct _ => true",
          ".prevDistinct _ => false", "next_independent"),
     Rule("late update", "V11PastSym", "b.allows f (f.next b.atom d m)",

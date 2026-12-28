@@ -87,30 +87,46 @@ theorem eval_first (p : Prog) (k : Nat) (env : List V) (o : Op) (x : Core) (xs :
   simp only [eval, interp, evalStep, evals, finishOp]
   cases (interp p k).ev env x <;> cases evals ((interp p k).ev env) xs <;> rfl
 
-/-- While timing an operator, note whether its first operand alone
-exceeded the threshold. The rest of the trial still runs as in eval_first. -/
-private def Setting.trial (s : Setting) (k : Nat) (env : List V) (e : Core) :
-    Planner (Res V × Nat × Bool) := do
-  if let .op o (x :: xs) := e then
+private def finishCollect (ev : Eval) (env : List V) (b : Core) (domain : Res V) : Res V :=
+  (elements domain).bind fun vs =>
+    (gather (fun v => ev (v :: env) b) vs).bind fun xs => .ok (.list xs)
+
+theorem eval_domain (p : Prog) (k : Nat) (env : List V) (d b : Core) :
+    eval p (k + 1) env (.collect d b) =
+      finishCollect (eval p k) env b (eval p k env d) := by
+  rfl
+
+/-- Time the same evaluation as eval_first or eval_domain. The last
+component counts consecutive first operands or domains that took more
+than heavy on their own. Other operands still get fresh measurements. -/
+private def Setting.trial (s : Setting) (n : Nat) (env : List V) (e : Core) :
+    Planner (Res V × Nat × Nat) := do
+  match n, e with
+  | k + 1, .op o (x :: xs) =>
     let start ← IO.monoNanosNow
-    let ev := eval s.prog k env
-    let (first, us) ← timed fun _ => ev x
-    let r ← IO.lazyPure fun _ => finishOp ev o xs first
-    return (r, ← elapsed start, us > heavy)
-  let (r, us) ← timed fun _ => eval s.prog (k + 1) env e
-  return (r, us, false)
+    let (first, us, depth) ← s.trial k env x
+    let r ← IO.lazyPure fun _ => finishOp (eval s.prog k env) o xs first
+    return (r, ← elapsed start, if us > heavy then depth + 1 else 0)
+  | k + 1, .collect d b =>
+    let start ← IO.monoNanosNow
+    let (domain, us, depth) ← s.trial k env d
+    let r ← IO.lazyPure fun _ => finishCollect (eval s.prog k) env b domain
+    return (r, ← elapsed start, if us > heavy then depth + 1 else 0)
+  | _, _ =>
+    let (r, us) ← timed fun _ => eval s.prog n env e
+    return (r, us, 0)
 
 mutual
-/-- `known` is the result, if the engine has said so. `measured` says the
-same evaluation has already required splitting. An indivisible expression
-still needs its value and time for the leaf. -/
+/-- `known` is the engine result. A positive `measured` includes this
+expression in a chain already timed above the split threshold. An
+indivisible expression still needs its value and time for the leaf. -/
 partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known : Option V)
-    (measured := false) : Planner Plan := do
+    (measured := 0) : Planner Plan := do
   let k + 1 := n | fail "fuel"
   if let some plan ← s.past k env e then return plan
-  let mut measuredFirst := false
-  if (known.isNone && !measured) || !splits e then
-    let (r, us, first) ← s.trial k env e
+  let mut measuredFirst := measured - 1
+  if (known.isNone && measured == 0) || !splits e then
+    let (r, us, first) ← s.trial n env e
     measuredFirst := first
     match r with
     | .gap g => unless splits e && tooMany g do fail (gapText g)
@@ -147,12 +163,12 @@ partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known 
     let some b := nth s.prog.funcs f | fail "function"
     -- By eval_nullary the caller has already timed this body. With
     -- operands the time includes their evaluation, so measure afresh.
-    let measuredBody := es.isEmpty && known.isNone
+    let measuredBody := if es.isEmpty && known.isNone then 1 else 0
     return .onward plans (some (← s.go k (frame vs []) b known measuredBody))
   | .all d b => s.quantifier true k env d b (known matches some (.bool true))
   | .exists_ d b => s.quantifier false k env d b false
   | .collect d b =>
-    let dom ← s.go k env d none
+    let dom ← s.go k env d none measuredFirst
     let some vs ← listed dom.result | return .values none dom []
     let mut steps := #[]
     let mut out : Array V := #[]
@@ -180,7 +196,7 @@ partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known 
   | _ => fail "no rule"
 
 partial def Setting.operands (s : Setting) (n : Nat) (env : List V) (args : List Core)
-    (measuredFirst := false) : Planner (List Plan × Option (List V)) :=
+    (measuredFirst := 0) : Planner (List Plan × Option (List V)) :=
   match args with
   | [] => return ([], some [])
   | e :: es => do

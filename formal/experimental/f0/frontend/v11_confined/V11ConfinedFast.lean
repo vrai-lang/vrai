@@ -31,15 +31,15 @@ namespace SuffixQ
 
 /-- Only live duties consume products. Check every raw target here, even
 when it leaves the table. The graph pass checks all initial states. -/
-def rows (c : ConfinedContext) (j : JudgedQ) (v : V) : List Duty → List Dead → Bool
+def rows (c : ConfinedContext) (j : JudgedQ) (v : V) (next : List V) : List Duty → List Dead → Bool
   | [], [] => true
-  | .initial _ :: ds, xs => rows c j v ds xs
+  | .initial _ :: ds, xs => rows c j v next ds xs
   | .invariant p :: ds, xs => said (j.now p v) &&
-      (legal.steps c.base v).all (fun w => said (j.now p w)) && rows c j v ds xs
+      (legal.steps c.base v).all (fun w => said (j.now p w)) && rows c j v next ds xs
   | .step p :: ds, xs => (legal.steps c.base v).all (fun w => w.same v || said (j.over p ⟨v, w⟩)) &&
-      rows c j v ds xs
+      rows c j v next ds xs
   | .live p :: ds, d :: xs => match p.plain with
-    | .always f => j.answered p v && c.suffixRow (j.about p) f d v && rows c j v ds xs
+    | .always f => j.answered p v && c.suffixRowWith (j.about p) f d v next && rows c j v next ds xs
     | _ => false
   | _, _ => false
 
@@ -59,7 +59,7 @@ private theorem every {q : V → Bool} : ∀ {t : Tree}, (∀ v, t.Mem v → q v
       (h _ (.inr (.inl rfl))) (every fun v m => h v (.inr (.inr m)))
 
 private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
-    (∀ v, Tree.Mem v all → rows c j v ds xs = true) → graphs c j ds xs = true →
+    (∀ v, Tree.Mem v all → rows c j v (onward c.context v) ds xs = true) → graphs c j ds xs = true →
     c.owesAll j all ds xs = true := by
   intro ds
   induction ds with
@@ -90,11 +90,17 @@ private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
       exact ⟨⟨every fun v m => (h v m).1.1, Or.inl ⟨every fun v m => (h v m).1.2, g.1⟩⟩,
         ih (fun v m => (h v m).2) g.2⟩
 
+def rowWith (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) (next : List V) : Bool :=
+  (c.at_ k).any fun j => c.fairness.answered v &&
+    (p.ways.find v).any (leadsQWith c p.ways v next) &&
+    (if StabilityQ.applies j p then StabilityQ.row c j p.ways v next else rows c j v next j.duties p.dead)
+
 def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
-  (c.at_ k).any fun j => c.fairness.answered v && Recurrence.route c p.ways v && rows c j v j.duties p.dead
+  rowWith c k p v (onward c.context v)
 
 def rest (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
-  (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) && graphs c j j.duties p.dead
+  (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) &&
+    (StabilityQ.applies j p || graphs c j j.duties p.dead)
 
 private theorem graphs_append {c j ds es xs ys}
     (left : graphs c j ds xs = true) (right : graphs c j es ys = true) :
@@ -126,8 +132,8 @@ def portion (first : Bool) (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : 
     let i := j.duties.length / 2
     let left := j.duties.take i
     let n := left.countP fun d => d matches .live _
-    if first then c.base.starts.any (admitted c.context none) && graphs c j left (p.dead.take n)
-    else graphs c j (j.duties.drop i) (p.dead.drop n)
+    if first then c.base.starts.any (admitted c.context none) && (StabilityQ.applies j p || graphs c j left (p.dead.take n))
+    else StabilityQ.applies j p || graphs c j (j.duties.drop i) (p.dead.drop n)
 
 theorem rest_halves {c k p} (l : portion true c k p = true) (r : portion false c k p = true) :
     rest c k p = true := by
@@ -135,7 +141,9 @@ theorem rest_halves {c k p} (l : portion true c k p = true) (r : portion false c
   | none => simp [portion, e] at l
   | some j =>
     simp only [portion, rest, e, Option.any_some, Bool.false_eq_true, ite_false, ite_true, Bool.and_eq_true] at l r ⊢
-    exact ⟨l.1, by simpa only [List.take_append_drop] using graphs_append l.2 r⟩
+    cases mode : StabilityQ.applies j p <;> simp only [mode, Bool.true_or, Bool.false_or] at l r ⊢
+    · exact ⟨l.1, by simpa only [List.take_append_drop] using graphs_append l.2 r⟩
+    · exact l
 
 end SuffixQ
 
@@ -146,9 +154,13 @@ theorem SuffixQ.checked {c k p all} (h : EachState (row c k p) all) (g : rest c 
   cases e : c.at_ k with
   | none => simp [rest, e] at g
   | some j =>
-    simp only [row, rest, e, Option.any_some, Bool.and_eq_true] at g atState
+    simp only [row, rowWith, rest, e, Option.any_some, Bool.and_eq_true] at g atState
     simp only [provesQ, e, Bool.and_eq_true, closesQ]
-    exact ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
-      owes (fun v m => (atState v m).2) g.2⟩
+    refine ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
+      ?_⟩
+    cases mode : StabilityQ.applies j p <;> simp only [mode, Bool.false_or, Bool.false_eq_true, ite_false,
+      ite_true] at g atState ⊢
+    · exact owes (fun v m => (atState v m).2) g.2
+    · exact every fun v m => (atState v m).2
 
 end F0.V11

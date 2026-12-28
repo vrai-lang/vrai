@@ -50,6 +50,7 @@ impl State {
         Self { ..self, stage: 2 }
     }
     action next(self) -> State { any { self.turn(), self.finish() } }
+    fn stuck(self) -> Target { Target { done: false } }
     fn image(self) -> Target { Target { done: self.stage == 2 } }
 }
 model exits {
@@ -63,6 +64,8 @@ model both {
     ..exits;
     refines = [goal via State::image, either via State::image];
 }
+model first_stuck { ..exits; refines = [goal via State::stuck, either via State::image]; }
+model last_stuck { ..exits; refines = [goal via State::image, either via State::stuck]; }
 model cycles {
     ..exits;
     fairness = [weakly_fair(State::next)];
@@ -78,6 +81,19 @@ model cycles {
     proofs = json.loads((job / "fair.json").read_bytes())["requests"]
     assert plan["fairPieces"] and len(plan["keeping"]) == 2, plan
     assert [len(proofs[k]["proof"]["graphs"]) for k in plan["keeping"]] == [1, 2], plan
+
+    check.prove(exercise.lean, exercise.lib, job, inputs)
+    both = check.inspect_job(exercise.lean, exercise.lib, job, inputs)
+    assert both["status"] == "verified-full" and both["receipt"]["statement"] == "FairRefineStatementV11.Claim", both
+    assert [r["open"] for r in both["refinements"]] == [False, False], both
+
+    # The same closure and two positive engine answers. A constant image
+    # never takes Target::finish. Only its own request must stay open.
+    assert request["engine"]["fair"] == ["holds", "holds"]
+    for model, expected in (("first_stuck", [True, False]), ("last_stuck", [False, True])):
+        mixed = exercise.finite(dict(request, model=model))
+        assert mixed["status"] == "verified-projected" and "refines" in dict(mixed["scope"]["omitted"]), mixed
+        assert [r["open"] for r in mixed["refinements"]] == expected, mixed
 
     good, bad = [exercise.sent(path, model, cwd=exercise.home) for model in ("exits", "cycles")]
     for request, word in [(good, "holds"), (bad, "fails")]:
