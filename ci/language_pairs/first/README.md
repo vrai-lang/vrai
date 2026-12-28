@@ -26,6 +26,12 @@ The [bound fairness](bound.spock) control removes the instance that forces
 a visit to 2. The [branch deadline](branch.spock) keeps 2 reachable but
 takes two steps instead of one.
 
+`just probe pure-trait-law` checks the generated [law models](law.spock)
+`law_ok_laws` and `law_bad_laws`. Both dumpers must lower both models.
+Flipping the join result breaks `Laws::Join_idem_Bool` at the initial input
+`false`. The experimental refutation must name slot 0 in one state.
+The written models alone only check the assumption `defined`.
+
 ## Reproductions at the base revision
 
 Each ID below selects the smallest pair in its file with `just probe ID`.
@@ -64,7 +70,6 @@ failure. The experimental command returns `unverified` on both sides.
 | generic-impl | [A generic accessor](generic_method.spock) stops at its receiver, “gap: expression at 327”. |
 | generic-struct | [A generic literal](generic_record.spock) gives “gap: expression at 292”. |
 | generic-variant | [A typed local](generic_sum.spock) gives “gap: type at 306”. |
-| pure-trait-law | [The generated models](law.spock) `law_ok_laws` and `law_bad_laws` give `unknownModel`. Flipping the join result breaks `Laws::Join_idem_Bool` at false. |
 
 The default dumper also rejects generic functions and ghost fields. The
 matrix build admits both. The action guard and predicate pattern flags

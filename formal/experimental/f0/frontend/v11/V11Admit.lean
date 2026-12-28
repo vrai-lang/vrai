@@ -420,7 +420,7 @@ private def validateSettings (items : List Item) (es : List ModelEntry) : Except
   -- Keep the original expressions and positions in the plan.
   let es := es.map fun entry => match entry with
     | .set k v@(.mk (.path _) span) pos =>
-      if sets ["invariants", "step_properties", "inductive"] entry then
+      if sets ["invariants", "step_properties", "inductive", "symmetry"] entry then
         ModelEntry.set k (.mk (.seq [v]) span) pos
       else entry
     | _ => entry

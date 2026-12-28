@@ -366,25 +366,51 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
     { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
       limit := invariantLimit fs shape program.invariants,
       keepE := mkAppN (mkConst ``retain) #[P, S, invs, quoteReplay rows], part := ns ++ `part }
+  let replayLimit := 10000
   let replay (k : Nat) : Option (List V) := do
     let p := at_ k
     let .done starts false := run p.prog budget [] (.call new.init []) | none
-    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | none
+    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ replayLimit | none
     return states
+  let workerViews (_ : Unit) : Option Replay := do
+    let states ← replay 1
+    return .workers (states.map (point 0 shape))
+  let explicitProof (rows : Replay) (k : Nat) (m : Model) : MetaM (Replay × Nat × Lean.Expr) := do
+    let grown := (pool shape m.keep 0).map (m.grown k 0)
+    let (checked, _) ← (m.checked init k grown).run 0
+    pure (rows, k, ← mkAppM ``Checked.sufficient #[checked])
   let code := candidate .invariants
   let some extra := Cells.slots shape | no "the state has no fixed bound on stored atoms"
   let (rows, b, checked) ← if let some groups := code.groups new.init (b + extra) then do
-    let (proof, _) ← (code.cellProof init invs uniform b extra groups).run 0
-    pure (.invariants, b, proof)
+    -- Prefer a smaller explicit replay only if it brings the state product
+    -- inside the search budget. Count cells without building the product.
+    let fits (k : Nat) : Bool := Id.run do
+      let mut count := 1
+      for d in (Cells.layout k shape).doms do
+        let .fin vs := d | return false
+        count := count * vs.length
+        if count > replayLimit then return false
+      return true
+    let smaller : Option (Replay × Nat × Model) := do
+      -- The worker width depends on the filter kind, not its samples.
+      let k ← width (.workers [])
+      guard (k < b && !fits b && fits k)
+      let rows ← workerViews ()
+      let retry := candidate rows
+      guard (retry.fails new.init k).isNone
+      return (rows, k, retry)
+    if let some (rows, k, retry) := smaller then
+      explicitProof rows k retry
+    else
+      let (proof, _) ← (code.cellProof init invs uniform b extra groups).run 0
+      pure (.invariants, b, proof)
   else do
     unless shape.whole do no "the grouped checks with stored atoms did not close"
     let (rows, b, code) ← match code.fails new.init b with
       | none => pure (.invariants, b, code)
       | some (_, why) => do
-        -- Try the one-worker execution graph. Only the values enter the proof.
         -- Lean still checks all starts, all combinations and all successors.
-        let some states := replay 1 | no why
-        let rows := Replay.workers (states.map (point 0 shape))
+        let some rows := workerViews () | no why
         let some b := width rows | no why
         let retry := candidate rows
         if let some (count, _) := retry.fails new.init b then
@@ -397,9 +423,7 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
             no m!"{reason}. The pair views do not suffice with {someAtoms k}"
           pure (pairs, limit, paired)
         else pure (rows, b, retry)
-    let grown := (pool shape code.keep 0).map (code.grown b 0)
-    let (checked, _) ← (code.checked init b grown).run 0
-    pure (rows, b, ← mkAppM ``Checked.sufficient #[checked])
+    explicitProof rows b code
   withCurrHeartbeats do
   let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, quoteReplay rows]) (toExpr (some b)))
   let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, ranges, quoteReplay rows, mkRawNatLit b, bounded, checked]

@@ -678,6 +678,16 @@ A call on a `Nat` must resolve to a declared method.
 A `sum` expression keeps the type `Nat` when its body is a `Nat`.
 Summing integers or values of a range produces an `Int`.
 
+In experimental f0, difference and intersection of integer sets keep
+the left element type. For `s: Set<Nat>`, the minimum of `s - {-1}` is still a
+`Nat`. A relation's `reachable` uses its first column for the frontier
+and the result, even if the second column has a different compatible type.
+
+An empty set or sequence needs context. With no annotation, `s | {}`
+reads the right operand as `Set<Int>`, whereas `{} | s` reads the left
+operand as `Set<Nat>`. Sequence concatenation follows the same rule.
+An empty receiver such as `[].push(1)` has no such context.
+
 Only a function-valued local takes precedence in call position. In
 `let bump = self.n; bump(bump)`, the reader calls the declared function
 with the local integer. A locally bound closure named `bump` would
@@ -691,6 +701,11 @@ the map key type, or `Int` for a sequence or string. Map `contains_key`
 and `remove` use the same probe type as ordinary Spock, so probing a
 map keyed by `Nat` with a negative integer finds no entry. The ordinary
 argument and storage checks still apply.
+
+The result type of sequence concatenation or a set operation also
+guides generic calls in its operands. For a result of type `Set<Nat>`,
+difference and intersection can discard negative elements. The result
+must still contain only natural numbers.
 
 In `missing() in seen`, a set of optional commands gives the generic
 call its result type. The reader uses Spock's membership rule, so a
@@ -742,6 +757,11 @@ annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
 The receiver value in `..self` remains a capture.
 
+For `==` and `!=`, the operand that supplies a type can determine a
+generic call in its partner. In `last_of[i] != missing()`, the map
+value supplies the type. In `Ok(missing()) == leaf`, the result type of
+`leaf` determines the payload. Both expressions retain source order.
+
 When a generic call supplies a positional constructor argument, the
 experimental reader uses that field's declared type to specialize the
 call. For `Some`, `Ok` and `Err` it reads the corresponding payload type
@@ -787,7 +807,15 @@ its siblings. In `[None, Option::Some(n)]`, the second item supplies
 the type of the first. In a sequence or set, the inferred element type
 can also specialize a generic call. In `[Ok(missing()), reply]` with
 `reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+For a generic call in a match arm, the reader
+infers the result type in the supplying arm's own pattern scope. Other
+arms use that type but cannot see the supplying arm's bindings.
 Evaluation stays in source order.
+If inferred item or `match` arm types differ, Spock widens `Nat` in the
+supplying type to `Int` and keeps ranges. An unsuffixed integer supplies
+its own type here and in `if` branches, so `[0, 1u8]` fails while
+`[0u8, 1]` works. A map with no annotation gets both types from its
+first entry. A later `Some(1)` cannot give an earlier `None` its type.
 For an unannotated `if`, a typed arm can determine a generic result in
 the other arm. In `if ready { let l = issue(); Some(l) } else { missing() }`,
 the type of `l` determines the optional payload. The call to `issue` runs
@@ -1225,6 +1253,8 @@ For stateful models the experimental f0 v1.1 reader accepts a single path
 in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
 a list of one, following Rust's `Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
+For a local atom type, `symmetry = Seat` and `symmetry = [Seat]` request
+the same orbit check. The reader keeps the setting's position after inheritance.
 Bare `invariant` and `step_property` expectations stay outside the claim
 like their named forms. A named `invariant` expectation can refer to a
 predicate listed in either `invariants` or `inductive`, including a list

@@ -1,4 +1,3 @@
-import QuantifiedRule
 import ActionReader
 
 /- Four proved scalar readers and a union, as parameters of the action
@@ -176,7 +175,8 @@ def scalars : Reads := orElse simple (orElse extended quantified)
 
 theorem scalarsReads : Scalars cs ctx scalars (fun l env => Own cs ctx l env ∧ Own cs ctx l env) := by
     have quant : Scalars cs ctx quantified (Own cs ctx) :=
-      ⟨fun g => g.1,fun g => g.2,Own.under,fun _ hit => quantifiedDirect hit,
+      ⟨fun g => g.1,fun g => g.2,Own.under,
+        fun _ hit => quantifiedDirect branchDirect hit,
         fun g h hit => quantifiedCompile g.2.1 h hit⟩
     have both := extendedReads.orElse quant
     exact simpleReads.orElse ⟨fun g => g.1,fun g => g.2,Own.under,

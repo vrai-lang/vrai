@@ -91,9 +91,9 @@ def symbolic_batching(exercise: Exercise) -> None:
     result = check.inspect_job(exercise.lean, exercise.lib, job, inputs)
     assert (result["status"], result["engine"]) == ("verified-full", "induction"), result
 
-    # Replace the second member of a pair, then the unpaired tail, with Cert.off.
-    # Both must fail in the kernel even when all preceding equations hold.
-    for group in (1, -1):
+    # Replace each member of a pair, then the unpaired tail, with Cert.off.
+    # Each must fail in the kernel even when all preceding equations hold.
+    for group in (0, 1, -1):
         bad, evidence = exercise.job(f"lanes_tampered_{group}", "lanes.spock", "lanes", exercise.home, engine=large)
         corrupted = json.loads((bad / "sym.json").read_bytes())
         corrupted["step"][3][group][0] = [6]
