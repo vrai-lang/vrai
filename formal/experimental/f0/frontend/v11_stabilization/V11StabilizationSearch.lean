@@ -7,26 +7,7 @@ namespace F0.V11.Search
 open Stabilization
 
 private def distances (c : ConfinedContext) (vs : List V) : Option Rank := do
-  let mut back : Std.TreeMap V (List V) V.cmp := ∅
-  let mut count : Std.TreeMap V Nat V.cmp := ∅
-  let mut work : Array (V × Nat) := #[]
-  for v in vs do
-    let ws := (onward c.context v).filter (!v.same ·)
-    count := count.insert v ws.length
-    for w in ws do back := back.insert w (v :: back.getD w [])
-    if ws.isEmpty then work := work.push (v, 0)
-  let mut i := 0
-  let mut rank : Std.TreeMap V Nat V.cmp := ∅
-  while h : i < work.size do
-    let (v,n) := work[i]
-    i := i + 1
-    rank := rank.insert v n
-    for w in back.getD v [] do
-      let m := count.getD w 0
-      if m == 1 then work := work.push (w,n+1)
-      count := count.insert w (m-1)
-  guard (rank.size == vs.length)
-  return treeOf rank.toList
+  return treeOf ((← descendingWaysQ c vs).map fun (v, way) => (v, way.left))
 
 def proposeStability (path model : String) : IO Unit := do
   let g ← graphFile path

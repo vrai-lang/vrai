@@ -12,3 +12,12 @@ prove build out lean dump:
 # Break each rule in one place.
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Compare descending ranks and valid shortcuts on the same admitted graphs.
+stability build lean dump:
+    #!/usr/bin/env bash
+    set -eu
+    graph=$(mktemp)
+    trap 'rm -f "$graph"' EXIT
+    (cd ../../../../.. && "{{dump}}" formal/experimental/f0/frontend/v11_stabilization/controls.spock) > "$graph"
+    LEAN_PATH="{{build}}/lib" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run StabilityControls.lean "$graph"

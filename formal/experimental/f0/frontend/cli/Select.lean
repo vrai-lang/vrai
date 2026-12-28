@@ -1043,22 +1043,33 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
   -- The way to a state or a step is found here, from all of the states, and so is a proof from few of them.
   if states.isEmpty then return ← skipped (noSearch states.length) c.standings
   if failing.isEmpty && states.length > searchable then
-    let mut pending := []
+    let descending := Thunk.mk fun _ => (F0.V11.Search.descendingWaysQ c states).map F0.V11.treeOf
+    let routes := Thunk.mk fun _ => F0.V11.Search.routesQ searchable arcs c states
+    let mut kept := []
     let mut gaps : List String := []
     for j in c.judged do
       unless word j.at_ == "holds" do continue
-      match F0.V11.Search.responsesQ c states j searchable arcs with
-      | .ok ds => pending := (j.at_, ds) :: pending
-      | .error e =>
-        if let some ds := F0.V11.Search.groupedResponsesQ c states j searchable arcs then
-          pending := (j.at_, ds) :: pending
-        else gaps := s!"{F0.V11.occurrenceKey j.at_}: {e}" :: gaps
-    if pending.isEmpty then
+      let key := F0.V11.occurrenceKey j.at_
+      if !j.duties.isEmpty && j.duties.all (fun d => d matches .live (.eventually (.always (.atom _)))) then
+        if let some ways := descending.get then
+          if F0.V11.Search.stabilityQ c states j ways then
+            kept := (j.at_, (F0.V11.KeptQ.mk ways []).toJson) :: kept
+            continue
+        gaps := s!"{key}: no descending fair continuation for stability" :: gaps
+        continue
+      let ds ← match F0.V11.Search.responsesQ c states j searchable arcs with
+        | .ok ds => pure ds
+        | .error e => do
+          let some ds := F0.V11.Search.groupedResponsesQ c states j searchable arcs
+            | gaps := s!"{key}: {e}" :: gaps; continue
+          pure ds
+      let some ways := routes.get
+        | gaps := "no fair continuation found from every admitted state" :: gaps; continue
+      kept := (j.at_, (F0.V11.KeptQ.mk ways ds).toJson) :: kept
+    if kept.isEmpty then
       return ← skipped (String.intercalate ", " (noSearch states.length :: gaps.reverse)) c.standings
-    let some ways := F0.V11.Search.routesQ searchable arcs c states
-      | return ← skipped "no fair continuation found from every admitted state" c.standings
     let some ms ← sample s states.toArray | return false
-    let kept := pending.reverse.map fun (k, ds) => (k, (F0.V11.KeptQ.mk ways ds).toJson)
+    kept := kept.reverse
     write "confined.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
     certify (claim (.holds (kept.map (·.1)))) ⟨model,none,ordered s states⟩ ms
     return true
