@@ -331,7 +331,10 @@ namespace SpecUse
 def owned (x : String) : String := "::" ++ x
 def derived (x : String) : String := "." ++ x
 
-def names (bad : List String) : Bounds.Node → Bool
+def typed (x : String) : String := "type " ++ x
+
+/-- Does the expression itself name one of `bad`? -/
+def written (bad : List String) : Bounds.Node → Bool
   | .expr (.mk k _) => match k with
     | .path ⟨[x], _⟩ | .genericPath ⟨[x], _⟩ _ _ => bad.contains x.text
     | .path p | .genericPath p _ _ => p.segments.getLast?.any fun x => bad.contains x.text || bad.contains (owned x.text)
@@ -339,47 +342,67 @@ def names (bad : List String) : Bounds.Node → Bool
     | .field _ x => bad.contains (derived x.text)
     | .struct _ _ fs _ => fs.any fun (x, e) => e.isNone && bad.contains x.text
     | _ => false
-  | .type _ => false
+  | _ => false
 
-def anyIn (bad : List String) (es : List Bounds.Node) : M Bool :=
-  es.anyM (Bounds.anywhere (names bad) depth)
+/-- Does a type depend on one of `bad`? Its values are those of the types and the bounds that it names. -/
+def typeUses (bad : List String) (t : TypeExpr) : M Bool :=
+  Bounds.anywhere (fun
+    | .type (.mk (.path p _) _) => p.segments.getLast?.any (bad.contains <| typed ·.text)
+    | e => written bad e) depth (.type t)
 
-/-- The functions and constants, by what a source calls them, with what is in them. -/
-def values (items : List Item) (es : List ModelEntry) : List (String × List Bounds.Node) :=
-  let fns := fun (key : String → String) (fs : List FnItem) =>
-    (fs.filter (·.kind == .fn)).map fun f => (key f.name.text, fnNodes f)
-  items.flatMap (fun
-    | .fn f => fns id [f]
-    | .impl i => fns owned i.items
-    | .struct s => fns derived s.derived
-    | .const c => [(c.name.text, c.value.toList.map .expr)]
-    | _ => []) ++
-  es.filterMap fun | .const x e _ => some (x.text, [.expr e]) | _ => none
-
-/-- Everything that uses one of `bad`, also through others. -/
-def reach (vs : List (String × List Bounds.Node)) : Nat → List String → M (List String)
-  | 0, _ => .error .fuel
-  | n + 1, bad => do
-    let more ← vs.filterM fun (x, es) => if bad.contains x then pure false else anyIn bad es
-    if more.isEmpty then pure bad else reach vs n (bad ++ more.map (·.1))
-
-def functions : Item → List (String × FnItem)
-  | .fn f => [(f.name.text, f)]
-  | .impl i => i.items.map fun f => (owned f.name.text, f)
+/-- The types that an expression draws values from. -/
+def domains : Bounds.Node → List TypeExpr
+  | .expr (.mk k _) => match k with
+    | .setOf _ bs _ | .seqOf _ bs _ | .mapOf _ _ bs | .quant _ bs _ | .any bs _ =>
+      bs.filterMap fun | .mk _ (.type t) _ => some t | _ => none
+    | _ => []
   | _ => []
 
-/-- Spock's `check_spec_fn_isolation`: no action uses a `spec fn`, also through a function or constant, in a branch that
-never runs, or in an action that nothing calls. This goes by name, so it also refuses an action that uses another
-declaration of the same name. -/
+/-- Does a body use one of `bad`, by name or as a domain? A type that only annotates a value is no use. -/
+def uses (owner : String) (es : List Bounds.Node) (bad : List String) : M Bool := do
+  let bad := if bad.contains (typed owner) then typed "Self" :: bad else bad
+  es.anyM (Bounds.anywhere (fun e => written bad e || (domains e).any fun t =>
+    match typeUses bad t with | .ok b => b | .error _ => true) depth)
+
+/-- The functions, constants and types, by what a source calls them, with what tells whether they use some others. -/
+def values (items : List Item) (es : List ModelEntry) : List (String × (List String → M Bool)) :=
+  let fns := fun (key : String → String) (owner : String) (fs : List FnItem) =>
+    (fs.filter (·.kind == .fn)).map fun f => (key f.name.text, uses owner (fnNodes f))
+  let type := fun (x : Ident) (ts : List TypeExpr) => (typed x.text, fun bad => ts.anyM (typeUses bad))
+  items.flatMap (fun
+    | .fn f => fns id "" [f]
+    | .impl i => fns owned i.ty.text i.items
+    | .struct s => type s.name (s.fields.map (·.ty)) :: fns derived s.name.text s.derived
+    | .type t => [type t.name ((itemNodes (.type t)).filterMap fun | .type t => some t | _ => none)]
+    | .const c => [(c.name.text, uses "" (c.value.toList.map .expr))]
+    | _ => []) ++
+  es.filterMap fun | .const x e _ => some (x.text, uses "" [.expr e]) | _ => none
+
+/-- Everything that uses one of `bad`, also through others. -/
+def reach (vs : List (String × (List String → M Bool))) : Nat → List String → M (List String)
+  | 0, _ => .error .fuel
+  | n + 1, bad => do
+    let more ← vs.filterM fun (x, use) => if bad.contains x then pure false else use bad
+    if more.isEmpty then pure bad else reach vs n (bad ++ more.map (·.1))
+
+/-- Each function with what a source calls it and the type that `Self` is in it. -/
+def functions : Item → List (String × String × FnItem)
+  | .fn f => [(f.name.text, "", f)]
+  | .impl i => i.items.map fun f => (owned f.name.text, i.ty.text, f)
+  | _ => []
+
+/-- Spock's `check_spec_fn_isolation`: no action uses a `spec fn`, also through a function, a constant or the bounds of a
+type that it draws from, in a branch that never runs, or in an action that nothing calls. This goes by name, so it also
+refuses an action that uses another declaration of the same name. -/
 def check (items : List Item) (es : List ModelEntry) : M Unit := do
   let fs := items.flatMap functions
-  let spec := fs.filter (·.2.isSpec)
+  let spec := fs.filter (·.2.2.isSpec)
   if spec.isEmpty then return
   let vs := values items es
   let bad ← reach vs (vs.length + 1) (spec.map (·.1))
-  for (_, f) in fs do
+  for (_, owner, f) in fs do
     if f.kind == .action then
-      if ← anyIn bad (fnNodes f) then no "a spec function in an action" f.span
+      if ← uses owner (fnNodes f) bad then no "a spec function in an action" f.span
 
 end SpecUse
 
