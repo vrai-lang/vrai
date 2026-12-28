@@ -448,6 +448,13 @@ For a helper that returns its sequence once the length meets a target and otherw
 
 **Checked collection sizes in the SMT encoder (PR #1079)**
 
+In Rust EPR a map with concrete keys can store abstract values. Each cell
+can hold a distinct value, and each evaluation of a comprehension body can
+need a different witness. The prover multiplies both bounds by the key
+count at each level. An abstract key anywhere on the path to an abstract
+value still forces fallback. A sort can use up to twelve witness slots,
+or six when enumerated. Exceeding a bound leaves the obligation to SMT.
+
 Both SMT routes check that materialized integer ranges, enumerated type domains and computed lengths fit signed 64-bit integers. A bare membership test against a range compares endpoints directly, as the engine does. A comprehension used for membership still evaluates its dependent domains for every eligible prefix. A `choose` predicate owes checks up to and including its first match.
 
 For a choice from an already evaluated set of integer pairs with second component equal to a local key, experimental SMT can define the least first component as a single-valued lookup. Its auxiliary value defaults to zero when there is no minimum, so the defining equation remains satisfiable even on that failure path. The encoder still requires a matching pair with no earlier match, independent of any declared subrange.
