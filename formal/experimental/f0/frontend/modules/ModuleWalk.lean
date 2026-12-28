@@ -42,8 +42,12 @@ def Scope.bareCtor (s : Scope) (p : Path) (rivals : List Kind := [.const,.fn]) :
 
 def Scope.typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
-    if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text ||
-       (id.text == "Self" && s.receiver.isSome) then return p
+    if id.text == "Self" then
+      require s.receiver.isSome "unbound Self"
+      s.ownSelf
+      return p
+    if ["Int","Bool","Nat","Set","Map","Seq","Temporal","Fairness","String","Char","Option"].contains id.text then
+      return p
   s.path p [.ty]
 
 def Scope.valuePath (s : Scope) (p : Path) : Check Path := do
@@ -59,6 +63,24 @@ private def ctorPath (s : Scope) (p : Path) : Check Path := do
   if let some q ← s.bareCtor p then return q
   s.path p [.ctor]
 
+/-- Whether the linked file has a constructor of this name under another one. -/
+def Scope.renamedCtor (s : Scope) (x : String) : Bool :=
+  s.types.constructors.any fun c => c.key == x && c.target != x
+
+/-- On a value that is no variant, a bare name in an arm is a new variable, whatever constructors there are. So a
+renamed constructor needs a variant that has it. Where the type is not known, only an uppercase name that hides no
+local is let through. The loader refuses that one if it is no constructor of the type. -/
+private def armCtor (s : Scope) (p : Path) : Check Path := do
+  if let [x] := p.segments then
+    require (!s.renamedCtor x.text || (s.expectedCtor p).isSome ||
+      (x.text.toList.head?.any Char.isUpper && !s.locals.contains x.text)) ("ambiguous pattern " ++ x.text)
+  ctorPath s p
+
+/-- A name that stays as written becomes a variable. In Spock it can be a constructor, if the value is a variant. -/
+private def newVariable (s : Scope) (x : String) (ty : Hint) : Check Unit :=
+  require (!s.renamedCtor x || (s.types.canonical ty).any fun t =>
+    !s.types.constructors.any (·.owner == some t)) ("ambiguous name " ++ x)
+
 def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope) := do
   let .mk k span := p
   match k with
@@ -71,15 +93,16 @@ def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope
       if binding || (!s.types.constructors.any (·.key == x.text) &&
           x.text.toList.head?.any Char.isLower) then
         return (p, s.bind x.text s.expected)
-    return (.mk (.path (← ctorPath s q)) span,s)
+    return (.mk (.path (← armCtor s q)) span,s)
   | .or alts =>
     let ps ← alts.mapM fun
-      | .mk (.path q) pos => do pure (Pattern.mk (.path (← ctorPath s q)) pos)
+      | .mk (.path q) pos => do pure (Pattern.mk (.path (← armCtor s q)) pos)
       | _ => throw "unsupported alternative"
     return (.mk (.or ps) span, s)
   | .positional ⟨[x],_⟩ [.mk (.path ⟨[v],_⟩) _] =>
     let .app "Option" ty := s.expected | throw "expected Option"
     require (x.text == "Some" && v.text.toList.head?.any Char.isLower) "expected Some binding"
+    newVariable s v.text ty
     return (p, s.bind v.text ty)
   | .named q fs rest =>
     let path ← ctorPath s q
@@ -90,6 +113,7 @@ def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope
       require sub.isNone "nested pattern"
       let some (_,_,ty) := s.types.fields.find? fun (n,k,_) => n == owner.text && k == id.text
         | throw "unknown pattern field"
+      newVariable s id.text ty
       env := env.bind id.text ty
     return (.mk (.named path fs rest) span, env)
   | _ => throw "unsupported destructuring"
@@ -189,6 +213,7 @@ def Walker.kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
     return .struct path (← ts.mapM (w.ty s)) fs (← base.mapM ev)
   | .call f xs =>
     if let .mk (.path ⟨[x],_⟩) _ := f then
+      s.callee x.text
       if x.text == "Some" && !s.locals.contains x.text && !s.visible.any (·.key == x.text) then
         let [.mk id arg] := xs | throw "Some arity"
         return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]

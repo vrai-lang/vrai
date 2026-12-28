@@ -1182,6 +1182,18 @@ functions. The linker for files with shared handlers or split-file generic
 functions is stricter: it refuses every `Self::` and an alias in front of a
 name that its type also has a method of.
 
+Spock takes a renamed import back to its declared name before it looks for
+a constructor. In `use a::{Red as Blue}`, `Blue` is `a::Red`, also where
+the expected type has its own `Blue`, and in `use a::{foo as Red}`, `Red` is
+`a::foo`, not a constructor `Red`. The experimental linkers refuse a renamed
+import if any file has a constructor with the declared or new name, or if
+Spock reads the declared or new name itself (such as `Self`, `None` or `Ok`).
+On a value that is no variant, a bare name in a match arm is a new variable,
+and a local that holds no function does not hide the function of its name in
+a call. Where an imported declaration has that name and the linker cannot
+tell which is meant, the reader refuses the source. See
+[names that an import could change](../formal/experimental/f0/frontend/modules/README.md#names-that-an-import-could-change).
+
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.

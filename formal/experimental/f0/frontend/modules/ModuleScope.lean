@@ -131,6 +131,23 @@ def describe (file : SourceFile) (entry : Bool) : Check UnitInfo := do
     require (symbols.any fun s => s.kind == .ty && s.target == owner) "unknown impl owner"
   return ⟨file, symbols, members, uses⟩
 
+/-- The names that Spock, a linker or the loader reads without a declaration. -/
+def reserved : List String :=
+  ["Self", "Bool", "Int", "Nat", "Rational", "Set", "Map", "Seq", "Option", "Result", "Temporal", "Fairness",
+   "Char", "String", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f8", "f16", "f32", "f64",
+   "None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
+   "leads_to", "weakly_fair", "strongly_fair"]
+
+/-- Spock takes a renamed import back to its declared name, and only then looks for a constructor. A linker goes
+by the new name. The two can differ if a constructor has the declared or new name, whatever is imported, or if the
+declared or new name is reserved. Such an import is refused. -/
+def renamed (units : List UnitInfo) (s : Symbol) (alias : Option Ident) : Check Symbol := do
+  let some x := alias | return s
+  require (x.text == s.key || !(reserved.contains s.key || reserved.contains x.text ||
+    units.any (·.symbols.any fun c => c.kind == .ctor && (c.key == s.key || c.key == x.text))))
+    ("renamed import " ++ x.text)
+  return { s with key := x.text }
+
 structure Edge where
   source : String
   dest : UnitInfo
@@ -146,7 +163,7 @@ def edge (units : List UnitInfo) (src : UnitInfo) (u : UseItem) : Check Edge := 
   let select := fun (dst : UnitInfo) (x : String) (alias : Option Ident) => do
     let some s := dst.symbols.find? (·.key == x) | throw "unresolved import name"
     require (s.kind != .model) "private model"
-    pure { s with key := (alias.map (·.text)).getD x }
+    renamed units s alias
   let some dst := lookup (dirs ++ [leaf]) | do
     let .path := u.imports | throw "unresolved import"
     require (!dirs.isEmpty && u.givens.isEmpty) "unresolved import"
@@ -171,6 +188,9 @@ inductive Hint where
   | app (head : String) (arg : Hint)
   deriving Inhabited
 
+/-- A function. No type has this name. -/
+def Hint.function : Hint := .app "fn" .unknown
+
 def Hint.arg? (h : Hint) (head : String) : Hint :=
   match h with
   | .app k arg => if k == head then arg else .unknown
@@ -180,6 +200,7 @@ def hint : TypeExpr → Hint
   | .mk (.path ⟨[x],_⟩ []) _ => .named x.text
   | .mk (.path ⟨[x],_⟩ [v]) _ => .app x.text (hint v)
   | .mk (.path ⟨[x],_⟩ [_,v]) _ => .app x.text (hint v)
+  | .mk (.fnType ..) _ => .function
   | _ => .unknown
 
 structure Types where
@@ -202,6 +223,9 @@ def Types.field (ts : Types) (h : Hint) (name : String) : Hint := Id.run do
   let some (_,_,v) := ts.fields.find? fun (x,k,_) => x == owner && k == name | return .unknown
   return v
 
+/-- The first file is the entry. -/
+def entryNames (units : List UnitInfo) : List String := (units.head?.map (·.symbols.map (·.key))).getD []
+
 structure Scope where
   unit : UnitInfo
   imports : List Edge
@@ -213,12 +237,14 @@ structure Scope where
   localTypes : List (String × Hint) := []
   locals : List String := []
   receiver : Option String := none
+  /-- What the entry declares. These names stay as written in the linked file. -/
+  entry : List String := []
 
 def scope (units : List UnitInfo) (unit : UnitInfo) : Check Scope := do
   let imports ← unit.uses.mapM (edge units unit)
   let visible := unit.symbols ++ imports.flatMap (·.opened)
   distinct (visible.map (·.key) ++ imports.filterMap (·.alias)) "ambiguous import"
-  return { unit, imports, visible, members := units.flatMap (·.members) }
+  return { unit, imports, visible, members := units.flatMap (·.members), entry := entryNames units }
 
 -- Visiting the active stack separately from completed files permits diamonds.
 def visit (edges : List Edge) (stack done : List String) (file : String) :
@@ -255,6 +281,25 @@ def scopes (g : Graph) : Check (List Scope) := do
   let ordered := order.filterMap fun p => all.find? (·.unit.file.path == p)
   return ordered.map fun s => { s with links := edges }
 
+/-- What a bare name can mean here. Atoms of the model are left out. -/
+def Scope.declared (s : Scope) (x : String) : List Symbol :=
+  (s.unit.symbols ++ s.imports.flatMap (·.opened)).filter (·.key == x)
+
+/-- Spock calls a local only if it holds a function. Any other local does not hide a declaration in a call. The
+linked file reads a callee that stays as written among the names of the entry. Is that the same declaration? -/
+def Scope.sameCallee (s : Scope) (x : String) : Bool :=
+  let ds := s.declared x
+  if ds.isEmpty then !s.entry.contains x else ds.all (·.target == x)
+
+/-- Refuse a call of a local that may hold no function, if the callee would then be another declaration. -/
+def Scope.callee (s : Scope) (x : String) : Check Unit :=
+  let held := match s.localTypes.lookup x with | some (.app "fn" _) => true | _ => false
+  require (!s.locals.contains x || held || s.sameCallee x) ("ambiguous callee " ++ x)
+
+/-- Spock takes a `Self` that a file imports to be the imported type, also inside an `impl`. -/
+def Scope.ownSelf (s : Scope) : Check Unit :=
+  require (!s.imports.any (·.opened.any (·.key == "Self"))) "ambiguous type Self"
+
 def Scope.symbol (s : Scope) (p : Path) : Check (Symbol × Ident × List Ident) := do
   let mut unit := s.unit
   let mut parts := p.segments
@@ -284,6 +329,8 @@ def Scope.path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
     let some c := s.types.constructors.find? fun x =>
       x.owner == some owner && x.key == m.text | throw ("unresolved member " ++ m.text)
     require (kinds.contains .ctor) "wrong constructor"
+    -- An alias has no functions, and the path below has the type itself in front.
+    require (!kinds.contains .fn || !s.members.contains (owner, c.target)) ("ambiguous member " ++ m.text)
     return ⟨[{ id with text := owner }, { m with text := c.target }], p.span⟩
   | _ => throw "invisible qualified name"
 
