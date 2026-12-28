@@ -701,9 +701,13 @@ also where nothing evaluates them:
 - An action that uses a `spec fn`, also through a function, a constant or the
   type that a binder goes over. With `type R = 0..=HI` and `HI` from a
   `spec fn`, `any x: R` is a use, also through another alias, a field or a
-  payload. The type of a value, parameter, result or field is none. The
-  reader goes by name, so it also refuses an action with a local that has the
-  name of a `spec fn`, which Spock takes. It refuses `let x: 0..=HI` too.
+  payload. So is `any k: A` where `A` is a type parameter of the state and
+  the model gives `R` for it. The type of a value, parameter, result or field
+  is none. The reader goes by name, so it also refuses some actions that Spock
+  takes: one with a local that has the name of a `spec fn`, one that writes
+  the range `0..=HI` itself as the type of a local, or calls a function with
+  it as the type of a parameter or result, and one that draws from an alias
+  whose argument `R` the alias does not use.
 - `Self` in front of a member, as in `Self::Red` or `Self::make()`, unless a
   type is declared with that name. `Self { .. }` is the receiver.
 

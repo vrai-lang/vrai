@@ -36,6 +36,22 @@ def domain(name: str, step: str = "self", decls: str = "", **rest: str) -> tuple
     return case(f"domain, {name}", HI + decls, step=step, **{"ok": SMALL, **rest})
 
 
+GENERIC = """struct Pair<T> {{ left: T, right: T }}
+impl<A> Pair<A> {{
+    action init() -> Self {{ {init} }}
+    action next(self) -> Self {{ {step} }}
+    fn equal(self) -> Bool {{ self.left == self.right }}
+{more}}}
+model m {{ init = Pair::<{of}>::init; next = Pair::<{of}>::next; invariants = [Pair::<{of}>::equal]; }}
+"""
+
+
+def state(name: str, step: str = "self", init: str = "Pair { left: 0, right: 0 }", more: str = "",
+          of: str = "R") -> tuple[str, str, str]:
+    """A state whose type parameter stands for `of`."""
+    return f"state, {name}", HI + "type Q = 0..=1;\n" + GENERIC.format(step=step, init=init, more=more, of=of), "m"
+
+
 CASES = [
     case("plain"),
     # As the type of a value, a parameter or a field it is no use of one.
@@ -79,12 +95,26 @@ CASES = [
          ok=SMALL),
     case("domain, model constant", "spec fn one() -> Int { 1 }\nconst HI: Int;\ntype R = 0..=HI;",
          step="any x: R { S { n: x } }", ok=SMALL, entries="const HI = one(); "),
+    domain("inline parameter", "S { n: same(self.n) }", "fn same(x: 0..=HI) -> Int { x }"),
+    domain("inline result", "S { n: low() }", "fn low() -> 0..=HI { 0 }"),
+    domain("argument that an alias drops", "any x: G<R> { self }", "type G<T> = Bool;"),
+    # A binder over the state's type parameter goes over the argument that the model gives.
+    state("values"),
+    state("other type", "any k: A { Pair { left: k, right: k } }", of="Q"),
+    state("init", init="any k: A { Pair { left: k, right: k } }"),
+    state("next", "any k: A { Pair { left: k, right: k } }"),
+    state("all", "if (all k: A { k == k }) { self } else { self }"),
+    state("Self", "any s: Self { self }"),
+    state("option", "any x: Option<A> { self }"),
+    state("method", "if self.every() { self } else { self }", more="    fn every(self) -> Bool { all k: A { k == k } }\n"),
+    state("unused action", more="    action other(self) -> Self { any k: A { self } }\n"),
 ]
 LIBRARIES = {
     "domlib.spock": "spec fn one() -> Int { 1 }\nconst HI: Int = one();\ntype R = 0..=HI;\n",
 }
-# Spock takes this one and the reader does not. No verdict, so none is wrong.
-REFUSED = {"domain, inline annotation"}
+# Spock takes these and the reader does not. No verdict, so none is wrong.
+REFUSED = {"domain, inline annotation", "domain, inline parameter", "domain, inline result",
+           "domain, argument that an alias drops"}
 VERDICTS = {"ok": "verified-full", "invariant": "refuted", "error": "unverified"}
 
 
@@ -111,4 +141,4 @@ def spec_domains(exercise: Exercise) -> None:
     assert not wrong, "\n".join(map(str, [f"{len(wrong)} of {len(rows)}", *wrong]))
     # Without this, an engine that rejects everything would agree with a reader that does.
     kinds = Counter(kind for _, kind, _ in rows)
-    assert kinds == {"ok": 10, "error": 27}, kinds
+    assert kinds == {"ok": 15, "error": 34}, kinds
