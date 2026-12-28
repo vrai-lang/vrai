@@ -16,7 +16,19 @@ NEEDS = ["F0.V11.Fairness.Fair", "F0.V11.judgedOfT", "F0.V11.fairnessOf", f"{P}.
          *(f"{F}.{x}" for x in ("read", "proved", "Service.continues", "responds", "admitted_sound", "first_sound", "change_sound"))]
 
 
-class Filtered(auto["Auto"]):
+class Checked(auto["Auto"]):
+    def verify(self) -> None:
+        self.hint()
+        with Watch(self.policy.proof, self.policy.memory) as watch:
+            try:
+                self.prove()
+            except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                raise Open("replay", watch.killed or str(e)) from e
+        if watch.killed:
+            raise Open("replay", watch.killed)
+
+
+class Filtered(Checked):
     def hint(self) -> None:
         if self.found:
             return
@@ -83,22 +95,12 @@ example : {F}.Claim graph model scope := _root_.settled
 #eval auditSym `settled [{', '.join('`' + n for n in NEEDS)}] "settled"
 """)
 
-    def verify(self) -> None:
-        self.hint()
-        with Watch(self.policy.proof, self.policy.memory) as watch:
-            try:
-                self.prove()
-            except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
-                raise Open("replay", watch.killed or str(e)) from e
-        if watch.killed:
-            raise Open("replay", watch.killed)
 
-
-def setup(args: list[str]) -> dict[str, Path]:
+def setup(args: list[str], main: tuple[str, str] = ("FilterHint", "F0.V11.Sym.Make.fairMain")) -> dict[str, Path]:
     if prove["SAMPLE"]:
         raise ValueError("a sample cannot prove this claim")
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], args, strict=True)}
-    check["library"](paths, [*check["GOALS"], "FilterQuote", "FilterHint"], ("FilterHint", "F0.V11.Sym.Make.fairMain"))
+    check["library"](paths, [*check["GOALS"], "FilterQuote", main[0]], main)
     return paths
 
 
