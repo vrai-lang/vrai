@@ -819,6 +819,11 @@ def main() -> None:
     family.graph("flags", HERE / "controls/tuple.spock")
     family.proved("TupleCutoff", family.safe("flags", "pair", "Node") + stated("flags", "pair", "Node"),
                   ["flags.every", "flags.source"])
+    # A value of the model that names a constructor also asks whether an atom has that name.
+    family.graph("riders", HERE / "controls/riders.spock")
+    family.proved("Riders", family.safe("riders", "riders", "Rider") + stated("riders", "riders", "Rider", "true"),
+                  ["riders.every", "riders.source"])
+    print("safe     controls/riders.spock", flush=True)
     # Admission looks at the names of the atoms here, and the claim says that symmetry is not covered.
     family.proved("Symmetric", family.safe("symmetric", "three", kind) + stated("symmetric", "three", kind, scope="symmetry@4"),
                   ["symmetric.every", "symmetric.source"])
