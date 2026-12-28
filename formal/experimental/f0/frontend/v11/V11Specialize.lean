@@ -1073,7 +1073,13 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) (inPlace : Bool
   | .mk x (.mk (.lambda .fn ps ret body) s) => do
     need (ps.length == ts.length) "callback arity"
     let ls ← (ps.zip ts).foldlM (fun ls (.mk p t _, u) => do c.pattern ls p (← c.parameter inPlace body t u)) ls
-    let body ← go c ls (← ret.mapM c.known) body
+    let declared ← ret.mapM c.known
+    -- A callback applied in place still has its own return scope.
+    -- Lower ? before inferring locals such as let y = read(x)? + 1.
+    let body ← match declared, body with
+      | some t, .mk (.block b) span => do pure (returnBlock (← c.env) t b span)
+      | _, _ => pure body
+    let body ← go c ls declared body
     return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
