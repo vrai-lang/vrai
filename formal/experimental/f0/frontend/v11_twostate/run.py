@@ -153,16 +153,18 @@ class Lane:
                                              timeout=60).stdout)
 
     def search(self, d: Path, graph: str, model: str, cert: str, stutterless: bool = False,
-               seconds: int = 600) -> tuple[dict[str, str], list[str]]:
+               seconds: int = 600, *, siblings: bool = False) -> tuple[dict[str, str], list[str]]:
         """What the search says of each property that is judged here, and every line that it printed."""
         args = [graph, model, "300", cert] + (["nostutter"] if stutterless else [])
+        if siblings:
+            args.append("siblings")
         r = subprocess.run([self.lean, "-j1", f"-M{slots.MEMORY}", "--run", self.lib / "Run.lean", *args], cwd=d,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=seconds,
                            env=self.environment(d))
         lines = r.stdout.strip().splitlines()
         said: dict[str, str] = {}
         for kind, *rest in (x.split("\t") for x in lines):
-            if kind in ("holds", "undefined", "unclosed", "failed"):
+            if kind in ("holds", "holdsT", "refutedT", "undefined", "unclosed", "failed"):
                 said[rest[0]] = kind
             elif kind == "refuted":
                 said[rest[0]] = f"refuted {rest[1]} {rest[2]}"

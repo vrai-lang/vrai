@@ -43,3 +43,16 @@ model stale { ..valid; next = State::jump; }
     exercise.run(str(source), "valid", "verified-full", room=())
     result = exercise.run(str(source), "stale", "refuted", room=())
     assert result["failure"] == {"predicateFalse": {"slot": 0}}, result
+
+    # With no independent sibling there is no type to propagate. A
+    # concrete sibling must not make a contradictory element well typed.
+    for name, items, ordinary, reason in (
+        ("unresolved", "[Ok(missing()), Ok(missing())]", "Ok needs", "cannot infer type parameter T for missing"),
+        ("mismatched", "[Ok(echo(true)), item]", "expected `Option<Int>`", "type parameter T matched two types"),
+    ):
+        path = exercise.mutate(name + ".spock", str(source),
+                               ("[Ok(missing()), item, Ok(missing())]", items))
+        refused = exercise.run(path, "valid", "unverified", cwd=exercise.home, room=())
+        assert "engine refused" in refused["reason"] and ordinary in refused["reason"], refused
+        raw = exercise.finite(dict(graph=exercise.graph(path, exercise.home), model="valid", consent=True, limit=100))
+        assert raw["status"] == "unverified" and reason in raw["reason"], raw

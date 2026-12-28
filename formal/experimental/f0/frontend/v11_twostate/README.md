@@ -38,15 +38,19 @@ then a source path from the repository root and a model name. It writes a theore
 The Rust parser and graph export remain outside the theorem. This runs separately from the installed
 checker, with no installed receipt or coverage credit.
 
-The search considers only occurrences unsupported by the older temporal reader. A failure needs one
-checked lasso. Otherwise every selected success needs all its conjuncts and the source safety checks.
+The search starts with occurrences unsupported by the older temporal reader. When a two-state proof
+is available, the request also checks the properties that reader selected, on the same states and
+with the same fairness. Each reader checks its own evidence. A failure needs one checked lasso.
+Otherwise every selected success needs all its conjuncts and the source safety checks.
 The output gives the decided setting positions and indices, omitted settings and open property occurrences.
 Even a proved property leaves its setting omitted if another occurrence there is open. A search with
 no decision, failed replay, failed audit or exhausted budget gives no verdict.
 
 `just request-controls` takes the same arguments as `just engine`. It compares the temporal step pair,
-a mixed list, a stuttering run, a cycle with one bad closing edge and the original hour clock with Rust.
-It also tests missing self arcs and exchanging occurrences or sources.
+mixed lists, a stuttering run, a cycle with one bad closing edge and the original hour clock with Rust.
+In [the mixed controls](controls/request_edges.spock), both properties of `sibling` hold, a stutter
+refutes `visits` in `missed`, and `branching` retains an open occurrence. The controls also test
+missing self arcs and exchanging occurrences or sources.
 
 ## Omissions
 

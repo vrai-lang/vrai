@@ -115,11 +115,12 @@ it. Several types at once are refused. -/
 def grouping (p : Plan) : Except String Grouping :=
   match p.view.metadata.excluded.filter (isSymmetry ·.1) with
   | [] => throw "no symmetry"
-  | [(.set _ (.mk (.seq []) _) _, _)] => throw "empty symmetry"
-  | [(.set _ (.mk (.seq [x]) _) _, i)] => match SourceSem.bare x with
-    | some t => pure ⟨i, t.text⟩
-    | none => throw "symmetry type"
-  | [(.set _ (.mk (.seq _) _) _, _)] => throw "several symmetric types"
+  | [(.set _ value _, i)] => match listOf value with
+    | [] => throw "empty symmetry"
+    | [x] => match SourceSem.bare x with
+      | some t => pure ⟨i, t.text⟩
+      | none => throw "symmetry type"
+    | _ => throw "several symmetric types"
   | _ => throw "symmetry setting"
 
 /-- Does the model ask for a temporal property? As in `Needs::refused_by`, symmetry then refuses the

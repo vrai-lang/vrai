@@ -191,9 +191,12 @@ theorem lassoQ {g m scope c k l} (bound : BoundQ g m scope c) (h : refutedQ c k 
 
 /-! ## A fair behavior from every state -/
 
-def leadsQ (c : ConfinedContext) (ways : Map Way) (v : V) : Way → Bool
+def leadsQWith (c : ConfinedContext) (ways : Map Way) (v : V) (next : List V) : Way → Bool
   | .loop l => l.stem.isEmpty && l.head.same v && c.fairly l
-  | .step n w => mem w (onward c.context v) && match ways.find w with | some x => Nat.blt x.left n | none => false
+  | .step n w => mem w next && match ways.find w with | some x => Nat.blt x.left n | none => false
+
+def leadsQ (c : ConfinedContext) (ways : Map Way) (v : V) : Way → Bool :=
+  leadsQWith c ways v (onward c.context v)
 
 theorem ConfinedContext.Continues.before {c : ConfinedContext} {v w} (h : c.Continues w) (e : c.context.Moves v w) :
     c.Continues v := by
@@ -219,14 +222,14 @@ theorem Recurrence.continuation {c : ConfinedContext} {ways : Map Way}
       simp only [route, found, Option.any_some] at ok
       cases x with
       | loop l =>
-        simp only [leadsQ, Bool.and_eq_true] at ok
+        simp only [leadsQ, leadsQWith, Bool.and_eq_true] at ok
         obtain ⟨⟨stem, head⟩, fair⟩ := ok
         obtain ⟨runs, fair⟩ := ConfinedContext.fairly_sound fair
         refine ⟨l.run, ?_, runs, fair⟩
         rw [Loop.run, List.isEmpty_iff.mp stem, ← same_iff.mp head]
         simp [Loop.after]
       | step m w =>
-        simp only [leadsQ, Bool.and_eq_true] at ok
+        simp only [leadsQ, leadsQWith, Bool.and_eq_true] at ok
         obtain ⟨go, next⟩ := ok
         have edge := mem_onward.mp (mem_iff.mp go)
         split at next
@@ -352,9 +355,13 @@ theorem ConfinedContext.excludes_sound {c : ConfinedContext} {j f d each σ n}
 
 /-- A grouped product records only the search arcs. Check the expanded assignment
 on every concrete admitted edge and stutter, using the raw fairness marks. -/
-def ConfinedContext.suffixRow (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V) : Bool :=
+def ConfinedContext.suffixRowWith (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V)
+    (next : List V) : Bool :=
   let x := c.product j f
-  x.beginsAt d.nodes f v && (!d.grouped || x.tight d.nodes d.empty v (onward c.context v))
+  x.beginsAt d.nodes f v && (!d.grouped || x.tight d.nodes d.empty v next)
+
+def ConfinedContext.suffixRow (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) (v : V) : Bool :=
+  c.suffixRowWith j f d v (onward c.context v)
 
 def ConfinedContext.suffixGraph (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead) : Bool :=
   if d.grouped then Empty.check (c.product j f).conds d.empty d.arcs
@@ -384,7 +391,7 @@ theorem ConfinedContext.always_sound {c : ConfinedContext} {j all p d}
     have atState := fun m => Tree.every_mem rows (inside _ (behaves.within m))
     cases grouped : d.grouped with
     | true =>
-      simp only [suffixRow, grouped, Bool.not_true, Bool.false_or, Bool.and_eq_true] at atState
+      simp only [suffixRow, suffixRowWith, grouped, Bool.not_true, Bool.false_or, Bool.and_eq_true] at atState
       exact sat_each_by (c := c.strict) (j := j.about p) (f := f) (p := d.empty)
         (Context.runs_onward behaves.runs) fair (atState n).1 fun m => (atState m).2
     | false =>

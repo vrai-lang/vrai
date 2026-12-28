@@ -29,12 +29,10 @@ REFUSED = {
 }
 OPEN = {
     "handler": "a step changes self, and init does not",
-    "trait_call": "gap: declaration",
     "function_const": "gap: type",
     "generic_method": "gap: expression",
     "generic_record": "gap: expression",
     "generic_sum": "gap: type",
-    "law": "F0.Models.Error.unknownModel",
 }
 DUTIES = {
     "branch": ("property", "State::soon", {"propertyFalse": {"index": 0, "position": 2}}),
@@ -44,7 +42,7 @@ DUTIES = {
                  {"fairnessFalse": {"clause": 0, "index": 0, "position": 2}}),
     "limited_ref": ("step_property", "refines limit::goal via State::project",
                     {"refinementStep": {"index": 0, "position": 3}}),
-    "law": ("invariant", "Laws::Join_idem_Bool", None),
+    "law": ("invariant", "Laws::Join_idem_Bool", {"predicateFalse": {"slot": 0}}),
 }
 
 
@@ -101,6 +99,13 @@ def check(path: Path, model: str, broken: bool, log: Path) -> dict:
     full = "verified-full-constrained" if constrained else "verified-full"
     require(status == ("refuted" if broken else full) and "engine_comparison" not in result, model)
     require(result.get("failure") == (failure if broken else None), model)
+    if stem == "law":
+        # The written models check an assumption. Only their generated models check the law.
+        require(stock["spec"] == str(path) and stock["model"] == model, model)
+        require(result["receipt"]["statement"] == "SourceStatementV11.Claim", model)
+        if broken:
+            require(len(stock["trace"]) == result["states"] == 1, model)
+            require(stock["trace"][0]["state"]["case"]["Join_idem_Bool"] is False, model)
     if constrained or broken:
         require(result["scope"] == dict(constraints=[["constraints", 2]] if constrained else [],
                                         omitted=[], pending=[]), model)
@@ -128,14 +133,17 @@ def main(ids: list[str]) -> None:
         os.environ["SPOCK_SOURCE_COSTS"] = str(log)
         for key in ids or pairs:
             path = pairs[key]
+            generated = "_laws" if key == "pure-trait-law" else ""
+            models = [(path.stem + suffix + generated, suffix == "_bad") for suffix in ("_ok", "_bad")]
             for dump in DUMPS:
                 _, graph = invoke([dump, str(path)])
                 print(key, dump, graph.get("error") or graph["lowered"], flush=True)
-            for suffix in ("_ok", "_bad"):
-                model = path.stem + suffix + ("_laws" if key == "pure-trait-law" else "")
+                if generated:
+                    require(all(graph["lowered"][model] is None for model, _ in models), dump)
+            for model, broken in models:
                 if key in ("ExprKind.Hole", "PathStep.Component"):
-                    trace_control(model, suffix == "_bad")
-                result = check(path, model, suffix == "_bad", log)
+                    trace_control(model, broken)
+                result = check(path, model, broken, log)
                 try:
                     CORPUS["shaped"](result)
                 except AssertionError as exc:

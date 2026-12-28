@@ -12,6 +12,7 @@ def map_read_types(exercise: Exercise) -> None:
     source.write_text("""
 fn vacant<T>(node: Int) -> (Int, Option<T>) { (node, None) }
 fn missing<T>() -> Option<T> { None }
+fn pick<T>(xs: Set<T>) -> T { xs.min() }
 fn echo<T>(x: T) -> T { x }
 
 struct State { n: Int }
@@ -19,6 +20,18 @@ impl State {
     action init() -> State { State { n: 0 } }
     action next(self) -> State { State { n: 1 - self.n } }
     action jump(self) -> State { State { n: 2 - self.n } }
+    fn map_index(self) -> Bool {
+        let slots: Map<Nat, Int> = {0 -> self.n};
+        slots.contains_key(pick({}))
+    }
+    fn seq_index(self) -> Bool {
+        let xs: Seq<Int> = [self.n];
+        xs[pick({})] == self.n
+    }
+    fn text_index(self) -> Bool {
+        let xs: String = "a";
+        xs[pick({})] == 'a'
+    }
     fn checked(self) -> Bool {
         let children: Map<(Int, Option<Int>), Option<Int>> = {
             (1, None) -> Some(self.n), (1, Some(4)) -> Some(8),
@@ -36,6 +49,9 @@ impl State {
 
 model valid { init = State::init; next = State::next; invariants = [State::checked]; }
 model stale { ..valid; next = State::jump; }
+model natural { ..valid; invariants = [State::map_index]; }
+model sequence { ..valid; invariants = [State::seq_index]; }
+model text { ..valid; invariants = [State::text_index]; }
 """)
     ok = exercise.report(str(source), "valid")
     assert ok["outcome"] == {"kind": "ok"} and not ok["unchecked"], ok
@@ -45,3 +61,11 @@ model stale { ..valid; next = State::jump; }
     exercise.run(str(source), "valid", "verified-full", room=())
     result = exercise.run(str(source), "stale", "refuted", room=())
     assert result["failure"] == {"predicateFalse": {"slot": 0}}, result
+
+    # Only the index determines T. Once specialized, the empty minimum
+    # must fault before the lookup, just as in ordinary Spock.
+    for model in ("natural", "sequence", "text"):
+        outcome = exercise.report(str(source), model)["outcome"]
+        assert (outcome["kind"], outcome.get("cause")) == ("error", "undefined"), outcome
+        fault = exercise.run(str(source), model, "refuted", room=())
+        assert fault["failure"] == {"predicateFault": {"slot": 0}} and fault["states"] == 1, fault

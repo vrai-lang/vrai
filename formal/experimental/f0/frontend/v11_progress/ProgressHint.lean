@@ -20,6 +20,7 @@ gives a Boolean, `rank` an integer and `helper` the place of a clause in the fai
 in the place of a name is a function that gives it everywhere. Without `region` every state is in it, unless
 `usePremise` asks to try the duty's own premise as the region. Entry and preservation still have to pass.
 An alternative entry [property, part, finish, open] in `windows` gives the indices of two clauses.
+On retries, `measuresFirst` puts the same fair action checks after all the measures.
 
 From this the writer finds the case analysis with the search of `SymHint`. Nothing here is trusted and no proof may import it.
 -/
@@ -207,8 +208,8 @@ def premiseOf (env : Env) (j : JudgedT) (p : Form Nat) : Option Core := do
   return F0.V11.Progress.coreWith (fun a =>
     if a < env.funcs.length then .call a [.var 0] else (nth j.table.funcs a).getD .unused) given
 
-def proposalOf (env : Env) (js : List JudgedT) (text : String) : Except String (List Proposed) := do
-  let ms ← (← (← Json.parse text).getObjVal? "measures").getArr?
+def proposalOf (env : Env) (js : List JudgedT) (proposal : Json) : Except String (List Proposed) := do
+  let ms ← (← proposal.getObjVal? "measures").getArr?
   ms.toList.mapM fun m => do
     let n ← (← m.getObjVal? "property").getNat?
     let k ← (← m.getObjVal? "part").getNat?
@@ -340,10 +341,11 @@ def progressMain (args : List String) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let some (f, js) := F0.V11.Progress.asks g model | throw (.userError "asks: a property of the model is not judged")
   let (env, t) ← ofE "source" (stateType g model)
-  let text ← IO.FS.readFile proposal
-  let proposed ← ofE "proposal" (proposalOf env js text)
+  let input ← ofE "proposal" (Json.parse (← IO.FS.readFile proposal))
+  let proposed ← ofE "proposal" (proposalOf env js input)
+  let measuresFirst := (input.getObjVal? "measuresFirst" >>= Json.getBool?).toOption.getD false
   let windows : List (List Nat) ← ofE "windows" do
-    let .ok w := (← Json.parse text).getObjVal? "windows" | pure []
+    let .ok w := input.getObjVal? "windows" | pure []
     fromJson? w
   let begin_ ← IO.monoMsNow
   let (_, v) ← firstStart c init (opts.sets > 0)
@@ -394,11 +396,17 @@ def progressMain (args : List String) : IO UInt32 := do
       withReader (fun j => { j with checks }) (acting g x [] fuel [h.shape] a)
     let one := fun {α : Type} (g : Goal α) => fromSource g budget (.ret (.var 0))
     let pair := fun {α : Type} (g : Goal α) (n : Nat) => fromSource g (budget + 1) (paired n)
+    -- A rejected measure need not repeat the search for paths of next.
+    -- Every complete proposal still needs those paths in its own tables.
+    let serve : IO (List (String × Json)) := do
+      let mut proofs := []
+      for (l, k) in f.clauses.zipIdx do
+        let t ← guarded s!"serve{k}" (views f.table f.table)
+          (pair (pairs₁ serveWeight (serving₁ c) fun _ => served c) l.act)
+        proofs := proofs ++ written serveWeight opts.piece s!"serve{k}" t
+      return proofs
+    let early ← if measuresFirst then pure none else some <$> serve
     let mut parts : List (String × Json) := []
-    for (l, k) in f.clauses.zipIdx do
-      let t ← guarded s!"serve{k}" (views f.table f.table)
-        (pair (pairs₁ serveWeight (serving₁ c) fun _ => served c) l.act)
-      parts := parts ++ written serveWeight opts.piece s!"serve{k}" t
     let mut shapes := []
     for (j, n) in js.zipIdx do
       let here := views c.base.prog j.table
@@ -471,7 +479,10 @@ def progressMain (args : List String) : IO UInt32 := do
       shapes := shapes ++ [Json.mkObj [("position", j.at_.position), ("index", j.at_.index),
         ("parts", .arr (j.form.parts.map fun p => Json.str (match p with
           | .initial => "initial" | .invariant => "invariant" | .live => "live")).toArray), ("duties", .arr duties.toArray)]]
-    pure (parts ++ [("properties", Json.arr shapes.toArray)])
+    let paths ← match early with
+      | some paths => pure paths
+      | none => serve
+    pure (paths ++ parts ++ [("properties", Json.arr shapes.toArray)])
   let mut h := h
   let mut result := none
   while result.isNone do

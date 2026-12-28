@@ -1,6 +1,5 @@
 import RecordRule
-import RangeRule
-import ScalarCompile
+import QuantifiedRule
 
 /- One total reader for blocks, guards, bindings, choices, record results
    and terminal self calls. It returns the source fuel that suffices. The
@@ -35,7 +34,7 @@ def boundCost (read : Reads) (visit : Lex.Env → Expr → Option Nat) (env : Le
     return most (← es.mapM (visit env))
 
 private def integerItem (env : Lex.Env) (e : Expr) : Option Size := do
-  let (v,q) ← Extension.read env [] true 127 e
+  let (v,q) ← choiceItem env e
   guard (v.kind == .int)
   guard (decide (q.height ≤ 255))
   return q
@@ -44,9 +43,9 @@ private theorem integerItemReads {u} (want : Option Machine.Shape) (safe : want 
     (h : Runtime (.method cs) env.vars ctx l s ρ) (hit : integerItem env e = some u) :
     ∃ t, Emitted (.method cs) ctx l env.vars e .int u 255 want t := by
   simp only [integerItem,bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-  obtain ⟨⟨v,q⟩,lex,_,kind,_,room,rfl⟩ := hit
+  obtain ⟨⟨v,q⟩,lex,_,kind,_,_,rfl⟩ := hit
   rw [← show v.kind = .int from eq_of_beq kind]
-  exact Extension.compile (mode := .method cs) (S.fields g).1 h lex (of_decide_eq_true room) safe
+  exact choiceItemCompile (S.fields g).1 h lex want safe
 
 def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → Expr → Option Nat
   | 0,_,_ => none
@@ -64,14 +63,14 @@ def action (read : Reads) (calls : String → Option Nat) : Nat → Lex.Env → 
       return most (← es.mapM (action read calls d env)) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.set [item]) _)) _] body) _ => do
-      let (v,q) ← Extension.read env [] true 127 item
+      let (v,q) ← choiceItem env item
       guard (decide (q.height ≤ 255))
       let bs ← Lex.extend env.vars ⟨x.text,x.span,v.kind⟩
       return max (2*q.expanded+2) (← boundCost read (action read calls d) {env with vars := bs} body) + 1
     | .mk (.any [.mk (.mk (.path ⟨[x],_⟩) _)
         (.in_ (.mk (.set [a,z]) _)) _] body) _ => do
-      let (v,left) ← Extension.read env [] true 127 a
-      let (w,right) ← Extension.read env [] true 127 z
+      let (v,left) ← choiceItem env a
+      let (w,right) ← choiceItem env z
       guard (v.kind == w.kind)
       guard (decide (v.kind = .int → Extension.plainInt a = true ∧ Extension.plainInt z = true))
       guard (decide (left.height ≤ 255))
@@ -189,22 +188,19 @@ theorem walks (S : Scalars cs ctx read good) (table : Callable cs ctx hs calls)
       exact mono (ih g h one) (underMost mem)
     · next x p q a r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-      obtain ⟨⟨v,size⟩,lex,_,room,bs,step,n,body,rfl⟩ := hit
+      obtain ⟨⟨v,size⟩,lex,_,_,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
-      obtain ⟨t,em⟩ := Extension.compile (mode := .method cs) (S.fields g).1 h lex
-        (of_decide_eq_true room) (w := none) (by decide)
+      obtain ⟨t,em⟩ := choiceItemCompile (S.fields g).1 h lex none (by decide)
       obtain ⟨_,_,seed⟩ := h.seed step ((em.uniform h).known (2*size.expanded) (Nat.le_refl _))
         (.inl rfl)
       exact drawScalar h step em (boundWalk S (fun g h hit => ih g h hit)
         (S.under g ⟨x.text,x.span,v.kind⟩ none) seed body)
     · next x p q a z r k source sp =>
       simp only [bind,Option.bind_eq_some_iff,guard_ok,Option.pure_def,Option.some.injEq] at hit
-      obtain ⟨⟨v,u⟩,ha,⟨w,t⟩,hz,_,same,_,plain,_,lu,_,lt,bs,step,n,body,rfl⟩ := hit
+      obtain ⟨⟨v,u⟩,ha,⟨w,t⟩,hz,_,same,_,plain,_,_,_,_,bs,step,n,body,rfl⟩ := hit
       cases (step_eq step).1
-      obtain ⟨_,left⟩ := Extension.compile (mode := .method cs) (S.fields g).1 h ha
-        (of_decide_eq_true lu) (w := none) (by decide)
-      obtain ⟨_,right⟩ := Extension.compile (mode := .method cs) (S.fields g).1 h hz
-        (of_decide_eq_true lt) (w := none) (by decide)
+      obtain ⟨_,left⟩ := choiceItemCompile (S.fields g).1 h ha none (by decide)
+      obtain ⟨_,right⟩ := choiceItemCompile (S.fields g).1 h hz none (by decide)
       rw [← show v.kind = w.kind from eq_of_beq same] at right
       obtain ⟨_,_,seed⟩ := h.seed step ((left.uniform h).known (2*u.expanded) (Nat.le_refl _))
         (.inl rfl)

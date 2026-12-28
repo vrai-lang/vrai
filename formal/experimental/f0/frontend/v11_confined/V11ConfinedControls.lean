@@ -65,6 +65,13 @@ theorem of_another : provesQ circles ⟨4, 1⟩ circlesStates (within% "confined
 
 def response : KeptQ := within% "confined_circles.cert.json" "4.1"
 
+-- Treat each state as its own group. The existing suffix graph carries
+-- every concrete edge, including the stutter omitted in missing_grouped_stutter.
+theorem grouped_response :
+    provesQ circles ⟨4, 1⟩ circlesStates
+      { response with dead := response.dead.map ({ · with grouped := true }) } = true :=
+  kernel_rfl%
+
 /-- The trigger of two_then_zero is false at the sole start. An empty suffix graph would pass
     there, but must fail when the behavior reaches two. -/
 theorem missing_later_trigger :

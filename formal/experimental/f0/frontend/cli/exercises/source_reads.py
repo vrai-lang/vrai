@@ -11,8 +11,14 @@ if TYPE_CHECKING:
 
 
 def source_reads(exercise: Exercise) -> None:
-    job, _ = exercise.job("source-reads", "formal/experimental/f0/frontend/cli/inductive.spock",
-                          "only", propose=False)
+    source = exercise.mutate("switch.spock", "formal/experimental/f0/frontend/cli/inductive.spock",
+                             ("model only {", """model plain {
+    init = State::init;
+    next = State::next;
+    invariants = [State::low];
+}
+model only {"""))
+    job, _ = exercise.job("source-reads", source, "only", exercise.home, propose=False)
     (job / "ReadAgain.lean").write_text("""
 import Report
 
@@ -23,6 +29,8 @@ import Report
   IO.FS.writeFile "model" "bad_step"
   let some (_, other) ← Report.expanded | throw (.userError "missing second declaration")
   unless other.names == ["low"] do throw (.userError "ignored changed model")
+  IO.FS.writeFile "model" "plain"
+  if (← Report.expanded).isSome then throw (.userError "retained an unrelated inductive declaration")
   IO.FS.writeFile "model" "only"
   let some (_, again) ← Report.expanded | throw (.userError "lost first declaration")
   unless again.names == before.names do throw (.userError "stale model")

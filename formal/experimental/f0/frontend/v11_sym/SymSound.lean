@@ -695,6 +695,62 @@ theorem linear_raw {o a b z} (h : linear o a b = some z) :
   · simp only [raw, times_sound h]
   · cases h
 
+theorem bits_agrees {s w} {z q : Atom} (sat : c.Sat ρ)
+    (bounds : Int.ofNat (2 ^ w) * q.eval ρ ≤ z.eval ρ ∧
+      z.eval ρ ≤ Int.ofNat (2 ^ w) * q.eval ρ + (Int.ofNat (2 ^ w) - 1)) :
+    Agrees (Sv.inst ρ) (.ok (wrap s w (z.eval ρ))) (sBits c s w z q) := by
+  let m := Int.ofNat (2 ^ w)
+  let r := z.sub (q.scale m)
+  have pos : 0 < m := Int.ofNat_lt.mpr (Nat.pow_pos (by decide))
+  change m * q.eval ρ ≤ z.eval ρ ∧ z.eval ρ ≤ m * q.eval ρ + (m - 1) at bounds
+  have mod : z.eval ρ % m = r.eval ρ := by
+    simp only [r, sub_eval, scale_eval]
+    exact ((Int.ediv_emod_unique (a := z.eval ρ) (b := m) (q := q.eval ρ)
+      (r := z.eval ρ - m * q.eval ρ) pos).mpr ⟨by omega, by omega, by omega⟩).2
+  dsimp only [wrap, sBits]
+  rw [mod]
+  cases s with
+  | false => simp [Agrees, term_inst, r, m]
+  | true =>
+    have sign := le_agrees (a := .const (Int.ofNat (2 ^ (w - 1)))) (b := r) sat
+    rw [const_eval] at sign
+    simp only [Bool.true_and, ↓reduceIte]
+    refine sign.map (k := fun high => V.int (if high then r.eval ρ - m else r.eval ρ)) ?_
+    intro high
+    cases high <;> simp [term_inst, sub_eval, const_eval, r, m]
+
+theorem wrap_agrees {s w other} {z : Atom} (sat : c.Sat ρ)
+    (rest : Agrees (Sv.inst ρ) (.ok (wrap s w (z.eval ρ))) other) :
+    Agrees (Sv.inst ρ) (.ok (wrap s w (z.eval ρ))) (sWrap c s w z other) := by
+  dsimp only [sWrap]
+  split
+  · rename_i h; exact bits_agrees sat (isQuot_sound sat h)
+  split
+  · rename_i h; exact bits_agrees sat (isQuot_sound sat h)
+  split <;> try trivial
+  split
+  · exact rest
+  · rename_i qs e
+    cases qs with
+    | fault => exact absurd e quot_total
+    | need => trivial
+    | ok q => exact bits_agrees sat (quot_sound sat e)
+
+theorem wrapping_agrees {o s w ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply (.wrapping o s w) (insts ρ ss)) (sWrapping c o s w ss) := by
+  unfold sWrapping
+  split
+  · split
+    · rename_i a b _ _ _ _ ha hb
+      split
+      · rename_i h
+        have rest := gen_agrees (o := .wrapping o s w) (ss := [a, b]) sat
+        simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts, linear_raw h] at rest ⊢
+        exact wrap_agrees sat rest
+      · exact gen_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
 theorem clamp_agrees {s w} {z : Atom} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (.ok (clamp s w (z.eval ρ))) (sClamp c s w z) := by
   have lo := lt_agrees (a := z) (b := .const (lowest s w)) sat
@@ -2197,6 +2253,7 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact eq_agrees sat
   · exact ne_agrees sat
   · exact arith_agrees sat
+  · exact wrapping_agrees sat
   · exact saturating_agrees sat
   · exact neg_agrees sat
   · exact cast_agrees sat
