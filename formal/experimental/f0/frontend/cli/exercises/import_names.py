@@ -30,6 +30,7 @@ OWN = "use lib;\nfn g(x: Int) -> Int { 2 }\n"
 HUE = "type Color = | Red(Int) | Blue\ntype Hue = Color;\nimpl Color { fn Red(n: Int) -> Bool { true } }\n"
 SAME = "fn alike() -> Bool { Hue::Red(1) == Hue::Red(2) }\n"
 SHORT = "type Letter = | low | high\ntype Box = | Full { low: Letter }\n"
+WIDE = "fn wide() -> Int { let x: u8 = 1u8; x.to_int() }\n"
 HALF = "fn val() -> Int { let r: Rational = Rational::new(1, 2); r.num() }\n"
 COUNTED = "type Other = | X | Y\nimpl Other { fn count() -> Int { { x for x: Self }.len() } }\n"
 FAILS = "fn f(x: Int) -> Result<Int, Int> { Err(x) }\n"
@@ -165,6 +166,7 @@ impl Pane { fn mk() -> Pane { Self { n: 1 } } }
                       "use middle;\n", ["!middle::test(1)"]), "nnn"),
     "beside_no_type": (({"lib": "fn Rational() -> Int { 1 }\n" + HALF}, "use lib;\n", ["lib::val() == 1"]), "nny"),
     "beside_entry_fn": (({"lib": HALF}, "use lib;\nfn Rational() -> Int { 1 }\n", ["lib::val() == 1"]), "nny"),
+    "owner_type_position": (({"lib": WIDE}, "use lib;\ntype u8 = | Red | Blue\n", ["lib::wide() == 1"]), "yyy"),
 }
 OUTSIDE = "struct Door { ok: Bool }\ntype Self = Door;\n"
 SELVES = {
@@ -306,6 +308,20 @@ impl Rational {
 }
 """ + STEP.replace("NEXT", "State { ok: replies::val() == 99 }"), "invariant", "unverified")
     for kind, beside in NO_TYPE.items()
+}
+# Before a member, an imported file's built-in type is not the entry's type of that name either.
+OWNED = {
+    "value": "fn bad() -> Bool { NAME::Red == NAME::Red }\n",
+    "call": "fn bad() -> Bool { NAME::f() == 99 }\n",
+    "pattern": "fn bad() -> Bool { match NAME::Red { NAME::Red => true, _ => false } }\n",
+    "beside_fn": "fn NAME() -> Int { 1 }\nfn bad() -> Bool { NAME::Red == NAME::Red }\n",
+}
+REVIEWED |= {
+    f"owner_{name}_{read}": (used.replace("NAME", name), "use replies;\ntype NAME = | Red | Blue\n".replace("NAME", name)
+                             + f"impl {name} {{ fn f() -> Int {{ 99 }} }}\n"
+                             + STEP.replace("NEXT", "State { ok: replies::bad() }"), "refused", "unverified")
+    for name in ("u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f64", "Rational", "Option", "Int")
+    for read, used in OWNED.items()
 }
 GUARD = """use a::{Color, Red as red, Blue};
 struct State { c: Color }

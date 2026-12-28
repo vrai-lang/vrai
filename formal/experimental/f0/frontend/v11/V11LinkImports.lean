@@ -173,10 +173,13 @@ def Env.keepsType (s : Env) (x : String) : Check Bool := do
   ensure (!F0.Modules.openTypes.contains x || !s.types.contains x) ("ambiguous type " ++ x)
   return true
 
-/-- Whether the name before a member is built in. No declaration or import of the file has it. -/
+/-- Whether the name before a member is built in. No declaration or import of the file has it. There a type of
+the entry comes before every built-in one, also before an integer type, which is built in as a type. -/
 def Env.keepsOwner (s : Env) (x : String) : Check Bool := do
   if !builtinTypes.contains x || s.scope.ownType x || s.scope.imports.any (·.alias == some x) then return false
-  s.keepsType x
+  if !(← s.keepsType x) then return false
+  ensure (!s.types.contains x) ("ambiguous type " ++ x)
+  return true
 
 /-- Built-in names of values that no unit declares and no import of this file gives to something else. -/
 def Env.builtin (s : Env) (xs : List String) (x : String) : Bool :=
