@@ -69,7 +69,7 @@ fn entry_key(entry: &Value) -> Option<(&str, &str)> {
 }
 
 // Keep inherited positions separate from the linker's prepended constants.
-fn slots<'a>(files: &'a [Value], name: &str) -> Option<Vec<&'a Value>> {
+pub(super) fn slots<'a>(files: &'a [Value], name: &str) -> Option<Vec<&'a Value>> {
     let file = files.first()?;
     let mut chain = Vec::new();
     let mut current = entries(file, "Model", name)?;
@@ -338,6 +338,7 @@ mod tests {
                     request: sent.clone(),
                     statement: Statement::SpecRank.claim().into(),
                     conditional_recurrence: None,
+                    fair_reach: None,
                     invariants: Some(Invariants::Declared),
                     continuation: None,
                 }),

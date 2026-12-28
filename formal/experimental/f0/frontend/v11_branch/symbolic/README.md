@@ -7,9 +7,11 @@ one source request. It reports each occurrence in order and remains uncounted.
 
 For [F0030](../../../../../../docs/F0030-proof-direction.md), this experiment checks a single
 `possibly_fair(predicate)`, optionally inside `within(k)`, from a source graph.
-Its intended consumer is the experimental f0 source driver when the finite branching
-reader leaves a question open. The CLI, existing claims and ledger are unchanged.
-The new property claim needs approval before it can count.
+The experimental f0 source driver replays this proof in
+[FairReachReview](../../cli/FairReachReview.lean) and audits its receipt in
+[FairReachConfirm](../../cli/FairReachConfirm.lean). The separate experiment
+remains uncounted. The installed controls are in the `fair_reach` group of
+`just exercise-some` in the CLI directory.
 
 A [separate experiment on progressing paths](PROGRESS.md) reuses the shape
 check for `potentially_always` and failures of `inevitably` without fairness.

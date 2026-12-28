@@ -32,12 +32,13 @@ ROOT = HERE.parents[1]
 FRONTEND = "formal/experimental/f0/frontend"
 CHECKER = f"{FRONTEND}/cli/check.py"
 # What the checker may read of this checkout, besides its library. A table, a hint or a saved proof is none of it.
-READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit", "Subject", "AssumeSubject", "SymSubject")),
+READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in (
+             "Propose", "Audit", "FairReachReview", "FairReachConfirm", "Subject", "AssumeSubject", "SymSubject")),
          f"{FRONTEND}/v11_sym/native.py", "formal/Surface/lean-toolchain",
          # Exact CLI inputs, scanned and traced like the checker. Language has no standalone receipt.
          *(f"{FRONTEND}/statement_v11/{name}" for name in (
              "p1.json", "p1_assume.json", "p1_behavior.json", "p1_branch.json", "p1_compose.json",
-             "p1_confined.json", "p1_fair_refine.json", "p1_omission.json", "p1_orbit.json", "p1_past.json",
+             "p1_confined.json", "p1_fair_refine.json", "p1_fair_reach.json", "p1_omission.json", "p1_orbit.json", "p1_past.json",
              "p1_placed_behavior.json", "p1_prob.json", "p1_ranking.json", "p1_recurrence.json", "p1_spec_rank.json",
              "p1_refine.json", "p1_step.json",
              "p1_temporal.json", "p1_inductive.json", "p1_hidden.json", "p1_progress.json", "p1_continuation.json")),
@@ -57,7 +58,8 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
          "formal/experimental/f0/cache_build.py"}
 # Where the binary chooses what to ask for. Its tests are at the end.
 REQUESTS = "spock/crates/spock/src/source_certificate.rs"
-SELECTORS = (REQUESTS, "spock/crates/spock/src/source_certificate/spec_rank.rs")
+SELECTORS = (REQUESTS, "spock/crates/spock/src/source_certificate/spec_rank.rs",
+             "spock/crates/spock/src/source_certificate/fair_reach.rs")
 # Tables with a row for each model, for the tests of single lanes. No answer of the CLI may come from one.
 LANE_TABLES = [f"{FRONTEND}/{name}" for name in ("v11_cert/models.tsv", "v11_progress/targets.tsv", "v11_sym/targets.tsv")]
 # Where the models are that coverage is counted over, and how each is declared.

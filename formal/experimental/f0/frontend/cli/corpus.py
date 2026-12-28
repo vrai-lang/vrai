@@ -139,7 +139,12 @@ def statement(result: dict, name: str) -> str:
         assert "conditional_recurrence" in receipt and receipt["conditional_recurrence"] == result.get("conditional_recurrence"), result
     else:
         assert "conditional_recurrence" not in receipt and "conditional_recurrence" not in result, result
-    assert set(receipt) - {"invariants", "continuation", "conditional_recurrence"} == {"request", "statement"}, ("no receipt", result)
+    if name == "FairReachStatementV11.Claim":
+        assert set(receipt) == {"fair_reach", "request", "statement"}, result
+        assert json.dumps(receipt["fair_reach"], sort_keys=True) == json.dumps(result["fair_reach"], sort_keys=True), result
+    else:
+        assert "fair_reach" not in receipt and "fair_reach" not in result, result
+    assert set(receipt) - {"invariants", "continuation", "conditional_recurrence", "fair_reach"} == {"request", "statement"}, ("no receipt", result)
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]
@@ -191,6 +196,7 @@ def specialization(value: object) -> bool:
 
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
+    "fair_reach": lambda v: isinstance(v, dict),
     "conditional_recurrence": lambda v: isinstance(v, dict),
     "continuation": lambda v: isinstance(v, list) and bool(v),
     "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
@@ -222,6 +228,7 @@ PARTS = {
 
 # `Statement.shape` in Report.lean: of each group a claim has one part at least, and beside those only the others.
 SHAPES = {
+    "FairReachStatementV11.Claim": ([["fair_reach"]], []),
     "RecurrenceStatementV11.Claim": ([["conditional_recurrence"], ["confined"]], []),
     "SourceStatementV11.Claim": ([], []),
     "StepStatementV11.Claim": ([["step_properties"]], []),
@@ -340,9 +347,43 @@ def history(result: dict) -> None:
         assert count(entry["position"]) and entry["position"] == entries[0]["position"], result
 
 
+def fair_reach(result: dict) -> None:
+    """One checked existential. A trap proof refutes the first start, with no failing lasso."""
+    statement(result, "FairReachStatementV11.Claim")
+    assert result.keys() & PARTS.keys() == {"fair_reach"} and result["engine"] == "induction", result
+    assert not {"omissions", "engine_comparison"} & result.keys(), result
+    proof = result["fair_reach"]
+    assert isinstance(proof, dict) and set(proof) == {"property", "bound", "strong", "settings", "holds"}, result
+    at, bound, strong, settings = (proof[k] for k in ("property", "bound", "strong", "settings"))
+    assert isinstance(at, dict) and set(at) == {"position", "index"} and all(map(count, at.values())) and at["index"] == 0, result
+    assert bound == "unbounded" or (isinstance(bound, dict) and set(bound) == {"within"}
+                                    and count(bound["within"]) and bound["within"] < 2**32), result
+    assert isinstance(strong, list) and all(type(s) is bool for s in strong), result
+    assert isinstance(settings, list) and all(isinstance(s, list) and len(s) == 2 and count(s[1]) for s in settings), result
+    slots = dict(settings)
+    assert len(slots) == len(settings) and set(slots) <= {"properties", "fairness", "expect"}, result
+    assert list(slots.values()) == sorted(set(slots.values())) and slots["properties"] == at["position"], result
+    assert not strong or "fairness" in slots, result
+    left = [s for s in settings if s[0] == "expect"]
+    holds = proof["holds"]
+    assert type(holds) is bool and result["status"] == (
+        "refuted" if not holds else "verified-projected" if left else "verified-full"), result
+    if left or not holds:
+        assert result["scope"] == dict(omitted=left, constraints=[], pending=[]), result
+        assert all(count(s[1]) for s in result["scope"]["omitted"]), result
+    if holds:
+        assert not {"failure", "states"} & result.keys(), result
+    else:
+        assert count(result["states"]) and result["states"] == 1, result
+        assert way(result["failure"]) == "propertyFalse" and property_failure(result) == at, result
+
+
 def evidenced(result: dict) -> None:
     """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
     status = result["status"]
+    if "fair_reach" in result:
+        fair_reach(result)
+        return
     if "past" in result and result["engine"] != "finite":
         history(result)
     blocks = [result[n] for n in ("temporal", "past", "branching", "chances", "confined", "behavior") if n in result]
@@ -789,8 +830,12 @@ def widened(identity: Key, want: dict, result: dict) -> dict:
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
     if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
-                              "ranking", "spec_rank", "progress", "continuation"} & result.keys():
+                              "ranking", "spec_rank", "progress", "continuation", "fair_reach"} & result.keys():
         return want
+    if "fair_reach" in result:
+        assert not want["pending"] and not want["constraints"] and not want["failure"], (want, result)
+        assert result["fair_reach"]["settings"] == want["omitted"], (want, result)
+        want = dict(want, omitted=[s for s in want["omitted"] if s[0] == "expect"])
     if "continuation" in result:
         want = continued(identity, want, result)
     for key in ("inductive", "hidden", "step_properties"):
@@ -912,6 +957,9 @@ def stock_property(key: Key, result: dict) -> str:
                           capture_output=True, timeout=60)
     answer = json.loads(proc.stdout)
     kind, length = answer["outcome"]["kind"], len(answer["trace"])
+    if "fair_reach" in result:
+        assert kind == "property" and "back_to" not in answer and not answer.get("unchecked"), (key, answer)
+        return "agrees on the property"
     if {"branching", "chances"} & result.keys():
         # It shows the shortest way, and only a run has a loop. A start may come with a way to somewhere else.
         way, states = shown(result)

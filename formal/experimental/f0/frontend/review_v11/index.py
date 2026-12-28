@@ -76,6 +76,10 @@ ROWS = {
     "SpecRankStatementV11.Claim": ("specRank", "p1_spec_rank.json", ["symbolic"],
                                   ["v11_ranked_map/spec_controls.py"],
                                   "One constrained fair map and weak goal with an optional ranked response."),
+    "FairReachStatementV11.Claim": ("fairReach", "p1_fair_reach.json", ["symbolic"],
+                                    ["cli/exercises/fair_reach.py"],
+                                    "One root fair reachability property. The bound ends at the hit. "
+                                    "No global fair continuation or linear-time claim."),
     "RecurrenceStatementV11.Claim": ("recurrence", "p1_recurrence.json", ["slotsC"],
                                      ["cli/exercises/conditional_recurrence.py", "v11_recurrence/V11RecurrenceControls.lean"],
                                      "One conditional recurrence on admitted fair runs. Premise evidence is separate."),
@@ -85,7 +89,7 @@ ROWS = {
 }
 # The files that decide which statement a job proves, and that check it.
 DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release", "RecurrenceDriver")
-DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/check.py", "v11_recurrence/run.py",
+DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/FairReachReview.lean", "cli/FairReachConfirm.lean", "cli/check.py", "v11_recurrence/run.py",
     "v11_recurrence/V11RecurrenceSearch.lean", "v11_recurrence/RecurrenceEvidence.lean"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 PROGRESS = ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
