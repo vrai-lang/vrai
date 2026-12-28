@@ -798,6 +798,11 @@ call its result type. The reader uses Spock's membership rule, so a
 probe of a set of natural numbers may be negative. An empty set still
 gets its type from the expression on the left.
 
+In an unannotated map literal, the first entry supplies separate key
+and value types for later generic calls. In
+`{Some(true) -> Some(7), missing() -> missing()}`, the two calls produce
+an optional Boolean and an optional integer, respectively.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
