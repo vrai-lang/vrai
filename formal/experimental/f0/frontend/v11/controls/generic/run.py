@@ -269,7 +269,7 @@ PROGRAMS = [
     ("map asks for every element", "", "[1, 0].map(fn(x) { 10 / x })[0] == 10", FAULT, None),
     # Rust takes the first and the third and checks no element. The reader has no such conversion.
     ("a closure reads the integers of a sequence as naturals", "", "[[-1]].any(fn(v: Seq<Nat>) { true })",
-     "refused ok: the type of a closure parameter", "safe 3"),
+     "refused ok: the type of a callback parameter: type mismatch", "safe 3"),
     ("a closure reads the naturals of a sequence as integers", "",
      "let s: Seq<Nat> = [1]; [s].any(fn(v: Seq<Int>) { true })", "refused ok: the type of a closure parameter", None),
     ("a function reads the integers of a sequence as naturals", "fn some(v: Seq<Nat>) -> Bool { true }\n",
