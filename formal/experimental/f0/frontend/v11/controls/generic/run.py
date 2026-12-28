@@ -142,7 +142,7 @@ SOURCES = [
     ("an empty sequence says nothing", "closures", "kinds",
      [("map_seq([true, false], fn(b) { if b { g } else { 0 } }) == [g, 0]",
        "map_seq([], fn(b: Bool) { if b { g } else { 0 } }) == []")],
-     "refused kinds: an argument whose type nothing decides", None),
+     "refused kinds: untyped: empty sequence", None),
     ("any on a sequence", "closures", "captures",
      [("map_seq([1, 2], fn(v) { v + h }) == [1 + h, 2 + h]", "[1, 2].any(fn(v) { v > 1 })")],
      "safe 3 -", None),

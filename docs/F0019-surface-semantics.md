@@ -638,6 +638,25 @@ can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
 
+An annotation does not always decide the type of what it annotates. In
+`let x: Int = n;` with `n: Nat`, Spock leaves the value as it is, so `x` is a
+`Nat` and has the methods of `impl Nat`. Only a conversion that rebuilds the
+value gives the written type: an `Int` read as a `Nat`, or an `Option` of
+another payload type. The experimental f0 reader follows this rule for an
+annotated `let` or `one_of`, for each part of a tuple, for the values of a
+comprehension, for the operands of `|`, `&`, `-` and `++`, and for the parameter
+of a callback that Spock applies in place. So `let s: Set<Int> = nats | ints`
+reads `ints` as a set of `Nat` and faults on a negative one. Function
+parameters, results, fields, constructor payloads and constants have their
+declared types. So do the parameters of a callback that contains `?`, and those
+of the sequence methods `map`, `filter`, `count`, `flat_map`, `find` and `fold`.
+A sequence whose elements would have to be converted is refused. Spock binds
+an operand that contains `?` before the expression around it, so it takes no
+type from there: `let y: Set<Int> = {f()?} | {n};` holds `Nat` if `f` returns
+one. An `if` with a `?` in an arm has the written type, or else the type of its
+first arm. Where another arm computes a `Nat` for an `Int` there, Spock stops
+with an error when that arm runs, and the reader refuses the `if`.
+
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
