@@ -10,9 +10,10 @@ of both the model and spec is still tested on the raw actions. No property claim
 namespace F0.V11.WithinRank
 open Surface SourceSem Frontend Loading
 
-/-- Read every requested map and every fairness clause. Refuse if even one is unsupported. -/
-def read (g : Graph) (m : String) : Option FairContext := do
-  let c ← (readR g m .finite).toOption
+/-- Compile the requests and fairness clauses before any model starts are
+needed. This alone says nothing about whether the model loads or is safe. -/
+def readRows (g : Graph) (m : String) :
+    Option (Expansion × List (Occurrence × Owed) × List Refined × List FairRefined) := do
   let xs ← (placed g m .finite).toOption
   let (plan, fs) ← (prepare g m).toOption
   guard (!fs.isEmpty && (← (leftOut plan "symmetry").toOption).isNone)
@@ -25,7 +26,13 @@ def read (g : Graph) (m : String) : Option FairContext := do
   let judged := rs.filterMap (·.fair)
   guard (all.map (·.at_) == xs.map (·.1.request.at_) && !judged.isEmpty &&
     judged.all fun f => !f.goals.instances.isEmpty)
-  return ⟨c, x, rs.map (·.brief), all, judged⟩
+  return (x, rs.map (·.brief), all, judged)
+
+/-- Read every requested map and every fairness clause. Refuse if even one is unsupported. -/
+def read (g : Graph) (m : String) : Option FairContext := do
+  let c ← (readR g m .finite).toOption
+  let (x, standings, all, judged) ← readRows g m
+  return ⟨c, x, standings, all, judged⟩
 
 def confined (c : FairContext) : ConfinedContext := ⟨c.base, ⟨c.model, []⟩, [], []⟩
 
