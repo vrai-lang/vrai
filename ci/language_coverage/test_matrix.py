@@ -1,5 +1,6 @@
 """Negative controls on actual pilot records. No proof runner required."""
 from contextlib import chdir
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ from hosted import affected, check_selected_candidates
 from report import render, source_line
 from run import digest
 from test_candidates import controls
-from validate import ALL, evaluate, read_evidence, snapshot_cases
+from validate import ALL, evaluate, outcome, read_evidence, snapshot_cases
 
 
 class Controls(unittest.TestCase):
@@ -81,6 +82,27 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "open target"):
             evaluate(self.data)
 
+    def test_refuted_fair_moves_needs_its_loop(self):
+        entry, model = ALL["fair.moves"][1]
+
+        def check(mutate=lambda case, result: None):
+            case = deepcopy(FAIR_MOVES_REFUTED)
+            mutate(case, case["answer"][1]["result"])
+            return outcome("fair.moves", case, entry, model, True)
+
+        self.assertEqual(check(), ("checked", ""))
+        mutations = [
+            ("audit mismatch", lambda c, r: c["attempts"][0].update(route="whole")),
+            ("audit mismatch", lambda c, r: c["attempts"][0].update(audit=0)),
+            ("audit mismatch", lambda c, r: c["attempts"][0].update(statement="SourceStatementV11.Claim")),
+            ("wrong counterexample loop", lambda c, r: r["behavior"]["lasso"].update(back=None)),
+            ("wrong counterexample loop", lambda c, r: r["behavior"]["lasso"]["states"].reverse()),
+            ("wrong Rust loop", lambda c, r: c["stock"][1].update(back_to=None)),
+        ]
+        for message, mutate in mutations:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                check(mutate)
+
     def test_stale_or_swapped(self):
         self.data["revision"] = "0" * 40
         with self.assertRaisesRegex(ValueError, "stale run"):
@@ -100,6 +122,60 @@ class Controls(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-B", "-O", HERE / "report.py"], capture_output=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn(b"require assertions", proc.stderr)
+
+
+# The `missing` side of fair.moves as hosted run 52293701729 recorded it, with a
+# checker that judges a step predicate under a binder (#1845).
+FAIR_MOVES_REFUTED = {'command': ['spock/target/gate/spock',
+                                  'check',
+                                  'ci/language_coverage/pilot.spock',
+                                  '--model',
+                                  'missing'],
+                      'files': {'ci/language_coverage/pilot.spock': 'b9c62d0ad5efdac8c380d6fdd990c60569900e87557d083827d626826a171fb5'},
+                      'lowered': [None, None],
+                      'stock': [1,
+                                {'outcome': {'kind': 'property', 'name': 'State::moves'},
+                                 'unchecked': [],
+                                 'trace': [{'action': None, 'args': [], 'state': {'n': 0}},
+                                           {'action': 'State::jump', 'args': [], 'state': {'n': 2}}],
+                                 'back_to': 0}],
+                      'answer': [1,
+                                 {'experimental': True,
+                                  'model': 'missing',
+                                  'profile': ['experimental-ghost-carriers',
+                                              'experimental-generic-functions',
+                                              'experimental-struct-lets'],
+                                  'result': {'behavior': {'fairness': [{'index': 0,
+                                                                        'names': [],
+                                                                        'position': 2,
+                                                                        'strong': False,
+                                                                        'values': []}],
+                                                          'lasso': {'back': 0, 'states': [{'n': 0}, {'n': 2}]},
+                                                          'properties': [{'index': 0,
+                                                                          'open': False,
+                                                                          'position': 3,
+                                                                          'standing': 'selected'}],
+                                                          'request': '4e36aa70288d508903bd121b52f1c7e290da872e4f7df87ce077921024abfb67',
+                                                          'requests': [],
+                                                          'vacant': [],
+                                                          'views': []},
+                                             'engine': 'finite',
+                                             'failure': {'propertyFalse': {'index': 0, 'position': 3}},
+                                             'receipt': {'request': '4e36aa70288d508903bd121b52f1c7e290da872e4f7df87ce077921024abfb67',
+                                                         'statement': 'BehaviorStatementV11.Claim'},
+                                             'scope': {'constraints': [], 'omitted': [], 'pending': []},
+                                             'semantics': 'v1.1',
+                                             'states': 2,
+                                             'status': 'refuted'},
+                                  'unsigned': True}],
+                      'attempts': [{'model': 'missing',
+                                    'request': '4e36aa70288d508903bd121b52f1c7e290da872e4f7df87ce077921024abfb67',
+                                    'status': 'refuted',
+                                    'statement': 'BehaviorStatementV11.Claim',
+                                    'reason': '-',
+                                    'route': 'lasso',
+                                    'audit': 1,
+                                    'replay': 1}]}
 
 
 class Refresh(unittest.TestCase):

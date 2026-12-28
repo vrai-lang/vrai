@@ -181,7 +181,7 @@ def observation(case, entry, model):
         require(all(a["request"] == receipt["request"] and a["model"] == model
                     for a in case["attempts"]), "attempt for another request")
         routes = {"whole", "edge", "spans", "spansC", "slots", "orbit"}
-        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad", "unfair"):
+        if r["status"] == "refuted" and model in ("visits_bad", "bounded_bad", "unfair", "missing"):
             routes = {"round" if model == "bounded_bad" else "lasso"}
         if Path(entry).stem in ("linear", *TEMPORAL, *FAIR_EXIT):
             routes = {"lasso" if r["status"] == "refuted" else "whole"}
@@ -238,7 +238,7 @@ def ordinary(case, kind, name, broken):
         require(stock.get("back_to") == (None if name == "starts" else 0), "wrong Rust loop")
     if broken and kind == "property" and name in HISTORY:
         require(stock.get("back_to") is None, "unexpected Rust loop")
-    if broken and name in ("visits", "bounded", "schedule", *TEMPORAL, *FAIR_EXIT):
+    if broken and name in ("visits", "bounded", "moves", "schedule", *TEMPORAL, *FAIR_EXIT):
         require(stock["back_to"] == 0, "wrong Rust loop")
     states = [step["state"] for step in stock["trace"]]
     # Names may repeat in unrelated fixtures. History traces apply only to properties.
@@ -283,7 +283,7 @@ def check_target(r, kind, name, position, broken):
                 states = states + [{"n": 3}, {"n": 2}]
             require(block["lasso"] == dict(back=None, states=states)
                     and r["states"] == len(states), "wrong past trace")
-        if name in ("visits", "bounded", *TEMPORAL) and broken:
+        if name in ("visits", "bounded", "moves", *TEMPORAL) and broken:
             require(block["lasso"] == dict(back=0, states=NEGATIVE_PREFIX[name])
                     and r["states"] == 2, "wrong counterexample loop")
         if name in ("schedule", *FAIR_EXIT) and broken:
