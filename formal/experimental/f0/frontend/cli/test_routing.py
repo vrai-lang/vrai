@@ -385,6 +385,21 @@ class TemporalSlices(unittest.TestCase):
 
 
 class ClosureProducts(unittest.TestCase):
+    def test_a_slice_with_a_product_is_never_combined_with_another(self) -> None:
+        # Four adjacent slices in one process passed its CPU limit, and the split did them again.
+        check = runpy.run_path(str(HERE / "check.py"))
+        for depth in (4, 6, 8):
+            plan = dict(route="slots", depth=depth, steps=True, maps=True, holding=["4.0"],
+                        listedSteps=False, constrained=False, temporal=True, behavior=False,
+                        fair=False, past=False, branching=False, chances=False, confined=False,
+                        composed=False, within=[], recalled=[], odds=[], forks=[], forked=False, unlikely=False)
+            batches: dict[str, list[str]] = {}
+            modules = check["slices"](plan, batches)
+            parts = [body for name, (_, body) in modules.items() if name.startswith("Part")]
+            self.assertEqual(len(parts), 2 ** depth)
+            self.assertEqual({body.count("alongslice paired ") for body in parts}, {1})
+            self.assertEqual(batches, {})
+
     def test_one_product_uses_the_closure_parts_and_both_are_required(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         plan = dict(route="slots", depth=2, steps=True, maps=True, holding=["4.0", "4.1"],
@@ -985,7 +1000,7 @@ class SlotBatching(unittest.TestCase):
     def test_split_keeps_every_slice_and_step_in_the_final_imports(self) -> None:
         self.check_split(temporal=False)
 
-    def test_split_keeps_product_data_and_joins_only_successful_closure_parts(self) -> None:
+    def test_each_slice_with_a_product_has_a_module_that_the_product_joins(self) -> None:
         self.check_split(temporal=True)
 
     def check_split(self, temporal: bool) -> None:
@@ -1011,10 +1026,14 @@ class SlotBatching(unittest.TestCase):
 
             with mock.patch.dict(check["prove"].__globals__, compile_module=compile_part, SMALL=2):
                 check["prove"](Path("lean"), job, job, inputs)
-            self.assertTrue(refused, "no multi-slice module reached the resource split")
             imports = [line.split()[1] for line in inputs["Verify.lean"].decode().splitlines()
                        if line.startswith("import Part")]
-            self.assertLess(len(imports), 16)
+            # A slice that checks a product has a module of its own. The others share one until a split.
+            if temporal:
+                self.assertEqual((refused, len(imports)), (set(), 16))
+            else:
+                self.assertTrue(refused, "no multi-slice module reached the resource split")
+                self.assertLess(len(imports), 16)
             for name in refused:
                 self.assertNotIn(name, imports)
                 self.assertNotIn(f"{name}.lean", inputs)

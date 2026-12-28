@@ -1574,7 +1574,9 @@ def slices(plan: dict, batches: dict[str, list[str]],
         modules[data] = ({"Subject"}, separate["Confine0"].declarations)
     # Share one import of the table across up to four slices from the same slot writer.
     # Keep at least four parts on small tables and never combine constrained slices.
-    width = min(4, max(1, len(paths) // max(4, count)))
+    # A slice that also checks a product is not combined either: a module of several
+    # can pass the CPU limit of a process, and all of its work is then done again.
+    width = 1 if along else min(4, max(1, len(paths) // max(4, count)))
     # Even a single state can exceed a process budget. When the estimated
     # mean leaves less than half the budget for variation, divide wide choices.
     divide = verb == "slicec_each" and plan["ms"] * KERNEL_RATE > len(paths) * JOB_SECONDS / 2
