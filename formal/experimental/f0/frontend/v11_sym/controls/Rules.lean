@@ -105,6 +105,16 @@ def maskedHistory : Bool :=
   Why.check (history (int 0)) [] (ctx ds [] [says .model 0 (pair seq (val 0))])
     .model 0 true (pair seq (val 2)) (.hyp 0)
 
+/-- The helper receives the state and a gate. The gate can be constant
+or come from the field the step writes. A false member breaks the check. -/
+def helperRead (gate : Core) (corrupt : Bool) : Bool :=
+  let body := Core.ite (.var 0) (.all (.op (.proj 0) [.var 1]) (.var 0)) (bool false)
+  let tables : Tables := fun _ => ⟨[.call 1 [.var 0, gate], body], [], []⟩
+  let flags := Sv.list [.cell 0, .cell 1]
+  let old := pair flags (.val (.bool true))
+  let next := pair (if corrupt then .list [.val (.bool false)] else flags) (.val (.bool false))
+  Why.check tables [] (ctx [bools, bools] [] [says .model 0 old]) .model 0 true next (.hyp 0)
+
 /-- An integer from 1 to 3. -/
 def oneToThree : List Atom := [⟨1, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩]
 
