@@ -244,6 +244,7 @@ def typePath (s : Scope) (p : Path) : Check Path := do
     -- Standing alone, `Self` is the type of the `impl` and never a declared `type Self`.
     if id.text == "Self" then
       require s.receiver.isSome "unbound Self"
+      require (!s.imported id.text) "ambiguous type Self"
       return p
     if ← s.keepsType id.text then return p
   path s p [.ty]
@@ -524,7 +525,10 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
     let name ← match p.segments with
       | [x] => if x.text == "Self" then typePath s p else
           if optionCtor x.text && s.types.constructors.any (·.key == x.text) &&
-              !s.visible.any (fun a => a.key == x.text && [Kind.ty].contains a.kind) then pure p else
+              !s.visible.any (fun a => a.key == x.text && [Kind.ty].contains a.kind) then do
+            s.noEntryType x.text
+            pure p
+          else
           if let some q ← s.bareCtor p [.ty] then pure q else path s p [.ty,.ctor]
       | _ => path s p [.ty,.ctor]
     let owner := match ((s.expectedCtor p).getD name).segments.getLast? with
@@ -647,7 +651,7 @@ def walk := walker depth
 
 /-- The pinned table of types, with the types of positional payloads as well. -/
 def collectTypes (all : List Scope) : Check Types := do
-  let mut ts : Types := {}
+  let mut ts : Types := { names := F0.Modules.typeNames all }
   for s in all do
     s.plainOptions
     for e in s.imports do

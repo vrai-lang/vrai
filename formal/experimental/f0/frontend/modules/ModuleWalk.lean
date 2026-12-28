@@ -82,21 +82,22 @@ def Types.isData (ts : Types) (h : Hint) : Bool := match h with
   | _ => (ts.canonical h).any fun x => closedTypes.contains x || widthTypes.contains x ||
     ts.constructors.any (·.owner == some x) || ts.fields.any (·.1 == x)
 
+/-- Whether an item import binds the name in this file. -/
+def Scope.imported (s : Scope) (x : String) : Bool := s.imports.any (·.opened.any (·.key == x))
+
 /-- The scope in which a callee is read. Spock calls a local only if it is a function. Any other local
-does not hide the declaration, as in `g(g)`. In an imported file the declaration has another name than
-the one written, and a local of a type that is not known could be either, so it is refused there. -/
+does not hide the declaration, as in `g(g)`. An imported declaration, and every one in an imported file,
+has another name than the one written. Then a local of a type that is not known could be either, so it is
+refused. Left as written, the callee could also become a built-in one, such as `Ok`. -/
 def Scope.calling (s : Scope) : Expr → Check Scope
   | .mk (.path ⟨[x],_⟩) _ => do
     if !s.locals.contains x.text then return s
     let ty := (s.localTypes.lookup x.text).getD .unknown
     if let .app "fn" _ := ty then return s
     if s.types.isData ty then return { s with locals := s.locals.filter (· != x.text) }
-    require (s.unit.symbols.all fun a => a.target == a.key) ("ambiguous callee " ++ x.text)
+    require (!s.imported x.text && s.unit.symbols.all fun a => a.target == a.key) ("ambiguous callee " ++ x.text)
     return s
   | _ => return s
-
-/-- Whether an item import binds the name in this file. -/
-def Scope.imported (s : Scope) (x : String) : Bool := s.imports.any (·.opened.any (·.key == x))
 
 def Scope.ownType (s : Scope) (x : String) : Bool :=
   s.unit.symbols.any fun a => a.key == x && a.kind == .ty
@@ -107,14 +108,20 @@ def Scope.builtinType (s : Scope) (x : String) : Bool :=
   !s.imported x && (closedTypes.contains x || widthTypes.contains x ||
     (openTypes.contains x && !s.ownType x))
 
+/-- The names in the linked file of all types that the files declare. -/
+def typeNames (all : List Scope) : List String :=
+  all.flatMap fun s => (s.unit.symbols.filter (·.kind == .ty)).map (·.target)
+
+/-- A name that stays as written is read among the entry's declarations, which keep their names. -/
+def Scope.noEntryType (s : Scope) (x : String) : Check Unit :=
+  require (!s.types.names.contains x) ("ambiguous type " ++ x)
+
 /-- `builtinType`, for a name that stays as written. The linked file reads such a name among
 the entry's declarations, which keep their names. So a built-in type of an imported file is
 refused if the entry has a type of that name. -/
 def Scope.keepsType (s : Scope) (x : String) : Check Bool := do
   if !s.builtinType x then return false
-  require (!openTypes.contains x || !(s.types.aliases.any (·.1 == x) ||
-    s.types.fields.any (·.1 == x) || s.types.constructors.any (·.owner == some x)))
-    ("ambiguous type " ++ x)
+  if openTypes.contains x then s.noEntryType x
   return true
 
 /-- The constructors of `Option`. A variant can declare them too. Bare, they never mean the
@@ -178,9 +185,11 @@ def Scope.bareCtor (s : Scope) (p : Path) (rivals : List Kind := [.const,.fn]) :
 
 def Scope.typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
-    -- Standing alone, `Self` is the type of the `impl` and never a declared `type Self`.
+    -- Standing alone, `Self` is the type of the `impl` and never a `type Self` of this file. An imported one
+    -- comes before both, and later steps would read the name as the `impl`'s, so it is refused.
     if id.text == "Self" then
       require s.receiver.isSome "unbound Self"
+      require (!s.imported id.text) "ambiguous type Self"
       return p
     if ← s.keepsType id.text then
       -- The types that the v1.0 grammar names. The others are left to the v1.1 linkers.

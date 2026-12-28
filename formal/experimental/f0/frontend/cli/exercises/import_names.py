@@ -30,6 +30,17 @@ OWN = "use lib;\nfn g(x: Int) -> Int { 2 }\n"
 HUE = "type Color = | Red(Int) | Blue\ntype Hue = Color;\nimpl Color { fn Red(n: Int) -> Bool { true } }\n"
 SAME = "fn alike() -> Bool { Hue::Red(1) == Hue::Red(2) }\n"
 SHORT = "type Letter = | low | high\ntype Box = | Full { low: Letter }\n"
+COUNTED = "type Other = | X | Y\nimpl Other { fn count() -> Int { { x for x: Self }.len() } }\n"
+FAILS = "fn f(x: Int) -> Result<Int, Int> { Err(x) }\n"
+
+
+def result(before: str, made: str, parameter: str = "n") -> str:
+    return f"""fn test({parameter}: Int) -> Bool {{
+    {before}let r: Result<Int, Int> = {made};
+    r.is_ok()
+}}
+"""
+
 
 # The last component has a letter for each route: read, or refused.
 CASES: dict[str, tuple[Case, str]] = {
@@ -129,6 +140,28 @@ fn use_it(g: Step) -> Int { g(3) }
 fn g(x: Int) -> Int { 2 }
 fn call() -> Int { lib::use_it(fn(x) { x + 4 }) }
 """, ["call() == 7"]), "nnn"),
+    # An imported `Self` is that type, also inside an `impl`.
+    "self_import": (({"lib": "type Door = | A | B | C\n"}, "use lib::{Door as Self};\n" + COUNTED,
+                     ["Other::count() == 3"]), "nnn"),
+    "self_glob": (({"lib": "type Self = | A | B | C\n"}, "use lib::*;\n" + COUNTED, ["Other::count() == 3"]), "nnn"),
+    "self_import_in_module": (({"lib": "type Door = | A | B | C\n", "middle": "use lib::{Door as Self};\n" + COUNTED},
+                               "use middle;\n", ["middle::Other::count() == 3"]), "nnn"),
+    # A record is still of the `impl`'s type, and in front of a member the name is the imported type.
+    "self_import_record": (({"lib": "type Door = | A | B | C\n"}, """use lib::{Door as Self};
+struct Pane { n: Int }
+impl Pane { fn mk() -> Pane { Self { n: 1 } } }
+""", ["Pane::mk().n == 1"]), "nny"),
+    # An imported function named like a built-in constructor comes before it, and a local that is no function hides
+    # neither. Without its type a linker cannot tell what the local is.
+    "ok_import": (({"lib": FAILS}, "use lib::{f as Ok};\n" + result("", "Ok(2)"), ["!test(1)"]), "yyy"),
+    "ok_local": (({"lib": FAILS}, "use lib::{f as Ok};\n" + result("let Ok = 1 + 1; ", "Ok(Ok)"), ["!test(1)"]), "nnn"),
+    "ok_own_name": (({"lib": FAILS.replace("fn f", "fn Ok")}, "use lib::{Ok};\n" + result("let Ok = 1 + 1; ", "Ok(Ok)"),
+                     ["!test(1)"]), "nnn"),
+    "ok_parameter": (({"lib": FAILS}, "use lib::{f as Ok};\n" + result("", "Ok(Ok)", "Ok"), ["!test(1)"]), "yyn"),
+    "err_local": (({"lib": "fn f(x: Int) -> Result<Int, Int> { Ok(x) }\n"},
+                   "use lib::{f as Err};\n" + result("let Err = 1 + 1; ", "Err(Err)"), ["test(1)"]), "nnn"),
+    "ok_in_module": (({"lib": FAILS, "middle": "use lib::{f as Ok};\n" + result("let Ok = 1 + 1; ", "Ok(Ok)")},
+                      "use middle;\n", ["!middle::test(1)"]), "nnn"),
 }
 OUTSIDE = "struct Door { ok: Bool }\ntype Self = Door;\n"
 SELVES = {
@@ -155,6 +188,13 @@ impl Tint { fn made(n: Int) -> Bool { true } }
     **{f"self_{shape}": ({}, OUTSIDE + made, ["mk().ok"]) for shape, made in SELVES.items()},
     **{f"self_{shape}_imported": ({"lib": OUTSIDE + made}, "use lib;\n", ["lib::mk().ok"])
        for shape, made in SELVES.items()},
+    "self_import_result": ({"lib": "struct Door { n: Int }\n"}, """use lib::{Door as Self};
+struct Other { n: Int }
+impl Other { fn mk() -> Self { Other { n: 1 } } }
+""", ["Other::mk().n == 1"]),
+    "ok_pattern": ({"lib": FAILS}, """use lib::{f as Ok};
+fn test(r: Result<Int, Int>) -> Bool { match r { Ok(_) => true, Err(_) => false } }
+""", ["!test(Err(1))"]),
     **{f"self_member_{shape}": ({}, "struct Door { ok: Bool }\nimpl Door {\n" + made + "}\n", ["Door::go()"])
        for shape, made in SELF_MEMBERS.items()},
     **{f"self_member_{shape}_imported": ({"lib": "struct Door { ok: Bool }\nimpl Door {\n" + made + "}\n"},
@@ -219,6 +259,26 @@ REVIEWED = {
     "renamed_record": ("type Answer = | Some { x: Int } | None\n", "use replies::{Answer, Some as Sure};\n"
                        + loose("Sure { x: 1 }"), "refused", "unverified"),
 }
+# Sources from the review of PR 1633. The entry's type of that name is not in sight of the imported file.
+HIJACKED = {
+    f"{kind}_{ctor}_{read}": (f"""type Other = | {ctor} {{ x: Int }} | Empty
+impl Other {{ fn val(self) -> Int {{ 10 }} }}
+fn make() -> Int {{ let r = {ctor} {{ x: 1 }}; {used} }}
+""", f"use replies;\n{declared.replace('NAME', ctor)}" + STEP.replace("NEXT", f"State {{ ok: replies::make() == {value} }}"),
+                              "refused", "unverified")
+    for ctor in ("Some", "None")
+    for kind, declared in (("struct", "struct NAME { x: Int }\nimpl NAME { fn val(self) -> Int { self.x + 99 } }\n"),
+                           ("alias", "struct Box { x: Int }\nimpl Box { fn val(self) -> Int { self.x + 99 } }\n"
+                                     "type NAME = Box;\n"))
+    for read, used, value in (("method", "r.val()", 100), ("field", "r.x", 1))
+}
+REVIEWED |= HIJACKED
+REVIEWED |= {
+    f"atoms_{name}": (f"fn count() -> Int {{ {{ x for x: {name} }}.len() }}\n", f"use replies;\ntype {name};\n"
+                      + STEP.replace("NEXT", "State { ok: replies::count() == 2 }")
+                      .replace("model m { ", f"model m {{ type {name} = {{a, b}}; "), "refused", "unverified")
+    for name in ("Result", "Rational", "String", "Char", "f64")
+}
 GUARD = """use a::{Color, Red as red, Blue};
 struct State { c: Color }
 impl State {
@@ -280,7 +340,8 @@ def import_names(exercise: Exercise) -> None:
     both.expect("effect", source, "holds", "ok", "verified-full")
     both.expect("effect", source, "fails", "invariant", "refuted")
 
-    for name in ("renamed", "lowercase", "short_struct", "short_variant", "callee", "alias_same_file"):
+    for name in ("renamed", "lowercase", "short_struct", "short_variant", "callee", "alias_same_file", "self_import",
+                 "ok_local"):
         (files, before, predicates), _ = CASES[name]
         both.late(name, files, before, "(" + " && ".join(predicates) + ")")
     both.finish()

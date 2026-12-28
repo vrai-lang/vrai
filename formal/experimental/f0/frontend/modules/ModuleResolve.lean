@@ -12,7 +12,7 @@ def Scope.rename (s : Scope) (x : Ident) (kind : Kind) : Check Ident := do
 -- Resolve field types in the declaring file, before visiting any bodies.
 -- A nested alias keeps the canonical name of its target across imports.
 def collectTypes (all : List Scope) : Check Types := do
-  let mut ts : Types := {}
+  let mut ts : Types := { names := typeNames all }
   for s in all do
     s.plainOptions
     let fields := fun (owner : String) (fs : List FieldDecl) =>

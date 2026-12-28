@@ -92,4 +92,6 @@ class Comparison:
             self.wrong.append(f"late {name}: ordinary {said}, certificate {found}")
 
     def finish(self) -> None:
-        assert not self.wrong, "\n".join(self.wrong)
+        # Not an `assert`, which `python3 -O` leaves out.
+        if self.wrong:
+            raise AssertionError("\n".join(self.wrong))

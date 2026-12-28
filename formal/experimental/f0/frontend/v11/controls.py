@@ -658,13 +658,13 @@ SOURCES += [
             "for k in {1, self.n, -1} }", "a negative Nat"),
     # Spock takes some of these and checks no element. The reader has no such conversion, so it takes none.
     expects("a callback reads the integers of a value as naturals", "callback_types", "parameters",
-            "fn(k, v: Seq<Int>) { k == 1 }", "fn(k, v: Seq<Nat>) { k == 1 }", "callback parameter type"),
+            "fn(k, v: Seq<Int>) { k == 1 }", "fn(k, v: Seq<Nat>) { k == 1 }", "type mismatch"),
     expects("a callback reads the naturals of a value as integers", "callback_types", "parameters",
             "fn(k, v: Seq<Nat>)", "fn(k, v: Seq<Int>)", "callback parameter type"),
     expects("a callback reads a key at another type", "callback_types", "parameters",
-            "fn(k: Seq<Int>, v)", "fn(k: Seq<Nat>, v)", "callback parameter type"),
+            "fn(k: Seq<Int>, v)", "fn(k: Seq<Nat>, v)", "type mismatch"),
     expects("a callback reads the integers of an element as naturals", "callback_types", "parameters",
-            "fn(v: Seq<Int>) { v[0]", "fn(v: Seq<Nat>) { v[0]", "callback parameter type"),
+            "fn(v: Seq<Int>) { v[0]", "fn(v: Seq<Nat>) { v[0]", "type mismatch"),
     expects("a named callback reads integers as naturals", "callback_types", "parameters",
             "fn whole(v: Seq<Int>)", "fn whole(v: Seq<Nat>)", "callback parameter type"),
     # An action is no value, so it cannot move out of the call with its argument.

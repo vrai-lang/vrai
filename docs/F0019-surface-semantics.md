@@ -1102,8 +1102,10 @@ declared one before it looks at the expected type. With
 has a constructor `Blue`. The three linkers do the same. In a pattern, an alias
 such as `Red as red` still names the constructor and does not bind a variable.
 A field shorthand, `Full { low }`, is refused if `low` could be a constructor.
-A local hides a function in a call only if it is a function itself. The
-`import_names` group compares these with Spock.
+A local hides a function in a call only if it is a function itself. This also
+holds for an imported function with the name of a built-in constructor, as in
+`use a::{f as Ok}`. If the reader cannot tell what the local is, it refuses the
+call. The `import_names` group compares these with Spock.
 
 In front of a member, `Self` is a type of that name and never the receiver.
 The experimental reader resolves `Self::Open` and `Self::f(x)` against a
@@ -1111,7 +1113,9 @@ declared `type Self`, even if the enclosing implementation has a function
 `Open` or `f`. Without that declaration it refuses them, as Spock does.
 Standing alone, as in a return type or in `Self { ... }`, it is always the
 type of the enclosing implementation. Outside of one the reader refuses it,
-also beside a declared `type Self`. An alias gives access to the constructors
+also beside a declared `type Self`. In a type, Spock takes a `Self` that a file
+imports, as in `use a::{Door as Self}`, to be the imported type, even inside an
+implementation. The reader refuses that. An alias gives access to the constructors
 of its type and not to its functions.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.

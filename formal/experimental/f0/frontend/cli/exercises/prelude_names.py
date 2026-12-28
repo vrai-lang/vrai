@@ -161,6 +161,30 @@ REFUSED: dict[str, Case] = {
     "untyped_none": ({"reply": REPLY + "fn loose() -> Bool { let x = None; !x.is_none() }\n"}, "use reply;",
                      ["reply::loose()"]),
 }
+# Spock refuses a `None` or an empty collection whose type nothing decides. Each comes with the same source where a
+# type is written, which has to keep its proof. From the reviews of PRs 1805 and 1633.
+UNDECIDED = {
+    "sequence": ("[None].len() == 1", "{ let xs: Seq<Option<Int>> = [None]; xs.len() == 1 }"),
+    "set": ("{None}.len() == 1", "{ let xs: Set<Option<Int>> = {None}; xs.len() == 1 }"),
+    "let": ("{ let x = None; true }", "{ let x: Option<Int> = None; x.is_none() }"),
+    "tuple": ("{ let (a, b) = (None, 1); b == 1 }",
+              "{ let p: (Option<Int>, Int) = (None, 1); let (a, b) = p; b == 1 }"),
+    "tuple_equal": ("(None, 1) == (None, 1)", "{ let p: (Option<Int>, Int) = (None, 1); p == (None, 1) }"),
+    "member": ("None in {None}", "{ let xs: Set<Option<Int>> = {None}; None in xs }"),
+    "member_empty": ("!(None in {})", "!(None in {Some(1)})"),
+    "equal": ("[None] == [None]", "{ let xs: Seq<Option<Int>> = [None]; xs == [None] }"),
+    "concat": ("([None] ++ [None]).len() == 2", "{ let xs: Seq<Option<Int>> = [None]; (xs ++ [None]).len() == 2 }"),
+    "union": ("({None} | {None}).len() == 1", "{ let xs: Set<Option<Int>> = {None}; (xs | {None}).len() == 1 }"),
+    "match": ("match [None] { _ => true }", "{ let xs: Seq<Option<Int>> = [None]; match xs { _ => true } }"),
+    "comprehension": ("{ x for x in {None} }.len() == 1",
+                      "{ let xs: Set<Option<Int>> = {None}; { x for x in xs }.len() == 1 }"),
+    "quantified": ("all x in {None} { true }", "{ let xs: Set<Option<Int>> = {None}; all x in xs { true } }"),
+    "callback": ("{None}.all(fn(x) { true })", "{ let xs: Set<Option<Int>> = {None}; xs.all(fn(x) { true }) }"),
+    "some": ("Some(None).is_some()", "{ let o: Option<Option<Int>> = Some(None); o.is_some() }"),
+    "map_value": ("{1 -> None}.len() == 1", "{ let m: Map<Int, Option<Int>> = {1 -> None}; m.len() == 1 }"),
+    "map_key": ("{None -> 1}.len() == 1", "{ let m: Map<Option<Int>, Int> = {None -> 1}; m.len() == 1 }"),
+    "nested_empty": ("[[]].len() == 1", "{ let xs: Seq<Seq<Int>> = [[]]; xs.len() == 1 }"),
+}
 EFFECT = REPLY + """effect Net { action new() -> Self; action send(self) -> Self; }
 struct Mem { sent: Bool }
 impl Net for Mem {
@@ -256,6 +280,13 @@ def prelude_names(exercise: Exercise) -> None:
             source = place(f"{name}_{route}", files, entry(before, predicates, route))
             for model in ("holds", "fails"):
                 expect(f"{name}/{route}", source, model, "refused", "unverified")
+    for route in ("pinned", "imports"):
+        for name, (loose, _) in UNDECIDED.items():
+            source = place(f"undecided_{name}_{route}", {}, entry("", [loose], route))
+            expect(f"undecided_{name}/{route}", source, "holds", "refused", "unverified")
+        source = place(f"decided_{route}", {}, entry("", [typed for _, typed in UNDECIDED.values()], route))
+        expect(f"decided/{route}", source, "holds", "ok", "verified-full")
+        expect(f"decided/{route}", source, "fails", "invariant", "refuted")
     for route, (more, _) in ROUTES.items():
         for name in ("Some", "None"):
             # The third linker reads the arms only with their type.

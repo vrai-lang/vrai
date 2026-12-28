@@ -183,6 +183,9 @@ def hint : TypeExpr → Hint
   | _ => .unknown
 
 structure Types where
+  /-- Every type of the linked file, by its name there. A type without a definition is only here: it is no
+  `isData`, since an import can give it any type. -/
+  names : List String := []
   aliases : List (String × Hint) := []
   fields : List (String × String × Hint) := []
   consts : List (String × Hint) := []

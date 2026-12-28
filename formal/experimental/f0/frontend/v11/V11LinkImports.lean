@@ -102,6 +102,8 @@ structure Env where
   keys : List String
   /-- The targets of the effects and the other traits. -/
   traits : List String
+  /-- The name in the flat file of every type. -/
+  types : List String
   /-- Every constructor of every unit. -/
   ctors : List Symbol
   /-- Operations and methods, by the target of the effect or the type. -/
@@ -176,8 +178,9 @@ def Env.keepsOwner (s : Env) (x : String) : Check Bool := do
   if !builtinTypes.contains x || s.scope.ownType x || s.scope.imports.any (·.alias == some x) then return false
   s.keepsType x
 
-/-- Built-in names of values that no unit declares. -/
-def Env.builtin (s : Env) (xs : List String) (x : String) : Bool := xs.contains x && !s.keys.contains x
+/-- Built-in names of values that no unit declares and no import of this file gives to something else. -/
+def Env.builtin (s : Env) (xs : List String) (x : String) : Bool :=
+  xs.contains x && !s.keys.contains x && !s.scope.imported x
 
 def values : List String := "ranking" :: "when" :: builtinNames
 
@@ -186,6 +189,7 @@ def Env.type (s : Env) (p : Path) : Check Path := do
     if s.params.contains x.text then return p
     if x.text == "Self" then
       ensure (s.receiver.isSome || s.inTrait) "unbound Self"
+      ensure (!s.scope.imported x.text) "ambiguous type Self"
       return p
     if ← s.keepsType x.text then return p
   s.path (fun a => a.kind == .ty && !s.isTrait a.target) p
@@ -204,12 +208,15 @@ def Env.ctor? (s : Env) (x : Ident) : Check (Option Ident) := do
   return none
 
 /-- Spock calls a local only if it is a function. Any other local does not hide the declaration, as in
-`g(g)`. The flat file reads the bare name there as the entry's, so it has to be the one meant here. -/
+`g(g)`. The flat file reads the bare name there as the entry's, or as a built-in one such as `Ok`. So the
+declaration meant here has to have that name in the flat file, and without one no file may have it. -/
 def Env.callable (s : Env) (p : Path) : Check Unit := do
   let [x] := p.segments | return
   if !s.locals.contains x.text || s.functions.contains x.text then return
-  ensure (!s.names.any (·.2 == x.text) || s.scope.unit.symbols.any fun a => a.key == x.text && a.target == x.text)
-    ("ambiguous callee " ++ x.text)
+  let same := match Link.find s.scope.visible x.text with
+    | some a => s.names.lookup a.target == some x.text
+    | none => !s.names.any (·.2 == x.text)
+  ensure same ("ambiguous callee " ++ x.text)
 
 /-- A value, or a type in front of a member. A pattern has no `calls`: nothing there is a function. -/
 def Env.value (s : Env) (p : Path) (calls : Bool := true) : Check Path := do
@@ -234,7 +241,10 @@ def Env.record (s : Env) (p : Path) : Check Path := do
       ensure s.receiver.isSome "unbound Self"
       return p
     if F0.Modules.optionCtor x.text && s.ctors.any (·.key == x.text) &&
-        !s.scope.visible.any (fun a => a.key == x.text && a.kind == .ty) then return p
+        !s.scope.visible.any (fun a => a.key == x.text && a.kind == .ty) then
+      -- The flat file would read it as a type of the entry.
+      ensure (!s.types.contains x.text) ("ambiguous type " ++ x.text)
+      return p
     if let some c ← s.ctor? x then return { p with segments := [c] }
   s.path (fun a => (a.kind == .ty && !s.isTrait a.target) || a.kind == .ctor) p
 
@@ -739,6 +749,7 @@ def build (g : Graph) (m : String) : Check Flat := do
   let env := fun (s : Scope) => ({
     scope := s, names, traits
     keys := declared.map (·.key)
+    types := (declared.filter (·.kind == .ty)).filterMap fun x => names.lookup x.target
     ctors := declared.filter (·.kind == .ctor)
     members
     aliases := all.flatMap fun (f, s) => aliasesOf s f.ast.items } : Env)
