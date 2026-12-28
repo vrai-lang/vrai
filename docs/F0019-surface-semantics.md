@@ -702,6 +702,11 @@ and `remove` use the same probe type as ordinary Spock, so probing a
 map keyed by `Nat` with a negative integer finds no entry. The ordinary
 argument and storage checks still apply.
 
+The result type of sequence concatenation or a set operation also
+guides generic calls in its operands. For a result of type `Set<Nat>`,
+difference and intersection can discard negative elements. The result
+must still contain only natural numbers.
+
 In `missing() in seen`, a set of optional commands gives the generic
 call its result type. The reader uses Spock's membership rule, so a
 probe of a set of natural numbers may be negative. An empty set still
@@ -752,6 +757,11 @@ annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
 The receiver value in `..self` remains a capture.
 
+For `==` and `!=`, the operand that supplies a type can determine a
+generic call in its partner. In `last_of[i] != missing()`, the map
+value supplies the type. In `Ok(missing()) == leaf`, the result type of
+`leaf` determines the payload. Both expressions retain source order.
+
 When a generic call supplies a positional constructor argument, the
 experimental reader uses that field's declared type to specialize the
 call. For `Some`, `Ok` and `Err` it reads the corresponding payload type
@@ -797,6 +807,9 @@ its siblings. In `[None, Option::Some(n)]`, the second item supplies
 the type of the first. In a sequence or set, the inferred element type
 can also specialize a generic call. In `[Ok(missing()), reply]` with
 `reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+For a generic call in a match arm, the reader
+infers the result type in the supplying arm's own pattern scope. Other
+arms use that type but cannot see the supplying arm's bindings.
 Evaluation stays in source order.
 If inferred item or `match` arm types differ, Spock widens `Nat` in the
 supplying type to `Int` and keeps ranges. An unsuffixed integer supplies
