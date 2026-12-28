@@ -1,3 +1,4 @@
+import Lean.Data.UnionFind
 import SymRefine
 import V11Witness
 
@@ -1125,6 +1126,27 @@ def contradictionBy (c : Cube) : Option (List Nat) := do
     | some (w, _) => (w * (scale : Rat)).num.toNat
     | none => 0)
 
+/-- A row says k + Σ aᵢxᵢ ≤ 0. A component with no positive k admits
+the all-zero assignment in the linear relaxation. It cannot contribute
+a contradiction. Include finite bounds before grouping, since a domain
+can exclude zero. Keep the original rows and their fact indices. -/
+private def relevantRows (size : Nat) (rows : List Row) : List Row := Id.run do
+  unless rows.any (·.k > 0) do return []
+  -- The extra node connects every row that fails at zero.
+  let mut groups := UnionFind.emptyWithCapacity (size + 1)
+  for _ in [:size + 1] do groups := groups.push.1
+  for r in rows do
+    let (_, i) :: rest := r.ts | continue
+    if i ≥ size then return rows
+    if r.k > 0 then groups := groups.union! size i
+    for (_, j) in rest do
+      if j ≥ size then return rows
+      groups := groups.union! i j
+  let active := groups.root! size
+  return rows.filter fun r => match r.ts with
+    | [] => r.k > 0
+    | (_, i) :: _ => groups.root! i == active
+
 /-- Weights that show the facts to have no solution. -/
 def contradiction (c : Cube) : Option (List Nat) :=
   if c.facts.isEmpty then none else
@@ -1149,7 +1171,7 @@ def contradiction (c : Cube) : Option (List Nat) :=
     | some (.fin vs) => [(overDomain 1 vs).map fun h => Row.mk (-h) [(1, i)] zero,
         (overDomain (-1) vs).map fun h => Row.mk (-h) [(-1, i)] zero].filterMap id
     | _ => []
-  checked (eliminate (rows ++ finite))
+  checked (eliminate (relevantRows c.doms.length (rows ++ finite)))
 
 /-! ## Case analysis -/
 
