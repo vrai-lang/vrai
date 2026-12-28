@@ -828,6 +828,10 @@ separate declaration for each application with simple named arguments.
 It uses the scoped linker to substitute those arguments in fields,
 constructor payloads and unconstrained inherent methods, including local
 annotations. The receiver parameters must occur in declaration order.
+For both generic data and generic states, parameters stand for bare type
+names only. A [direct reader control](../formal/experimental/f0/frontend/cli/exercises/generic_heads.py)
+accepts `let v: T = self.value` but rejects `T { x: 1 }` and `T::bar()`
+even when the concrete argument declares that field and method.
 An explicit literal such as `Pair::<Bool, Int> { first: false, second: n }`
 supplies its own arguments. An implicit literal or bare generic constructor
 needs a matching expected type. A use of `Reading<Int>` elsewhere cannot

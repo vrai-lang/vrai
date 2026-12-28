@@ -100,13 +100,12 @@ theorem source_setting {es k v s} (h : ModelEntry.set k v s ∈ entries es) :
     exact ⟨_, mem⟩
 
 private def bind (scope : F0.Modules.Scope) (params : List Ident) (args : List String) :
-    Except String F0.Modules.Scope := do
+    Except String F0.Modules.Walker := do
   let ps := params.map (·.text)
   unless ps.length == args.length && distinct ps && ps.all (fun p =>
       p != "Self" && !builtinTypes.contains p && !scope.visible.any (·.key == p)) do
     throw "state type parameters"
-  let bound := (ps.zip args).map fun (p, a) => ({ key := p, kind := .ty, target := a } : F0.Modules.Symbol)
-  return { scope with visible := bound ++ scope.visible }
+  return Link.instantiating (ps.zip args) Link.depth
 
 def items (all : List Item) : Except String (List Item) := do
   let [model] := all.filterMap (fun | .model x => some x | _ => none) | return all
@@ -126,9 +125,9 @@ def items (all : List Item) : Except String (List Item) := do
   let scope ← Link.scope [unit] unit
   unless args.all (fun a => builtinTypes.contains a || scope.visible.any (fun x => x.key == a && x.kind == .ty)) do
     throw "unknown state argument"
-  let fields ← Link.fieldDecls (← bind scope st.typeParams args) st.fields
-  let localScope ← bind { scope with receiver := some owner } impl.typeParams args
-  let methods ← impl.items.mapM (Link.function localScope)
+  let fields ← Link.fieldDecls scope st.fields (← bind scope st.typeParams args)
+  let w ← bind scope impl.typeParams args
+  let methods ← impl.items.mapM (Link.function { scope with receiver := some owner } · w)
   return headers.map fun
     | .struct s => if s.name.text == owner then .struct { s with fields } else .struct s
     | .impl i => if i.ty.text == owner then .impl { i with items := methods } else .impl i
@@ -184,13 +183,12 @@ def instances (all : List Item) : Except String (List Item) := do
       let key := instanceName owner ts
       match item with
       | .struct r =>
-        let localScope ← bind scope r.typeParams ts
-        let fields ← Link.fieldDecls localScope r.fields
+        let fields ← Link.fieldDecls scope r.fields (← bind scope r.typeParams ts)
         out := .struct { r with name := { r.name with text := key }, typeParams := [], fields } :: out
       | .type t =>
         let .variant cs := t.def_ | throw "generic type"
-        let localScope ← bind scope t.typeParams ts
-        let ctors ← cs.mapM (Link.ctorDecl localScope)
+        let w ← bind scope t.typeParams ts
+        let ctors ← cs.mapM (Link.ctorDecl scope · w)
         out := .type { t with name := { t.name with text := key }, typeParams := [], def_ := .variant ctors } :: out
       | .impl i =>
         unless i.traitPath.isNone && i.bounds.isEmpty && !i.typeParams.isEmpty &&
@@ -198,8 +196,8 @@ def instances (all : List Item) : Except String (List Item) := do
             i.items.all (fun f => f.kind == .fn) do throw "generic receiver"
         -- Check self fields and methods against the original declaration.
         -- Only the resulting callable belongs to the specialized receiver.
-        let localScope ← bind { scope with receiver := some owner } i.typeParams ts
-        let methods ← i.items.mapM (Link.function localScope)
+        let w ← bind scope i.typeParams ts
+        let methods ← i.items.mapM (Link.function { scope with receiver := some owner } · w)
         out := .impl { i with ty := { i.ty with text := key }, typeParams := [], tyArgs := [], items := methods } :: out
       | _ => throw "generic declaration"
   return out.reverse

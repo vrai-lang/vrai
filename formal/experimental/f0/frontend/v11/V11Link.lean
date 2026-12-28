@@ -610,13 +610,23 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .genericPath .. | .hole | .guardedMatch .. | .within .. | .random .. | .lambda .. =>
     throw "unsupported expression"
 
-def walker : Nat → Walker
+/-- A type parameter can replace a bare type name only. Keep it out of
+the declaration scope, including for expressions in range bounds and
+for patterns nested in the body. -/
+def instantiating (bindings : List (String × String)) : Nat → Walker
   | 0 => ⟨fun _ _ => throw "depth", fun _ _ => throw "depth", fun _ _ => throw "depth"⟩
   | n+1 =>
     -- The level below is built only where it is used.
-    ⟨fun s => fun | .mk k pos => (fun k' => .mk k' pos) <$> kind (walker n) s k,
-     fun s t => visitType (walker n) s t, fun s b => visitBlock (walker n) s b⟩
+    ⟨fun s => fun | .mk k pos => (fun k' => .mk k' pos) <$> kind (instantiating bindings n) s k,
+     fun s t => do
+       if let .mk (.path ⟨[x], span⟩ args) loc := t then
+         if let some name := bindings.lookup x.text then
+           require args.isEmpty "applied type parameter"
+           return .mk (.path ⟨[{ x with text := name }], span⟩ []) loc
+       visitType (instantiating bindings n) s t,
+     fun s b => visitBlock (instantiating bindings n) s b⟩
 
+def walker := instantiating []
 def walk := walker depth
 
 /-! ## One selected model -/
@@ -675,23 +685,23 @@ def collectTypes (all : List Scope) : Check Types := do
       | _ => pure ()
   return ts
 
-def function (s : Scope) (f : FnItem) : Check FnItem := do
+def function (s : Scope) (f : FnItem) (w : Walker := walk) : Check FnItem := do
   require f.typeParams.isEmpty "generic function"
-  let (params,env) ← params walk s f.params
+  let (params,env) ← params w s f.params
   let env := if f.selfParam.isSome then env.bind "self" else env
   let name ← if s.receiver.isSome then pure f.name else s.rename f.name .fn
-  let ret ← walk.ty s f.ret
-  let body ← walk.block ((typed env ret).expecting (hint ret)) f.body
+  let ret ← w.ty s f.ret
+  let body ← w.block ((typed env ret).expecting (hint ret)) f.body
   return { f with name, params, ret, body }
 
-def fieldDecls (s : Scope) (fs : List FieldDecl) : Check (List FieldDecl) :=
-  fs.mapM fun f => do pure { f with ty := ← walk.ty s f.ty }
+def fieldDecls (s : Scope) (fs : List FieldDecl) (w : Walker := walk) : Check (List FieldDecl) :=
+  fs.mapM fun f => do pure { f with ty := ← w.ty s f.ty }
 
-def ctorDecl (s : Scope) (c : CtorDecl) : Check CtorDecl := do
+def ctorDecl (s : Scope) (c : CtorDecl) (w : Walker := walk) : Check CtorDecl := do
   let payload ← match c.payload with
     | .none => pure Payload.none
-    | .positional ts => Payload.positional <$> ts.mapM (walk.ty s)
-    | .named fs => Payload.named <$> fieldDecls s fs
+    | .positional ts => Payload.positional <$> ts.mapM (w.ty s)
+    | .named fs => Payload.named <$> fieldDecls s fs w
   return { c with name := ← s.rename c.name .ctor, payload }
 
 def setting (s : Scope) : ModelEntry → Check ModelEntry
@@ -794,7 +804,7 @@ def resolve (g : Graph) (name : String) : Check Result := do
           | .atoms, none => do
             require (domains.any (·.1 == id.text)) "unbound abstract type"
             pure .atoms
-          | .variant cs, none => TypeDef.variant <$> cs.mapM (ctorDecl s)
+          | .variant cs, none => TypeDef.variant <$> cs.mapM (ctorDecl s ·)
           | .alias ty, none => TypeDef.alias <$> walk.ty s ty
         items := (file, .type { t with name := id, def_ := body }) :: items
       | .struct st =>
@@ -803,7 +813,7 @@ def resolve (g : Graph) (name : String) : Check Result := do
       | .impl b =>
         let ty ← s.rename b.ty .ty
         let env := { s with receiver := some ty.text }
-        items := (file, .impl { b with ty, items := ← b.items.mapM (function env) }) :: items
+        items := (file, .impl { b with ty, items := ← b.items.mapM (function env ·) }) :: items
       | .fn f => items := (file, .fn (← function s f)) :: items
       | _ => throw "unsupported declaration"
   let mut entries := bindings.reverse
