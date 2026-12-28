@@ -30,9 +30,6 @@ REFUSED = {
 OPEN = {
     "handler": "a step changes self, and init does not",
     "function_const": "gap: type",
-    "generic_method": "gap: expression",
-    "generic_record": "gap: expression",
-    "generic_sum": "gap: type",
 }
 DUTIES = {
     "branch": ("property", "State::soon", {"propertyFalse": {"index": 0, "position": 2}}),
