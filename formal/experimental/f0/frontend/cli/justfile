@@ -67,6 +67,10 @@ prove-recurrence binary:
 prove-counterexamples binary:
     python3 -B prove_cases.py {{quote(binary)}} counterexamples
 
+# An alias parameter with the name of a built-in type, in proofs for every size and for a range.
+prove-widths binary:
+    python3 -B prove_cases.py {{quote(binary)}} widths
+
 # A range bound that overflows on the way is refused, whatever varies.
 prove-bounds binary:
     python3 -B prove_cases.py {{quote(binary)}} bounds
