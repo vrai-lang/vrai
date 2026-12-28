@@ -994,19 +994,23 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
     | [x] => match callable env.funcs "" x.text with
       | some (_, f) => read "" f
       | none => constructor p
-    | [t, x] => match (named env t.text).bind (nth env.decls) with
-      | some (owner, _) => match callable (env.funcs ++ env.acts) owner x.text with
-        | some (_, f) => read owner f
-        | none => constructor p
-      | none => []
+    | [t, x] =>
+      let members := env.funcs ++ env.acts
+      -- Before a member a declared `Self` is that type. It gives no hint, so no argument takes a type from here.
+      if t.text == "Self" && (declAt env "Self").isSome then [] else
+      match member env members t.text x.text with
+      | some (_, f) => read t.text f
+      | none =>
+        -- An alias has no functions. Give no hint either where its type has one of this name.
+        if ((qualifier env t.text).bind (nth env.decls)).any (fun (owner, _) => (callable members owner x.text).isSome)
+        then [] else constructor p
     | _ => []
 
 /-- As in `Rec.structure_`, try a struct first, then the named payload of a variant. -/
 def Ctx.fieldWants (c : Ctx) (hint : Option Ty) (p : Path) : T (List (String × Ty)) := do
   let env ← c.env
-  if let [x] := p.segments then
-    if let some (_, .struct fs) := (named env x.text).bind (nth env.decls) then
-      return (fieldTypes env fs).toOption.getD []
+  if let some (_, .struct fs) := (structNamed env p).bind (nth env.decls) then
+    return (fieldTypes env fs).toOption.getD []
   let some (_, _, .named fs) := ctorPath env hint p | return []
   return (fieldTypes env fs).toOption.getD []
 

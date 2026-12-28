@@ -362,6 +362,12 @@ SOURCES += [
      "reply: Reply::Some(7)", "reply: Some(7)", "type mismatch"),
     ("a qualified Some for an Option", CONTROLS / "option_names.spock", "paired",
      "other: Some(8)", "other: Reply::Some(8)", "type mismatch"),
+    *((f"no such member: {name}", CONTROLS / "self_member.spock", "owns", "Door::half(2) == 2", new, why)
+      for name, new, why in (("a call of the receiver", "Self::half(2) == 2", "call"),
+                             ("a callback", "Some(2).map(Self::half) == Some(2)", "callback"),
+                             ("an action", "enabled(Self::init())", "enabled"),
+                             ("a call through an alias", "Hue::light(1)", "call"),
+                             ("a constructor of another type", "Self::Red(1) == Self::Red(1)", "call"))),
     *((f"no type for a bare {name}", CONTROLS / f"{file}.spock", model, old, new,
        f"{name[:4]} without an expected type")
       for file, model, name, old, new in (
@@ -721,7 +727,7 @@ SAFE_EDITS = [
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
-                 ("bare_option", "holds"), ("map_domain", "natural"), ("callback_types", "parameters"),
+                 *(("self_member", m) for m in ("owns", "matches", "never_enabled")), ("bare_option", "holds"), ("map_domain", "natural"), ("callback_types", "parameters"),
                  ("enabled_try", "probed"), ("atom_order", "in_order"), ("typed_atom", "typed"), ("spec_atom", "linked"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
@@ -751,6 +757,8 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("texts", "lengths_bad", "violation", ["false", 0],
          ("strings are elements", "self.tag.len() != 3", 'self.tag in {"a"}')),
         ("qualified_self", "stays_shut", "violation", ["false", 0]),
+        *(("self_member", m, "violation", ["false", 0]) for m in ("builds", "names_bare", "calls", "maps_over", "steps",
+                                                                   "follows", "wrongly_enabled")),
         ("bare_option", "gone", "violation", ["false", 0]),
         ("names", "shadow_safe", "violation", ["false", 0]),
         ("names", "shadow_match", "violation", ["false", 0]),
