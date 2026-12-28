@@ -960,11 +960,17 @@ CASES += [
       for name, lets, right in (
           ("an unannotated if with a question mark", "let y = if x > 0 { part(x)? } else { n }; Some(y.kind())", 1),
           ("an if with a question mark and an Int arm", "let y = if x > 0 { part(x)? } else { x }; Some(y.kind())", 1),
-          ("an if with a question mark in its Int arm", "let y = if x < 0 { whole(x)? } else { n }; Some(y.kind())", 2),
-          ("an annotated if with a question mark", "let y: Int = if x > 0 { part(x)? } else { n }; Some(y.kind())", 2),
+          ("an if with question marks, the first an Int", "let y = if x < 0 { whole(x)? } else { part(x)? }; Some(y.kind())", 2),
+          ("an annotated if with a question mark", "let y: Int = if x > 0 { part(x)? } else { x }; Some(y.kind())", 2),
           ("an operand with a question mark in it", "let y: Set<Int> = {part(x)?} | {n}; Some(y.min().kind())", 1),
           ("a part with a question mark in it", "let y: (Seq<Int>, Int) = ([part(x)?], x); Some(y.0[0].kind())", 1))
       for says, value, want in (("right", right, SAFE), ("wrong", 3 - right, FALSE))),
+    *((f"a Nat arm beside a question mark, {how}", PART + f"fn p(x: Int, n: Nat) -> Option<Int> {{ {lets} Some(y) }}\n",
+       "let n: Nat = 1; p(self.n, n).is_some()", "unread gap: branch types at AT", None)
+      for how, lets in (
+          ("annotated", "let y: Int = if x > 9 { part(x)? } else { n };"),
+          ("first", "let y: Int = if x < 9 { n } else { part(x)? };"),
+          ("in an operand", "let y: Int = if x > 9 { part(x)? } else { [part(x)?][0] };"))),
     ("an if with a question mark converts to its first arm", PART +
      "fn p(x: Int) -> Option<Int> { let y = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", FAULT, None),
     ("an annotated if with a question mark converts to the annotation", PART +

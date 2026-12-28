@@ -1107,15 +1107,15 @@ private def Rec.table (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty)
   let nextV := hv.getD (sibling depth val.2)
   let pairs ← rest.mapM fun (k, v) => do
     pure (← r.inf ls (some nextK) k, ← r.inf ls (some nextV) v)
-  let whole := fun (hint : Option Ty) (first : Ty) (others : List Ty) => match hint with
-    | some want => do
+  let whole := fun (hint : Option Ty) (first : Ty) (others : List Ty) => do
+    let want := hint.getD first
+    for u in first :: others do unless (unify depth want u).isSome do no "element types" s
+    if hint.isNone then joinSiblings first others s else
       for u in first :: others do let _ ← want.settle u s
       pure want
-    | none => joinSiblings first others s
   let tk ← whole hk key.2 (pairs.map (·.1.2))
   let tv ← whole hv val.2 (pairs.map (·.2.2))
   let entries ← ((key, val) :: pairs).mapM fun ((k, a), (v, b)) => do
-    unless (unify depth tk a).isSome && (unify depth tv b).isSome do no "element types" s
     let k ← if hk.isSome then coerce tk a k s else pure k
     let v ← if hv.isSome then coerce tv b v s else pure v
     pure (mkCon 0 [k, v])
@@ -1350,6 +1350,15 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
     | none => throw (.name x.text)
   | _ => no "path" s
 
+/-- Is this arm, as `leadingTry` writes it, a payload put into an option, and not just the option of `e?`? -/
+private def wrapsPayload : Nat → Expr → Bool
+  | 0, _ => true
+  | n + 1, e => match e with
+    | .mk (.block (.mk _ t _)) _ => wrapsPayload n t
+    | .mk (.call (.mk (.path ⟨[q, f], _⟩) _) _) _ => q.text == "?" && f.text == "success"
+    | .mk (.method _ m _) _ => m.text == "map" || m.text == "and_then"
+    | _ => false
+
 def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
@@ -1416,19 +1425,23 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
   | ["?", "own"], [e] => r.inf ls none e
   -- A conditional with a `?` in an arm, as in lower_try_value. It has the wanted type, or else that of the first
   -- arm, and both arms are converted to it. An arm without a `?` takes only its wrapper from the other one.
+  -- Unless the arm is `e?` itself, Spock's coerce_try_ok wraps a payload that needs no conversion, such as a `Nat`
+  -- for an `Int`, at its own type, and then fails when it runs. Refuse that arm.
   | ["?", "arms"], [.mk (.if_ test (.mk ss yes _) (some no_)) _] => do
     let test ← r.check ls .bool test
     let first := fun h => r.inf ls h (.mk (.block (.mk ss yes (SourceSem.exprSpan yes))) s)
-    let as := fun (want : Ty) (v : Core × Ty) => do
+    let as := fun (want : Ty) (arm : Expr) (v : Core × Ty) => do
       let _ ← want.settle v.2 s
+      if let (.opt t, .opt u) := (want, v.2) then
+        if wrapsPayload depth arm && !sameTy depth t (← t.settle u s) then no "branch types" s
       coerce want v.2 v.1 s
     match hint with
-    | some want => return (.ite test (← as want (← first hint)) (← as want (← r.inf ls hint no_)), want)
+    | some want => return (.ite test (← as want yes (← first hint)) (← as want no_ (← r.inf ls hint no_)), want)
     | none => do
       let wrapper ← if needsContext depth yes then do pure (some (← r.inf ls none no_).2) else pure none
       let (x, t) ← first wrapper
       unless t.decided do no "branch types" s
-      return (.ite test x (← as t (← r.inf ls (some (sibling depth t)) no_)), t)
+      return (.ite test x (← as t no_ (← r.inf ls (some (sibling depth t)) no_)), t)
   -- A place where Spock converts the value to exactly the written type before it binds it.
   | ["?", "declared"], [e] => do
     let some want := hint | no "declared type" s

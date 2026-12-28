@@ -654,7 +654,8 @@ A sequence whose elements would have to be converted is refused. Spock binds
 an operand that contains `?` before the expression around it, so it takes no
 type from there: `let y: Set<Int> = {f()?} | {n};` holds `Nat` if `f` returns
 one. An `if` with a `?` in an arm has the written type, or else the type of its
-first arm.
+first arm. Where another arm computes a `Nat` for an `Int` there, Spock stops
+with an error when that arm runs, and the reader refuses the `if`.
 
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
