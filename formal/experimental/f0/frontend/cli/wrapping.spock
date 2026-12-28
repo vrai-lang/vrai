@@ -1,0 +1,35 @@
+// Advance a sequence number across the entire word, including the carry.
+struct State { seq: 0..=65535 }
+
+impl State {
+    action init() -> State { State { seq: 65535 } }
+    action send(self) -> State {
+        State { seq: self.seq.to_u16().wrapping_add(1u16).to_int() }
+    }
+
+    fn previous(self) -> Bool {
+        self.seq.to_u16().wrapping_sub(1u16).to_int() ==
+            (if self.seq == 0 { 65535 } else { self.seq - 1 })
+    }
+
+    fn doubled(self) -> Bool {
+        let x = self.seq - 32768;
+        let y = x.to_i16().wrapping_mul(2i16).to_int();
+        y == (if x < -16384 { 2 * x + 65536 } else {
+            if x > 16383 { 2 * x - 65536 } else { 2 * x }
+        })
+    }
+
+    fn no_reuse(self) -> Bool { self.seq != 0 }
+}
+
+model sequence {
+    init = State::init;
+    next = State::send;
+    invariants = [State::previous, State::doubled];
+}
+
+model reuse {
+    ..sequence;
+    invariants = [State::no_reuse];
+}

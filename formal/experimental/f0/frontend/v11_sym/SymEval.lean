@@ -328,6 +328,36 @@ def sArith (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
     | _, _ => gen c (.arith o s w) [a, b]
   | ss => gen c (.arith o s w) ss
 
+/-- Read the low bits as a signed or unsigned word. -/
+def sBits (c : Cube) (s : Bool) (w : Nat) (z q : Atom) : Sr :=
+  let m := Int.ofNat (2 ^ w)
+  let r := z.sub (q.scale m)
+  if s then
+    (c.le (.const (Int.ofNat (2 ^ (w - 1)))) r).bind fun high =>
+      .ok (if high then r.sub (.const m) else r).term
+  else .ok r.term
+
+/-- Split a carry or borrow at the word boundary. Keeping the result linear in
+the original cells lets a second wrap use it without a quotient of a quotient.
+Larger products can use the same quotient cells as division. -/
+def sWrap (c : Cube) (s : Bool) (w : Nat) (z : Atom) (other : Sr) : Sr :=
+  let m := Int.ofNat (2 ^ w)
+  if c.isQuot z m (.const (-1)) then sBits c s w z (.const (-1))
+  else if c.isQuot z m (.const 1) then sBits c s w z (.const 1)
+  else match c.lt z (.const 0), c.lt z (.const m) with
+  | .need a, _ | _, .need a => .need a
+  | _, _ => match c.quot z m with
+    | none => other
+    | some qs => qs.bind (sBits c s w z)
+
+def sWrapping (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
+  | [a, b] => match a.form c, b.form c with
+    | some x, some y => match linear o x y with
+      | some z => sWrap c s w z (gen c (.wrapping o s w) [a, b])
+      | none => gen c (.wrapping o s w) [a, b]
+    | _, _ => gen c (.wrapping o s w) [a, b]
+  | ss => gen c (.wrapping o s w) ss
+
 /-- Only the two bounds can change which linear expression represents a saturated result. -/
 def sClamp (c : Cube) (s : Bool) (w : Nat) (z : Atom) : Sr :=
   (c.lt z (.const (lowest s w))).bind fun
@@ -923,6 +953,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .eq => sEq c
   | .ne => sNe c
   | .arith o s w => sArith c o s w
+  | .wrapping o s w => sWrapping c o s w
   | .saturating o s w => sSaturating c o s w
   | .neg s w => sNeg c s w
   | .cast s w => sCast c s w
