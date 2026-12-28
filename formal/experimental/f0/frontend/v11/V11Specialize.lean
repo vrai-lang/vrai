@@ -1211,7 +1211,7 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
       | .binary o a b => match o with
         | .eq | .ne => do
           -- Follow Rec.pair's type direction, keeping the original operand order.
-          let right := (untyped a && !untyped b) || (needsContext depth a && !needsContext depth b)
+          let right := (needsContext depth a || (integerLiteral a && !integerLiteral b)) && !needsContext depth b
           let (first, second) := if right then (b, a) else (a, b)
           let first ← sub first
           let want ← if every c.free.unnamed deep (.expr second) then pure none else do
