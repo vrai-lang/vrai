@@ -297,7 +297,24 @@ private def membership (n : Nat) : IO Nat := do
   let .need _ := sMem c [.val (.int 4), repeated] | throw (.userError "ignored a duplicate key")
   return cost
 
+-- Each flag is the next cell. Reading from the head for every flag
+-- makes a single selection quadratic in the width of the state.
+private def selections : IO Unit := do
+  let n := 4096
+  let wide : Cube := ⟨List.replicate n (.fin [.bool false]), []⟩
+  let row := Sv.pick ((List.range n).map Bit.cell) (List.replicate n (.cell n))
+  let some (.list []) := row.known wide
+    | throw (.userError "read an unselected value in a wide row")
+  -- Reuse the current cell, skip an absent payload, then move back.
+  -- Both a mark and a disjunction need the original domain list.
+  let c : Cube := ⟨[.fin [.bool true], .any, .fin [.bool false], .mark 0 [.bool true]], []⟩
+  let s := Sv.pick [.cell 2, .cell 2, .cell 3, .any [0], .cell 0]
+    [.cell 1, .cell 1, .val (.int 3), .val (.int 4), .val (.int 5)]
+  let some (.list [.int 3, .int 4, .int 5]) := s.known c
+    | throw (.userError "wrong values after moving the domain cursor")
+
 def main : IO Unit := do
+  selections
   let _ ← membership 1
   let short ← membership 2
   let long ← membership 512
