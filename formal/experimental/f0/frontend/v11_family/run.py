@@ -752,6 +752,10 @@ def main() -> None:
         if proof in METHODS:
             found = method(ran)
             need(found.startswith(proof), f"{name}: proved by {found}")
+            # Adding the author's inductive clauses used to force a third
+            # manager and could exhaust the target budget on this benchmark.
+            if name == "two_phase_inductive":
+                need(found == "cutoff-enumeration (bound=2)", f"{name}: expected two managers, got {found}")
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 

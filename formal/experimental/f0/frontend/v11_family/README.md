@@ -151,10 +151,16 @@ person's training can qualify a different captain.
 
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
-If the first check fails and every state has a view on any one worker,
-the command explores the one-worker program from its
-actual start. This search stops at a budget of 10,000 states. Exhausting it
-leaves the request open. A worker's view keeps shared fields, its map entries
+When every state has a view on any one worker, the command can explore
+the one-worker program from its actual start. The search stops at 10,000
+states. It runs if the declared invariants fail to close. It can also
+save work on a successful grouped check when the smaller worker cutoff
+brings the product of cell sizes down to at most 10,000. For example,
+the strengthened two-phase benchmark still checks consistency on pairs
+but needs only one worker to witness a missing successor view. If this
+replay fails, the original grouped proof remains available.
+
+A worker's view keeps shared fields, its map entries
 and set members that mention no other worker. The search supplies only a list
 of these views.
 Lean checks all starts and all combinations of the listed views up to the derived
