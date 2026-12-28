@@ -1497,9 +1497,13 @@ def slices(plan: dict, batches: dict[str, list[str]],
     def ready(name: str) -> str:
         return f"full_{name}" if name in restored else name
 
+    # A listed slice can still exceed a process budget after all commands
+    # have been separated. Its per-state table names both children too.
+    split_listed = (depth > 0 and verb == "refineslice listed" and plan["states"] >= 2 * len(paths)
+                    and plan["ms"] * KERNEL_RATE > len(paths) * JOB_SECONDS / 2)
     joins = "".join(f"theorem {'combined' if along and not at else 'c_' + at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node {ready('c_' + at + '0')} {ready('s_' + at)} {ready('c_' + at + '1')}\n"
-                    for d in reversed(range(depth)) for at in turns(d))
+                    for d in reversed(range(depth + int(split_listed))) for at in turns(d))
     if along:
         joint = (joins + "theorem c_ : Fast.Joint.Covered false mapped t_ t_ := combined.1\n"
                  + f"theorem {along.each}_ : EachState {along.predicate} t_ := combined.2\n")
@@ -1577,6 +1581,13 @@ def slices(plan: dict, batches: dict[str, list[str]],
     parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
+        if split_listed:
+            for at in paths[a:b]:
+                for suffix, side in (("a", "Left"), ("b", "Right")):
+                    part = f"Part{at}{suffix}"
+                    parts.add(part)
+                    modules[part] = ({data, f"Slots{i}"}, f'{verb}{side} "slots_{at}.json" "{at}"\n')
+            continue
         for start in range(a, b, width):
             part = f"Part{paths[start]}"
             parts.add(part)

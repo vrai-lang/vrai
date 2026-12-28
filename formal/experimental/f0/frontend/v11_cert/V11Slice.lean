@@ -369,8 +369,18 @@ end Branch
 def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none)
     (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none)
     (plain : Bool := false)
-    (pass : Branch.Pass := .whole) : CommandElabM Unit := do
+    (pass : Branch.Pass := .whole)
+    (child : Option Bool := none) : CommandElabM Unit := do
   let hints ← readHints path
+  -- The left child also checks the parent row. The right child keeps
+  -- the original separator, including the absence of one at the end.
+  let (at_, hints) ← match child with
+    | none => pure (at_, hints)
+    | some right => do
+      unless hints.count == hints.slots.length do throwError "wrong number of slots"
+      let (l, mid :: r) := hints.slots.splitAt (hints.count / 2) | throwError "no row to split"
+      if right then pure (at_ ++ "1", Hints.mk r.length r hints.after)
+      else pure (at_ ++ "0", Hints.mk l.length l (some mid))
   -- Plain closure with at most one target per state can share more reductions.
   -- The hints only choose the cut. Even a zero-length row must pass Fast.step.
   let batch := if plain && hints.slots.all (·.length ≤ 1) then 16 else k.batch
