@@ -71,12 +71,12 @@ def resolve (items : List Item) (owner : String) (kind : FilterKind) (position :
       typeName? f.ret == some "Bool" do throw "constraint signature"
   return ⟨kind, position, n.text⟩
 
-/-- The constraints of one setting, in the order of its list. An empty list is refused, since a
-claim could not name it. -/
+/-- Read a single constraint as a list of one, as in Rust's `Lowerer::list`.
+An empty list is refused, since a claim could not name it. -/
 def listed (items : List Item) (owner : String) : ModelEntry × Nat → Except String (List Filter)
-  | (.set k (.mk (.seq (x :: xs)) _) _, i) =>
-    (x :: xs).mapM (resolve items owner (if k.text == "step_constraints" then .step else .state) i)
-  | (.set k (.mk (.seq []) _) _, _) => throw ("empty " ++ k.text)
+  | (.set k v _, i) => match listOf v with
+    | x :: xs => (x :: xs).mapM (resolve items owner (if k.text == "step_constraints" then .step else .state) i)
+    | [] => throw ("empty " ++ k.text)
   | _ => throw "constraints setting"
 
 /-- Identify the owner before reading any filters. The pinned endpoint
@@ -343,10 +343,9 @@ theorem mapM_cons {α β} {f : α → Except String β} {x xs ys} (h : (x :: xs)
 /-- A setting that is accepted gives a constraint. -/
 theorem listed_some {items owner s fs} (h : listed items owner s = .ok fs) : fs ≠ [] := by
   unfold listed at h
-  split at h
-  · exact mapM_cons h
-  · contradiction
-  · contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  exact mapM_cons h
 
 /-- A plan is that of `admit`, or it has constraints and the loader reads the rest. -/
 theorem prepare_cases {g m p fs} (h : prepare g m = .ok (p, fs)) :

@@ -1236,8 +1236,9 @@ either case. The input and output must have the same state type as
 `init`.
 
 For stateful models the experimental f0 v1.1 reader accepts a single path
-in `assumptions`, `invariants`, `inductive`, `step_properties` and `hidden` as
-a list of one, following Rust's `Lowerer::list`. The usual owner and signature
+in `assumptions`, `invariants`, `inductive`, `step_properties`, `constraints`,
+`step_constraints` and `hidden` as a list of one, following Rust's
+`Lowerer::list`. The usual owner and signature
 checks still apply. A hidden action must be reachable from `next`.
 For a local atom type, `symmetry = Seat` and `symmetry = [Seat]` request
 the same orbit check. The reader keeps the setting's position after inheritance.
