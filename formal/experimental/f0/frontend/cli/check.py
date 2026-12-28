@@ -1569,7 +1569,9 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         modules[data] = ({"Subject"}, separate["Confine0"].declarations)
     # Share one import of the table across up to four slices from the same slot writer.
     # Keep at least four parts on small tables and never combine constrained slices.
-    width = min(4, max(1, len(paths) // max(4, count)))
+    # A slice that also checks a product is not combined either: a module of several
+    # can pass the CPU limit of a process, and all of its work is then done again.
+    width = 1 if along else min(4, max(1, len(paths) // max(4, count)))
     parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
