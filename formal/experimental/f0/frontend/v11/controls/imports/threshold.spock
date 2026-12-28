@@ -1,0 +1,4 @@
+// An inherent method in an otherwise ordinary imported module.
+impl Int {
+    fn in_bounds(self) -> Bool { self <= 5 }
+}

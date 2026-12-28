@@ -1,0 +1,281 @@
+import FamilyCarry
+
+/-!
+# Independent case splits for action alternatives
+
+A guard for one alternative need not multiply the cases for another.
+Check all alternatives. A nonempty run can be established by one of them,
+provided that it has a successor for every assignment in its own split.
+-/
+
+namespace F0.V11.Family
+
+/-- Target number of steps per kernel theorem. Also bounds the number
+of assignments considered locally for one alternative. -/
+def steps : Nat := 24
+
+namespace Cells
+open Sym
+
+def checkAll {α : Type} (test : α → Sx Bool) : List α → Sx Bool
+  | [] => .ok true
+  | x :: xs => (test x).bind fun b => if b then checkAll test xs else .ok false
+
+theorem checkAll_ok {α : Type} {test : α → Sx Bool} {f : α → Bool}
+    (ok : ∀ x b, test x = .ok b → f x = b) :
+    ∀ {xs b}, checkAll test xs = .ok b → xs.all f = b
+  | [], _, h => by cases h; rfl
+  | x :: xs, b, h => by
+    rw [checkAll] at h
+    cases e : test x with
+    | ok a =>
+      rw [e] at h
+      rw [List.all_cons, ok x _ e]
+      cases a with
+      | false => cases h; rfl
+      | true => exact checkAll_ok ok h
+    | fault | need => rw [e] at h; cases h
+
+def holdsAll (p : Prog) (c : Cube) (s : Sv) (is : List Nat) : Sx Bool :=
+  checkAll (fun i => (sev p c budget [s] (.call i [.var 0])).bind (Sv.truth c)) is
+
+theorem holdsAll_ok {p c s is ρ b} (sat : c.Sat ρ) (h : holdsAll p c s is = .ok b) :
+    nice p is (s.inst ρ) = b := by
+  unfold holdsAll at h
+  unfold nice
+  refine checkAll_ok ?_ h
+  intro i a e
+  cases r : sev p c budget [s] (.call i [.var 0]) with
+  | ok t =>
+    rw [r] at e
+    have v : eval p budget [] (.call i [.lit (s.inst ρ)]) = .ok (V.bool a) :=
+      (sev_ok sat r).trans (congrArg _ (truth_sound sat (s := t) e))
+    rw [v]
+    cases a <;> rfl
+  | fault | need => rw [r] at e; cases e
+
+/-- A request about membership in a finite domain or a linear comparison
+can be resolved by splitting one of its inputs. The evaluator still has
+to decide the question on each branch. -/
+def refineRequest (c : Cube) : Want → Want
+  | .mark i _ => .split i
+  | .ask a =>
+    let i := a.ts.findSome? fun (_, i) => match nth c.doms i with
+      | some (.fin (_ :: _ :: _)) => some i
+      | _ => none
+    (i.map Want.split).getD (.ask a)
+  | w => w
+
+theorem bind_ok {α β} {s : Sx α} {f : α → Sx β} {b} (h : s.bind f = .ok b) :
+    ∃ a, s = .ok a ∧ f a = .ok b := by
+  cases s with
+  | ok a => exact ⟨a, rfl, h⟩
+  | fault | need => cases h
+
+/-- Every check must succeed, even after the answer to the Boolean
+question is known. The bit records a guarantee of a successor. -/
+def combine {α} (op : Bool → Bool → Bool) (unit : Bool) (f : α → Sx Bool) : List α → Sx Bool
+  | [] => .ok unit
+  | x :: xs => (f x).bind fun b => (combine op unit f xs).bind fun bs => .ok (op b bs)
+
+def Passed (p : Program) (r : Run) (live : Bool) : Prop :=
+  ∃ ws, r = .done ws false ∧ ws.all (nice p.prog p.invariants) = true ∧
+    (live = true → ws.isEmpty = false)
+
+theorem alternatives_ok {α β} {p : Program} {i : α → β} {f : β → Run} {g : α → Sx Bool}
+    (ok : ∀ a b, g a = .ok b → Passed p (f (i a)) b) :
+    ∀ {xs live}, combine (· || ·) false g xs = .ok live → Passed p (runs f (xs.map i)) live
+  | [], _, h => by cases h; exact ⟨[], rfl, rfl, by simp⟩
+  | x :: xs, _, h => by
+    rw [combine] at h
+    obtain ⟨b, hx, h⟩ := bind_ok h
+    obtain ⟨bs, hxs, h⟩ := bind_ok h
+    cases h
+    obtain ⟨ws, e, a, l⟩ := ok _ _ hx
+    obtain ⟨ts, d, z, k⟩ := alternatives_ok ok hxs
+    refine ⟨ws ++ ts, ?_, by simp [List.all_append, a, z], ?_⟩
+    · simp only [List.map_cons, runs, e, d, Run.join, Bool.or_self]
+    · intro live
+      rcases Bool.or_eq_true_iff.mp live with v | v
+      · have hv := l v
+        simp at hv
+        simp [hv]
+      · have hv := k v
+        simp at hv
+        simp [hv]
+
+theorem cases_ok {α} {g : α → Sx Bool} {live : Bool} :
+    ∀ {xs : List α} {x}, combine (· && ·) true g xs = .ok live → x ∈ xs →
+      ∃ b, g x = .ok b ∧ (live = true → b = true)
+  | [], _, _, m => by cases m
+  | _ :: _, _, h, m => by
+    rw [combine] at h
+    obtain ⟨b, hx, h⟩ := bind_ok h
+    obtain ⟨bs, hxs, h⟩ := bind_ok h
+    cases h
+    rcases List.mem_cons.mp m with rfl | m
+    · exact ⟨b, hx, fun h => (Bool.and_eq_true_iff.mp h).1⟩
+    · obtain ⟨v, e, k⟩ := cases_ok hxs m
+      exact ⟨v, e, fun h => k (Bool.and_eq_true_iff.mp h).2⟩
+
+/-- Divide the allowance among all children. If a question needs
+more room, leave it for the outer split over the whole group. -/
+def focus (f : Cube → Sx Bool) : Nat → Nat → Cube → Sx Bool
+  | 0, _, c => f c
+  | n + 1, room, c => match f c with
+    | .need w => match refineRequest c w with
+      | .split i => match c.casesOf i with
+        | some ds =>
+          if 1 < ds.length && ds.length ≤ room then
+            combine (· && ·) true (fun d => focus f n (room / ds.length) d.2) ds
+          else .need w
+        | none => .need w
+      | _ => .need w
+    | result => result
+
+theorem focus_ok {p : Program} {ρ} {r : Run} {f : Cube → Sx Bool}
+    (ok : ∀ d b, d.Sat ρ → f d = .ok b → Passed p r b) :
+    ∀ {n room c live}, Cube.Sat c ρ → focus f n room c = .ok live → Passed p r live := by
+  intro n
+  induction n with
+  | zero => exact fun sat h => ok _ _ sat h
+  | succ n ih =>
+    intro room c live sat h
+    rw [focus] at h
+    split at h
+    · split at h <;> try cases h
+      split at h <;> try cases h
+      rename_i ds e
+      split at h <;> try cases h
+      obtain ⟨d, m⟩ := casesOf_has sat e
+      obtain ⟨b, a, k⟩ := cases_ok h m
+      obtain ⟨ws, u, z, l⟩ := ih (casesOf_sat sat e m) a
+      exact ⟨ws, u, z, l ∘ k⟩
+    · exact ok c _ sat h
+
+def preserved (p : Program) (c : Cube) (s t : Sv) : Sx Bool :=
+  match holdsAll p.prog c t p.invariants with
+  | .need w => if carries p.prog c s t p.invariants then .ok true else .need w
+  | r => r
+
+theorem preserved_ok {p : Program} {c s t ρ b} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) (h : preserved p c s t = .ok b) :
+    nice p.prog p.invariants (t.inst ρ) = b := by
+  unfold preserved at h
+  split at h
+  · split at h <;> cases h
+    exact carries_ok sat (by assumption) pre
+  · exact holdsAll_ok sat h
+
+def runPart (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Sx Bool :=
+  match (sinterp p.prog c n).rn env a with
+  | .need w => .need w
+  | .done xs false =>
+    (checkAll (preserved p c s) xs).bind fun good =>
+      if good then .ok (!xs.isEmpty) else .fault
+  | .done _ true => .fault
+
+theorem runPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true)
+    (h : runPart p s c n env a = .ok live) :
+    Passed p (run p.prog n (insts ρ env) a) live := by
+  have r := (mirror (p := p.prog) sat n).rn env a
+  unfold runPart at h
+  split at h <;> try cases h
+  rename_i xs e
+  rw [e] at r
+  obtain ⟨good, checked, h⟩ := bind_ok h
+  cases good <;> cases h
+  have post := checkAll_ok (f := fun t => nice p.prog p.invariants (Sv.inst ρ t))
+    (fun _ _ => preserved_ok sat pre) checked
+  exact ⟨insts ρ xs, r, by simp [insts_map, List.all_map, Function.comp_def, post], by simp [insts_map]⟩
+
+/-- An unsuccessful alternative can only be dismissed if the input is
+outside the author's invariant. An unresolved precondition still needs
+a split. Even the nonempty-run guarantee is then conditional on admission. -/
+def admittedPart (p : Program) (s : Sv) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Sx Bool :=
+  match runPart p s c n env a with
+  | .fault => (holdsAll p.prog c s p.invariants).bind fun b =>
+    if b then .fault else .ok true
+  | r => r
+
+theorem admittedPart_ok {p : Program} {s c n env a ρ live} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true)
+    (h : admittedPart p s c n env a = .ok live) :
+    Passed p (run p.prog n (insts ρ env) a) live := by
+  unfold admittedPart at h
+  split at h
+  · obtain ⟨b, e, h⟩ := bind_ok h
+    rw [(holdsAll_ok sat e).symm.trans pre] at h
+    cases h
+  · exact runPart_ok sat pre h
+
+def branches (p : Program) (s : Sv) (c : Cube) : Nat → List Sv → Act → Sx Bool
+  | n + 1, env, .arms alts => combine (· || ·) false (branches p s c n env) alts
+  | n + 1, env, .any d a => (sElements c (sev p.prog c n env d)).bind fun xs =>
+    combine (· || ·) false (fun x => branches p s c n (x :: env) a) xs
+  | n, env, a => focus (fun d => admittedPart p s d n env a) steps steps c
+
+theorem branches_ok {p : Program} {s c ρ} (sat : c.Sat ρ)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    ∀ {n env a live}, branches p s c n env a = .ok live →
+      Passed p (run p.prog n (insts ρ env) a) live := by
+  intro n
+  induction n with
+  | zero =>
+    intro env a live h
+    exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
+  | succ n ih =>
+    intro env a live h
+    cases a <;>
+      try exact focus_ok (fun _ _ d => admittedPart_ok d pre) sat h
+    case arms alts =>
+      rw [branches] at h
+      change Passed p (runs (run p.prog n (insts ρ env)) alts) live
+      simpa only [List.map_id] using alternatives_ok (i := id)
+        (f := run p.prog n (insts ρ env)) (p := p) (fun _ _ => ih) h
+    case any d a =>
+      rw [branches] at h
+      obtain ⟨xs, e, k⟩ := bind_ok h
+      have m := elements_agrees sat ((mirror (p := p.prog) sat n).ev env d)
+      change sElements c ((sinterp p.prog c n).ev env d) = _ at e
+      rw [e] at m
+      change Passed p (Run.after (elements (eval p.prog n (insts ρ env) d))
+        (runs fun x => run p.prog n (x :: insts ρ env) a)) live
+      rw [show elements (eval p.prog n (insts ρ env) d) = .ok (insts ρ xs) from m, insts_map (xs := xs)]
+      exact alternatives_ok (i := Sv.inst ρ) (f := fun x => run p.prog n (x :: insts ρ env) a)
+        (fun x _ => ih (env := x :: env)) k
+
+/-- If the alternatives are safe but none guarantees a successor on
+every input, try splitting an input the joint run needs. A successful
+child must still discharge both safety and progress. -/
+def separate (p : Program) (c : Cube) (s : Sv) : Sx Bool :=
+  match nth p.prog.acts p.next with
+  | some a => (branches p s c (budget - 1) [s] a).bind fun live =>
+    if !p.deadlock || live then .ok true
+    else match (sinterp p.prog c (budget - 1)).rn [s] a with
+      | .need w => .need w
+      | .done _ _ => .ok false
+  | none => .fault
+
+theorem separate_ok {limit size : Nat} {p : Program} {c s ρ} (sat : c.Sat ρ) (h : separate p c s = .ok true)
+    (pre : nice p.prog p.invariants (s.inst ρ) = true) :
+    stepsWell p (nice p.prog p.invariants) limit size (s.inst ρ) = true := by
+  unfold separate at h
+  split at h <;> try cases h
+  rename_i a e
+  obtain ⟨b, k, h⟩ := bind_ok h
+  split at h
+  case isFalse => split at h <;> cases h
+  rename_i good
+  obtain ⟨ws, u, post, l⟩ := branches_ok sat pre k
+  unfold stepsWell Program.transition
+  rw [enterA e, show run p.prog (budget - 1) [s.inst ρ] a = .done ws false from u]
+  rcases Bool.or_eq_true_iff.mp good with d | d
+  · simp [post, pre, Bool.not_eq_true' _ |>.mp d]
+  · have ne := l d
+    simp at ne
+    simp [post, pre, ne]
+
+end Cells
+end F0.V11.Family

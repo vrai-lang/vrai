@@ -54,6 +54,13 @@ def main (args : List String) : IO Unit := do
     [⟨2 ^ 80, [(1, 2), (-1, 1)]⟩, ⟨2 ^ 80, [(1, 0), (1, 2)]⟩, diff (-4)]⟩
   unless bounds.entails (diff (-4)) && !bounds.entails (diff (-3)) do
     throw (.userError "a different term list changed the stored bound")
+  -- A failed constant comparison can still be entailed on an inconsistent cube.
+  let big := Atom.const (2 ^ 80)
+  let .ok true := bounds.le big big | throw (.userError "missed equal large constants")
+  let .ok true := bounds.le (.const (-2 ^ 80)) big | throw (.userError "missed signed order")
+  let .ok false := bounds.le big (.const 0) | throw (.userError "ignored the larger constant")
+  let inconsistent : Cube := ⟨[], [.const 4]⟩
+  let .ok true := inconsistent.le (.const 2) (.const 0) | throw (.userError "ignored stored bound")
   let env : Env := { decls := [], aliases := [], funcs := [], acts := [] }
   let t := Ty.map (.range 1 2) .int
   let (p, sk) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run {})
@@ -129,3 +136,11 @@ def main (args : List String) : IO Unit := do
     throw (.userError "the weights lost a coefficient or shifted a fact")
   if (contradiction (system 0)).isSome || (system 0).refutes ws then
     throw (.userError "refuted compatible bounds")
+  -- The first bound on x + y loses to a stronger one. Its equal
+  -- successor and a bound on x + z must not displace the winner.
+  let xy := fun (k : Int) => (⟨k, [(1, 0), (1, 1)]⟩ : Atom)
+  let tied : Cube := ⟨[.int, .int, .int],
+    [xy 0, xy 1, xy 1, ⟨2, [(1, 0), (1, 2)]⟩, ⟨0, [(-1, 0), (-1, 1)]⟩]⟩
+  let some ws := contradiction tied | throw (.userError "lost a bound with a shared first term")
+  unless ws == [0, 1, 0, 0, 1] && tied.refutes ws do
+    throw (.userError "wrong witness after a stronger bound and a tie")

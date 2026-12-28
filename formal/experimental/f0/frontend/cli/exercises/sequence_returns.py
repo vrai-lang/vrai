@@ -8,7 +8,7 @@ if TYPE_CHECKING:
 
 
 def sequence_returns(exercise: Exercise) -> None:
-    source = exercise.home / "readings.spock"
+    source = exercise.home / "sequence_returns.spock"
     source.write_text("""
 fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }
 
@@ -38,6 +38,17 @@ impl State {
         }
     }
 
+    fn computed(self) -> Bool {
+        let readings = [0, 1].map(fn(v) -> Result<Int, Int> {
+            let scaled = validate(v)? + 6 / v;
+            Ok(scaled + self.gain)
+        });
+        match (readings[0], readings[1]) {
+            (Err(7), Ok(y)) => y == 7 + self.gain && y <= 8,
+            _ => false,
+        }
+    }
+
     fn available(self) -> Bool {
         let g = self.gain + 6;
         let readings = [0, 1].map(fn(v) -> Option<Int> {
@@ -52,9 +63,11 @@ model checked { init = State::init; next = State::next; invariants = [State::che
 model over_limit { ..checked; next = State::jump; }
 model available { ..checked; invariants = [State::available]; }
 model excessive { ..available; next = State::jump; }
+model computed { ..checked; invariants = [State::computed]; }
+model too_large { ..computed; next = State::jump; }
 """)
     # Zero must skip the division. The next element must still use the captured gain.
-    for good, bad in (("checked", "over_limit"), ("available", "excessive")):
+    for good, bad in (("computed", "too_large"), ("checked", "over_limit"), ("available", "excessive")):
         ok = exercise.report(str(source), good)
         assert ok["outcome"] == {"kind": "ok"} and not ok["unchecked"], ok
         fail = exercise.report(str(source), bad)

@@ -1,0 +1,14 @@
+use threshold;
+
+struct Meter { n: Int }
+impl Meter {
+    action init() -> Meter { Meter { n: 0 } }
+    action step(self) -> Meter { Meter { n: 5 } }
+    fn valid(self) -> Bool { self.n.in_bounds() }
+}
+
+model bounded {
+    init = Meter::init;
+    next = Meter::step;
+    invariants = [Meter::valid];
+}

@@ -1,0 +1,108 @@
+"""Replay one source request under the existing unsigned TwoStatementV11, outside installed dispatch."""
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from run import ROOT, Lane
+
+HEADER = """import V11TwoQuote
+import CanonicalQuote
+import TwoStatementV11
+namespace F0.V11.ReplayTwo
+open TwoStatementV11
+set_option Elab.async false
+set_option maxRecDepth 65536
+def source : Surface.Graph := inputGraph% "g.json"
+"""
+
+# Even when all the products pass, a positive claim needs safety, including any
+# independent step properties and refinements. No older temporal result is assumed.
+SAFETY = """
+def states : Tree := tree% "c.cert.json"
+theorem starts : c.base.starts.all states.has = true := kernel_rfl%
+theorem body : clean c.base states states = true := kernel_rfl%
+theorem older : SafeTwo source model c.base.scope [] [] :=
+  have t := boundT_of_boundTwo bound
+  have r := boundR_of_boundT t
+  have s := boundS_of_boundR r
+  have cover := inside (c := c.temporal.refined.steps.context) starts body
+  have safe : SafeC source model c.base.scope :=
+    ⟨_, boundC_of_boundS s, closed_safe starts body⟩
+  have steps := safeS s safe cover (show Tree.every _ _ = true from kernel_rfl%)
+  safeTwo_nil bound ((safeT_nil t).mpr
+    (safeR r steps cover kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)))
+"""
+
+CLAIM = """
+def pending := pendingOf source model outcome
+def omitted : List SourceDraft.Setting :=
+  match prepare source model with
+  | .ok (plan, _) => retained plan c.temporal.refined.standings pending c.temporal.standings outcome
+  | .error _ => [] -- `bound` and `describes` both require successful preparation.
+theorem result : Claim source model (StepStatementV11.scopeOf omitted) [] c.temporal.refined.steps.setting
+    c.temporal.refined.standings pending c.temporal.standings (c.judged.map (·.at_)) outcome :=
+  claim (coverage := c.base.scope) kernel_rfl% verdict
+
+#eval IO.println ("omitted " ++ (Lean.toJson omitted).compress)
+#eval IO.println ("open " ++ (Lean.toJson ((leaves outcome c.temporal.standings).map occurrenceKey)).compress)
+end F0.V11.ReplayTwo
+"""
+
+
+def place(key: str) -> str:
+    if not re.fullmatch(r"[0-9]+\.[0-9]+", key):
+        raise ValueError("invalid occurrence")
+    return "⟨" + key.replace(".", ", ") + "⟩"
+
+
+def proof(model: str, said: dict[str, str]) -> tuple[str, str, str]:
+    """Prefer a checked violation. Otherwise prove every proposed success together."""
+    if not model.isidentifier():
+        raise ValueError("invalid model name")
+    head = HEADER + f'''def model := "{model}"
+def c : TwoContext := two% "g.json" "{model}"
+theorem bound : BoundTwo source model c.base.scope c := ⟨kernel_rfl%, rfl⟩
+'''
+    for key, answer in said.items():
+        if answer.startswith("refuted "):
+            body = f'''def witness : Loop V := lasso% "c.cert.json" "{key}"
+def outcome : Outcome := .refuted {place(key)} witness
+theorem verdict : ViolationTwo source model c.base.scope {place(key)} witness :=
+  violationTwo bound kernel_rfl%
+'''
+            return head + body + CLAIM, "F0.V11.brokenTwo", f"refuted {key}"
+
+    held = [key for key, answer in said.items() if answer == "holds"]
+    if not held:
+        raise SystemExit("inconclusive: no two-state decision, see search.log")
+    positions = ", ".join(map(place, held))
+    body = SAFETY + f"def outcome : Outcome := .holds [] [{positions}]\n"
+    body += f"theorem verdict : SafeTwo source model c.base.scope [] [{positions}] :=\n"
+    for key in held:
+        body += f'  holdsTwo (all := states) (p := proofs% "c.cert.json" "{key}") bound (\n'
+    body += "  older" + ") starts body kernel_rfl%" * len(held) + "\n"
+    return head + body + CLAIM, "F0.V11.holdsTwo", "holds " + " ".join(held)
+
+
+def request(lane: Lane, folder: Path, entry: str, model: str) -> list[str]:
+    folder.mkdir()
+    graph = subprocess.run([lane.dump, entry], cwd=ROOT, capture_output=True, check=True, timeout=60)
+    (folder / "g.json").write_bytes(graph.stdout)
+    said, lines = lane.search(folder, "g.json", model, "c.cert.json", seconds=90)
+    (folder / "search.log").write_text("\n".join(lines) + "\n")
+    text, check, decision = proof(model, said)
+    code, output = lane.compile(folder, "Request", text, seconds=240)
+    if code:
+        raise RuntimeError(output)
+    needs = ["TwoStatementV11.claim", "F0.V11.readTwo", "F0.V11.pairing", check]
+    audit = lane.audit(folder, "RequestAudit", ["Request"], {"F0.V11.ReplayTwo.result": needs})
+    if audit[0][1] != "ok":
+        raise RuntimeError(audit)
+    return [decision, *[s for s in output.splitlines() if s.startswith(("omitted ", "open "))]]
+
+
+if __name__ == "__main__":
+    lane = Lane(sys.argv[1:5])
+    lane.library()
+    print(*request(lane, lane.out / "request", *sys.argv[5:]), sep="\n")

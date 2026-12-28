@@ -830,6 +830,26 @@ class Exercise:
         self.rejected("other route", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
         assert "missing proof dependency F0.V11.Fast.safe" in (job / "Audit.log").read_text()
 
+        # A single-target slice still owes the last transition, even when
+        # a shortened hint would keep the slice in the same reduction.
+        text = COUNTER.format(step="if self.credit < 71 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        self.place("cycle.spock", text)
+        job, inputs = self.job("cycle-slots", "cycle.spock", "counter", self.home)
+        plan = json.loads((job / "plan.json").read_bytes())
+        assert plan["route"] == "slots" and plan["states"] == 65, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        file = job / "slots_00.json"
+        hints = json.loads(file.read_bytes())
+        assert len(hints["slots"]) == 16 and all(len(row) == 1 for row in hints["slots"])
+        hints["slots"][-1] = []
+        file.write_text(json.dumps(hints))
+        (job / "Part00.olean").unlink()
+        self.rejected("last single successor missing", "Part00 failed", check.compile_module,
+                      self.lean, self.lib, job, "Part00")
+        assert "(kernel)" in (job / "Part00.log").read_text()
+
     def held_slots(self) -> None:
         """The same within constraints, where slot 0 says that they rightly stop a step."""
         text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
@@ -838,6 +858,13 @@ class Exercise:
         job, inputs = self.job("held-slots", "long.spock", "counter", self.home)
         plan = json.loads((job / "plan.json").read_text())
         assert plan["route"] == "slotsC" and plan["states"] == 64 and plan["constrained"], plan
+        # The constrained table names even its leaves. A slow sample
+        # should let the last separator run apart from its neighbours.
+        (job / "Deep.lean").write_text("import Select\nrun_cmd do\n"
+                                       '  let c ← F0.V11.certificate "cert.json"\n' + CERTIFY + "(10 ^ 12)\n")
+        check.compile_module(self.lean, self.lib, job, "Deep")
+        deep = json.loads((job / "plan.json").read_text())
+        assert deep["depth"] == 6, deep
         (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
         (job / "cert.json").read_text()
         check.prove(self.lean, self.lib, job, inputs)
@@ -3796,6 +3823,35 @@ print(json.dumps(result))
 
     def temporal_slices(self) -> None:
         """A closure by slot. The proof of the property is a module of its own, and none may be left out."""
+        # An unsplit slot proof still needs the singleton states for listed steps.
+        self.place("listed.spock", """
+struct State { credit: Int }
+impl State {
+    action init() -> State { State { credit: 0 } }
+    action next(self) -> State { Self { ..self, credit: if self.credit < 34 { self.credit + 1 } else { 34 } } }
+    fn ok(self) -> Bool { self.credit <= 34 }
+    fn mono(self, next: State) -> Bool { next.credit >= self.credit }
+    fn stays_ok() -> Temporal { always(State::ok) }
+}
+model counter {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+    step_properties = [State::mono];
+    properties = [State::stays_ok];
+    deadlock = false;
+}
+""")
+        engine = self.exported("listed.spock", "counter", cwd=self.home)
+        job, inputs = self.job("listed", "listed.spock", "counter", self.home, engine=engine)
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["listedSteps"] and plan["holding"] == ["4.0"], plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=0)))
+        check.prove(self.lean, self.lib, job, inputs)
+        said = check.inspect_job(self.lean, self.lib, job, inputs)
+        assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
+        self.run("listed.spock", "counter", "verified-full", cwd=self.home, room=())
+
         source, model = "spock/specs/cat.spock", "even_boxes"
         job, inputs = self.job("temporal-slices", source, model, engine=self.exported(source, model))
         plan = json.loads((job / "plan.json").read_text())
@@ -4354,9 +4410,12 @@ theorem verified""").encode()
         (job / "assume.json").write_text(json.dumps(found))
         (job / "plan.json").write_text(json.dumps(dict(plan, outcome="checked")))
         self.unproved("a false assumption", job, inputs)
-        # A quantifier over both Booleans in pieces: with both of them, and without the last.
-        for name, values in [("whole", 2), ("short", 1)]:
-            job, inputs = self.job(f"assumed-{name}", MATHS, "seven_values")
+        # A single quantifier leaf over both Booleans. For the false body
+        # the first value passes and only the second refutes the equation.
+        false_last = self.mutate("false_last.spock", MATHS, ("(f ==> g) == (!f || g)", "!f"))
+        for name, values in [("whole", 2), ("short", 1), ("false-last", 2)]:
+            source, cwd = (false_last, home) if name == "false-last" else (MATHS, ROOT)
+            job, inputs = self.job(f"assumed-{name}", source, "seven_values", cwd)
             plan, found = (json.loads((job / f"{file}.json").read_text()) for file in ("plan", "assume"))
             assert all(set(entry) == {"leaf"} for entry in found["plans"]), found
             for entry in found["plans"][1:]:
@@ -4368,6 +4427,10 @@ theorem verified""").encode()
             (job / "plan.json").write_text(json.dumps(dict(plan, micros=[0, *plan["micros"]])))
             if values == 1:
                 self.unproved("a value that is left out", job, inputs)
+                continue
+            if name == "false-last":
+                self.rejected("false second value", "Leaf0 failed", check.prove, self.lean, self.lib, job, inputs)
+                assert "(kernel)" in (job / "Leaf0.log").read_text()
                 continue
             check.prove(self.lean, self.lib, job, inputs)
             assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "assumptions-checked"
