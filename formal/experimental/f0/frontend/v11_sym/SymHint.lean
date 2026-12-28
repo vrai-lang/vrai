@@ -356,6 +356,8 @@ def memberRows (p : Program) : List (List Nat) :=
     | none => []
 
 structure Skeleton where
+  /-- Automatic width for exact sums only. A caller supplying just a cell cap gets that cap. -/
+  variantCap : Nat := 0
   byMember : List (List Nat) := []
   observed : Domains := []
   doms : Array Dom := #[]
@@ -462,9 +464,9 @@ def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) :=
     guard (!vs.isEmpty)
     return vs
 
-/-- Constants in the source need not bound the numbers carried by a queue.
+/-- Constants in the source need not bound numbers in sequence elements or map keys.
 Keep a numeric payload in its own cell, alongside exact finite fields. -/
-def queueCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
+def slotCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
   let variants ← variantFields env cap e
   guard (variants.any fun ts => ts.any fun t => (t matches .int) || (wideRange cap t).isSome)
   variants.mapM fun ts => ts.mapM fun t => do
@@ -509,7 +511,8 @@ def slotCell (dom : RowDomain) (g : Nat) (name : String) : StateT Skeleton (Exce
 
 /-- Each position contributes at most one constructor. Bounding each sum of
 tag bits by the previous sum (initially one) also enforces prefix order. -/
-def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String) :
+def taggedSlots (variants : List (List RowDomain)) (count : Nat) (name : String)
+    (entry : String → Sv → StateT Skeleton (Except String) Sv) :
     StateT Skeleton (Except String) Sv := do
   let mut gs := #[]
   let mut xs := #[]
@@ -522,7 +525,7 @@ def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String)
       tags := j :: tags
       gs := gs.push (Bit.cell j)
       let fields ← args.zipIdx.mapM fun (d, k) => slotCell d j s!"{label}.{k}"
-      xs := xs.push (Sv.con tag fields)
+      xs := xs.push (← entry label (.con tag fields))
     tags := tags.reverse
     let terms : List (Int × Nat) := prev.map (fun j => (-1, j)) ++ tags.map (fun j => (1, j))
     let bound : Atom := ⟨if prev.isEmpty then -1 else 0, terms⟩
@@ -551,10 +554,17 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     return vs
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
+  let variantCap := (← get).variantCap
+  let exactSum := fun (_ : Unit) => do
+    guard (cap < variantCap)
+    let .data d := t | none
+    let _ :: _ :: _ ← (typed (signature env d)).toOption | none
+    -- Do not infer a larger interval for Int payloads from constants.
+    valuesOf env variantCap t
   let all := fun (_ : Unit) => match cellValues env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
-    | none => match candidate with
+    | none => match candidate <|> exactSum () with
       | some [v] => pure (.val v)
       | some vs => newCell (.fin vs) name
       | none => throw s!"no skeleton for {name}"
@@ -612,8 +622,14 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       if let some variants := mapCases env cap v then
         fix v
         return ← taggedMap variants ps name
-    if ps.isEmpty then
-      if let .int := v then
+    -- A bag may gain or lose keys even when the initial sample is nonempty.
+    -- A numeric payload can prevent listing the universe of possible keys.
+    if let .int := v then
+      if ps.length ≤ cap then
+        if let some variants := slotCases env cap k then
+          return ← taggedSlots variants cap name fun label key => do
+            return .con 0 [key, ← newCell .int s!"{label}.value"]
+      if ps.isEmpty then
         if let some (a, b) := wideRange cap k then
           let fields := [RowField.mk "key" none (.range a b), RowField.mk "value" none .int]
           return ← slots cap (rowSlot fields)
@@ -648,7 +664,8 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
         return ← newCell (.fin ((List.range (word.length + 1)).map fun n => .list (word.take n))) name
     if seq > 0 then
       if let some (a, b) := wideRange cap e then return ← slots seq (slotCell (.range a b))
-      if let some variants := queueCases env cap e then return ← taggedQueue variants seq name
+      if let some variants := slotCases env cap e then
+        return ← taggedSlots variants seq name fun _ x => pure x
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => cellValues env cap e
@@ -899,7 +916,8 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
           | none => r :: kept
           | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
-    -- and keep first occurrence order, which breaks ties between equal costs.
+    -- and visit cells in reverse order of first occurrence. Replacing the best
+    -- cell on equal cost then keeps the first cell encountered in the rows.
     let (cells, counts) := Id.run do
       let mut counts : Std.HashMap Nat (Nat × Nat) := {}
       let mut cells := []
@@ -909,13 +927,13 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
           if old.isNone then cells := i :: cells
           let (up, down) := old.getD (0, 0)
           counts := counts.insert i (if a > 0 then up + 1 else up, if a < 0 then down + 1 else down)
-      return (cells.reverse, counts)
+      return (cells, counts)
     let cost := fun i =>
       let (up, down) := counts[i]?.getD (0, 0)
       up * down
     match cells.foldl (init := none) fun best i => match best with
       | none => some (i, cost i)
-      | some (j, n) => let m := cost i; if m < n then some (i, m) else some (j, n) with
+      | some (j, n) => let m := cost i; if m ≤ n then some (i, m) else some (j, n) with
     | none => none
     | some (i, n) =>
       if n > 400 then none else
@@ -993,7 +1011,9 @@ def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
     return r
   let mut rows := rows
   let mut basis := (List.range rows.size).toArray.map (n + ·)
-  let mut cost := rows.foldl (less (-1)) (FloatArray.mk (Array.replicate (n + 1) 0))
+  -- With multiplier -1 this is addition. Keep the running sum in
+  -- the argument that less updates, leaving the shared input rows alone.
+  let mut cost := rows.foldl (fun sum r => less (-1) r sum) (FloatArray.mk (Array.replicate (n + 1) 0))
   for turn in [0:2000] do
     if cost.get! n < 1e-7 then
       return some ((List.range rows.size).filterMap fun i =>
@@ -1173,6 +1193,13 @@ structure SourceChecks where
   tests : List SourceTest
   saved : IO.Ref (Std.HashMap SourceKey (Option Move))
 
+/-- A predicate's decision tree gets a certificate index on its first use.
+A failed application can still be useful at a different successor. -/
+inductive FrameStatus where
+  | unavailable
+  | candidate (frame : Frame)
+  | used (index : Nat)
+
 structure Job where
   checks : Option SourceChecks := none
   /-- Only failure to derive a source assertion can ask for a different induction proof. -/
@@ -1182,8 +1209,8 @@ structure Job where
   names : Array String
   labels : Array String
   frames : IO.Ref (Array Frame)
-  /-- For each predicate of the hint its frame. The outer `none` was not tried yet. -/
-  known : IO.Ref (Array (Option (Option Nat)))
+  /-- For each predicate of the hint its frame. `none` means it has not been tried yet. -/
+  known : IO.Ref (Array (Option FrameStatus))
   /-- Most cases for a refutation. -/
   limit : Nat
   /-- Most cases of a guard that are taken one by one. -/
@@ -1192,6 +1219,8 @@ structure Job where
   fresh : Nat
   /-- So does every domain of integers, but for the ranges in `named`. -/
   drawn : Bool := false
+  /-- Abandon a speculative numeric choice as soon as it needs cases. -/
+  trial : Bool := false
   /-- The ranges of keys and of other parts whose values are fixed one by one. An integer from such a range is a name. -/
   named : List (Int × Int) := []
   log : Bool
@@ -1243,6 +1272,7 @@ def job : Make Job := MonadReader.read
 everything about it is looked for again. -/
 def moveFor (w : Want) : Make (Option Move) := do
   let j ← job
+  if j.trial then throw (.userError "a symbolic choice needs cases")
   if let .quot d a := w then
     if ["step", "own", "edges", "seen", "moved"].contains j.phase && a.ts.all (·.2 < j.h.cube.doms.length) &&
         !j.h.quots.any (fun (e, b) => d == e && a.k == b.k && sameTerms a.ts b.ts) then
@@ -1517,7 +1547,14 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     | .call .. | .let_ .. => true
     | _ => false
   let separate := j.phase == "own" && want == some true && (whole || (e matches .all ..))
-  if learn || separate || (e matches .let_ ..) then
+  -- A step predicate is a call. Skip the flat trial both at that call
+  -- and at its universal body so independent rows can split separately.
+  let stepRows := j.phase == "edges" && tb.same .steps && want == some true &&
+    match e with
+    | .all .. => true
+    | .call f _ => (nth p.funcs f matches some (.all ..))
+    | _ => false
+  if learn || separate || stepRows || (e matches .let_ ..) then
     if let .ok true := leaf x.cube then return some .leaf
   else if let some t ← quick 24 then return some t
   if learn then
@@ -1637,19 +1674,24 @@ partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
   let r := { r with whole := r.within j.h }
   return if r.decides T then some r else none
 
-def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
+def frameAt (tb : Table) (f place : Nat) (fits : Frame → Bool) : Make (Option Nat) := do
   let j ← job
-  match (← j.known.get)[place]?.join with
-  | some r => pure r
-  | none =>
-    let r ← match ← frameOf tb f with
-      | none => pure none
-      | some r => do
-        let i := (← j.frames.get).size
-        j.frames.modify (·.push r)
-        pure (some i)
-    j.known.modify (·.set! place (some r))
-    pure r
+  let save := fun status => j.known.modify (·.set! place (some status))
+  let status ← match (← j.known.get)[place]?.join with
+    | some r => pure r
+    | none => do
+      let r := ((← frameOf tb f).map FrameStatus.candidate).getD .unavailable
+      save r
+      pure r
+  match status with
+  | .unavailable => return none
+  | .used i => return if (← j.frames.get)[i]?.any fits then some i else none
+  | .candidate r =>
+    unless fits r do return none
+    let i := (← j.frames.get).size
+    j.frames.modify (·.push r)
+    save (.used i)
+    return some i
 
 /-- Why predicate `f` holds of `s`. `cells` are the cells of `s` in the skeleton, where they are
 known, and `place` is the predicate's place in the hint. -/
@@ -1664,11 +1706,10 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
     let olds := (List.range j.h.cube.doms.length).map Sv.cell
     let was := testHyp tb f true j.h.shape
     if let some i := x.hyps.findIdx? fun h => h.says T x.cube tb f true j.h.shape && h.fuel == was.fuel then
-      if let some r ← frameAt tb f place then
-        let w := Why.same i r (olds.zip cells)
-        if w.check T (← j.frames.get).toList x tb f true s then return some (.same i r [])
-        if j.log then (← IO.getStderr).putStrLn "  its frame does not apply"
-      else if j.log then (← IO.getStderr).putStrLn "  it has no frame"
+      -- Check the candidate in a singleton table before assigning its real index.
+      let fits := fun r => (Why.same i 0 (olds.zip cells)).check T [r] x tb f true s
+      if let some r ← frameAt tb f place fits then return some (.same i r [])
+      if j.log then (← IO.getStderr).putStrLn "  no applicable frame"
   -- A predicate starting with a binding can share it across the parts of
   -- the proof. Enter the unary call with the same argument and fuel as Total.check.
   if let some body@(.let_ ..) := nth (T tb).funcs f then
@@ -1770,9 +1811,16 @@ def keyedEntries : List Sv → Bool
   | .con 0 [.val _, _] :: _ => true
   | _ => false
 
-/-- Only tagged sequences have consecutive alternatives 0, 1, ... at each position. -/
-def queueWidth : List Sv → Option Nat
-  | .con 0 _ :: .con 1 _ :: rest => some (2 + rest.findIdx (· matches .con 0 _))
+structure TaggedLayout where
+  width : Nat
+  onKey : Bool
+
+/-- Consecutive alternatives 0, 1, ... at each position, on the element
+itself for sequences or on the first field of a map entry. -/
+def taggedLayout : List Sv → Option TaggedLayout
+  | .con 0 _ :: .con 1 _ :: rest => some ⟨2 + rest.findIdx (· matches .con 0 _), false⟩
+  | .con 0 [.con 0 _, _] :: .con 0 [.con 1 _, _] :: rest =>
+    some ⟨2 + rest.findIdx (· matches .con 0 [.con 0 _, _]), true⟩
   | _ => none
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1810,15 +1858,19 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | some (.lit true, _) => .fault
       | some (h, _) => Bit.ask c h
       | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
-    else if let some width := queueWidth xs then match s.elems c with
+    else if let some ⟨width, onKey⟩ := taggedLayout xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
         let slots := (gs.zip xs).toArray
         if ss.length * width > slots.size then .fault else
         let σ := gs.foldl (fun σ g => put σ g (bool false)) σ
         ss.zipIdx.foldl (init := .ok σ) fun r (y, i) => r.bind fun σ =>
-          match y.fields c with
-          | none => undecided c [y]
+          let target := if !onKey then y else
+            match y.fields c with
+            | some (0, [key, _]) => key
+            | _ => y
+          match target.fields c with
+          | none => undecided c [target]
           | some (tag, _) =>
             if tag ≥ width then .fault else
             match slots[i * width + tag]? with
@@ -2251,14 +2303,29 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
-/-- Can this tail reach its return without deciding the guard's cell?
-Only look through further guards that already hold. -/
-private def directReturn (p : Prog) (c : Cube) (env : List Sv) : Nat → Act → Bool
+/-- A single return, possibly behind bindings and guards, with no further choices. -/
+private def singleReturn : Act → Bool
+  | .ret _ => true
+  | .let_ _ a | .require _ a => singleReturn a
+  | _ => false
+
+/-- Try to share a step across enabled guard values. Follow decided bindings as
+in `acting`. Allow one small choice without exploring its arms here: the trial
+must still prove every arm and is discarded if it splits the guard cell. -/
+private def shareable (p : Prog) (c : Cube) (fresh : Nat) (env : List Sv) : Nat → Act → Bool
   | n + 1, .ret e => (sev p c n env e matches .ok _)
+  | n + 1, .let_ e a =>
+    match sev p c n env e with
+    | .ok v => shareable p c fresh (v :: env) n a
+    | _ => false
   | n + 1, .require e a =>
     match (sev p c n env e).bind (Sv.truth c) with
-    | .ok true => directReturn p c env n a
+    | .ok true => shareable p c fresh env n a
     | _ => false
+  | n + 1, .any d a =>
+    singleReturn a && match sElements c (sev p c n env d) with
+      | .ok ss => !ss.isEmpty && ss.length ≤ fresh
+      | _ => false
   | _, _ => false
 
 /-- Restore frames and the diagnostic when choosing another certificate. -/
@@ -2352,12 +2419,11 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .fault => closed s!"a guard faults in the {j.phase} obligation"
     | .need w =>
       unless ← count (← IO.mkRef j.guards) truth x do return ← apart ()
-      -- A finite guard can admit several values with the same return.
-      -- Prove the guard total separately and try the return once under
-      -- its hypothesis. The ordinary split is still available if the
-      -- landing needs that cell or the shared proof fails.
+      -- Prove the guard total separately and try its continuation once
+      -- under the hypothesis. Keep the ordinary split if the continuation
+      -- needs that cell or the shared proof fails.
       if let .split i := w then
-        if j.phase == "step" && s.isEmpty && directReturn (T .model) x.cube env k a then
+        if j.phase == "step" && s.isEmpty && shareable (T .model) x.cube j.fresh env k a then
           let enabled := ((Move.split i).cases T x).countP fun y => truth y.cube matches .ok true
           if enabled > 1 then
             let reset ← saveStart
@@ -2404,8 +2470,24 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
         | some d => pure (.move d [])
         | none => acting y s k (.cell x.cube.doms.length :: env) a
       pure (Cert.range kid)
-    let elements := sElements x.cube (ev d)
+    let domain := ev d
+    let elements := sElements x.cube domain
     if let .need w := elements then
+      -- An optional member only requires its own presence. Fall back to
+      -- ordinary splits if the body needs a more precise domain.
+      if j.phase == "step" then
+        if let some rows := choiceRows x.cube domain then
+          let reset ← saveStart
+          let divided ← IO.mkRef none
+          try
+            let kids ← withReader (fun j : Job => { j with divided }) do
+              rows.mapM fun (bit, e) => do
+                let y := x.chosen bit
+                match ← dead y with
+                | some d => pure (.move d [])
+                | none => into s!"element {shown e}" (acting y s k (e :: env) a)
+            return .any kids
+          catch _ => reset
       if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then return ← interval u v
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
@@ -2437,10 +2519,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
                 restore
                 return finite
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
-        if !j.opening || vs.length < 2 then return ← listed
-        -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
+        -- A number with the same range as the map keys can still be data.
+        -- Try it symbolically under the numeric policy. A real indexed
+        -- access can ask for cases, in which case use the original list.
+        let trial := j.drawn && (j.phase == "step" || j.phase == "edges") && amounts [] vs
+        if (!j.opening && !trial) || vs.length < 2 then return ← listed
+        if j.trial then return ← whole
         let reset ← saveStart
-        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
+        let attempt := if trial then
+            withReader (fun j : Job => { j with trial := true, limit := 0, guards := 0 }) whole
+          else whole
+        let found ← (try some <$> attempt catch _ => pure none : Make (Option (Cert (Case δ))))
         if let some t := found then if !t.splits cell then return t
         reset
         listed
@@ -2680,7 +2769,7 @@ def Own.weight : Own → Nat
 
 /-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs xs => if keyedEntries xs || (queueWidth xs).isSome || xs.all (· matches .val _) then []
+  | .pick gs xs => if keyedEntries xs || (taggedLayout xs).isSome || xs.all (· matches .val _) then []
     else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
@@ -3125,8 +3214,10 @@ end
 
 structure Options where
   observed : Domains := []
-  /-- Most values of a cell that lists them. -/
+  /-- Most values listed without sizing a cell from an exact sum type. -/
   cap : Nat := 16
+  /-- Same ceiling as the automatic proposer's Policy.most. An explicit cap overrides it. -/
+  variantCap : Nat := 128
   /-- Most values of a range that is listed. A longer one is an integer with bounds. -/
   span : Nat := 16
   /-- The numbers of the state whose values are listed although `span` does not, one bit for each. -/
@@ -3307,7 +3398,7 @@ def withSources (h : Hint) (labels : List String) (fs : List Nat) : Hint × List
    labels ++ fs.map fun f => s!"{f}: whole declaration")
 
 private partial def hasTaggedQueue : Sv → Bool
-  | .pick _ xs => (queueWidth xs).isSome || xs.any hasTaggedQueue
+  | .pick _ xs => (taggedLayout xs).any (fun t => !t.onKey) || xs.any hasTaggedQueue
   | .con _ xs | .list xs => xs.any hasTaggedQueue
   | _ => false
 
@@ -3333,7 +3424,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
     return { o with observed }
   let some n := value.toNat? | throw text
   match key with
-  | "cap" => pure { o with cap := n }
+  | "cap" => pure { o with cap := n, variantCap := n }
   | "span" => pure { o with span := n }
   | "single" => pure { o with single := n }
   | "seq" => pure { o with seq := n }
@@ -3459,6 +3550,12 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
   if !["start", "table", "image", "opened"].contains j.phase then
     let _ ← (assignments (← IO.mkRef 20000) x fun value => do
       let v := j.h.shape.inst value
+      -- An induction input need not be reachable. A recursive action can
+      -- loop on it while we are explaining an already failed obligation.
+      -- End the optional search when a transition exhausts the probe.
+      -- Only the ordinary witness check can supply an example.
+      let p := j.c.base
+      let .done .. := F0.V11.run p.prog deep [v] (.call p.next [.var 0]) | return true
       match witness j v with
       | some (why, p, w) => found.set (some (value, v, why, p, w)); return true
       | none => return false).run j
@@ -3498,9 +3595,21 @@ private def actionSite (g : Graph) (model key : String) : Option String := do
   let name := String.intercalate "::" (p.segments.map (·.text))
   return s!"{key} from spec {name} at {file.path} byte {span.lo}"
 
+/-- An invariant can be folded into membership bits or bounds. When fitting
+fails before the predicate checks, ask the original model about the concrete
+successor, independently of the hint's predicate numbers. The example need
+not follow the branch that stopped the writer. -/
+private def exampleFailure (p : Program) (report : Json) : Option String := do
+  let cti ← (report.getObjVal? "cti").toOption
+  let value ← (cti.getObjVal? "successor").toOption
+  guard (value != .null)
+  let w ← (V.ofJson value).toOption
+  let i ← p.invariants.findIdx? fun f => eval p.prog budget [] (.call f [.lit w]) matches .ok (.bool false)
+  return s!", induction example (reachability unknown) has a successor where model invariants[{i}] is false"
+
 /-- Only annotate the exception that corresponds to this branch. A lost predicate has
 its own location in the hint and the report remains the input to the proposer. -/
-private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.Error) : Option String := do
+private def actionFailure (g : Graph) (model : String) (p : Program) (branch : Json) (e : IO.Error) : Option String := do
   let .userError msg := e | none
   let phase ← (branch.getObjValAs? String "phase").toOption
   let what ← (branch.getObjValAs? String "obligation").toOption
@@ -3511,7 +3620,8 @@ private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.E
     | "own" => if what == "a deadlock" then some ("successor", "next") else none
     | _ => none
   let site ← actionSite g model key
-  return s!"{what} in the {label} obligation, {site}{msg.drop what.length}"
+  let detail := if phase == "step" then (exampleFailure p branch).getD "" else ""
+  return s!"{what} in the {label} obligation, {site}{detail}{msg.drop what.length}"
 
 private def writeAttempt (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json)))
@@ -3522,7 +3632,8 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
   let (env, t) ← IO.ofExcept (stateType g model)
-  let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
+  let initial : Skeleton := { single := opts.single, observed := opts.observed,
+                              byMember := memberRows c.base, variantCap := opts.variantCap }
   let other := Thunk.mk fun _ => do
     guard (pick.any (· matches .within _))
     let s ← upperStart c.base.prog opts.cap deep [] budget [] (.call init []) pick
@@ -3592,8 +3703,9 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
       if ← again.get then throw e
     if let some (branch, x) ← failed.get then
       if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
-      IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
-      if let some msg := actionFailure g model branch e then throw (.userError msg)
+      let failure ← report j places branch x
+      IO.FS.writeFile (out ++ ".failure") (failure.pretty ++ "\n")
+      if let some msg := actionFailure g model j.c.base failure e then throw (.userError msg)
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
   let placed ← requestsOf g model opts

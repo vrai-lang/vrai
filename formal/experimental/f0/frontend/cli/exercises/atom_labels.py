@@ -19,5 +19,6 @@ def atom_labels(exercise: Exercise) -> None:
             assert stock["outcome"] == dict(kind="invariant", name="State::labelled"), stock
             assert [step["state"] for step in stock["trace"]] == [{"n": 0}, {"n": 2}], stock
             assert result["failure"] == {"predicateFalse": {"slot": 0}}, result
+            assert result["states"] == len(stock["trace"]), result
         else:
             assert stock["outcome"] == dict(kind="ok"), stock

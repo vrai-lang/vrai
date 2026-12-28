@@ -38,7 +38,7 @@ MUTANTS = [
     ("with a predicate that no start has", None, ("State::prepared", PREPARED), "start", "State::prepared"),
 ]
 # Models of controls/seat.spock, and the phase in which an integer has no value.
-SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step")]
+SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step"), ("step_above_bound", "step")]
 SOON = 60  # seconds. The writer needs less than one for these
 # The provider commits before everybody is prepared.
 GUARDS = ("        require self.vtp_prepared_h == { h for h: Holder };\n",
@@ -140,6 +140,12 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     setting = source[offset:source.index(b";", offset)].decode()
     expected = f"{phase} obligation, {setting} at {row['entry']} byte {offset}"
     need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
+    if name == "step_above_bound":
+        need(found["lost"] is None and (found["cti"] or {}).get("successor") is not None, f"{name}: {found}")
+        need("induction example (reachability unknown) has a successor where model invariants[1] is false" in done.stderr,
+             f"{name}: missed invariant on the concrete successor: {done.stderr[:300]}")
+    else:
+        need("induction example" not in done.stderr, f"{name}: blamed an invariant for a domain miss")
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
 
 
@@ -197,6 +203,26 @@ def set_records(paths: dict[str, Path]) -> str:
     found = refused(broken, "graph.json", "invalid", [])
     need(found["phase"] == "step" and found["cti"] is not None, f"unexpected record: {found}")
     return "set records\tsymbolic member proved, missing key refused"
+
+
+def numeric_choice(paths: dict[str, Path]) -> str:
+    """A range can supply either data or a map key. Only the latter needs a listing."""
+    row = dict(entry=str((HERE / "controls/numeric_choice.spock").relative_to(prove["ROOT"])), adds="-",
+               exclusions="-", constraints="-", states="-", hint="-", options="span=1 drawn=1", each="8")
+    broken = prove["Model"]({**row, "model": "last"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "last", [])
+    need(found["phase"] == "step" and found["lost"] is not None, f"last lamp: {found}")
+    for name in ("address", "setting"):
+        model = prove["Model"]({**row, "model": name}, paths)
+        result = model.attempt()
+        need(result["outcome"] == "safe" and result["audit_roots"] == 1, f"{name}: {result['detail']}")
+        run = json.loads((model.dir / "cert.json").read_text())["step"][2]
+        if name == "address":
+            need(run[0] == 2 and len(run[1]) == 5, "the indexed update must cover all five addresses")
+        else:
+            need(run[0] == 3 and run[1][0] == 7, "the setting should use one symbolic return for all five values")
+    return "numeric choice\tsetting stays symbolic, all addresses checked, final broken address refused"
 
 
 def sequence_frame(paths: dict[str, Path]) -> str:
@@ -302,6 +328,19 @@ def initial_prefix(paths: dict[str, Path]) -> str:
     return "initial_prefix\tall lengths replayed, extra and missing keys refused"
 
 
+def recursive_binding(paths: dict[str, Path]) -> str:
+    """The failed predicate must survive even when another action loops on the induction input."""
+    entry = str((HERE / "controls/recursive_binding.spock").relative_to(prove["ROOT"]))
+    for name in ("cycle", "finite"):
+        model = prove["Model"](dict(entry=entry, model=name, options="-", exclusions="-", constraints="-",
+                                    states="-"), paths)
+        model.graph("graph.json")
+        found = refused(model, "graph.json", name, [])
+        need(found["phase"] == "step" and found["lost"] is not None, f"{name}: {found}")
+        need((found["cti"] is None) == (name == "cycle"), f"{name}: {found}")
+    return "recursive binding\tstep refused twice, concrete witness only for the terminating step"
+
+
 def toggle(paths: dict[str, Path]) -> str:
     """Both values must have a successor. A disabled return cannot witness progress."""
     row = dict(entry=str((HERE / "controls/toggle.spock").relative_to(prove["ROOT"])), adds="-", model="toggle",
@@ -344,13 +383,26 @@ def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     return f"open\t{row['model']} with a commit that waits for nobody: {record['detail']}"
 
 
+def variant_state(paths: dict[str, Path]) -> str:
+    """The last constructor payload is reached on the second step."""
+    row = dict(entry=str((HERE / "controls/variant_state.spock").relative_to(prove["ROOT"])), adds="-",
+               model="variants", exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"variants: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "last_pair"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "last_pair", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"last pair: {found}")
+    return "variants\tall constructors replayed, exclusion of the last pair refused"
+
+
 def state_field(paths: dict[str, Path]) -> str:
     """The writer can stop on a field before there is a branch to diagnose."""
     entry = "spock/specs/btree.spock"
     model = prove["Model"](dict(entry=entry, model="mc", exclusions="-", constraints="-", states="-"), paths)
     model.graph("graph.json")
     done = subprocess.run([paths["writer"], "graph.json", "mc", "graph.json", "mc", "none.json",
-                           "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
+                           "cap=16", "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
                           cwd=model.dir, capture_output=True, text=True, timeout=SOON)
     offset = (prove["ROOT"] / entry).read_bytes().index(b"args: Args")
     expected = f"no skeleton for s.args, field State.args at {entry} byte {offset}"
@@ -372,6 +424,7 @@ def main() -> None:
     lines.append(counters(paths))
     lines.append(slot_values(paths))
     lines.append(set_records(paths))
+    lines.append(numeric_choice(paths))
     lines.append(sequence_frame(paths))
     lines.append(split_assertion(paths))
     lines.append(assertion_retry(paths, "retry_whole", "log=1", ["start", "step", "whole", "start", "step"]))
@@ -382,7 +435,9 @@ def main() -> None:
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(initial_prefix(paths))
+    lines.append(recursive_binding(paths))
     lines.append(toggle(paths))
+    lines.append(variant_state(paths))
     lines.append(state_field(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))

@@ -1,0 +1,43 @@
+// One empty tag, four singleton payloads and sixteen pairs.
+type Digit = 1..=4;
+type Choice = | Blank | Single(Digit) | Pair(Digit, Digit)
+
+struct State {
+    item: Choice,
+}
+
+impl State {
+    action init() -> State {
+        State { item: Blank }
+    }
+
+    action advance(self) -> State {
+        match self.item {
+            Blank => State { item: Single(4) },
+            Single(x) => State { item: Pair(x, x) },
+            Pair(x, y) => State { item: Blank },
+        }
+    }
+
+    fn equal_pair(self) -> Bool {
+        match self.item {
+            Pair(x, y) => x == y,
+            _ => true,
+        }
+    }
+
+    fn avoid_last(self) -> Bool {
+        self.item != Pair(4, 4)
+    }
+}
+
+model variants {
+    init = State::init;
+    next = State::advance;
+    invariants = [State::equal_pair];
+}
+
+model last_pair {
+    ..variants;
+    invariants = [State::avoid_last];
+}

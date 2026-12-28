@@ -108,13 +108,13 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
     smallest of the trees at a depth has `(states + 1) / 2 ^ depth - 1` states. It is split only
-    if that is more than a grain. The table can split the proofs further inside each file. -/
-partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
+    if that is more than the table's grain. The table can split the proofs further inside each file. -/
+partial def depthFor (states ms : Nat) (depth : Nat := 0) (grain : Nat := F0.V11.Fast.grain) : Nat :=
   let seconds := ms.toFloat * rate
   let each := max 2.5 (min 8 (seconds / 48))
   if depth < 10 && seconds / (2 ^ depth).toFloat > each &&
-      (states + 1) / 2 ^ depth - 1 > F0.V11.Fast.grain then
-    depthFor states ms (depth + 1)
+      (states + 1) / 2 ^ depth - 1 > grain then
+    depthFor states ms (depth + 1) grain
   else depth
 
 /-- What a job is about, and what its claim covers. -/
@@ -195,17 +195,29 @@ def sample (s : Subject) (states : Array V) (most : Nat := 40) : IO (Option Nat)
 
 /-- Propose a single table of ways to jointly fair loops. Absence of a
     witness leaves the safety certificate and the original omission intact. -/
-def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
-  let some (_, c) ← Report.standalone scope | return
-  if (← IO.FS.readFile "plain") == "yes" then return
+def continueFairly (scope : Report.Scope) (states : List V) : IO (List (Nat × Nat)) := do
+  let some (_, c) ← Report.standalone scope | return []
+  if (← IO.FS.readFile "plain") == "yes" then return []
   write "continuation.begun" (toJson true)
-  let some space := F0.V11.Search.Linear.spaceOf c states | return
-  let some ways := F0.V11.Search.Linear.waysOf c space | return
+  let some space := F0.V11.Search.Linear.spaceOf c states | return []
+  let some ways := F0.V11.Search.Linear.waysOf c space | return []
   write "continuation.json" (ways.toJson F0.V11.Way.toJson)
+  -- Positions in the closure and lengths for scheduling reductions only.
+  return states.zipIdx.filterMap fun (v, i) => match ways.find v with
+    | some (.loop l) => some (i, l.states.length)
+    | _ => none
 
 /-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
 def slots (depth first count : Nat) : IO Unit := do
-  try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
+  try
+    -- Only the first writer needs the initial states for starts.json.
+    -- The others use the same program and constraints for transitions.
+    -- Bound still checks the source load and Verify checks every start.
+    let c ← if first == 0 then Report.context else do
+      let .ok c := F0.V11.Loads.readCR (fun _ _ => .done [.bool false] false) (← Report.input) (← Report.model)
+        | throw (IO.userError "the model has no meaning")
+      pure { c with base.starts := [] }
+    F0.V11.Hint.writeSlotsOf c depth first count
   catch e => refuse s!"no closure: {e}"
 
 /-- For a failure at a start, partition a large first choice of init. The numbers
@@ -271,8 +283,8 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
   write "cert.json" cert.toJson
   let packet ← s.packet (((s.forking.bind (·.failure)).or (s.chancing.bind (·.failure))).or (cert.failure.map .state)) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
-  if packet.failure.isNone && (route matches .whole | .slots) then
-    continueFairly packet.scope cert.states
+  let loops ← if packet.failure.isNone && (route matches .whole | .slots) then
+    continueFairly packet.scope cert.states else pure []
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
   | .whole =>
@@ -292,10 +304,15 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
-    let depth := depthFor n ms
+    -- A constrained state can have many expensive excluded successors.
+    -- With no other checks sharing its slices, tablec and slicec_each
+    -- can split all the way down to the leaves of the named table.
+    let grain := if (route matches .slotsC) && s.steps.isNone && s.maps.isNone then
+      F0.V11.Fast.perState.batch else F0.V11.Fast.grain
+    let depth := depthFor n ms (grain := grain)
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
-    let more := [("depth",toJson depth)]
+    let more := ("depth", toJson depth) :: if loops.isEmpty then [] else [("loopSizes", toJson loops)]
     if depth > 0 then
       if let some cuts := loadPieces s then
         -- The proof reads the choice from the source graph itself.
@@ -701,11 +718,14 @@ private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
 private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
     (byEnabled : Bool := false) :
     List (Occurrence × Json) :=
-  let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
+  -- Build the concrete space and its layers once, on the first
+  -- property that passes the conjunction bound. Keep failures too.
+  let setup := Thunk.mk fun _ => F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
   holding.filterMap fun j => do
     -- Even a one-state quotient cannot fit an oversized conjunction.
     -- Skip it before constructing truth vectors, without dropping siblings.
     guard (requiredArcs j.form (Thunk.mk fun _ => 1) ≤ arcs)
+    let proof ← setup.get
     let p ← proof j
     guard (p.arcs.length ≤ arcs)
     pure (j.at_, p.toJson)

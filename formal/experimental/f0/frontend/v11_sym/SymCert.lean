@@ -45,7 +45,7 @@ inductive Cert (δ : Type) where
   | move (m : Move) (kids : List (Cert δ))
   /-- One for each branch of `arms`. -/
   | arms (kids : List (Cert δ))
-  /-- One for each element of a domain or candidate for a minimum. -/
+  /-- One for each possible element of a domain or candidate for a minimum. -/
   | any (kids : List (Cert δ))
   /-- One new cell stands for every element of a domain that is known. -/
   | fresh (kid : Cert δ)
@@ -228,6 +228,20 @@ def checkRange (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv
       rec (x.between u v) s n (.cell x.cube.doms.length :: env) a kid))
   | none => false
 
+/-- A choice needs a branch for each possible row, in order. A row
+known to be absent contributes no choice. A fault is never an empty list. -/
+def choiceRows (c : Cube) : Sr → Option (List Item)
+  | .ok r => (r.items c).map fun xs => xs.filter fun
+    | (.lit false, _) => false
+    | _ => true
+  | _ => none
+
+/-- A chosen row is present. A disjunction of bits singles out no one
+cell, so in that case check the branch on the entire original cube. -/
+def Ctx.chosen (x : Ctx) : Bit → Ctx
+  | .cell i => { x with cube := x.cube.fix i (.bool true) }
+  | _ => x
+
 def checkAny (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (d : Core) (a : Act) :
     Cert δ → Bool
   | .fresh kid => match (sev (T .model) x.cube n env d).bind fun r => match values x.cube r with
@@ -241,9 +255,9 @@ def checkAny (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
         zipAll (fun f t => rec ⟨f.cube, []⟩ s n (f.term :: env) a t) k.fams kids)
     | none => false
   | .range kid => checkRange T rec x s n env d a kid
-  | .any kids => match sElements x.cube (sev (T .model) x.cube n env d) with
-    | .ok ss => zipAll (fun e t => rec x s n (e :: env) a t) ss kids
-    | _ => false
+  | .any kids => match choiceRows x.cube (sev (T .model) x.cube n env d) with
+    | some rows => zipAll (fun row t => rec (x.chosen row.1) s n (row.2 :: env) a t) rows kids
+    | none => false
   | _ => false
 
 def Cert.isOff : Cert δ → Bool
@@ -763,6 +777,19 @@ theorem between_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a ki
   simp only [insts, Sv.inst, same_insts same_extend wf.2.1, new] at this
   exact this
 
+theorem valid_chosen {x : Ctx} {g : Bit} {ρ} (v : x.Valid T ρ) (h : g.inst ρ = true) :
+    (x.chosen g).Valid T ρ := by
+  cases g with
+  | cell i =>
+    have e : ρ i = .bool true := by
+      change isYes (ρ i) = true at h
+      cases hval : ρ i <;> rw [hval] at h <;> try contradiction
+      exact congrArg V.bool h
+    have sat := sat_fix (i := i) v.sat
+    rw [e] at sat
+    exact ⟨sat, v.hyps⟩
+  | _ => exact v
+
 theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} (v : x.Valid T ρ)
     (h : checkAny T rec x s n env d a t = true) :
     Good (run (T .model) (n + 1) (env.map (Sv.inst ρ)) (.any d a)) (Post T ρ Q s) := by
@@ -811,16 +838,24 @@ theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} 
     exact this
   · exact between_sound ih v h
   · split at h <;> try contradiction
-    rename_i ss r
-    have d' := elements_agrees v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := d) v.sat)
-    rw [r] at d'
-    change Good (Run.after (elements (eval (T .model) n _ d)) _) _
-    rw [show elements _ = _ from d']
-    refine good_runs fun w hw => ?_
-    rw [insts_map] at hw
-    obtain ⟨e, m, rfl⟩ := List.mem_map.mp hw
-    obtain ⟨t, h⟩ := zipAll_mem h e m
-    exact ih v h
+    rename_i rows r
+    unfold choiceRows at r
+    split at r <;> try contradiction
+    rename_i result ev
+    cases found : result.items x.cube with
+    | none => rw [found] at r; cases r
+    | some xs =>
+      rw [found] at r
+      cases r
+      change Good (Run.after (elements (eval (T .model) n _ d)) _) _
+      rw [sev_ok v.sat ev, items_sound v.sat found]
+      refine good_runs fun w hw => ?_
+      obtain ⟨⟨g, e⟩, mem, on_, rfl⟩ := there_mem.mp hw
+      obtain ⟨t, ht⟩ := zipAll_mem h (g, e) (List.mem_filter.mpr ⟨mem, by
+        cases g with
+        | lit b => cases b <;> first | rfl | contradiction
+        | _ => rfl⟩)
+      exact ih (valid_chosen (g := g) v on_) ht
   · cases h
 
 theorem act_sound (sound : GoalSound T goal Q) {rec : Checker δ} (ih : Checks T Q rec)
