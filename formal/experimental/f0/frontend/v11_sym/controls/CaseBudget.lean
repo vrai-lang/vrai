@@ -276,7 +276,33 @@ private def sharedGuard (j : Job) : IO Unit := do
 -- Matching selectors on a wide state must reduce without inspecting its domains.
 example (c : Cube) : sameBits c [.cell 8, .cell 127] [.cell 8, .cell 127] = true := rfl
 
+-- Only the selected element needs its membership bit reduced. The
+-- disjunction guarding the other element can be arbitrarily large.
+private def membership (n : Nat) : IO Nat := do
+  let last := V.int (Int.ofNat (n - 1))
+  let choices : Cube := ⟨.fin [.bool false, .bool true] :: .fin [.int (-1), last] ::
+    (List.range n).map (fun i => .mark 1 [.int (Int.ofNat i)]), []⟩
+  let c := choices.fix 1 (.int (-1))
+  let flags := (List.range n).map (· + 2)
+  let a := Sv.pick [.cell 0, .any flags] [.val (.int 4), .val (.int 9)]
+  let before ← IO.getNumHeartbeats
+  let .ok (.cell 0) := sMem c [.val (.int 4), a] | throw (.userError "lost the symbolic member")
+  let cost := (← IO.getNumHeartbeats) - before
+  let .ok (.val (.bool false)) := sMem c [.val (.int 9), a] | throw (.userError "missed an absent member")
+  let .ok (.val (.bool true)) := sMem (choices.fix 1 last) [.val (.int 9), a]
+    | throw (.userError "missed a membership mark")
+  let .ok (.val (.bool false)) := sMem c [.val (.int 3), a] | throw (.userError "invented a key")
+  -- A second occurrence could make the first answer wrong.
+  let repeated := Sv.pick [.cell 0, .lit true] [.val (.int 4), .val (.int 4)]
+  let .need _ := sMem c [.val (.int 4), repeated] | throw (.userError "ignored a duplicate key")
+  return cost
+
 def main : IO Unit := do
+  let _ ← membership 1
+  let short ← membership 2
+  let long ← membership 512
+  unless long < 2 * short do
+    throw (.userError s!"an unrelated membership bit cost {long} vs {short} heartbeats")
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
   let ev := fun n => sev c.base.prog cube n [.cell 0]

@@ -478,16 +478,46 @@ def Sv.memberOf (c : Cube) (x a : Sv) : Option Sv :=
     | _ => none
   | _ => none
 
+/-- For a single membership query, check the full ordered key list but
+resolve only the bit of the requested key. -/
+def Sv.memberBit (c : Cube) (u : V) (s : Sv) : Option Bit :=
+  match s.head c with
+  | .pick gs xs => do
+    let us ← knowns c xs
+    guard (ascends us)
+    return (bitOf u gs us).now c
+  | _ => (s.setOf c).map fun (gs, us) => bitOf u gs us
+
+private theorem bitOf_now (c : Cube) (u : V) : ∀ gs us,
+    (bitOf u gs us).now c = bitOf u (gs.map (Bit.now c)) us
+  | [], _ | _ :: _, [] => rfl
+  | g :: gs, w :: ws => by
+    simp only [List.map_cons, bitOf]
+    split
+    · rfl
+    · exact bitOf_now c u gs ws
+
+theorem memberBit_eq (c : Cube) (u : V) (s : Sv) :
+    s.memberBit c u = (s.setOf c).map fun (gs, us) => bitOf u gs us := by
+  unfold Sv.memberBit
+  split
+  · rename_i gs xs e
+    simp only [Sv.setOf, Sv.bits, e]
+    cases knowns c xs with
+    | none => rfl
+    | some us =>
+      cases h : ascends us <;> simp [guard, h, bitOf_now]
+  · rfl
+
 def sMem (c : Cube) : List Sv → Sr
   | [x, a] => match x.memberOf c a with
     | some s => .ok s
     | none => match a.elems c with
       | some ss => (anySame (c.same sameDepth x) ss).bind fun b => .ok (bool b)
-      | none => match x.known c, a.setOf c with
-        | some u, some (gs, us) => match bitOf u gs us with
-          | .any is => Bit.ask c (.any is)
-          | b => if b.boolean c then .ok b.sv else gen c .mem [x, a]
-        | _, _ => gen c .mem [x, a]
+      | none => match (x.known c).bind (fun u => a.memberBit c u) with
+        | some (.any is) => Bit.ask c (.any is)
+        | some b => if b.boolean c then .ok b.sv else gen c .mem [x, a]
+        | none => gen c .mem [x, a]
   | ss => gen c .mem ss
 
 /-! ### Elements that may be there

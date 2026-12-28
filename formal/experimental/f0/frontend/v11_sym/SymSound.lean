@@ -1058,17 +1058,26 @@ theorem mem_agrees {ss} (sat : c.Sat ρ) :
       | ok b => rw [k] at h; exact congrArg Res.ok (bool_ext h.symm)
       | fault => rw [k] at h; exact h.elim
       | need => trivial
-    · split
-      · rename_i u gs us hx ha
-        obtain ⟨ea, ua⟩ := setOf_sound sat ha
-        split
-        · exact ask_agrees
-        · split
-          · rename_i ok
-            simp only [insts, known_sound sat hx, ea, apply, opTwo, Agrees, bit_sv sat ok]
-            exact congrArg (fun b => Res.ok (V.bool b)) (bool_ext (mem_iff.trans (bitOf_sound ua)))
-          · exact gen_agrees sat
-      · exact gen_agrees sat
+    · simp only [memberBit_eq]
+      cases hx : x.known c with
+      | none => exact gen_agrees sat
+      | some u =>
+        cases ha : a.setOf c with
+        | none => exact gen_agrees sat
+        | some pair =>
+          obtain ⟨gs, us⟩ := pair
+          obtain ⟨ea, ua⟩ := setOf_sound sat ha
+          simp only [Option.bind_some, Option.map_some]
+          split
+          · exact ask_agrees
+          · rename_i b _ eq
+            cases eq
+            split
+            · rename_i ok
+              simp only [insts, known_sound sat hx, ea, apply, opTwo, Agrees, bit_sv sat ok]
+              exact congrArg (fun b => Res.ok (V.bool b)) (bool_ext (mem_iff.trans (bitOf_sound ua)))
+            · exact gen_agrees sat
+          · contradiction
   · exact gen_agrees sat
 
 /-! ### Elements that may be there -/
