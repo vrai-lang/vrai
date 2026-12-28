@@ -1495,9 +1495,16 @@ run_cmd do
         entry = lambda position, index, spec, name: dict(  # noqa: E731
             position=position, index=index, spec=[spec], map=["State", name], standing="selected", open=False)
         specs = "spock/specs"
-        assert run(PETERSON, "two_procs", "verified-full") == dict(
-            status="verified-full", engine="finite", semantics="v1.1",
-            refinements=[entry(3, 0, f"{specs}/lock.spock#main", "as_lock")])
+        # The proposer goes first and can prove this request by induction, from invariants that it found itself. The
+        # finite route still has to replay it, with the same request decided.
+        locked = [entry(3, 0, f"{specs}/lock.spock#main", "as_lock")]
+        proved = run(PETERSON, "two_procs", "verified-full", keep_receipt=True)
+        receipt = proved.pop("receipt")
+        assert (receipt["statement"], receipt["invariants"]) == ("RefineStatementV11.Claim", "proposed"), receipt
+        assert proved == dict(status="verified-full", engine="induction", semantics="v1.1", refinements=locked), proved
+        replayed = self.finite(self.sent(PETERSON, "two_procs"))
+        assert (replayed["status"], replayed["engine"], replayed["refinements"]) == ("verified-full", "finite", locked), \
+            replayed
         assert run(LOCKED, "two_threads", "verified-full")["refinements"] == [
             entry(2, 0, f"{specs}/increment_abstract.spock#main", "as_abstract"),
             entry(2, 1, f"{specs}/increment_racy.spock#main", "as_racy")]
@@ -2504,9 +2511,16 @@ print(json.dumps(result))
         twice = run(FAIRNESS, "twice", "refuted", CONSENT)
         assert twice["failure"] == broken(3, 1) and twice["scope"]["omitted"] == OPEN, twice
         assert twice["temporal"]["properties"] == judged(False, True, False), twice
+        # `bound` has a binder around its temporal operator, which only the behavior reading expands. So the whole request
+        # goes by that reading: the two about steps stay open, and both others are judged.
         some = run(FAIRNESS, "pending", "verified-projected", CONSENT)
-        assert some["scope"]["omitted"] == OPEN and [e["open"] for e in some["temporal"]["properties"]] == [True] * 3 + [False]
-        assert all("unsupported" in e["standing"] for e in some["temporal"]["properties"][:3]), some
+        assert self.stated[FAIRNESS, "pending"] == "BehaviorStatementV11.Claim", some
+        assert some["scope"]["omitted"] == OPEN and "temporal" not in some, some
+        listed = some["behavior"]["properties"]
+        assert [(e["position"], e["index"], e["open"]) for e in listed] == [
+            (3, 0, True), (3, 1, True), (3, 2, False), (3, 3, False)], some
+        assert all("unsupported" in e["standing"] for e in listed[:2]), some
+        assert [e["standing"] for e in listed[2:]] == ["selected"] * 2, some
         # A fair refinement that fails decides that request alone. The property stays open with the fairness.
         fair = run(FAIRNESS, "refines_fair", "refuted", CONSENT)
         assert fair["failure"] == {"fairnessFalse": dict(position=5, index=0, clause=0)} and fair["states"] == 3, fair
