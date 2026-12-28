@@ -2536,6 +2536,31 @@ def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || 
 def unqualified (x : String) : String :=
   String.ofList (x.toList.reverse.takeWhile fun c => c != '#' && c != ':').reverse
 
+/-- Of each declaration, its name and, for a variant, the names of its constructors. -/
+def constructorsOf (ds : List (String × Decl)) : List (String × Option (List String)) :=
+  ds.map fun (name, d) => (name, match d with | .variant cs => some (cs.map (·.name.text)) | _ => none)
+
+/-- A linker gives the declarations of another file qualified names and leaves a built-in name as written. Does one of
+them take such a name, or does the entry take one over beside them? Model atoms are names of the entry, which no
+linker renames, so they play no part. -/
+def linkedReserved (env : Env) (consts : List String) (ownRational : Bool) : Bool :=
+  let decls := constructorsOf env.decls
+  let aliases := env.aliases.map (·.1)
+  let names := decls.map (·.1) ++ aliases ++ env.genericAliases.map (·.1)
+  let callables := env.funcs ++ env.acts
+  let ctors := decls.flatMap fun d => d.2.getD []
+  let free := callables.filterMap fun c => if c.owner == "" then some c.item.name.text else none
+  let width := fun (d : String × Option (List String)) => d.2.isSome && (fixedWidth d.1).isSome
+  let types := (decls.filter (!width ·)).map (·.1) ++ aliases.filter (· != "Char")
+  -- A use of such a name, as written, would read as the built-in one.
+  names.any (fun x => qualified x && builtinTypes.contains (unqualified x)) ||
+    (ctors ++ free ++ consts).any (fun x => qualified x && builtinNames.contains (unqualified x)) ||
+    -- Nor can the reader tell which file a use means where the entry itself takes the name over.
+    (names ++ consts ++ callables.flatMap fun c => [c.owner, c.item.name.text]).any qualified &&
+      (types.contains "Result" || aliases.contains "Char" || ownRational || decls.any width ||
+        types.any (fun t => t == "Some" || t == "None") ||
+        ctors.any (fun x => x == "Ok" || x == "Err" || x == "Some" || x == "None"))
+
 /-- Reject collisions with built-in names unless the reader can distinguish their uses.
 
 A source type named `Result` shadows the built-in type, including at uses with type arguments.
@@ -2544,10 +2569,7 @@ A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its
 a declared type owns its namespace. A local `Char` alias leaves character and string literals
 unchanged. A local `Rational` names a record in annotations and qualified calls. Integer
 conversions still produce built-in rationals. The reader refuses a built-in `Result` beside
-a source's own result constructors.
-
-A linker gives the declarations of another file qualified names and leaves a built-in name as written.
-So no file can declare a built-in name beside another, and no entry can take one over for itself. -/
+a source's own result constructors. With a second file, `linkedReserved` refuses more. -/
 def unreserved (env : Env) (consts : List String) : M Env := do
   let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)
@@ -2567,22 +2589,8 @@ def unreserved (env : Env) (consts : List String) : M Env := do
   let types := checked ++ (env.aliases.map (·.1)).filter (· != "Char")
   if env.genericAliases.any (fun (name, _) => builtinTypes.contains name) ||
       types.any (fun t => builtinTypes.contains t && t != "Result" && !(ownRational && t == "Rational"))
-      || (ctors ++ free ++ consts).any builtinNames.contains then
-    throw (.frame "reserved name")
-  -- The check above sees no qualified name. A use of that name, as written, would read as the built-in one.
-  let allTypes := env.decls.map (·.1) ++ env.aliases.map (·.1) ++ env.genericAliases.map (·.1)
-  if allTypes.any (fun x => qualified x && builtinTypes.contains (unqualified x)) ||
-      (variants ++ atoms ++ free ++ consts).any (fun x => qualified x && builtinNames.contains (unqualified x)) then
-    throw (.frame "reserved name")
-  -- Nor can the reader tell which file a use means where the entry itself takes the name over.
-  let linked := (allTypes ++ consts ++ (env.funcs ++ env.acts).flatMap fun c => [c.owner, c.item.name.text]).any
-    qualified
-  let fixedVariant := env.decls.any fun (name, d) => match d with
-    | .variant _ => (fixedWidth name).isSome
-    | _ => false
-  if linked && (types.contains "Result" || (env.aliases.map (·.1)).contains "Char" || ownRational || fixedVariant ||
-      types.any (fun t => t == "Some" || t == "None") ||
-      variants.any (fun x => resultCtor x || x == "Some" || x == "None")) then
+      || (ctors ++ free ++ consts).any builtinNames.contains
+      || linkedReserved env consts ownRational then
     throw (.frame "reserved name")
   pure { env with
     ownResult := types.contains "Result" || variants.any resultCtor
