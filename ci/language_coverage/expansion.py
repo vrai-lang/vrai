@@ -31,6 +31,12 @@ def probability(model: str, witness: str) -> Exercise:
 
 
 CANDIDATES = {
+    "method.seq.all": Exercise("sequence_functions", "small_entries", "State::small_entries",
+        "Every entry is small at 0 and 1. At 2 the second entry breaks the bound."),
+    "method.seq.any": Exercise("sequence_functions", "has_small", "State::has_small",
+        "Only the second entry can witness the bound. At 2 neither entry does."),
+    "method.seq.map": Exercise("sequence_functions", "increment_entries", "State::increment_entries",
+        "The second increment gives 1 or 2 on the toggle and 3 on the jump."),
     "BranchFormula.And": branch("both", "The detour reaches both 2 and 1. The toggle reaches only 1."),
     "BranchFormula.Implies": branch("implies_goal", "At 0 the premise holds. The first change must reach 1, but the detour goes to 2 first."),
     "BranchFormula.Not": branch("avoids", "The toggle excludes 2. The jump reaches the forbidden state."),
@@ -100,6 +106,7 @@ def files(entry):
 
 # Bind the reachability arguments to the reviewed fixture bytes, including imports.
 SOURCES = {
+    "ci/language_coverage/sequence_functions.spock": "e144da7f676c4a1192acaaa30112856a648bc36d524ccbaac5738aa08283d4db",
     "ci/language_pairs/first/bound.spock": "aabb30dc986ab250ce97c254d6ce76b79874e2b42ab6fa620c052a538a0e6656",
     "ci/language_pairs/first/fair_ref.spock": "c72a1e2e4bf7d864039c2ceb0e4883e78c71a95c62858173affaea04eafdda22",
     "ci/language_pairs/first/target.spock": "3c9f9464b990e22da043ca5fa192a64656920bf4bd8a4c5df825d84dbe53223f",

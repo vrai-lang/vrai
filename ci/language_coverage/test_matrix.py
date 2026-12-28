@@ -189,6 +189,8 @@ class Refresh(unittest.TestCase):
         self.assertEqual(ALL.keys(), BASELINE.keys() | CANDIDATES.keys())
         self.assertEqual(affected([str(PAIRS / "middle/receipt_checks.py")]), list(ALL))
         self.assertEqual(affected([str(PAIRS / "first/target.spock")]), ["refinement.fair"])
+        self.assertCountEqual(affected([str(HERE / "sequence_functions.spock")]),
+                              ["method.seq.all", "method.seq.any", "method.seq.map"])
         self.assertCountEqual(affected([str(PAIRS / "last/schedule.spock")]),
                               ["setting.fairness", "fairness.changes", "fairness.strong"])
         self.assertCountEqual(affected([str(PAIRS / "last/paths.spock")]),
