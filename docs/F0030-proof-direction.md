@@ -34,7 +34,29 @@ already proves safety for every positive count on Pipeline.
   excluded starts, boundary successors and changing steps as applicable.
   [Liveness](research/temporal-obligations.md) uses admitted paths plus stuttering,
   raw enabledness and actual admitted pairs. Require an admitted start and
-  fair extensions from every reachable state for a positive. Retain constrained scope.
+  fair extensions from every reachable state for positive linear-time claims
+  and standalone fairness. Retain constrained scope.
+* **Root fair reachability (approved 28 Dec 2026).** For one
+  `possibly_fair(P)`, optionally under `within(k)`, require a nonempty
+  set of starts, safety and defined predicate and fairness checks throughout
+  the reachable states. Each start needs its own infinite fair run through
+  a hit of P. Count state changes only up to that hit. Refutation requires
+  proving that some start has no such run. A failed search leaves the
+  question open, as do mixed or nested questions on this route.
+
+  In [fair recovery](../spock/specs/fair_recovery.spock), the run
+  0 → 2 → 3 then stutters fairly. The bound of one ends at 2.
+  Reaching 1 cannot establish fair parking because acknowledgement stays
+  enabled there and the run cannot take it. Neither a bound of zero for
+  repair nor a second start trapped at 1 permits the first witness.
+
+  The experimental driver replays [FairReach.Claim](../formal/experimental/f0/frontend/v11_branch/symbolic/FairReach.lean)
+  under [FairReachStatementV11.Claim](../formal/experimental/f0/frontend/statement_v11/FairReachStatementV11.lean).
+  The audited receipt binds the request including graph and model, the
+  property occurrence, bound, ordered fairness strengths, verdict and
+  settings. It discharges only that property and its use of fairness.
+  An omitted `expect` stays visible and requires projection consent.
+  The side report earns no credit. Count nothing until review clears.
 * Enable `experimental-ghost-carriers` only in the experimental build.
 * **Finite source replay** normally defaults to 10,000 distinct states.
   For standalone fairness on a plain state model, the experimental driver

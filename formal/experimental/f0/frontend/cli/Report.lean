@@ -14,6 +14,7 @@ import RankingStatementV11
 import SpecRankStatementV11
 import ProgressStatementV11
 import RecurrenceStatementV11
+import FairReachStatementV11
 import ExcludedStatementV11
 import OmissionStatementV11
 import InductiveStatementV11
@@ -424,7 +425,7 @@ instance : ToJson Imports where
     each. -/
 inductive Statement where
   | assumptions | source | step | refine | temporal | past | branch | prob | confined | fairRefine | behavior | compose | imports
-  | placedBehavior | orbit | ranking | specRank | progress | recurrence | excluded
+  | placedBehavior | orbit | ranking | specRank | progress | recurrence | fairReach | excluded
   deriving BEq
 
 /-- The claim, by its name in Lean. -/
@@ -446,6 +447,7 @@ def Statement.claim : Statement → Name
   | .orbit => ``OrbitStatementV11.Claim
   | .ranking => ``RankingStatementV11.Claim
   | .specRank => ``SpecRankStatementV11.Claim
+  | .fairReach => ``FairReachStatementV11.Claim
   | .excluded => ``ExcludedStatementV11.Claim
   | .recurrence => ``RecurrenceStatementV11.Claim
   | .progress => ``ProgressStatementV11.Claim
@@ -454,17 +456,17 @@ def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
   [.assumptions, .source, .step, .refine, .temporal, .past, .branch, .prob, .confined, .fairRefine, .behavior, .compose,
-    .imports, .placedBehavior, .orbit, .ranking, .specRank, .progress, .recurrence, .excluded]
+    .imports, .placedBehavior, .orbit, .ranking, .specRank, .progress, .recurrence, .fairReach, .excluded]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
   | steps | refinements | temporal | past | branching | chances | confined | fair | behavior | handlers | generics | imports | symmetry
-  | ranking | specRank | progress | recurrence | excluded
+  | ranking | specRank | progress | recurrence | fairReach | excluded
   deriving BEq
 
 def Part.all : List Part :=
   [.steps, .refinements, .temporal, .past, .branching, .chances, .confined, .fair, .behavior, .handlers, .generics,
-    .imports, .symmetry, .ranking, .specRank, .progress, .recurrence, .excluded]
+    .imports, .symmetry, .ranking, .specRank, .progress, .recurrence, .fairReach, .excluded]
 
 def Part.name : Part → String
   | .steps => "step_properties"
@@ -482,6 +484,7 @@ def Part.name : Part → String
   | .symmetry => "symmetry"
   | .ranking => "ranking"
   | .specRank => "spec_rank"
+  | .fairReach => "fair_reach"
   | .excluded => "excluded_successor"
   | .recurrence => "conditional_recurrence"
   | .progress => "progress"
@@ -514,6 +517,7 @@ def Statement.shape : Statement → Shape
   | .orbit => ⟨[[.symmetry]],[]⟩
   | .ranking => ⟨[[.ranking]],[]⟩
   | .specRank => ⟨[[.specRank]],[]⟩
+  | .fairReach => ⟨[[.fairReach]],[]⟩
   | .excluded => ⟨[[.excluded]],[]⟩
   | .recurrence => ⟨[[.recurrence], [.confined]],[]⟩
   | .progress => ⟨[[.progress]],[.steps]⟩
@@ -1531,6 +1535,12 @@ elab "inductiveListing%" : term => do
 /-- Check each constrained state with the same context as the subject. -/
 elab "slicec_each " path:str at_:str : command =>
   F0.V11.Fast.perState.slice path.getString at_.getString (some context)
+
+elab "slicec_quarter " path:str at_:str i:num : command =>
+  F0.V11.Fast.perState.slice path.getString at_.getString (some context) (pass := .quarter i.getNat)
+
+elab "slicec_join " path:str at_:str : command =>
+  F0.V11.Fast.perState.slice path.getString at_.getString (some context) (pass := .join)
 
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base

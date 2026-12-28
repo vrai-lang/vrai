@@ -507,7 +507,8 @@ class Exercise:
         scope = dict(omitted=[["fairness", 3], ["properties", 4], ["expect", 5]], constraints=[], pending=[])
         denied = run(FAIR, "unfair_parking", "unverified")
         assert denied["reason"].startswith(CONSENT_REQUIRED) and denied["scope"] == scope
-        assert run(FAIR, "unfair_parking", "verified-projected", CONSENT)["scope"] == scope
+        parking = run(FAIR, "unfair_parking", "refuted", CONSENT)
+        assert parking["scope"] == dict(scope, omitted=[["expect", 5]]), parking
         demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo", "verified-full")
         assert "scope" not in demo and said_of(demo) == ["fair"], demo
         assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
@@ -874,11 +875,19 @@ class Exercise:
         check.compile_module(self.lean, self.lib, job, "Deep")
         deep = json.loads((job / "plan.json").read_text())
         assert deep["depth"] == 6, deep
-        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
         (job / "cert.json").read_text()
         check.prove(self.lean, self.lib, job, inputs)
         inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
         assert inspect()["status"] == "verified-full-constrained"
+        # The first half has no excluded successor, even at the separator.
+        # The slice still proves closure, without compiling empty action blocks.
+        parts = sorted(p.stem for p in job.glob("Part0*.olean"))
+        assert parts == ["Part0"], parts
+        first = json.loads((job / "slots_0.json").read_bytes())
+        assert first["after"], first
+        (job / "missing.json").write_text(json.dumps(dict(first, after=[])))
+        self.recompiled("missing in-table separator target", job, "Part0", "slots_0.json", "missing.json", "(kernel)")
         (job / "audited.json").unlink()
         hints = json.loads((job / "slots_1.json").read_text())
         assert hints["slots"][-1] == [0] and hints["slots"][0] != [0], hints
@@ -910,18 +919,19 @@ class Exercise:
 
         # Both ends of a large choice give a step, even though the last
         # target is outside the table. A prefix alone cannot close the proof.
-        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..129 {{
-            require i == 0 || i == 7 || i == 128;
-            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 71 }} }}
+        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..131 {{
+            require i == 0 || i == 7 || i == 130;
+            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 69 }} }}
         }}""").replace("<= 8", "<= 70").format(bound="self.credit <= 199")
         (self.home / "wide.spock").write_text(wide.replace(
             "deadlock = false;", "constraints = [State::low];deadlock = false;"))
         job, inputs = self.job("wide-slots", "wide.spock", "counter", self.home)
         plan = json.loads((job / "plan.json").read_text())
         assert plan["route"] == "slotsC" and plan["states"] == 64, plan
-        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full-constrained"
+        self.recompiled("missing last action block", job, "Part0", "import Part0bb\n", "", "unknown constant")
         path = job / "slots_0.json"
         hints = json.loads(path.read_text())
         assert len(hints["slots"][0]) == 3 and hints["slots"][0][1:] == [0, 0]
@@ -2021,6 +2031,24 @@ model counter {
                       self.lean, self.lib, valid, "Part0")
         assert "(kernel)" in (valid / "Part0.log").read_text()
 
+        # When even one command is expensive, both the middle row and
+        # the original separator still have to pass the step checks.
+        split, inputs = self.job("split-targets", "targets.spock", "counter", self.home)
+        (split / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
+        check.prove(self.lean, self.lib, split, inputs)
+        assert check.inspect_job(self.lean, self.lib, split, inputs)["status"] == "verified-full"
+        slots = split / "slots_0.json"
+        original = slots.read_bytes()
+        for name, module in (("middle", "Part0a"), ("separator", "Part0b")):
+            hints = json.loads(original)
+            row = hints["slots"][hints["count"] // 2] if name == "middle" else hints["after"]
+            row.pop()
+            slots.write_text(json.dumps(hints))
+            (split / f"{module}.olean").unlink()
+            self.rejected(f"missing {name} target", f"{module} failed", check.compile_module,
+                          self.lean, self.lib, split, module)
+            assert "(kernel)" in (split / f"{module}.log").read_text()
+
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
         job, inputs = self.job("step-slices", BARRIER, "six")
@@ -2163,7 +2191,7 @@ print(json.dumps(result))
         self.tampered("the receipt of another request", f"result = {good!r}", "stale receipt", LOST, "one_proc")
         # More than what is proved. Each of these has the receipt of this very request, and of a true statement.
         full = "result = dict(result, status='verified-full'); [result.pop(k, None) for k in ('scope', 'failure', 'states')]"
-        for path, model, why in [(FAIR, "unfair_parking", "fairness scope drift"),
+        for path, model, why in [(FAIR, "unfair_parking", "fair reachability scope drift"),
                                  (LOST, "two_procs", "engine disagrees: it found a violation"),
                                  (FRAMES, "bounded_telemetry", "constraint drift"),
                                  (MUSEUM, "open_door", "symmetry drift")]:
@@ -2542,11 +2570,11 @@ print(json.dumps(result))
             found = run(FAIRNESS, model, "verified-full")
             assert "temporal" not in found and found["behavior"]["views"] == views, found
             assert [e["open"] for e in found["behavior"]["properties"]] == [False], found
-        # Fair ticks and all twelve visits are checked together. A path query stays pending.
+        # Fair ticks and all twelve visits are checked together. A root fair path has its own claim.
         clock = run("spock/specs/hour_clock.spock", "live", "verified-full")
         assert [e["open"] for e in clock["behavior"]["properties"]] == [False, False], clock
-        left = run(FAIR, "fair", "verified-projected", CONSENT)
-        assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
+        reach = run(FAIR, "fair", "verified-full")
+        assert "temporal" not in reach and reach["fair_reach"]["holds"], reach
         # A state, a step and a request that fail come first.
         for model, failure in [("invariant_first", SLOT), ("step_first", STEP_SLOT), ("refinement_first", failing("Step", 5))]:
             first = run(FAIRNESS, model, "refuted", CONSENT)
@@ -3394,11 +3422,15 @@ print(json.dumps(result))
             first = run(self.mutate(f"{name}.spock", BESIDE, (old, new)), "all_three", "refuted", CONSENT, cwd=home)
             assert "branching" not in first and first[block]["properties"][2]["open"], first
 
-        # No credit for a form that has no meaning here.
+        # With no clauses a fair path still needs a witness. Nested requests stay open.
         for name, form in [("fair", "possibly_fair(State::parked)"), ("bounded_fair", "within(1) { possibly_fair(State::parked) }"),
                            ("inner_fair", "possibly(possibly_fair(State::parked))")]:
-            left = run(self.mutate(f"{name}_way.spock", FAIR, (park, "{ " + form + " }")), "ordinary", "verified-projected",
-                       CONSENT, cwd=home)
+            source = self.mutate(f"{name}_way.spock", FAIR, (park, "{ " + form + " }"))
+            if name != "inner_fair":
+                reach = run(source, "ordinary", "verified-full", cwd=home)
+                assert reach["fair_reach"]["strong"] == [], reach
+                continue
+            left = run(source, "ordinary", "verified-projected", CONSENT, cwd=home)
             assert not {"branching", "past", "temporal"} & left.keys(), left
             assert [k for k, _ in left["scope"]["omitted"]] == ["properties"], left
 

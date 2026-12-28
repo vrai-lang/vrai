@@ -54,7 +54,18 @@ def controls(cases: dict) -> None:
         if "scope" in result:
             reject(lambda r, a: r["scope"].update(omitted=[["properties", 2]]), "omitted setting")
         if result.get("scope", {}).get("constraints"):
-            reject(lambda r, a: r["scope"].update(constraints=[[r["scope"]["constraints"][0][0], 2]]), "wrong constraint position")
+            name, position = result["scope"]["constraints"][0]
+            wrong = 3 if position == 2 else 2
+            reject(lambda r, a: r["scope"].update(constraints=[[name, wrong]]), "wrong constraint position")
+        if "handlers" in result:
+            reject(lambda r, a: r["handlers"][0].update(handler="Other"), "wrong handler")
+        if "generated" in result.get("generics", {}):
+            reject(lambda r, a: r["generics"].update(generated=[]), "missing callback")
+        if "symmetry" in result:
+            reject(lambda r, a: r["symmetry"].update(position=0), "wrong symmetry setting")
+        if len(case["attempts"]) > 1 and case["attempts"][-2]["status"] == "verified-projected":
+            reject(lambda r, a: a.pop(), "projection without final proof")
+            reject(lambda r, a: a[-2].update(reason="-"), "unexplained projection")
         if "assumptions" in result:
             reject(lambda r, a: r["assumptions"][0].update(position=2), "wrong assumption")
         for part in ("hidden", "inductive", "step_properties"):
@@ -64,12 +75,12 @@ def controls(cases: dict) -> None:
             reject(lambda r, a: r["behavior"].update(fairness=[]), "missing fairness instance")
         if "fair" in result and args[2]:
             reject(lambda r, a: r["failure"]["fairnessFalse"].update(clause=1), "wrong fairness clause")
-        for part in ("branching", "chances", "behavior", "temporal"):
+        for part in ("branching", "chances", "behavior", "temporal", "confined"):
             if part in result:
                 reject(lambda r, a: r[part]["properties"][0].update(index=1), "wrong occurrence")
                 reject(lambda r, a: r[part]["properties"][0].update(open=True), "open occurrence")
                 reject(lambda r, a: r[part]["properties"][0].update(asks="past"), "wrong operator")
-        for part in ("behavior", "fair", "temporal"):
+        for part in ("behavior", "fair", "temporal", "confined"):
             if "lasso" in result.get(part, {}):
                 reject(lambda r, a: r[part]["lasso"].update(back=1), "changed back edge")
         for _, (_, other, _), donor in observations:

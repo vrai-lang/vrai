@@ -55,6 +55,7 @@ GROUPS = (
                "V11OrbitSearch V11Ranking"),
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
+    ("../v11_branch/symbolic", "BranchInduct FairReach FairReachCert FairReachSearch"),
     ("../v11", "ExcludedCert"),
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_recurrence", "V11Recurrence V11RecurrenceCert RecurrenceEvidence V11RecurrenceQuote"),
@@ -62,7 +63,8 @@ GROUPS = (
     ("../v11_within_rank", "WithinRank"),
     ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 ExcludedStatementV11 "
+                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 FairReachStatementV11 "
+                         "ExcludedStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
@@ -91,6 +93,7 @@ MANIFESTS = {
     "ComposeStatementV11.Claim": "p1_compose.json",
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
+    "FairReachStatementV11.Claim": "p1_fair_reach.json",
     "ExcludedStatementV11.Claim": "p1_excluded_successor.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
     "SpecRankStatementV11.Claim": "p1_spec_rank.json",
@@ -1467,7 +1470,8 @@ def loop_proofs(plan: dict) -> tuple[dict[str, str], set[str]]:
     return proofs, restored
 
 
-def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
+def slices(plan: dict, batches: dict[str, list[str]],
+           quarters: dict[str, str] | None = None) -> dict[str, tuple[set[str], str]]:
     """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
@@ -1498,9 +1502,13 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     def ready(name: str) -> str:
         return f"full_{name}" if name in restored else name
 
+    # A listed slice can still exceed a process budget after all commands
+    # have been separated. Its per-state table names both children too.
+    split_listed = (depth > 0 and verb == "refineslice listed" and plan["states"] >= 2 * len(paths)
+                    and plan["ms"] * KERNEL_RATE > len(paths) * JOB_SECONDS / 2)
     joins = "".join(f"theorem {'combined' if along and not at else 'c_' + at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node {ready('c_' + at + '0')} {ready('s_' + at)} {ready('c_' + at + '1')}\n"
-                    for d in reversed(range(depth)) for at in turns(d))
+                    for d in reversed(range(depth + int(split_listed))) for at in turns(d))
     if along:
         joint = (joins + "theorem c_ : Fast.Joint.Covered false mapped t_ t_ := combined.1\n"
                  + f"theorem {along.each}_ : EachState {along.predicate} t_ := combined.2\n")
@@ -1574,17 +1582,40 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     # A slice that also checks a product is not combined either: a module of several
     # can pass the CPU limit of a process, and all of its work is then done again.
     width = 1 if along else min(4, max(1, len(paths) // max(4, count)))
+    # Even a single state can exceed a process budget. When the estimated
+    # mean leaves less than half the budget for variation, divide wide choices.
+    divide = verb == "slicec_each" and plan["ms"] * KERNEL_RATE > len(paths) * JOB_SECONDS / 2
     parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
+        if split_listed:
+            for at in paths[a:b]:
+                for suffix, side in (("a", "Left"), ("b", "Right")):
+                    part = f"Part{at}{suffix}"
+                    parts.add(part)
+                    modules[part] = ({data, f"Slots{i}"}, f'{verb}{side} "slots_{at}.json" "{at}"\n')
+            continue
         for start in range(a, b, width):
             part = f"Part{paths[start]}"
             parts.add(part)
+            needs = {data, f"Slots{i}"}
+            if divide:
+                at = paths[start]  # constrained slices always have width one
+                args = f'"slots_{at}.json" "{at}"'
+                # Use the existing names for a twice-split part, so a
+                # failed child remains a replay failure on this slice.
+                choices = [part + suffix for suffix in ("aa", "ab", "ba", "bb")]
+                for q, child in enumerate(choices):
+                    if quarters is not None:
+                        quarters[child] = f"slots_{at}.json"
+                    modules[child] = (needs, f"slicec_quarter {args} {q}\n")
+                modules[part] = (needs.union(choices), f"slicec_join {args}\n" + steady(at))
+                continue
             commands = []
             for at in paths[start:min(start + width, b)]:
                 command = "sliceWith aside" if at in loops else verb
                 commands.append(f'{command} "slots_{at}.json" "{at}"\n' + steady(at) + loops.get(at, ""))
-            modules[part] = ({data, f"Slots{i}"}, "".join(commands))
+            modules[part] = (needs, "".join(commands))
             if len(commands) > 1:
                 batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
@@ -2150,6 +2181,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         opened, workers = "", SMALL
         part_claims: dict[str, list[SymbolicClaim]] = {}
         slot_batches: dict[str, list[str]] = {}
+        quarters: dict[str, str] = {}
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
             evidence = json.loads(inputs["key.json"])["proof"]
@@ -2188,7 +2220,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             # so halve concurrency to stay well below the process-group memory limit.
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", max(1, HEAVY // 2)
         else:
-            modules = (slices(plan, slot_batches) if plan["route"].startswith("slots") else
+            modules = (slices(plan, slot_batches, quarters) if plan["route"].startswith("slots") else
                        edge(plan) if plan["route"] == "edge" else
                        failed_map(plan) if plan["route"] == "map" else
                        failed_property(plan) if plan["route"] == "lasso" else
@@ -2210,7 +2242,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
         # A property join can also import batches. Render each such consumer
         # only after the scheduler knows which child modules succeeded.
         batches = part_claims.keys() | slot_batches.keys()
-        deferred = {name for name, (needs, _) in modules.items() if not needs.isdisjoint(batches)}
+        pending = batches | quarters.keys()
+        deferred = quarters.keys() | {name for name, (needs, _) in modules.items() if not needs.isdisjoint(pending)}
 
         def imports(needs: set[str]) -> str:
             return "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
@@ -2273,6 +2306,14 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 
         def compiled(name: str) -> None:
             needs, body = modules[name]
+            if name in quarters:
+                # Only an excluded transition (slot zero) needs action blocks.
+                # The join still checks every row, including the separator.
+                slots = json.loads((job / quarters[name]).read_bytes())
+                if 0 not in (slots["after"] or []) and all(0 not in row for row in slots["slots"]):
+                    with spent_lock:
+                        resolved_parts[name] = []
+                    return
             if name in batches:
                 head = imports(needs)
                 # Property modules name a subtree. Its halves are its children.
@@ -2683,6 +2724,45 @@ def hinting(result: dict, request: dict) -> dict:
     return dict(result, reason=said)
 
 
+def fair_reach(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
+    """The engine comparison selects the route. Only the graph supplies the proof."""
+    expected = request.get("fair_reach")
+    if expected is None or request.get("hint") is not None:
+        return None
+    if not request["consent"] and any(k == "expect" for k, _ in expected["settings"]):
+        return None
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        begun = monotonic()
+        outcome = dict(status="unverified", reason="no fair path or obstruction proved", statement="-")
+        try:
+            inputs = stage(job, request, digest)
+            for module in ("FairReachReview", "FairReachConfirm"):
+                name = module + ".lean"
+                inputs[name] = (HERE / name).read_bytes()
+                (job / name).write_bytes(inputs[name])
+                compile_module(lean, lib, job, module)
+                if (job / "open").exists():
+                    outcome["reason"] = (job / "open").read_text()
+                    return None
+            if any((job / name).read_bytes() != data for name, data in inputs.items()):
+                raise Refusal("fair reachability input drift")
+            result = json.loads((job / "audited.json").read_bytes())
+            receipt = result["receipt"]
+            attested(receipt, inputs)
+            if (receipt["statement"] != "FairReachStatementV11.Claim"
+                    or receipt["fair_reach"] != expected or result["fair_reach"] != expected):
+                raise Refusal("fair reachability drift")
+            outcome.update(status=result["status"], reason="-", statement=receipt["statement"])
+            return result
+        except STOPPED as error:
+            outcome["reason"] = stopped(error)
+            return None
+        finally:
+            logged(lambda: dict(model=request["model"], request=digest, route="fair_reach", **outcome,
+                                wall_s=round(monotonic() - begun, 1), **costs(job)))
+
+
 def excluded_successor(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
     """The engine comparison selects the route. Only the graph supplies the proof."""
     found = request.get("engine")
@@ -2927,6 +3007,8 @@ def check(request: dict, digest: str | None = None) -> dict:
         except STOPPED as error:
             return dict(status="unverified", reason=stopped(error), scope=None)
 
+    if result := fair_reach(lean, lib, request, digest):
+        return result
     if conditional := recurrence(lean, lib, request, digest):
         return conditional
 
@@ -3289,7 +3371,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"FairReachConfirm": "audit", "ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:

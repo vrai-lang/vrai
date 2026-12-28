@@ -76,6 +76,10 @@ ROWS = {
     "SpecRankStatementV11.Claim": ("specRank", "p1_spec_rank.json", ["symbolic"],
                                   ["v11_ranked_map/spec_controls.py"],
                                   "One constrained fair map and weak goal with an optional ranked response."),
+    "FairReachStatementV11.Claim": ("fairReach", "p1_fair_reach.json", ["symbolic"],
+                                    ["cli/exercises/fair_reach.py"],
+                                    "One root fair reachability property. The bound ends at the hit. "
+                                    "No global fair continuation or linear-time claim."),
     "ExcludedStatementV11.Claim": ("excluded", "p1_excluded_successor.json", ["excluded_successor"],
                                     ["cli/exercises/excluded_successor.py"],
                                     "An admitted prefix followed by one raw excluded edge. "
@@ -89,7 +93,8 @@ ROWS = {
 }
 # The files that decide which statement a job proves, and that check it.
 DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release", "RecurrenceDriver")
-DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/ExcludedPropose.lean", "cli/ExcludedReview.lean", "cli/ExcludedConfirm.lean", "cli/check.py", "v11_recurrence/run.py",
+DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/FairReachReview.lean", "cli/FairReachConfirm.lean",
+    "cli/ExcludedPropose.lean", "cli/ExcludedReview.lean", "cli/ExcludedConfirm.lean", "cli/check.py", "v11_recurrence/run.py",
     "v11_recurrence/V11RecurrenceSearch.lean", "v11_recurrence/RecurrenceEvidence.lean"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 PROGRESS = ["cli/progress.py", "v11_progress/ProgressAudit.lean", "v11_progress/check.py",
