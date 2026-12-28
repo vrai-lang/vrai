@@ -1465,7 +1465,8 @@ def loop_proofs(plan: dict) -> tuple[dict[str, str], set[str]]:
     return proofs, restored
 
 
-def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
+def slices(plan: dict, batches: dict[str, list[str]],
+           quarters: dict[str, str] | None = None) -> dict[str, tuple[set[str], str]]:
     """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
@@ -1587,6 +1588,8 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
                 # failed child remains a replay failure on this slice.
                 choices = [part + suffix for suffix in ("aa", "ab", "ba", "bb")]
                 for q, child in enumerate(choices):
+                    if quarters is not None:
+                        quarters[child] = f"slots_{at}.json"
                     modules[child] = (needs, f"slicec_quarter {args} {q}\n")
                 modules[part] = (needs.union(choices), f"slicec_join {args}\n" + steady(at))
                 continue
@@ -2160,6 +2163,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         opened, workers = "", SMALL
         part_claims: dict[str, list[SymbolicClaim]] = {}
         slot_batches: dict[str, list[str]] = {}
+        quarters: dict[str, str] = {}
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
             evidence = json.loads(inputs["key.json"])["proof"]
@@ -2198,7 +2202,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             # so halve concurrency to stay well below the process-group memory limit.
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", max(1, HEAVY // 2)
         else:
-            modules = (slices(plan, slot_batches) if plan["route"].startswith("slots") else
+            modules = (slices(plan, slot_batches, quarters) if plan["route"].startswith("slots") else
                        edge(plan) if plan["route"] == "edge" else
                        failed_map(plan) if plan["route"] == "map" else
                        failed_property(plan) if plan["route"] == "lasso" else
@@ -2220,7 +2224,8 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
         # A property join can also import batches. Render each such consumer
         # only after the scheduler knows which child modules succeeded.
         batches = part_claims.keys() | slot_batches.keys()
-        deferred = {name for name, (needs, _) in modules.items() if not needs.isdisjoint(batches)}
+        pending = batches | quarters.keys()
+        deferred = quarters.keys() | {name for name, (needs, _) in modules.items() if not needs.isdisjoint(pending)}
 
         def imports(needs: set[str]) -> str:
             return "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
@@ -2283,6 +2288,14 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 
         def compiled(name: str) -> None:
             needs, body = modules[name]
+            if name in quarters:
+                # Only an excluded transition (slot zero) needs action blocks.
+                # The join still checks every row, including the separator.
+                slots = json.loads((job / quarters[name]).read_bytes())
+                if 0 not in (slots["after"] or []) and all(0 not in row for row in slots["slots"]):
+                    with spent_lock:
+                        resolved_parts[name] = []
+                    return
             if name in batches:
                 head = imports(needs)
                 # Property modules name a subtree. Its halves are its children.
