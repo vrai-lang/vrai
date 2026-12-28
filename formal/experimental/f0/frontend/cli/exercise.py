@@ -366,6 +366,15 @@ class Exercise:
         """The route without the proposer, as it runs when the proposer proves nothing."""
         return check.searched(self.lean, self.lib, request)
 
+    def withhold_temporal(self, request: dict, states: int, answers: int = 1) -> None:
+        """Keep the real closure but replace the counterexample with a claim that every property holds."""
+        engine = request["engine"]
+        assert len(engine["certificate"]["nodes"]) == states, engine.keys()
+        forged = dict(engine, temporal=dict(answers=["holds"] * answers))
+        result = self.finite(dict(request, engine=forged))
+        assert result["status"] == "verified-projected", result
+        assert set(dict(result["scope"]["omitted"])) == {"properties", "fairness"}, result
+
     def job(self, name: str, source: str, model: str, cwd: Path = ROOT, propose: bool = True,
             engine: dict | None = None, fixture: check.Fixture | None = None) -> tuple[Path, dict]:
         """Stage one job by hand, with its real proposal or with none. `PAST` as the engine's word asks for a proof by
