@@ -334,10 +334,20 @@ def infer (s : Scope) : Expr → Hint
 /-- Where a positional payload's types are kept. No field can have such a name. -/
 def slot (i : Nat) : String := String.ofList (List.replicate (i + 1) '.')
 
+/-- Keep the component hints of a tuple literal, just as for a tuple type annotation. -/
+def matching (s : Scope) (e : Expr) : Scope := match e with
+  | .mk (.tuple xs) pos =>
+    -- A nested match cannot replace another literal's component types.
+    let key := "(literal " ++ toString pos.lo ++ ")"
+    let fields := xs.zipIdx.map fun (x, i) => (key, part i, s.patternHint x)
+    { s with expected := .named key, types := { s.types with fields := fields ++ s.types.fields } }
+  | .mk (.int _) _ | .mk (.bool _) _ => s.expecting (s.patternHint e)
+  | _ => s.expecting (infer s e)
+
 /-- A pattern with its constructors renamed, and the scope of what it covers. `binding` holds for a
 `let` and a binder. A named binding takes a struct apart. Every name binds, so a name that
 some type has as a constructor is refused inside a tuple. In an arm or a `require let`, such a name is
-a constructor. Its type is the one that the position expects, or it must be the only one. -/
+a binder on a non-variant. A constructor needs an expected type or a unique declaration. -/
 def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
   | 0, _, _, _ => throw "depth"
   | n + 1, s, p, binding => do
@@ -349,7 +359,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
     | .wild | .bool _ | .int _ | .bitVec _ => return (p,s)
     | .path q =>
       if let [x] := q.segments then
-        if binding || (!s.isCtor x.text && x.text.toList.head?.any Char.isLower) then
+        if binding || s.bindsPattern x.text then
           return (p, s.bind x.text s.expected)
       return (.mk (.path (← ctorPath s q)) span,s)
     | .or alts =>
@@ -463,7 +473,7 @@ def visitBlock (w : Walker) (s : Scope) : Block → Check Block
         env := next.expecting .unknown
       | .requireLet p e pos =>
         let rhs ← w.expr env e
-        let (pat,next) ← destructure (env.expecting (infer env rhs)) p false
+        let (pat,next) ← destructure (matching env rhs) p false
         out := Stmt.requireLet pat rhs pos :: out
         env := next.expecting .unknown
     return .mk out.reverse (← w.expr (env.expecting s.expected) tail) loc
@@ -592,7 +602,7 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .match_ a arms =>
     let scrutinee ← ev a
     let ys ← arms.mapM fun | .mk p b pos => do
-      let (pat,env) ← destructure (s.expecting (infer s scrutinee)) p false
+      let (pat,env) ← destructure (matching s scrutinee) p false
       pure (Arm.mk pat (← w.expr (env.expecting s.expected) b) pos)
     return .match_ scrutinee ys
   | .block b => return .block (← w.block s b)

@@ -44,8 +44,8 @@ def Scope.import? (s : Scope) (x : String) : Option (Symbol × String) :=
 
 def Scope.declared (s : Scope) (x : String) : String := ((s.import? x).map (·.2)).getD x
 
-/-- Whether a bare name could be a constructor of some type. In a pattern such a name is never
-taken for a new variable. The name as written counts too, since the linked file can still have it. -/
+/-- Whether a bare name could be a constructor of some type. The name as written counts too,
+since the linked file can still have it. -/
 def Scope.isCtor (s : Scope) (x : String) : Bool :=
   let name := s.declared x
   s.types.constructors.any fun a => a.key == name || a.key == x
@@ -200,6 +200,22 @@ private def ctorPath (s : Scope) (p : Path) : Check Path := do
   if let some q ← s.bareCtor p then return q
   s.path p [.ctor]
 
+/-- Rust consults constructors only for a variant scrutinee. These hints rule one out.
+Parentheses delimit the fallback linker's tuple types. -/
+def Scope.nonVariant (s : Scope) : Bool :=
+  match s.expected with
+  | .app k _ => ["Set", "Map", "Seq"].contains k
+  | h => (s.types.canonical h).any fun k =>
+    ["Int", "Nat", "Bool"].contains k || widthTypes.contains k || (k.startsWith "(" && k.endsWith ")")
+
+def Scope.patternHint (s : Scope) (e : Expr) : Hint := match e with
+  | .mk (.int _) _ => .named "Int"
+  | .mk (.bool _) _ => .named "Bool"
+  | _ => s.infer e
+
+def Scope.bindsPattern (s : Scope) (x : String) : Bool :=
+  x.toList.head?.any Char.isLower && (!s.isCtor x || s.nonVariant)
+
 def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope) := do
   let .mk k span := p
   match k with
@@ -209,7 +225,7 @@ def pattern (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope
       if !binding && x.text == "None" then
         let .app "Option" _ := s.expected | throw "expected Option"
         return (p,s)
-      if binding || (!s.isCtor x.text && x.text.toList.head?.any Char.isLower) then
+      if binding || s.bindsPattern x.text then
         return (p, s.bind x.text s.expected)
     return (.mk (.path (← ctorPath s q)) span,s)
   | .or alts =>
@@ -278,9 +294,10 @@ def Walker.visitBlock (w : Walker) (s : Scope) : Block → Check Block
         out := Stmt.let_ pat ty rhs pos :: out
         env := next.expecting .unknown
       | .requireLet p e pos =>
-        let (pat,next) ← pattern env p false
-        out := Stmt.requireLet pat (← w.expr env e) pos :: out
-        env := next
+        let rhs ← w.expr env e
+        let (pat,next) ← pattern (env.expecting (env.patternHint rhs)) p false
+        out := Stmt.requireLet pat rhs pos :: out
+        env := next.expecting .unknown
     return .mk out.reverse (← w.expr (env.expecting s.expected) tail) loc
 
 def Walker.visitType (w : Walker) (s : Scope) : TypeExpr → Check TypeExpr
@@ -373,7 +390,7 @@ def Walker.kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .match_ a arms =>
     let scrutinee ← ev a
     let ys ← arms.mapM fun | .mk p b pos => do
-      let (pat,env) ← pattern (s.expecting (s.infer scrutinee)) p false
+      let (pat,env) ← pattern (s.expecting (s.patternHint scrutinee)) p false
       pure (Arm.mk pat (← w.expr (env.expecting s.expected) b) pos)
     return .match_ scrutinee ys
   | .block b => return .block (← w.block s b)

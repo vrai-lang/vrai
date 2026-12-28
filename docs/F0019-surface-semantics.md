@@ -979,11 +979,20 @@ or a function `Some` in sight of a call to `Some`. The `prelude_names` group of
 An import can rename a constructor, and Spock takes the bare name back to the
 declared one before it looks at the expected type. With
 `use a::{Color, Red as Blue}`, a bare `Blue` is `Color::Red`, also when `Color`
-has a constructor `Blue`. The three linkers do the same. In a pattern, an alias
-such as `Red as red` still names the constructor and does not bind a variable.
+has a constructor `Blue`. The three linkers do the same. In a pattern on a
+`Color`, an alias such as `Red as red` still names the constructor.
 A field shorthand, `Full { low }`, is refused if `low` could be a constructor.
 A local hides a function in a call only if it is a function itself. The
 `import_names` group compares these with Spock.
+
+Spock looks for a constructor only when matching a variant. In
+`match 1 { x => x == 1 }`, the arm binds a new `x` even if a module exports
+a constructor `x` and an outer local has that name. If the linker chose a
+constructor without knowing the type, the experimental elaborator refuses
+to bind its qualified name on a non-variant. A struct pattern `B { #g, x }`
+reads the ghost field `#g` and binds `g` in both a let and a match arm.
+The `linker_binders` group of `just exercise-some` compares these cases and
+two modules with distinct `Char` ranges against ordinary Spock.
 
 A qualified constructor can name a variant declared as `type Self`.
 The experimental reader resolves `Self::Open` against that declaration.

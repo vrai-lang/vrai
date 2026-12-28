@@ -606,6 +606,9 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
         | .data i => match nth env.decls i with | some (_, .variant _) => true | _ => false
         | _ => false
       unless variant do
+        -- A linker may have resolved a constructor without knowing the scrutinee's
+        -- type. Its qualified name can never be the source name of a new local.
+        if x.text.toList.any (fun c => c == '#' || c == ':') then no "linked constructor on non-variant" s
         if x.text.toList.head?.any Char.isUpper && env.decls.any (fun
             | (_, .variant cs) => cs.any (·.name.text == x.text)
             | _ => false) then no "constructor of another type" s

@@ -54,9 +54,12 @@ An import can rename a declaration. Spock first takes the bare name back to the
 declared one, and only then looks for a constructor. After
 `use a::{Color, Red as Blue}`, a bare `Blue` is `Color::Red`, in an expression
 and in a match arm. `Scope.declared` in `ModuleWalk.lean` is that step, and the
-linkers of `../v11` use it too. A name that could be a constructor, by its
-declared or its written name (`Scope.isCtor`), never becomes a new variable in a
-pattern. The linkers refuse these uses, which they do not translate:
+linkers of `../v11` use it too. On a variant the linker checks both the
+declared and written names (`Scope.isCtor`). When the type rules out a variant,
+a lowercase pattern binds a new local (`Scope.bindsPattern`). For example,
+`match 1 { red => red }` returns 1 even with `Red as red` in scope.
+
+The linkers refuse the following uses.
 
 * A field shorthand such as `Full { low }` where `low` could be a constructor.
   In Spock it is a pattern of that name.
