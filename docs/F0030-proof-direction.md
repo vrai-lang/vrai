@@ -598,6 +598,36 @@ with 8,000 MB per process and 15,000 MB across the job. Trials peaked at
 9,116 CPU seconds and 14,344 MB on different models. A state count cannot
 guarantee completion.
 
+## Refuted at excluded successor (approved 28 December 2026)
+
+Spock checks state invariants even when a constraint prunes a successor.
+In the language pilot, `boundary` admits 0 and 1 and checks 2 safely.
+`beyond` admits 0, 1 and 2. The raw count step from 2 produces 3, where
+both the constraint and `State::wider` are false. The experimental source
+checker can report `refuted-at-excluded-successor` with exit code 1.
+The trace includes 3 as evidence of the failing edge. The admitted graph
+ends at 2.
+
+[ExcludedStatementV11.Claim](../formal/experimental/f0/frontend/statement_v11/ExcludedStatementV11.lean)
+requires a nonempty path from Init whose states pass their diagnostics
+and whose initial state and edges pass all applicable constraints. Exactly
+one more raw edge reaches a state where the state or step filters return
+a defined false. At that state, the type range slot, when present, and
+every earlier invariant in source order must hold before the named
+invariant returns a defined false. Replay reads only state slots there.
+It never runs Next or checks deadlock there. The witness contradicts
+`SafeC` by `hidden_step`. The wholly admitted `ViolationC` and the
+`excluded_bad_step` control retain their meanings.
+
+The unsigned receipt binds the source and model through the request digest,
+the ordered constraint settings, the zero-based index in the declared
+invariants (excluding the range slot), and the exact named trace. The
+installed driver compares the trace and failing invariant with the engine.
+This claim covers full state-only requests. It gives no credit for an
+excluded start, a later step, a step property or a temporal property.
+The CLI's `exercise-some` group `excluded_successor` checks the pilot and
+a step filter where evaluating Next at the excluded state would fault.
+
 ## Shortcuts
 
 Deliberately deferred work. Each has an open issue labeled `shortcut`.

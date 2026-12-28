@@ -128,6 +128,24 @@
     ]
    }
   },
+  "ExcludedStatementV11.Claim": {
+   "obligations": [
+    "ExcludedStatementV11.proved",
+    "ExcludedStatementV11.accepts",
+    "F0.V11.legal_sound",
+    "F0.V11.hidden_step",
+    "F0.V11.Program.slots",
+    "F0.V11.readC"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "excluded_successor"
+     ]
+    ]
+   }
+  },
   "FairRefineStatementV11.Claim": {
    "obligations": [
     "FairRefineStatementV11.claim",

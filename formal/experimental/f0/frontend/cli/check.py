@@ -55,13 +55,14 @@ GROUPS = (
                "V11OrbitSearch V11Ranking"),
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
+    ("../v11", "ExcludedCert"),
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_recurrence", "V11Recurrence V11RecurrenceCert RecurrenceEvidence V11RecurrenceQuote"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
     ("../v11_within_rank", "WithinRank"),
     ("../v11_ranked_map", "RankedMap SpecRank"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 "
+                         "ProgressStatementV11 SpecRankStatementV11 RecurrenceStatementV11 ExcludedStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
@@ -90,6 +91,7 @@ MANIFESTS = {
     "ComposeStatementV11.Claim": "p1_compose.json",
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
+    "ExcludedStatementV11.Claim": "p1_excluded_successor.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
     "SpecRankStatementV11.Claim": "p1_spec_rank.json",
     "RecurrenceStatementV11.Claim": "p1_recurrence.json",
@@ -2681,6 +2683,46 @@ def hinting(result: dict, request: dict) -> dict:
     return dict(result, reason=said)
 
 
+def excluded_successor(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
+    """The engine comparison selects the route. Only the graph supplies the proof."""
+    found = request.get("engine")
+    if not isinstance(found, dict) or "excluded_invariant" not in found or request.get("hint") is not None:
+        return None
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        begun = monotonic()
+        outcome = dict(status="unverified", reason="no excluded successor proved", statement="-")
+        try:
+            inputs = stage(job, request, digest)
+            for module in ("ExcludedPropose", "ExcludedReview", "ExcludedConfirm"):
+                name = module + ".lean"
+                inputs[name] = (HERE / name).read_bytes()
+                (job / name).write_bytes(inputs[name])
+                compile_module(lean, lib, job, module)
+                if (job / "open").exists():
+                    outcome["reason"] = (job / "open").read_text()
+                    return None
+            if any((job / name).read_bytes() != data for name, data in inputs.items()):
+                raise Refusal("excluded successor input drift")
+            result = json.loads((job / "audited.json").read_bytes())
+            receipt = result["receipt"]
+            attested(receipt, inputs)
+            if (receipt["statement"] != "ExcludedStatementV11.Claim"
+                    or result["status"] != "refuted-at-excluded-successor"
+                    or receipt["excluded_successor"] != result["excluded_successor"]
+                    or result["excluded_successor"] != dict(invariant=found["excluded_invariant"],
+                            constraints=result["scope"]["constraints"], trace=[s["state"] for s in found["trace"]])):
+                raise Refusal("excluded successor drift")
+            outcome.update(status=result["status"], reason="-", statement=receipt["statement"])
+            return result
+        except STOPPED as error:
+            outcome["reason"] = stopped(error)
+            return None
+        finally:
+            logged(lambda: dict(model=request["model"], request=digest, route="excluded_successor", **outcome,
+                                wall_s=round(monotonic() - begun, 1), **costs(job)))
+
+
 def recurrence(lean: Path, lib: Path, request: dict, digest: str) -> dict | None:
     """Try one conditional implication. No evidence for it can suppress a refutation.
     The engine supplies a size bound and a comparison, never the premise status."""
@@ -2868,6 +2910,8 @@ def check(request: dict, digest: str | None = None) -> dict:
     before asking for a proposal. Try complete property evidence before safety induction."""
     lean = compiler()
     lib = library(lean)
+    if result := excluded_successor(lean, lib, request, digest or digest_of(request)):
+        return result
     if not proposable(request):
         return hinting(searched(lean, lib, request, digest), request)
     digest = digest or digest_of(request)
@@ -3245,7 +3289,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
+STAGES = {"ExcludedPropose": "proposal", "ExcludedConfirm": "audit", "SpecAudit": "audit", "RecurrenceAudit": "audit", "SelectRule": "proposal", "Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path, progress: bool = False) -> dict[str, dict]:

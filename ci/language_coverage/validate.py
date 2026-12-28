@@ -187,6 +187,8 @@ def observation(case, entry, model):
             routes = {"lasso" if r["status"] == "refuted" else "whole"}
         if entry == str(HERE / "history_pairs.spock"):
             routes = {"miss" if r["status"] == "refuted" else "whole"}
+        if r["status"] == "refuted-at-excluded-successor":
+            routes = {"excluded_successor"}
         if r["engine"] == "induction":
             routes = {"proposed"} if receipt.get("invariants") == "proposed" else {"symbolic"}
             if "progress" in r:
@@ -335,6 +337,13 @@ def outcome(key, case, entry, model, broken):
         cause = ("The binder contains a step predicate" if key == "fair.moves"
                  else "The checker selected no temporal certificate for the fairness request")
         return "partial", cause
+    if broken and key == "constraint.edge":
+        require(status == "refuted-at-excluded-successor", "expected a raw excluded edge")
+        CORPUS["statement"](r, "ExcludedStatementV11.Claim")
+        trace = [step["state"] for step in case["stock"][1]["trace"]]
+        require(r["excluded_successor"] == dict(constraints=constraints, invariant=0, trace=trace),
+                "wrong excluded edge or invariant")
+        return "checked", ""
     want = "verified-full-constrained" if constraints else "verified-full"
     require(status == ("refuted" if broken else want), "wrong verdict")
     require("engine_comparison" not in r, "comparison unavailable")
