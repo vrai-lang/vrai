@@ -77,11 +77,12 @@ theorem grouping_at {p : Plan} {s} (h : grouping p = .ok s) {x : Setting} :
   rw [only]
   unfold grouping at h
   split at h <;> try contradiction
-  rename_i k y a b i e
+  rename_i k value b i e
   have name : k.text = "symmetry" := by
-    have : (Surface.ModelEntry.set k (.mk (.seq [y]) a) b, i) ∈
+    have : (Surface.ModelEntry.set k value b, i) ∈
         p.view.metadata.excluded.filter (isSymmetry ·.1) := by rw [e]; simp
     simpa [settingOf] using symmetry_setting.mp (List.mem_filter.mp this).2
+  split at h <;> try contradiction
   split at h <;> try contradiction
   cases h
   simp [e, settingOf, name, eq_comm]

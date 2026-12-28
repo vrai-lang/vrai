@@ -5,7 +5,7 @@ import json
 from typing import TYPE_CHECKING
 
 import check
-from exercise import CONSENT, broken
+from exercise import CONSENT, ROOT, broken
 
 if TYPE_CHECKING:
     from exercise import Exercise
@@ -69,5 +69,33 @@ def fairness_views(exercise: Exercise) -> None:
 
     # A locally fair loop cannot answer for a fault at 2. The selector must
     # decline it even when the engine supplies the loop and all three states.
-    job, _ = exercise.job("undefined-view", source, "faulty", engine=engine)
-    assert not (job / "lasso.json").exists()
+    # A second spec clause leaves the first violation unchanged, but its
+    # view also has to be defined at 2, outside the supplied loop.
+    spec = exercise.mutate("spec-view.spock", source, (
+        "fairness = [strongly_fair(State::next, changes: fn(s: State) { s.n == 2 })];\n}",
+        "fairness = [strongly_fair(State::next, changes: fn(s: State) { s.n == 2 }), "
+        "weakly_fair(State::alternate, changes: fn(s: State) { 1 / (s.n - 2) })];\n}"))
+    for model, file, path, cwd, answer in [
+        ("faulty", "lasso.json", source, ROOT, engine),
+        ("misses", "clause.json", spec, exercise.home, exercise.exported(source, "misses")),
+    ]:
+        # First replay the same loop with a total view. Lend its plan and
+        # complete evidence to the faulty request, bypassing the selector.
+        fixed = exercise.mutate("total-" + model + ".spock", str(cwd / path),
+                                ("2 - s.n", "3 - s.n") if model == "faulty" else ("s.n - 2", "s.n - 3"))
+        donor, valid = exercise.job("total-" + model, fixed, model, exercise.home, engine=answer)
+        assert json.loads((donor / "plan.json").read_bytes())["viewClosure"]
+        check.prove(exercise.lean, exercise.lib, donor, valid)
+        selected, _ = exercise.job("undefined-" + model, path, model, cwd, engine=answer)
+        assert not (selected / file).exists()
+
+        # The selector may have left a safety certificate. Stage only
+        # the borrowed loop so a second certificate cannot mask the fault.
+        job, inputs = exercise.job("forced-" + model, path, model, cwd, propose=False, engine=answer)
+        for item in ("plan.json", "packet.json", file):
+            (job / item).write_bytes((donor / item).read_bytes())
+        exercise.rejected(model, "Verify failed", check.prove, exercise.lean, exercise.lib, job, inputs)
+        log = (job / "Verify.log").read_text()
+        view = "behaving.sees" if model == "faulty" else "behaving.goalSees"
+        assert "(kernel)" in log and view in log, log
+        assert not (job / "Verify.olean").exists()

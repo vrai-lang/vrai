@@ -43,6 +43,9 @@ goal from which no fair continuation is possible does not witness the property.
   that can change the state. Raw action enabledness matters even when the model's
   transition cannot take that action.
 * [FairReachSearch.lean](FairReachSearch.lean) proposes evidence using only the question.
+  It tries simple paths first. If that fails, the same budget allows a second
+  search with up to one visit per fairness clause to each state after the hit.
+  The first hit still has to meet the deadline.
   A search failure, unsupported symbolic operation or failed induction leaves the
   question open. A build error, timeout or failed audit stops the run with no verdict.
 
@@ -69,3 +72,10 @@ adds a queue with 12,000 increments off the short witness path. The engine test
 requires more than the default 10,000 states for closure replay, also beyond the
 [512-state branching search](../../cli/Select.lean). Only the tests know the
 case names and expected outcomes.
+
+The [continuation pairs](../../../../../../ci/language_pairs/last/continuation.spock)
+check both forms of `possibly_fair`. At the [junction](junction.spock), the goal
+is one change away. A fair loop must cross the same edge twice to take both
+exits. Parking at the goal admits a checked refutation. Allowing only the left
+exit still violates fairness, but the goal has an outgoing move, so the trap
+check leaves that case open.

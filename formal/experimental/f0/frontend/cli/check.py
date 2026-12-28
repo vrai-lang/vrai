@@ -928,10 +928,13 @@ theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = t
     for i, key in enumerate(plan["within"]):
         name = f"Confine{i}"
         statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
-        if paired_response and i == 0:
-            older[name] = statement + "SuffixQ.checked c_.2 kernel_rfl%\n"
-        elif plan.get("responsePieces"):
-            older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
+        if plan.get("responsePieces"):
+            paired = paired_response and i == 0
+            rows = "(c_.2 c_.1.1)" if paired else f"q{i}_"
+            # Release the first half's reductions before checking the remaining duties.
+            first = f"SuffixQ.portion true confining (boundAt% {i}) within{i}"
+            older[name] = (("" if paired else older[name]) + f"theorem graphs{i} : {first} = true := kernel_rfl%\n"
+                           + statement + f"SuffixQ.checked {rows} (SuffixQ.rest_halves graphs{i} kernel_rfl%)\n")
         else:
             older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
                            + statement + "kernel_rfl%\n")
@@ -958,10 +961,13 @@ class StateCheck(NamedTuple):
         return f'eachslice {self.each} {self.middle} {self.predicate} "{at}"\n'
 
 
-def state_checks(plan: dict) -> dict[str, StateCheck]:
+def state_checks(plan: dict, *, paired_response: bool = False) -> dict[str, StateCheck]:
     if plan.get("responsePieces"):
+        def test(i: int) -> str:
+            return "rowWith" if paired_response and i == 0 else "row"
+
         return {f"Confine{i}": StateCheck(f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
-noncomputable def waiting{i} : V → Bool := SuffixQ.row confining (boundAt% {i}) within{i}
+noncomputable def waiting{i} := SuffixQ.{test(i)} confining (boundAt% {i}) within{i}
 """, f"q{i}", f"u{i}", f"waiting{i}") for i, key in enumerate(plan["within"])}
     if plan.get("continuation"):
         return {"Continuation": StateCheck("""def continuing : TemporalContext :=
@@ -1027,7 +1033,18 @@ def joined(plan: dict, reached: str) -> str:
 
 def keepings(plan: dict) -> dict[str, str]:
     """For each fair request that holds, the theorems that its proof passes: a module for each if they are slow."""
-    parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := kernel_rfl%\n"
+    # A single reduction of all stations or paths can retain the transitions
+    # of the entire state space. Split the same maps as in fair_pieces.
+    proofs = {"Stations": """by
+  refine FairPieces.halves (xs := FairPieces.rows kept{i}.stations) (test := stationOk fairly entry{i}) ?_ ?_
+  all_goals as_aux_lemma => exact kernel_rfl%""",
+              "Closed": """by
+  rw [closes, Bool.and_eq_true]
+  refine ⟨?_, FairPieces.halves (xs := FairPieces.rows kept{i}.ways)
+    (test := fun x => leads fairly.temporal kept{i}.ways x.1 x.2) ?_ ?_⟩
+  all_goals as_aux_lemma => exact kernel_rfl%"""}
+    parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := "
+             + proofs.get(name, "kernel_rfl%").format(i=i) + "\n"
              for i in range(len(plan["keeping"])) for name, claim in KEEPS.items()}
     return parts if plan["ms"] * KERNEL_RATE > PART_SECONDS else {"Keep": "".join(parts.values())}
 
@@ -1407,6 +1424,46 @@ def after_initial(plan: dict, bound: str) -> str:
     return bound.replace("kernel_rfl%", proof, 1)
 
 
+def loop_proofs(plan: dict) -> tuple[dict[str, str], set[str]]:
+    """Split long continuation reductions in their slot file. A size only
+    determines cuts. Lean gets the actual edges from the tree and way map."""
+    depth = plan["depth"]
+    sizes: dict[str, int] = {}
+    for position, length in plan.get("loopSizes", []):
+        lo, hi, path = 0, plan["states"], ""
+        while len(path) < depth and (mid := (lo + hi) // 2) != position:
+            if position < mid:
+                hi, path = mid, path + "0"
+            else:
+                lo, path = mid + 1, path + "1"
+        sizes[path] = sizes.get(path, 0) + length
+
+    def split(n: int) -> str:
+        if n <= LOOP_STEPS:
+            return "?_"
+        k = n // 2
+        return f"(Fast.Continuation.both {k} {split(k)} {split(n - k)})"
+
+    proofs: dict[str, str] = {}
+    restored = set()
+    for at in turns(depth):
+        # The separator following this slice lives in the same file.
+        paths = [at]
+        if left := at.rstrip("1"):
+            paths.append(left[:-1])
+        if any(sizes.get(path, 0) > LOOP_STEPS for path in paths):
+            for path in paths:
+                tag, claim, value, rule = (("c", "Covered", "t", "complete") if path == at else
+                                           ("s", "Stepped", "v", "single"))
+                name = f"{tag}_{path}"
+                restored.add(name)
+                proofs[at] = proofs.get(at, "") + f"""theorem full_{name} : Fast.WithSteps.{claim} program proceed t_ {value}_{path} := by
+  refine Fast.Continuation.{rule} (c := continuing) (paths := paths) {name} {split(sizes.get(path, 0))}
+  all_goals as_aux_lemma => exact kernel_rfl%
+"""
+    return proofs, restored
+
+
 def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
     """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -1419,8 +1476,8 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
             # A single source may have many expensive step properties per successor.
             table_cmd, verb = "tablec", "refineslice listed"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
-    separate = state_checks(plan)
-    paired = held and plan["maps"] and "Confine0" in separate
+    paired = held and plan["maps"] and bool(plan.get("responsePieces") and plan["within"])
+    separate = state_checks(plan, paired_response=paired)
     if paired:
         # Share that reduction with one response. Keep any other products independent.
         verb, space, of = "responseSlice waiting0", "Fast.Responding", "mapped waiting0"
@@ -1429,8 +1486,16 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     along = separate.get("Product0") if depth and plan["maps"] and not held and plan["route"] == "slots" else None
     if along:
         verb, space, of = f"alongslice {along.predicate}", "Fast.Along", f"mapped {along.predicate}"
+    continuing = depth > 0 and "Continuation" in separate and not (held or plan["steps"] or plan["maps"])
+    if continuing:
+        verb, space, of = "sliceWith proceed", "Fast.WithSteps", "program proceed"
+    loops, restored = loop_proofs(plan) if continuing else ({}, set())
+
+    def ready(name: str) -> str:
+        return f"full_{name}" if name in restored else name
+
     joins = "".join(f"theorem {'combined' if along and not at else 'c_' + at} : {space}.Covered {of} t_ t_{at} := "
-                    f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
+                    f"{space}.Covered.node {ready('c_' + at + '0')} {ready('s_' + at)} {ready('c_' + at + '1')}\n"
                     for d in reversed(range(depth)) for at in turns(d))
     if along:
         joint = (joins + "theorem c_ : Fast.Joint.Covered false mapped t_ t_ := combined.1\n"
@@ -1438,7 +1503,8 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         joins = ""
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
-    if not held and plan["holding"]:
+    # Listed steps need both children of a singleton. temporalTable stops at the singleton.
+    if not held and plan["holding"] and verb != "refineslice listed":
         table_cmd = "temporalTable"
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     root = "c_"
@@ -1456,7 +1522,17 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    body = f"{root}.1" if plan["maps"] else "c_"
+    elif continuing:
+        # The closure proves both the slots and the original state predicate.
+        table += separate["Continuation"].declarations + """noncomputable def proceed (v : V) (ws : List V) : Bool :=
+  continuing.fairness.answered v && continuing.goesOnWith paths v ws
+"""
+        joins += "theorem w_ : EachState goes t_ := c_.2\n"
+        if loops:
+            table += "noncomputable def aside := Fast.Continuation.rest continuing paths\n"
+        whole = "safeC_of_safe (Fast.safe bound starts c_.1)"
+        del judges["Continuation"]
+    body = f"{root}.1" if plan["maps"] or continuing else "c_"
     reached = f"(Fast.reached starts {body})"
     if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
@@ -1493,8 +1569,10 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         for start in range(a, b, width):
             part = f"Part{paths[start]}"
             parts.add(part)
-            commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
-                        for at in paths[start:min(start + width, b)]]
+            commands = []
+            for at in paths[start:min(start + width, b)]:
+                command = "sliceWith aside" if at in loops else verb
+                commands.append(f'{command} "slots_{at}.json" "{at}"\n' + steady(at) + loops.get(at, ""))
             modules[part] = ({data, f"Slots{i}"}, "".join(commands))
             if len(commands) > 1:
                 batches[part] = commands
@@ -2036,7 +2114,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     subject = (HERE / "Subject.lean").read_text()
     if plan.get("responsePieces"):
         subject = "import V11ConfinedFast\n" + subject
-    if plan.get("fairPieces"):
+    if plan.get("keeping"):
         subject = "import FairPieces\n" + subject
     if plan["composed"]:
         if subject.count(SUBJECT) != 1:

@@ -225,10 +225,10 @@ def rankWith (args : List String) (adjust : Hint → Hint)
     | .error _ => throw (.userError "ranking: it does not load")
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
-  let (_, v) ← firstStart c init (opts.sets > 0)
+  let (pick, v) ← firstStart c init (opts.sets > 0)
   let (shape, sk) ← match do
       let (env, t) ← stateType g model
-      opts.stateSkeleton c.base env t v with
+      opts.stateSkeleton c init pick env t v with
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
