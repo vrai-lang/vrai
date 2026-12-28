@@ -417,6 +417,23 @@ def implTarget (items : List Item) (x : String) : Bool :=
     | .type t => t.name.text == x && t.typeParams.isEmpty
     | _ => false
 
+/-- What Spock asks of a declaration before it reads any body, used or not. A trait that an impl or a bound names is one
+of the source. Only a free `fn` has type parameters of its own. A model gives atoms to an abstract type. -/
+def headers (items : List Item) (es : List ModelEntry) : M Unit := do
+  let traits := items.filterMap fun | .trait t => some t.name.text | _ => none
+  let known := fun (p : Path) => p.segments.getLast?.any (traits.contains ·.text)
+  for i in items do
+    match i with
+    | .impl i =>
+      unless i.traitPath.all known do no "an impl of no trait" i.span
+      unless i.bounds.all (·.traits.all known) do no "a bound that is no trait" i.span
+      if i.typeParams.isEmpty && i.tyArgs.isEmpty && i.items.any (!·.typeParams.isEmpty) then no "a generic method" i.span
+    | .fn f => if f.kind == .action && !f.typeParams.isEmpty then no "a generic action" f.span
+    | _ => pure ()
+  for e in es do
+    if let .atoms t _ s := e then
+      unless items.any (fun | .type ⟨n, _, .atoms, _⟩ => n.text == t.text | _ => false) do no "atoms of no abstract type" s
+
 /-- An impl of a name that is no type is an error, even if nothing calls its functions. -/
 def implTargets (items : List Item) : Bool :=
   items.all fun
