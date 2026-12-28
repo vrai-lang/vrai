@@ -87,4 +87,4 @@ prove-cutoff binary:
 # Experimental post-hoc grades. Keep these controls outside the frozen matrix.
 grades:
     cd ../../../../.. && python3 -B ci/language_coverage/grades.py
-    cd ../../../../../spock && cargo test --locked --profile gate -p spock-cli --bin spock --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets earlier_small_withholds_a_kernel_proof_of_even -- --ignored
+    cd ../../../../../spock && cargo test ${JOBS:+--jobs "$JOBS"} --locked --profile gate -p spock-cli --bin spock --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets earlier_small_withholds_a_kernel_proof_of_even -- --ignored
