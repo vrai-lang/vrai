@@ -1,0 +1,33 @@
+// Spock takes a parameter type that fits the element type, and checks no `Nat` inside a sequence or a key there.
+fn whole(v: Seq<Int>) -> Bool { v.len() == 1 }
+
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 1 } }
+    action stay(self) -> State { self }
+
+    fn values(self) -> Bool { {1 -> [-1]}.any(fn(k, v: Seq<Int>) { k == 1 }) }
+
+    fn naturals(self) -> Bool {
+        let s: Seq<Nat> = [1];
+        {2 -> s}.any(fn(k, v: Seq<Nat>) { k == 2 })
+    }
+
+    fn keys(self) -> Bool { {[3] -> 3}.all(fn(k: Seq<Int>, v) { v == 3 }) }
+
+    fn elements(self) -> Bool { {[4]}.all(fn(v: Seq<Int>) { v[0] == 4 }) }
+
+    fn named(self) -> Bool {
+        let s: Set<Seq<Int>> = {[5]};
+        s.all(whole)
+    }
+
+    fn scalar(self) -> Bool { {6 -> self.n}.any(fn(k: Nat, v: Nat) { k == 6 && v == 1 }) }
+}
+
+model parameters {
+    init = State::init;
+    next = State::stay;
+    invariants = [State::values, State::naturals, State::keys, State::elements, State::named, State::scalar];
+}

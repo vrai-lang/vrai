@@ -637,6 +637,10 @@ Spock, `any` and `all` stop at the first decisive entry. An inline predicate
 can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
+Spock does not check the elements of a sequence or the keys of a map
+against such an annotation. The reader has no term for an unchecked
+value, so it gives no verdict where the annotation has `Nat` there and
+the argument has `Int`, or the other way round.
 
 An annotation does not always decide the type of what it annotates. In
 `let x: Int = n;` with `n: Nat`, Spock leaves the value as it is, so `x` is a
@@ -661,7 +665,12 @@ Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
 a binding of `left` to a constant of type `Role` selects the `Role` atom.
-Without a known domain, the shared label remains ambiguous.
+Without a known domain, the shared label remains ambiguous. In such a
+value Spock puts an atom before a variant's constructor of the same name.
+The reader picks neither and gives no verdict. Only a value that the
+model gives can name an atom. Constants of the spec, values given to an
+import, functions and the bodies of callbacks cannot, even if one domain
+alone has the label.
 
 The experimental f0 reader resolves a bare pattern as a constructor
 only when matching a variant. On other types the name binds a value,
@@ -747,6 +756,15 @@ A variant can have the name of an integer width. With `type u8 = | Start`,
 the experimental reader resolves `u8::Start` on the variant. In a field
 declaration such as `n: u8`, the same spelling still means an unsigned
 eight-bit integer.
+
+With a second file, the experimental reader refuses more. A file's
+declaration may not take a built-in type's name, such as `u8`, `Int` or
+`Option`, and its constructor, atom, function or constant may not take a
+name such as `Some`, `None` or `maps`. The entry may not declare a
+`Result`, `Char`, `Rational` struct, width-named variant or
+`Some`/`None`/`Ok`/`Err` of its own. The linkers leave a built-in name
+in another file as written, so the reader cannot tell which declaration
+such a use means. Some of these sources are valid Spock.
 
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
@@ -1023,6 +1041,8 @@ Following Spock's `try_op` and `compatible`,
 convert), `Result` types do not implicitly coerce in either parameter, and
 an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
 payload type; explicit `Err(...)` still coerces its argument.
+A `?` in an argument of `enabled` or `steps_to` is an error in Spock, and
+the reader gives no verdict on it.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
@@ -1134,10 +1154,18 @@ A source variant can declare constructors named `Some` and `None` beside an
 use the tags and payloads declared by `Reply`. A bare `Some(x)` still
 constructs an `Option`, as in Spock.
 
-A qualified constructor can name a variant declared as `type Self`.
-The experimental reader resolves `Self::Open` against that declaration.
-A return type of `Self` and a `Self { ... }` record literal still refer
-to the enclosing implementation.
+In front of a member, `Self` is a type of that name and never the receiver.
+The experimental reader resolves `Self::Open` and `Self::f(x)` against a
+declared `type Self`, even if the enclosing implementation has a function
+`Open` or `f`. Without that declaration it refuses them, as Spock does.
+Standing alone, as in a return type or in `Self { ... }`, it is the type of
+the enclosing implementation, and it takes no type arguments. In a type,
+Spock takes a `Self` that a file imports, as in `use a::{Door as Self}`, to
+be the imported type, even inside an implementation. The reader refuses
+that. An alias gives access to the constructors of its type and not to its
+functions. The linker for files with shared handlers or split-file generic
+functions is stricter: it refuses every `Self::` and an alias in front of a
+name that its type also has a method of.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
@@ -1491,6 +1519,8 @@ For a single named integer binder, the source image keeps each selected body
 value in order. A failed filter or selected body fails the image. Sets sort
 and deduplicate the result. A map comprehension with the binder as key pairs
 each distinct key with its own unfiltered value, including repeated values.
+In the experimental f0 reader the binder has the declared key type, so with
+`Nat` keys a method of `Nat` applies to it, and a negative literal is refused.
 An integer sequence literal evaluates every element and retains positions
 and duplicates. Indexing starts at zero. Missing keys, negative positions
 and positions at or beyond the length give evaluation errors.
@@ -2278,6 +2308,13 @@ When an expected source variant declares `None`, the experimental
 elaborator uses its constructor position. A field of type `Option<T>`
 still gets the built-in empty option. A different variant cannot supply
 a missing `None`.
+
+As in Spock, a bare `Some` or `None` never takes its variant from being the
+only one that declares the name. A variant's `Some` or `None` needs that
+variant as the expected type, such as a field's or a parameter's, also with
+named fields, as in `Some { x: 1 }`. The built-in empty option needs an
+`Option` there. The reader refuses the rest, such as `let x = None;`,
+`[None].len()` and `None { x: 1 }` without a type.
 
 Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
 `experimental-compat-profile` combines that flag with generic functions and

@@ -104,6 +104,13 @@ theorem any_relabel {T ls ds} {f : String × Decl → List String} {b : String �
   simp only [relabel, List.flatMap_map, List.any_flatMap, List.any_eq_true (l := ds)]
   exact fun ⟨p, hp, k⟩ => ⟨p, hp, h p k⟩
 
+theorem linkedReserved_relabel {T ls env cs own} :
+    linkedReserved (reenv T ls env) cs own = linkedReserved env cs own := by
+  have same : constructorsOf (relabel T ls env.decls) = constructorsOf env.decls := by
+    simp only [constructorsOf, relabel, List.map_map]
+    exact List.map_congr_left fun ⟨_, d⟩ _ => by cases d <;> rfl
+  simp only [linkedReserved, reenv, same]
+
 theorem unreserved_relabel {T ls env cs env'} (h : unreserved env cs = .ok env')
     (free : ∀ x ∈ ls, builtinNames.contains x = false) :
     unreserved (reenv T ls env) cs = .ok (reenv T ls env') := by
@@ -125,7 +132,10 @@ theorem unreserved_relabel {T ls env cs env'} (h : unreserved env cs = .ok env')
     · intro yes
       apply no
       simp only [Bool.or_eq_true] at yes ⊢
-      rcases yes with yes | ((yes | yes) | yes) | yes
+      rcases yes with (yes | ((yes | yes) | yes) | yes) | yes
+      rotate_right
+      · exact .inr (linkedReserved_relabel.symm.trans yes)
+      all_goals refine .inl ?_
       · exact .inl yes
       · exact .inr (.inl (.inl (.inl yes)))
       · refine .inr (.inl (.inl (.inr (any_relabel ?_ yes))))

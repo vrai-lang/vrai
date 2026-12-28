@@ -1,0 +1,22 @@
+// A bare `Some` or `None` needs a type from its position, also beside a variant that declares the name.
+// controls.py takes each such type away. The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+type Reply = | Some | None
+
+struct State { reply: Reply, other: Option<Int> }
+
+impl State {
+    action init() -> State { State { reply: Some, other: None } }
+    action next(self) -> State {
+        let x: Reply = Some;
+        let z: Option<Int> = None;
+        State { reply: x, other: z }
+    }
+
+    fn is(r: Reply) -> Bool { r == Some }
+    fn holds(self) -> Bool { State::is(Some) && self.reply == Some && self.other == None && None == self.other }
+    fn gone(self) -> Bool { self.reply == None }
+}
+
+model holds { init = State::init; next = State::next; invariants = [State::holds]; }
+model gone { init = State::init; next = State::next; invariants = [State::gone]; }

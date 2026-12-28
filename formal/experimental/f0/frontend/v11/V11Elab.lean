@@ -35,7 +35,7 @@ structure Env where
   consts : List (String × Ty × V) := []
   /-- Constants without a scalar value, including function literals. Never fall through to another lookup. -/
   waiting : List String := []
-  /-- Only model-supplied constants can resolve shared atom labels by type. -/
+  /-- Only the values that a model gives to constants can name its atoms. -/
   modelValue : Bool := false
   /-- In code that the program does not reach, the parameters that hold a function. `Bounds.held` reads each as a free
   function, so nothing else may answer to its name. -/
@@ -176,6 +176,11 @@ def Ty.fits : Nat → Ty → Ty → Bool
     | .tuple as, .tuple bs => Nat.beq as.length bs.length && (as.zip bs).all fun (a, b) => Ty.fits n a b
     | a, b => a.integral && b.integral
 
+/-- A callback parameter and what the callback is applied to. Spock checks only that the declared type fits
+the actual one, and then converts the other way. It leaves the elements of a sequence and the keys of a map
+unchecked there, which no term of this core says. So both ways must fit, and the conversion is the usual one. -/
+def Ty.meets (declared actual : Ty) : Bool := Ty.fits depth declared actual && Ty.fits depth actual declared
+
 /-- The type of a construct that Spock gives the type its context wants, such as a literal or a `match`. An
 integer that nobody has stored as the wanted `Nat` yet keeps its own type, so that whoever wants it does. -/
 def Ty.expected (want have_ : Ty) : Ty := match want with
@@ -313,6 +318,8 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
         | _ => no "type" s
     | .path ⟨[x], _⟩ args => do
       let ts ← args.mapM (resolveType env params n)
+      -- With arguments, `Self` is neither the receiver nor a type that the source can declare here.
+      if x.text == "Self" then no "type" s
       if let some (names, body) := lookup x.text env.genericAliases then
         unless names.length == ts.length do no "type alias arity" s
         let remaining := env.genericAliases.filter (·.1 != x.text)
@@ -337,16 +344,9 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
 
 def typeOf (env : Env) : Nat → TypeExpr → M Ty := resolveType env []
 
-/-- The declaration that a name is, or `Self`. Spock follows no alias in front of the `{ .. }` of a struct. In front of
-the `::` of a function or an action it takes neither an alias nor `Self`, so `declAt` alone reads that. -/
+/-- The declaration in front of `{ .. }`. Spock follows no alias there. `Self` is the receiver, so outside an `impl`
+it names no declaration, even beside a `type Self`. -/
 def declNamed (env : Env) (x : String) : Option Nat := declAt env (if x == "Self" then env.owner else x)
-
-/-- The struct or variant a type name denotes, through aliases, as in front of the `::` of a constructor. -/
-def named (env : Env) (x : String) : Option Nat :=
-  match lookup x env.aliases, declNamed env x with
-  | _, some i => some i
-  | some t, none => match typeOf env depth t with | .ok (.data i) => some i | _ => none
-  | none, none => none
 
 /-- The struct or variant in front of a member, as in `Color::Red`. `Self` is the receiver only where it stands alone.
 Before a member it is a type of that name, like any other name. -/
@@ -547,7 +547,11 @@ def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
 def exhaustive (env : Env) (t : Ty) (ps : List Pat) (s : Span) : M Unit := do
   unless ← covers env budget [t] (ps.map ([·])) do no "match is not exhaustive" s
 
-/-- A constructor by name: the expected type's own, else the only one of that name. -/
+/-- The names that Spock's `resolve_ctor` reads by the expected type alone. -/
+def optionName (x : String) : Bool := x == "Some" || x == "None"
+
+/-- A constructor by name: the expected type's own, else the only one of that name. A bare
+`Some` or `None` is only ever the expected type's own. -/
 def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat × Payload) :=
   let at_ := fun (i : Nat) (d : Decl) => match d with
     | .variant cs => (position (· == x) (cs.map (·.name.text))).bind fun j =>
@@ -558,7 +562,8 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
     | _ => none
   match own with
   | some r => some r
-  | none => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
+  | none => if optionName x then none else
+    match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
     | [r] => some r
     | _ => none
 
@@ -1017,6 +1022,11 @@ def callable (cs : List Callable) (owner name : String) : Option (Nat × FnItem)
   (cs.zipIdx.find? fun (c, _) => c.owner == owner && c.item.name.text == name).map
     fun (c, i) => (i, c.item)
 
+/-- The function or action `x::m`. A declared type owns those of its impl. An alias has its constructors
+only. So has `Self`, which is no receiver there: Spock refuses `Self::m` even inside the `impl` that has `m`. -/
+def member (env : Env) (cs : List Callable) (x m : String) : Option (Nat × FnItem) :=
+  if (declAt env x).isSome then callable cs x m else none
+
 /-- Like the names minted by Specialize, this cannot be a source identifier.
 Only direct calls and callbacks may address the compiled literal. -/
 def constantFnName (x : String) : String := "constant?" ++ x
@@ -1073,14 +1083,10 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     return some (.call i (c :: vs), ← result env owner f)
   | .mk (.call (.mk (.path p) _) args) s => do
     let target := match p.segments with
-      | [m] => some ("", m)
-      | [t, m] => do
-        let d ← declAt env t.text
-        let (owner, _) ← nth env.decls d
-        some (owner, m)
+      | [m] => (callable env.acts "" m.text).map ("", ·)
+      | [t, m] => (member env env.acts t.text m.text).map (t.text, ·)
       | _ => none
-    let some (owner, m) := target | return none
-    let some (i, f) := callable env.acts owner m.text | return none
+    let some (owner, i, f) := target | return none
     let args ← plain args s
     let vs ← r.pathArgs env owner ls f args s "action receiver"
     return some (.call i vs, ← result env owner f)
@@ -1440,7 +1446,12 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
   | some (d, j, .named ds), none => r.record ls d j (← fieldTypes env ds) fs none s
   | _, _ => no "record type" s
 
-/-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
+/-- The local that a callback is applied to. No source can write this name. Spock reads the body of a
+callback as that of a function, so no atom of the model has a name there. -/
+def callbackInput : String := "?applied"
+
+/-- A name: a local, a constant, the expected type's constructor, any constructor, and in a value given
+by the model an atom. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
   let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
   let value := fun (d, j, (load : Payload)) =>
@@ -1453,18 +1464,26 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
     if env.held.contains x.text then throw (.name x.text)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
-    if x.text == "None" then
+    -- A spec cannot name atoms, so elsewhere the name is a constructor or nothing.
+    let atomic := env.modelValue && !ls.any (·.1 == callbackInput)
+    -- Spock puts an atom before a constructor of the same name. The reader picks neither.
+    if atomic && (ctorNamed env hint x.text).isSome &&
+        env.decls.any (fun (_, d) => match d with | .atoms ls => ls.contains x.text | _ => false) then
+      no "ambiguous atom" s
+    if optionName x.text then
       -- A source variant wins only when the expected type declares this constructor.
       if let some (.data d) := hint then
         if let some r := ctorNamed env hint x.text then
           if d == r.1 then return ← value r
-      return absent
+      if let (some (.opt _), "None") := (hint, x.text) then return absent
+      no s!"{x.text} without an expected type" s
     if let some r := ctorNamed env hint x.text then return ← value r
     -- Without the expected domain of a model binding, a label must
     -- be unique across all atom domains.
-    let eligible := fun (i : Nat) => match env.modelValue, hint with
-      | true, some (.data d) => i == d
-      | _, _ => true
+    unless atomic do throw (.name x.text)
+    let eligible := fun (i : Nat) => match hint with
+      | some (.data d) => i == d
+      | _ => true
     let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
       | .atoms ls => if eligible i then (position (· == x.text) ls).map (i, ·) else none
       | _ => none
@@ -1599,10 +1618,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       | "new", [a, b] => return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
       | "from_int", [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
       | _, _ => no "call" s
-    -- An alias has the constructors of its type, but not its functions.
-    if let some d := declAt env t then
-      if let some (owner, _) := nth env.decls d then
-        if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
+    if let some (i, f) := member env env.funcs t m then return ← invoke t i f
     if let some c := ctorPath env hint p then return ← construct c
     let some w := floatName t | no "call" s
     let some (o, ts) := floatMake w m | no "call" s
@@ -1755,6 +1771,8 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
     | .field a f => follow a fun x => .field x f
     | .component a i u => follow a fun x => .component x i u
     | .call (.mk (.path p) u) args =>
+      -- Spock moves a whole argument with a question mark out of the call. An action is no value there.
+      if ["enabled", "steps_to"].any ([·] == p.segments.map (·.text)) then none
       let xs ← (plain args s).toOption
       strict xs fun ys => some (.call (.mk (.path p) u) (ys.map (Arg.mk none)))
     | _ => none
@@ -1869,8 +1887,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
   let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
-    -- No source can write the empty name of the payload.
-    let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    -- No source can write the name of the payload.
+    let payload := Expr.mk (.path ⟨[⟨callbackInput, s⟩], s⟩) s
     -- A parameter called `self` hides one only inside a method. Refuse it where that decides a type.
     let bindsSelf := ps.any fun (p, _) => (patternNames depth p).contains "self"
     let param := fun (p : Pattern) (t : Option TypeExpr) (actual : Ty) (value : Expr) => do
@@ -1896,18 +1914,20 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     let body := match resultTy, body with
       | some ret, .mk (.block b) span => returnBlock env ret b span
       | _, _ => body
-    let (c, t) ← r.inf (("", input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
+    let (c, t) ← r.inf ((callbackInput, input) :: ls) resultTy (.mk (.block (.mk params body s)) s)
     let (c, t) ← finish own c t
     finish want c t
-  let named_ := fun (owner x : String) => do
-    let some (i, f) := expressionCallable env owner x | no "callback" s
+  let named_ := fun (owner : String) (found : Option (Nat × FnItem)) => do
+    let some (i, f) := found | no "callback" s
     unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
     let inputs : List (Ty × Core) := match key with
       | none => [(u, .var 0)]
       | some k => [(k, .op (.proj 0) [.var 0]), (u, .op (.proj 1) [.var 0])]
     unless f.params.length == inputs.length do no "argument count" s
     let args ← (f.params.zip inputs).mapM fun (.mk _ t _, (actual, arg)) => do
-      coerce (← typeOf { env with owner } depth t) actual arg s
+      let t ← typeOf { env with owner } depth t
+      unless Ty.meets t actual do no "callback parameter type" s
+      coerce t actual arg s
     finish want (.call i args) (← result env owner f)
   match f with
   | .mk (.closure ps body) _ =>
@@ -1916,10 +1936,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
   | .mk (.path p) _ => match p.segments.map (·.text) with
     | [x] => do
       if ls.any (·.1 == x) then no "callback" s
-      named_ "" x
-    | [t, x] => do
-      let some (owner, _) := (declAt env t).bind (nth env.decls) | no "callback" s
-      named_ owner x
+      named_ "" (expressionCallable env "" x)
+    | [t, x] => named_ t (member env env.funcs t x)
     | _ => no "callback" s
   | _ => no "callback" s
 
@@ -2518,6 +2536,38 @@ def builtinNames : List String :=
   ["None", "Some", "Ok", "Err", "maps", "enabled", "steps_to", "one_of", "always", "eventually",
    "leads_to", "weakly_fair", "strongly_fair"]
 
+/-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
+def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
+
+/-- The name that a declaration has in its own file. -/
+def unqualified (x : String) : String :=
+  String.ofList (x.toList.reverse.takeWhile fun c => c != '#' && c != ':').reverse
+
+/-- Of each declaration, its name and, for a variant, the names of its constructors. -/
+def constructorsOf (ds : List (String × Decl)) : List (String × Option (List String)) :=
+  ds.map fun (name, d) => (name, match d with | .variant cs => some (cs.map (·.name.text)) | _ => none)
+
+/-- A linker gives the declarations of another file qualified names and leaves a built-in name as written. Does one of
+them take such a name, or does the entry take one over beside them? Model atoms are names of the entry, which no
+linker renames, so they play no part. -/
+def linkedReserved (env : Env) (consts : List String) (ownRational : Bool) : Bool :=
+  let decls := constructorsOf env.decls
+  let aliases := env.aliases.map (·.1)
+  let names := decls.map (·.1) ++ aliases ++ env.genericAliases.map (·.1)
+  let callables := env.funcs ++ env.acts
+  let ctors := decls.flatMap fun d => d.2.getD []
+  let free := callables.filterMap fun c => if c.owner == "" then some c.item.name.text else none
+  let width := fun (d : String × Option (List String)) => d.2.isSome && (fixedWidth d.1).isSome
+  let types := (decls.filter (!width ·)).map (·.1) ++ aliases.filter (· != "Char")
+  -- A use of such a name, as written, would read as the built-in one.
+  names.any (fun x => qualified x && builtinTypes.contains (unqualified x)) ||
+    (ctors ++ free ++ consts).any (fun x => qualified x && builtinNames.contains (unqualified x)) ||
+    -- Nor can the reader tell which file a use means where the entry itself takes the name over.
+    (names ++ consts ++ callables.flatMap fun c => [c.owner, c.item.name.text]).any qualified &&
+      (types.contains "Result" || aliases.contains "Char" || ownRational || decls.any width ||
+        types.any (fun t => t == "Some" || t == "None") ||
+        ctors.any (fun x => x == "Ok" || x == "Err" || x == "Some" || x == "None"))
+
 /-- Reject collisions with built-in names unless the reader can distinguish their uses.
 
 A source type named `Result` shadows the built-in type, including at uses with type arguments.
@@ -2526,7 +2576,7 @@ A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its
 a declared type owns its namespace. A local `Char` alias leaves character and string literals
 unchanged. A local `Rational` names a record in annotations and qualified calls. Integer
 conversions still produce built-in rationals. The reader refuses a built-in `Result` beside
-a source's own result constructors. -/
+a source's own result constructors. With a second file, `linkedReserved` refuses more. -/
 def unreserved (env : Env) (consts : List String) : M Env := do
   let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)
@@ -2546,7 +2596,8 @@ def unreserved (env : Env) (consts : List String) : M Env := do
   let types := checked ++ (env.aliases.map (·.1)).filter (· != "Char")
   if env.genericAliases.any (fun (name, _) => builtinTypes.contains name) ||
       types.any (fun t => builtinTypes.contains t && t != "Result" && !(ownRational && t == "Rational"))
-      || (ctors ++ free ++ consts).any builtinNames.contains then
+      || (ctors ++ free ++ consts).any builtinNames.contains
+      || linkedReserved env consts ownRational then
     throw (.frame "reserved name")
   pure { env with
     ownResult := types.contains "Result" || variants.any resultCtor
