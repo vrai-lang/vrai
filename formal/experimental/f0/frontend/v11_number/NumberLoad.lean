@@ -69,7 +69,12 @@ example : arith .add true 64 9223372036854775807 1 = .fault := by rfl
 def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
-    if g.function?.isSome then constPassK x n env rest later else
+    if g.function?.isSome then
+      match checkFunctionConstant env g with
+      | .ok _ => constPassK x n env rest later
+      | .error (.name _) => constPassK x n env rest (g :: later)
+      | .error why => .gap why
+    else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       if g.name == x then match t with
@@ -141,7 +146,11 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
         · rfl
     unfold constPassK constPass
     split
-    · exact constPass_known low high next k
+    · cases checkFunctionConstant env g with
+      | ok => exact constPass_known low high next k
+      | error w => cases w with
+        | name => exact constPass_known low high next wait
+        | _ => exact ⟨rfl, fun _ _ e => by cases e⟩
     rw [step]
     generalize (do
         let t ← typeOf env depth g.type

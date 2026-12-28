@@ -33,7 +33,7 @@ structure Env where
   aliases : List (String × TypeExpr)
   genericAliases : List (String × List String × TypeExpr) := []
   consts : List (String × Ty × V) := []
-  /-- Declared constants without a value yet. Naming one is an error, never another lookup. -/
+  /-- Constants without a scalar value, including function literals. Never fall through to another lookup. -/
   waiting : List String := []
   /-- Only model-supplied constants can resolve shared atom labels by type. -/
   modelValue : Bool := false
@@ -855,6 +855,15 @@ def callable (cs : List Callable) (owner name : String) : Option (Nat × FnItem)
   (cs.zipIdx.find? fun (c, _) => c.owner == owner && c.item.name.text == name).map
     fun (c, i) => (i, c.item)
 
+/-- Like the names minted by Specialize, this cannot be a source identifier.
+Only direct calls and callbacks may address the compiled literal. -/
+def constantFnName (x : String) : String := "constant?" ++ x
+
+def expressionCallable (env : Env) (owner x : String) : Option (Nat × FnItem) :=
+  callable env.funcs owner x <|> (do
+    guard (owner == "" && env.waiting.contains x)
+    callable env.funcs "" (constantFnName x))
+
 def plain (args : List Arg) (s : Span) : M (List Expr) :=
   args.mapM fun | .mk none e => pure e | _ => no "argument label" s
 
@@ -1271,7 +1280,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
   | [f], _ => do
     -- Specialize.Ctx.call has already dispatched function-valued locals.
     -- Other locals can supply arguments without hiding the callee, as in f(f).
-    if let some (i, f) := callable env.funcs "" f then return ← invoke "" i f
+    if let some (i, f) := expressionCallable env "" f then return ← invoke "" i f
     -- Spock treats a bare Some call as Option construction even beside a source
     -- variant named Some. A qualified call still goes through ctorPath below.
     if f != "Some" then
@@ -1590,7 +1599,7 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
-    let some (i, f) := callable env.funcs owner x | no "callback" s
+    let some (i, f) := expressionCallable env owner x | no "callback" s
     unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
     let inputs : List (Ty × Core) := match key with
       | none => [(u, .var 0)]
