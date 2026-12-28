@@ -83,6 +83,15 @@ open F0.V11 F0.V11.Search
     if model == "answers" then
       -- Each copy needs three classes and three arcs (including two stutters).
       unless fits 6 6 && !fits 5 6 && !fits 6 5 do throw (.userError "shared budget")
+      -- Distinct target values can hash alike. Preserve ordered successors
+      -- and reject a missing target even if it shares a hash with a state.
+      let plain := { c.strict with fairness := .none }
+      let keys : List V := [.list [], .con 0 []]
+      let some s := Linear.spaceOf plain keys (fun _ => keys) | throw (.userError "lost target")
+      unless s.next == #[#[(0, 0), (1, 0), (0, 0)], #[(1, 0), (1, 0), (0, 0)]] do
+        throw (.userError "distinct targets conflated")
+      if (Linear.spaceOf plain [.list []] fun _ => [.con 0 []]).isSome then
+        throw (.userError "missing target accepted")
     else if fits Select.searchable Select.arcs then throw (.userError "fair stutter")
 """)
     check.compile_module(exercise.lean, exercise.lib, job, "QuotientQ")

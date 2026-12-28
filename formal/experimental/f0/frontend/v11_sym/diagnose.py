@@ -288,6 +288,20 @@ def channels(paths: dict[str, Path]) -> str:
     return f"channels\t{parts} step pieces, broken update refused"
 
 
+def initial_prefix(paths: dict[str, Path]) -> str:
+    """The endpoints suggest keys. Every intermediate table still has to fit."""
+    row = dict(entry=str((HERE / "controls/initial_prefix.spock").relative_to(prove["ROOT"])), adds="-",
+               model="initial_prefix", exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"initial_prefix: {record['detail']}")
+    for name in ("middle_longer", "middle_missing_base"):
+        middle = prove["Model"]({**row, "model": name}, paths)
+        middle.graph("graph.json")
+        found = refused(middle, "graph.json", name, [])
+        need(found["phase"] == "start" and "does not fit" in found["obligation"], f"{name}: {found}")
+    return "initial_prefix\tall lengths replayed, extra and missing keys refused"
+
+
 def toggle(paths: dict[str, Path]) -> str:
     """Both values must have a successor. A disabled return cannot witness progress."""
     row = dict(entry=str((HERE / "controls/toggle.spock").relative_to(prove["ROOT"])), adds="-", model="toggle",
@@ -367,6 +381,7 @@ def main() -> None:
                                  ["whole", "start", "start", "step"]))
     lines.append(switches(paths))
     lines.append(channels(paths))
+    lines.append(initial_prefix(paths))
     lines.append(toggle(paths))
     lines.append(state_field(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))

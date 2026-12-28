@@ -54,3 +54,7 @@ def type_bindings(exercise: Exercise) -> None:
     unbound = exercise.mutate("unbound_node.spock", atoms, ("type Node = {left, right};", ""))
     graph = json.loads(subprocess.check_output([exercise.dump, unbound], cwd=exercise.home))
     assert "needs atoms for Node" in graph["lowered"]["pair"], graph["lowered"]
+    refused = exercise.run(unbound, "pair", "unverified", room=(), cwd=exercise.home)
+    assert "needs atoms for Node" in refused["reason"], refused
+    raw = exercise.finite(dict(graph=exercise.graph(unbound, exercise.home), model="pair", consent=True, limit=10_000))
+    assert raw["status"] == "unverified" and "atom domain" in raw["reason"], raw

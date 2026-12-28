@@ -108,13 +108,13 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
     smallest of the trees at a depth has `(states + 1) / 2 ^ depth - 1` states. It is split only
-    if that is more than a grain. The table can split the proofs further inside each file. -/
-partial def depthFor (states ms : Nat) (depth : Nat := 0) : Nat :=
+    if that is more than the table's grain. The table can split the proofs further inside each file. -/
+partial def depthFor (states ms : Nat) (depth : Nat := 0) (grain : Nat := F0.V11.Fast.grain) : Nat :=
   let seconds := ms.toFloat * rate
   let each := max 2.5 (min 8 (seconds / 48))
   if depth < 10 && seconds / (2 ^ depth).toFloat > each &&
-      (states + 1) / 2 ^ depth - 1 > F0.V11.Fast.grain then
-    depthFor states ms (depth + 1)
+      (states + 1) / 2 ^ depth - 1 > grain then
+    depthFor states ms (depth + 1) grain
   else depth
 
 /-- What a job is about, and what its claim covers. -/
@@ -205,7 +205,15 @@ def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
 
 /-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
 def slots (depth first count : Nat) : IO Unit := do
-  try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
+  try
+    -- Only the first writer needs the initial states for starts.json.
+    -- The others use the same program and constraints for transitions.
+    -- Bound still checks the source load and Verify checks every start.
+    let c ← if first == 0 then Report.context else do
+      let .ok c := F0.V11.Loads.readCR (fun _ _ => .done [.bool false] false) (← Report.input) (← Report.model)
+        | throw (IO.userError "the model has no meaning")
+      pure { c with base.starts := [] }
+    F0.V11.Hint.writeSlotsOf c depth first count
   catch e => refuse s!"no closure: {e}"
 
 /-- For a failure at a start, partition a large first choice of init. The numbers
@@ -292,7 +300,12 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) (layeredBehavior := fa
     finish (("layeredBehavior", toJson layeredBehavior) :: parts)
   | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
-    let depth := depthFor n ms
+    -- A constrained state can have many expensive excluded successors.
+    -- With no other checks sharing its slices, tablec and slicec_each
+    -- can split all the way down to the leaves of the named table.
+    let grain := if (route matches .slotsC) && s.steps.isNone && s.maps.isNone then
+      F0.V11.Fast.perState.batch else F0.V11.Fast.grain
+    let depth := depthFor n ms (grain := grain)
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots 0 0 1
     let more := [("depth",toJson depth)]
@@ -701,11 +714,14 @@ private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
 private def layered (c : TemporalContext) (states : List V) (holding : List F0.V11.JudgedT)
     (byEnabled : Bool := false) :
     List (Occurrence × Json) :=
-  let proof := F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
+  -- Build the concrete space and its layers once, on the first
+  -- property that passes the conjunction bound. Keep failures too.
+  let setup := Thunk.mk fun _ => F0.V11.Search.Linear.layeredProofs c states searchable byEnabled
   holding.filterMap fun j => do
     -- Even a one-state quotient cannot fit an oversized conjunction.
     -- Skip it before constructing truth vectors, without dropping siblings.
     guard (requiredArcs j.form (Thunk.mk fun _ => 1) ≤ arcs)
+    let proof ← setup.get
     let p ← proof j
     guard (p.arcs.length ≤ arcs)
     pure (j.at_, p.toJson)

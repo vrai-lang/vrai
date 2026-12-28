@@ -431,6 +431,54 @@ theorem stutter_masked : SourceSem.step stutterCtx (bit true) =
 theorem stutter_fault : SourceSem.step stutterCtx (bit false) =
     .done [bit true,bit true] true := by rfl'
 
+-- Repeated action arms produce two states, but repeated elements of a draw set produce only one.
+def flagMiss : Graph := graph% "flagMiss"
+def flagMissCtx := ((ready flagMiss "toggle").get (by decide +kernel)).1
+
+theorem flagMiss_translates : Translates flagMiss "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce flagMiss "toggle").get (by decide +kernel)) (by rfl')
+theorem flagMiss_nonmember : SourceSem.step flagMissCtx (bit true) =
+    .done [bit false,bit false] false := by rfl'
+
+def repeatedStutter : Graph := graph% "repeatedStutter"
+def repeatedStutterCtx := ((ready repeatedStutter "toggle").get (by decide +kernel)).1
+
+theorem repeatedStutter_translates : Translates repeatedStutter "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce repeatedStutter "toggle").get (by decide +kernel)) (by rfl')
+theorem repeatedStutter_twice : SourceSem.step repeatedStutterCtx (bit true) =
+    .done [bit false,bit true,bit true,bit false] false := by rfl'
+
+def drawFalse : Graph := graph% "drawFalse"
+def drawFalseCtx := ((ready drawFalse "toggle").get (by decide +kernel)).1
+
+theorem drawFalse_translates : Translates drawFalse "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce drawFalse "toggle").get (by decide +kernel)) (by rfl')
+theorem drawFalse_singleton : SourceSem.step drawFalseCtx (bit true) =
+    .done [bit false,bit false,bit false] false := by rfl'
+
+def sameInt : Graph := graph% "sameInt"
+def sameIntCtx := ((ready sameInt "toggle").get (by decide +kernel)).1
+
+theorem sameInt_translates : Translates sameInt "toggle" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce sameInt "toggle").get (by decide +kernel)) (by rfl')
+theorem sameInt_once : SourceSem.step sameIntCtx (bit true) =
+    .done [bit false,bit true,bit false] false := by rfl'
+
+-- Unlike division, taking the remainder of the least signed integer by -1 succeeds.
+def leastRem : Graph := graph% "leastRem"
+def leastRemCtx := ((ready leastRem "calls").get (by decide +kernel)).1
+
+theorem leastRem_translates : Translates leastRem "calls" :=
+  Rules.translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce leastRem "calls").get (by decide +kernel)) (by rfl')
+theorem leastRem_zero : SourceSem.step leastRemCtx (row (-9223372036854775808) 3 true) =
+    .done [row (-9223372036854775807) 3 true,row (-9223372036854775807) 3 true,
+      row (-9223372036854775808) 3 false,row (-9223372036854775808) 1 true,row (-9223372036854775807) 3 true] false := by rfl'
+
 def flagChoice : Graph := graph% "flagChoice"
 def flagChoiceCtx := ((ready flagChoice "toggle").get (by decide +kernel)).1
 

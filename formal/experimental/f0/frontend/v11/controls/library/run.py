@@ -436,7 +436,7 @@ struct Quote { amount: Int, fee: Int }
 fn base(n: Int) -> Quote { Quote { amount: n, fee: 8 / (n - 2) } }
 fn missing() -> Option<Int> { None }
 fn quote(n: Int) -> Option<Quote> { Some(Quote { ..base(n), amount: missing()? }) }
-""", "quote(self.n).is_none()", "unread gap: expression at AT", "error"),
+""", "quote(self.n).is_none()", FAULT, None),
     ("option propagates inside a generic call", """
 fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
 fn id<T>(x: T) -> T { x }

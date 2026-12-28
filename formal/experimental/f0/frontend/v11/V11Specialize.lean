@@ -647,15 +647,15 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let declared ← ret.mapM c.known
   if let (some t, some w) := (declared, want) then
     need (fits depth t w) "the result type of a closure"
-  let body ← go c' inner (declared <|> want) body
-  if used.contains "Self" then
-    need (every (fun n => !(names n).contains "Self") deep (.expr body)) "unresolved Self in a closure"
-  -- Lower ? while this is still one callback's body. The generated apply
-  -- function dispatches on a match, outside the callback's return scope.
+  -- Lower ? before inferring locals such as `let y = read(x)? + 1;`.
+  -- Each callback has its own return scope inside the generated dispatch.
   let env ← c'.env
   let body := match declared <|> want, body with
     | some t, .mk (.block b) span => returnBlock env t b span
     | _, _ => body
+  let body ← go c' inner (declared <|> want) body
+  if used.contains "Self" then
+    need (every (fun n => !(names n).contains "Self") deep (.expr body)) "unresolved Self in a closure"
   let r ← match want <|> declared with
     | some r => pure r
     | none => c'.infer inner none body
@@ -855,20 +855,20 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
 
 /-- The type of what a `let` binds. `one_of`, an action call and `?` give something else than their value. -/
 def Ctx.given (c : Ctx) (ls : Locals) (e : Expr) : T Ty := do
-  match e with
-  | .mk (.try_ e) _ => match ← c.infer ls none e with
+  if let .mk (.try_ x) _ := e then
+    match ← c.infer ls none x with
     | .res t _ | .opt t => return t
     | _ => throw "? on no result"
-  | .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) _ =>
-    if f.text == "one_of" then match ← c.infer ls none x with
+  if let .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) _ := e then
+    if f.text == "one_of" then
+      match ← c.infer ls none x with
       | .set t => return t
       | _ => throw "one_of on no set"
-    else c.infer ls none e
-  | e => do
-    let env ← c.env
-    match ← lift "untyped" ((elaborator elabFuel env).action? env ls e) with
-    | some (_, t) => return t
-    | none => c.infer ls none e
+  -- A unary free action has the same call shape as one_of.
+  let env ← c.env
+  match ← lift "untyped" ((elaborator elabFuel env).action? env ls e) with
+  | some (_, t) => return t
+  | none => c.infer ls none e
 
 /-- Select a direct call returning a callback only at a local binding. -/
 def Ctx.returned? (c : Ctx) (ls : Locals) (e : Expr) : Option (FnItem × List Arg × Span) := do
@@ -967,12 +967,14 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
       | none => []
     | _ => []
 
-def Ctx.fieldWants (c : Ctx) (p : Path) : T (List (String × Ty)) := do
+/-- As in `Rec.structure_`, try a struct first, then the named payload of a variant. -/
+def Ctx.fieldWants (c : Ctx) (hint : Option Ty) (p : Path) : T (List (String × Ty)) := do
   let env ← c.env
-  let [x] := p.segments | return []
-  let some i := named env x.text | return []
-  let some (_, .struct fs) := nth env.decls i | return []
-  return ((fieldTypes env fs).toOption).getD []
+  if let [x] := p.segments then
+    if let some (_, .struct fs) := (named env x.text).bind (nth env.decls) then
+      return (fieldTypes env fs).toOption.getD []
+  let some (_, _, .named fs) := ctorPath env hint p | return []
+  return (fieldTypes env fs).toOption.getD []
 
 def Ctx.args (go : Go) (c : Ctx) (ls : Locals) (wants : List (Option Ty)) (xs : List Arg) : T (List Arg) :=
   xs.zipIdx.mapM fun | (.mk x e, i) => do return .mk x (← go c ls (nth wants i).join e)
@@ -1176,7 +1178,7 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
             if x.text == "Self" && !c.owner.isEmpty && (lookup "Self" c.subst).isSome
             then path x.span c.owner else p
           | _, _ => p
-        let want ← c.fieldWants p
+        let want ← c.fieldWants hint p
         let fs ← fs.mapM fun (x, e) => match e with
           | some e => do pure (x, some (← go c ls (lookup x.text want) e))
           | none => do
@@ -1196,6 +1198,16 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
           | _ => pure none
         pure (.index a (← go c ls key b))
       | .unary o e => do pure (.unary o (← sub e))
+      | .binary .in_ a b => do
+        -- A context-dependent set takes its type from the probe instead.
+        if needsContext depth b || every c.free.unnamed deep (.expr a) then
+          pure (.binary .in_ (← sub a) (← sub b))
+        else
+          let b ← sub b
+          let want := match (elaborator elabFuel (← c.env)).inf ls none b with
+            | .ok (_, .set t) => some (probe t)
+            | _ => none
+          pure (.binary .in_ (← go c ls want a) b)
       | .binary o a b => match o with
         | .eq | .ne => do
           -- Follow Rec.pair's type direction, keeping the original operand order.
@@ -1264,11 +1276,18 @@ def walk : Nat → Go
 
 /-- Read the returned literal against the copy's signature. Its captures are
 the parameters of this call, independent of other calls of the same copy. -/
-def Ctx.functionBody (c : Ctx) (ls : Locals) (ret : Ty) (b : Block) : T Block := do
+def Ctx.functionBody (c : Ctx) (ls : Locals) (ret : Ty) (f : FnItem) : T Block := do
   let g ← get
-  let some k := fnAt g ret | body (walk deep) c ls (some ret) b
+  let some k := fnAt g ret | do
+    -- Lower early returns before inferring locals. In `let x = f(t)?.value;`
+    -- the projection belongs to the success arm and sees its payload type.
+    let env ← c.env
+    let b := match f.kind, F0.V11.functionBody env ret f with
+      | .fn, .mk (.block b) _ => b
+      | _, _ => f.body
+    body (walk deep) c ls (some ret) b
   let some sig := nth g.fnTypes k | throw "an unknown type of function"
-  let .mk [] e s := b | throw "expected a returned closure literal"
+  let .mk [] e s := f.body | throw "expected a returned closure literal"
   need (literal e) "expected a returned closure literal"
   let (value, actual) ← callback (walk deep) c ls (some sig.params) (some sig.ret) e
   need (Nat.beq k actual) "a callback of another type"
@@ -1279,7 +1298,7 @@ def Ctx.fn (c : Ctx) (f : FnItem) : T FnItem := do
   let env ← c.env
   let ls ← lift s!"parameters of {f.name.text}" (parameters env ⟨c.owner, f⟩)
   let ret ← lift s!"result of {f.name.text}" (typeOf env depth f.ret)
-  return { f with body := ← c.functionBody ls ret f.body }
+  return { f with body := ← c.functionBody ls ret f }
 
 /-- The reason of a refusal, with the function that it is about. -/
 def inside (x : String) (t : T FnItem) : T FnItem := fun g => match t g with
