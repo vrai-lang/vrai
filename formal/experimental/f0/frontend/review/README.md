@@ -53,6 +53,17 @@ constructor no longer leads to a function of the same name.
   and the constant counts follow from them.
 * The seven printed statements, their imports and the axioms did not change.
 
+### Lowercase match binders
+
+An imported constructor could take the name of a lowercase pattern on an
+integer. The arm then read an outer local of that name. The reader now uses
+the matched type to keep the local binding in scope.
+
+* One source pin changed, [ModuleWalk.lean](../modules/ModuleWalk.lean).
+  The D1 inventory hash and the constant counts changed with it.
+* The seven printed statements, their imports and their axioms stayed the
+  same. The reference tree of `43f931c65f` reproduced the preceding pins.
+
 ## Statement to read
 
 Start at [SourceStatement.lean](../contract-design/SourceStatement.lean),

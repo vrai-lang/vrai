@@ -234,21 +234,38 @@ def Env.record (s : Env) (p : Path) : Check Path := do
 
 /-! ## Patterns -/
 
+/-- The effects linker has no table of local types. A literal, or a field of the receiver
+whose type is built in here, can still rule out a constructor before we rename the pattern. -/
+def Env.nonVariant (s : Env) : Expr → Bool
+  | .mk (.int _) _ | .mk (.bool _) _ | .mk (.tuple _) _ => true
+  | .mk (.field (.mk .selfValue _) field) _ => s.scope.unit.file.ast.items.any fun
+    | .struct st =>
+      s.scope.unit.symbols.any (fun a => a.key == st.name.text && s.receiver == some a.target) &&
+      st.fields.any fun f => f.name.text == field.text && match f.ty with
+        | .mk (.range ..) _ | .mk (.tuple _) _ => true
+        | .mk (.path ⟨[x], _⟩ _) _ =>
+          !s.params.contains x.text && s.scope.builtinType x.text &&
+            (s.scope.expecting (F0.Modules.hint f.ty)).nonVariant
+        | _ => false
+    | _ => false
+  | _ => false
+
 /-- A name binds in a `let`, a binder and a parameter. In an arm it binds if it is lowercase and no constructor. -/
-def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern × List String)
-  | 0, _ => throw "depth"
-  | n + 1, .mk k a => do
+def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Bool → Check (Pattern × List String)
+  | 0, _, _ => throw "depth"
+  | n + 1, .mk k a, nonVariant => do
     let all := fun (ps : List Pattern) => do
-      let rs ← ps.mapM (s.pattern binding n)
+      let rs ← ps.mapM (fun q => s.pattern binding n q false)
       pure (rs.map (·.1), rs.flatMap (·.2))
-    let fresh := fun (x : Ident) => ensure (!s.isCtor x.text) ("ambiguous name " ++ x.text)
+    let fresh := fun (name : String) => ensure (!s.isCtor name) ("ambiguous name " ++ name)
     match k with
     | .wild | .bool _ | .int _ | .bitVec _ => return (.mk k a, [])
     | .path p =>
       if let [x] := p.segments then
         if binding then
-          fresh x
+          fresh x.text
           return (.mk k a, [x.text])
+        if nonVariant && x.text.toList.head?.any Char.isLower then return (.mk k a, [x.text])
         -- The type of the scrutinee says whose constructor this is.
         if F0.Modules.optionCtor x.text then return (.mk k a, [])
         -- An arm can name a constructor of the scrutinee without importing it.
@@ -271,23 +288,24 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
     | .named p fs rest =>
       let rs ← fs.mapM fun (x, q) => match q with
         | none => do
-          fresh x
-          pure ((x, none), [x.text])
+          let name := bare x.text
+          fresh name
+          pure ((x, none), [name])
         | some q => do
-          let (q, xs) ← s.pattern binding n q
+          let (q, xs) ← s.pattern binding n q false
           pure ((x, some q), xs)
       return (.mk (.named (← s.record p) (rs.map (·.1)) rest) a, rs.flatMap (·.2))
     | .tuple ps =>
       let (ps, xs) ← all ps
       return (.mk (.tuple ps) a, xs)
     | .or ps =>
-      let rs ← ps.mapM (s.pattern binding n)
+      let rs ← ps.mapM (fun q => s.pattern binding n q nonVariant)
       let (_, xs) :: _ := rs | throw "empty alternative"
       ensure (rs.all fun (_, ys) => ys.all xs.contains && xs.all ys.contains) "alternatives bind different names"
       return (.mk (.or (rs.map (·.1))) a, xs)
 
-def Env.match_ (s : Env) (binding : Bool) (p : Pattern) : Check (Pattern × Env) := do
-  let (p, xs) ← s.pattern binding deep p
+def Env.match_ (s : Env) (binding : Bool) (p : Pattern) (nonVariant := false) : Check (Pattern × Env) := do
+  let (p, xs) ← s.pattern binding deep p nonVariant
   ensure (F0.V11.distinct xs) "repeated binder"
   return (p, s.bind xs)
 where deep : Nat := Link.depth
@@ -330,7 +348,7 @@ def stmts (s : Env) : List Stmt → Check (List Stmt × Env)
         pure (.let_ p t e a, s)
       | .requireLet p e a => do
         let e ← w.expr s e
-        let (p, s) ← s.match_ false p
+        let (p, s) ← s.match_ false p (s.nonVariant e)
         pure (.requireLet p e a, s)
     let (rest, s) ← stmts s rest
     return (st :: rest, s)
@@ -357,9 +375,9 @@ def field (s : Env) : Ident × Option Expr → Check (Ident × Option Expr)
     let p ← s.value ⟨[x], x.span⟩
     return if texts p == [x.text] then (x, none) else (x, some (.mk (.path p) x.span))
 
-def arm (s : Env) : Arm → Check (Arm × Env)
+def arm (s : Env) (scrutinee : Expr) : Arm → Check (Arm × Env)
   | .mk p e a => do
-    let (p, s) ← s.match_ false p
+    let (p, s) ← s.match_ false p (s.nonVariant scrutinee)
     return (.mk p (← w.expr s e) a, s)
 
 def kind (s : Env) (k : ExprKind) : Check ExprKind := do
@@ -398,9 +416,9 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
   | .binary o a b => return .binary o (← ev a) (← ev b)
   | .range a b i => return .range (← ev a) (← ev b) i
   | .if_ c t e => return .if_ (← ev c) (← w.block s t) (← e.mapM ev)
-  | .match_ e as => return .match_ (← ev e) (← as.mapM fun a => (·.1) <$> w.arm s a)
+  | .match_ e as => return .match_ (← ev e) (← as.mapM fun a => (·.1) <$> w.arm s e a)
   | .guardedMatch e as => return .guardedMatch (← ev e) (← as.mapM fun (a, g) => do
-      let (a, s) ← w.arm s a
+      let (a, s) ← w.arm s e a
       pure (a, ← g.mapM (w.expr s)))
   | .try_ e => return .try_ (← ev e)
   | .block b => return .block (← w.block s b)
@@ -420,7 +438,7 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
   | .lambda style ps t e => do
     let rs ← ps.mapM fun | .mk p t a => do
       let t ← t.mapM (w.type s)
-      let (p, xs) ← s.pattern true Link.depth p
+      let (p, xs) ← s.pattern true Link.depth p false
       pure (ClosureParam.mk p t a, xs)
     let xs := rs.flatMap (·.2)
     ensure (F0.V11.distinct xs) "repeated binder"
