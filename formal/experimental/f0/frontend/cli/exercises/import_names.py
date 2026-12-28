@@ -30,6 +30,7 @@ OWN = "use lib;\nfn g(x: Int) -> Int { 2 }\n"
 HUE = "type Color = | Red(Int) | Blue\ntype Hue = Color;\nimpl Color { fn Red(n: Int) -> Bool { true } }\n"
 SAME = "fn alike() -> Bool { Hue::Red(1) == Hue::Red(2) }\n"
 SHORT = "type Letter = | low | high\ntype Box = | Full { low: Letter }\n"
+HALF = "fn val() -> Int { let r: Rational = Rational::new(1, 2); r.num() }\n"
 COUNTED = "type Other = | X | Y\nimpl Other { fn count() -> Int { { x for x: Self }.len() } }\n"
 FAILS = "fn f(x: Int) -> Result<Int, Int> { Err(x) }\n"
 
@@ -162,6 +163,8 @@ impl Pane { fn mk() -> Pane { Self { n: 1 } } }
                    "use lib::{f as Err};\n" + result("let Err = 1 + 1; ", "Err(Err)"), ["test(1)"]), "nnn"),
     "ok_in_module": (({"lib": FAILS, "middle": "use lib::{f as Ok};\n" + result("let Ok = 1 + 1; ", "Ok(Ok)")},
                       "use middle;\n", ["!middle::test(1)"]), "nnn"),
+    "beside_no_type": (({"lib": "fn Rational() -> Int { 1 }\n" + HALF}, "use lib;\n", ["lib::val() == 1"]), "nny"),
+    "beside_entry_fn": (({"lib": HALF}, "use lib;\nfn Rational() -> Int { 1 }\n", ["lib::val() == 1"]), "nny"),
 }
 OUTSIDE = "struct Door { ok: Bool }\ntype Self = Door;\n"
 SELVES = {
@@ -278,6 +281,31 @@ REVIEWED |= {
                       + STEP.replace("NEXT", "State { ok: replies::count() == 2 }")
                       .replace("model m { ", f"model m {{ type {name} = {{a, b}}; "), "refused", "unverified")
     for name in ("Result", "Rational", "String", "Char", "f64")
+}
+# The same beside a declaration of that name in the imported file that is no type, so it hides none.
+NO_TYPE = {"fn": "fn NAME() -> Int { 1 }\n", "const": "const NAME: Int = 1;\n", "ctor": "type Tag = | NAME | Other\n"}
+ENTRY_TYPES = {"atoms": "type NAME;\n", "variant": "type NAME = | A | B\n", "range": "type NAME = 0..=1;\n"}
+REVIEWED |= {
+    f"beside_{kind}_{name}_{shape}": (
+        beside.replace("NAME", name) + f"fn count() -> Int {{ {{ x for x: {name} }}.len() }}\n",
+        "use replies;\n" + declared.replace("NAME", name)
+        + STEP.replace("NEXT", "State { ok: replies::count() == 2 }")
+        .replace("model m { ", f"model m {{ type {name} = {{a, b}}; " if shape == "atoms" else "model m { "),
+        "refused", "unverified")
+    for kind, beside in NO_TYPE.items()
+    for name, shape in (("Result", "atoms"), ("Result", "variant"), ("Char", "range"), ("String", "atoms"),
+                        ("f64", "atoms"))
+    for declared in (ENTRY_TYPES[shape],)
+}
+REVIEWED |= {
+    f"beside_{kind}_Rational": (beside.replace("NAME", "Rational") + HALF, """use replies;
+struct Rational { n: Int }
+impl Rational {
+    fn new(a: Int, b: Int) -> Rational { Rational { n: 99 } }
+    fn num(self) -> Int { self.n }
+}
+""" + STEP.replace("NEXT", "State { ok: replies::val() == 99 }"), "invariant", "unverified")
+    for kind, beside in NO_TYPE.items()
 }
 GUARD = """use a::{Color, Red as red, Blue};
 struct State { c: Color }

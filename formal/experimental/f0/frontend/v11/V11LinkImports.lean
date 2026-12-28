@@ -166,11 +166,11 @@ def Env.path (s : Env) (ok : Symbol → Bool) (p : Path) : Check Path := do
   | _ => throw "invisible qualified name"
 
 /-- Whether a type name stays as written because it is built in. The linked file reads it among the
-entry's declarations, which keep their names, so an entry that has such a name is refused elsewhere. -/
+entry's declarations, which keep their names, so it is refused if the entry has a type of that name. A
+function, a constant or a constructor of that name in this file hides no type. -/
 def Env.keepsType (s : Env) (x : String) : Check Bool := do
   if !(← s.scope.keepsType x) then return false
-  ensure (!F0.Modules.openTypes.contains x || s.scope.unit.symbols.any (·.key == x) ||
-    (s.names.lookup x).isNone) ("ambiguous type " ++ x)
+  ensure (!F0.Modules.openTypes.contains x || !s.types.contains x) ("ambiguous type " ++ x)
   return true
 
 /-- Whether the name before a member is built in. No declaration or import of the file has it. -/
