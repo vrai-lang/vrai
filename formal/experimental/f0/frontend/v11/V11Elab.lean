@@ -1412,6 +1412,23 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     let (c, got) ← r.inf ls none e
     unless sameTy depth want got do no "type mismatch" s
     pure (c, want)
+  -- An operand that Spock binds before the expression around it, which then gives it no type.
+  | ["?", "own"], [e] => r.inf ls none e
+  -- A conditional with a `?` in an arm, as in lower_try_value. It has the wanted type, or else that of the first
+  -- arm, and both arms are converted to it. An arm without a `?` takes only its wrapper from the other one.
+  | ["?", "arms"], [.mk (.if_ test (.mk ss yes _) (some no_)) _] => do
+    let test ← r.check ls .bool test
+    let first := fun h => r.inf ls h (.mk (.block (.mk ss yes (SourceSem.exprSpan yes))) s)
+    let as := fun (want : Ty) (v : Core × Ty) => do
+      let _ ← want.settle v.2 s
+      coerce want v.2 v.1 s
+    match hint with
+    | some want => return (.ite test (← as want (← first hint)) (← as want (← r.inf ls hint no_)), want)
+    | none => do
+      let wrapper ← if needsContext depth yes then do pure (some (← r.inf ls none no_).2) else pure none
+      let (x, t) ← first wrapper
+      unless t.decided do no "branch types" s
+      return (.ite test x (← as t (← r.inf ls (some (sibling depth t)) no_)), t)
   -- A place where Spock converts the value to exactly the written type before it binds it.
   | ["?", "declared"], [e] => do
     let some want := hint | no "declared type" s
@@ -1515,6 +1532,8 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
     let follow := fun (a : Expr) (resume : Expr → ExprKind) => do
       let (before, e, inner) ← leadingTry id n a
       return (before, e, Expr.mk (resume inner) s)
+    let own := fun (value : Expr) =>
+      Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"own", s⟩], s⟩) s) [.mk none value]) s
     let strict := fun (xs : List Expr) (resume : List Expr → Option ExprKind) => do
       let (i, before, e, inner) ← xs.zipIdx.findSome? fun (x, i) =>
         (leadingTry id n x).map fun step => (i, step)
@@ -1525,6 +1544,11 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
         let (bind, value) := priorOperand name n a
         if let some st := bind then binds := st :: binds
         args := value :: args
+      -- Spock's hoist_subexprs binds an operand with a `?` in it before the expression, so no context reaches it.
+      let inner := match inner with
+        | .mk (.path _) _ => inner
+        | .mk (.call (.mk (.path ⟨[q, f], _⟩) _) _) _ => if q.text == "?" && f.text == "own" then inner else own inner
+        | _ => own inner
       let result ← resume (args.reverse ++ inner :: xs.drop (i + 1))
       return (binds.reverse ++ before, e, Expr.mk result s)
     let strictPair := fun (a b : Expr) (resume : Expr → Expr → ExprKind) =>
@@ -1532,9 +1556,9 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
         | [x, y] => some (resume x y)
         | _ => none
     let guarded := guardedOperand (fun key expr => leadingTry key n expr) id n
-    let success := fun (value : Expr) =>
-      let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
-      Expr.mk (.call wrap [.mk none value]) s
+    let builtin := fun (f : String) (value : Expr) =>
+      Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨f, s⟩], s⟩) s) [.mk none value]) s
+    let success := builtin "success"
     match k with
     | .try_ e =>
       -- In f(g(x)?)? the inner return can skip the outer call entirely.
@@ -1562,7 +1586,7 @@ private def leadingTry (id : String) : Nat → Expr → Option (List Stmt × Exp
       if left.isNone && right.isNone then none else
         let yes := Block.mk ss (left.getD (success yes)) u
         let no := right.getD (success other)
-        return ([], .mk (.if_ test yes (some no)) s, .mk (.path ⟨[⟨id, s⟩], s⟩) s)
+        return ([], builtin "arms" (.mk (.if_ test yes (some no)) s), .mk (.path ⟨[⟨id, s⟩], s⟩) s)
     | .range lo hi inclusive => strictPair lo hi fun x y => .range x y inclusive
     | .index a i => strictPair a i ExprKind.index
     | .binary op a b =>
@@ -1598,10 +1622,10 @@ def firstTry (n : Nat) (e : Expr) : Option (List Stmt × Expr × String × Expr)
   let id := "?" ++ toString n
   (leadingTry id depth e).map fun (before, value, rest) => (before, value, id, rest)
 
-/-- Peel one `?` at a time. The success arm may reach another `?` in the
+/-- Peel one `?` at a time. The first one is matched on as `typed` gives it. The success arm may reach another `?` in the
 same expression. Give each payload and its earlier operands fresh names so
 the next match cannot capture them. Only success continues the expression. -/
-private def expandTry (opt : Bool) (s : Span) (finish : Expr → List Stmt × Expr) :
+private def expandTry (opt : Bool) (s : Span) (typed : Expr → Expr) (finish : Expr → List Stmt × Expr) :
     Nat → Expr → List Stmt × Expr
   | 0, value => finish value
   | n + 1, value =>
@@ -1609,9 +1633,9 @@ private def expandTry (opt : Bool) (s : Span) (finish : Expr → List Stmt × Ex
     match leadingTry id depth value with
     | none => finish value
     | some (before, e, inner) =>
-      let (ss, tail) := expandTry opt s finish n inner
+      let (ss, tail) := expandTry opt s (fun e => e) finish n inner
       let body := if ss.isEmpty then tail else Expr.mk (.block (.mk ss tail s)) s
-      (before, tryMatch opt id e body s)
+      (before, tryMatch opt id (typed e) body s)
 where
   tryMatch (opt : Bool) (id : String) (e body : Expr) (s : Span) : Expr :=
     let path : Path := ⟨[⟨id, s⟩], s⟩
@@ -1632,18 +1656,27 @@ private def asDeclared (e : Expr) (s : Span) : Expr :=
   .mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"declared", s⟩], s⟩) s) [.mk none e]) s
 
 private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
-  | [], tail => expandTry opt (SourceSem.exprSpan tail) (fun x => ([], x)) depth tail
+  | [], tail => expandTry opt (SourceSem.exprSpan tail) (fun e => e) (fun x => ([], x)) depth tail
   | .let_ p ann value u :: rest, tail =>
     let (rest, tail) := early opt rest tail
+    let sameOk := fun (inner : Expr) (s : Span) =>
+      Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
+    -- The arms of an option take the written type before they meet. For a `Result` they must already have it.
+    let typed := fun (e : Expr) => match opt, ann, value with
+      | true, some t, .mk (.if_ ..) s =>
+        let x : Path := ⟨[⟨"?arms", s⟩], s⟩
+        let option := TypeExpr.mk (.path ⟨[⟨"Option", s⟩], s⟩ [t]) s
+        Expr.mk (.block (.mk [.let_ (.mk (.path x) s) (some option) e s] (.mk (.path x) s) s)) s
+      | _, _, _ => e
     let finish := fun (inner : Expr) =>
       let inner := match opt, ann, value with
-        | false, some _, .mk (.try_ _) s =>
-          Expr.mk (.call (.mk (.path ⟨[⟨"?", s⟩, ⟨"Ok", s⟩], s⟩) s) [.mk none inner]) s
+        | false, some _, .mk (.try_ _) s => sameOk inner s
+        | false, some _, .mk (.if_ ..) s => if inner matches .mk (.path _) _ then sameOk inner s else inner
         -- Spock converts the whole option before it takes the payload out.
         | true, some _, .mk (.try_ _) s => asDeclared inner s
         | _, _, _ => inner
       (.let_ p ann inner u :: rest, tail)
-    expandTry opt u finish depth value
+    expandTry opt u typed finish depth value
   | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
 
 /-- In return position each arm has the function's result type. Lower its

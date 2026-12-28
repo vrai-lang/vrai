@@ -955,6 +955,20 @@ CASES += [
      KIND + PART + "fn p(x: Int) -> Option<Int> { let y: Int = part(x)?; Some(y.kind()) }\n", "p(1) == Some(2)", SAFE, None),
     ("type of a let with a question mark in its value", KIND + PART +
      "fn p<T>(t: T, x: Int) -> Option<Int> { let y: Int = part(x)? + 1; Some(y.kind()) }\n", "p(true, 1) == Some(1)", SAFE, None),
+    *((f"type of {name}, {says}", KIND + PART + "fn whole(x: Int) -> Option<Int> { if x > 9 { None } else { Some(x) } }\n"
+       + f"fn p(x: Int, n: Nat) -> Option<Int> {{ {lets} }}\n", f"let n: Nat = 1; p(self.n, n) == Some({value})", want, None)
+      for name, lets, right in (
+          ("an unannotated if with a question mark", "let y = if x > 0 { part(x)? } else { n }; Some(y.kind())", 1),
+          ("an if with a question mark and an Int arm", "let y = if x > 0 { part(x)? } else { x }; Some(y.kind())", 1),
+          ("an if with a question mark in its Int arm", "let y = if x < 0 { whole(x)? } else { n }; Some(y.kind())", 2),
+          ("an annotated if with a question mark", "let y: Int = if x > 0 { part(x)? } else { n }; Some(y.kind())", 2),
+          ("an operand with a question mark in it", "let y: Set<Int> = {part(x)?} | {n}; Some(y.min().kind())", 1),
+          ("a part with a question mark in it", "let y: (Seq<Int>, Int) = ([part(x)?], x); Some(y.0[0].kind())", 1))
+      for says, value, want in (("right", right, SAFE), ("wrong", 3 - right, FALSE))),
+    ("an if with a question mark converts to its first arm", PART +
+     "fn p(x: Int) -> Option<Int> { let y = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", FAULT, None),
+    ("an annotated if with a question mark converts to the annotation", PART +
+     "fn p(x: Int) -> Option<Int> { let y: Int = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", SAFE, None),
     ("a predicate of any in place", KIND, GIVEN + "nq.any(fn(x: Int) { x.kind() == 1 })", SAFE, None),
     ("a predicate of all in place", KIND, GIVEN + "ns.all(fn(x: Int) { x.kind() == 1 })", SAFE, None),
     ("a predicate of filter on a set in place", KIND, GIVEN + "ns.filter(fn(x: Int) { x.kind() == 1 }).len() == 1", SAFE, None),
