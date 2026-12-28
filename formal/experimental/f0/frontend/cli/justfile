@@ -23,6 +23,20 @@ hosted-plan run:
 smoke binary:
     python3 -B smoke.py "{{binary}}"
 
+# Check omitted properties through the experimental command, without issuing a receipt for them.
+two-review binary:
+    python3 -B test_two_review.py {{quote(binary)}}
+
+# Rebind the same source and try altered certificates.
+two-evidence dump:
+    python3 -B -c 'from test_two_review import evidence; import sys; evidence(sys.argv[1])' {{quote(dump)}}
+
+# Write one unsigned review beside the unchanged experimental command result. The file must be new.
+review-omitted binary source model output:
+    test ! -e {{quote(output)}}
+    SPOCK_SOURCE_TWO_REVIEW={{quote(output)}} {{quote(binary)}} check {{quote(source)}} --model {{quote(model)}} --experimental-source-certificate --experimental-allow-projection
+    test -s {{quote(output)}}
+
 # Optimized, at spock/target/gate/spock. A debug build spends seconds on a large state set.
 build:
     cd ../../../../../spock && cargo build ${JOBS:+--jobs "$JOBS"} --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
