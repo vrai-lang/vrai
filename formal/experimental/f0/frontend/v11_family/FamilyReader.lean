@@ -361,9 +361,9 @@ theorem link_domain (h : ∀ owner, dom { env with owner } = dom' { env with own
   delta Wide.link
   rw [reached_domain h]
 
-/-- `Bounds.held` changes the aliases, the functions and the actions. -/
-theorem rest_domain (h : ∀ owner aliases funcs acts,
-      dom { env with owner, aliases, funcs, acts } = dom' { env with owner, aliases, funcs, acts }) :
+/-- `Bounds.held` changes the held names, the functions and the actions. -/
+theorem rest_domain (h : ∀ owner funcs acts held,
+      dom { env with owner, funcs, acts, held } = dom' { env with owner, funcs, acts, held }) :
     Wide.Bounds.rest dom env = Wide.Bounds.rest dom' env := by
   have : Wide.Bounds.callable dom env = Wide.Bounds.callable dom' env := by
     funext c
@@ -375,11 +375,11 @@ theorem rest_domain (h : ∀ owner aliases funcs acts,
   delta Wide.Bounds.rest
   rw [this]
 
-theorem linkModel_domain (h : ∀ owner aliases funcs acts,
-      dom { env with owner, aliases, funcs, acts } = dom' { env with owner, aliases, funcs, acts }) :
+theorem linkModel_domain (h : ∀ owner funcs acts held,
+      dom { env with owner, funcs, acts, held } = dom' { env with owner, funcs, acts, held }) :
     Wide.linkModel dom env = Wide.linkModel dom' env := by
   delta Wide.linkModel
-  rw [link_domain fun owner => h owner env.aliases env.funcs env.acts, rest_domain h]
+  rw [link_domain fun owner => h owner env.funcs env.acts env.held, rest_domain h]
 end
 
 end F0.V11.Family

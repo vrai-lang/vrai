@@ -37,6 +37,9 @@ structure Env where
   waiting : List String := []
   /-- Only model-supplied constants can resolve shared atom labels by type. -/
   modelValue : Bool := false
+  /-- In code that the program does not reach, the parameters that hold a function. `Bounds.held` reads each as a free
+  function, so nothing else may answer to its name. -/
+  held : List String := []
   funcs : List Callable
   acts : List Callable
   /-- Only methods declared by a derived field admit field syntax (F0012). -/
@@ -1446,6 +1449,8 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
   | [x] =>
     if let some i := position (· == x.text) (ls.map (·.1)) then
       if let some (_, t) := nth ls i then return (.var i, t)
+    -- A parameter that holds a function is no value here, also beside a constant, constructor or atom of its name.
+    if env.held.contains x.text then throw (.name x.text)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
     if x.text == "None" then
@@ -1494,6 +1499,8 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
   | [f], _ => do
     -- Specialize.Ctx.call has already dispatched function-valued locals.
     -- Other locals can supply arguments without hiding the callee, as in f(f).
+    -- A local of the name of a parameter that holds a function hides it, and the reader has no such function then.
+    if env.held.contains f && ls.any (·.1 == f) then no "call" s
     if let some (i, f) := expressionCallable env "" f then return ← invoke "" i f
     -- Spock treats a bare Some call as Option construction even beside a source
     -- variant named Some. A qualified call still goes through ctorPath below.
@@ -2675,19 +2682,12 @@ def heldOf (f : FnItem) : List (Ident × List TypeExpr × TypeExpr × Span) := f
 def numbered (ts : List TypeExpr) (s : Span) : List Param :=
   ts.zipIdx.map fun (t, i) => .mk ⟨"p?" ++ toString i, s⟩ t s
 
-/-- Spock finds an empty range only where a model goes over it, so in the rest a name for one stands for its lower end. -/
-def inhabited (env : Env) : TypeExpr → TypeExpr
-  | t@(.mk (.range a b inc) s) => match bound env depth a, bound env depth b with
-    | .ok lo, .ok hi => if ile lo (if inc then hi else hi - 1) then t else .mk (.range a a true) s
-    | _, _ => t
-  | t => t
-
 /-- The environment that the rest is read in. A parameter that holds a function is a free function of its type, and hides
 one of its name. -/
 def held (env : Env) (f : FnItem) : Env :=
   let hs := heldOf f
   { env with
-    aliases := env.aliases.map fun (x, t) => (x, inhabited env.declared t)
+    held := hs.map (·.1.text)
     funcs := hs.map (fun (y, ts, r, s) =>
       ⟨"", { f with isSpec := false, kind := .fn, name := y, selfParam := none, params := numbered ts s, ret := r }⟩) ++ env.funcs
     acts := env.acts.filter fun c => !(c.owner == "" && hs.any (·.1.text == c.item.name.text)) }
@@ -2720,6 +2720,8 @@ def opened (env : Env) (c : Callable) : M Callable := do
   let params := f.params.filter fun | .mk _ (.mk (.fnType ..) _) _ => false | _ => true
   let .mk ss e s := f.body
   let .mk (.fnType ts r) _ := f.ret | return { c with item := { f with params, body := .mk ss (conditions depth e) s } }
+  -- Spock reads the closure as a function, also where an action returns it. Its body would be read as the action's.
+  unless f.kind == .fn do no "a returned function" s
   let some (ps, own, body) := returned e | no "a returned function" s
   -- A failed `?` before the closure would return no function.
   if leavesEarly depth (.mk (.block (.mk ss (.mk (.int 0) s) s)) s) then no "a returned function" s
