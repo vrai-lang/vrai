@@ -951,6 +951,7 @@ class SlotBatching(unittest.TestCase):
 
     def check_split(self, temporal: bool) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
+        verb = "alongslice paired" if temporal else "refineslice listed"
         plan = dict(route="slots", depth=4, safe=True, composed=False, steps=True, listedSteps=True,
                     maps=temporal, past=False, constrained=False, behavior=False, fair=False, temporal=temporal,
                     branching=False, chances=False, confined=False, forked=False, unlikely=False,
@@ -963,7 +964,7 @@ class SlotBatching(unittest.TestCase):
 
             def compile_part(lean: Path, lib: Path, where: Path, name: str, *, charge: None = None) -> float:
                 text = (where / f"{name}.lean").read_text()
-                if 'slots_0001.json' in text and text.count("alongslice" if temporal else "heldslice") > 1:
+                if 'slots_0001.json' in text and text.count(verb) > 1:
                     refused.add(name)
                     raise check["Refusal"]("resource limit")
                 return 0.5
@@ -985,10 +986,7 @@ class SlotBatching(unittest.TestCase):
                     self.assertIn(b"import Product0Data\n", inputs[f"{part}.lean"])
             bodies = "".join(inputs[f"{name}.lean"].decode() for name in imports)
             for path in check["turns"](4):
-                verb = "alongslice paired" if temporal else "slice"
                 self.assertEqual(bodies.count(f'{verb} "slots_{path}.json" "{path}"'), 1)
-                if not temporal:
-                    self.assertEqual(bodies.count(f'heldslice "{path}"'), 1)
 
 
 class AssumptionBatching(unittest.TestCase):
