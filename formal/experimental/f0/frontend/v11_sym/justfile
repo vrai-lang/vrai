@@ -151,3 +151,7 @@ symbolic-keys build lean dump:
         proof="$PWD/formal/experimental/f0/frontend/v11_sym/controls/${case#*:}.lean"
         (cd "$temp" && "{{lean}}" -j1 -DwarningAsError=true "$proof")
     done
+
+# Replay the same predicate across changes to dependent and independent fields.
+frame-reuse build out lean dump writer:
+    python3 -B frame_reuse.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"

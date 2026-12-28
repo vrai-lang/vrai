@@ -1191,6 +1191,13 @@ structure SourceChecks where
   tests : List SourceTest
   saved : IO.Ref (Std.HashMap SourceKey (Option Move))
 
+/-- A predicate's decision tree gets a certificate index on its first use.
+A failed application can still be useful at a different successor. -/
+inductive FrameStatus where
+  | unavailable
+  | candidate (frame : Frame)
+  | used (index : Nat)
+
 structure Job where
   checks : Option SourceChecks := none
   /-- Only failure to derive a source assertion can ask for a different induction proof. -/
@@ -1200,8 +1207,8 @@ structure Job where
   names : Array String
   labels : Array String
   frames : IO.Ref (Array Frame)
-  /-- For each predicate of the hint its frame. The outer `none` was not tried yet. -/
-  known : IO.Ref (Array (Option (Option Nat)))
+  /-- For each predicate of the hint its frame. `none` means it has not been tried yet. -/
+  known : IO.Ref (Array (Option FrameStatus))
   /-- Most cases for a refutation. -/
   limit : Nat
   /-- Most cases of a guard that are taken one by one. -/
@@ -1658,19 +1665,24 @@ partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
   let r := { r with whole := r.within j.h }
   return if r.decides T then some r else none
 
-def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
+def frameAt (tb : Table) (f place : Nat) (fits : Frame → Bool) : Make (Option Nat) := do
   let j ← job
-  match (← j.known.get)[place]?.join with
-  | some r => pure r
-  | none =>
-    let r ← match ← frameOf tb f with
-      | none => pure none
-      | some r => do
-        let i := (← j.frames.get).size
-        j.frames.modify (·.push r)
-        pure (some i)
-    j.known.modify (·.set! place (some r))
-    pure r
+  let save := fun status => j.known.modify (·.set! place (some status))
+  let status ← match (← j.known.get)[place]?.join with
+    | some r => pure r
+    | none => do
+      let r := ((← frameOf tb f).map FrameStatus.candidate).getD .unavailable
+      save r
+      pure r
+  match status with
+  | .unavailable => return none
+  | .used i => return if (← j.frames.get)[i]?.any fits then some i else none
+  | .candidate r =>
+    unless fits r do return none
+    let i := (← j.frames.get).size
+    j.frames.modify (·.push r)
+    save (.used i)
+    return some i
 
 /-- Why predicate `f` holds of `s`. `cells` are the cells of `s` in the skeleton, where they are
 known, and `place` is the predicate's place in the hint. -/
@@ -1685,11 +1697,10 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
     let olds := (List.range j.h.cube.doms.length).map Sv.cell
     let was := testHyp tb f true j.h.shape
     if let some i := x.hyps.findIdx? fun h => h.says T x.cube tb f true j.h.shape && h.fuel == was.fuel then
-      if let some r ← frameAt tb f place then
-        let w := Why.same i r (olds.zip cells)
-        if w.check T (← j.frames.get).toList x tb f true s then return some (.same i r [])
-        if j.log then (← IO.getStderr).putStrLn "  its frame does not apply"
-      else if j.log then (← IO.getStderr).putStrLn "  it has no frame"
+      -- Check the candidate in a singleton table before assigning its real index.
+      let fits := fun r => (Why.same i 0 (olds.zip cells)).check T [r] x tb f true s
+      if let some r ← frameAt tb f place fits then return some (.same i r [])
+      if j.log then (← IO.getStderr).putStrLn "  no applicable frame"
   -- A predicate starting with a binding can share it across the parts of
   -- the proof. Enter the unary call with the same argument and fuel as Total.check.
   if let some body@(.let_ ..) := nth (T tb).funcs f then

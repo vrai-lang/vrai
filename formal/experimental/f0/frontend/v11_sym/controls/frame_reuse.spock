@@ -1,0 +1,48 @@
+// Clearing a lamp changes the cells read by compatible. Dimming leaves them alone.
+type Slot = 0..5;
+
+struct State {
+    level: Slot,
+    lit: Map<Slot, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { level: 0, lit: { i -> false for i: Slot } }
+    }
+
+    action clear(self) -> State {
+        Self { ..self, lit: self.lit.update(1, false) }
+    }
+
+    action mixed(self) -> State {
+        any { self.clear(), Self { ..self, level: 1 }, Self { ..self, level: 2 } }
+    }
+
+    action break_pair(self) -> State {
+        Self { ..self, lit: self.lit.update(0, true).update(1, true) }
+    }
+
+    // A match needs a decision tree even when the lamps did not change.
+    fn pair_by_case(self) -> Bool {
+        match self.lit[0] {
+            true => !self.lit[1],
+            false => true,
+        }
+    }
+
+    fn compatible(self) -> Bool {
+        self.lit[0] ==> !self.lit[1]
+    }
+}
+
+model cleared {
+    init = State::init;
+    next = State::clear;
+    deadlock = false;
+    invariants = [State::compatible];
+}
+
+model plain { ..cleared; next = State::mixed; }
+model mixed { ..plain; invariants = [State::pair_by_case]; }
+model broken { ..mixed; next = State::break_pair; }
