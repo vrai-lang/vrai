@@ -454,6 +454,9 @@ theorem sameBits_sound (sat : c.Sat ρ) : ∀ {gs hs}, sameBits c gs hs = true �
   | [], _ :: _, h | _ :: _, [], h => by cases h
   | g :: gs, b :: bs, h => by
     unfold sameBits at h
+    split at h
+    · rename_i eq
+      rw [eq, List.map_cons, List.map_cons, sameBits_sound sat h]
     split at h <;> try contradiction
     rename_i e
     have t := bitEq_tells (ρ := ρ) (c := c) (a := g.now c) (b := b.now c)
