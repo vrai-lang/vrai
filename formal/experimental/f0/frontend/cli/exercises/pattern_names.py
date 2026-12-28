@@ -25,3 +25,18 @@ def pattern_names(exercise: Exercise) -> None:
         ("let _key = 99;", "let is_on = match Off { _On => true, Off => false };"),
         ("=> _key <= 1,", "=> !is_on && _key <= 1,"))
     exercise.run(variant, "selected_ok", "verified-full", cwd=exercise.home, room=())
+
+    # A variant scrutinee still needs the binder rule after constructor
+    # lookup. The outer _key would make even the first state fail.
+    binder = exercise.mutate("variant-binder.spock", source,
+        ("struct State", "type Flag = Off | On;\nstruct State"),
+        ("let _key = 99;", "let _key = On; let flag = if self.n < 2 { Off } else { On };"),
+        ("match (self.n == 0, self.n, 1)", "match flag"),
+        ("(true, _key, _) | (false, _key, _) => _key <= 1,", "_key => _key == Off,"))
+    for model, outcome, status in [("selected_ok", dict(kind="ok"), "verified-full"),
+                                    ("selected_bad", negative["outcome"], "refuted")]:
+        stock = exercise.report(str(exercise.home / binder), model)
+        assert stock["outcome"] == outcome, stock
+        found = exercise.run(binder, model, status, cwd=exercise.home, room=())
+        if status == "refuted":
+            assert found["failure"] == bad["failure"] and found["states"] == 2, found
