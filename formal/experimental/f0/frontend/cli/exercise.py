@@ -910,18 +910,19 @@ class Exercise:
 
         # Both ends of a large choice give a step, even though the last
         # target is outside the table. A prefix alone cannot close the proof.
-        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..129 {{
-            require i == 0 || i == 7 || i == 128;
-            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 71 }} }}
+        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..131 {{
+            require i == 0 || i == 7 || i == 130;
+            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 69 }} }}
         }}""").replace("<= 8", "<= 70").format(bound="self.credit <= 199")
         (self.home / "wide.spock").write_text(wide.replace(
             "deadlock = false;", "constraints = [State::low];deadlock = false;"))
         job, inputs = self.job("wide-slots", "wide.spock", "counter", self.home)
         plan = json.loads((job / "plan.json").read_text())
         assert plan["route"] == "slotsC" and plan["states"] == 64, plan
-        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full-constrained"
+        self.recompiled("missing last action block", job, "Part0", "import Part0bb\n", "", "unknown constant")
         path = job / "slots_0.json"
         hints = json.loads(path.read_text())
         assert len(hints["slots"][0]) == 3 and hints["slots"][0][1:] == [0, 0]

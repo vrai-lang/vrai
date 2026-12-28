@@ -1528,6 +1528,12 @@ elab "inductiveListing%" : term => do
 elab "slicec_each " path:str at_:str : command =>
   F0.V11.Fast.perState.slice path.getString at_.getString (some context)
 
+elab "slicec_quarter " path:str at_:str i:num : command =>
+  F0.V11.Fast.perState.slice path.getString at_.getString (some context) (pass := .quarter i.getNat)
+
+elab "slicec_join " path:str at_:str : command =>
+  F0.V11.Fast.perState.slice path.getString at_.getString (some context) (pass := .join)
+
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
 private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do

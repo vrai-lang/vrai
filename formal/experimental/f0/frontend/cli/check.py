@@ -1570,17 +1570,31 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     # Share one import of the table across up to four slices from the same slot writer.
     # Keep at least four parts on small tables and never combine constrained slices.
     width = min(4, max(1, len(paths) // max(4, count)))
+    # Even a single state can exceed a process budget. When the estimated
+    # mean leaves less than half the budget for variation, divide wide choices.
+    divide = verb == "slicec_each" and plan["ms"] * KERNEL_RATE > len(paths) * JOB_SECONDS / 2
     parts = set()
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
         for start in range(a, b, width):
             part = f"Part{paths[start]}"
             parts.add(part)
+            needs = {data, f"Slots{i}"}
+            if divide:
+                at = paths[start]  # constrained slices always have width one
+                args = f'"slots_{at}.json" "{at}"'
+                # Use the existing names for a twice-split part, so a
+                # failed child remains a replay failure on this slice.
+                choices = [part + suffix for suffix in ("aa", "ab", "ba", "bb")]
+                for q, child in enumerate(choices):
+                    modules[child] = (needs, f"slicec_quarter {args} {q}\n")
+                modules[part] = (needs.union(choices), f"slicec_join {args}\n" + steady(at))
+                continue
             commands = []
             for at in paths[start:min(start + width, b)]:
                 command = "sliceWith aside" if at in loops else verb
                 commands.append(f'{command} "slots_{at}.json" "{at}"\n' + steady(at) + loops.get(at, ""))
-            modules[part] = ({data, f"Slots{i}"}, "".join(commands))
+            modules[part] = (needs, "".join(commands))
             if len(commands) > 1:
                 batches[part] = commands
     # Keep each temporal check on the same slices as the closure. Joining the leaves
