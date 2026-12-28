@@ -178,7 +178,10 @@ def Scope.bareCtor (s : Scope) (p : Path) (rivals : List Kind := [.const,.fn]) :
 
 def Scope.typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
-    if id.text == "Self" && s.receiver.isSome then return p
+    -- Standing alone, `Self` is the type of the `impl` and never a declared `type Self`.
+    if id.text == "Self" then
+      require s.receiver.isSome "unbound Self"
+      return p
     if ← s.keepsType id.text then
       -- The types that the v1.0 grammar names. The others are left to the v1.1 linkers.
       require (closedTypes.contains id.text || id.text == "String" || id.text == "Char")

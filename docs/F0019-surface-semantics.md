@@ -1064,8 +1064,9 @@ In front of a member, `Self` is a type of that name and never the receiver.
 The experimental reader resolves `Self::Open` and `Self::f(x)` against a
 declared `type Self`, even if the enclosing implementation has a function
 `Open` or `f`. Without that declaration it refuses them, as Spock does.
-A return type of `Self` and a `Self { ... }` record literal still refer
-to the enclosing implementation. An alias gives access to the constructors
+Standing alone, as in a return type or in `Self { ... }`, it is always the
+type of the enclosing implementation. Outside of one the reader refuses it,
+also beside a declared `type Self`. An alias gives access to the constructors
 of its type and not to its functions.
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.

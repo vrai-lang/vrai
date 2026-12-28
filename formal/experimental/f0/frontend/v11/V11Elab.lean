@@ -314,9 +314,11 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
 
 def typeOf (env : Env) : Nat → TypeExpr → M Ty := resolveType env []
 
-/-- The struct or variant a type name denotes, through aliases. -/
+/-- The struct or variant that a name in front of `{ .. }` denotes, through aliases. There `Self` is only ever the
+receiver, so outside an `impl` it is nothing, even beside a `type Self`. -/
 def named (env : Env) (x : String) : Option Nat :=
-  match lookup x env.aliases, declAt env (if x == "Self" then env.owner else x) with
+  if x == "Self" then declAt env env.owner else
+  match lookup x env.aliases, declAt env x with
   | _, some i => some i
   | some t, none => match typeOf env depth t with | .ok (.data i) => some i | _ => none
   | none, none => none

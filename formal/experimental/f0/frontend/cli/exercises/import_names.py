@@ -130,6 +130,13 @@ fn g(x: Int) -> Int { 2 }
 fn call() -> Int { lib::use_it(fn(x) { x + 4 }) }
 """, ["call() == 7"]), "nnn"),
 }
+OUTSIDE = "struct Door { ok: Bool }\ntype Self = Door;\n"
+SELVES = {
+    "record": "fn mk() -> Door { Self { ok: true } }\n",
+    "annotation": "fn mk() -> Self { Door { ok: true } }\n",
+    "pattern": "fn mk() -> Door { match (Door { ok: true }) { Self { ok } => Door { ok } } }\n",
+    "let": "fn mk() -> Door { let Self { ok } = Door { ok: true }; Door { ok } }\n",
+}
 # Ordinary Spock finds no function `g` in the file of the call, and none of a type through its alias.
 MISSING: dict[str, Case] = {
     "callee_missing": ({"lib": "fn h(g: Int) -> Int { g(g) }\n"}, OWN, ["lib::h(5) == 2"]),
@@ -138,6 +145,10 @@ type Tint = | Dark | Light
 type Shade = Tint;
 impl Tint { fn made(n: Int) -> Bool { true } }
 """, ["Shade::made(1)"]),
+    # Outside an `impl` a `Self` that stands alone is nothing, also beside a type of that name.
+    **{f"self_{shape}": ({}, OUTSIDE + made, ["mk().ok"]) for shape, made in SELVES.items()},
+    **{f"self_{shape}_imported": ({"lib": OUTSIDE + made}, "use lib;\n", ["lib::mk().ok"])
+       for shape, made in SELVES.items()},
 }
 # An alias has the constructors of its type and not the functions, also if both have one name.
 HUES = """type Color = | Red(Int) | Blue

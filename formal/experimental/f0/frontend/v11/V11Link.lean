@@ -241,7 +241,10 @@ def path (s : Scope) (p : Path) (kinds : List Kind) : Check Path := do
 
 def typePath (s : Scope) (p : Path) : Check Path := do
   if let [id] := p.segments then
-    if id.text == "Self" && s.receiver.isSome then return p
+    -- Standing alone, `Self` is the type of the `impl` and never a declared `type Self`.
+    if id.text == "Self" then
+      require s.receiver.isSome "unbound Self"
+      return p
     if ← s.keepsType id.text then return p
   path s p [.ty]
 
