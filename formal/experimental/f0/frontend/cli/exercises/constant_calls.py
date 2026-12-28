@@ -40,3 +40,51 @@ def constant_calls(exercise: Exercise) -> None:
         graph = exercise.graph(path, exercise.home)
         result = exercise.finite(dict(graph=graph, model="function_const_ok", consent=False, limit=10000))
         assert result["status"] == "unverified", (new, result)
+
+    constant_names(exercise)
+
+
+def constant_names(exercise: Exercise) -> None:
+    """Value lookup must not turn a function constant into a constructor, atom or predicate."""
+    import subprocess
+
+    state = """
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { self }
+    fn safe(self) -> Bool { TEST }
+}
+model m { init = State::init; next = State::next; invariants = [State::safe]; EXTRA }
+"""
+    functions = """
+const A: fn(Int) -> Bool = fn(x: Int) -> Bool { x < 2 };
+const B: fn(Int) -> Bool = fn(x: Int) -> Bool { x < 3 };
+"""
+    cycle = "const F: fn(Int) -> Int = fn(x: Int) -> Int { if x <= 0 { 0 } else { G(x - 1) } };"
+    unexpected = []
+    for name, declarations, test, extra in [
+        ("variant", "type Tag = B | A;" + functions, "choose x in {A, B} { true } == B", ""),
+        ("atom", "type P;" + functions, "choose x in {A, B} { true } == B", "type P = {B, A};"),
+        ("assumption", "const F: fn() -> Bool = fn() -> Bool { true };", "true", "assumptions = [F];"),
+        ("stateless", "const F: fn() -> Bool = fn() -> Bool { true };", "", "assumptions = [F];"),
+        ("self", cycle.replace("G(", "F("), "F(2) == 0", ""),
+        ("mutual", cycle + "const G: fn(Int) -> Int = fn(x: Int) -> Int { F(x) };", "F(2) == 0", ""),
+        ("parameter", "const F: fn(Int) -> Bool = fn(F: Int) -> Bool { F < 2 };", "true", ""),
+        ("unused", "const F: fn(Int) -> Bool = fn(x: Int) -> Bool { x < missing };", "true", ""),
+    ]:
+        path = exercise.home / f"constant_{name}.spock"
+        body = state.replace("TEST", test) if test else "model m { EXTRA }"
+        path.write_text(declarations + "\n" + body.replace("EXTRA", extra))
+        if name in ("variant", "atom"):
+            ordinary = exercise.report(str(path), "m")
+            assert ordinary["outcome"] == {"kind": "invariant", "name": "State::safe"}, ordinary
+        else:
+            proc = subprocess.run([exercise.binary, "check", str(path), "--model", "m", "--no-cache"],
+                                  capture_output=True, timeout=60)
+            assert proc.returncode == 150, (name, proc)
+        graph = exercise.graph(str(path))
+        result = exercise.finite(dict(graph=graph, model="m", consent=False, limit=10000))
+        if result["status"] != "unverified":
+            unexpected.append((name, result["status"]))
+    assert not unexpected, unexpected
