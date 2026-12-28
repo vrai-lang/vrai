@@ -1,7 +1,8 @@
 //! Independent of witness selection. Compare the proved occurrence with the
 //! ordinary finite run, including when the test asks only for a kind of bug.
 use crate::source_certificate::{
-    Disposition, FRONTEND, FiniteBudget, Model, Place, Reply, Run, Unmet, hunt_budget, record,
+    Disposition, FRONTEND, FiniteBudget, Model, Place, Reply, Run, Statement, Unmet, hunt_budget,
+    last, record,
 };
 use crate::suite::assess::{Verdict, checked_verdict};
 use serde::{Deserialize, Serialize};
@@ -75,30 +76,104 @@ pub(super) struct Proof {
     grade: Grade,
 }
 
+// Lean listings omit the type qualifier. The grade still has to match the
+// full path in the lowered model, even when two methods have the same leaf.
+fn listed_name(listed: &str, full: &str) -> bool {
+    listed == full || listed == last(full)
+}
+
+/// As in GradeStatementV11.predicate, the range check precedes the written
+/// invariants. Only the first occurrence of a new inductive predicate adds a slot.
+fn invariant_name<'a>(
+    model: &'a Model,
+    reply: &Reply,
+    slot: usize,
+    setting: &str,
+    k: Place,
+) -> Option<&'a str> {
+    let program = &model.program;
+    let bounded = program.state_fields().iter().any(|field| {
+        let mut has_range = false;
+        program.ty_consts(field.ty, &mut |_| has_range = true);
+        has_range
+    });
+    let index = slot.checked_sub(usize::from(bounded))?;
+    let m = &program.model;
+    if let Some(&id) = m.invariants.get(index) {
+        return (setting == "invariants" && k.index == index).then(|| model.name(id));
+    }
+
+    let listed = reply.attested.inductive.as_ref()?;
+    let mut seen: std::collections::HashSet<_> = m.invariants.iter().copied().collect();
+    let (source_index, id) = m
+        .inductive
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, id)| seen.insert(*id))
+        .nth(index - m.invariants.len())?;
+    let name = model.name(id);
+    (setting == "inductive"
+        && k.position == listed.position
+        && k.index == source_index
+        && listed_name(listed.names.get(k.index)?, name))
+    .then_some(name)
+}
+
 impl Proof {
-    fn binds(&self, result: &Disposition) -> bool {
-        let g = &self.grade;
-        let scope = match result {
-            Disposition::AssumptionsChecked { omitted, .. }
-            | Disposition::AssumptionsRefuted { omitted, .. } => Some(omitted),
-            _ => result.claimed().and_then(|c| c.scope).map(|s| &s.omitted),
-        };
-        if scope.is_some_and(|xs| xs.iter().any(|(k, i)| k != "expect" || *i != g.position))
-            || result.claimed().and_then(|c| c.scope).is_some_and(|s| !s.pending.is_empty())
+    fn binds(&self, reply: &Reply, model: &Model) -> bool {
+        let Some(receipt) = &reply.attested.receipt else { return false };
+        let Ok(Some(statement)) = reply.statement() else { return false };
+        if receipt.request != self.request
+            || receipt.statement != statement.claim()
+            || reply.attested.hidden.is_some()
+            || reply.attested.continuation.is_some()
+            || (statement == Statement::Assumptions) != model.program.model.assumptions_only
         {
             return false;
         }
+        // Exactly the outcomes of GradeStatementV11.Raw. A temporal claim
+        // cannot be used as a state or step counterexample.
+        let g = &self.grade;
+        let supported = match statement {
+            Statement::Assumptions => matches!(g.actual.kind, Kind::Ok | Kind::Assumption),
+            Statement::Source => {
+                matches!(g.actual.kind, Kind::Ok | Kind::Deadlock | Kind::Invariant)
+            }
+            Statement::Step | Statement::Refine => matches!(
+                g.actual.kind,
+                Kind::Ok | Kind::Deadlock | Kind::Invariant | Kind::StepProperty
+            ),
+            Statement::Temporal | Statement::Past | Statement::Branch | Statement::Confined => {
+                matches!(g.actual.kind, Kind::Ok | Kind::Property)
+            }
+            _ => false,
+        };
+        let result = &reply.result;
+        let omitted = match result {
+            Disposition::AssumptionsChecked { omitted, .. }
+            | Disposition::AssumptionsRefuted { omitted, .. } => omitted,
+            Disposition::VerifiedProjected { scope, .. } | Disposition::Refuted { scope, .. }
+                if scope.pending.is_empty() =>
+            {
+                &scope.omitted
+            }
+            _ => return false,
+        };
+        if !supported
+            || !matches!(omitted.as_slice(), [(key, i)] if key == "expect" && *i == g.position)
+        {
+            return false;
+        }
+        let name = g.actual.name.as_deref();
         match (result, &g.actual.kind, g.setting.as_deref(), g.occurrence, self.slot) {
             (
-                Disposition::VerifiedFull { .. }
-                | Disposition::VerifiedFullConstrained { .. }
-                | Disposition::VerifiedProjected { .. }
-                | Disposition::AssumptionsChecked { .. },
+                Disposition::VerifiedProjected { .. } | Disposition::AssumptionsChecked { .. },
                 Kind::Ok,
                 None,
                 None,
                 None,
-            ) => true,
+            ) => name.is_none(),
             (
                 Disposition::AssumptionsRefuted { assumptions, failure: Unmet::False(i), .. },
                 Kind::Assumption,
@@ -113,15 +188,19 @@ impl Proof {
                     })
             }
             (Disposition::Refuted { failure, .. }, Kind::Deadlock, None, None, None) => {
-                failure == "deadlock"
+                name.is_none() && failure == "deadlock"
             }
             (
                 Disposition::Refuted { failure, .. },
                 Kind::Invariant,
-                Some("invariants" | "inductive"),
-                Some(_),
+                Some(setting),
+                Some(k),
                 Some(slot),
-            ) => failure["predicateFalse"]["slot"] == slot,
+            ) => {
+                failure["predicateFalse"]["slot"] == slot
+                    && name
+                        .is_some_and(|n| invariant_name(model, reply, slot, setting, k) == Some(n))
+            }
             (
                 Disposition::Refuted { failure, step_properties: Some(steps), .. },
                 Kind::StepProperty,
@@ -132,6 +211,13 @@ impl Proof {
                 steps.position == k.position
                     && k.index == slot
                     && failure["stepPropertyFalse"]["slot"] == slot
+                    && steps.names.get(slot).zip(name).is_some_and(|(s, n)| listed_name(s, n))
+                    && model
+                        .program
+                        .model
+                        .step_properties
+                        .get(slot)
+                        .is_some_and(|&id| Some(model.name(id)) == name)
             }
             (
                 Disposition::Refuted { failure, .. },
@@ -139,9 +225,34 @@ impl Proof {
                 Some("properties"),
                 Some(k),
                 None,
-            ) => failure["propertyFalse"] == serde_json::json!(k),
+            ) => {
+                failure["propertyFalse"] == serde_json::json!(k)
+                    && model
+                        .program
+                        .model
+                        .properties
+                        .get(k.index)
+                        .is_some_and(|p| Some(p.name.as_str()) == name)
+            }
             _ => false,
         }
+    }
+
+    /// A plain predicate failure carries only a slot. Its setting position
+    /// must come from the inherited source entries, not the grade reply.
+    fn placed(&self, model: &Model, graph: &serde_json::Value) -> bool {
+        if self.grade.setting.as_deref() != Some("invariants") {
+            return true;
+        }
+        let Some(k) = self.grade.occurrence else { return false };
+        graph["files"]
+            .as_array()
+            .and_then(|files| {
+                crate::source_certificate::spec_rank::slots(files, &model.program.model.name)
+            })
+            .is_some_and(|entries| {
+                entries.get(k.position).is_some_and(|e| e["Set"]["key"]["text"] == "invariants")
+            })
     }
 
     fn agrees(&self, expect: &Expect, report: &Report) -> bool {
@@ -177,6 +288,7 @@ pub(super) fn finish(
     raw: &Fallback,
     reply: &mut Reply,
     model: &Model,
+    graph: &serde_json::Value,
     budget: FiniteBudget,
 ) {
     if reply.attested.receipt.is_none() || reply.engine_unanswered || run.overdue() {
@@ -186,17 +298,18 @@ pub(super) fn finish(
         return;
     }
     reply.grade = kernel(run, reply);
-    compare(reply, model, budget);
+    compare(reply, model, graph, budget);
 }
 
 /// Use the full program. The state replay search deliberately removes some
 /// duties and therefore cannot establish the first outcome of an ordinary run.
-pub(super) fn compare(reply: &mut Reply, model: &Model, budget: FiniteBudget) {
+fn compare(reply: &mut Reply, model: &Model, graph: &serde_json::Value, budget: FiniteBudget) {
     reply.grade = reply.grade.take().filter(|proof| {
         if proof.statement != "GradeStatementV11.Claim"
             || proof.request != reply.sent
             || reply.engine_unanswered
-            || !proof.binds(&reply.result)
+            || !proof.binds(reply, model)
+            || !proof.placed(model, graph)
             || matches!(model.expect, Expect::Assumption(_))
                 && !model.program.model.assumptions_only
         {
@@ -215,7 +328,10 @@ pub(super) fn compare(reply: &mut Reply, model: &Model, budget: FiniteBudget) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source_certificate::{LIMIT, Limits, ask, graph, load};
+    use crate::source_certificate::{
+        Attested, Branching, Engine, Judging, LIMIT, Limits, Property, Receipt, Scope, Semantics,
+        Steps, Temporal, ask, graph, load,
+    };
     use serde_json::json;
     use spock_types::{Disk, Entry, SourceRoot};
 
@@ -233,6 +349,381 @@ model both {
     invariants = [State::small, State::even];
     expect = invariant(State::even);
 }";
+
+    struct Case {
+        model: Model,
+        graph: serde_json::Value,
+    }
+
+    fn loaded(source: &str, name: &str) -> Case {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/grade.spock");
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let input = Entry { path, source, root: &root, files: &Disk };
+        Case { model: load(input, name).unwrap(), graph: graph(input, name).unwrap() }
+    }
+
+    fn scope(position: usize) -> Scope {
+        Scope { omitted: vec![("expect".into(), position)], constraints: vec![], pending: vec![] }
+    }
+
+    fn reply(
+        result: Disposition,
+        statement: Statement,
+        grade: Grade,
+        slot: Option<usize>,
+    ) -> Reply {
+        Reply {
+            sent: "sent".into(),
+            engine_unanswered: false,
+            attested: Attested {
+                receipt: Some(Receipt {
+                    statement: statement.claim().into(),
+                    request: "sent".into(),
+                    excluded_successor: None,
+                    conditional_recurrence: None,
+                    fair_reach: None,
+                    invariants: None,
+                    continuation: None,
+                }),
+                ..Attested::default()
+            },
+            result,
+            grade: Some(Proof {
+                statement: "GradeStatementV11.Claim".into(),
+                request: "sent".into(),
+                slot,
+                grade,
+            }),
+        }
+    }
+
+    fn refuted(failure: serde_json::Value, position: usize) -> Disposition {
+        Disposition::Refuted {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: scope(position),
+            failure,
+            states: 2,
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: None,
+            temporal: None,
+            past: None,
+            branching: None,
+            chances: None,
+            confined: None,
+            fair: None,
+            behavior: None,
+        }
+    }
+
+    fn credited(mut reply: Reply, case: &Case) -> bool {
+        compare(&mut reply, &case.model, &case.graph, FiniteBudget::new(LIMIT, u64::MAX));
+        reply.grade.is_some()
+    }
+
+    fn invariant(slot: usize, setting: &str, occurrence: Place) -> Reply {
+        let grade = Grade {
+            position: 3,
+            expected: Target { kind: Kind::Invariant, name: Some("State::even".into()) },
+            actual: Target { kind: Kind::Invariant, name: Some("State::small".into()) },
+            matched: false,
+            setting: Some(setting.into()),
+            occurrence: Some(occurrence),
+        };
+        reply(
+            refuted(json!({"predicateFalse":{"slot":slot}}), 3),
+            Statement::Source,
+            grade,
+            Some(slot),
+        )
+    }
+
+    #[test]
+    fn later_invariant_cannot_borrow_the_first_failures_name() {
+        let model = loaded(TWO, "both");
+        let case = |slot| invariant(slot, "invariants", Place { position: 2, index: slot });
+        assert!(credited(case(0), &model));
+        assert!(!credited(case(1), &model));
+    }
+
+    #[test]
+    fn invariant_cannot_claim_an_inductive_setting() {
+        let model = loaded(TWO, "both");
+        assert!(!credited(invariant(0, "inductive", Place { position: 2, index: 0 }), &model));
+    }
+
+    #[test]
+    fn invariant_cannot_claim_an_unrelated_occurrence() {
+        let model = loaded(TWO, "both");
+        assert!(!credited(invariant(0, "invariants", Place { position: 99, index: 99 }), &model));
+        assert!(!credited(invariant(0, "invariants", Place { position: 99, index: 0 }), &model));
+    }
+
+    #[test]
+    fn range_check_precedes_invariants_and_only_new_inductive_predicates_get_slots() {
+        let source = TWO
+            .replace("n: Int", "n: 0..3")
+            .replace("[State::small, State::even]", "[State::even]")
+            .replace("expect =", "inductive = [State::even, State::small]; expect =");
+        let model = loaded(&source, "both");
+        let case = |slot, position, index| {
+            let mut r = invariant(slot, "inductive", Place { position, index });
+            let Disposition::Refuted { scope, .. } = &mut r.result else { unreachable!() };
+            scope.omitted[0].1 = 4;
+            r.grade.as_mut().unwrap().grade.position = 4;
+            r.attested.inductive =
+                Some(Steps { position: 3, names: vec!["even".into(), "small".into()] });
+            r
+        };
+        assert!(credited(case(2, 3, 1), &model));
+        assert!(!credited(case(0, 3, 1), &model));
+        assert!(!credited(case(1, 3, 1), &model));
+        assert!(!credited(case(2, 99, 1), &model));
+        assert!(!credited(case(2, 3, 0), &model));
+        let mut renamed = case(2, 3, 1);
+        renamed.attested.inductive.as_mut().unwrap().names[1] = "Other::small".into();
+        assert!(!credited(renamed, &model));
+        let mut missing = case(2, 3, 1);
+        missing.attested.inductive = None;
+        assert!(!credited(missing, &model));
+    }
+
+    const DUTIES: &str = "
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State { State { n: 1 - self.n } }
+    fn s0(self, after: State) -> Bool { after.n == self.n }
+    fn s1(self, after: State) -> Bool { after.n < self.n }
+    fn p0() -> Temporal { !eventually(fn(s: State) { s.n == 1 }) }
+    fn p1() -> Temporal { !eventually(fn(s: State) { s.n == 0 }) }
+}
+model base { init = State::init; next = State::next; }
+model safe { ..base; expect = ok; }
+model steps { ..base; step_properties = [State::s0, State::s1]; expect = step_property; }
+model props { ..base; properties = [State::p0, State::p1]; expect = property; }
+model empty { ..base; expect = empty_init; }
+fn yes() -> Bool { true }
+model stateful { ..base; assumptions = [yes]; expect = assumption; }
+model stateless { assumptions = [yes]; }
+";
+
+    #[test]
+    fn step_name_must_agree_with_both_the_raw_listing_and_model_slot() {
+        let model = loaded(DUTIES, "steps");
+        let case = |slot, names: [&str; 2]| {
+            let mut result = refuted(json!({"stepPropertyFalse":{"slot":slot}}), 3);
+            let Disposition::Refuted { step_properties, .. } = &mut result else { unreachable!() };
+            *step_properties = Some(Steps { position: 2, names: names.map(String::from).into() });
+            reply(
+                result,
+                Statement::Step,
+                Grade {
+                    position: 3,
+                    setting: Some("step_properties".into()),
+                    expected: Target { kind: Kind::StepProperty, name: None },
+                    actual: Target { kind: Kind::StepProperty, name: Some("State::s0".into()) },
+                    occurrence: Some(Place { position: 2, index: slot }),
+                    matched: true,
+                },
+                Some(slot),
+            )
+        };
+        let listed = ["State::s0", "State::s1"];
+        let swapped = ["State::s1", "State::s0"];
+        assert!(credited(case(0, listed), &model));
+        assert!(credited(case(0, ["s0", "s1"]), &model));
+        assert!(!credited(case(0, ["Other::s0", "s1"]), &model));
+        assert!(!credited(case(1, listed), &model));
+        assert!(!credited(case(1, swapped), &model));
+        assert!(!credited(case(0, swapped), &model));
+    }
+
+    #[test]
+    fn property_name_must_agree_with_the_proved_occurrence() {
+        let model = loaded(DUTIES, "props");
+        let case = |index| {
+            let k = Place { position: 2, index };
+            let mut result = refuted(json!({"propertyFalse": k}), 3);
+            let Disposition::Refuted { temporal, .. } = &mut result else { unreachable!() };
+            *temporal = Some(Temporal {
+                request: "sent".into(),
+                lasso: None,
+                properties: (0..2)
+                    .map(|i| Property {
+                        position: 2,
+                        index: i,
+                        standing: Judging::Selected,
+                        open: i != index,
+                    })
+                    .collect(),
+            });
+            reply(
+                result,
+                Statement::Temporal,
+                Grade {
+                    position: 3,
+                    setting: Some("properties".into()),
+                    expected: Target { kind: Kind::Property, name: None },
+                    actual: Target { kind: Kind::Property, name: Some("State::p0".into()) },
+                    occurrence: Some(k),
+                    matched: true,
+                },
+                None,
+            )
+        };
+        assert!(credited(case(0), &model));
+        assert!(!credited(case(1), &model));
+    }
+
+    #[test]
+    fn probability_receipt_cannot_authorize_a_grade() {
+        let model = loaded(
+            include_str!("../../../../examples/retry_delivery.spock"),
+            "scheduler_can_refuse",
+        );
+        let k = Place { position: 3, index: 0 };
+        let mut result = refuted(json!({"propertyFalse":k}), 4);
+        let Disposition::Refuted { chances, .. } = &mut result else { unreachable!() };
+        *chances = Some(Branching { request: "sent".into(), properties: vec![], failing: None });
+        let target =
+            || Target { kind: Kind::Property, name: Some("State::delivery_guaranteed".into()) };
+        let r = reply(
+            result,
+            Statement::Prob,
+            Grade {
+                position: 4,
+                setting: Some("properties".into()),
+                expected: target(),
+                actual: target(),
+                occurrence: Some(k),
+                matched: true,
+            },
+            None,
+        );
+        assert!(!credited(r, &model));
+    }
+
+    fn success() -> Reply {
+        let ok = || Target { kind: Kind::Ok, name: None };
+        reply(
+            Disposition::VerifiedProjected {
+                engine: Engine::Finite,
+                semantics: Semantics::Current,
+                scope: scope(2),
+                step_properties: None,
+                handlers: None,
+                generics: None,
+                refinements: None,
+                temporal: None,
+                past: None,
+                branching: None,
+                chances: None,
+                confined: None,
+                fair: None,
+                behavior: None,
+            },
+            Statement::Source,
+            Grade {
+                position: 2,
+                expected: ok(),
+                actual: ok(),
+                matched: true,
+                setting: None,
+                occurrence: None,
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn implicit_ok_on_a_full_receipt_is_not_a_test() {
+        let mut r = success();
+        r.result = Disposition::VerifiedFull {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: None,
+            temporal: None,
+            past: None,
+            branching: None,
+            chances: None,
+            fair: None,
+            behavior: None,
+        };
+        assert!(!credited(r, &loaded(DUTIES, "base")));
+    }
+
+    #[test]
+    fn only_a_single_explicit_expect_omission_can_be_graded() {
+        let model = loaded(DUTIES, "safe");
+        assert!(credited(success(), &model));
+        for omitted in [vec![], vec![("expect".into(), 2); 2], vec![("expect".into(), 99)]] {
+            let mut r = success();
+            let Disposition::VerifiedProjected { scope, .. } = &mut r.result else {
+                unreachable!()
+            };
+            scope.omitted = omitted;
+            assert!(!credited(r, &model));
+        }
+    }
+
+    #[test]
+    fn stateless_success_without_expect_does_not_authorize_a_grade() {
+        let mut r = success();
+        r.attested.receipt.as_mut().unwrap().statement = Statement::Assumptions.claim().into();
+        r.result = Disposition::AssumptionsChecked {
+            semantics: Semantics::Current,
+            assumptions: vec![crate::source_certificate::Assumption {
+                position: 0,
+                index: 0,
+                name: "yes".into(),
+            }],
+            omitted: vec![],
+        };
+        assert!(!credited(r, &loaded(DUTIES, "stateless")));
+    }
+
+    #[test]
+    fn grade_requires_a_raw_receipt() {
+        let mut r = success();
+        r.attested.receipt = None;
+        assert!(!credited(r, &loaded(DUTIES, "safe")));
+    }
+
+    #[test]
+    fn grade_requires_the_same_request_as_the_raw_receipt() {
+        let mut r = success();
+        r.attested.receipt.as_mut().unwrap().request = "other".into();
+        assert!(!credited(r, &loaded(DUTIES, "safe")));
+    }
+
+    #[test]
+    fn hidden_and_continuation_wrappers_are_outside_the_grade_statement() {
+        let model = loaded(DUTIES, "safe");
+        let mut hidden = success();
+        hidden.attested.hidden = Some(Steps { position: 3, names: vec!["State::next".into()] });
+        let mut continued = success();
+        continued.attested.continuation = Some(vec![]);
+        assert_eq!([credited(hidden, &model), credited(continued, &model)], [false; 2]);
+    }
+
+    #[test]
+    fn empty_init_and_stateful_assumptions_stay_open() {
+        assert!(!credited(success(), &loaded(DUTIES, "empty")));
+        let mut r = success();
+        let g = &mut r.grade.as_mut().unwrap().grade;
+        g.expected.kind = Kind::Assumption;
+        g.matched = false;
+        g.position = 3;
+        let Disposition::VerifiedProjected { scope, .. } = &mut r.result else { unreachable!() };
+        scope.omitted[0].1 = 3;
+        assert!(!credited(r, &loaded(DUTIES, "stateful")));
+    }
 
     #[test]
     fn unchecked_or_different_first_failure_withholds_even_a_bare_match() {
@@ -285,10 +776,10 @@ model both {
         run.finish().unwrap();
         let proof = reply.grade.as_ref().unwrap();
         assert_eq!(proof.request, reply.sent);
-        assert!(proof.binds(&reply.result) && proof.grade.matched);
+        assert!(proof.binds(&reply, &model) && proof.grade.matched);
         assert_eq!(proof.grade.actual.name.as_deref(), Some("State::even"));
         assert_eq!(proof.slot, Some(1));
-        compare(&mut reply, &model, FiniteBudget::new(LIMIT, u64::MAX));
+        compare(&mut reply, &model, &request["graph"], FiniteBudget::new(LIMIT, u64::MAX));
         assert!(reply.grade.is_none());
         assert!(matches!(reply.result, Disposition::Refuted { states: 2, .. }));
     }

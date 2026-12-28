@@ -2155,7 +2155,7 @@ fn selected(
         anyhow::ensure!(reply.attested.continuation.is_none(), "continuation drift");
         reply.attests()?;
         if let Some(raw) = grade {
-            grade::finish(run, raw, &mut reply, &read, budget);
+            grade::finish(run, raw, &mut reply, &read, &graph, budget);
         }
         return Ok((reply, None));
     }
@@ -2343,7 +2343,7 @@ fn selected(
     }
     let trace = if let Answer::Unsafe(trace, _) = answer { Some(trace) } else { None };
     if let Some(raw) = grade {
-        grade::finish(run, raw, &mut reply, &read, budget);
+        grade::finish(run, raw, &mut reply, &read, &graph, budget);
     }
     Ok((reply, trace))
 }

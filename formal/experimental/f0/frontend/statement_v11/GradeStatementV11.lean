@@ -132,7 +132,7 @@ def compareTest (g : Graph) (m : String) (xs : List Setting) (sig : Signal) : Op
   let .ok (_, _, _, es) := canonical g m | none
   let [(e, pos)] := es.zipIdx.filter (sets ["expect"] ·.1) | none
   let .set _ value _ := e | none
-  guard (xs.isEmpty || xs == [("expect", pos)])
+  guard (xs == [("expect", pos)])
   let expected ← requested es (es.all fun x => (stateless x).toOption.isSome) value
   let named := fun (kind : Kind) key (k : Occurrence) (n : String) =>
     (Target.mk kind (some n), some key, some k)

@@ -37,7 +37,11 @@ def proposed : IO (Option Grade) := do
     else Report.source
   let xs ← if (← Report.statement) == .assumptions then
       pure (AssumeStatementV11.uncovered (← Report.assumed))
-    else pure (← Report.settled (← Report.claimed)).omitted
+    else do
+      let scope ← Report.claimed
+      if (← Report.hiddenRoles scope).isSome || (← Report.continuation scope).isSome then
+        return none
+      pure (← Report.settled scope).omitted
   return compareTest g (← Report.model) xs (← observation)
 
 elab "signal%" : term => return toExpr (← observation)

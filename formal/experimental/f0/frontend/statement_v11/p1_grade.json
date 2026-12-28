@@ -179,7 +179,7 @@
   },
   "formal/experimental/f0/frontend/statement_v11/GradeStatementV11.lean": {
    "group": "new",
-   "sha256": "2d681476c3ed40ffa38c38aeedb4188cf10687571af83ae3ad5696302e675ec5"
+   "sha256": "0f86da5edfdbe41f56f114653f7bd31bb4dbdae106b3042156106ef357b4887b"
   },
   "formal/experimental/f0/frontend/statement_v11/InductiveStatementV11.lean": {
    "group": "new",
