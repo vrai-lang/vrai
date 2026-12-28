@@ -9,6 +9,21 @@ from exercise import Exercise
 
 PILOT = "ci/language_coverage/pilot.spock"
 STATUS = "refuted-at-excluded-successor"
+BITS = """
+struct State { n: u8, delta: i8 }
+impl State {
+    action init() -> State { State { n: 254, delta: 0 } }
+    action next(self) -> State { State { n: 255, delta: -1 } }
+    fn limit(self) -> Bool { self.n < 255 }
+    fn inside(self) -> Bool { self.delta >= 0 }
+}
+model bits {
+    init = State::init;
+    next = State::next;
+    constraints = [State::limit];
+    invariants = [State::inside];
+}
+"""
 SOURCE = """
 struct State { n: 0..=3 }
 impl State {
@@ -69,23 +84,31 @@ example : firstFailure [.verdict .holds, .gap .fuel] 1 = false := kernel_rfl%
 
 def excluded_successor(exercise: Exercise) -> None:
     from test_corpus import corpus
-    for source, model, kind, invariant in [(PILOT, "beyond", "constraints", 0),
-                                           (str(exercise.home / "edge.spock"), "edge", "step_constraints", 1)]:
-        if model == "edge":
-            Path(source).write_text(SOURCE)
+    bits = exercise.home / "bits.spock"
+    bits.write_text(BITS)
+    edge = exercise.home / "edge.spock"
+    edge.write_text(SOURCE)
+    bit_trace = [dict(n=dict(type="u8", value="254"), delta=dict(type="i8", value="0")),
+                 dict(n=dict(type="u8", value="255"), delta=dict(type="i8", value="-1"))]
+    count_trace = [dict(n=n) for n in range(4)]
+    for source, model, kind, invariant, expected in [
+        (str(bits), "bits", "constraints", 0, bit_trace),
+        (PILOT, "beyond", "constraints", 0, count_trace),
+        (str(edge), "edge", "step_constraints", 1, count_trace),
+    ]:
         stock = exercise.report(source, model)
         assert stock["outcome"]["kind"] == "invariant", stock
         trace = [step["state"] for step in stock["trace"]]
-        assert trace == [dict(n=n) for n in range(4)], trace
+        assert trace == expected, trace
         result = exercise.run(source, model, STATUS, room=(), keep_receipt=True)
         corpus["shaped"](result)
         assert result["excluded_successor"] == dict(trace=trace, invariant=invariant, constraints=[[kind, 2]])
     # At 2 the earlier invariant fails on an admitted state. Keep the old result.
-    admitted = exercise.run(str(exercise.home / "edge.spock"), "dirty", "refuted", room=())
+    admitted = exercise.run(str(edge), "dirty", "refuted", room=())
     assert admitted["states"] == 3 and "excluded_successor" not in admitted
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp)
-        check.stage(job, exercise.sent(str(exercise.home / "edge.spock"), "edge"))
+        check.stage(job, exercise.sent(str(edge), "edge"))
         for name in ("ExcludedPropose.lean", "ExcludedReview.lean"):
             shutil.copyfile(check.HERE / name, job / name)
         (job / "ExcludedControls.lean").write_text(CONTROLS)
