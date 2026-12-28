@@ -1337,6 +1337,12 @@ can use either form when named by `expect = invariant(State::small)`.
 The experimental reader checks the declared type even if another record
 has identical fields. A free assumption still takes no arguments.
 
+For generated pure trait law models the experimental reader counts a
+non-generic record or tuple by multiplying its field sizes. It adds the
+payload sizes of a variant, with one value for each nullary constructor.
+These domains can contain Booleans and model-bound atoms. Each law still
+has at most one million input combinations per receiver, as in Rust.
+
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and
 a one-state function literal tests the initial state. The behavior reader
