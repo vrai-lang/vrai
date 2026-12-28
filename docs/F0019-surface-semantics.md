@@ -638,6 +638,25 @@ can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
 
+An annotation does not always decide the type of what it annotates. In
+`let x: Int = n;` with `n: Nat`, Spock leaves the value as it is, so `x` is a
+`Nat` and has the methods of `impl Nat`. Only a conversion that rebuilds the
+value gives the written type: an `Int` read as a `Nat`, or an `Option` of
+another payload type. The experimental f0 reader follows this rule for an
+annotated `let` or `one_of`, for each part of a tuple, for the values of a
+comprehension, for the operands of `|`, `&`, `-` and `++`, and for the parameter
+of a callback that Spock applies in place. So `let s: Set<Int> = nats | ints`
+reads `ints` as a set of `Nat` and faults on a negative one. Function
+parameters, results, fields, constructor payloads and constants have their
+declared types. So do the parameters of a callback that contains `?`, and those
+of the sequence methods `map`, `filter`, `count`, `flat_map`, `find` and `fold`.
+A sequence whose elements would have to be converted is refused. Spock binds
+an operand that contains `?` before the expression around it, so it takes no
+type from there: `let y: Set<Int> = {f()?} | {n};` holds `Nat` if `f` returns
+one. An `if` with a `?` in an arm has the written type, or else the type of its
+first arm. Where another arm computes a `Nat` for an `Int` there, Spock stops
+with an error when that arm runs, and the reader refuses the `if`.
+
 Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
@@ -654,7 +673,20 @@ arguments in the caller's scope, then the alias body with its own parameter
 bindings. For example, `type Reversed<A, B> = (B, A);` gives `(Bool, Int)`
 at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
 arity and recursive expansion. Generic structs and variants still need
-their own constructor and field resolution.
+their own constructor and field resolution. A parameter hides every type of
+its name, also a built-in one. With `type Pick<u8> = u8;`, `Pick<i8>` is `i8`.
+
+In the experimental f0 reader, as in Spock, an alias stands for its type in
+annotations and in front of a constructor (`Alias::Red`). It cannot stand
+in front of the braces of a struct literal, update or struct pattern, nor
+name the owner of a function, callback or action (`Alias::make()`). Those
+take the declared name or `Self`.
+
+The experimental f0 reader refuses a binder whose domain uses a part of a
+tuple that an earlier binder in the same list takes apart, such as
+`(a, b) in pairs, c in {a}`. Spock rejects these. The reader looks for the
+name in the written domain, so it also refuses one that binds the name again
+inside, such as `c in { a for a in s }`, which Spock takes.
 
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so
@@ -683,6 +715,11 @@ the reader refuses the duplicate instead of choosing by file order.
 
 Spock defines `to_nat` on integers and ranges only.
 A call on a `Nat` must resolve to a declared method.
+Two rules for `Nat` look at the written literal, not at a value the reader
+knows. `n + 1` is a `Nat`, but `n + C` with `const C: Int = 1` and
+`n + (2 - 1)` are an `Int`. A written negative literal where a `Nat` is
+expected is an error even if nothing evaluates it. A negative constant or
+`0 - 1` there faults only when it is evaluated.
 A `sum` expression keeps the type `Nat` when its body is a `Nat`.
 Summing integers or values of a range produces an `Int`.
 

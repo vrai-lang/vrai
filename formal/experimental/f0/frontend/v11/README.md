@@ -417,6 +417,7 @@ Each of these is now a control:
 - the lowest `i64` modulo `-1`;
 - a set or table whose elements or keys hold a rational inside a struct;
 - `let x: Bool = one_of({1, 2})`, whose annotation was not checked;
+- `let x: Int = n` for a `Nat`, which gave `x` the methods of `Int`;
 - alternatives that bind one name as `Nat` and as `Int`;
 - `init`, `next` or a called action that returns another type;
 - a constant with the name of an imported constructor, which the shared linker

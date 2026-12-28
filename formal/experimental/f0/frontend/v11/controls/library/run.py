@@ -885,6 +885,115 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
      "unread gap: method at AT", "safe 3"),
 ]
 
+# Which type a value has where a type is written. Spock keeps the value's own type unless it has to rebuild the value.
+KIND = "impl Nat { fn kind(self) -> Int { 1 } }\nimpl Int { fn kind(self) -> Int { 2 } }\n"
+GIVEN = """let n: Nat = 1; let i: Int = self.n;
+        let ns: Set<Nat> = {n}; let is: Set<Int> = {i}; let nq: Seq<Nat> = [n]; let iq: Seq<Int> = [i];
+        """
+PART = "fn part(x: Int) -> Option<Nat> { if x > 9 { None } else { Some(x.to_nat()) } }\n"
+# Name, statements and then a value, whether it is a `Nat`, and declarations.
+KINDS: list[tuple[str, str, bool, str]] = [
+    ("let Int from Nat", "let x: Int = n; x", True, ""),
+    ("let Nat from Int", "let x: Nat = i; x", True, ""),
+    ("let Int from a literal", "let x: Int = 1; x", False, ""),
+    ("let through an alias", "let x: Count = n; x", True, "type Count = Int;\n"),
+    ("let Int from a constant Nat", "let x: Int = ONE; x", True, "const ONE: Nat = 1;\n"),
+    ("let Seq of Int from Seq of Nat", "let s: Seq<Int> = nq; s[0]", True, ""),
+    ("let Set of Int from Set of Nat", "let s: Set<Int> = ns; s.min()", True, ""),
+    ("let Set of Nat from Set of Int", "let s: Set<Nat> = is; s.min()", True, ""),
+    ("let Map of Int from Map of Nat", "let m: Map<Nat, Nat> = {n -> n}; let q: Map<Int, Int> = m; q[1]", True, ""),
+    ("let Option is rebuilt", "let o = Some(n); let q: Option<Int> = o; q.unwrap_or(0)", False, ""),
+    ("let tuple, first part", "let t: (Int, Nat) = (n, i); t.0", True, ""),
+    ("let tuple pattern", "let (a, b): (Int, Int) = (n, i); a", True, ""),
+    ("let of an if", "let x: Int = if i == 2 { n } else { n + 1 }; x", True, ""),
+    ("let of an if with an Int branch", "let x: Int = if i == 2 { n } else { i }; x", False, ""),
+    ("let of an if between sequences", "let s: Seq<Int> = if i == 2 { nq } else { nq }; s[0]", True, ""),
+    ("let of a match", "let x: Int = match i == 2 { true => n, false => n }; x", False, ""),
+    ("let of a sequence literal", "let s: Seq<Int> = [n]; s[0]", False, ""),
+    ("let of a map literal", "let m: Map<Int, Int> = {n -> n}; m[1]", False, ""),
+    ("set comprehension", "let s: Set<Int> = {x for x in ns}; s.min()", True, ""),
+    ("sequence comprehension", "let s: Seq<Int> = [x for x in nq]; s[0]", True, ""),
+    ("map comprehension, value", "let m: Map<Int, Int> = {k -> n for k in is}; m[i]", True, ""),
+    ("map comprehension, key", "let m: Map<Int, Int> = {k -> 0 for k in ns}; m.keys().min()", True, ""),
+    ("union of Nat sets", "let s: Set<Int> = ns | ns; s.min()", True, ""),
+    ("union reads its right side as the left one", "let s: Set<Int> = ns | is; s.min()", True, ""),
+    ("union with a wider left side", "let s: Set<Int> = is | ns; s.min()", False, ""),
+    ("difference has the type of its left side", "(ns - {i + 5}).min()", True, ""),
+    ("intersection has the type of its left side", "(ns & {1, i}).min()", True, ""),
+    ("concatenation", "let s: Seq<Int> = nq ++ nq; s[0]", True, ""),
+    ("options side by side", "[Some(n), Some(n)][0].unwrap_or(0)", False, ""),
+    ("Some where an Option is written", "let o: Option<Int> = Some(n); o.unwrap_or(0)", False, ""),
+    ("callback parameter in place, set", "ns.map(fn(x: Int) { x }).min()", True, ""),
+    ("callback parameter in place, option", "Some(n).map(fn(x: Int) { x }).unwrap_or(0)", True, ""),
+    ("callback parameter in place, map", "{1 -> n}.map_values(fn(x: Int) { x })[1]", True, ""),
+    ("callback parameter of a call, map", "nq.map(fn(x: Int) { x })[0]", False, ""),
+    ("callback parameter of a call, flat_map", "nq.flat_map(fn(x: Int) { [x] })[0]", False, ""),
+    ("result", "f(n)", False, "fn f(x: Nat) -> Int { x }\n"),
+    ("result of a sequence", "f(nq)[0]", False, "fn f(x: Seq<Nat>) -> Seq<Int> { x }\n"),
+    ("field", "Q { q: nq }.q[0]", False, "struct Q { q: Seq<Int> }\n"),
+    ("constructor payload", "match V::A(n) { A(x) => x, B => 0 }", False, "type V = A(Int) | B;\n"),
+    ("sequence with a type parameter", "let x: Int = n; h(x)[0]", False, "fn h<T>(x: T) -> Seq<T> { [x] }\n"),
+]
+CASES += [("type of " + name, KIND + functions,
+           GIVEN + f"{lets}{semi} ({last.strip()}).kind() == {1 if nat else 2}", SAFE, None)
+          for name, value, nat, functions in KINDS for lets, semi, last in [value.rpartition(";")]]
+TO_NAT = "impl Nat { fn to_nat(self) -> Nat { 0 } }\n"
+CASES += [
+    ("a Nat behind an Int annotation has its own to_nat", TO_NAT, "let n: Nat = 1; let x: Int = n; x.to_nat() == 1", FALSE, None),
+    ("elements behind an Int annotation have their own to_nat", TO_NAT,
+     "let xs: Seq<Nat> = [1]; let s: Seq<Int> = xs; s[0].to_nat() == 1", FALSE, None),
+    ("a union with a set of Nat faults on a negative element", "",
+     "let n: Set<Nat> = {1}; let i: Set<Int> = {self.n - 3}; let s: Set<Int> = n | i; s.len() > 0", FAULT, None),
+    ("type of a map comprehension's key in its value", KIND, GIVEN +
+     "let m: Map<Nat, Int> = {k -> k.kind() for k in is}; m[i.to_nat()] == 1", SAFE, None),
+    ("type of a parameter", KIND + "fn f(x: Int) -> Int { x.kind() }\n", GIVEN + "f(n) == 2", SAFE, None),
+    ("type of a let in a generic function", KIND + "fn g<T>(t: T, n: Nat) -> Int { let x: Int = n; x.kind() }\n",
+     GIVEN + "g(true, n) == 1", SAFE, None),
+    ("type of a let in a closure", KIND, GIVEN + "let f = fn(x: Nat) { let y: Int = x; y.kind() }; f(n) == 1", SAFE, None),
+    ("type of a let that a closure holds", KIND, GIVEN + "let x: Int = n; iq.map(fn(y) { x.kind() }) == [1]", SAFE, None),
+    ("type of a payload taken out by a question mark",
+     KIND + PART + "fn p(x: Int) -> Option<Int> { let y: Int = part(x)?; Some(y.kind()) }\n", "p(1) == Some(2)", SAFE, None),
+    ("type of a let with a question mark in its value", KIND + PART +
+     "fn p<T>(t: T, x: Int) -> Option<Int> { let y: Int = part(x)? + 1; Some(y.kind()) }\n", "p(true, 1) == Some(1)", SAFE, None),
+    *((f"type of {name}, {says}", KIND + PART + "fn whole(x: Int) -> Option<Int> { if x > 9 { None } else { Some(x) } }\n"
+       + f"fn p(x: Int, n: Nat) -> Option<Int> {{ {lets} }}\n", f"let n: Nat = 1; p(self.n, n) == Some({value})", want, None)
+      for name, lets, right in (
+          ("an unannotated if with a question mark", "let y = if x > 0 { part(x)? } else { n }; Some(y.kind())", 1),
+          ("an if with a question mark and an Int arm", "let y = if x > 0 { part(x)? } else { x }; Some(y.kind())", 1),
+          ("an if with question marks, the first an Int", "let y = if x < 0 { whole(x)? } else { part(x)? }; Some(y.kind())", 2),
+          ("an annotated if with a question mark", "let y: Int = if x > 0 { part(x)? } else { x }; Some(y.kind())", 2),
+          ("an operand with a question mark in it", "let y: Set<Int> = {part(x)?} | {n}; Some(y.min().kind())", 1),
+          ("a part with a question mark in it", "let y: (Seq<Int>, Int) = ([part(x)?], x); Some(y.0[0].kind())", 1))
+      for says, value, want in (("right", right, SAFE), ("wrong", 3 - right, FALSE))),
+    *((f"a Nat arm beside a question mark, {how}", PART + f"fn p(x: Int, n: Nat) -> Option<Int> {{ {lets} Some(y) }}\n",
+       "let n: Nat = 1; p(self.n, n).is_some()", "unread gap: branch types at AT", "error")
+      for how, lets in (
+          ("annotated", "let y: Int = if x > 9 { part(x)? } else { n };"),
+          ("first", "let y: Int = if x < 9 { n } else { part(x)? };"),
+          ("in an operand", "let y: Int = if x > 9 { part(x)? } else { [part(x)?][0] };"))),
+    ("an if with a question mark converts to its first arm", PART +
+     "fn p(x: Int) -> Option<Int> { let y = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", FAULT, None),
+    ("an annotated if with a question mark converts to the annotation", PART +
+     "fn p(x: Int) -> Option<Int> { let y: Int = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", SAFE, None),
+    ("a predicate of any in place", KIND, GIVEN + "nq.any(fn(x: Int) { x.kind() == 1 })", SAFE, None),
+    ("a predicate of all in place", KIND, GIVEN + "ns.all(fn(x: Int) { x.kind() == 1 })", SAFE, None),
+    ("a predicate of filter on a set in place", KIND, GIVEN + "ns.filter(fn(x: Int) { x.kind() == 1 }).len() == 1", SAFE, None),
+    ("a predicate of filter on a sequence is a call", KIND, GIVEN + "nq.filter(fn(x: Int) { x.kind() == 2 }).len() == 1", SAFE, None),
+    ("a predicate of a map in place", KIND, "{1 -> 2}.map_values(fn(v) { v.to_nat() }).all(fn(k: Int, v: Int) { v.kind() == 1 })", SAFE, None),
+    ("a callback that leaves early is a call", KIND + PART, GIVEN +
+     "Some(n).and_then(fn(x: Int) -> Option<Int> { let y = part(1)?; Some(x.kind()) }) == Some(2)", SAFE, None),
+    ("a callback that cannot leave early is in place", KIND, GIVEN +
+     "Some(n).and_then(fn(x: Int) -> Option<Int> { Some(x.kind()) }) == Some(1)", SAFE, None),
+    ("a let refuses a sequence of Int as one of Nat", "", "let i: Seq<Int> = [1]; let s: Seq<Nat> = i; s.len() == 1",
+     "unread gap: type mismatch at AT", None),
+    ("a let refuses a map with Int keys as one with Nat keys", "",
+     "let i: Map<Int, Int> = {1 -> 1}; let m: Map<Nat, Int> = i; m.len() == 1", "unread gap: type mismatch at AT", None),
+    ("a let refuses a mapped sequence of Int as one of Nat", "", "let s: Seq<Nat> = [1].map(fn(x) { self.n }); s.len() == 1",
+     "unread gap: type mismatch at AT", None),
+    ("a callback refuses a sequence of another element type", "",
+     "let n: Seq<Nat> = [1]; {n}.map(fn(x: Seq<Int>) { x.len() }) == {1}", "refused ok: the type of a callback parameter", None),
+]
+
 
 def shown(result: str) -> str:
     """Without the place of a gap, which the text of HELP moves."""
