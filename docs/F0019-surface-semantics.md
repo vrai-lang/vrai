@@ -678,6 +678,16 @@ A call on a `Nat` must resolve to a declared method.
 A `sum` expression keeps the type `Nat` when its body is a `Nat`.
 Summing integers or values of a range produces an `Int`.
 
+In experimental f0, difference and intersection of integer sets keep
+the left element type. For `s: Set<Nat>`, the minimum of `s - {-1}` is still a
+`Nat`. A relation's `reachable` uses its first column for the frontier
+and the result, even if the second column has a different compatible type.
+
+An empty set or sequence needs context. With no annotation, `s | {}`
+reads the right operand as `Set<Int>`, whereas `{} | s` reads the left
+operand as `Set<Nat>`. Sequence concatenation follows the same rule.
+An empty receiver such as `[].push(1)` has no such context.
+
 Only a function-valued local takes precedence in call position. In
 `let bump = self.n; bump(bump)`, the reader calls the declared function
 with the local integer. A locally bound closure named `bump` would
@@ -788,6 +798,11 @@ the type of the first. In a sequence or set, the inferred element type
 can also specialize a generic call. In `[Ok(missing()), reply]` with
 `reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
 Evaluation stays in source order.
+If inferred item or `match` arm types differ, Spock widens `Nat` in the
+supplying type to `Int` and keeps ranges. An unsuffixed integer supplies
+its own type here and in `if` branches, so `[0, 1u8]` fails while
+`[0u8, 1]` works. A map with no annotation gets both types from its
+first entry. A later `Some(1)` cannot give an earlier `None` its type.
 For an unannotated `if`, a typed arm can determine a generic result in
 the other arm. In `if ready { let l = issue(); Some(l) } else { missing() }`,
 the type of `l` determines the optional payload. The call to `issue` runs
