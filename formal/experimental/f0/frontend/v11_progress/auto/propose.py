@@ -87,6 +87,7 @@ class Auto(Progress):
         self.base, self.base_model = request.graph, request.model  # what the ranks are added to
         self.tried: Counter[str] = Counter()
         self.guesses = 0
+        self.measures_first = False
         self.asks: dict[str, Any] = {}
         self.later: list[dict[str, Any]] = []
         self.record.update(entry=name, invariant="-", region="-", rank="-", helper="-", blame="-", policy=DIGEST[:16])
@@ -201,7 +202,8 @@ class Auto(Progress):
                         helper=g.helper or 0, immediate=g.helper is None, usePremise=g.premise)
                    for (d, g), name in zip(measures, names) if g.opener is None]
         windows = [[d["property"], d["part"], g.helper, g.opener] for d, g in measures if g.opener is not None]
-        (self.dir / "proposal.json").write_text(json.dumps(dict(measures=entries, windows=windows)) + "\n")
+        proposal = dict(measures=entries, windows=windows, measuresFirst=self.measures_first)
+        (self.dir / "proposal.json").write_text(json.dumps(proposal) + "\n")
 
     def attempt(self, budget: Budget, measures: list[tuple[dict[str, Any], Guess]]) -> str | None:
         """What the writer cannot close with these measures, or nothing if it wrote every certificate."""
@@ -213,7 +215,12 @@ class Auto(Progress):
             return None
         if done.killed:
             return f"limit: {done.killed}"
-        return self.failure("progress.json.failure") or done.said.strip().removeprefix("uncaught exception: ")[-300:]
+        said = self.failure("progress.json.failure") or done.said.strip().removeprefix("uncaught exception: ")[-300:]
+        # A duty failure means we got past the fairness checks. On retries,
+        # try the new measures first. No certificates carry over between guesses.
+        if PLACE.match(said):
+            self.measures_first = True
+        return said
 
     def search(self) -> None:
         """One duty after the other. The writer goes through them in order, so it names a later one if this one is closed."""

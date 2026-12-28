@@ -32,13 +32,29 @@ def intervals(build: Path, out: Path, spock: Path, dump: Path) -> None:
         check.compile_module(check.compiler(), build / "lib", job, "IntervalControls")
 
 
+def faulty_start(build: Path, job: Path, dump: Path) -> None:
+    """Read the two maps, then fail in the initializer instead of blaming the maps."""
+    entry = str((HERE / "controls/cases.spock").relative_to(ROOT))
+    graph = export(job, entry, "bad_start", dump)
+    try:
+        certify(build, job, graph, "bad_start", declarations(graph, "bad_start"))
+    except check.Refusal as error:
+        if "result faults" not in str(error):
+            raise
+        print("Rejected the faulty second start during symbolic initialization")
+    else:
+        sys.exit("bad_start: unexpected certificate")
+
+
 def controls(build: Path, out: Path, spock: Path, dump: Path) -> None:
+    faulty_start(build, out / "bad_start", dump)
     intervals(build, out, spock, dump)
     entry = str((HERE / "controls/cases.spock").relative_to(ROOT))
-    failures = {"stuck": "refines marked via State::forget: fairness",
+    failures = {"extra_start": "refines rises via State::same: initial states",
+                "stuck": "refines marked via State::forget: fairness",
                 "starvation": "refines required via State::same: fairness"}
     for model, expected in {"both": "ok", "returns": "ok", "blocked": "error",
-                            "stuck": "property", "starvation": "property"}.items():
+                            "stuck": "property", "starvation": "property", "extra_start": "property"}.items():
         result = subprocess.run([spock, "check", entry, "--model", model, "--no-cache", "--json"],
                                 cwd=ROOT, capture_output=True, text=True, timeout=60)
         outcome = json.loads(result.stdout)["outcome"]
@@ -55,7 +71,8 @@ def controls(build: Path, out: Path, spock: Path, dump: Path) -> None:
     (job / "Controls.lean").write_bytes((HERE / "Controls.lean").read_bytes())
     check.compile_module(check.compiler(), build / "lib", job, "Controls")
     prove(build, out / "returns", dump, entry, "returns")
-    expected_open = {"stuck": "weak fairness does not follow",
+    expected_open = {"extra_start": "a start that is none of the spec",
+                     "stuck": "weak fairness does not follow",
                      "starvation": "weak fairness does not follow",
                      "blocked": "may stop a step of the helper"}
     for model, expected in expected_open.items():

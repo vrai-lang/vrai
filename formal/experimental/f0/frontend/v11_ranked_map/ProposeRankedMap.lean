@@ -34,7 +34,9 @@ def proposeRankedMap (args : List String) : IO UInt32 := do
     return ← rankWith rest adjust
   let graph :: model :: _ := args | throw (.userError "expected a graph and a model")
   let g ← graphFile graph
-  let some a := WithinRank.read g model | throw (.userError "no fair reading")
+  -- The symbolic writer checks init itself. Only the request tables are
+  -- needed here, even when the model has many possible starts.
+  let some (_, _, maps, goals) := WithinRank.readRows g model | throw (.userError "no fair reading")
   let (k, r) ← if spec then do
     let some d := SpecRank.read g model | throw (.userError "no matching spec ranking")
     pure (d.index, d.witness)
@@ -47,7 +49,7 @@ def proposeRankedMap (args : List String) : IO UInt32 := do
     pure (k, r)
   writeWith id (fun _ _ _ j => do
     let j := { j with h := { j.h with steps := r.table }, phase := "fairness" }
-    let ts ← a.judged.mapM fun f => (connecting r f (source j.c j.h)).run j
-    return [("links", enc ts), ("index", enc k)]) args (fun _ _ _ => pure a.all) adjust
+    let ts ← goals.mapM fun f => (connecting r f (source j.c j.h)).run j
+    return [("links", enc ts), ("index", enc k)]) args (fun _ _ _ => pure maps) adjust
 
 end F0.V11.Sym.Make

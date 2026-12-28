@@ -1978,6 +1978,14 @@ model counter {
         (valid / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
         check.prove(self.lean, self.lib, valid, inputs)
         assert check.inspect_job(self.lean, self.lib, valid, inputs)["status"] == "verified-full"
+        assert 'tablec "cert.json"' in (valid / "Subject.lean").read_text()
+        assert 'refineslice listed "slots_0.json" "0"' in (valid / "Part0.lean").read_text()
+        # A plain slice or one large reduction proves the same claim.
+        (valid / "Chunks.lean").write_text("""import Part0
+#check targets_001.left
+#check targets_001.right
+""")
+        check.compile_module(self.lean, self.lib, valid, "Chunks")
         self.place("last.spock", wide.replace("other.credit < 33", "other.credit != (self.credit + 7) % 33"))
         bad, _ = self.job("last-target", "last.spock", "counter", self.home, propose=False)
         for file in ("cert.json", "plan.json", "slots_0.json", "Subject.lean", "Part0.lean"):
@@ -3861,11 +3869,12 @@ model counter {
         said = check.inspect_job(self.lean, self.lib, job, inputs)
         assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
         (job / "audited.json").unlink()
-        # Every position is a start. Omit a required product entry from either end.
+        # Every position is a start. Include the boundary between two groups.
         temporal = json.loads((job / "temporal.json").read_bytes())
         proof = temporal["properties"]["4.0"]["proof"]
         nodes = proof["nodes"]
-        for side, kept in [("first", nodes[1:]), ("last", nodes[:-1])]:
+        mid = len(nodes) // 2
+        for side, kept in [("first", nodes[1:]), ("middle", nodes[:mid] + nodes[mid + 1:]), ("last", nodes[:-1])]:
             proof["nodes"] = kept
             (job / "missing.json").write_text(json.dumps(temporal))
             self.recompiled(f"product missing its {side} start", job, "Product0Data",
@@ -4430,10 +4439,22 @@ theorem verified""").encode()
                 continue
             if name == "false-last":
                 self.rejected("false second value", "Leaf0 failed", check.prove, self.lean, self.lib, job, inputs)
-                assert "(kernel)" in (job / "Leaf0.log").read_text()
+                log = (job / "Leaf0.log").read_text()
+                assert "(kernel) application type mismatch" in log and "[V.bool true]" in log, log
+                assert "'Job.leaf1.first'" not in log, log
                 continue
             check.prove(self.lean, self.lib, job, inputs)
             assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "assumptions-checked"
+            # Whole-leaf reduction has the same verdict. Require the proof to use both halves.
+            (job / "QuantSplit.lean").write_text("""import Leaf0
+open Lean in
+run_cmd do
+  let some (.thmInfo thm) := (← getEnv).find? `Job.leaf1 | throwError "missing quantifier leaf"
+  let used := thm.value.getUsedConstants
+  unless used.contains `Job.leaf1.first && used.contains `F0.V11.Piece.quant_more do
+    throwError "unsplit quantifier leaf"
+""")
+            check.compile_module(self.lean, self.lib, job, "QuantSplit")
 
     def generics(self) -> None:
         """Generic functions and closures are proved on copies of them, and the claim is about the source."""

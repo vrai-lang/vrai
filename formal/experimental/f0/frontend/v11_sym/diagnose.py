@@ -38,7 +38,7 @@ MUTANTS = [
     ("with a predicate that no start has", None, ("State::prepared", PREPARED), "start", "State::prepared"),
 ]
 # Models of controls/seat.spock, and the phase in which an integer has no value.
-SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step")]
+SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step"), ("step_above_bound", "step")]
 SOON = 60  # seconds. The writer needs less than one for these
 # The provider commits before everybody is prepared.
 GUARDS = ("        require self.vtp_prepared_h == { h for h: Holder };\n",
@@ -140,6 +140,12 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     setting = source[offset:source.index(b";", offset)].decode()
     expected = f"{phase} obligation, {setting} at {row['entry']} byte {offset}"
     need(expected in done.stderr, f"{name}: expected {expected}, got {done.stderr[:300]}")
+    if name == "step_above_bound":
+        need(found["lost"] is None and (found["cti"] or {}).get("successor") is not None, f"{name}: {found}")
+        need("induction example (reachability unknown) has a successor where model invariants[1] is false" in done.stderr,
+             f"{name}: missed invariant on the concrete successor: {done.stderr[:300]}")
+    else:
+        need("induction example" not in done.stderr, f"{name}: blamed an invariant for a domain miss")
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
 
 
@@ -364,13 +370,26 @@ def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     return f"open\t{row['model']} with a commit that waits for nobody: {record['detail']}"
 
 
+def variant_state(paths: dict[str, Path]) -> str:
+    """The last constructor payload is reached on the second step."""
+    row = dict(entry=str((HERE / "controls/variant_state.spock").relative_to(prove["ROOT"])), adds="-",
+               model="variants", exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"variants: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "last_pair"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "last_pair", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"last pair: {found}")
+    return "variants\tall constructors replayed, exclusion of the last pair refused"
+
+
 def state_field(paths: dict[str, Path]) -> str:
     """The writer can stop on a field before there is a branch to diagnose."""
     entry = "spock/specs/btree.spock"
     model = prove["Model"](dict(entry=entry, model="mc", exclusions="-", constraints="-", states="-"), paths)
     model.graph("graph.json")
     done = subprocess.run([paths["writer"], "graph.json", "mc", "graph.json", "mc", "none.json",
-                           "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
+                           "cap=16", "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
                           cwd=model.dir, capture_output=True, text=True, timeout=SOON)
     offset = (prove["ROOT"] / entry).read_bytes().index(b"args: Args")
     expected = f"no skeleton for s.args, field State.args at {entry} byte {offset}"
@@ -404,6 +423,7 @@ def main() -> None:
     lines.append(channels(paths))
     lines.append(initial_prefix(paths))
     lines.append(toggle(paths))
+    lines.append(variant_state(paths))
     lines.append(state_field(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))

@@ -128,14 +128,15 @@ def replayTwo (read : Surface.Graph → String → Except Refusal TwoContext) (g
     | none => IO.println s!"replayed\t{key}\tunread"
   return 0
 
-/-- `search <graph> <model> <limit> <certificate> [nostutter]`, as `mainT`. It prints a line `paired` for each property
-that is judged here, and one for what it finds of it. -/
+/-- `search <graph> <model> <limit> <certificate> [nostutter|siblings]`, as `mainT`. It prints a line `paired` for
+each property judged here. Only the standalone request asks for older properties alongside them. -/
 def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
   let read := if family then readFamilyTwo else readTwo
   if let ["replay", graph, model, file] := args then return ← replayTwo read graph model file
-  let (args, stutters) := match args with
-    | [a, b, c, d, "nostutter"] => ([a, b, c, d], false)
-    | _ => (args, true)
+  let (args, stutters, siblings) := match args with
+    | [a, b, c, d, "nostutter"] => ([a, b, c, d], false, false)
+    | [a, b, c, d, "siblings"] => ([a, b, c, d], true, true)
+    | _ => (args, true, false)
   let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate [nostutter]")
   let g ← graphFile graph
   let c ← match read g model with
@@ -158,6 +159,7 @@ def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
   let ways := waysOf c.temporal states
   let mut entries : List (String × Json) := []
   let mut code := 0
+  let mut refuted := false
   for j in c.judged do
     let key := occurrenceKey j.at_
     match judgeTwo c states ways stutters j with
@@ -166,12 +168,33 @@ def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
       let nodes := (ps.map fun p => (p.nodes.toList.flatMap (·.2)).length).sum
       IO.println s!"holds\t{key}\t{ps.length}\t{nodes}\t{(ps.map (·.arcs.length)).sum}"
     | .refuted l =>
+      refuted := true
       entries := entries ++ [(key, .mkObj [("lasso", l.toJson)])]
       let ending := match l.ending with | .stutters => "stutters" | .back to => s!"back {to}"
       IO.println s!"refuted\t{key}\t{l.states.length}\t{ending}"
     | .undefined _ => IO.println s!"undefined\t{key}"; code := 1
     | .unclosed => IO.println s!"unclosed\t{key}"; code := 1
     | .failed why => IO.println s!"failed\t{key}\t{why}"; code := 1
+  -- The two readers share a transition system and disjoint occurrences. Reuse
+  -- the closure and fairness witnesses, but keep each reader's proof format.
+  if siblings && !refuted && !entries.isEmpty then
+    for j in c.temporal.judged do
+      let key := occurrenceKey j.at_
+      if operatorLimit < j.form.plain.bodies.length then
+        IO.println s!"failed\t{key}\ttemporal operator limit"
+        code := 1
+        continue
+      match judge c.temporal states ways j with
+      | .holds p =>
+        entries := entries ++ [(key, .mkObj [("proof", p.toJson)])]
+        IO.println s!"holdsT\t{key}"
+      | .refuted l =>
+        entries := entries ++ [(key, .mkObj [("lasso", l.toJson)])]
+        IO.println s!"refutedT\t{key}"
+        break
+      | .undefined _ => IO.println s!"undefined\t{key}"; code := 1
+      | .unclosed => IO.println s!"unclosed\t{key}"; code := 1
+      | .failed why => IO.println s!"failed\t{key}\t{why}"; code := 1
   let paths := (pathsOf c.base).map fun (v, from_) =>
     Json.arr #[v.toJson, match from_ with | none => .null | some w => .arr #[w.toJson]]
   IO.FS.writeFile out ((Json.mkObj [("policy", Json.str policy), ("model", .str model), ("failure", .null),

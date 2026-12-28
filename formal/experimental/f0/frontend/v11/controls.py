@@ -407,7 +407,7 @@ def predicate(name: str, new: str, why: str) -> tuple:
 
 SOURCES += [
     step("a step constraint that is no path", "step_constraints = [rises];", "constraint path"),
-    step("no list of step constraints", "step_constraints = State::rises;", "constraints setting"),
+    step("a call instead of a step constraint path", "step_constraints = State::rises();", "constraint path"),
     step("a step constraint of another type", "step_constraints = [Other::rises];", "constraint owner"),
     step("an unknown step constraint", "step_constraints = [State::climbs];", "missing or ambiguous method"),
     step("a step constraint that is an action", "step_constraints = [State::jump];", "constraint signature"),

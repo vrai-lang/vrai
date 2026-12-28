@@ -29,7 +29,9 @@ def main() -> None:
 
     check(PAIR, "unit_steps_ok", None, "holds 2.0")
     check(PAIR, "unit_steps_bad", ("step_property", "unit_steps"), "refuted 2.0")
-    check(EDGES, "sibling", None, "holds 2.1", "2.0")
+    check(EDGES, "sibling", None, "holds 2.0 2.1")
+    check(EDGES, "missed", ("property", "visits"), "refuted 2.1", "2.0")
+    check(EDGES, "branching", None, "holds 2.1", "2.0")
     check(EDGES, "stutter", ("property", "advances"), "refuted 2.1", "2.0")
     check(EDGES, "closing", ("step_property", "increases"), "refuted 2.1", "2.0")
     check(CLOCK, "live", None, "holds 3.0 3.1")

@@ -314,6 +314,24 @@ model m {
                 need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
                 refused = prove(invalid, "admissions", "Holder", exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
+                need("no fixed number of atoms decides a step" in refused["result"]["reason"], refused)
+
+        # One worker can sign at the south desk, which belongs to no team.
+        # No second worker's signature is needed to break this guard.
+        with tempfile.TemporaryDirectory() as temp:
+            outside = Path(temp) / "outside.spock"
+            control = stages.with_name("teams.spock").read_text()
+            outside.write_text(control.replace("{first, second}", "{first}").replace(
+                "require d in team && i in self.signed[d];", "require i in self.signed[d];"))
+            run = subprocess.run([binary, "check", outside, "--model", "teams", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"] == {"kind": "invariant", "name": "State::on_duty"}
+                 and report["trace"], report)
+            refused = prove(outside, "teams", "Worker", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need(refused["varying"][0]["anchor"] == "1", refused)
+            need("the invariants are not preserved by a step that involves 1 atom" in refused["result"]["reason"], refused)
         # Each action checks the same readiness predicate on the same state.
         signers = ROOT / "formal/experimental/f0/frontend/v11_family/controls/signers.spock"
         signed = prove(signers, "document", "Signer")
@@ -434,12 +452,23 @@ model m {
 
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "choices.spock"
+        # The strict guard admits the first choice. The strict invariant excludes two.
+        strict = consensus.read_text().replace("self.chosen.is_empty()", "self.chosen.len() < 1")
+        strict = strict.replace("self.chosen.len() <= 1", "self.chosen.len() < 2")
+        source.write_text(strict)
+        single = prove(source, "three_values", "Value")
+        need(single["checked"] == votes["checked"] and not single["omissions"], single)
+        need(single["result"]["detail"] == result["detail"], single)
+        need(single["result"]["cpu_seconds"] <= 600 and single["result"]["peak_mb"] <= 8000, single)
         # A repeated member and two independent choices. At one atom all three alias.
         pair = consensus.read_text().replace("State { chosen: {v} }",
                                              "any w: Value { State { chosen: {v, w, v} } }")
         source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() <= 2"))
         allowed = prove(source, "three_values", "Value")
         need(allowed["result"]["detail"] == "cutoff-enumeration (bound=5)", allowed)
+        source.write_text(pair.replace("self.chosen.len() <= 1", "self.chosen.len() < 2"))
+        strict_refusal = prove(source, "three_values", "Value", exit_code=15)
+        need(strict_refusal["scope"] == "every" and not strict_refusal["checked"], strict_refusal)
         source.write_text(pair)
         run = subprocess.run([binary, "check", source, "--model", "three_values", "--json", "--no-cache"],
                              capture_output=True, text=True, timeout=60)

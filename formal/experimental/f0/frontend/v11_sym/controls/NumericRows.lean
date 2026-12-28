@@ -16,7 +16,8 @@ def main (args : List String) : IO Unit := do
   let values := [V.int (-9), .int (-5), .int (-13), .int (-9)]
   unless overDomain 3 values == some (-15) && overDomain (-2) values == some 26 &&
       overDomain 0 values == some 0 && (overDomain 0 []).isNone &&
-      overDomain 2 [.bool false, .bool true] == some 2 do
+      overDomain 2 [.bool false, .bool true] == some 2 &&
+      overDomain (-2) [.bool false, .bool true] == some 0 do
     throw (.userError "wrong extremum for a signed coefficient or an empty domain")
   -- A missing bound differs from a negative one. Two marks on the same
   -- cell must take their maximum at a single possible value.
@@ -52,7 +53,7 @@ def main (args : List String) : IO Unit := do
   let diff := fun (k : Int) => (⟨k, [(1, 0), (-1, 1)]⟩ : Atom)
   let bounds : Cube := ⟨[.int, .int, .int],
     [⟨2 ^ 80, [(1, 2), (-1, 1)]⟩, ⟨2 ^ 80, [(1, 0), (1, 2)]⟩, diff (-4)]⟩
-  unless bounds.entails (diff (-4)) && !bounds.entails (diff (-3)) do
+  unless bounds.entails (diff (-5)) && bounds.entails (diff (-4)) && !bounds.entails (diff (-3)) do
     throw (.userError "a different term list changed the stored bound")
   -- A failed constant comparison can still be entailed on an inconsistent cube.
   let big := Atom.const (2 ^ 80)
@@ -77,6 +78,12 @@ def main (args : List String) : IO Unit := do
   let some witness := contradiction (absent []) | throw (.userError "missed covering marks")
   unless (absent []).refutes witness && (contradiction (absent [.int 3])).isNone do
     throw (.userError "wrong contradiction for overlapping marks")
+  -- At 1 both marks contribute to one fact. Neither coefficient alone
+  -- reaches the required sum, so 5 is attainable but 6 is not.
+  let overlap := fun (k : Int) => ({ absent [] with facts := [⟨k, [(-2, 1), (-3, 2)]⟩] } : Cube)
+  let some both := contradiction (overlap 6) | throw (.userError "missed impossible mark sum")
+  unless (overlap 6).refutes both && (contradictionBy (overlap 5)).isNone do
+    throw (.userError "lost one contribution at a shared value")
   let axis := Ty.range (-8) (-2)
   let partialEnv := { env with consts := [("one", .set axis, .list [.int (-8)])] }
   let make := fun t => (skeleton partialEnv 2 1 2 0 t (.list []) "s").run {}
@@ -127,6 +134,14 @@ def main (args : List String) : IO Unit := do
     let .fault := sum [edge, step, -step] | throw (.userError "missed an overflowing partial sum")
     let .ok (.val (.int z)) := sum [edge, -step, step] | throw (.userError "rejected an in-range sum")
     unless z == edge do throw (.userError "wrong sum at the signed limit")
+  -- Two incompatible pairs with equal elimination cost. Reversing the
+  -- cell numbers must not change which pair supplies the first witness.
+  for i in [0, 1] do
+    let pair := fun j => [Atom.mk 2 [(-1, j)], Atom.mk (-1) [(1, j)]]
+    let tied : Cube := ⟨[.int, .int], pair i ++ pair (1 - i)⟩
+    let some ws := contradiction tied | throw (.userError "missed tied contradictions")
+    unless ws == [0, 0, 1, 1] && tied.refutes ws do
+      throw (.userError "a cell number broke an elimination tie")
   -- 2x ≤ y, x ≥ 1 and y ≤ 1 require two eliminations. The unused
   -- bound on z keeps its slot in the middle of the witness.
   let system := fun (lo : Int) => (⟨[.int, .int, .int],
