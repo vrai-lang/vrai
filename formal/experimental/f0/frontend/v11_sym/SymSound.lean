@@ -1898,6 +1898,49 @@ theorem putIn_agrees {k v} (sat : c.Sat ρ) : ∀ {ss},
           fun a => by simp only [Agrees, insts, fields_sound sat e]
     · exact undecided_agrees
 
+private theorem put_before_rows {k v} (sat : c.Sat ρ) : ∀ {xs}, rowsAfter c k xs = true →
+    put k v (there ρ xs) = pairOf k v :: there ρ xs
+  | [], _ => rfl
+  | x :: xs, h => by
+    unfold rowsAfter at h
+    split at h <;> try contradiction
+    rename_i u w e
+    obtain ⟨t, he⟩ := entry_sound sat e
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    cases g : x.1.inst ρ with
+    | false =>
+      simp only [there, g, Bool.false_eq_true, ↓reduceIte]
+      exact put_before_rows sat h.2
+    | true =>
+      simp only [there, g, ↓reduceIte, he, put, h.1, pairOf]
+
+private theorem putSlot_sound {k v} (sat : c.Sat ρ) : ∀ {xs ys}, putSlot c k v xs = some ys →
+    put k (v.inst ρ) (there ρ xs) = there ρ ys
+  | [], _, h => by cases h
+  | x :: xs, ys, h => by
+    unfold putSlot at h
+    split at h <;> try contradiction
+    rename_i u w e
+    obtain ⟨t, he⟩ := entry_sound sat e
+    cases cmp : V.cmp k u with
+    | lt => simp [cmp] at h
+    | gt =>
+      simp only [cmp, Option.map_eq_some_iff] at h
+      obtain ⟨zs, hz, rfl⟩ := h
+      have ih := putSlot_sound sat hz
+      cases g : x.1.inst ρ <;> simp only [there, g, Bool.false_eq_true, ↓reduceIte, he, put, cmp, ih]
+    | eq =>
+      simp only [cmp] at h
+      split at h <;> cases h
+      rename_i later
+      change put k (v.inst ρ) (there ρ (x :: xs)) = pairOf k (v.inst ρ) :: there ρ xs
+      cases g : x.1.inst ρ with
+      | false =>
+        simp only [there, g, Bool.false_eq_true, ↓reduceIte]
+        exact put_before_rows sat later
+      | true =>
+        simp only [there, g, ↓reduceIte, he, put, cmp, pairOf]
+
 theorem put_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .put (insts ρ ss)) (sPut c ss) := by
   unfold sPut
@@ -1906,7 +1949,14 @@ theorem put_agrees {ss} (sat : c.Sat ρ) :
     · rename_i ha
       simp only [insts, elems_sound sat ha, apply, opPut]
       exact (putIn_agrees sat).map (k := V.list) fun _ => rfl
-    · exact gen_agrees sat
+    · split
+      · rename_i xs key ha hk
+        split
+        · rename_i ys hy
+          simp only [insts, items_sound sat ha, known_sound sat hk, apply, opPut,
+            Agrees, itemsSv_inst, putSlot_sound sat hy]
+        · exact gen_agrees sat
+      · exact gen_agrees sat
   · exact gen_agrees sat
 
 theorem keysOf_agrees (sat : c.Sat ρ) : ∀ {ss},
