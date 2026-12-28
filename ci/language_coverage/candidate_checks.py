@@ -8,7 +8,7 @@ from validate import CORPUS, envelope
 # The diagnostic script uses the same cases, expansion, run and validate modules.
 sys.path.insert(0, str(PAIRS / "middle"))
 try:
-    from receipt_checks import audited, composed_invariant, exact, refinement
+    from receipt_checks import audited, composed_invariant, exact, invariant, refinement
 finally:
     sys.path.pop(0)
 
@@ -16,10 +16,11 @@ finally:
 STEPS = {"steps_to", "setting.step_properties"}
 CUTS = {"setting.constraints": "constraints", "setting.step_constraints": "step_constraints"}
 HANDLERS = {"handler.binding", "TypeExprKind.AnyTrait"}
+SEQUENCE_FUNCTIONS = {"method.seq.all", "method.seq.any", "method.seq.map"}
 CHANCES = {"ProbabilityOp.AlmostSurely": "almost-surely", "ProbabilityOp.PositivelyAll": "positively-all",
            "ProbabilityOp.PositivelyExists": "positively-exists"}
 ASSUMPTIONS = "model.assumptions_only"
-INVARIANTS = {*CUTS, *HANDLERS, "setting.hidden", "setting.inductive", "TypeDef.Atoms", "TypeExprKind.Fn"}
+INVARIANTS = {*CUTS, *HANDLERS, *SEQUENCE_FUNCTIONS, "setting.hidden", "setting.inductive", "TypeDef.Atoms", "TypeExprKind.Fn"}
 BACK = {"BranchOp.Inevitably": 0, "setting.properties": 2, "fairness.strong": 0, "fairness.changes": 0,
         "setting.fairness": 0, "fairness.bound": 1, "refinement.fair": 0}
 
@@ -136,6 +137,9 @@ def check(key: str, case: dict, entry: str, model: str, broken: bool) -> None:
     require("receipt" in result, f"{model} has no checked result")
     request = result["receipt"]["request"]
     require(isinstance(request, str) and request != "0" * 64, "missing request")
+    if key in SEQUENCE_FUNCTIONS:
+        invariant(case, entry, model, CANDIDATES[key].model, broken)
+        return
     if key in HANDLERS or key == "TypeExprKind.Fn":
         composed_invariant(case, entry, model, broken, composition(key, entry, model, broken))
         return
