@@ -3555,9 +3555,21 @@ private def actionSite (g : Graph) (model key : String) : Option String := do
   let name := String.intercalate "::" (p.segments.map (·.text))
   return s!"{key} from spec {name} at {file.path} byte {span.lo}"
 
+/-- An invariant can be folded into membership bits or bounds. When fitting
+fails before the predicate checks, ask the original model about the concrete
+successor, independently of the hint's predicate numbers. The example need
+not follow the branch that stopped the writer. -/
+private def exampleFailure (p : Program) (report : Json) : Option String := do
+  let cti ← (report.getObjVal? "cti").toOption
+  let value ← (cti.getObjVal? "successor").toOption
+  guard (value != .null)
+  let w ← (V.ofJson value).toOption
+  let i ← p.invariants.findIdx? fun f => eval p.prog budget [] (.call f [.lit w]) matches .ok (.bool false)
+  return s!", induction example (reachability unknown) has a successor where model invariants[{i}] is false"
+
 /-- Only annotate the exception that corresponds to this branch. A lost predicate has
 its own location in the hint and the report remains the input to the proposer. -/
-private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.Error) : Option String := do
+private def actionFailure (g : Graph) (model : String) (p : Program) (branch : Json) (e : IO.Error) : Option String := do
   let .userError msg := e | none
   let phase ← (branch.getObjValAs? String "phase").toOption
   let what ← (branch.getObjValAs? String "obligation").toOption
@@ -3568,7 +3580,8 @@ private def actionFailure (g : Graph) (model : String) (branch : Json) (e : IO.E
     | "own" => if what == "a deadlock" then some ("successor", "next") else none
     | _ => none
   let site ← actionSite g model key
-  return s!"{what} in the {label} obligation, {site}{msg.drop what.length}"
+  let detail := if phase == "step" then (exampleFailure p branch).getD "" else ""
+  return s!"{what} in the {label} obligation, {site}{detail}{msg.drop what.length}"
 
 private def writeAttempt (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json)))
@@ -3650,8 +3663,9 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
       if ← again.get then throw e
     if let some (branch, x) ← failed.get then
       if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
-      IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
-      if let some msg := actionFailure g model branch e then throw (.userError msg)
+      let failure ← report j places branch x
+      IO.FS.writeFile (out ++ ".failure") (failure.pretty ++ "\n")
+      if let some msg := actionFailure g model j.c.base failure e then throw (.userError msg)
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
   let placed ← requestsOf g model opts
