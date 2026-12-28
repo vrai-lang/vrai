@@ -164,8 +164,8 @@ impl Pane { fn mk() -> Pane { Self { n: 1 } } }
                    "use lib::{f as Err};\n" + result("let Err = 1 + 1; ", "Err(Err)"), ["test(1)"]), "nnn"),
     "ok_in_module": (({"lib": FAILS, "middle": "use lib::{f as Ok};\n" + result("let Ok = 1 + 1; ", "Ok(Ok)")},
                       "use middle;\n", ["!middle::test(1)"]), "nnn"),
-    "beside_no_type": (({"lib": "fn Rational() -> Int { 1 }\n" + HALF}, "use lib;\n", ["lib::val() == 1"]), "nny"),
-    "beside_entry_fn": (({"lib": HALF}, "use lib;\nfn Rational() -> Int { 1 }\n", ["lib::val() == 1"]), "nny"),
+    "beside_no_type": (({"lib": "fn Rational() -> Int { 1 }\n" + HALF}, "use lib;\n", ["lib::val() == 1"]), "nnn"),
+    "beside_entry_fn": (({"lib": HALF}, "use lib;\nfn Rational() -> Int { 1 }\n", ["lib::val() == 1"]), "nnn"),
     "owner_type_position": (({"lib": WIDE}, "use lib;\ntype u8 = | Red | Blue\n", ["lib::wide() == 1"]), "yyy"),
 }
 OUTSIDE = "struct Door { ok: Bool }\ntype Self = Door;\n"

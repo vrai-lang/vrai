@@ -166,22 +166,16 @@ def Env.path (s : Env) (ok : Symbol → Bool) (p : Path) : Check Path := do
   | _ => throw "invisible qualified name"
 
 /-- Whether a type name stays as written because it is built in. The linked file reads it among the
-entry's declarations, which keep their names, so it is refused if the entry has a type of that name. A
-function, a constant or a constructor of that name in this file hides no type. -/
+entry's declarations, which keep their names, so it is refused if the entry has a type or a trait of that
+name. Only an integer width comes before all of them, see `resolveType`. A function, a constant or a
+constructor of that name hides no type. -/
 def Env.keepsType (s : Env) (x : String) : Check Bool := do
   if !(← s.scope.keepsType x) then return false
-  ensure (!F0.Modules.openTypes.contains x || !s.types.contains x) ("ambiguous type " ++ x)
+  ensure (F0.Modules.widthTypes.contains x || !s.types.contains x) ("ambiguous type " ++ x)
   return true
 
-/-- Whether the name before a member is built in. No declaration or import of the file has it. There a type of
-the entry comes before every built-in one, also before an integer type, which is built in as a type. -/
-def Env.keepsOwner (s : Env) (x : String) : Check Bool := do
-  if !builtinTypes.contains x || s.scope.ownType x || s.scope.imports.any (·.alias == some x) then return false
-  if !(← s.keepsType x) then return false
-  ensure (!s.types.contains x) ("ambiguous type " ++ x)
-  return true
-
-/-- Built-in names of values that no unit declares and no import of this file gives to something else. -/
+/-- Built-in names of values, and of types before a member, that no unit declares and no import of this file gives
+to something else. -/
 def Env.builtin (s : Env) (xs : List String) (x : String) : Bool :=
   xs.contains x && !s.keys.contains x && !s.scope.imported x
 
@@ -233,7 +227,7 @@ def Env.value (s : Env) (p : Path) (calls : Bool := true) : Check Path := do
   | [x, _] =>
     -- `Self` before a member is a type of that name and not the receiver, so it resolves like any other.
     if s.params.contains x.text then return p
-    if ← s.keepsOwner x.text then return p
+    if s.builtin builtinTypes x.text && !s.scope.imports.any (·.alias == some x.text) then return p
   | _ => pure ()
   s.path (fun a => a.kind == .const || a.kind == .ctor || (calls && a.kind == .fn)) p
 
