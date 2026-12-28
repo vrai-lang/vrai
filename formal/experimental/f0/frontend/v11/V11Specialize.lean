@@ -599,7 +599,7 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let ts ← ps.zipIdx.mapM fun ((_, ann), i) => match ann, hints.bind (nth · i) with
     | some a, h => do
       let t ← c.known a
-      need (h.all (Ty.fits depth t)) "the type of a closure parameter"
+      need (h.all (Ty.meets t)) "the type of a closure parameter"
       pure t
     | none, some t => pure t
     | none, none => throw "a closure parameter needs a type"
@@ -661,13 +661,15 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
     closure go c ls (ps.map fun | .mk x t u => (.mk (.path ⟨[x], x.span⟩) u, some t)) none body hints want s
   | .mk (.lambda .pipe ..) _ => throw "a closure between bars"
   | .mk (.path ⟨[x], a⟩) s => do
-    let arity := fun (n : Nat) => need (hints.all (·.length == n))
-      s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {n}"
+    let signature := fun (ts : List Ty) => do
+      need (hints.all (·.length == ts.length))
+        s!"expected a function of {(hints.map (·.length)).getD 0} parameters, found {ts.length}"
+      need (hints.all fun hs => (ts.zip hs).all fun (t, h) => Ty.meets t h) "the type of a callback parameter"
     let g ← get
     match lookup x.text ls with
     | some t => do
       let some k := fnAt g t | throw s!"{x.text} is no function"
-      arity (((nth g.fnTypes k).map (·.params.length)).getD 0)
+      signature (((nth g.fnTypes k).map (·.params)).getD [])
       return (.mk (.path ⟨[x], a⟩) s, k)
     | none => do
       let f ← match c.free.generic? x.text with
@@ -678,9 +680,10 @@ def callback (go : Go) (c : Ctx) (ls : Locals) (hints : Option (List Ty)) (want 
           let some (_, f) := callable g.env.funcs "" x.text | throw s!"{x.text} is no function"
           pure f
       need (!f.isSpec) "a spec function as a value"
-      arity f.params.length
       let top := { c with owner := "", subst := [] }
-      let k ← intern s (← f.params.mapM fun | .mk _ t _ => top.known t) (← top.known f.ret)
+      let ts ← f.params.mapM fun | .mk _ t _ => top.known t
+      signature ts
+      let k ← intern s ts (← top.known f.ret)
       let some t := nth (← get).fnTypes k | throw "an unknown type of function"
       match t.sites.find? (·.function == some f.name.text) with
       | some site => return (var s site.ctor, k)

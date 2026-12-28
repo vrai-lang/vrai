@@ -637,6 +637,10 @@ Spock, `any` and `all` stop at the first decisive entry. An inline predicate
 can annotate either parameter. The reader checks each argument against
 its annotation before evaluating the body for that entry. A negative
 value passed to a `Nat` parameter faults only if the predicate visits it.
+Spock does not check the elements of a sequence or the keys of a map
+against such an annotation. The reader has no term for an unchecked
+value, so it gives no verdict where the annotation has `Nat` there and
+the argument has `Int`, or the other way round.
 
 An annotation does not always decide the type of what it annotates. In
 `let x: Int = n;` with `n: Nat`, Spock leaves the value as it is, so `x` is a
@@ -1000,6 +1004,8 @@ Following Spock's `try_op` and `compatible`,
 convert), `Result` types do not implicitly coerce in either parameter, and
 an annotated `let p: T = e?;` on a `Result` requires `T` to match its `Ok`
 payload type; explicit `Err(...)` still coerces its argument.
+A `?` in an argument of `enabled` or `steps_to` is an error in Spock, and
+the reader gives no verdict on it.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
@@ -1451,6 +1457,8 @@ For a single named integer binder, the source image keeps each selected body
 value in order. A failed filter or selected body fails the image. Sets sort
 and deduplicate the result. A map comprehension with the binder as key pairs
 each distinct key with its own unfiltered value, including repeated values.
+In the experimental f0 reader the binder has the declared key type, so with
+`Nat` keys a method of `Nat` applies to it, and a negative literal is refused.
 An integer sequence literal evaluates every element and retains positions
 and duplicates. Indexing starts at zero. Missing keys, negative positions
 and positions at or beyond the length give evaluation errors.

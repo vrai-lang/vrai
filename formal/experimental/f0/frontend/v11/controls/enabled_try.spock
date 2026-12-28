@@ -1,0 +1,22 @@
+// A question mark in an argument of `enabled` or `steps_to` would move the action out of it, where it is no value.
+struct State { n: Int }
+
+fn half(x: Int) -> Option<Int> { if x == 3 { None } else { Some(x / 2) } }
+
+impl State {
+    action init() -> State { State { n: 2 } }
+    action next(self) -> State { if self.n < 4 { State { n: self.n + 1 } } else { self } }
+    action bump(self, d: Int) -> State {
+        require d > 0;
+        State { n: self.n + d }
+    }
+
+    fn probe(self) -> Option<Bool> {
+        let d = half(self.n)?;
+        Some(enabled(self.bump(d)))
+    }
+
+    fn ok(self) -> Bool { self.probe() == (if self.n == 3 { None } else { Some(true) }) }
+}
+
+model probed { init = State::init; next = State::next; invariants = [State::ok]; }

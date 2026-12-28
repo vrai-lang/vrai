@@ -622,6 +622,38 @@ SOURCES += [
      "require !self.cold;", "unknown field"),
 ]
 
+
+def expects(name: str, file: str, model: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / f"{file}.spock", model, old, new, why
+
+
+PROBE = "Some(enabled(self.bump(d)))"
+HALF = f"let d = half(self.n)?;\n        {PROBE}"
+SOURCES += [
+    # The keys of a map are read against its declared type.
+    expects("a negative key for a Nat", "map_domain", "natural", "for k in {1} }", "for k in {-1} }", "a negative Nat"),
+    expects("a negative key for a Nat beside another", "map_domain", "natural", "for k in {1} }",
+            "for k in {1, self.n, -1} }", "a negative Nat"),
+    # Spock takes some of these and checks no element. The reader has no such conversion, so it takes none.
+    expects("a callback reads the integers of a value as naturals", "callback_types", "parameters",
+            "fn(k, v: Seq<Int>) { k == 1 }", "fn(k, v: Seq<Nat>) { k == 1 }", "type mismatch"),
+    expects("a callback reads the naturals of a value as integers", "callback_types", "parameters",
+            "fn(k, v: Seq<Nat>)", "fn(k, v: Seq<Int>)", "callback parameter type"),
+    expects("a callback reads a key at another type", "callback_types", "parameters",
+            "fn(k: Seq<Int>, v)", "fn(k: Seq<Nat>, v)", "type mismatch"),
+    expects("a callback reads the integers of an element as naturals", "callback_types", "parameters",
+            "fn(v: Seq<Int>) { v[0]", "fn(v: Seq<Nat>) { v[0]", "type mismatch"),
+    expects("a named callback reads integers as naturals", "callback_types", "parameters",
+            "fn whole(v: Seq<Int>)", "fn whole(v: Seq<Nat>)", "callback parameter type"),
+    # An action is no value, so it cannot move out of the call with its argument.
+    expects("a question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a guarded question mark inside enabled", "enabled_try", "probed", HALF,
+            "Some(self.n != 3 && enabled(self.bump(half(self.n)?)))", "expression"),
+    expects("a question mark inside steps_to", "enabled_try", "probed", HALF,
+            "Some(steps_to(self.bump(half(self.n)?), State { n: self.n + 1 }))", "expression"),
+]
+
 # Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
@@ -669,7 +701,8 @@ SAFE_EDITS = [
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
-                 ("bare_option", "holds"),
+                 ("bare_option", "holds"), ("map_domain", "natural"), ("callback_types", "parameters"),
+                 ("enabled_try", "probed"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
                                            "words_set")),
@@ -738,6 +771,8 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("queued", "taken", "violation", ["false", 0]),
         ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        # The keys of a map have the type that the binder has.
+        ("map_domain", "builtin", "violation", ["false", 0]), ("map_domain", "below", "violation", ["fault", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
         ("linked", "theirs", "violation", ["deadlock"]),
