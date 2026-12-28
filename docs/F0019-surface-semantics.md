@@ -753,6 +753,15 @@ the experimental reader resolves `u8::Start` on the variant. In a field
 declaration such as `n: u8`, the same spelling still means an unsigned
 eight-bit integer.
 
+With a second file, the experimental reader refuses more. A file's
+declaration may not take a built-in type's name, such as `u8`, `Int` or
+`Option`, and its constructor, atom, function or constant may not take a
+name such as `Some`, `None` or `maps`. The entry may not declare a
+`Result`, `Char`, `Rational` struct, width-named variant or
+`Some`/`None`/`Ok`/`Err` of its own. The linkers leave a built-in name
+in another file as written, so the reader cannot tell which declaration
+such a use means. Some of these sources are valid Spock.
+
 The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
 `Bool` by exact receiver type, including aliases. Built-in conversions
 take precedence.
