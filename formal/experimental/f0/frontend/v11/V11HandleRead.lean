@@ -380,7 +380,7 @@ theorem constPass_acts {env} : ∀ {gs later env' rest}, constPass env gs later 
     intro later env' rest h
     unfold constPass at h
     split at h
-    · exact ih h
+    · split at h <;> first | exact ih h | contradiction
     dsimp only at h
     split at h <;> try contradiction
     · exact (ih h :)
