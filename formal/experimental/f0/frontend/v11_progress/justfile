@@ -49,3 +49,7 @@ fair build out lean dump writer +requests:
 # Exercise both kinds of claim in a single batch, including false and vacuous variants.
 fair-controls build out lean dump writer:
     python3 -B auto/fair_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Standalone fairness without a finite closure or a temporal query.
+continuation-controls build out lean dump writer:
+    python3 -B auto/continuation_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"

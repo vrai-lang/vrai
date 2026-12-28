@@ -273,6 +273,9 @@ private def sharedGuard (j : Job) : IO Unit := do
   if accepts (choose [.bool false]) proof then throw (.userError "accepted a different choice domain")
   if proof.splits 0 then throw (.userError "repeated the choice for each enabled value")
 
+-- Matching selectors on a wide state must reduce without inspecting its domains.
+example (c : Cube) : sameBits c [.cell 8, .cell 127] [.cell 8, .cell 127] = true := rfl
+
 def main : IO Unit := do
   let c : Context := ⟨⟨.full, ⟨[], [], []⟩, 0, [], .bool, false, false, none, []⟩, []⟩
   let cube : Cube := ⟨[.fin [.bool false, .bool true]], []⟩
@@ -282,6 +285,16 @@ def main : IO Unit := do
   let .ok (.val (.int 7)) := ev 1 (.lit (.int 7)) | throw (.userError "lost a literal at fuel one")
   let .ok (.cell 0) := ev 1 (.var 0) | throw (.userError "lost a symbolic local at fuel one")
   let .need .stuck := ev 1 (.var 1) | throw (.userError "read past the local environment")
+  -- Two occurrences of a key contribute one membership bit. Comparing
+  -- that set with itself must not require choosing either occurrence.
+  let bits : Cube := ⟨List.replicate 3 (.fin [.bool false, .bool true]), []⟩
+  let slot := fun i => Sv.pick [(Bit.cell 0).join (.cell i)] [.val (.int 5)]
+  unless bits.equal (slot 1) (slot 1) do throw (.userError "a shared membership test required a split")
+  if bits.equal (slot 1) (slot 2) then throw (.userError "ignored the second membership bit")
+  -- Different selectors can still agree once the first bit is true.
+  let fixed := bits.fix 0 (.bool true)
+  unless sameSlots fixed (fixed.same sameDepth) (slot 1) (slot 2) do
+    throw (.userError "lost equality after fixing a bit")
   -- A set of records may have a fixed key universe but a symbolic id.
   -- The first flag rules out the first key. A positional match
   -- would stop there instead of asking about the second key's id.

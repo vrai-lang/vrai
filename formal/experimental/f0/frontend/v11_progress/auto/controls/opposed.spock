@@ -1,0 +1,22 @@
+// Either clause alone allows staying forever on the opposite side.
+// Together they require an exit on a recurring side. No exit is a step.
+struct Switch { right: Bool, escaped: Bool }
+
+impl Switch {
+    action init() -> Switch { Switch { right: false, escaped: false } }
+    action flip(self) -> Switch { Self { ..self, right: !self.right } }
+    action leave_left(self) -> Switch {
+        require !self.right;
+        Self { ..self, escaped: true }
+    }
+    action leave_right(self) -> Switch {
+        require self.right;
+        Self { ..self, escaped: true }
+    }
+}
+
+model opposed {
+    init = Switch::init;
+    next = Switch::flip;
+    fairness = [strongly_fair(Switch::leave_left), strongly_fair(Switch::leave_right)];
+}

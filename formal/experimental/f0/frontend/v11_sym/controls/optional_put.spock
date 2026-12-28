@@ -1,0 +1,36 @@
+// Some starts have key 2, and some require insertion into the middle slot.
+struct State {
+    table: Map<Int, Int>,
+    wrote: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any n in 0..=3 {
+            State { table: { i -> -1 for i in 0..=n }, wrote: false }
+        }
+    }
+
+    action write(self) -> State {
+        Self { table: self.table.update(2, 17), wrote: true }
+    }
+
+    fn stored(self) -> Bool {
+        !self.wrote || self.table[2] == 17
+    }
+
+    fn stale(self) -> Bool {
+        !self.wrote || self.table[2] == -1
+    }
+}
+
+model stored {
+    init = State::init;
+    next = State::write;
+    invariants = [State::stored];
+}
+
+model stale {
+    ..stored;
+    invariants = [State::stale];
+}
