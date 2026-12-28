@@ -114,26 +114,48 @@ def lawIdent (text : String) : String :=
     else if acc.isEmpty || acc.head? == some '_' then acc else '_' :: acc) []
   String.ofList ((cs.dropWhile (· == '_')).reverse)
 
+def lawLimit : Nat := 1000000
+
+/-- An atom type can occur inside a field. Only the selected model supplies its size. -/
+abbrev DomainSize := List ModelEntry → Option Nat
+
 structure Case where
   ctor : String
   law : FnItem
   inst : TypeExpr
-  -- A model supplies the size of an atom type.
-  size : Option Nat
+  size : DomainSize
 
-/-- Laws on simple finite domains. A larger type or a different parameter
-shape would need its own cardinality and substitution checks. -/
-def domain (items : List Item) (name : String) : Except String (Option Nat) := do
-  if name == "Bool" then return some 2
-  let [t] := items.filterMap (fun | .type t => if t.name.text == name then some t else none | _ => none)
-    | throw "law domain"
-  unless t.typeParams.isEmpty do throw "generic law domain"
-  match t.def_ with
-  | .atoms => return none
-  | .variant cs =>
-    unless cs.all (fun c => c.payload matches .none) do throw "law payload"
-    return some cs.length
-  | _ => throw "law domain"
+/-- Rust's pure trait expansion counts products of fields and sums over constructors
+before generating any states. Only eligibility matters above the input limit. -/
+def domain (items : List Item) : Nat → TypeExpr → Except String DomainSize
+  | 0, _ => throw "law domain depth"
+  | n + 1, .mk ty _ => do
+    let product : List TypeExpr → Except String DomainSize := fun ts => do
+      let widths ← ts.mapM (domain items n)
+      return fun es => do
+        let sizes ← widths.mapM (· es)
+        return sizes.foldl (fun a b => min (lawLimit + 1) (a * b)) 1
+    if let .tuple ts := ty then return ← product ts
+    let .path ⟨[x], _⟩ [] := ty | throw "law domain"
+    if x.text == "Bool" then return fun _ => some 2
+    let [decl] := items.filter (fun
+      | .type t => t.name.text == x.text
+      | .struct s => s.name.text == x.text
+      | _ => false) | throw "law domain"
+    match decl with
+    | .type ⟨_, [], .atoms, _⟩ => return fun es => es.findSome? fun
+        | .atoms t xs _ => if t.text == x.text then some xs.length else none
+        | _ => none
+    | .struct ⟨_, [], fs, _, _⟩ => product (fs.map (·.ty))
+    | .type ⟨_, [], .variant cs, _⟩ =>
+      let cases ← cs.mapM fun c => product (match c.payload with
+        | .none => []
+        | .positional ts => ts
+        | .named fs => fs.map (·.ty))
+      return fun es => do
+        let sizes ← cases.mapM (· es)
+        return min (lawLimit + 1) sizes.sum
+    | _ => throw "law domain"
 
 def lawPrefix : String := "__law_"
 
@@ -177,15 +199,12 @@ def bindings (m : ModelItem) (file : File) : List ModelEntry := Id.run do
 /-! ## The laws model -/
 
 def eligible (es : List ModelEntry) (c : Case) : Bool := Id.run do
-  let .mk (.path ⟨[x], _⟩ _) _ := c.inst | return false
-  let some n := c.size <|> es.findSome? (fun
-    | .atoms t xs _ => if t.text == x.text then some xs.length else none
-    | _ => none) | return false
+  let some n := c.size es | return false
   -- Stop multiplication as soon as Rust's law input limit is exceeded.
   let mut count := 1
   for _ in c.law.params do
     count := count * n
-    if count > 1000000 then return false
+    if count > lawLimit then return false
   return true
 
 /-- The names of the generated state type and its one field's variant type. -/
@@ -295,7 +314,8 @@ def pureFile (file : File) : Except String File := do
     let inst := Laws.tyPath i.ty i.ty.span
     if !decl.laws.isEmpty then
       if (groups.lookup name.text).isSome then throw "multiple law receivers"
-      let size ← Laws.domain file.items i.ty.text
+      -- As in pure.rs, depths 0 through 32 are eligible.
+      let size ← Laws.domain file.items 33 inst
       let cases := decl.laws.map fun law =>
         let ctor := s!"{name.text}_{law.name.text}_{Laws.lawIdent i.ty.text}"
         Laws.Case.mk ctor law inst size
