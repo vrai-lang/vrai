@@ -55,7 +55,18 @@ MIXED = {"spock/examples/generic_pipeline.spock"}
 RAW = "map_seq(self.readings, fn(v) { v * g })"
 CLAMPED = "map_seq(self.readings, fn(v) { clamp_reading(v * g, 10) })"
 FALSE, FAULT = 'violation ["false",0] -', 'violation ["fault",0] -'
+FORMULA_REFUSED = "refused grows: a generic call outside a typed state predicate"
+
+
 LOW = 'violation ["false",0] expect@4'
+
+
+def formula(text: str) -> list[tuple[str, str]]:
+    """Give closures.spock's formula another body, and list it in `captures`."""
+    return [("eventually(fn(s: State) { s.out.all(fn(v: Int) { v > 1 }) })", text),
+            ("invariants = [State::captures]; }", "invariants = [State::captures]; properties = [State::grows]; }")]
+
+
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
@@ -101,6 +112,16 @@ SOURCES = [
     ("all goes on after a false", "closures", "stops", [("[self.n, 9, 0]", "[self.n, 0, 9]")], FAULT, None),
     ("all ends at a true", "closures", "faults", [("[self.n, 0, 9]", "[0, self.n, 9]")], FAULT, None),
     ("a false comes before the fault", "closures", "faults", [("[self.n, 0, 9]", "[self.n, 9, 0]")], FALSE, None),
+    # A formula has a generic call only inside a typed state predicate.
+    ("a generic call inside a state predicate of a formula", "closures", "captures",
+     formula("eventually(fn(s: State) { unused(s.n) > 0 })"), "safe 3 properties@4", None),
+    ("a generic call makes a formula", "closures", "captures", formula("always(unused(State::small))"),
+     FORMULA_REFUSED, None),
+    ("a generic call with type arguments makes a formula", "closures", "captures",
+     formula("always(unused::<fn(State) -> Bool>(State::small))"), FORMULA_REFUSED, None),
+    ("a closure is called in a formula", "closures", "captures",
+     formula("eventually(fn(s: State) { unused(s.n) > 0 }) && (fn(x: Int) { x })(State::small)"),
+     FORMULA_REFUSED, None),
     # arity
     ("a type argument is missing", "closures", "kinds", [("map_seq::<Int, Int>", "map_seq::<Int>")],
      "refused kinds: map_seq takes 2 type arguments, not 1", None),
