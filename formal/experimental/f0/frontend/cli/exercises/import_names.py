@@ -137,6 +137,12 @@ SELVES = {
     "pattern": "fn mk() -> Door { match (Door { ok: true }) { Self { ok } => Door { ok } } }\n",
     "let": "fn mk() -> Door { let Self { ok } = Door { ok: true }; Door { ok } }\n",
 }
+# Spock finds no member through `Self`, not even inside the `impl` that has it.
+SELF_MEMBERS = {
+    "function": "    fn mk() -> Bool { true }\n    fn go() -> Bool { Self::mk() }\n",
+    "method": "    fn mk(self) -> Bool { self.ok }\n    fn go() -> Bool { Self::mk(Door { ok: true }) }\n",
+    "callback": "    fn one(n: Int) -> Bool { n == 1 }\n    fn go() -> Bool { {1}.all(Self::one) }\n",
+}
 # Ordinary Spock finds no function `g` in the file of the call, and none of a type through its alias.
 MISSING: dict[str, Case] = {
     "callee_missing": ({"lib": "fn h(g: Int) -> Int { g(g) }\n"}, OWN, ["lib::h(5) == 2"]),
@@ -149,6 +155,11 @@ impl Tint { fn made(n: Int) -> Bool { true } }
     **{f"self_{shape}": ({}, OUTSIDE + made, ["mk().ok"]) for shape, made in SELVES.items()},
     **{f"self_{shape}_imported": ({"lib": OUTSIDE + made}, "use lib;\n", ["lib::mk().ok"])
        for shape, made in SELVES.items()},
+    **{f"self_member_{shape}": ({}, "struct Door { ok: Bool }\nimpl Door {\n" + made + "}\n", ["Door::go()"])
+       for shape, made in SELF_MEMBERS.items()},
+    **{f"self_member_{shape}_imported": ({"lib": "struct Door { ok: Bool }\nimpl Door {\n" + made + "}\n"},
+                                         "use lib;\n", ["lib::Door::go()"])
+       for shape, made in SELF_MEMBERS.items()},
 }
 # An alias has the constructors of its type and not the functions, also if both have one name.
 HUES = """type Color = | Red(Int) | Blue

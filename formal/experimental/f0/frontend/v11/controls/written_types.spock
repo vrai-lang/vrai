@@ -1,0 +1,33 @@
+// Bindings of an action with a written type. Each step records which type its value has: 1 is `Nat` and 2 is `Int`.
+// Spock keeps the value's own type unless it has to rebuild the value.
+
+impl Nat { fn kind(self) -> Int { 1 } }
+impl Int { fn kind(self) -> Int { 2 } }
+
+struct Seen { kind: Int }
+
+impl Seen {
+    action start() -> Seen { Seen { kind: 0 } }
+
+    action bound(self) -> Seen { let n: Nat = 1; let x: Int = n; Seen { kind: x.kind() } }
+
+    action parts(self) -> Seen { let n: Nat = 1; let (a, b): (Int, Int) = (n, self.kind); Seen { kind: a.kind() } }
+
+    action chosen(self) -> Seen { let ns: Set<Nat> = {1, 2}; let x: Int = one_of(ns); Seen { kind: x.kind() } }
+
+    // The elements of a literal have the type that is written for them.
+    action listed(self) -> Seen { let n: Nat = 1; let x: Int = one_of({n, n + 1}); Seen { kind: x.kind() } }
+
+    fn natural(self) -> Bool { self.kind != 2 }
+
+    fn integer(self) -> Bool { self.kind != 1 }
+}
+
+model bound { init = Seen::start; next = Seen::bound; invariants = [Seen::natural]; }
+model bound_bad { ..bound; invariants = [Seen::integer]; }
+model parts { ..bound; next = Seen::parts; }
+model parts_bad { ..parts; invariants = [Seen::integer]; }
+model chosen { ..bound; next = Seen::chosen; }
+model chosen_bad { ..chosen; invariants = [Seen::integer]; }
+model listed { ..bound; next = Seen::listed; invariants = [Seen::integer]; }
+model listed_bad { ..listed; invariants = [Seen::natural]; }

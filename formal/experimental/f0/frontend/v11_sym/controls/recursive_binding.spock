@@ -1,0 +1,50 @@
+// A hypothetical state can loop when a failure report enumerates the other
+// actions. The initial state and its successors always have child = false.
+struct State {
+    child: Bool,
+    safe: Bool,
+}
+
+impl State {
+    fn follow(self, flag: Bool) -> Bool {
+        if flag { self.follow(self.child) } else { false }
+    }
+
+    action init() -> State {
+        State { child: false, safe: true }
+    }
+
+    action lose(self) -> State {
+        require self.child;
+        Self { ..self, safe: false }
+    }
+
+    action next(self) -> State {
+        any {
+            self.lose(),
+            Self { ..self, child: self.follow(self.child) },
+        }
+    }
+
+    action ends(self) -> State {
+        any {
+            self.lose(),
+            Self { ..self, child: self.follow(false) },
+        }
+    }
+
+    fn holds(self) -> Bool {
+        self.safe
+    }
+}
+
+model cycle {
+    init = State::init;
+    next = State::next;
+    invariants = [State::holds];
+}
+
+model finite {
+    ..cycle;
+    next = State::ends;
+}
