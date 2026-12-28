@@ -2270,14 +2270,29 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
-/-- Can this tail reach its return without deciding the guard's cell?
-Only look through further guards that already hold. -/
-private def directReturn (p : Prog) (c : Cube) (env : List Sv) : Nat → Act → Bool
+/-- A single return, possibly behind bindings and guards, with no further choices. -/
+private def singleReturn : Act → Bool
+  | .ret _ => true
+  | .let_ _ a | .require _ a => singleReturn a
+  | _ => false
+
+/-- Try to share a step across enabled guard values. Follow decided bindings as
+in `acting`. Allow one small choice without exploring its arms here: the trial
+must still prove every arm and is discarded if it splits the guard cell. -/
+private def shareable (p : Prog) (c : Cube) (fresh : Nat) (env : List Sv) : Nat → Act → Bool
   | n + 1, .ret e => (sev p c n env e matches .ok _)
+  | n + 1, .let_ e a =>
+    match sev p c n env e with
+    | .ok v => shareable p c fresh (v :: env) n a
+    | _ => false
   | n + 1, .require e a =>
     match (sev p c n env e).bind (Sv.truth c) with
-    | .ok true => directReturn p c env n a
+    | .ok true => shareable p c fresh env n a
     | _ => false
+  | n + 1, .any d a =>
+    singleReturn a && match sElements c (sev p c n env d) with
+      | .ok ss => !ss.isEmpty && ss.length ≤ fresh
+      | _ => false
   | _, _ => false
 
 /-- Restore frames and the diagnostic when choosing another certificate. -/
@@ -2371,12 +2386,11 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .fault => closed s!"a guard faults in the {j.phase} obligation"
     | .need w =>
       unless ← count (← IO.mkRef j.guards) truth x do return ← apart ()
-      -- A finite guard can admit several values with the same return.
-      -- Prove the guard total separately and try the return once under
-      -- its hypothesis. The ordinary split is still available if the
-      -- landing needs that cell or the shared proof fails.
+      -- Prove the guard total separately and try its continuation once
+      -- under the hypothesis. Keep the ordinary split if the continuation
+      -- needs that cell or the shared proof fails.
       if let .split i := w then
-        if j.phase == "step" && s.isEmpty && directReturn (T .model) x.cube env k a then
+        if j.phase == "step" && s.isEmpty && shareable (T .model) x.cube j.fresh env k a then
           let enabled := ((Move.split i).cases T x).countP fun y => truth y.cube matches .ok true
           if enabled > 1 then
             let reset ← saveStart
