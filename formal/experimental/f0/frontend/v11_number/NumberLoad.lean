@@ -25,35 +25,44 @@ theorem fits {n : Int} (low : lowest true 64 ≤ n) (high : n ≤ highest true 6
 /-- A literal that fits is its own value, where an integer is declared. -/
 theorem closed_number {env : Env} {t : Ty} {n : Int} {s} (is : t = .int ∨ (t = .nat ∧ 0 ≤ n)) (low : lowest true 64 ≤ n)
     (high : n ≤ highest true 64) : closed env t (.mk (.int n) s) = .ok (.ok (.int n)) := by
-  have lit : ∀ h, h = some .int ∨ h = some .nat →
+  have neg (nonneg : 0 ≤ n) : isNeg n = false := by
+    unfold isNeg
+    cases e : ilt n 0 with
+    | false => rfl
+    | true => exact absurd (Sym.ilt_iff.mp e) (by omega)
+  have written : writtenNegative depth (.mk (.int n) s) = .ok (isNeg n) := by
+    rw [show depth = 11999 + 1 from rfl]
+    rfl
+  have lit : ∀ h, h = some .int ∨ (h = some .nat ∧ 0 ≤ n) →
       (elaborator elabFuel env).inf [] h (.mk (.int n) s) = .ok (.lit (.int n), .int) := by
     intro h k
     rw [show elabFuel = 11999 + 1 from rfl]
     change Rec.expr (elaborator 11999 env) env [] h (.mk (.int n) s) = _
     unfold Rec.expr
-    rcases k with rfl | rfl <;> simp only [fits low high] <;> rfl
+    rcases k with rfl | ⟨rfl, nonneg⟩
+    · simp only [fits low high]; rfl
+    · simp only [written, neg nonneg, fits low high]; rfl
   have checked : (elaborator elabFuel env).check [] t (.mk (.int n) s) = .ok (.lit (.int n)) := by
     unfold Rec.check
     rcases is with rfl | ⟨rfl, nonneg⟩
     · rw [lit _ (.inl rfl)]; rfl
-    · rw [lit _ (.inr rfl)]
+    · rw [lit _ (.inr ⟨rfl, nonneg⟩)]
       change (if isNeg n then _ else _) = _
-      have neg : isNeg n = false := by
-        unfold isNeg
-        cases e : ilt n 0 with
-        | false => rfl
-        | true => exact absurd (Sym.ilt_iff.mp e) (by omega)
-      rw [neg]; rfl
+      rw [neg nonneg]; rfl
   unfold closed
   rw [checked]
   rfl
 
--- The parser folds the minimum into a literal. Negative literals cannot initialize a Nat.
+-- The parser folds the minimum into a literal. As in Spock, a negative literal for a Nat is an error of the source.
 example (env : Env) (s) :
     closed env .int (.mk (.int (-9223372036854775808)) s) = .ok (.ok (.int (-9223372036854775808))) :=
   closed_number (.inl rfl) (by decide) (by decide)
 
-example (env : Env) (s) : closed env .nat (.mk (.int (-1)) s) = .ok .fault := by rfl
+example (env : Env) (s) : closed env .nat (.mk (.int (-1)) s) = no "a negative Nat" s := by rfl
+
+-- Only a written literal is. Another negative value faults.
+example (env : Env) (s) :
+    closed env .nat (.mk (.binary .sub (.mk (.int 0) s) (.mk (.int 1) s)) s) = .ok .fault := by rfl
 
 -- Ordinary negative source expressions use unary negation. Negating the minimum must still fault.
 example (env : Env) (s) :
@@ -69,7 +78,12 @@ example : arith .add true 64 9223372036854775807 1 = .fault := by rfl
 def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
-    if g.function?.isSome then constPassK x n env rest later else
+    if g.function?.isSome then
+      match checkFunctionConstant env g with
+      | .ok _ => constPassK x n env rest later
+      | .error (.name _) => constPassK x n env rest (g :: later)
+      | .error why => .gap why
+    else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       if g.name == x then match t with
@@ -141,7 +155,11 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
         · rfl
     unfold constPassK constPass
     split
-    · exact constPass_known low high next k
+    · cases checkFunctionConstant env g with
+      | ok => exact constPass_known low high next k
+      | error w => cases w with
+        | name => exact constPass_known low high next wait
+        | _ => exact ⟨rfl, fun _ _ e => by cases e⟩
     rw [step]
     generalize (do
         let t ← typeOf env depth g.type

@@ -181,6 +181,14 @@ CASES = [
     case("self callback", "", ok="{1}.all(Self::odd)", more="    fn odd(x: Int) -> Bool { x == 1 }\n"),
     case("callback", "", ok="{1}.all(S::odd)", more="    fn odd(x: Int) -> Bool { x == 1 }\n"),
     case("self literal", "", step="Self { n: self.n }"),
+    case("self function in a closure", "", ok="{1}.all(fn(x: Int) { Self::odd(x) })",
+         more="    fn odd(x: Int) -> Bool { x == 1 }\n"),
+    case("self function in a closure, generic call", "fn same<T>(x: T) -> T { x }",
+         ok="[1].map(fn(x: Int) { Self::odd(same(x)) }) == [true]", more="    fn odd(x: Int) -> Bool { x == 1 }\n"),
+    case("function in a closure, generic call", "fn same<T>(x: T) -> T { x }",
+         ok="[1].map(fn(x: Int) { S::odd(same(x)) }) == [true]", more="    fn odd(x: Int) -> Bool { x == 1 }\n"),
+    case("self function, generic call", "fn same<T>(x: T) -> T { x }", ok="Self::odd(same(1))",
+         more="    fn odd(x: Int) -> Bool { x == 1 }\n"),
 ]
 CASES += [
     case("imported self constructor", "use selflib;", ok="selflib::Event::make() == selflib::Event::Empty"),
@@ -226,7 +234,7 @@ def trait_refusals(exercise: Exercise) -> None:
     assert not wrong, wrong
     # Without this, an engine that rejects everything would agree with a reader that does.
     kinds = Counter(kind for _, kind, _ in rows)
-    assert kinds == {"ok": 37, "error": 77, "invariant": 2}, kinds
+    assert kinds == {"ok": 39, "error": 79, "invariant": 2}, kinds
 
     # Spock's dump has no law model for a file that it rejects, so name the model for the reader by hand.
     for bad in ["fn dead(x: any Join) -> Int { 0 }", "model other { type Join = Bool; }"]:

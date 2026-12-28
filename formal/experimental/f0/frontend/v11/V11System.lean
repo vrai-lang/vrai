@@ -215,6 +215,28 @@ def Given.function? (c : Given) : Option FnItem := do
   return { isSpec := false, kind := .fn, name := ⟨c.name, s⟩, selfParam := none, params,
            ret, body := .mk [] body s, span := s }
 
+/-- Rust's names_in counts even uses shadowed by a parameter. Only expression
+paths and shorthand fields contribute, never a type or a pattern. -/
+private def references : Nat → Bounds.Node → M (List String)
+  | 0, _ => .error .fuel
+  | _ + 1, .type _ => pure []
+  | n + 1, node@(.expr (.mk k _)) => do
+    let here := match k with
+      | .path ⟨[x], _⟩ => [x.text]
+      | .selfValue => ["self"]
+      | .struct _ _ fields _ => fields.filterMap fun (x, v) => if v.isNone then some (bare x.text) else none
+      | _ => []
+    return here ++ (← (Bounds.parts node).mapM (references n)).flatten
+
+/-- Remove constants whose dependencies are settled. A cycle cannot make progress. -/
+private def acyclic : Nat → List (String × List String) → Bool
+  | _, [] => true
+  | 0, _ => false
+  | n + 1, pending =>
+    let names := pending.map (·.1)
+    let rest := pending.filter fun (_, deps) => deps.any names.contains
+    decide (rest.length < pending.length) && acyclic n rest
+
 def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   let bound := es.zipIdx.filterMap fun
     | (.const n v _, i) => some (n.text, i, v)
@@ -230,16 +252,12 @@ def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
     | some _, some _ => no "constant bound twice" c.span
     | none, none => throw (.name c.name.text)
 
-  -- Compare the literal annotations before installing a callable. The declared
-  -- type supplies omitted annotations and the lexical scope excludes callers.
+  if gs.any (fun g => g.function?.isSome) then
+    let deps ← gs.mapM fun g => do pure (g.name, ← references depth (.expr g.value))
+    unless acyclic gs.length deps do throw (.frame "constant cycle")
   for g in gs do
-    let .mk (.fnType ts r) span := g.type | continue
-    let some f := g.function? | no "function constant" span
-    let env : Env := { decls := ← declsOf items es, aliases := aliasesOf items, funcs := [], acts := [] }
-    let actual := f.params.map fun | .mk _ t _ => t
-    for (a, b) in (f.ret :: actual).zip (r :: ts) do
-      unless sameTy depth (← typeOf env depth a) (← typeOf env depth b) do
-        no "function constant signature" f.span
+    let .mk (.fnType ..) span := g.type | continue
+    unless g.function?.isSome do no "function constant" span
   return gs
 
 inductive Load (α : Type) where
@@ -262,11 +280,30 @@ def closed (env : Env) (t : Ty) (e : Expr) : M (Res V) := do
   let p ← link { env with modelValue := false } (coreCalls budget c)
   pure (eval p budget [] c)
 
+/-- Validate even an unused literal in the actual declaration environment.
+A reference to a pending scalar defers the check to the next pass. -/
+def checkFunctionConstant (env : Env) (g : Given) : M Unit := do
+  let .mk (.fnType ts r) _ := g.type | throw (.frame "function constant")
+  let some f := g.function? | throw (.frame "function constant")
+  if (callable env.funcs "" g.name).isSome || (callable env.acts "" g.name).isSome then
+    throw (.frame "ambiguous declaration")
+  let actual := f.params.map fun | .mk _ t _ => t
+  for (a, b) in (f.ret :: actual).zip (r :: ts) do
+    unless sameTy depth (← typeOf env depth a) (← typeOf env depth b) do
+      no "function constant signature" f.span
+  let _ ← compileFn env ⟨"", f⟩
+  pure ()
+
 /-- One pass over the waiting constants. A constant that names another waiting one waits. -/
 def constPass (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
-    if g.function?.isSome then constPass env rest later else
+    if g.function?.isSome then
+      match checkFunctionConstant env g with
+      | .ok _ => constPass env rest later
+      | .error (.name _) => constPass env rest (g :: later)
+      | .error why => .gap why
+    else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       pure (t, ← closed { env with modelValue := g.fromModel } t g.value)
@@ -423,8 +460,9 @@ def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)
     genericAliases := items.filterMap fun
       | .type ⟨n, ps@(_ :: _), .alias t, _⟩ => some (n.text, ps.map (·.text), t)
       | _ => none
-    waiting := (gs.filter (·.function?.isNone)).map (·.name)
-    funcs := callablesOf false items ++ gs.filterMap fun g => g.function?.map (⟨"", ·⟩)
+    waiting := gs.map (·.name)
+    funcs := callablesOf false items ++ gs.filterMap fun g => g.function?.map fun f =>
+      ⟨"", { f with name := { f.name with text := constantFnName g.name } }⟩
     derived := items.flatMap fun
       | .struct s => s.derived.map fun f => (s.name.text, f.name.text)
       | _ => []

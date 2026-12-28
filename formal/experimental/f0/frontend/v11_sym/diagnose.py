@@ -328,6 +328,19 @@ def initial_prefix(paths: dict[str, Path]) -> str:
     return "initial_prefix\tall lengths replayed, extra and missing keys refused"
 
 
+def recursive_binding(paths: dict[str, Path]) -> str:
+    """The failed predicate must survive even when another action loops on the induction input."""
+    entry = str((HERE / "controls/recursive_binding.spock").relative_to(prove["ROOT"]))
+    for name in ("cycle", "finite"):
+        model = prove["Model"](dict(entry=entry, model=name, options="-", exclusions="-", constraints="-",
+                                    states="-"), paths)
+        model.graph("graph.json")
+        found = refused(model, "graph.json", name, [])
+        need(found["phase"] == "step" and found["lost"] is not None, f"{name}: {found}")
+        need((found["cti"] is None) == (name == "cycle"), f"{name}: {found}")
+    return "recursive binding\tstep refused twice, concrete witness only for the terminating step"
+
+
 def toggle(paths: dict[str, Path]) -> str:
     """Both values must have a successor. A disabled return cannot witness progress."""
     row = dict(entry=str((HERE / "controls/toggle.spock").relative_to(prove["ROOT"])), adds="-", model="toggle",
@@ -384,18 +397,25 @@ def variant_state(paths: dict[str, Path]) -> str:
 
 
 def state_field(paths: dict[str, Path]) -> str:
-    """The writer can stop on a field before there is a branch to diagnose."""
+    """A small cap stops at the field. The default reaches a recursive transition during diagnosis."""
     entry = "spock/specs/btree.spock"
     model = prove["Model"](dict(entry=entry, model="mc", exclusions="-", constraints="-", states="-"), paths)
     model.graph("graph.json")
-    done = subprocess.run([paths["writer"], "graph.json", "mc", "graph.json", "mc", "none.json",
-                           "cap=16", "seq=8", "ints=8", "pin=8", "marks=64", "piece=600"],
+    writer = [paths["writer"], "graph.json", "mc", "graph.json", "mc"]
+    options = ["seq=8", "ints=8", "pin=8", "marks=64", "piece=600"]
+    done = subprocess.run([*writer, "none.json", "cap=16", *options],
                           cwd=model.dir, capture_output=True, text=True, timeout=SOON)
     offset = (prove["ROOT"] / entry).read_bytes().index(b"args: Args")
     expected = f"no skeleton for s.args, field State.args at {entry} byte {offset}"
     need(done.returncode != 0 and not (model.dir / "none.json").exists(), "btree: expected no certificate")
     need(expected in done.stderr, f"btree: expected {expected}, got {done.stderr[:300]}")
-    return f"open\t{expected}"
+    done = subprocess.run([*writer, "cert.json", *options], cwd=model.dir, capture_output=True, text=True,
+                          timeout=prove["SECONDS"])
+    need(done.returncode == 1 and not (model.dir / "cert.json").exists(),
+         f"btree: expected a clean refusal, got {done.returncode}: {done.stderr[-300:]}")
+    found = model.diagnosis(names=[])
+    need(found is not None and found["phase"] == "step" and found["lost"] is not None, f"btree: {found}")
+    return f"open\t{expected}\nbtree\tdefault cap retained the failed step"
 
 
 def main() -> None:
@@ -422,6 +442,7 @@ def main() -> None:
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(initial_prefix(paths))
+    lines.append(recursive_binding(paths))
     lines.append(toggle(paths))
     lines.append(variant_state(paths))
     lines.append(state_field(paths))
