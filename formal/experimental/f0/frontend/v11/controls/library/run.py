@@ -966,7 +966,7 @@ CASES += [
           ("a part with a question mark in it", "let y: (Seq<Int>, Int) = ([part(x)?], x); Some(y.0[0].kind())", 1))
       for says, value, want in (("right", right, SAFE), ("wrong", 3 - right, FALSE))),
     *((f"a Nat arm beside a question mark, {how}", PART + f"fn p(x: Int, n: Nat) -> Option<Int> {{ {lets} Some(y) }}\n",
-       "let n: Nat = 1; p(self.n, n).is_some()", "unread gap: branch types at AT", None)
+       "let n: Nat = 1; p(self.n, n).is_some()", "unread gap: branch types at AT", "error")
       for how, lets in (
           ("annotated", "let y: Int = if x > 9 { part(x)? } else { n };"),
           ("first", "let y: Int = if x < 9 { n } else { part(x)? };"),
