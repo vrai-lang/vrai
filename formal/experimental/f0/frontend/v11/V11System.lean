@@ -237,6 +237,23 @@ private def acyclic : Nat → List (String × List String) → Bool
     let rest := pending.filter fun (_, deps) => deps.any names.contains
     decide (rest.length < pending.length) && acyclic n rest
 
+/-- Spock's `declare_consts` refuses constants that need each other, by the names in their values. A name that a
+local hides counts too, so evaluation alone does not find every such cycle. -/
+def orderedValues (values : List (String × Expr)) : M Unit := do
+  let deps ← values.mapM fun (x, e) => do pure (x, ← references depth (.expr e))
+  unless acyclic values.length deps do throw (.frame "constant cycle")
+
+/-- The same for each file as it is written. A linker qualifies the constants of an imported file and not the locals
+that hide them, so `givens` sees such a cycle only in the entry, where names stay as they are. A value that an import
+gives names constants of the importing file only, so no cycle goes through two files. -/
+def orderedFiles (source : Graph) : M Unit :=
+  source.files.forM fun f => orderedValues (f.ast.items.filterMap fun
+    | .const c => c.value.map (c.name.text, ·)
+    | _ => none)
+
+/-- Has a linker put a file in front of the name? A `#` of the source can only stand first. -/
+private def qualified (x : String) : Bool := (x.toList.drop 1).any fun c => c == '#' || c == ':'
+
 def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
   let bound := es.zipIdx.filterMap fun
     | (.const n v _, i) => some (n.text, i, v)
@@ -252,9 +269,11 @@ def givens (items : List Item) (es : List ModelEntry) : M (List Given) := do
     | some _, some _ => no "constant bound twice" c.span
     | none, none => throw (.name c.name.text)
 
-  if gs.any (fun g => g.function?.isSome) then
-    let deps ← gs.mapM fun g => do pure (g.name, ← references depth (.expr g.value))
-    unless acyclic gs.length deps do throw (.frame "constant cycle")
+  -- A model can bind a constant of the entry. Another file's constant has a qualified name, and `orderedFiles` has
+  -- its order: beside the entry's constants, a local in its value could pass for one of them. Function constants are
+  -- expanded, so with one of those every constant counts.
+  let counted := if gs.any (·.function?.isSome) then gs else gs.filter (!qualified ·.name)
+  orderedValues (counted.map fun g => (g.name, g.value))
   for g in gs do
     let .mk (.fnType ..) span := g.type | continue
     unless g.function?.isSome do no "function constant" span
@@ -413,9 +432,10 @@ def ofRes {α} : Res α → M α
   | .gap g => throw g
   | .fault => throw (.frame "setting")
 
-/-- Can the loader read each of `items`? They are the selected model's. The uses of a pure trait are checked in `source`,
-which still has the other models. -/
+/-- Can the loader read each of `items`? They are the selected model's. The order of the constants and the uses of a
+pure trait are checked in `source`, which still has the files and the other models as they are written. -/
 def readableItems (source : Graph) (items : List Item) : M Unit := do
+  orderedFiles source
   match SourceSem.itemsRead items with
   | .gap _ => do
     let files := source.files.map (·.ast.items)

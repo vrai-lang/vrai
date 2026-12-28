@@ -102,8 +102,9 @@ def rootsA (as : List Assumption) : List (Bool × Nat) := as.map fun a => (false
 
 /-- What `loadWith` does before it looks for a state, on the entries as written: the constants, then their
 ranges, then the functions. Nothing is evaluated here but the constants. -/
-def loadA (all : List Item) (es : List ModelEntry) (q : Asked) : Load AssumeContext := do
+def loadA (source : Graph) (all : List Item) (es : List ModelEntry) (q : Asked) : Load AssumeContext := do
   let items := all.filter (!isTest ·)
+  Load.of (orderedFiles source)
   Load.of (ofRes (itemsRead items))
   let (gs, env) ← environment items es
   let defs ← Load.of (defsOf env)
@@ -122,7 +123,7 @@ def readA (g : Graph) (m : String) : Except Refusal AssumeContext :=
   | .error e => .error (.admission e)
   | .ok (_, _, items, es) => match asks es with
     | .error e => .error (.admission e)
-    | .ok q => match loadA items es q with
+    | .ok q => match loadA g items es q with
       | .ok c => .ok c
       | .gap w => .error (.gap w)
       | .stop w => .error (.stop w)
@@ -468,7 +469,8 @@ theorem readA_reads {g m c} (h : readA g m = .ok c) : ∃ q env, ReadsA g m c q 
   rename_i d loaded
   cases h
   unfold loadA at loaded
-  obtain ⟨_, items', h⟩ := Load.bind_ok loaded
+  obtain ⟨_, _, h⟩ := Load.bind_ok loaded
+  obtain ⟨_, items', h⟩ := Load.bind_ok h
   obtain ⟨⟨gs, env⟩, scope, h⟩ := Load.bind_ok h
   obtain ⟨defs, types, h⟩ := Load.bind_ok h
   obtain ⟨_, _, h⟩ := Load.bind_ok h
