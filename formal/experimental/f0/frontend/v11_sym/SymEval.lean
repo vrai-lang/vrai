@@ -791,10 +791,32 @@ def sPutIn (c : Cube) (k v : Sv) : List Sv → Sx (List Sv)
       | .gt => (sPutIn c k v ss).bind fun ss => .ok (s :: ss)
     | _ => undecided c [s]
 
+/-- Every possible row starts strictly after the inserted key. -/
+def rowsAfter (c : Cube) (k : V) : List Item → Bool
+  | [] => true
+  | x :: xs => match entry c x.2 with
+    | some (u, _) => decide (V.cmp k u = .lt) && rowsAfter c k xs
+    | none => false
+
+/-- Update a known slot without deciding which other slots are present.
+If the slot was absent, the suffix check justifies insertion at this position. -/
+def putSlot (c : Cube) (k : V) (v : Sv) : List Item → Option (List Item)
+  | [] => none
+  | x :: xs => match entry c x.2 with
+    | none => none
+    | some (u, _) => match V.cmp k u with
+      | .lt => none
+      | .gt => (putSlot c k v xs).map (x :: ·)
+      | .eq => if rowsAfter c k xs then some ((.lit true, .con 0 [.val k, v]) :: xs) else none
+
 def sPut (c : Cube) : List Sv → Sr
   | [a, k, v] => match a.elems c with
     | some ss => (sPutIn c k v ss).bind fun ss => .ok (.list ss)
-    | none => gen c .put [a, k, v]
+    | none => match a.items c, k.known c with
+      | some xs, some key => match putSlot c key v xs with
+        | some ys => .ok (itemsSv ys)
+        | none => gen c .put [a, k, v]
+      | _, _ => gen c .put [a, k, v]
   | ss => gen c .put ss
 
 def sKeysOf (c : Cube) : List Sv → Sx (List Sv)

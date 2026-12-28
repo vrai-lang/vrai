@@ -1880,7 +1880,22 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     -- those entries against the fixed keys in order, asking for bounds
     -- through the same equality check as any other literal pattern.
     else if fixedKeys || keyedEntries xs then match s.elems c with
-      | none => undecided c [s]
+      | none =>
+        -- A write can preserve all row positions while forcing one bit.
+        -- Keep the ordinary landing checks on both selectors and payloads.
+        match s with
+        | .pick hs ys =>
+          if keyedEntries xs && gs.length == hs.length && gs.length == xs.length &&
+              xs.length == ys.length && hs.all (·.boolean c) &&
+              (gs.zip hs).all (fun (g, h) => (g matches .cell _) ||
+                ((g matches .lit true) && (h matches .lit true))) &&
+              (xs.zip ys).all (fun
+                | (.con 0 [.val k, _], .con 0 [.val u, _]) => k.same u
+                | _ => false) then
+            let σ := (gs.zip hs).foldl (fun σ (g, h) => put σ g h.sv) σ
+            (xs.zip ys).foldl (init := .ok σ) fun r (x, y) => r.bind fun σ => fitting c x y σ
+          else undecided c [s]
+        | _ => undecided c [s]
       | some ss =>
         -- Only a matching row consumes an entry. Every entry must fit, and the
         -- cube checks the constructor counts where the pattern requires them.
