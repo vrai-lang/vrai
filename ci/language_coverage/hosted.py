@@ -9,7 +9,7 @@ import sys
 import time
 
 from cases import BIN, DUMPS, HERE
-from expansion import PAIRS, files
+from expansion import CANDIDATES, PAIRS, files
 from inventory import inventory, require
 from run import digest
 from validate import ALL, evaluate, unique
@@ -41,9 +41,15 @@ def selection():
     return affected(changed)
 
 
+def check_selected_candidates(selected, cases):
+    from test_candidates import controls
+
+    if CANDIDATES.keys() & set(selected):
+        controls(cases)
+
+
 def run():
     from history import catalog_statuses, comparison, previous
-    from test_candidates import controls
 
     selected = json.loads(os.environ["SELECTED"])
     require(selected and selected == selection(), "stale selection")
@@ -56,7 +62,7 @@ def run():
     raw = HERE / "raw.json"
     data = json.loads(raw.read_text(), object_pairs_hook=unique)
     results = evaluate(data, head, selected)
-    controls(data["cases"])
+    check_selected_candidates(selected, data["cases"])
     require(data["measurement"]["runner"] == os.environ["GITHUB_RUN_ID"], "wrong run")
     # The offline PR gate checks the old pilot against its fixtures. This
     # job must still collect new evidence when those fixtures have changed.

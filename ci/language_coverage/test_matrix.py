@@ -13,7 +13,7 @@ from cases import HERE
 from expansion import BASELINE, CANDIDATES, PAIRS, SOURCES, files
 from inventory import fingerprints, load_catalog, symbols, variants
 from history import comparison, gaps, snapshot
-from hosted import affected
+from hosted import affected, check_selected_candidates
 from report import render
 from run import digest
 from test_candidates import controls
@@ -209,6 +209,17 @@ class Refresh(unittest.TestCase):
             data["harness"]["expansion.py"] = digest(HERE / "expansion.py")
             with self.assertRaisesRegex(ValueError, "missing"):
                 render(data)
+
+    def test_hosted_candidate_controls_follow_selection(self):
+        baseline = affected([str(HERE / "bounds.spock")])
+        candidate = affected([str(PAIRS / "first/target.spock")])
+        data = snapshot()
+        cases = {k: data["cases"][k] for k in baseline}
+        check_selected_candidates(baseline, cases)
+        # Missing candidate observations must never turn off selected controls.
+        for selected in (candidate, baseline + candidate, list(ALL)):
+            with self.subTest(size=len(selected)), self.assertRaisesRegex(ValueError, "no candidate controls"):
+                check_selected_candidates(selected, cases)
 
     def test_candidate_controls_require_a_candidate(self):
         baseline = snapshot()["cases"]["option.present"]
