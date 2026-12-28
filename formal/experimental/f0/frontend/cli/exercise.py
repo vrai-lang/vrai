@@ -874,11 +874,19 @@ class Exercise:
         check.compile_module(self.lean, self.lib, job, "Deep")
         deep = json.loads((job / "plan.json").read_text())
         assert deep["depth"] == 6, deep
-        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
         (job / "cert.json").read_text()
         check.prove(self.lean, self.lib, job, inputs)
         inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
         assert inspect()["status"] == "verified-full-constrained"
+        # The first half has no excluded successor, even at the separator.
+        # The slice still proves closure, without compiling empty action blocks.
+        parts = sorted(p.stem for p in job.glob("Part0*.olean"))
+        assert parts == ["Part0"], parts
+        first = json.loads((job / "slots_0.json").read_bytes())
+        assert first["after"], first
+        (job / "missing.json").write_text(json.dumps(dict(first, after=[])))
+        self.recompiled("missing in-table separator target", job, "Part0", "slots_0.json", "missing.json", "(kernel)")
         (job / "audited.json").unlink()
         hints = json.loads((job / "slots_1.json").read_text())
         assert hints["slots"][-1] == [0] and hints["slots"][0] != [0], hints
@@ -910,18 +918,19 @@ class Exercise:
 
         # Both ends of a large choice give a step, even though the last
         # target is outside the table. A prefix alone cannot close the proof.
-        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..129 {{
-            require i == 0 || i == 7 || i == 128;
-            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 71 }} }}
+        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..131 {{
+            require i == 0 || i == 7 || i == 130;
+            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 69 }} }}
         }}""").replace("<= 8", "<= 70").format(bound="self.credit <= 199")
         (self.home / "wide.spock").write_text(wide.replace(
             "deadlock = false;", "constraints = [State::low];deadlock = false;"))
         job, inputs = self.job("wide-slots", "wide.spock", "counter", self.home)
         plan = json.loads((job / "plan.json").read_text())
         assert plan["route"] == "slotsC" and plan["states"] == 64, plan
-        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full-constrained"
+        self.recompiled("missing last action block", job, "Part0", "import Part0bb\n", "", "unknown constant")
         path = job / "slots_0.json"
         hints = json.loads(path.read_text())
         assert len(hints["slots"][0]) == 3 and hints["slots"][0][1:] == [0, 0]
@@ -2020,6 +2029,24 @@ model counter {
         self.rejected("missing duplicate slot", "Part0 failed", check.compile_module,
                       self.lean, self.lib, valid, "Part0")
         assert "(kernel)" in (valid / "Part0.log").read_text()
+
+        # When even one command is expensive, both the middle row and
+        # the original separator still have to pass the step checks.
+        split, inputs = self.job("split-targets", "targets.spock", "counter", self.home)
+        (split / "plan.json").write_text(json.dumps(dict(plan, depth=1, ms=10**12)))
+        check.prove(self.lean, self.lib, split, inputs)
+        assert check.inspect_job(self.lean, self.lib, split, inputs)["status"] == "verified-full"
+        slots = split / "slots_0.json"
+        original = slots.read_bytes()
+        for name, module in (("middle", "Part0a"), ("separator", "Part0b")):
+            hints = json.loads(original)
+            row = hints["slots"][hints["count"] // 2] if name == "middle" else hints["after"]
+            row.pop()
+            slots.write_text(json.dumps(hints))
+            (split / f"{module}.olean").unlink()
+            self.rejected(f"missing {name} target", f"{module} failed", check.compile_module,
+                          self.lean, self.lib, split, module)
+            assert "(kernel)" in (split / f"{module}.log").read_text()
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""

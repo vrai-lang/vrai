@@ -220,7 +220,7 @@ open Lean Elab Command in
 elab "refineslice " bounded:ident path:str at_:str : command => do
   let (kind, mode) ← match bounded.getId with
     | `plain => pure (states, mkConst ``false)
-    | `listed => pure (perState, mkConst ``false)
+    | `listed | `listedLeft | `listedRight => pure (perState, mkConst ``false)
     | `constrained => pure (perState, mkConst ``true)
     | _ => throwError "expected plain, listed or constrained"
   let k := { kind with
@@ -229,7 +229,12 @@ elab "refineslice " bounded:ident path:str at_:str : command => do
     check := ``step
     sound := ``step_sound
     context := [mode, mkConst `mapped] }
-  k.slice path.getString at_.getString (wide := if bounded.getId == `listed then some listedStep else none)
+  let child := match bounded.getId with
+    | `listedLeft => some false
+    | `listedRight => some true
+    | _ => none
+  k.slice path.getString at_.getString
+    (wide := if bounded.getId == `listed || child.isSome then some listedStep else none) (child := child)
 
 end Fast.Joint
 
