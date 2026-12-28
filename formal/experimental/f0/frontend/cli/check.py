@@ -928,10 +928,13 @@ theorem judged{i} : provesBehavior judging (holdingAt% {i}) {table} proof{i} = t
     for i, key in enumerate(plan["within"]):
         name = f"Confine{i}"
         statement = f"theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := "
-        if paired_response and i == 0:
-            older[name] = statement + "SuffixQ.checked c_.2 kernel_rfl%\n"
-        elif plan.get("responsePieces"):
-            older[name] += statement + f"SuffixQ.checked q{i}_ kernel_rfl%\n"
+        if plan.get("responsePieces"):
+            paired = paired_response and i == 0
+            rows = "(c_.2 c_.1.1)" if paired else f"q{i}_"
+            # Release the first half's reductions before checking the remaining duties.
+            first = f"SuffixQ.portion true confining (boundAt% {i}) within{i}"
+            older[name] = (("" if paired else older[name]) + f"theorem graphs{i} : {first} = true := kernel_rfl%\n"
+                           + statement + f"SuffixQ.checked {rows} (SuffixQ.rest_halves graphs{i} kernel_rfl%)\n")
         else:
             older[name] = (f'def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}\n'
                            + statement + "kernel_rfl%\n")
@@ -958,10 +961,13 @@ class StateCheck(NamedTuple):
         return f'eachslice {self.each} {self.middle} {self.predicate} "{at}"\n'
 
 
-def state_checks(plan: dict) -> dict[str, StateCheck]:
+def state_checks(plan: dict, *, paired_response: bool = False) -> dict[str, StateCheck]:
     if plan.get("responsePieces"):
+        def test(i: int) -> str:
+            return "rowWith" if paired_response and i == 0 else "row"
+
         return {f"Confine{i}": StateCheck(f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
-noncomputable def waiting{i} : V → Bool := SuffixQ.row confining (boundAt% {i}) within{i}
+noncomputable def waiting{i} := SuffixQ.{test(i)} confining (boundAt% {i}) within{i}
 """, f"q{i}", f"u{i}", f"waiting{i}") for i, key in enumerate(plan["within"])}
     if plan.get("continuation"):
         return {"Continuation": StateCheck("""def continuing : TemporalContext :=
@@ -975,7 +981,11 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
 
     def predicate(name: str, args: str) -> str:
         if plan["route"] == "slots":
-            return f"Fast.onSteps judging.base (judging.{name}With {args})"
+            # Match the projection in Fast.Joint.step so the kernel can share
+            # the transition. Fast.judged still requires judging.base.
+            base = "mapped.steps.context.base" if plan["maps"] and plan["depth"] and name == "passes" else "judging.base"
+            test = "Fast.passesWith judging" if name == "passes" else f"judging.{name}With"
+            return f"Fast.onSteps {base} ({test} {args})"
         return f"judging.{name} {args}"
 
     ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
@@ -1023,7 +1033,18 @@ def joined(plan: dict, reached: str) -> str:
 
 def keepings(plan: dict) -> dict[str, str]:
     """For each fair request that holds, the theorems that its proof passes: a module for each if they are slow."""
-    parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := kernel_rfl%\n"
+    # A single reduction of all stations or paths can retain the transitions
+    # of the entire state space. Split the same maps as in fair_pieces.
+    proofs = {"Stations": """by
+  refine FairPieces.halves (xs := FairPieces.rows kept{i}.stations) (test := stationOk fairly entry{i}) ?_ ?_
+  all_goals as_aux_lemma => exact kernel_rfl%""",
+              "Closed": """by
+  rw [closes, Bool.and_eq_true]
+  refine ⟨?_, FairPieces.halves (xs := FairPieces.rows kept{i}.ways)
+    (test := fun x => leads fairly.temporal kept{i}.ways x.1 x.2) ?_ ?_⟩
+  all_goals as_aux_lemma => exact kernel_rfl%"""}
+    parts = {f"{name}{i}": f"theorem {name.lower()}{i} : {claim.format(i=i)} := "
+             + proofs.get(name, "kernel_rfl%").format(i=i) + "\n"
              for i in range(len(plan["keeping"])) for name, claim in KEEPS.items()}
     return parts if plan["ms"] * KERNEL_RATE > PART_SECONDS else {"Keep": "".join(parts.values())}
 
@@ -1039,11 +1060,12 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
             module = "Fair" + path
             proof = "kernel_rfl%"
             if previous is not None:
-                # Only leads is independent of the request. Require equality of
-                # the entire map, since a step can point outside this piece.
+                # A step can point outside this piece. Reuse the proof only
+                # when both the way map and the station map agree.
                 proof = f"""by
   first
-  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl]
+  | rw [show kept{previous + 1}.ways = kept{previous}.ways from rfl,
+        show kept{previous + 1}.stations = kept{previous}.stations from rfl]
     exact Way{previous}At{path}
   | exact kernel_rfl%"""
             parts[module] = parts.get(module, "") + f"theorem {part} : {rows}.toList.all ({test}) = true := {proof}\n"
@@ -1067,16 +1089,17 @@ def fair_pieces(plan: dict, depth: int) -> tuple[dict[str, str], str]:
   all_goals try unfold EachState
   all_goals as_aux_lemma => exact kernel_rfl%
 """
-        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"fun x => leads fairly.temporal {p}.ways x.1 x.2",
+        ways = split(f"Way{i}", f"(FairPieces.rows {p}.ways)", f"FairPieces.way fairly {p}.ways {p}.stations",
                      depth, "", i - 1 if i else None)
         rows = f"(FairPieces.rows {p}.stations)"
         stations = split(f"Station{i}", rows, f"stationOk fairly entry{i}", depth, "")
         edges = split(f"Edge{i}", rows, f"FairPieces.edges fairly entry{i} {p}", depth, "")
-        join += f"""theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
+        join += f"""theorem stations{i} : {KEEPS["Stations"].format(i=i)} := {stations}
+theorem closed{i} : closes fairly.temporal t {p}.ways = true := by
   rw [closes, Bool.and_eq_true]
-  exact ⟨(FairPieces.indexes present{i}).1, {ways}⟩
+  exact ⟨(FairPieces.indexes present{i}).1, FairPieces.ways (p := {p}) stations{i} {ways}⟩
 theorem checkedFair{i} : ∃ proof, provesF fairly (keptAt% {i}) t proof = true :=
-  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 {stations} images{i} kernel_rfl% {edges}
+  FairPieces.proves (p := {p}) here{i} closed{i} (FairPieces.indexes present{i}).2 stations{i} images{i} kernel_rfl% {edges}
 """
     return parts, join
 
@@ -1167,6 +1190,25 @@ def each_state(tree: str, predicate: str, rows: int, batch: int) -> str:
   all_goals as_aux_lemma => exact kernel_rfl%"""
 
 
+LOOP_STEPS = 32
+
+
+def loop_rows(plan: dict) -> dict[str, int]:
+    """Row positions only schedule splits. Lean checks each actual way."""
+    rows: dict[str, int] = {}
+    for n, size in plan["loopSizes"]:
+        if size <= LOOP_STEPS or not 0 <= n < plan["states"]:
+            continue
+        lo, hi, path = 0, plan["states"], ""
+        while (mid := (lo + hi) // 2) != n:
+            if n < mid:
+                hi, path = mid, path + "0"
+            else:
+                lo, path = mid + 1, path + "1"
+        rows[path] = max(rows.get(path, 0), size)
+    return rows
+
+
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     """A closed state set as a search tree: definitions, one theorem per subtree, and the join."""
     depth = 0
@@ -1175,7 +1217,8 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
            and plan["states"] > 2 ** (depth + 2) and depth < DEPTH):
         depth += 1
     # The safety sample does not measure replay of the products at each state.
-    suffixes = plan.get("suffixes")
+    suffixes = plan.get("suffixes", [])
+    layered = list(state_checks(plan).values()) if plan.get("layeredBehavior") else []
     if suffixes:
         depth = max(depth, min(DEPTH, (plan["states"] // 4).bit_length()))
     # A model with constraints must also admit each state, and may exclude only sound ones.
@@ -1187,19 +1230,26 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     inner = [at for d in reversed(range(depth)) for at in turns(d)]
     data = f'closureTable "cert.json" {depth}\n'
     data += f"theorem starts : {first} = true := kernel_rfl%\n"
-    if suffixes:
+    if suffixes or layered:
         data += OPENS.replace("mapped", "entire")
         parts = {f"Part{at}": "" for at in turns(depth)}
         join = ""
         # Share one reduction of judging.base.look across safety, step properties and
         # temporal products. Spell out heldAt with that same projection. The kernel
         # checks definitional equality to stepped.heldAt when extracting h below.
-        keys = " ".join(json.dumps(plan["holding"][i]) for i in suffixes)
-        data += f'behaviorProofs "temporal.json" {keys}\n'
-        for n, i in enumerate(suffixes):
-            data += (f"noncomputable def passes{i} : V → Bool := "
-                     f"BehaviorProof.checkAt judging (holdingAt% {i}) suffixProof{n}\n")
-        checks = ", ".join(f"passes{i}" for i in suffixes)
+        if layered:
+            data += "".join(test.declarations for test in layered)
+            checks = ", ".join(test.predicate for test in layered)
+        else:
+            keys = " ".join(json.dumps(plan["holding"][i]) for i in suffixes)
+            data += f'behaviorProofs "temporal.json" {keys}\n'
+            for n, i in enumerate(suffixes):
+                # holdingAt% reads the request during elaboration. Bind the same
+                # occurrence for the row predicate and its final proof in Verify.
+                data += (f"def suffixAt{n} : Occurrence := holdingAt% {i}\n"
+                         f"noncomputable def passes{i} : V → Bool := "
+                         f"BehaviorProof.checkAt judging suffixAt{n} suffixProof{n}\n")
+            checks = ", ".join(f"passes{i}" for i in suffixes)
         data += f"""noncomputable def checks : List (V → Bool) :=
   [good judging.base t,
    (fun v => match judging.base.look v with | .ok (ws, _) => ws.all (stepped.keeps v) | _ => false),
@@ -1209,21 +1259,52 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
         # Each reduction retains the products of every conjunct for every
         # state it visits. Keep at most a node and its two children together
         # so parallel parts can release those reductions between declarations.
+        loops = plan.get("loopRows", {})
+        requests = ", ".join(f"(suffixAt{n}, suffixProof{n})" for n in range(len(suffixes)))
+
+        def steps(count: int) -> str:
+            if count <= LOOP_STEPS:
+                return "?_"
+            half = count // 2
+            return f"(BehaviorProof.both {half} {steps(half)} {steps(count - half)})"
+
+        def state(at: str) -> str:
+            if at not in loops:
+                return "?_"
+            return f"(BehaviorProof.together judging (checks.take 3) [{requests}] _ ?_ {steps(loops[at])})"
+
+        def piece(at: str, rows: int) -> str:
+            if rows <= 3 and not any(p.startswith(at) for p in loops):
+                return "?_"
+            left, right = piece(at + "0", rows // 2), piece(at + "1", rows // 2)
+            return f"(EachState.node {left} {state(at)} {right})"
+
+        def split(term: str) -> str:
+            return f"""by
+  refine {term}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%"""
         for at in turns(depth):
-            check_rows = each_state(f"t{at}", "passes", plan["states"] >> depth, 3)
+            term = piece(at, plan["states"] >> depth)
+            check_rows = split(term) if term != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
             parts[f"Part{at}"] += f"theorem j_{at} : EachState passes t{at} := {check_rows}\n"
         for at in inner:
             right = (at + "1").ljust(depth, "0")
-            parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := kernel_rfl%\n"
+            proof = split(state(at)) if at in loops else "kernel_rfl%"
+            parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := {proof}\n"
             join += (f"theorem j_{at} : EachState passes t{at} := "
                      f"EachState.node j_{at}0 k_{at} j_{at}1\n")
         join += """theorem c : Clean context.base t t := EachState.atIndex (f := good judging.base t) checks 0 kernel_rfl% j_
 theorem h : Held stepped t := EachState.atIndex (f := stepped.heldAt) checks 1 kernel_rfl% j_
 theorem m : Refines entire t t := EachState.atIndex (f := goodR entire t) checks 2 kernel_rfl% j_
 """
+        # A layered proof needs the shared way table and a separate judgment per product.
+        for index, test in enumerate(layered, 3):
+            join += (f"theorem {test.each}_ : EachState {test.predicate} t := "
+                     f"EachState.atIndex checks {index} kernel_rfl% j_\n")
         for n, i in enumerate(suffixes):
-            join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t suffixProof{n} = true :=
-  provesBehavior_of_each (p := suffixProof{n}) (c := judging) (k := holdingAt% {i})
+            join += f"""theorem judged{i} : provesBehavior judging suffixAt{n} t suffixProof{n} = true :=
+  provesBehavior_of_each (p := suffixProof{n}) (c := judging) (k := suffixAt{n})
     checks {n + 3} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
     else:
@@ -1262,19 +1343,8 @@ theorem m{at} : Refines {of} t t{at} := checked{at}.2.2
             data += OPENS.replace("mapped", of)
             join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                             f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan.get("layeredBehavior"):
-        # Share the way table, then replay each state check in its own subtree module.
-        for name, (declarations, h, _, predicate) in state_checks(plan).items():
-            data += declarations
-            for at in turns(depth):
-                target = f"{name}At{at}" if depth else "Part"
-                parts[target] = parts.get(target, "") + (
-                    f"theorem {h}_{at} : EachState {predicate} t{at} := "
-                    f"(kernel_rfl% : t{at}.every {predicate} = true)\n")
-            join += "".join(f"theorem {h}_{at} : EachState {predicate} t{at} := EachState.node {h}_{at}0 "
-                            f"(kernel_rfl% : {predicate} v{at} = true) {h}_{at}1\n" for at in inner)
-    elif plan.get("continuation") or any(plan[kind] for kind in (
-            "temporal", "past", "branching", "chances", "confined", "behavior")):
+    if not layered and (plan.get("continuation") or any(plan[kind] for kind in (
+            "temporal", "past", "branching", "chances", "confined", "behavior"))):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
         if depth:
@@ -1354,6 +1424,46 @@ def after_initial(plan: dict, bound: str) -> str:
     return bound.replace("kernel_rfl%", proof, 1)
 
 
+def loop_proofs(plan: dict) -> tuple[dict[str, str], set[str]]:
+    """Split long continuation reductions in their slot file. A size only
+    determines cuts. Lean gets the actual edges from the tree and way map."""
+    depth = plan["depth"]
+    sizes: dict[str, int] = {}
+    for position, length in plan.get("loopSizes", []):
+        lo, hi, path = 0, plan["states"], ""
+        while len(path) < depth and (mid := (lo + hi) // 2) != position:
+            if position < mid:
+                hi, path = mid, path + "0"
+            else:
+                lo, path = mid + 1, path + "1"
+        sizes[path] = sizes.get(path, 0) + length
+
+    def split(n: int) -> str:
+        if n <= LOOP_STEPS:
+            return "?_"
+        k = n // 2
+        return f"(Fast.Continuation.both {k} {split(k)} {split(n - k)})"
+
+    proofs: dict[str, str] = {}
+    restored = set()
+    for at in turns(depth):
+        # The separator following this slice lives in the same file.
+        paths = [at]
+        if left := at.rstrip("1"):
+            paths.append(left[:-1])
+        if any(sizes.get(path, 0) > LOOP_STEPS for path in paths):
+            for path in paths:
+                tag, claim, value, rule = (("c", "Covered", "t", "complete") if path == at else
+                                           ("s", "Stepped", "v", "single"))
+                name = f"{tag}_{path}"
+                restored.add(name)
+                proofs[at] = proofs.get(at, "") + f"""theorem full_{name} : Fast.WithSteps.{claim} program proceed t_ {value}_{path} := by
+  refine Fast.Continuation.{rule} (c := continuing) (paths := paths) {name} {split(sizes.get(path, 0))}
+  all_goals as_aux_lemma => exact kernel_rfl%
+"""
+    return proofs, restored
+
+
 def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str], str]]:
     """Modules for a closure by slot. Keep the individual commands for splitting a costly batch."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -1366,17 +1476,36 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
             # A single source may have many expensive step properties per successor.
             table_cmd, verb = "tablec", "refineslice listed"
         space, of = "Fast.Joint", "true mapped" if held else "false mapped"
-    separate = state_checks(plan)
-    paired = held and plan["maps"] and "Confine0" in separate
+    paired = held and plan["maps"] and bool(plan.get("responsePieces") and plan["within"])
+    separate = state_checks(plan, paired_response=paired)
     if paired:
         # Share that reduction with one response. Keep any other products independent.
         verb, space, of = "responseSlice waiting0", "Fast.Responding", "mapped waiting0"
     judges = judgements(plan, depth, sliced=True, paired_response=paired)
-    joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
-                    f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
+    # Keep at most one product in memory while checking the slot table.
+    along = separate.get("Product0") if depth and plan["maps"] and not held and plan["route"] == "slots" else None
+    if along:
+        verb, space, of = f"alongslice {along.predicate}", "Fast.Along", f"mapped {along.predicate}"
+    continuing = depth > 0 and "Continuation" in separate and not (held or plan["steps"] or plan["maps"])
+    if continuing:
+        verb, space, of = "sliceWith proceed", "Fast.WithSteps", "program proceed"
+    loops, restored = loop_proofs(plan) if continuing else ({}, set())
+
+    def ready(name: str) -> str:
+        return f"full_{name}" if name in restored else name
+
+    joins = "".join(f"theorem {'combined' if along and not at else 'c_' + at} : {space}.Covered {of} t_ t_{at} := "
+                    f"{space}.Covered.node {ready('c_' + at + '0')} {ready('s_' + at)} {ready('c_' + at + '1')}\n"
                     for d in reversed(range(depth)) for at in turns(d))
+    if along:
+        joint = (joins + "theorem c_ : Fast.Joint.Covered false mapped t_ t_ := combined.1\n"
+                 + f"theorem {along.each}_ : EachState {along.predicate} t_ := combined.2\n")
+        joins = ""
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
+    # Listed steps need both children of a singleton. temporalTable stops at the singleton.
+    if not held and plan["holding"] and verb != "refineslice listed":
+        table_cmd = "temporalTable"
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     root = "c_"
     if paired:
@@ -1393,7 +1522,17 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    body = f"{root}.1" if plan["maps"] else "c_"
+    elif continuing:
+        # The closure proves both the slots and the original state predicate.
+        table += separate["Continuation"].declarations + """noncomputable def proceed (v : V) (ws : List V) : Bool :=
+  continuing.fairness.answered v && continuing.goesOnWith paths v ws
+"""
+        joins += "theorem w_ : EachState goes t_ := c_.2\n"
+        if loops:
+            table += "noncomputable def aside := Fast.Continuation.rest continuing paths\n"
+        whole = "safeC_of_safe (Fast.safe bound starts c_.1)"
+        del judges["Continuation"]
+    body = f"{root}.1" if plan["maps"] or continuing else "c_"
     reached = f"(Fast.reached starts {body})"
     if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.
@@ -1430,8 +1569,10 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         for start in range(a, b, width):
             part = f"Part{paths[start]}"
             parts.add(part)
-            commands = [f'{verb} "slots_{at}.json" "{at}"\n' + steady(at)
-                        for at in paths[start:min(start + width, b)]]
+            commands = []
+            for at in paths[start:min(start + width, b)]:
+                command = "sliceWith aside" if at in loops else verb
+                commands.append(f'{command} "slots_{at}.json" "{at}"\n' + steady(at) + loops.get(at, ""))
             modules[part] = ({data, f"Slots{i}"}, "".join(commands))
             if len(commands) > 1:
                 batches[part] = commands
@@ -1444,6 +1585,11 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         if name in separate:
             check = separate[name]
             modules[name + "Data"] = ({"Subject"}, check.declarations)
+            if along and name == "Product0":
+                for part in parts:
+                    modules[part][0].add(name + "Data")
+                modules[name] = (parts, joint)
+                continue
             checks = set()
             for prefix in turns(depth - levels):
                 part = f"{name}At{prefix}"
@@ -1520,11 +1666,29 @@ def cert_nodes(term: object) -> int:
     return count
 
 
+def frame_cut(frame: object) -> int | None:
+    """Balance the children of a top-level move (Enc Frame and encCase in SymHint)."""
+    match frame:
+        case [0, _, _, _, _, [1, _, [_, _, *_] as children], _, _]:
+            sizes = [cert_nodes(child) for child in children]
+            total = sum(sizes)
+            left, best, cut = 0, total, None
+            for i, size in enumerate(sizes[:-1], 1):
+                left += size
+                difference = abs(total - 2 * left)
+                if difference < best:
+                    best, cut = difference, i
+            return cut
+        case _:
+            return None
+
+
 class SymbolicClaim(NamedTuple):
     family: str | None
     name: str
     test: str
     weight: int
+    proof: str = "kernel_rfl%"
 
 
 SymbolicParts = tuple[dict[str, tuple[set[str], str]], dict[str, list[SymbolicClaim]]]
@@ -1555,7 +1719,7 @@ def render_claims(claims: list[SymbolicClaim]) -> str:
         left = claims[i]
         i += 1
         if left.family is None or i == len(claims) or claims[i].family != left.family:
-            lines.append(f"theorem {left.name} : {left.test} = true := kernel_rfl%\n")
+            lines.append(f"theorem {left.name} : {left.test} = true := {left.proof}\n")
             continue
         right = claims[i]
         i += 1
@@ -1649,14 +1813,25 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
         return name
 
     def frames(name: str, of: str, terms: list, ranges: list) -> str:
-        # Disjoint frame checks have no common run to share. Release each reduction separately.
-        names = [theorem(f"{name}{i}", f"decided (tables context.base.prog hint) {of} {a:d} {b:d}",
-                         cert_nodes(terms[a:b])) for i, (a, b) in enumerate(ranges)]
+        names = []
+        for i, (a, b) in enumerate(ranges):
+            test = f"decided (tables context.base.prog hint) {of} {a:d} {b:d}"
+            weight = cert_nodes(terms[a:b])
+            proof = "kernel_rfl%"
+            # A singleton larger than an even share of a batch cannot be cut between frames.
+            if b == a + 1 and weight > SYM_PART_NODES // SYM_PART_CLAIMS:
+                cut = frame_cut(terms[a])
+                if cut is not None:
+                    proof = (f"by\n  refine decided_halves {cut} (i := {a:d}) ?_ ?_\n"
+                             "  all_goals as_aux_lemma => exact kernel_rfl%")
+            names.append(f"{name}{i}")
+            pending.append(SymbolicClaim(None, names[-1], test, weight, proof))
         return neighbours("decided_join", names) if names else "kernel_rfl%"
 
     def pieces(name: str, run: str, args: str, top: object, groups: list, ranges: list) -> str:
         """Ranges of groups, each with ranges of parts."""
         top_weight = cert_nodes(top)
+        per_claim = SYM_PART_NODES // SYM_PART_CLAIMS
         joins, i = [], 0
         for a, (b, parts) in ranges:
             names = []
@@ -1664,7 +1839,10 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
                 for lo, hi, weight in reduction_ranges(groups[a:b], p, q, top_weight):
                     test = f"{run} {args} {a:d} {b:d} {lo:d} {hi:d}"
                     # Pairing the subdivisions would retain the same large reduction cache.
-                    family = name if (lo, hi) == (p, q) else None
+                    # Keep large fills separate unless recomputing the common run
+                    # would itself cost at least a full claim's share.
+                    share = top_weight > 0 and (weight <= per_claim or 2 * top_weight >= per_claim)
+                    family = name if share and (lo, hi) == (p, q) else None
                     names.append(theorem(f"{name}{i}", test, weight, family))
                     i += 1
             joins.append(neighbours(f"{run}_parts", names))
@@ -1936,7 +2114,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     subject = (HERE / "Subject.lean").read_text()
     if plan.get("responsePieces"):
         subject = "import V11ConfinedFast\n" + subject
-    if plan.get("fairPieces"):
+    if plan.get("keeping"):
         subject = "import FairPieces\n" + subject
     if plan["composed"]:
         if subject.count(SUBJECT) != 1:
@@ -2100,9 +2278,9 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
 
         return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)
     if plan["behavior"] and plan["holding"]:
-        properties = json.loads((job / "temporal.json").read_bytes())["properties"]
-        plan["suffixes"] = [i for i, key in enumerate(plan["holding"])
-                            if isinstance(properties[key]["proof"], dict) and "suffixes" in properties[key]["proof"]]
+        suffix_keys = set(plan["suffixKeys"])
+        plan["suffixes"] = [i for i, key in enumerate(plan["holding"]) if key in suffix_keys]
+        plan["loopRows"] = loop_rows(plan)
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:

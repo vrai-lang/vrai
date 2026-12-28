@@ -69,6 +69,7 @@ example : arith .add true 64 9223372036854775807 1 = .fault := by rfl
 def constPassK (x : String) (n : Int) (env : Env) : List Given → List Given → Load (Env × List Given)
   | [], later => pure (env, later.reverse)
   | g :: rest, later =>
+    if g.function?.isSome then constPassK x n env rest later else
     let step : M (Ty × Res V) := do
       let t ← typeOf env depth g.type
       if g.name == x then match t with
@@ -139,6 +140,8 @@ theorem constPass_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
           · rfl
         · rfl
     unfold constPassK constPass
+    split
+    · exact constPass_known low high next k
     rw [step]
     generalize (do
         let t ← typeOf env depth g.type
@@ -276,7 +279,10 @@ theorem load_parts {plan m extra x all model gs env defs}
       (front plan extra (entriesOf model) env defs >>= fun (p, init, asms, more) => launch p init asms more) := by
   have pre : ∀ {α} (a : α) (f : α → Load (Program × List Nat)), (Load.ok a >>= f) = f a := fun _ _ => rfl
   have e1 : Load.of (ofRes (SourceSem.entryItems plan.view.graph)) = .ok (x, all) := by rw [h1]; rfl
-  have e2 : Load.of (ofRes (SourceSem.itemsRead (all.filter (!isTest ·)))) = .ok () := by rw [h2]; rfl
+  have e2 : Load.of (readableItems (all.filter (!isTest ·))) = .ok () := by
+    unfold readableItems
+    rw [h2]
+    rfl
   have e3 : Load.of (ofRes (SourceSem.selectModel m (all.filter (!isTest ·)))) = .ok model := by rw [h3]; rfl
   have e4 : Load.of (ofRes (SourceSem.entriesRead ((entriesOf model).filter (!isTerminal ·)))) = .ok () := by rw [h4]; rfl
   have e6 : Load.of (defsOf env) = .ok defs := by rw [h6]; rfl

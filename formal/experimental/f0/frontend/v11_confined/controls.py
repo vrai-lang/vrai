@@ -103,7 +103,7 @@ RULES = [
          (("Option.any_some", "Option.all_some"),)),
     Rule("a way that never arrives", CERT, "| some x => Nat.blt x.left n |", "| some x => Nat.blt x.left n || true |",
          f"{CERT}.Recurrence.continuation"),
-    Rule("a suffix slice skips the fair continuation", FAST, "Recurrence.route c p.ways v", "true",
+    Rule("a suffix slice skips the fair continuation", FAST, "(p.ways.find v).any (leadsQWith c p.ways v next)", "true",
          f"{FAST}.SuffixQ.checked"),
     Rule("a property holds where nothing goes on", MEANING, "  closed : ∀ v, c.context.Within v → c.Continues v\n", "",
          f"{MEANING}.unclosedQ"),

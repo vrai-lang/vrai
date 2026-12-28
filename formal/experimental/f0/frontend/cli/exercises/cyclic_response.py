@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import check
+
 if TYPE_CHECKING:
     from exercise import Exercise
 
@@ -72,11 +74,24 @@ model parked {
     assert [p["open"] for p in result["behavior"]["properties"]] == [False, True], result
     assert "properties" in dict(result["scope"]["omitted"]), result
     assert "unsupported" in result["behavior"]["properties"][1]["standing"], result
-    job, _ = exercise.job("cyclic-mixed", source, "mixed", exercise.home, engine=good["engine"])
+    job, inputs = exercise.job("cyclic-mixed", source, "mixed", exercise.home, engine=good["engine"])
     plan = json.loads((job / "plan.json").read_bytes())
     assert plan["layeredBehavior"] is True, plan
     corpus["shaped"](result)
     corpus["parity"]((source, "mixed"), result)
+
+    # The product is intact but the shared pass still needs a way from every state.
+    path = job / "temporal.json"
+    evidence = json.loads(path.read_bytes())
+    evidence["properties"][plan["holding"][0]]["proof"]["ways"].pop()
+    path.write_text(json.dumps(evidence))
+    try:
+        check.prove(exercise.lean, exercise.lib, job, inputs)
+    except check.Refusal as error:
+        assert "Part" in str(error) and "failed" in str(error), error
+        assert any("(kernel)" in log.read_text() for log in job.glob("Part*.log"))
+    else:
+        raise AssertionError("missing layered way accepted")
 
     # Stuttering after begin on an odd tag is fair. Even a positive engine
     # answer must not let the quotient certify the response.

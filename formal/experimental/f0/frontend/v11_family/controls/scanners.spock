@@ -1,0 +1,49 @@
+// A scanner records a new reading and marks it for review.
+// A reading which differs from the baseline must have that mark.
+type Scanner;
+type Reading = | Normal | Low | High
+
+struct State {
+    baseline: Map<Scanner, Reading>,
+    incoming: Map<Scanner, Reading>,
+    recorded: Map<Scanner, Reading>,
+    review: Map<Scanner, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            baseline: { i -> Normal for i: Scanner },
+            incoming: { i -> High for i: Scanner },
+            recorded: { i -> Normal for i: Scanner },
+            review: { i -> false for i: Scanner },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any i: Scanner, reading: Reading {
+                Self { ..self, incoming: self.incoming.update(i, reading) }
+            },
+            any i: Scanner, j: Scanner {
+                require i == j;
+                Self {
+                    ..self,
+                    recorded: self.recorded.update(i, self.incoming[i]),
+                    review: self.review.update(j, true),
+                }
+            },
+        }
+    }
+
+    fn marked(self) -> Bool {
+        all i: Scanner { self.recorded[i] != self.baseline[i] ==> self.review[i] }
+    }
+}
+
+model scanners {
+    type Scanner = {left, right};
+    init = State::init;
+    next = State::next;
+    invariants = [State::marked];
+}

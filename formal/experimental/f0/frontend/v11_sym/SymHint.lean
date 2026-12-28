@@ -462,9 +462,9 @@ def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) :=
     guard (!vs.isEmpty)
     return vs
 
-/-- Constants in the source need not bound the numbers carried by a queue.
+/-- Constants in the source need not bound numbers in sequence elements or map keys.
 Keep a numeric payload in its own cell, alongside exact finite fields. -/
-def queueCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
+def slotCases (env : Env) (cap : Nat) (e : Ty) : Option (List (List RowDomain)) := do
   let variants ← variantFields env cap e
   guard (variants.any fun ts => ts.any fun t => (t matches .int) || (wideRange cap t).isSome)
   variants.mapM fun ts => ts.mapM fun t => do
@@ -509,7 +509,8 @@ def slotCell (dom : RowDomain) (g : Nat) (name : String) : StateT Skeleton (Exce
 
 /-- Each position contributes at most one constructor. Bounding each sum of
 tag bits by the previous sum (initially one) also enforces prefix order. -/
-def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String) :
+def taggedSlots (variants : List (List RowDomain)) (count : Nat) (name : String)
+    (entry : String → Sv → StateT Skeleton (Except String) Sv) :
     StateT Skeleton (Except String) Sv := do
   let mut gs := #[]
   let mut xs := #[]
@@ -522,7 +523,7 @@ def taggedQueue (variants : List (List RowDomain)) (count : Nat) (name : String)
       tags := j :: tags
       gs := gs.push (Bit.cell j)
       let fields ← args.zipIdx.mapM fun (d, k) => slotCell d j s!"{label}.{k}"
-      xs := xs.push (Sv.con tag fields)
+      xs := xs.push (← entry label (.con tag fields))
     tags := tags.reverse
     let terms : List (Int × Nat) := prev.map (fun j => (-1, j)) ++ tags.map (fun j => (1, j))
     let bound : Atom := ⟨if prev.isEmpty then -1 else 0, terms⟩
@@ -543,7 +544,7 @@ row per key. A sequence of prefixes can use one finite cell. Sets use membership
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
-    (path : List Nat := []) : StateT Skeleton (Except String) Sv := do
+    (path : List Nat := []) (other : Unit → Option V := fun _ => none) : StateT Skeleton (Except String) Sv := do
   let observed := (← get).observed
   let candidate : Option (List V) := do
     let (_, vs) ← observed.find? (·.1 == path)
@@ -562,8 +563,11 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     fix t
     all ()
   let row := fun (ts : List (String × Ty)) (vs : List V) => do
-    pure (.con 0 (← (ts.zip vs).zipIdx.mapM fun (((x, t), v), i) =>
-      skeleton env cap span seq ints t v s!"{name}.{x}" (path ++ [i])))
+    pure (.con 0 (← (ts.zip vs).zipIdx.mapM fun (((x, t), v), i) => do
+      let field := fun (_ : Unit) => do
+        let .con 0 ws ← other () | none
+        ws[i]?
+      skeleton env cap span seq ints t v s!"{name}.{x}" (path ++ [i]) field))
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure i
@@ -592,12 +596,31 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       let keys := F0.V11.toSet entries
       let gs ← keys.mapM fun p => bit s!"{p.toJson.compress} present in {name}"
       return .pick (gs.map Bit.cell) (← keys.zipIdx.mapM fun (p, i) => entry p i)
+    -- A range choice can size an initial table. Keep the shared prefix
+    -- fixed and give only the additional keys presence bits.
+    if let (.int, .int) := (k, v) then
+      if let some (.list qs) := other () then
+        let (short, long) := if ps.length ≤ qs.length then (ps, qs) else (qs, ps)
+        let extra := long.length - short.length
+        let sameKeys := (short.zip long).all fun
+          | (.con 0 [a, _], .con 0 [b, _]) => a.same b
+          | _ => false
+        if extra > 0 && extra ≤ cap && sameKeys then
+          let gs ← (long.drop short.length).mapM fun p => bit s!"{p.toJson.compress} present in {name}"
+          let bits := List.replicate short.length (Bit.lit true) ++ gs.map Bit.cell
+          return .pick bits (← long.zipIdx.mapM fun (p, i) => entry p i)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
         return ← taggedMap variants ps name
-    if ps.isEmpty then
-      if let .int := v then
+    -- A bag may gain or lose keys even when the initial sample is nonempty.
+    -- A numeric payload can prevent listing the universe of possible keys.
+    if let .int := v then
+      if ps.length ≤ cap then
+        if let some variants := slotCases env cap k then
+          return ← taggedSlots variants cap name fun label key => do
+            return .con 0 [key, ← newCell .int s!"{label}.value"]
+      if ps.isEmpty then
         if let some (a, b) := wideRange cap k then
           let fields := [RowField.mk "key" none (.range a b), RowField.mk "value" none .int]
           return ← slots cap (rowSlot fields)
@@ -632,7 +655,8 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
         return ← newCell (.fin ((List.range (word.length + 1)).map fun n => .list (word.take n))) name
     if seq > 0 then
       if let some (a, b) := wideRange cap e then return ← slots seq (slotCell (.range a b))
-      if let some variants := queueCases env cap e then return ← taggedQueue variants seq name
+      if let some variants := slotCases env cap e then
+        return ← taggedSlots variants seq name fun _ x => pure x
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => cellValues env cap e
@@ -871,11 +895,17 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
     -- A short list costs less to scan than to index. Both paths keep every winning row.
     let rows := if rows.length > 64 then indexedRows rows else
       rows.foldl (init := ([] : List Row)) fun kept r =>
-        if r.ts.isEmpty then kept else
-        let matchesRow := fun (s : Row) => sameTerms s.ts r.ts
-        match kept.find? matchesRow with
-        | none => r :: kept
-        | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
+        match r.ts with
+        | [] => kept
+        | (a, i) :: ts =>
+          -- Most rows differ at the first cell. Unpack the incoming term once
+          -- for the whole scan and compare the suffix only on a matching head.
+          let matchesRow := fun (s : Row) => match s.ts with
+            | [] => false
+            | (b, j) :: us => Nat.beq j i && (isZero (b - a) && sameTerms us ts)
+          match kept.find? matchesRow with
+          | none => r :: kept
+          | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
     -- and keep first occurrence order, which breaks ties between equal costs.
     let (cells, counts) := Id.run do
@@ -940,9 +970,32 @@ partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Opti
         go rows' rhs' cost' (total - cost[j]! * q) basis'
   go rows rhs cost (rhs.foldl (· + ·) 0) ((List.range m).toArray.map (n + ·))
 
+private theorem floatSet_size (a : FloatArray) (k : USize) (v : Float) (h : k.toNat < a.size) :
+    (a.uset k v h).size = a.size := by
+  obtain ⟨data⟩ := a
+  exact Array.size_uset (xs := data) (i := k) (v := v) h
+
 /-- The columns that such numbers use, found with floating point numbers. Each row ends with its right-hand side. -/
 def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
   let less := fun (f : Float) (p r : FloatArray) => Id.run do
+    -- Use native indices only when the full width, including the
+    -- right-hand side, fits and both arrays contain that many entries.
+    let width := (n + 1).toUSize
+    if h : width.toNat = n + 1 ∧ width.toNat ≤ p.size ∧ width.toNat ≤ r.size then
+      let rec go (k : USize) (a : FloatArray) (ha : width.toNat ≤ a.size) : FloatArray :=
+        if lt : k < width then
+          have hk := USize.lt_iff_toNat_lt.mp lt
+          have ix := Nat.lt_of_lt_of_le hk ha
+          let v := a.uget k ix - f * p.uget k (Nat.lt_of_lt_of_le hk h.2.1)
+          go (k + 1) (a.uset k v ix) (by rw [floatSet_size]; exact ha)
+        else a
+      termination_by width.toNat - k.toNat
+      decreasing_by
+        have smaller := USize.lt_iff_toNat_lt.mp lt
+        have next := Nat.lt_of_le_of_lt (Nat.succ_le_of_lt smaller) width.toNat_lt_size
+        rw [USize.toNat_add, USize.toNat_one, Nat.mod_eq_of_lt next]
+        omega
+      return go 0 r h.2.2
     let mut r := r
     for k in [0:n + 1] do r := r.set! k (r.get! k - f * p.get! k)
     return r
@@ -986,8 +1039,10 @@ def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
 
 /-- What weights of the facts have to satisfy to show that there is no solution, where cells have marks: rows that
 end with their right-hand side, and how many columns there are before that. The marks of one cell count together,
-so each value of the cell gives a bound on what the weighted facts say there. -/
-def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
+so each value of the cell gives a bound on what the weighted facts say there.
+Build rows directly in the representation used by each solve. -/
+@[specialize] def system {α} (c : Cube) (facts : Array Atom) (zeros : Nat → α)
+    (put : α → Nat → Int → α) : Nat × List α :=
   let n := facts.size
   let cells := (facts.toList.flatMap fun f => f.ts.map (·.2)).eraseDups
   let coef := fun (f : Atom) (i : Nat) => ((f.ts.find? (·.2 == i)).map (·.1)).getD 0
@@ -995,8 +1050,13 @@ def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
     | some .int => true
     | _ => false
   -- For each group of cells that vary together, what the facts have at each value.
+  -- A zero value contributes the same row for every cell. Keep it in
+  -- its original position, including when it is the only possible value.
+  let zero := Array.replicate n (0 : Int)
   let plain := cells.filterMap fun i => match nth c.doms i with
-    | some (.fin vs) => some (vs.map fun v => facts.map fun f => coef f i * num v)
+    | some (.fin vs) => some (vs.map fun v =>
+      let k := num v
+      if k == 0 then zero else facts.map fun f => coef f i * k)
     | _ => none
   let marks := cells.filterMap fun i => match nth c.doms i with
     | some (.mark j vs) => some (i, j, vs)
@@ -1015,12 +1075,20 @@ def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
   let lines := groups.zipIdx.flatMap fun (vs, k) => vs.map fun v => (k, v)
   -- The weights, the bound of each group as a difference, and what each value leaves over.
   let width := n + 2 * g + lines.length
-  let weights := fun (v : Array Int) => v.zipIdx.foldl (fun r (a, i) => r.set! i a) (Array.replicate (width + 1) 0)
+  let zero := zeros (width + 1)
+  -- Copy in column order without allocating a pair for every coefficient.
+  let weights := fun (v : Array Int) => Id.run do
+    let mut r := zero
+    for h : i in [:v.size] do r := put r i v[i]
+    return r
   let rows := free.map (fun i => weights (facts.map (coef · i))) ++
     lines.zipIdx.map (fun ((k, v), l) =>
-      ((weights v).set! (n + 2 * k) (-1)).set! (n + 2 * k + 1) 1 |>.set! (n + 2 * g + l) (-1))
-  let one := (List.range g).foldl (fun r k => (r.set! (n + 2 * k) 1).set! (n + 2 * k + 1) (-1)) (weights (facts.map (·.k)))
-  (width, rows ++ [one.set! width 1])
+      let r := put (weights v) (n + 2 * k) (-1)
+      let r := put r (n + 2 * k + 1) 1
+      put r (n + 2 * g + l) (-1))
+  let one := (List.range g).foldl (fun r k => put (put r (n + 2 * k) 1) (n + 2 * k + 1) (-1))
+    (weights (facts.map (·.k)))
+  (width, rows ++ [put one width 1])
 
 /-- Weights that show the facts to have no solution, where cells have marks. Floating point numbers say which facts
 it takes, and the weights of those are exact. A fact that a cell is above the least integer of the machine, or below
@@ -1028,19 +1096,15 @@ the greatest, is left out, and one that it is beyond them counts as a smaller bo
 def contradictionBy (c : Cube) : Option (List Nat) := do
   let facts := (c.facts.zipIdx.filterMap fun (f, i) => if f.k ≤ -2 ^ 32 then none else
     some ({ f with k := min f.k (2 ^ 20) }, i)).toArray
+  -- Each entry is written at most once, so zeros already have their
+  -- final value. No need to materialize or scan the integer padding.
   let (width, rows) := system c (facts.map (·.1))
-  -- Most coefficients, including the unused slack columns, are zero.
-  -- Start from the same packed zero row and write only the nonzero entries.
-  let zero := FloatArray.mk (Array.replicate (width + 1) (Float.ofInt 0))
-  let pack := fun (r : Array Int) => Id.run do
-    let mut out := zero
-    for h : i in [:r.size] do
-      let a := r[i]
-      if a != 0 then out := out.set! i (Float.ofInt a)
-    return out
-  let cols ← support width (rows.toArray.map pack)
+    (fun n => FloatArray.mk (Array.replicate n (Float.ofInt 0)))
+    (fun r i a => if a == 0 then r else r.set! i (Float.ofInt a))
+  let cols ← support width rows.toArray
   let used := (List.range facts.size).filter cols.contains |>.toArray.filterMap fun i => facts[i]?
   let (width, rows) := system c (used.map (·.1))
+    (fun n => Array.replicate n (0 : Int)) (fun r i a => r.set! i a)
   let y ← nonneg width (rows.toArray.map fun r => (r.extract 0 width).map fun (a : Int) => (a : Rat))
     (rows.toArray.map fun r => ((r[width]! : Int) : Rat))
   let ws := (y.toList.take used.size).zip (used.toList.map (·.2))
@@ -1136,6 +1200,8 @@ structure Job where
   fresh : Nat
   /-- So does every domain of integers, but for the ranges in `named`. -/
   drawn : Bool := false
+  /-- Abandon a speculative numeric choice as soon as it needs cases. -/
+  trial : Bool := false
   /-- The ranges of keys and of other parts whose values are fixed one by one. An integer from such a range is a name. -/
   named : List (Int × Int) := []
   log : Bool
@@ -1187,6 +1253,7 @@ def job : Make Job := MonadReader.read
 everything about it is looked for again. -/
 def moveFor (w : Want) : Make (Option Move) := do
   let j ← job
+  if j.trial then throw (.userError "a symbolic choice needs cases")
   if let .quot d a := w then
     if ["step", "own", "edges", "seen", "moved"].contains j.phase && a.ts.all (·.2 < j.h.cube.doms.length) &&
         !j.h.quots.any (fun (e, b) => d == e && a.k == b.k && sameTerms a.ts b.ts) then
@@ -1714,9 +1781,16 @@ def keyedEntries : List Sv → Bool
   | .con 0 [.val _, _] :: _ => true
   | _ => false
 
-/-- Only tagged sequences have consecutive alternatives 0, 1, ... at each position. -/
-def queueWidth : List Sv → Option Nat
-  | .con 0 _ :: .con 1 _ :: rest => some (2 + rest.findIdx (· matches .con 0 _))
+structure TaggedLayout where
+  width : Nat
+  onKey : Bool
+
+/-- Consecutive alternatives 0, 1, ... at each position, on the element
+itself for sequences or on the first field of a map entry. -/
+def taggedLayout : List Sv → Option TaggedLayout
+  | .con 0 _ :: .con 1 _ :: rest => some ⟨2 + rest.findIdx (· matches .con 0 _), false⟩
+  | .con 0 [.con 0 _, _] :: .con 0 [.con 1 _, _] :: rest =>
+    some ⟨2 + rest.findIdx (· matches .con 0 [.con 0 _, _]), true⟩
   | _ => none
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1754,15 +1828,19 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | some (.lit true, _) => .fault
       | some (h, _) => Bit.ask c h
       | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
-    else if let some width := queueWidth xs then match s.elems c with
+    else if let some ⟨width, onKey⟩ := taggedLayout xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
         let slots := (gs.zip xs).toArray
         if ss.length * width > slots.size then .fault else
         let σ := gs.foldl (fun σ g => put σ g (bool false)) σ
         ss.zipIdx.foldl (init := .ok σ) fun r (y, i) => r.bind fun σ =>
-          match y.fields c with
-          | none => undecided c [y]
+          let target := if !onKey then y else
+            match y.fields c with
+            | some (0, [key, _]) => key
+            | _ => y
+          match target.fields c with
+          | none => undecided c [target]
           | some (tag, _) =>
             if tag ≥ width then .fault else
             match slots[i * width + tag]? with
@@ -1778,7 +1856,7 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
         -- cube checks the constructor counts where the pattern requires them.
         let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
         let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
-          let skip := Sx.ok (put σ g (bool false), rest)
+          let skip := if g matches .lit true then Sx.fault else Sx.ok (put σ g (bool false), rest)
           match rest with
           | [] => skip
           | y :: ys => match fitting c x y σ with
@@ -2381,10 +2459,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
                 restore
                 return finite
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
-        if !j.opening || vs.length < 2 then return ← listed
-        -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
+        -- A number with the same range as the map keys can still be data.
+        -- Try it symbolically under the numeric policy. A real indexed
+        -- access can ask for cases, in which case use the original list.
+        let trial := j.drawn && (j.phase == "step" || j.phase == "edges") && amounts [] vs
+        if (!j.opening && !trial) || vs.length < 2 then return ← listed
+        if j.trial then return ← whole
         let reset ← saveStart
-        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
+        let attempt := if trial then
+            withReader (fun j : Job => { j with trial := true, limit := 0, guards := 0 }) whole
+          else whole
+        let found ← (try some <$> attempt catch _ => pure none : Make (Option (Cert (Case δ))))
         if let some t := found then if !t.splits cell then return t
         reset
         listed
@@ -2624,7 +2709,7 @@ def Own.weight : Own → Nat
 
 /-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs xs => if keyedEntries xs || (queueWidth xs).isSome || xs.all (· matches .val _) then []
+  | .pick gs xs => if keyedEntries xs || (taggedLayout xs).isSome || xs.all (· matches .val _) then []
     else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
@@ -3116,6 +3201,19 @@ def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) :=
     | throw (.userError "init: the path was refused")
   pure (ps, v)
 
+/-- Try the other end of a small initial range on the same path. This is
+only a second sample for the map layout. Every start still has to land. -/
+private def upperStart (p : Prog) (cap : Nat) : Nat → Follower
+  | 0, _, _, _, _, _ => none
+  | k + 1, s, n, env, a, ps => do
+    let n + 1 := n | none
+    let c : Cube := ⟨[], []⟩
+    let (.any d _, .within _ :: rest) := (a, ps)
+      | followAct p c (upperStart p cap k) s n env ps a
+    let some (lo, hi) := rangeOf p c n env d | none
+    guard (lo.ts.isEmpty && hi.ts.isEmpty && hi.k - lo.k < cap)
+    followAct p c (follow p c k) s n env (.within (.val (.int hi.k)) :: rest) a
+
 /-- The first mark that an evaluation lacks, in the first `left` cases. A cell that a case has narrowed is no
 measure of which values the mark is about. -/
 partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cube) : Option (Nat × List V) × Nat :=
@@ -3238,7 +3336,7 @@ def withSources (h : Hint) (labels : List String) (fs : List Nat) : Hint × List
    labels ++ fs.map fun f => s!"{f}: whole declaration")
 
 private partial def hasTaggedQueue : Sv → Bool
-  | .pick _ xs => (queueWidth xs).isSome || xs.any hasTaggedQueue
+  | .pick _ xs => (taggedLayout xs).any (fun t => !t.onKey) || xs.any hasTaggedQueue
   | .con _ xs | .list xs => xs.any hasTaggedQueue
   | _ => false
 
@@ -3454,7 +3552,14 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let (pick, v) ← firstStart c init (opts.sets > 0)
   let (env, t) ← IO.ofExcept (stateType g model)
   let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base }
-  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run initial with
+  let other := Thunk.mk fun _ => do
+    guard (pick.any (· matches .within _))
+    let s ← upperStart c.base.prog opts.cap deep [] budget [] (.call init []) pick
+    let w ← s.known ⟨[], []⟩
+    guard (holds (c.lets none w))
+    return w
+  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s"
+      (other := fun _ => other.get)).run initial with
     | .ok r => pure r
     | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks

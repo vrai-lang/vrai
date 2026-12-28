@@ -37,7 +37,7 @@ def plan (fs : List Core) (ts : List Act) (S : Sh) : Nat → Act → Option Plan
     | .call f [.var 0] => (nth ts f).bind (plan fs ts S (n + 1))
     | .require (.call f [.var 0]) (.ret _) => some ⟨0, [(n + 1, f)]⟩
     | .require c b =>
-      if chk (n + 1) [S] c .bool then plan fs ts S (n + 1) b
+      if chk fs (n + 1) [S] c .bool then plan fs ts S (n + 1) b
       else plain fs ts S (n + 2) a
     | _ => plain fs ts S (n + 2) a
 
@@ -182,7 +182,7 @@ theorem plan_blocks (T : Text P fs) (TA : ∀ N, (P N).acts = fillAs N ts) :
         change Seen _ _ _ _ fun is env => _ → Idle (onBool (eval (P is.length) (d + (n + 1)) env (fill is.length c))
           (fun _ => run (P is.length) (d + (n + 1)) env (fillA is.length b)) (fun _ => .done [] false) (.done [] true) .gap)
         have same : ∀ is env, Win N is → RelAll N is [S] [v] env → _ := fun is env W R =>
-          chk_rel (p := P N) (q := P is.length) W check (d + (n + 1)) (by omega) _ _ R
+          chk_rel (p := P N) (q := P is.length) W (T.funcs _) (T.funcs _) check (d + (n + 1)) (by omega) _ _ R
         rcases idle_require H with off | ⟨on, r⟩
         · rw [off] at same
           refine .always ?_

@@ -1,0 +1,49 @@
+type Operator;
+type Site;
+
+struct State {
+    trained: Set<Operator>,
+    licensed: Set<Operator>,
+    on_duty: Set<Operator>,
+    visits: Map<Operator, Set<Site>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            trained: {},
+            licensed: {},
+            on_duty: {},
+            visits: { i -> {} for i: Operator },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Operator {
+            any {
+                Self { ..self, trained: self.trained | {i} },
+                Self { ..self, licensed: self.licensed | {i} },
+                {
+                    require i in self.trained && i in self.licensed;
+                    Self { ..self, on_duty: self.on_duty | {i} }
+                },
+                any s: Site {
+                    require i in self.on_duty;
+                    Self { ..self, visits: self.visits.update(i, self.visits[i] | {s}) }
+                },
+            }
+        }
+    }
+
+    fn qualified(self) -> Bool {
+        all i: Operator { i in self.on_duty ==> (i in self.trained && i in self.licensed) }
+    }
+}
+
+model shifts {
+    type Operator = {a, b};
+    type Site = {depot, yard, dock};
+    init = State::init;
+    next = State::next;
+    invariants = [State::qualified];
+}

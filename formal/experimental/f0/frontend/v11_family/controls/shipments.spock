@@ -1,0 +1,43 @@
+// Express service requires a stamp. Each stamp needs a receipt.
+// Parcels outside the dispatch retain their status.
+type Parcel;
+type Service = | Standard | Express
+
+struct State {
+    service: Map<Parcel, Service>,
+    stamped: Map<Parcel, Bool>,
+    receipt: Map<Parcel, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            service: { i -> Standard for i: Parcel },
+            stamped: { i -> false for i: Parcel },
+            receipt: { i -> false for i: Parcel },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Parcel, j: Parcel, service: Service {
+            require i == j;
+            State {
+                service: self.service.update(i, service),
+                stamped: self.stamped.update(i, true),
+                receipt: self.receipt.update(j, true),
+            }
+        }
+    }
+
+    fn complete(self) -> Bool {
+        all i: Parcel { self.service[i] == Express ==> self.stamped[i] }
+            && all i: Parcel { self.stamped[i] ==> self.receipt[i] }
+    }
+}
+
+model shipments {
+    type Parcel = {box, crate};
+    init = State::init;
+    next = State::next;
+    invariants = [State::complete];
+}

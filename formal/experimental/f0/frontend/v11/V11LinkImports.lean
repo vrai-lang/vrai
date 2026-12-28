@@ -51,11 +51,19 @@ def shares : Item → Bool
   | .model x => !F0.V11.distinct ((x.entries.filterMap (·.handler?)).map (·.2.text))
   | _ => false
 
-/-- Several files with an effect, a generic function or a callback, or an effect in a model that has a base or
-gives one handler to two effects. -/
+/-- The ordinary module linker requires a type declaration in the file of each impl. -/
+private def needsIntOwner (f : SourceFile) : Bool :=
+  (f.ast.items.any fun | .impl i => i.ty.text == "Int" && !i.items.isEmpty | _ => false) &&
+    !f.ast.items.any fun
+      | .type t => t.name.text == "Int"
+      | .struct s => s.name.text == "Int"
+      | _ => false
+
+/-- Several files with an effect, a generic function, a callback or an impl on Int,
+or an effect in a model that has a base or gives one handler to two effects. -/
 def needed (g : Graph) : Bool :=
   let effects := !Compose.handlerFree g
-  (Nat.blt 1 g.files.length && (effects || !g.files.all Specialize.plainFile)) ||
+  (Nat.blt 1 g.files.length && (effects || !g.files.all Specialize.plainFile || g.files.any needsIntOwner)) ||
     (effects && g.files.any (·.ast.items.any fun i => based i || shares i))
 
 /-! ## Places in the source -/
@@ -478,6 +486,15 @@ def traitItem (s : Env) (t : TraitItem) : Check TraitItem := do
   return { t with name, items, laws := ← t.laws.mapM (function s true) }
 
 def implItem (s : Env) (i : ImplItem) : Check ImplItem := do
+  -- Int has no declaration to rename. Its methods share one owner across
+  -- files, but their bodies use the defining file's scope.
+  if s.builtin ["Int"] i.ty.text then
+    ensure ((Link.pick s.scope.visible .declaration i.ty.text).isNone &&
+      i.traitPath.isNone && i.typeParams.isEmpty && i.bounds.isEmpty && i.tyArgs.isEmpty &&
+      i.traitArgs.isEmpty && i.items.all fun f => f.kind == .fn && !f.isSpec &&
+        f.typeParams.isEmpty && f.selfParam.isSome) "expected inherent Int methods"
+    let items ← i.items.mapM (function { s with receiver := some i.ty.text } true)
+    return { i with items }
   let some a := s.scope.unit.symbols.find? (·.key == i.ty.text) | throw "unknown impl owner"
   ensure (a.kind == .ty && !s.isTrait a.target) "unknown impl owner"
   let s := { s.within i.typeParams with receiver := some a.target }
@@ -599,7 +616,10 @@ def membersOf (u : UnitInfo) (items : List Item) : List (String × String) :=
   let target := fun (x : String) => ((Link.pick u.symbols .declaration x).map (·.target)).toList
   items.flatMap fun
     | .trait t => (target t.name.text).flatMap fun a => t.items.map (a, ·.name.text)
-    | .impl i => (target i.ty.text).flatMap fun a => i.items.map (a, ·.name.text)
+    | .impl i =>
+      let owners := target i.ty.text
+      let owners := if owners.isEmpty && i.ty.text == "Int" then ["Int"] else owners
+      owners.flatMap fun a => i.items.map (a, ·.name.text)
     | .struct s => (target s.name.text).flatMap fun a => s.derived.map (a, ·.name.text)
     | _ => []
 
@@ -810,7 +830,7 @@ def build (g : Graph) (m : String) : Check Flat := do
         | .trait t => do pure [.trait (← traitItem s t)]
         | .impl x => do
           let plain ← implItem s x
-          let cs ← copied (target x.ty)
+          let cs ← if s.builtin ["Int"] x.ty.text then pure [] else copied (target x.ty)
           match plain.traitPath with
           -- Distinct implementations stay with the effect that declared them.
           | some p => match cs.find? fun (c, _) => texts p == [c.effect] with

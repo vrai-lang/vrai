@@ -296,7 +296,10 @@ def prog : Expr := mkApp (mkConst ``Program.prog) (mkApp (mkConst ``Context.base
 uses the same concatenation for the group and the proof of its outputs. -/
 partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM (Expr × Result) := do
   let action := mkApp (mkConst ``group) prog
-  if xs.length ≤ grain then
+  -- Alternatives of one choice share the same prefix and environment.
+  -- Let the kernel reuse their reductions across a wider block than a
+  -- subtree of unrelated states, then release them before the next block.
+  if xs.length ≤ 64 then
     let args := toExpr xs
     return (args, ← literal name (mkApp action args) (group p xs))
   let (ys, zs) := xs.splitAt (xs.length / 2)
@@ -330,8 +333,12 @@ partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result :
 end Branch
 
 def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none)
-    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none) : CommandElabM Unit := do
+    (wide : Option (Name → Array Expr → List Nat → CommandElabM Expr) := none)
+    (plain : Bool := false) : CommandElabM Unit := do
   let hints ← readHints path
+  -- Plain closure with at most one target per state can share more reductions.
+  -- The hints only choose the cut. Even a zero-length row must pass Fast.step.
+  let batch := if plain && hints.slots.all (·.length ≤ 1) then 16 else k.batch
   let context := k.context.toArray.push (mkConst (piece "t" ""))
   let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .thmDecl { name := piece kind at_, levelParams := [], type, value }
@@ -361,7 +368,7 @@ def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := non
   let rec go (at_ : String) (n : Nat) : StateT (List (List Nat)) CommandElabM Unit := do
     let t := mkConst (piece "t" at_)
     let type := mkAppN (mkConst (k.space ++ `Covered)) (context.push t)
-    if n ≤ k.batch then
+    if n ≤ batch then
       match (shape n).run (← get) with
       | .error e => throwError e
       | .ok (s, rest) =>
@@ -388,7 +395,7 @@ def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := non
 
 /-- `slice "slots.json" "01"` proves `c_01 : Covered program t_ t_01`, and `s_` for the state
 that follows the slice. It reads `program`, `t_` and `t_01` from the environment. -/
-elab "slice " path:str at_:str : command => states.slice path.getString at_.getString
+elab "slice " path:str at_:str : command => states.slice path.getString at_.getString (plain := true)
 
 /-- `slicec` is `slice` for a model with constraints. -/
 elab "slicec " path:str at_:str : command => bounded.slice path.getString at_.getString
