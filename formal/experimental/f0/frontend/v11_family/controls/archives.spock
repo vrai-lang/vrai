@@ -1,0 +1,35 @@
+// A featured article remains available when editions rotate.
+type Article;
+
+struct State {
+    current: Set<Article>,
+    saved: Set<Article>,
+    featured: Set<Article>,
+}
+
+impl State {
+    action init() -> State {
+        State { current: {}, saved: {}, featured: {} }
+    }
+
+    action next(self) -> State {
+        any {
+            any i: Article, j: Article {
+                require i == j;
+                State { current: {i}, saved: {}, featured: {j} }
+            },
+            Self { ..self, current: self.saved, saved: self.current },
+        }
+    }
+
+    fn available(self) -> Bool {
+        all i: Article { i in self.featured ==> i in (self.current | self.saved) }
+    }
+}
+
+model archives {
+    type Article = {news, weather};
+    init = State::init;
+    next = State::next;
+    invariants = [State::available];
+}

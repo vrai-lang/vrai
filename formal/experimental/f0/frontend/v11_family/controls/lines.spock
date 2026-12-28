@@ -1,0 +1,41 @@
+// Each available line can check in through either network.
+type Line;
+
+struct State {
+    wired: Set<Line>,
+    mobile: Set<Line>,
+    checked: Set<Line>,
+    active: Set<Line>,
+}
+
+impl State {
+    action init() -> State {
+        State { wired: {}, mobile: {}, checked: {}, active: {} }
+    }
+
+    action connect(self, i: Line, j: Line) -> State {
+        require i == j && i in (self.wired | self.mobile);
+        Self { ..self, checked: {i}, active: {j} }
+    }
+
+    action next(self) -> State {
+        any i: Line {
+            any {
+                Self { ..self, wired: self.wired | {i} },
+                Self { ..self, mobile: self.mobile | {i} },
+                any j: Line { self.connect(i, j) },
+            }
+        }
+    }
+
+    fn registered(self) -> Bool {
+        all i: Line { i in self.active ==> i in self.checked }
+    }
+}
+
+model lines {
+    type Line = {line_a, line_b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::registered];
+}

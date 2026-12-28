@@ -218,6 +218,7 @@ partial def kdOf : Sh → MetaM Kd
   | .bool => pure .bool
   | .atom => pure .name
   | .table s => return .map (← kdOf s)
+  | .ordered .. => throwError "an ordered local is only used in the cutoff proof"
   | .covered _ => throwError "covered tables are only used for the cutoff deadlock proof"
   | .keyed _ _ => throwError "a map with fixed keys has no kind here"
   | .range .. => throwError "an integer range has no kind here"

@@ -54,6 +54,7 @@ partial def quoteSh : Sh → Lean.Expr
   | .set s => mkApp (mkConst ``Sh.set) (quoteSh s)
   | .table s => mkApp (mkConst ``Sh.table) (quoteSh s)
   | .covered s => mkApp (mkConst ``Sh.covered) (quoteSh s)
+  | .ordered cap s => mkApp2 (mkConst ``Sh.ordered) (mkRawNatLit cap) (quoteSh s)
   | .keyed m s => mkApp2 (mkConst ``Sh.keyed) (mkRawNatLit m) (quoteSh s)
 partial def listExpr (t : Lean.Expr) (es : List Lean.Expr) : Lean.Expr :=
   es.foldr (fun e l => mkApp3 (mkConst ``List.cons [0]) t e l) (mkApp (mkConst ``List.nil [0]) t)
@@ -114,14 +115,14 @@ private def peerTree (entries : Array (V × Nat × Nat)) (start : Nat) : Nat →
 termination_by n => n
 decreasing_by all_goals omega
 
-/-- Project the three-worker replay. A pair can be observed while a third
-worker acts, even when that pair cannot occur in a two-worker execution. -/
-private def pairViews (S : Sh) (states : List V) : Peers := Id.run do
-  let samples := states.map fun s => (List.range 3).map fun i => point i S s
+/-- Index the individual views of a replay. On a larger replay, also
+record which pairs can be observed while another worker acts. -/
+private def indexViews (S : Sh) (k : Nat) (states : List V) (key : V → V := id) : Peers := Id.run do
+  let samples := states.map fun s => (List.range k).map fun i => key (point i S s)
   let mut bits : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for x in xs do
-      unless bits.contains x do bits := bits.insert x (1 <<< bits.size)
+      unless bits.contains x do bits := bits.insert x (if k == 1 then 1 else 1 <<< bits.size)
   let mut masks : Std.TreeMap V Nat V.cmp := ∅
   for xs in samples do
     for (x, i) in xs.zipIdx do
@@ -136,20 +137,25 @@ private def quotePeers : Peers → Lean.Expr
 
 private def quoteReplay : Replay → Lean.Expr
   | .invariants => mkConst ``Replay.invariants
-  | .workers xs => mkApp (mkConst ``Replay.workers) (toExpr xs)
+  | .workers rows => mkApp (mkConst ``Replay.workers) (quotePeers rows)
   | .pairs rows => mkApp (mkConst ``Replay.pairs) (quotePeers rows)
+  | .split workers tables => mkApp2 (mkConst ``Replay.split) (quotePeers workers) (quotePeers tables)
 
 /-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/
 structure Model where
   at_ : Nat → Program
   S : Sh
   keep : FilterAt
+  rows : Replay
   P : Lean.Expr
   SE : Lean.Expr
   keepE : Lean.Expr
-  limit : Nat
+  limit : Limits
   /-- Where to put the parts of the proof. -/
   part : Name
+
+def quoteLimits (l : Limits) : Lean.Expr :=
+  mkApp2 (mkConst ``Limits.mk) (mkRawNatLit l.inv) (mkRawNatLit l.step)
 
 /-- A small state, how many states come from it by more atoms, and those with one atom more. -/
 inductive Grown where
@@ -157,27 +163,38 @@ inductive Grown where
 
 def Grown.size : Grown → Nat | .node _ size _ => size
 
-def Model.grown (m : Model) : Nat → Nat → V → Grown
-  | 0, _, u => .node u 0 []
-  | n + 1, k, u =>
-    let next := (more m.S m.keep k u).map (m.grown n (k + 1))
-    .node u (next.foldl (fun c g => c + 1 + g.size) 0) next
-
 def someAtoms (k : Nat) : MessageData := if k == 1 then m!"1 atom" else m!"{k} atoms"
 
-/-- Why there is no proof with up to `b` atoms, if so. The fewest atoms come first. -/
-def Model.fails (m : Model) (init b : Nat) : Option (Nat × MessageData) := Id.run do
-  let mut level := pool m.S m.keep 0
-  for k in List.range b do
+/-- Visit one population at a time so the first failure still has the fewest
+atoms. On success, give each parent its children in enumeration order.
+The proof checks the tree against `more` independently. -/
+private def Model.level (m : Model) (init : Nat) :
+    Nat → Nat → List V → Except (Nat × MessageData) (List Grown)
+  | 0, _, us => .ok (us.map fun u => .node u 0 [])
+  | n + 1, k, us => do
     let count := k + 1
     let p := m.at_ count
-    level := level.flatMap (more m.S m.keep k)
-    unless startsWell p (m.keep count) init do return (count, m!"an invariant fails at the start with {someAtoms count}")
-    if level.all (stepsWell p (m.keep count) m.limit count) then continue
-    if level.all (stepsWell { p with deadlock := false } (m.keep count) m.limit count) then
-      return (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
-    return (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
-  return none
+    unless startsWell p (m.keep count) init do
+      throw (count, m!"an invariant fails at the start with {someAtoms count}")
+    let groups := us.map (more m.S m.keep k)
+    let next := groups.flatten
+    unless next.all (stepsWell p (m.keep count) m.limit count) do
+      if next.all (stepsWell { p with deadlock := false } (m.keep count) m.limit count) then
+        throw (count, m!"the invariants allow a state without a step, seen on {someAtoms count}")
+      throw (count, m!"the invariants are not preserved by a step that involves {someAtoms count}")
+    let mut rest ← m.level init n count next
+    let mut roots := #[]
+    for u in us, group in groups do
+      let (children, tail) := rest.splitAt group.length
+      let size := children.foldl (fun c g => c + 1 + g.size) 0
+      roots := roots.push (Grown.node u size children)
+      rest := tail
+    return roots.toList
+
+/-- A successful candidate already has the tree needed to split its proof. -/
+def Model.trial (m : Model) (init : Nat) : Except (Nat × MessageData) (Model × List Grown) := do
+  let roots ← m.level init m.limit.size 0 (pool m.S m.keep m.rows 0)
+  return (m, roots)
 
 /-- Avoid materializing a sum containing maps or sets as a single cell. -/
 partial def cellShape : Sh → Bool
@@ -238,7 +255,7 @@ def Model.theorem_ (m : Model) (type value : Lean.Expr) : Proof Lean.Expr := do
 /-- `deep P S keep limit n k u = true`, in parts. -/
 partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .node u size next => do
   let (nE, kE, uE, yes) := (mkRawNatLit n, mkRawNatLit k, toExpr u, mkConst ``Bool.true)
-  let limit := mkRawNatLit m.limit
+  let limit := quoteLimits m.limit
   let goal ← mkEq (mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, limit, nE, kE, uE]) yes
   if n ≤ 1 || size ≤ steps then return ← m.theorem_ goal (← evaluated goal)
   let parts ← next.mapM (m.deep (n - 1) (k + 1))
@@ -308,25 +325,53 @@ def Model.cellProof (m : Model) (init invs uniform : Lean.Expr) (b extra : Nat) 
   let room ← evaluated (← mkEq (mkApp (mkConst ``Cells.slots) m.SE) (toExpr (some extra)))
   let starts ← m.startProof init bE
   let inv ← mkAppM ``Uniform.invariants #[uniform]
-  pure (mkAppN (mkConst ``Cells.sufficient) #[m.P, m.SE, invs, init, bE, toExpr extra, mkRawNatLit m.limit, inv, room, starts, small])
+  pure (mkAppN (mkConst ``Cells.sufficient) #[m.P, m.SE, invs, init, bE, toExpr extra, quoteLimits m.limit, inv, room, starts, small])
 
-def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) : Proof Lean.Expr := do
+def Model.checked (m : Model) (init : Lean.Expr) (grown : List Grown) : Proof Lean.Expr := do
+  let b := m.limit.size
   let parts ← grown.mapM (m.deep b 0)
   withCurrHeartbeats do
   let (bE, zero, yes) := (mkRawNatLit b, mkRawNatLit 0, mkConst ``Bool.true)
-  let limit := mkRawNatLit m.limit
+  let limit := quoteLimits m.limit
   let both := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.keepE, limit, bE, zero]
   let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
   let mut tail : List V := []
   for (.node w .., part) in (grown.zip parts).reverse do
     all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, part, all]
     tail := w :: tail
-  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, zero]) (toExpr tail))
+  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.SE, m.keepE, quoteReplay m.rows, zero]) (toExpr tail))
   let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
   let starts ← m.startProof init bE
-  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, limit, toExpr tail, bE, e, all]
-  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, limit, init, bE, whole, starts, steps]
-  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, limit, init, bE]) value
+  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, toExpr tail, bE, e, all]
+  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, init, bE, whole, starts, steps]
+  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.keepE, quoteReplay m.rows, limit, init, bE]) value
+
+/-- Compare the size of a state product with the existing replay search
+budget before building any lists. This only orders proof attempts. -/
+private def replayBudget : Nat := 10000
+
+private def cap (n : Nat) : Nat := min n (replayBudget + 1)
+
+private def power (n m : Nat) : Nat :=
+  cap (n ^ min (replayBudget.log2 + 1) m)
+
+mutual
+private def valueCount (k : Nat) : Sh → Nat
+  | .bool => 2
+  | .range a b => cap (b + 1 - a).toNat
+  | .atom => k
+  | .ordered .. | .covered .. => 0
+  | .table s => power (valueCount k s) k
+  | .keyed m s => power (valueCount k s) m
+  | .set s => power 2 (valueCount k s)
+  | .data rows => rowCount k rows
+private def rowCount (k : Nat) : List (List Sh) → Nat
+  | [] => 0
+  | r :: rs => cap (fieldCount k r + rowCount k rs)
+private def fieldCount (k : Nat) : List Sh → Nat
+  | [] => 1
+  | s :: ss => cap (valueCount k s * fieldCount k ss)
+end
 
 /-- See the head of this file. -/
 elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM do
@@ -359,50 +404,82 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let free ← every fun N => do mkEq (mkApp K N) (toExpr ([] : List Constraint))
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
   let width := Family.bound fs ts shape program.next new.init program.invariants program.deadlock
-  let some b := width .invariants
+  let some full := width .invariants
     | no "no fixed number of atoms decides a step"
   let at_ (k : Nat) : Program := { program with prog := { program.prog with funcs := fills k fs, acts := fillAs k ts } }
-  let candidate (rows : Replay) : Model :=
-    { at_, S := shape, keep := retain at_ shape program.invariants rows, P, SE := S,
-      limit := invariantLimit fs shape program.invariants,
-      keepE := mkAppN (mkConst ``retain) #[P, S, invs, quoteReplay rows], part := ns ++ `part }
+  let candidate (rows : Replay) (limit : Limits) : Model :=
+    { at_, S := shape, rows, keep := retain at_ shape program.invariants rows, P, SE := S,
+      limit, keepE := mkAppN (mkConst ``retain) #[P, S, invs, quoteReplay rows], part := ns ++ `part }
   let replay (k : Nat) : Option (List V) := do
     let p := at_ k
     let .done starts false := run p.prog budget [] (.call new.init []) | none
-    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ 10000 | none
+    let .closed states := Search.explore ⟨{ p with starts := compact starts }, []⟩ replayBudget | none
     return states
-  let code := candidate .invariants
+  let code := candidate .invariants full
   let some extra := Cells.slots shape | no "the state has no fixed bound on stored atoms"
-  let (rows, b, checked) ← if let some groups := code.groups new.init (b + extra) then do
-    let (proof, _) ← (code.cellProof init invs uniform b extra groups).run 0
-    pure (.invariants, b, proof)
+  -- Attach the same replay diagnostics whichever check ran first.
+  let replayProof (_ : Unit) : Except (MessageData → MessageData) (Model × List Grown) := do
+    -- Try the one-worker execution graph. Only the values enter the proof.
+    -- Lean still checks all starts, all combinations and all successors.
+    let some states := replay 1 | throw id
+    let rows := Replay.workers (indexViews shape 1 states)
+    let some one := width rows | throw id
+    let retry := candidate rows one
+    match retry.trial new.init with
+    | .ok result => return result
+    | .error (count, _) =>
+      let reason := fun (why : MessageData) => m!"{why}. The one-worker views do not suffice with {someAtoms count}"
+      let some samples := replay 3 | throw reason
+      let peers := indexViews shape 3 samples
+      let pairs := Replay.pairs peers
+      let some both := width pairs | throw reason
+      -- A worker can observe an action by a different worker. Try the
+      -- individual views from this same replay if they save a witness.
+      if one.size < both.size then
+        let singles := Replay.workers peers
+        let projected := candidate singles one
+        if let .ok result := projected.trial new.init then return result
+        -- Separating shared fields from worker pairs admits more states.
+        -- Try this only when it reduces the bound. Keep full pairs as fallback.
+        let split := Replay.split peers (indexViews shape 3 samples (tableKey shape))
+        if let some smaller := width split then
+          if smaller.size < both.size then
+            let separate := candidate split smaller
+            if let .ok result := separate.trial new.init then return result
+      let paired := candidate pairs both
+      (paired.trial new.init).mapError fun (k, _) why =>
+        m!"{reason why}. The pair views do not suffice with {someAtoms k}"
+  -- A replay can lower the bound even when grouped checks succeed.
+  -- Estimate only sizes the direct check would visit. Stored workers
+  -- still require grouped checks, regardless of the product size.
+  let large := valueCount 0 shape > replayBudget || valueCount (min full.size 2) shape > replayBudget
+  let early := if shape.whole && large then some (replayProof ()) else none
+  let plan := match early with
+    | some (.ok _) => none
+    | _ => code.groups new.init (full.size + extra)
+  let (code, checked) ← if let some groups := plan then do
+    let (proof, _) ← (code.cellProof init invs uniform full.size extra groups).run 0
+    pure (code, proof)
   else do
     unless shape.whole do no "the grouped checks with stored atoms did not close"
-    let (rows, b, code) ← match code.fails new.init b with
-      | none => pure (.invariants, b, code)
-      | some (_, why) => do
-        -- Try the one-worker execution graph. Only the values enter the proof.
-        -- Lean still checks all starts, all combinations and all successors.
-        let some states := replay 1 | no why
-        let rows := Replay.workers (states.map (point 0 shape))
-        let some b := width rows | no why
-        let retry := candidate rows
-        if let some (count, _) := retry.fails new.init b then
-          let reason := m!"{why}. The one-worker views do not suffice with {someAtoms count}"
-          let some samples := replay 3 | no reason
-          let pairs := Replay.pairs (pairViews shape samples)
-          let some limit := width pairs | no reason
-          let paired := candidate pairs
-          if let some (k, _) := paired.fails new.init limit then
-            no m!"{reason}. The pair views do not suffice with {someAtoms k}"
-          pure (pairs, limit, paired)
-        else pure (rows, b, retry)
-    let grown := (pool shape code.keep 0).map (code.grown b 0)
-    let (checked, _) ← (code.checked init b grown).run 0
-    pure (rows, b, ← mkAppM ``Checked.sufficient #[checked])
+    let direct (_ : Unit) := (code.trial new.init).mapError Prod.snd
+    let attempt : Except MessageData (Model × List Grown) := match early with
+      | some (.ok a) => .ok a
+      | some (.error explain) => (direct ()).mapError explain
+      | none =>
+        match direct () with
+        | .ok a => .ok a
+        | .error why => (replayProof ()).mapError (· why)
+    let (code, grown) ← match attempt with
+      | .ok a => pure a
+      | .error why => no why
+    let (checked, _) ← (code.checked init grown).run 0
+    pure (code, ← mkAppM ``Checked.sufficient #[checked])
+  let (rows, b) := (code.rows, code.limit.size)
   withCurrHeartbeats do
-  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, quoteReplay rows]) (toExpr (some b)))
-  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, ranges, quoteReplay rows, mkRawNatLit b, bounded, checked]
+  let limits := quoteLimits code.limit
+  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck, quoteReplay rows]) (← mkAppM ``Option.some #[limits]))
+  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, ranges, quoteReplay rows, limits, bounded, checked]
   declare (ns ++ `safe) (← safeGoal P K init) safe true
   -- Grouped checks add the storage allowance to the witness bound.
   logInfo m!"cutoff-enumeration (bound={b + extra})"

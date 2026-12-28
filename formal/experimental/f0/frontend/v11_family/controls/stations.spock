@@ -1,0 +1,30 @@
+// Patching a station must restore its own reading. All stations start aligned.
+type Station;
+
+struct State {
+    reading: Map<Station, 0..=100>,
+}
+
+impl State {
+    action init() -> State {
+        State { reading: {s -> 0 for s: Station} }
+    }
+
+    action next(self) -> State {
+        any i: Station, j: Station {
+            require i == j;
+            Self { reading: self.reading.update(i, 100).update(j, self.reading[i]) }
+        }
+    }
+
+    fn aligned(self) -> Bool {
+        all i: Station, j: Station { self.reading[i] == self.reading[j] }
+    }
+}
+
+model stations {
+    type Station = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::aligned];
+}

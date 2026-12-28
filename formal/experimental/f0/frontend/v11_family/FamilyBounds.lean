@@ -22,8 +22,8 @@ private def inRange (a b : Int) : V → Bool
   | .int z => ile a z && ile z b
   | _ => false
 
-/-- A struct, a table indexed by workers or a fixed enumeration, or a range.
-The check is against the whole proposed interval, including both endpoints. -/
+/-- Check the whole proposed interval, including both endpoints.
+Recurse into records, tuples, sets and worker or fixed-enumeration tables. -/
 def check (ds : Defs) : Nat → Ty → Sh → Bool
   | 0, _, _ => false
   | n + 1, t, s => match t, s with
@@ -32,6 +32,8 @@ def check (ds : Defs) : Nat → Ty → Sh → Bool
     | .data d, .data [ss] => match nth ds d with
       | some (ts :: _) => fields (check ds n) ts ss
       | _ => false
+    | .tuple ts, .data [ss] => fields (check ds n) ts ss
+    | .set t, .set s => check ds n t s
     | .map .never t, .table s | .map .never t, .keyed _ s => check ds n t s
     | _, _ => false
 
@@ -64,6 +66,12 @@ private theorem table_ok {ds : Defs} {m k : Nat} {t : Ty} {f : Nat → V}
     simp only [List.map_cons, allOk, put]
     exact ih fun _ e => lt _ (List.mem_cons_of_mem _ e)
 
+private theorem set_ok {f : V → Res Bool} : ∀ {vs}, (∀ v ∈ vs, f v = .ok true) → allOk f vs = .ok true
+  | [], _ => rfl
+  | v :: vs, h => by
+    simp only [allOk, h v List.mem_cons_self]
+    exact set_ok fun x m => h x (List.mem_cons_of_mem _ m)
+
 theorem check_ok {N} {ds : Defs} :
     ∀ {n t s v w}, check ds n t s = true → Rel N (List.range N) s v w →
       ∀ m, 3 * n ≤ m → within ds m t v = .ok true
@@ -85,6 +93,19 @@ theorem check_ok {N} {ds : Defs} :
           (fun a b => check_ok (n := n) a b (m + 2) (by omega)) c r
         simp only [within, row, Option.bind, nth, len, Nat.beq_refl, ite_true]
         exact pass
+    · obtain ⟨tag, vs, ws, rfl, _, r⟩ := h
+      cases tag with
+      | succ => cases r
+      | zero =>
+        obtain ⟨len, pass⟩ := fields_ok (N := N) (f := check ds n) (g := within ds (m + 2))
+          (fun a b => check_ok (n := n) a b (m + 2) (by omega)) c r
+        simp only [within, len, Nat.beq_refl, ite_true]
+        exact pass
+    · obtain ⟨xs, _, rfl, _, valid, _⟩ := h
+      simp only [within]
+      apply set_ok
+      intro v member
+      exact check_ok (n := n) c ((valid.2 v member).2 N (Nat.le_refl _)) (m + 2) (by omega)
     · obtain ⟨f, g, rfl, _, rows⟩ := h
       apply table_ok
       intro i hi

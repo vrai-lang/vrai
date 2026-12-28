@@ -2,8 +2,9 @@
 
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
 `tcommit::three_rms` and `two_phase::three_rms` use the published source and invariant.
-The two strengthened copies in `models/` remain separate benchmarks. The proof of
-`two_phase_btm` uses the author's seven clauses and leaves fairness open.
+The two strengthened copies in `models/` remain separate benchmarks.
+For `two_phase_btm` the cutoff proof uses just the published invariant.
+The symbolic proof uses the author's seven additional clauses. Both leave fairness open.
 Family results stay separate from single models. `barrier::six` is listed under **all admitted counts,
 N from 1 to 16,777,216** (see "A constant that varies"). Beside it are the three models of `coffee_can`, proved in [`v11_number`](../v11_number/README.md), as
 
@@ -141,20 +142,26 @@ record fields, and takes the maximum across constructors. A vacant optional
 field needs no witness, but its type still reserves one place. The bound
 allows for all occupied places in addition to the witnesses of the step
 and the invariant. Lean proves the resulting view exists, including when
-several references name the same worker. The checker still requires a
-map or set to admit a view on any retained workers.
+several references name the same worker. A map with a fixed number of
+keys can store references in every entry. The checker multiplies the
+allowance per entry by the key count. Sets and maps keyed by the varying
+type still need to admit a view on any retained workers.
 
 In [captains](controls/captains.spock), the state stores an optional crew
 member. The bound is three for the acting worker, an invariant witness and
 the stored captain. The `prove-cutoff` recipe also rejects a copy where one
 person's training can qualify a different captain.
 
+In [duty](controls/duty.spock), two fixed posts can each hold a worker
+ID. The cutoff is four, allowing for both occupants, the worker signing
+on and the worker witnessing a violation. The same recipe rejects a
+copy that lets someone sign on using another worker's training.
+
 Some small states are unreachable. In `two_phase`, consistency alone allows
 a finished transaction manager with no decision message and no enabled step.
-If the first check fails and every state has a view on any one worker,
-the command explores the one-worker program from its
-actual start. This search stops at a budget of 10,000 states. Exhausting it
-leaves the request open. A worker's view keeps shared fields, its map entries
+The command normally tries the declared invariants first. When every state has a view on any one worker, it can also
+explore the one-worker program from its actual start. This search stops
+at a budget of 10,000 states. Exhaustion leaves that attempt open. A worker's view keeps shared fields, its map entries
 and set members that mention no other worker. The search supplies only a list
 of these views.
 Lean checks all starts and all combinations of the listed views up to the derived
@@ -163,9 +170,31 @@ the source invariants, avoid faults and gaps, have a step when required, and
 keep every successor's views in the list. Missing reachable views therefore
 block the proof.
 
-If one-worker views fail, the command tries pairs from a three-worker
-execution graph with the same 10,000-state limit. A third worker can change
-a shared field without acting on either member of the pair. In
+The cutoff is the larger of two limits. The first covers a false or
+faulting invariant. The second covers starts, faults, gaps, successor
+closure and any requested deadlock check. Lean keeps growing the
+views through the larger limit. It evaluates the transition and the
+invariant separately, each through its own limit. A failed check
+would have survived on a view that small.
+
+In [signup](controls/signup.spock), one worker can change only
+their own entry. The closed desk admits withdrawals. Opening it
+without a capacity check allows a third signup. The CLI recipe
+`prove-cutoff` checks that this failure still reaches the invariant
+test even above the transition limit.
+
+If the first replay fails its closure check, the command explores a
+three-worker execution graph with the same 10,000-state limit. This graph
+can show a worker observing another worker's action. When the projected
+individual views give a smaller cutoff than pairs, the command tries to
+prove closure of all their combinations first. In
+[the assembly](controls/assembly.spock), a worker can arrive after the
+session opens. The `prove-cutoff` recipe checks this at cutoff two and
+rejects publication with an absent worker.
+
+The command still tries pairs when the individual views do not suffice.
+A third worker can change a shared field without acting on either member
+of the pair. In
 `controls/meeting.spock`, for example, the two unreserved desks can see
 a meeting in progress while a third desk holds the reservation.
 
@@ -177,11 +206,68 @@ predicate for all small states as before. A missing pair needs at most
 two witnesses. The projection lemma preserves both workers' views and
 whether the indices are equal. The replay size is independent of the cutoff.
 
+The checker can also combine full individual views with pairs of entries
+from the record's top-level worker tables. A missing individual view
+costs one worker plus the witnesses for the step. A missing pair costs
+two workers plus the witnesses for an alternative that can change those
+entries. Lean checks every return before excluding an alternative. Each
+table must come from the same position in the input record. A shared
+update can still break the individual check.
+
+This combination can admit more states than full pairs. The checker
+tries it only for a smaller cutoff and checks closure and the authored
+invariants again. In [floor](controls/floor.spock), only one nominee may
+speak and the chair can open a session after a nomination. Two candidates
+suffice. Enabling discussion after adjournment lets two candidates speak
+together then. Losing the session field would allow that pair during
+the session too. The checker falls back to full pairs at cutoff three.
+The CLI recipe `prove-cutoff` checks both and rejects two nominations
+in both variants.
+
+The replay checks use a search tree of individual views. The one-worker
+check requires a nonzero entry. Lean proves that a successful lookup
+implies membership even for an unsorted tree. An omitted or misplaced
+entry can still block the checks of starts and successor closure.
+An extension adds the highest index. The checker visits indices in
+descending order, so a missing new view can rule out the extension
+before checking old pairs again. A pair filter still checks every
+ordered pair in each accepted state, including a worker with itself.
+The `prove-cutoff` recipe checks [posters](controls/posters.spock),
+where each artist can hold any subset of five colors.
+
+The replay checks can start with the shared fields of each proposed
+worker view. Every retained state has at least one worker, so Lean can
+take worker zero's view and erase its own entries. The result is a
+view on zero workers. It keeps the fixed keys and the set members that
+mention no worker, even inside a constructor. Starting from these
+views avoids the product of all possible shared fields. Each positive
+size still requires all combinations allowed by the filter.
+
+The command tries each candidate in order of increasing population,
+so a failure still names the smallest size that fails. On success it
+uses the same groups of retained states to divide the proof into
+parts. Each parent gets the consecutive group it produced, including
+an empty group if none of its extensions survived. Lean checks those
+extensions again from the parent state, so the grouping and stored
+subtree sizes are outside the trust boundary.
+
+The command estimates the state product with zero workers and with
+the first two workers (one if the direct bound is one). If either
+exceeds the replay budget and the shape supports replay, it tries
+replay before grouped checks. A successful replay can lower the bound
+even when grouped checks would also close. If replay fails, grouped
+checks still run before explicit enumeration. A shape with stored
+worker IDs still requires grouped checks. This only orders attempts.
+The CLI recipe `prove-cutoff` checks a [registry](controls/registry.spock)
+with thirteen shared channels and [stations](controls/stations.spock)
+with no shared fields. Two stations have 10,201 possible pairs of
+readings before filtering. Only the initial reading survives replay.
+
 An invariant can need fewer witnesses than a transition. A failure of any
 clause survives in a view containing its witnesses, so Lean checks the clauses
 directly up to their maximum witness count, with a minimum of one worker.
-It still checks starts, successor closure, faults and requested deadlock
-freedom through the full cutoff. In `controls/relay.spock`, certification is
+In that case it checks starts, successor closure, faults and requested
+deadlock freedom through the full cutoff. In `controls/relay.spock`, certification is
 a shared Boolean. One channel suffices to see its value. A send names two
 channels and a failed successor filter may need one more. The CLI recipe
 `prove-cutoff` also checks a copy that uses the receiver's test result in
@@ -203,9 +289,13 @@ under Lean's default heartbeat limit.
 | `FamilyRows` | which members of a union of local sets survive restriction, and which worker witnesses an evaluation failure |
 | `FamilySeen` | the common witness and call rules for Boolean and set expressions |
 | `FamilyAvailable` | when removing workers can only enlarge the right side of a subset test |
+| `FamilyRanges` | how a bounded loop can keep its exact interval when a view has fewer workers |
+| `FamilyMembers` | which workers to retain to keep one flat member and how to lift a view member |
+| `FamilyTests` | when a comparison always gives a Boolean on related inputs |
+| `FamilyTotal` | when a test always returns a Boolean in a restricted view |
 | `FamilyWindow` | how many atoms it takes to see that a condition is true, that it is false, or that it has no value |
 | `FamilyAct` | the same for what a step gives, and for having no step |
-| `FamilyWrites` | when an omitted worker's writes leave a view unchanged |
+| `FamilyWrites` | when a worker's writes leave a view unchanged and which alternatives preserve worker tables |
 | `FamilyCover` | how to preserve every disabled choice by retaining an owner of each fixed resource |
 | `FamilyIdle` | share witnesses for repeated failed guards on the same state |
 | `FamilyPoint` | retained workers have the same views and pair test |
@@ -236,6 +326,24 @@ accepts. Other subtrees keep their ordinary bound. Sharing affects only
 the proof that there is no step. Faults and successors keep their original
 bounds, and a gap in a restricted view still fails the check.
 
+Two guards may also use opposite answers to the same test. Suppose one
+guard can fail only if `e` is false, and the other is `c && !e`. If both
+returned false, `c` must have returned false. Keep the first guard's
+witnesses and those for the failure of `c`. If only one returned false,
+keep its own witnesses. The checker tries adjacent pairs of distinct
+calls in either order. Lean checks structural identity of the repeated
+expression and uses evaluation at a common larger fuel to rule out
+conflicting Boolean results. A fault or gap cannot stand in for a
+false guard.
+
+In [poll](controls/poll.spock), the members can vote until someone
+vetoes or everyone agrees. Two members suffice for the deadlock check.
+Changing the veto test in just the polling action blocks the second
+vote after a single Yes. The CLI recipe `prove-cutoff` checks this
+deadlock and rejects publication after just one Yes. A second change
+uses distinct tests for a veto and a withdrawal. The deadlock now
+requires one Yes, one No and one outstanding vote.
+
 ### When a worker updates only its own entries
 
 A top-level choice of worker normally costs one witness, in addition to
@@ -250,6 +358,51 @@ the worker, the input is already a view of the successor. It passed
 the same filter, so the successor cannot fail on that view. This saves
 one witness for successor checks. Faults, gaps, deadlock, state shapes
 and initial states still have their ordinary checks.
+
+A choice can also follow one or more `require` guards. The checker
+keeps the witnesses for each guard to succeed, then checks the
+chosen worker's writes in the same state. In the nomination model in
+[election](controls/election.spock), every flag must be down before
+a worker is nominated. That condition stays true on every view. Two
+workers suffice instead of three. Requiring only one lowered flag
+allows the second worker to win too.
+
+If a guard first checks that an input set is empty, replacing it
+with the singleton containing the chosen worker also changes only
+that worker's view. The test must refer to the same field. In
+[box office](controls/box_office.spock), one customer suffices for
+the check because the ticket starts unassigned and a sale records
+who paid. Testing the waiting list instead leaves the ticket open
+to resale. Two customers expose the lost assignment.
+
+A guard can also need a witness just to return the input unchanged.
+For [election](controls/election.spock), trying to win when somebody
+has already won takes that path. Because the input passed the filter,
+only a state-changing return can break closure. Lean checks that each
+such path needs no extra witness in a view retaining the actor. It
+recognizes an unchanged branch only when the return refers to the
+tracked input. Two workers suffice to prove uniqueness. The CLI recipe
+`prove-cutoff` rejects a copy that raises a second flag on that branch.
+
+For a choice among actions, Lean takes the largest successor cost
+after checking each alternative separately. A worker updating a
+single bin can save a witness even if a different action closes
+the shared lock. One worker suffices for [bins](controls/bins.spock).
+An alternative that closes the lock must still pay for every witness
+it needs.
+
+In [two-phase commit with a backup](../../../../../spock/specs/two_phase_btm.spock),
+each resource manager writes only its own entries. A failed attempt to
+become the first failed manager returns the input. The two transaction
+managers can update shared state but copy both worker tables.
+The two witnesses for a failed pair check therefore suffice. For
+a missing individual view, one other manager can witness the decision
+guard. If both decision guards fail, the common test for a committed
+manager must be false. Two managers also suffice for the deadlock
+check. The CLI recipe `prove-cutoff` checks fault freedom,
+deadlock freedom and `State::consistency` at every positive size and
+keeps `fairness@6` open. It also rejects a copy in which a resource
+manager can commit before the transaction manager decides.
 
 The CLI recipe `prove-cutoff` checks a facility where workers enter
 and leave independently. One worker suffices. If a departing worker
@@ -290,8 +443,10 @@ look at the union of the responders reached by radio or phone. The same
 person reached twice counts once. A call to a different person breaks
 the limit of one. The `prove-cutoff` recipe checks both versions.
 
-In `consensus::three_values`, a transition chooses one value. Two values
-would witness a failure of the author's `inv`, giving a cutoff of three.
+In `consensus::three_values`, a transition chooses a value only when
+the chosen set is empty. A view that omits this value still sees
+the empty set. Two values suffice to witness a failure of the
+author's `inv`, giving a cutoff of two.
 The source disables deadlock checking. The CLI recipe `prove-sets` also
 tries a transition choosing two values with repetition. Lean proves a
 limit of two for that copy and rejects a limit of one.
@@ -335,6 +490,13 @@ flag lets each case establish its own successor while the assignment
 bits stay local to the third action. Each split still covers the entire
 domain, with all alternatives checked again on every child.
 
+When a local case needs another split after spending its allowance,
+the outer proof can return to the first finite input the action needs
+in the original group. In [records](controls/records.spock) this
+decides which pair of revisions matters. Each pair then needs checking
+only in the case that uses it. The `prove-cutoff` recipe rejects
+letting a different clerk sign.
+
 The independent check and the joint check share the search allowance
 across all sizes. Either must cover the whole size it proves.
 
@@ -375,12 +537,68 @@ After a notice, the implication holds for either value of the mute bit.
 Lean checks that the operand of a negation yields a Boolean even when
 its value depends on a cell. An invalid operand leaves the question open.
 
+A `require` can also leave its truth value open. Lean checks that it
+returns a Boolean and that the entire body is safe even when the guard
+is ignored. The false case produces no successors, so this proof cannot
+establish progress. For [displays](controls/displays.spock) a screen
+can refresh when its message differs from the pending one. Copying its
+own pending message is safe either way. The `prove-cutoff` recipe rejects
+copies that can read another screen's message or deadlock at startup.
+
+If the body asks for a smaller finite split than the guard does, the
+checker can try that input first. Every child checks the whole action at
+the original depth. In [heating](controls/heating.spock), checking
+whether a room is online suffices to verify an adjustment even if
+the current and desired settings remain unknown. The `prove-cutoff`
+recipe rejects applying another room's setting.
+
+For membership and emptiness guards the checker can prove that the
+collection evaluates to a list without deciding which members it
+contains. This includes unions, differences and intersections when
+both operands are lists. In [lines](controls/lines.spock) either
+network can make a line available. Checking in must still activate
+the same line. The `prove-cutoff` recipe rejects a copy that activates
+a different line.
+
+A positive membership test on either side of a union also proves
+membership in the union. The proof still checks both operands at
+the remaining evaluation depth. In [boarding](controls/boarding.spock)
+a booking from either channel covers the flight. The `prove-cutoff`
+recipe rejects updating another passenger's booking.
+
+An invariant can require a key to stay in the union of two sets.
+When the key is unchanged, Lean can transfer positive membership if
+each possible member of either input set stays in at least one output
+set. It checks this implication separately for every membership bit.
+In [archives](controls/archives.spock) rotating editions swaps the
+sets while keeping the featured article available. The `prove-cutoff`
+recipe rejects featuring an article other than the one published.
+
+An action choosing from two or more literals can check its body once
+using a fresh cell ranging over the list. Lean checks that the cell
+cannot affect the input state, earlier bindings or facts. It then
+instantiates the proof at each literal. If the check needs a particular
+choice, the evaluator can still check the alternatives separately.
+In [lamps](controls/lamps.spock) the two lamps receive the same
+indication at one crossing. The `prove-cutoff` recipe rejects sending
+it to lamps at different crossings.
+
+Choices in a called action can use the same checks. Lean verifies
+the argument values at the call site and checks the body in its own
+frame at the remaining depth. In [issued gates](controls/issued_gates.spock), a
+helper can issue a pass or cancel one. The issue action can share
+one proof across passes even though cancellation needs to inspect
+the old pass. The `prove-cutoff` recipe rejects recording a pass
+at a different gate.
+
 For a set of flat values, one Boolean cell selects each possible
 element in order. Every subset used by a view has such a selection.
 In [the parcel model](controls/parcels.spock), this covers two sets of
 couriers and a fixed set of possible badges per courier. Delivery depends
-on collection by the same courier. A change to the badges can leave their
-membership bits symbolic.
+on collection by the same courier. Each action updates only the acting
+courier’s set membership or badge entry, so one courier suffices. A change
+to the badges can leave their membership bits symbolic. The weakened
+guard lets one courier deliver a parcel collected by another.
 
 The evaluator can request a membership test of an unknown value, or a
 comparison involving several cells. In [the readings model](controls/readings.spock),
@@ -429,6 +647,187 @@ The CLI recipe `prove-cutoff` checks both endpoints. It rejects
 crediting another holder, as well as writing a level below zero or
 above two while the authored invariant still holds.
 
+A bound on a computed value can be narrower than the bound on its
+destination. In [snapshots](controls/snapshots.spock), holders can
+choose a level in `0..=1`. Their snapshots also allow `-1`. Lean
+checks both endpoints and proves that every value in the inferred
+interval is a member of the expected interval. The test widens the
+choice past each end in turn and checks that both writes fail.
+
+Order comparisons can use two different intervals or a literal.
+In [ceilings](controls/ceilings.spock), the reached level starts
+at `-1` and must stay at or below the holder's ceiling. Each operand
+keeps its integer value in the view, so Lean can use the source
+comparison directly. The negative control consults another
+holder's ceiling.
+
+### Quantifying up to a stored integer
+
+The [training](controls/training.spock) example checks each level
+below a worker's next level. For a signed worker it also asks for
+a witness in the inclusive range. The first range starts empty.
+The second must include its last element after a step.
+
+The endpoints may come from bounded fields, variables or literals.
+Lean checks both, then proves that the interval has the same entries
+in the same order on the state and on its view. The outer bounds give
+a maximum length and an interval containing every entry. For `all`
+and `exists`, the witness budget pays for up to that many continuing
+tests plus the deciding test. The evaluator still runs the actual
+interval and stops at the first deciding result, fault or gap.
+
+In [checkoffs](controls/checkoffs.spock), the next level starts
+one above the stored level. A second quantifier ends one below
+it. The checker adds the lower bounds and the upper bounds for
+addition. For subtraction it subtracts the largest possible
+right operand from the smallest possible left operand for the
+lower bound, and conversely for the upper bound.
+
+Lean proves that every successful result lies inside that interval
+and that evaluation agrees even on overflow. The source operation
+still checks its signedness and bit width. The `prove-cutoff` test
+increases a guard's offset so that repeating a legal step overflows.
+
+In [passes](controls/passes.spock), the worker's last badge slot
+can be `-1`, but there is no badge with that slot. The test
+`n != -1` rules out that endpoint in the true arm. When a check
+fails using the full interval, the checker can try again there
+with a lower or upper endpoint removed. Lean uses the actual
+Boolean result to justify the smaller interval. The other arm,
+faults and gaps retain the original rule.
+
+### Iterating over a group from a fixed choice
+
+In [rosters](controls/rosters.spock), one call asks whether every
+desk in a roster has signed and at least one has signed. The roster
+can be empty. The outer choice is a literal list, so a view can
+keep each roster exactly as written.
+
+If the ordinary check fails, the checker tries an ordered list as
+the local shape. It proposes a cap from the longest group. Lean
+checks each candidate's length and every element against a common
+shape. It proves that passing this local into a function preserves
+the actual sequence. Either quantifier can then use the same witness
+budget as a bounded interval.
+
+An ordinary set in the state has only a membership guarantee.
+That alone cannot justify reordering a test that might fail before
+it reaches the deciding element.
+
+### Sets of tuples with bounds
+
+A [stamp](controls/stamps.spock) pairs a level with a holder.
+Dropping that holder from a view drops the stamp too. Checking only
+the pairs that survive could miss an out-of-range level. The set
+relation therefore requires each member on each side to fit its
+shape at that size and at any larger size. The latter lets an
+extended view keep the stamps it already had.
+
+Lean checks this whenever a set is built or restricted. It checks
+each tuple field against the erased type in order, then proves the
+evaluator's bounds test for the entire set. The `prove-cutoff`
+recipe also tries a stamp below and above the interval.
+
+### Testing members of a stored set
+
+In [tags](controls/tags.spock), a worker may sign an empty slot or
+repeat a signature already there. The tests inspect the two fields
+of each pair. The set relation preserves membership but allows the
+view to visit entries in another order. Both insertion and removal
+use a tuple carrying the actor. A view omitting the actor therefore
+sees neither edit. This lowers the cutoff from five to four. Omitting
+the owner check still lets a second worker sign the same slot.
+
+For a flat element type, Lean proves that each entry in the view
+comes from an original member. To retain a particular original
+member it suffices to keep its worker fields. The bound adds the
+field counts of a record and takes the maximum across variants.
+
+A separate check requires the test to return the same Boolean on
+every related pair. It covers conditionals, equality and inequality
+on literals, variables and projections from a single constructor.
+If every entry lets the loop continue, every entry in the view does
+too. Otherwise the view can keep one deciding entry. Even if another
+entry stops the loop earlier it gives the same Boolean, since every
+test in the view returns a Boolean. Evaluating the domain can still
+fail, and the original fault and gap rules apply there.
+
+### Stopping early on a fixed list
+
+The [clerks](controls/clerks.spock) invariant asks whether some
+desk is vacant. A view that omits a worker may find an earlier
+desk vacant as well. Keeping the witnesses that establish vacancy
+for one desk suffices if every test in the view returns a Boolean.
+A fault or gap on the way to that desk could hide the answer.
+
+Lean checks totality separately for the smaller view. The check
+uses typed reads, set membership, comparisons of bounded integers,
+Boolean branches, calls and loops over workers or ordered groups.
+It allows the two views to disagree on earlier tests. The deciding
+test itself must still agree by the ordinary witness rule.
+
+This saves workers for a successful existential or a failed
+universal. A full traversal keeps the old bound, as does any
+test whose totality is unknown.
+
+### Stopping early on a computed list
+
+The same rule works when an integer range or an ordered group
+supplies the list. In [ranks](controls/ranks.spock), one clearance
+level must exceed every worker's level. Earlier levels may fall
+short for different workers. Keeping the witnesses for one winning
+level suffices, even when the upper endpoint depends on the state.
+
+The loop still evaluates the domain first. Lean checks that both
+views see the same ordered list within the proposed length bound,
+or both encounter a fault or gap. The proof uses the actual list
+when locating a deciding member. An empty range cannot supply one.
+
+### A range inside an earlier test
+
+In [levels](controls/levels.spock) each candidate threshold starts
+a second loop one level higher. The deciding candidate is enough
+only if computing **every** earlier interval is safe. Lean checks
+the endpoints in the restricted view. For a literal or a local,
+field or map read, it obtains a value and enclosing interval.
+For addition or subtraction it checks both operands and requires
+the enclosing result to fit the operation's width and signedness.
+
+This check runs at each operation. An intermediate underflow can
+survive even if later terms would cancel it. The `prove-cutoff`
+control makes the first candidate underflow while the second would
+succeed. The shorter bound is unavailable in that case.
+
+### The witness for a fault inside a loop
+
+A guard such as the one in [bands](controls/bands.spock) might
+require different workers to rule out each of several clearances.
+If the loop stops with a fault, must the proof also keep all
+those workers to rule out an earlier successful clearance?
+
+When Lean has proved totality in the smaller view, it suffices
+to keep the witnesses for the stopping test itself. In every
+related view keeping them, the test must agree with the original
+result at that member. Since it returns a Boolean in that view,
+the original result there cannot be a fault, gap or non-Boolean.
+The argument needs the witnesses even for this contradiction.
+It does not assume that arbitrary original environments are typed.
+The domain is still checked separately before any iteration.
+
+### Short-circuit tests
+
+For `c || e` to be true, keeping a witness for either true operand
+suffices if `c` returns a Boolean in every related view. If `c` was
+false and becomes true, the view stops early with the right answer.
+The same argument works for a false `c && e`. An expression checked
+under a guard still needs that guard to hold in the original state.
+
+Lean checks totality separately, including both arguments of equality
+and membership in a literal list. It leaves the costs of faults, gaps
+and the other Boolean result alone. The CLI recipe `prove-cutoff`
+checks both cases and an overflowing left operand that precedes a
+successful right operand.
+
 ### Maps indexed by a fixed enumeration
 
 A map keyed by the worker type loses the entries of workers omitted
@@ -436,7 +835,9 @@ from a view. A map keyed by a fixed enumeration keeps every key, in
 constructor order. Lean restricts each entry instead. A one-worker
 view takes the same entry at each fixed key, then takes that worker's
 view of the entry. Extending a view extends the existing entries and
-adds no keys to this map.
+adds no keys to this map. For replay, both the worker's view and
+the shared fields use one pass over the entries. Lean checks that
+mapping the values preserves the complete list of keys.
 
 The cutoff checker accepts total maps over constructors without
 payloads. It checks the initial list of keys against exactly those
@@ -447,6 +848,10 @@ in the source.
 
 The CLI recipe `prove-cutoff` varies the number of guards at two doors.
 It rejects a copy in which one guard's clearance lets another through.
+In the [office](controls/clerks.spock) control, seven desks give
+16,384 possible assignments for two workers. Replay keeps only the
+empty assignment. Withdrawing another worker's assignment instead
+of one's own leaves an occupied desk.
 
 ### Rebuilding a map over fixed keys
 
@@ -574,8 +979,25 @@ elements stays the same.
 
 In `controls/access.spock` a grant needs a request and an approval for
 the same user. Withdrawal removes that user from approvals and grants.
-The CLI recipe `prove-cutoff` checks this and a copy where the approval
-can belong to someone else.
+Adding or removing just the acting user leaves all retained memberships
+unchanged when that user is omitted. Lean checks that the left operand
+is the original field and the singleton names the actor. One user
+therefore suffices. The CLI recipe `prove-cutoff` also tries using
+another user's approval, changing the source field and intersecting
+instead of subtracting. Each breaks the invariant at two users.
+
+A singleton may also contain a message. If the constructor stores
+the acting worker in an atom field, every view of that message must
+include the actor. Lean looks up the constructor's row by tag and
+checks the field against the action's bindings. It checks the shape
+of the entire successor independently, including other fields of
+the message. This applies to `PreparedMsg` in `two_phase`.
+
+In [delivery](controls/delivery.spock), marking a recipient done
+also adds a notice with a priority flag and that recipient. A view
+omitting the recipient sees neither change. One recipient suffices
+for the proof. Sending the notice to an independently chosen
+recipient breaks the invariant with two.
 
 ### Testing sets of fixed values
 
@@ -656,6 +1078,35 @@ use ordinary views.
 The CLI recipe `prove-cutoff` checks a reservation system. Ignoring
 current owners permits a double booking. Disabling returns can leave
 everyone blocked after one reservation.
+
+### Equality of fixed sets
+
+For a set whose elements are flat and contain no workers, a view
+preserves all memberships. The evaluator compares the underlying
+lists, so the proof also needs strict order. Lean requires that
+order of literals, proves it for normalized sets and filters, and
+puts enumerated sets in the evaluator's order when constructing and
+extending a view. A raw list of expressions with no order guarantee
+qualifies only at length zero or one. This check concerns the set's
+elements. A worker can index a table of these sets.
+
+The `prove-cutoff` recipe checks [seals](controls/seals.spock). Each
+worker must collect every seal. Allowing another worker to use the
+completed set violates the invariant at two workers.
+
+### Equality of worker sets
+
+A view keeps the membership of each retained worker. For two equal
+sets the resulting lists are equal too, since the worker sets on both
+sides are in strictly increasing order. For unequal sets, one worker
+present in exactly one set witnesses the difference. Lean also checks
+the full population expression `{w for w: Worker}` against the population
+of each view. This argument applies to `==` and `!=` on worker sets.
+The existing evaluation checks still cover faults and gaps.
+
+The CLI recipe `prove-cutoff` checks [release](controls/roll.spock).
+A copy that lets some workers release before everyone confirms
+violates the invariant at two workers.
 
 ### Quantifying over a set of workers
 
@@ -923,7 +1374,7 @@ no other. The controls:
 - `controls/late.spock` fails with three atoms and with no fewer, and is refused at three;
 - `controls/stuck.spock` ends without a step, is refused for that, and its trace to the deadlock is replayed;
 - each source named above is refused for its own reason;
-- `two_phase_btm` is refused as published, without any one of the author's seven clauses, and without `terminating` (a state without a step);
+- symbolic preservation refuses published `two_phase_btm`, copies without any one of the author's seven clauses, and a copy without `terminating` (a state without a step);
 - without `require self.tm_state == Commit` in `rs` it is refused, and a trace to two different decisions is replayed;
 - a certificate of `tcommit` closes no other goal of it, and the one for `commit` does not close that goal without `can_commit()`;
 - `controls/some.spock` is refused by cutoff and proved by the other method;

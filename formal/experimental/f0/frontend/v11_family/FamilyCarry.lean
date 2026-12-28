@@ -134,10 +134,102 @@ theorem condition_iff {p ρ n env g a b want} :
     cases d <;> simp
   | fault | gap => simp [onBool]
 
+private abbrev Members := List Bit × List V
+
+private def members (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (e : Core) : Option Members :=
+  match sev p c n env e with
+  | .ok s => s.setOf c
+  | _ => none
+
+private def selected (ρ : Nat → V) (a : Members) := pickOf (a.1.map (Bit.inst ρ)) a.2
+
+private theorem members_ok {p c n env e ρ a} (sat : c.Sat ρ) (h : members p c n env e = some a) :
+    eval p n (insts ρ env) e = .ok (.list (selected ρ a)) ∧ Ascending a.2 := by
+  unfold members at h
+  split at h <;> try cases h
+  rename_i s ev
+  obtain ⟨gs, us⟩ := a
+  obtain ⟨v, asc⟩ := setOf_sound sat h
+  rw [insts_map, sev_ok sat ev, v]
+  exact ⟨rfl, asc⟩
+
+private def impliesBit (c : Cube) (a b : Bit) : Bool := a.le c b matches .ok true
+
+private theorem impliesBit_ok {c ρ a b} (sat : c.Sat ρ) (h : impliesBit c a b = true) :
+    a.inst ρ = true → b.inst ρ = true := by
+  have t := bitLe_tells (a := a) (b := b) sat
+  unfold impliesBit at h
+  split at h <;> try cases h
+  rename_i e
+  rw [e] at t
+  exact t.mp rfl
+
+/-- Each possible member of an input set needs a witness on either
+side of the output union. The side can differ for each member. -/
+private def staysIn (c : Cube) (a x y : Members) : Bool :=
+  a.2.all fun u =>
+    let g := bitOf u a.1 a.2
+    impliesBit c g (bitOf u x.1 x.2) || impliesBit c g (bitOf u y.1 y.2)
+
+private theorem staysIn_ok {c ρ} {a x y : Members} {u} (sat : c.Sat ρ)
+    (ha : Ascending a.2) (hx : Ascending x.2) (hy : Ascending y.2)
+    (h : staysIn c a x y = true) (mem : u ∈ selected ρ a) :
+    u ∈ selected ρ x ∨ u ∈ selected ρ y := by
+  have g := (bitOf_sound (ρ := ρ) (gs := a.1) ha).mp mem
+  rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp h u (pickOf_mem mem)) with l | r
+  · exact .inl ((bitOf_sound hx).mpr (impliesBit_ok sat l g))
+  · exact .inr ((bitOf_sound hy).mpr (impliesBit_ok sat r g))
+
+private def keepMember (p : Prog) (c : Cube) (old new : List Sv) :
+    Nat → Op → List Core → Bool → Bool
+  | n+1, .mem, [key, .op .union [a,b]], true =>
+    sameInput p c (n+1) old new key &&
+      match members p c n old a, members p c n old b, members p c n new a, members p c n new b with
+      | some l, some r, some x, some y => staysIn c l x y && staysIn c r x y
+      | _, _, _, _ => false
+  | _, _, _, _ => false
+
+private theorem union_read {p n env a b xs ys}
+    (ha : eval p n env a = .ok (.list xs)) (hb : eval p n env b = .ok (.list ys)) :
+    eval p (n+1) env (.op .union [a,b]) = .ok (.list (toSet (xs ++ ys))) := by
+  change (evals (eval p n env) [a,b]).bind (apply .union) = _
+  rw [evals, evals, ha, hb]
+  rfl
+
+private theorem keepMember_ok {p c n old new o es want ρ} (sat : c.Sat ρ)
+    (h : keepMember p c old new n o es want = true)
+    (pre : ReadsBool p ρ (n+1) old (.op o es) want) :
+    ReadsBool p ρ (n+1) new (.op o es) want := by
+  unfold keepMember at h
+  split at h <;> try cases h
+  rename_i n key a b
+  obtain ⟨keyEq, h⟩ := Bool.and_eq_true_iff.mp h
+  split at h <;> try cases h
+  rename_i l r x y hl hr hx hy
+  obtain ⟨left, right⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨el, al⟩ := members_ok sat hl
+  obtain ⟨er, ar⟩ := members_ok sat hr
+  obtain ⟨ex, ax⟩ := members_ok sat hx
+  obtain ⟨ey, ay⟩ := members_ok sat hy
+  change (evals (eval p (n+1) (insts ρ old)) [key, .op .union [a,b]]).bind (apply .mem) = _ at pre
+  change (evals (eval p (n+1) (insts ρ new)) [key, .op .union [a,b]]).bind (apply .mem) = _
+  rw [evals, evals, union_read el er, sameInput_ok sat keyEq] at pre
+  rw [evals, evals, union_read ex ey]
+  cases e : eval p (n+1) (insts ρ new) key <;> rw [e] at pre <;> try cases pre
+  rename_i u
+  have before : mem u (toSet (selected ρ l ++ selected ρ r)) = true := by
+    change SourceSem.Res.ok (V.bool (mem u (toSet (selected ρ l ++ selected ρ r)))) = .ok (.bool true) at pre
+    exact V.bool.inj (SourceSem.Res.ok.inj pre)
+  change SourceSem.Res.ok (V.bool (mem u (toSet (selected ρ x ++ selected ρ y)))) = _
+  have m := List.mem_append.mp (mem_toSet.mp (mem_iff.mp before))
+  have after := m.elim (staysIn_ok sat al ax ay left) (staysIn_ok sat ar ax ay right)
+  rw [mem_iff.mpr (mem_toSet.mpr (List.mem_append.mpr after))]
+
 /-- Each output element needs either a direct proof or a successful
 implication from a checked input element. -/
 def carry (p : Prog) (c : Cube) : Nat → List Sv → List Sv → Core → Bool → Bool
-  | n + 1, old, new, .op _ es, _ => es.all (sameInput p c n old new)
+  | n + 1, old, new, .op o es, want =>
+    es.all (sameInput p c n old new) || keepMember p c old new n o es want
   | n + 1, old, new, .ite g a b, want =>
     path p c n old new (carry p c n old new) g true a want &&
       path p c n old new (carry p c n old new) g false b want
@@ -158,7 +250,9 @@ theorem carry_ok {p : Prog} {c ρ} (sat : c.Sat ρ) :
     intro old new e want h pre
     cases e <;> try cases h
     case op o es =>
-      rw [carry] at h
+      rw [carry, Bool.or_eq_true] at h
+      rcases h with h | more
+      case inr => exact keepMember_ok sat more pre
       change (evals (eval p n (insts ρ old)) es).bind (apply o) = .ok (.bool want) at pre
       rw [inputs_ok sat h] at pre
       exact pre

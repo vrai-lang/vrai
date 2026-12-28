@@ -167,18 +167,61 @@ model m {
             return
 
     if group != "sets":
+        backup = SPECS / "two_phase_btm.spock"
+        projected = prove(backup, "three_rms", "RM", exit_code=15)
+        need(projected["scope"] == "every" and projected["status"] == "incomplete", projected)
+        need(projected["method"] == "cutoff-enumeration" and projected["omissions"] == ["fairness@6"], projected)
+        need(set(projected["checked"]) == {"fault freedom", "deadlock freedom", "State::consistency"}, projected)
+        result = projected["result"]
+        print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
+        need(result["detail"] == "cutoff-enumeration (bound=2)", projected)
+        need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, projected)
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "unguarded.spock"
+            text = backup.read_text()
+            condition = "require self.tm_state == Commit;"
+            need(text.count(condition) == 1, backup)
+            broken.write_text(text.replace(condition, "require true;"))
+            run = subprocess.run([binary, "check", broken, "--model", "three_rms", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+            need(report["outcome"]["name"] == "State::consistency" and report["trace"], report)
+            refused = prove(broken, "three_rms", "RM", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need("one-worker views do not suffice with 2 atoms" in refused["result"]["reason"], refused)
         stages = Path(__file__).resolve().parents[1] / "v11_family/controls/stages.spock"
         tickets = stages.with_name("tickets.spock")
         meeting = stages.with_name("meeting.spock")
         reservations = stages.with_name("seats.spock")
         gates = stages.with_name("gates.spock")
+
+        def pair_failure(source: Path, model: str, axis: str, invariant: str, guard: str, weakened: str,
+                         expected: str = "one-worker views do not suffice with 2 atoms") -> None:
+            with tempfile.TemporaryDirectory() as temp:
+                broken = Path(temp) / "unguarded.spock"
+                text = source.read_text()
+                need(text.count(guard) == 1, source)
+                broken.write_text(text.replace(guard, weakened).replace("{r1, r2, r3}", "{r1, r2}"))
+                run = subprocess.run([binary, "check", broken, "--model", model, "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+                need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
+                refused = prove(broken, model, axis, exit_code=15)
+                need(refused["scope"] == "every" and not refused["checked"], refused)
+                need(expected in refused["result"]["reason"], refused)
+
         for source, model, axis, anchor, invariant, guard, weakened, bound, *reason in (
             (SPECS / "two_phase.spock", "three_rms", "RM", "3", "consistent",
              " && all rm: RM { rm in self.tm_prepared }", "", 2),
             (stages, "queue", "Job", "2", "issued_first", "require j in self.issued;",
-             "require exists k: Job { k in self.issued };", 2),
+             "require exists k: Job { k in self.issued };", 1),
+            (stages.with_name("delivery.spock"), "delivery", "Recipient", "2", "recorded", "self.deliver(r)",
+             "any other: Recipient { Self { ..self, notices: self.notices | "
+             "{Delivered { priority: true, to: other }}, done: self.done.update(r, 1) } }", 1),
             (stages.with_name("permission.spock"), "hall", "Door", "2", "authorized", "require d in self.permitted;",
-             "require exists other: Door { other in self.permitted };", 2),
+             "require exists other: Door { other in self.permitted };", 1),
             (meeting, "council", "Desk", "3", "one_speaker",
              "require !exists other: Desk { other in self.reserved };", "", 3),
             (stages.with_name("relay.spock"), "relay", "Channel", "2", "certified",
@@ -187,13 +230,13 @@ model m {
              "require Base in colors;", "require Base in colors || exists j: Station { self.ready[j] && j != i };", 1),
             (stages.with_name("access.spock"), "access", "User", "2", "authorized",
              "require i in (self.requests & self.approvals);",
-             "require i in self.requests && exists j: User { j in self.approvals };", 2),
+             "require i in self.requests && exists j: User { j in self.approvals };", 1),
             (stages.with_name("badges.spock"), "badges", "Terminal", "2", "authorized",
              "require !self.issued[t].is_empty();", "require exists j: Terminal { !self.issued[j].is_empty() };", 1),
             (stages.with_name("kits.spock"), "kits", "Workshop", "2", "equipped",
              "require Hammer in self.kits[w];", "require exists j: Workshop { Hammer in self.kits[j] };", 1),
             (stages.with_name("bins.spock"), "bins", "Node", "2", "clear",
-             "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 2),
+             "require {self.bins[n] for n: Node}.flatten().is_empty();", "require exists n: Node { self.bins[n].is_empty() };", 1),
             (stages.with_name("leases.spock"), "leases", "Station", "2", "exclusive",
              "require self.requested[p] <= self.spare() & {Print};", "require self.requested[p] <= {Print};", 2),
             (reservations, "seats", "Person", "2", "exclusive",
@@ -203,8 +246,64 @@ model m {
             (tickets, "tickets", "Ticket", "2", "opened_first", "any t in self.opened {",
              "any t: Ticket { require exists u: Ticket { u in self.opened };", 2),
             (stages.with_name("screening.spock"), "screening", "Visitor", "2", "screened",
-             "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 2),
+             "require !(v in self.rejected);", "require exists u: Visitor { !(u in self.rejected) };", 1),
             (stages.with_name("admissions.spock"), "admissions", "Holder", "2", "scanned",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("stamps.spock"), "stamps", "Holder", "2", "scanned",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("snapshots.spock"), "snapshots", "Holder", "2", "current",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("ceilings.spock"), "ceilings", "Holder", "2", "respects_limit",
+             "require self.ceiling[j] >= 1;", "require self.ceiling[i] >= 1;", 3),
+            (stages.with_name("training.spock"), "training", "Worker", "2", "recorded",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("checkoffs.spock"), "checkoffs", "Worker", "2", "complete",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("passes.spock"), "issued", "Worker", "2", "issued",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("rosters.spock"), "rosters", "Worker", "2", "ready",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("tags.spock"), "tags", "Worker", "2", "unique",
+             "t.0 == k && t.1 == i", "t.0 == k", 4),
+            (stages.with_name("clerks.spock"), "clerks", "Worker", "2", "vacant",
+             "require i == j;", "require true;", 4),
+            # Two workers over seven fixed desks give 16,384 possible
+            # assignments. The replay keeps only the empty assignment.
+            (stages.with_name("clerks.spock"), "office", "Worker", "2", "cleared",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("ranks.spock"), "ranks", "Worker", "2", "clearance",
+             "require i == j;", "require true;", 5),
+            (stages.with_name("levels.spock"), "levels", "Worker", "2", "clearance",
+             "require i == j;", "require true;", 5),
+            # After adjournment, two speakers may coexist only in the
+            # second model. It needs pairs that retain the session field.
+            (stages.with_name("floor.spock"), "floor", "Candidate", "2", "one_speaker",
+             "if all d: Candidate", "if exists d: Candidate", 2),
+            (stages.with_name("floor.spock"), "discussion", "Candidate", "2", "one_speaker",
+             "if all d: Candidate", "if exists d: Candidate", 3),
+            (stages.with_name("election.spock"), "election", "Worker", "2", "unique",
+             "} else {\n            self", "} else {\n            Self { ..self, flags: self.flags.update(w, 1) }", 2),
+            (stages.with_name("election.spock"), "nomination", "Worker", "2", "unique",
+             "require all q: Worker", "require exists q: Worker", 2),
+            (stages.with_name("box_office.spock"), "box_office", "Customer", "2", "honored",
+             "require self.holder.is_empty();", "require self.waiting.is_empty();", 1),
+            (stages.with_name("poll.spock"), "poll", "Member", "2", "unanimous",
+             "require all m: Member { self.votes[m] == Yes };",
+             "require exists m: Member { self.votes[m] == Yes };", 2),
+            (stages.with_name("posters.spock"), "posters", "Artist", "2", "complete",
+             "require self.sealed[a];", "require exists other: Artist { self.sealed[other] };", 1),
+            (stages.with_name("assembly.spock"), "assembly", "Worker", "2", "complete",
+             "require self.arrived == {w for w: Worker};", "require !self.arrived.is_empty();", 2),
+            (stages.with_name("stations.spock"), "stations", "Station", "2", "aligned",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("registry.spock"), "registry", "Worker", "2", "complete",
+             "require self.ready == {w for w: Worker};", "require !self.ready.is_empty();", 1),
+            (stages.with_name("seals.spock"), "seals", "Worker", "2", "confirmed",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("roll.spock"), "release", "Worker", "2", "confirmed",
+             "require self.ready == {w for w: Worker};",
+             "require !self.ready.is_empty() && self.ready != {w for w: Worker};", 1),
+            (stages.with_name("bands.spock"), "bands", "Worker", "2", "returned",
              "require i == j;", "require true;", 3),
             (stages.with_name("doors.spock"), "doors", "Guard", "2", "cleared",
              "require self.open[d] && self.clearance[g];",
@@ -247,14 +346,14 @@ model m {
             (stages.with_name("relays.spock"), "relays", "Relay", "2", "agree",
              "sent: self.sent.update(i, true),", "sent: { j -> true for j: Relay },", 1),
             (stages.with_name("roster.spock"), "roster", "Worker", "2", "admission",
-             "require self.invited[w];", "require exists v: Worker { self.invited[v] };", 2),
+             "require self.invited[w];", "require exists v: Worker { self.invited[v] };", 1),
             (stages.with_name("parcels.spock"), "parcels", "Courier", "2", "collected_first",
-             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 2),
+             "require c in self.collected;", "require exists d: Courier { d in self.collected };", 1),
             (stages.with_name("readings.spock"), "readings", "Node", "2", "ready",
-             "require self.connected[n];", "require exists m: Node { self.connected[m] };", 2),
+             "require self.connected[n];", "require exists m: Node { self.connected[m] };", 1),
             (stages.with_name("shifts.spock"), "shifts", "Operator", "2", "qualified",
              "require i in self.trained && i in self.licensed;",
-             "require i in self.trained && exists j: Operator { j in self.licensed };", 2),
+             "require i in self.trained && exists j: Operator { j in self.licensed };", 1),
             (stages.with_name("handoff_leases.spock"), "leases", "Client", "2", "exclusive",
              "require r == w;", "require true;", 4),
             (stages.with_name("renewals.spock"), "renewals", "Client", "2", "exclusive",
@@ -271,6 +370,8 @@ model m {
              "require i == j;", "require true;", 3),
             (stages.with_name("voyages.spock"), "voyages", "Sailor", "2", "signed_by_captain",
              "require i == j;", "require true;", 4),
+            (stages.with_name("archives.spock"), "archives", "Article", "2", "available",
+             "require i == j;", "require true;", 3),
             (stages.with_name("notices.spock"), "notices", "Reader", "2", "announced",
              "require i == j;", "require true;", 3),
             (stages.with_name("captains.spock"), "captains", "Crew", "2", "qualified",
@@ -278,7 +379,26 @@ model m {
              "the grouped checks with stored atoms did not close"),
             (stages.with_name("manifests.spock"), "manifests", "Crate", "2", "labeled",
              "require self.label[i] == self.declared[i];",
-             "require exists j: Crate { self.label[j] == self.declared[j] };", 2),
+             "require exists j: Crate { self.label[j] == self.declared[j] };", 1),
+            (stages.with_name("duty.spock"), "duty", "Worker", "2", "trained_on_duty",
+             "require self.trained[i];", "require exists j: Worker { self.trained[j] };", 4,
+             "the grouped checks with stored atoms did not close"),
+            (stages.with_name("boarding.spock"), "boarding", "Passenger", "2", "ticketed",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("lines.spock"), "lines", "Line", "2", "registered",
+             "require i == j && i in", "require i in", 3),
+            (stages.with_name("displays.spock"), "displays", "Screen", "2", "current",
+             "require i == j && self.shown[i] != self.pending[i];",
+             "require self.shown[i] != self.pending[i];", 3),
+            (stages.with_name("heating.spock"), "heating", "Room", "2", "applied",
+             "require i == j && self.actual[i] != self.desired[i];",
+             "require self.actual[i] != self.desired[i];", 3),
+            (stages.with_name("records.spock"), "records", "Clerk", "2", "recorded",
+             "require i == j;", "require true;", 3),
+            (stages.with_name("issued_gates.spock"), "gates", "Gate", "2", "accounted",
+             "require g == h;", "require true;", 3),
+            (stages.with_name("lamps.spock"), "lamps", "Crossing", "2", "paired",
+             "require i == j;", "require true;", 3),
         ):
             row = prove(source, model, axis)
             need(row["scope"] == "every" and row["method"] == "cutoff-enumeration", row)
@@ -287,32 +407,92 @@ model m {
             need(not row["omissions"] and row["result"]["detail"] == f"cutoff-enumeration (bound={bound})", row)
             print(row["result"]["detail"], row["result"]["cpu_seconds"], "CPU s,", row["result"]["peak_mb"], "MB", flush=True)
             need(row["result"]["cpu_seconds"] <= 600 and row["result"]["peak_mb"] <= 8000, row)
+            pair_failure(source, model, axis, invariant, guard, weakened, *reason)
+        # Changing the source field or intersecting with the singleton can
+        # change the membership of a second user.
+        access = stages.with_name("access.spock")
+        pair_failure(access, "access", "User", "authorized",
+                     "grants: self.grants - {i}", "grants: self.requests - {i}")
+        pair_failure(access, "access", "User", "authorized",
+                     "approvals: self.approvals - {i}", "approvals: self.approvals & {i}")
+        # The worker filter needs fewer atoms for a bad transition than
+        # for the capacity test. A third signup must still be rejected.
+        signup = stages.with_name("signup.spock")
+        closed = prove(signup, "signup", "Worker")
+        need(closed["scope"] == "every" and not closed["omissions"], closed)
+        need(set(closed["checked"]) == {"fault freedom", "deadlock freedom", "State::capacity"}, closed)
+        need(closed["result"]["detail"] == "cutoff-enumeration (bound=3)", closed)
+        need(closed["result"]["cpu_seconds"] <= 600 and closed["result"]["peak_mb"] <= 8000, closed)
+        with tempfile.TemporaryDirectory() as temp:
+            opened = Path(temp) / "opened.spock"
+            opened.write_text(signup.read_text().replace("accepting: false", "accepting: true"))
+            run = subprocess.run([binary, "check", opened, "--model", "signup", "--json", "--no-cache"],
+                                 capture_output=True, text=True, timeout=60)
+            report = json.loads(run.stdout)
+            need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
+            need(report["outcome"]["name"] == "State::capacity" and len(report["trace"]) >= 4, report)
+            refused = prove(opened, "signup", "Worker", exit_code=15)
+            need(refused["scope"] == "every" and not refused["checked"], refused)
+            need("one-worker views do not suffice with 3 atoms" in refused["result"]["reason"], refused)
+        # A decisive right operand suffices for true disjunctions and
+        # false conjunctions, provided that the first test is total.
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "short.spock"
+            bands = stages.with_name("bands.spock").read_text()
+            band_guard = "exists k in 0..=self.ceiling { all w: Worker { self.level[w] < k } }"
+            need(bands.count(band_guard) == 1, bands)
+            for expr in (
+                "all w: Worker { self.level[w] == 1 } || exists w: Worker { self.level[w] == 0 }",
+                "!(exists w: Worker { self.level[w] in {0, 1} } && !exists w: Worker { self.level[w] == 0 })",
+            ):
+                source.write_text(bands.replace(band_guard, expr))
+                short = prove(source, "bands", "Worker")
+                need(short["result"]["detail"] == "cutoff-enumeration (bound=4)", short)
+                need(short["result"]["cpu_seconds"] <= 600 and short["result"]["peak_mb"] <= 8000, short)
+        # A second mark, the left operand before a successful right
+        # operand, and the first of two range bounds overflow.
+        for model, guard, bad, reason in (
+            ("checkoffs", "self.last[i] + 1 >= 0", "self.last[i] + 9223372036854775807 >= 0",
+             "a step that involves 1 atom"),
+            ("bands", band_guard,
+             "all w: Worker { self.level[w] + 9223372036854775807 + 1 <= 1 } || exists w: Worker { self.level[w] == 0 }",
+             "a step that involves 1 atom"),
+            ("levels", "k + 1", "k - 9223372036854775807 - 1 + 9223372036854775807 + 2",
+             "no fixed number of atoms decides a step"),
+        ):
             with tempfile.TemporaryDirectory() as temp:
-                broken = Path(temp) / "unguarded.spock"
-                text = source.read_text()
-                need(text.count(guard) == 1, source)
-                broken.write_text(text.replace(guard, weakened).replace("{r1, r2, r3}", "{r1, r2}"))
+                broken = Path(temp) / "overflow.spock"
+                text = stages.with_name(f"{model}.spock").read_text()
+                need(text.count(guard) == 1, text)
+                broken.write_text(text.replace(guard, bad))
                 run = subprocess.run([binary, "check", broken, "--model", model, "--json", "--no-cache"],
                                      capture_output=True, text=True, timeout=60)
-                report = json.loads(run.stdout)
-                need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
-                need(report["outcome"]["name"] == f"State::{invariant}" and report["trace"], report)
-                refused = prove(broken, model, axis, exit_code=15)
+                need(run.returncode == 150, (run.stdout, run.stderr))
+                error = json.loads(run.stdout)["outcome"]
+                need(error["kind"] == "error" and "integer overflow" in error["message"], error)
+                refused = prove(broken, model, "Worker", exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
-                expected = reason[0] if reason else "one-worker views do not suffice with 2 atoms"
-                need(expected in refused["result"]["reason"], refused)
-        # Outside the declared range, even a write that satisfies scanned must fail.
+                need(reason in refused["result"]["reason"], refused)
+        # A write outside the declared range fails even if the authored invariant holds.
         with tempfile.TemporaryDirectory() as temp:
             invalid = Path(temp) / "invalid.spock"
-            control = stages.with_name("admissions.spock").read_text()
-            for value in (-1, 3):
-                invalid.write_text(control.replace("update(i, 2)", f"update(i, {value})"))
-                run = subprocess.run([binary, "check", invalid, "--model", "admissions", "--json", "--no-cache"],
+            for model, field, write, bad in (
+                ("admissions", "level", "update(i, 2)", "update(i, -1)"),
+                ("admissions", "level", "update(i, 2)", "update(i, 3)"),
+                ("stamps", "stamps", "{(1, i)}", "{(-1, i)}"),
+                ("stamps", "stamps", "{(1, i)}", "{(2, i)}"),
+                ("snapshots", "snapshot", "type Level = 0..=1;", "type Level = -2..=1;"),
+                ("snapshots", "snapshot", "type Level = 0..=1;", "type Level = 0..=2;"),
+            ):
+                control = stages.with_name(f"{model}.spock").read_text()
+                need(control.count(write) == 1, model)
+                invalid.write_text(control.replace(write, bad))
+                run = subprocess.run([binary, "check", invalid, "--model", model, "--json", "--no-cache"],
                                      capture_output=True, text=True, timeout=60)
                 report = json.loads(run.stdout)
                 need(run.returncode == 1 and report["outcome"]["kind"] == "invariant", report)
-                need(report["outcome"]["name"].startswith("State.level: ") and report["trace"], report)
-                refused = prove(invalid, "admissions", "Holder", exit_code=15)
+                need(report["outcome"]["name"].startswith(f"State.{field}: ") and report["trace"], report)
+                refused = prove(invalid, model, "Holder", exit_code=15)
                 need(refused["scope"] == "every" and not refused["checked"], refused)
                 need("no fixed number of atoms decides a step" in refused["result"]["reason"], refused)
 
@@ -349,6 +529,31 @@ model m {
             need(len(witness["trace"][-1]["state"]["signed"]) == 1, witness)
             refused = prove(broken, "document", "Signer", exit_code=15)
             need(not refused["checked"] and "without a step" in refused["result"]["reason"], refused)
+        # Opposite votes are different tests. The second copy needs
+        # three separate witnesses to a deadlock, Yes, No and Pending.
+        poll = stages.with_name("poll.spock").read_text()
+        for size, edits in (
+            (2, [("!exists m: Member { self.votes[m] == No }", "!exists m: Member { self.votes[m] == Yes }")]),
+            (3, [("{east, west}", "{east, west, north}"),
+                 ("| Yes | No", "| Yes | No | Withdrawn"),
+                 ("== Yes } || exists m: Member { self.votes[m] == No",
+                  "!= Yes } || exists m: Member { self.votes[m] == Withdrawn"),
+                 ("require all m: Member { self.votes[m] == Yes };", "require all m: Member { self.votes[m] != Pending };"),
+                 ("Self { ..self, published: true }", "self")]),
+        ):
+            with tempfile.TemporaryDirectory() as temp:
+                blocked = Path(temp) / "blocked.spock"
+                text = poll
+                for old, new in edits:
+                    need(text.count(old) == 1, old)
+                    text = text.replace(old, new)
+                blocked.write_text(text)
+                run = subprocess.run([binary, "check", blocked, "--model", "poll", "--json", "--no-cache"],
+                                     capture_output=True, text=True, timeout=60)
+                report = json.loads(run.stdout)
+                need(run.returncode == 1 and report["outcome"]["kind"] == "deadlock" and report["trace"], report)
+                refused = prove(blocked, "poll", "Member", exit_code=15)
+                need(not refused["checked"] and f"without a step, seen on {size} atoms" in refused["result"]["reason"], refused)
         # A complete replay at size three cannot see this action. Closure
         # still has to hold with four distinct desks.
         with tempfile.TemporaryDirectory() as temp:
@@ -401,6 +606,7 @@ model m {
         for model, axis, guard, disabled in (
             ("renewals", "Client", request, "{ require r in self.pending; " + request + " }"),
             ("sessions", "Pilot", "require !self.active;", "require self.active;"),
+            ("displays", "Screen", "any m: Message {", "any m: Message { require false;"),
         ):
             with tempfile.TemporaryDirectory() as temp:
                 blocked = Path(temp) / "blocked.spock"
@@ -444,11 +650,12 @@ model m {
     need(set(votes["checked"]) == {"fault freedom", "State::inv"} and not votes["omissions"], votes)
     result = votes["result"]
     print(result["detail"], result["cpu_seconds"], "CPU s,", result["peak_mb"], "MB", flush=True)
-    need(result["detail"] == "cutoff-enumeration (bound=3)", votes)
+    need(result["detail"] == "cutoff-enumeration (bound=2)", votes)
     need(result["cpu_seconds"] <= 600 and result["peak_mb"] <= 8000, votes)
     live = prove(consensus, "live", "Value", exit_code=15)
     need(live["status"] == "incomplete" and live["checked"] == votes["checked"], live)
     need(live["omissions"] == ["properties@5", "fairness@6"], live)
+    need(live["result"]["detail"] == result["detail"], live)
 
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "choices.spock"
@@ -466,6 +673,12 @@ model m {
         need(report["outcome"]["name"] == "State::inv" and len(report["trace"][-1]["state"]["chosen"]) == 2, report)
         refused = prove(source, "three_values", "Value", exit_code=15)
         need(refused["scope"] == "every" and not refused["checked"], refused)
+
+        source.write_text(consensus.read_text().replace("self.chosen.is_empty()", "self.chosen.len() <= 0"))
+        zero = prove(source, "three_values", "Value")
+        need(zero["checked"] == votes["checked"] and not zero["omissions"], zero)
+        need(zero["result"]["detail"] == result["detail"], zero)
+        need(zero["result"]["cpu_seconds"] <= 600 and zero["result"]["peak_mb"] <= 8000, zero)
 
     def range_violation(source: Path, model: str, field: str, action: str = "State::next") -> dict:
         run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],

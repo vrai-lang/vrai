@@ -1,0 +1,36 @@
+// Each stamp pairs the level reached with the holder who reached it.
+type Holder;
+type Level = 0..=1;
+
+struct State {
+    stamps: Set<(Level, Holder)>,
+    admitted: Set<Holder>,
+}
+
+impl State {
+    action init() -> State {
+        State { stamps: {}, admitted: {} }
+    }
+
+    action next(self) -> State {
+        any i: Holder, j: Holder {
+            require i == j;
+            Self {
+                ..self,
+                stamps: self.stamps | {(1, i)},
+                admitted: self.admitted | {j},
+            }
+        }
+    }
+
+    fn scanned(self) -> Bool {
+        all h: Holder { (1, h) in self.stamps ==> h in self.admitted }
+    }
+}
+
+model stamps {
+    type Holder = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::scanned];
+}

@@ -1,0 +1,48 @@
+// Each update clears a desk by withdrawing the new assignment.
+type Worker;
+type Desk;
+
+struct State {
+    staff: Map<Desk, Set<Worker>>,
+}
+
+impl State {
+    action init() -> State {
+        State { staff: {d -> {} for d: Desk} }
+    }
+
+    action next(self) -> State {
+        any d: Desk, i: Worker, j: Worker {
+            require i == j;
+            Self { staff: self.staff.update(d, {i} - {j}) }
+        }
+    }
+
+    fn empty(self, d: Desk) -> Bool {
+        all i: Worker { !(i in self.staff[d]) }
+    }
+
+    fn vacant(self) -> Bool {
+        exists d: Desk { self.empty(d) }
+    }
+
+    fn cleared(self) -> Bool {
+        all d: Desk { self.empty(d) }
+    }
+}
+
+model clerks {
+    type Worker = {first, second};
+    type Desk = {north, south};
+    init = State::init;
+    next = State::next;
+    invariants = [State::vacant];
+}
+
+model office {
+    type Worker = {first, second};
+    type Desk = {north, south, east, west, inside, outside, lobby};
+    init = State::init;
+    next = State::next;
+    invariants = [State::cleared];
+}

@@ -1,0 +1,35 @@
+// Both lamps at a crossing must show the same indication.
+type Crossing;
+type Indication = | Stop | Caution | Go | FlashStop | FlashCaution | Dark
+
+struct State {
+    left: Map<Crossing, Indication>,
+    right: Map<Crossing, Indication>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            left: { i -> Stop for i: Crossing },
+            right: { i -> Stop for i: Crossing },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Crossing, j: Crossing, light: Indication {
+            require i == j;
+            State { left: self.left.update(i, light), right: self.right.update(j, light) }
+        }
+    }
+
+    fn paired(self) -> Bool {
+        all i: Crossing { self.left[i] == self.right[i] }
+    }
+}
+
+model lamps {
+    type Crossing = {north, south};
+    init = State::init;
+    next = State::next;
+    invariants = [State::paired];
+}

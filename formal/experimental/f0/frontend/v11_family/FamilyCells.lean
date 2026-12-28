@@ -120,7 +120,7 @@ theorem covers_selection : ∀ {vs ws}, ws ∈ subs vs → Covers Sv.inst (selec
 mutual
 def layout (k : Nat) : Sh → Layout Sv
   | .data [ss] => wrap (.con 0) (fields k ss)
-  | .set s => selection (orderedSet s (values k s))
+  | .set s => selection (setView s (values k s))
   | .table s => wrap .list (entries (layout k s) 0 k)
   | .keyed m s => wrap .list (entries (layout k s) 0 m)
   | s => ⟨[.fin (values k s)], Sv.cell⟩
@@ -152,7 +152,7 @@ theorem covers_layout (k : Nat) : ∀ s v, v ∈ values k s → Covers Sv.inst (
     exact covers_selection mem
   | .table s, _, m => covers_map (covers_layout k s) m
   | .keyed _ s, _, m => covers_map (covers_layout k s) m
-  | .covered _, _, m | .data [], _, m | .data (_ :: _ :: _), _, m | .bool, _, m | .range .., _, m | .atom, _, m => covers_cell m
+  | .ordered .., _, m | .covered _, _, m | .data [], _, m | .data (_ :: _ :: _), _, m | .bool, _, m | .range .., _, m | .atom, _, m => covers_cell m
 theorem covers_fields (k : Nat) : ∀ ss ws, ws ∈ valuesAll k ss → Covers insts (fields k ss) ws
   | [], ws, m => by
     obtain rfl : ws = [] := List.mem_singleton.mp m
@@ -168,12 +168,14 @@ end
 A direct reference cannot be projected away. Count the places that can
 hold one, then retain the actual occupants along with the step witnesses.
 A sum uses only one constructor. Fields of a record can all be occupied.
-Maps with a varying number of rows still need a view of every row. -/
+A fixed map can occupy all its entries simultaneously. A map with a
+varying number of rows still needs a view of every retained row. -/
 
 mutual
 def slots : Sh → Option Nat
   | .atom => some 1
   | .data rs => slotsAt rs
+  | .keyed m s => (slots s).map (m * ·)
   | s => if s.whole then some 0 else none
 def slotsAt : List (List Sh) → Option Nat
   | [] => some 0
@@ -201,6 +203,19 @@ theorem Saved.both {N a b} {p q r : List Nat → Prop} (x : Saved N a p) (y : Sa
     fun i h => (List.mem_append.mp h).elim (tx i) (ty i), fun is W sub => ?_⟩
   exact f is (hx is W fun i h => sub i (List.mem_append_left _ h))
     (hy is W fun i h => sub i (List.mem_append_right _ h))
+
+theorem Saved.all {N n} {P : Nat → List Nat → Prop} (m : Nat)
+    (h : ∀ j, j < m → Saved N n (P j)) :
+    Saved N (m * n) (fun is => ∀ j, j < m → P j is) := by
+  induction m with
+  | zero => exact ⟨[], Nat.zero_le _, by simp, fun _ _ _ _ hj => by omega⟩
+  | succ m ih =>
+    rw [Nat.succ_mul]
+    refine (ih fun j hj => h j (by omega)).both (h m (Nat.lt_succ_self _)) ?_
+    intro is early last j hj
+    rcases Nat.eq_or_lt_of_le (Nat.le_of_lt_succ hj) with rfl | lt
+    · exact last
+    · exact early j lt
 
 private theorem whole_saved {N n} {s : Sh} {v w}
     (h : (if s.whole then some 0 else none) = some n) (r : Rel N (List.range N) s v w) :
@@ -230,8 +245,16 @@ theorem saved {N} : ∀ {s : Sh} {n v w}, slots s = some n → Rel N (List.range
     refine ⟨⟨t, vs, vs, rfl, rfl, fits⟩, keep.more (Nat.le_refl _) ?_⟩
     rintro is ⟨us, m, rel⟩
     exact ⟨.con t us, by simpa only [values, Nat.zero_add] using m, t, vs, us, rfl, rfl, rel⟩
+  | .keyed m s, _, _, _, h, r => by
+    obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨f, g, rfl, _, row⟩ := r
+    have each := fun j hj => saved (s := s) hn (row j hj)
+    refine ⟨⟨f, f, rfl, rfl, fun j hj => (each j hj).1⟩, ?_⟩
+    have all := Saved.all (P := fun j is => ∃ u, u ∈ values is.length s ∧ Rel N is s (f j) u)
+      m fun j hj => (each j hj).2
+    exact all.more (Nat.le_refl _) fun _ keep => viewKeyed keep
   | .bool, _, _, _, h, r | .range .., _, _, _, h, r | .set _, _, _, _, h, r | .table _, _, _, _, h, r
-  | .covered _, _, _, _, h, r | .keyed _ _, _, _, _, h, r => whole_saved h r
+  | .ordered .., _, _, _, h, r | .covered _, _, _, _, h, r => whole_saved h r
 theorem savedAt {N} : ∀ {rs : List (List Sh)} {n t a vs ws}, slotsAt rs = some n →
     RelAt N (List.range N) rs t vs ws → RelAt N (List.range N) rs t vs vs ∧
       Saved N n (fun is => ∃ us, V.con (a + t) us ∈ valuesAt is.length a rs ∧ RelAt N is rs t vs us)

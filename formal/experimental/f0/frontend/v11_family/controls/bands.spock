@@ -1,0 +1,40 @@
+// A worker checks out a badge below an available clearance.
+type Worker;
+type Level = 0..=1;
+
+struct State {
+    level: Map<Worker, Level>,
+    ceiling: Level,
+}
+
+impl State {
+    action init() -> State {
+        State { level: {i -> 0 for i: Worker}, ceiling: 1 }
+    }
+
+    action issue(self, i: Worker, j: Worker) -> State {
+        require i == j;
+        require exists k in 0..=self.ceiling { all w: Worker { self.level[w] < k } };
+        Self { ..self, level: self.level.update(i, 1).update(j, 0) }
+    }
+
+    action next(self) -> State {
+        any i: Worker, j: Worker {
+            any {
+                Self { ..self, level: self.level.update(i, 0) },
+                self.issue(i, j),
+            }
+        }
+    }
+
+    fn returned(self) -> Bool {
+        all i: Worker { self.level[i] == 0 }
+    }
+}
+
+model bands {
+    type Worker = {first, second};
+    init = State::init;
+    next = State::next;
+    invariants = [State::returned];
+}
