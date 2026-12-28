@@ -204,10 +204,25 @@ LIBRARIES = {
     "eventlib.spock": "type Event = | Full | Empty;\nimpl Event { fn make() -> Event { Event::Empty } }\n",
     "speclib.spock": "spec fn one() -> Int { 1 }\nfn two() -> Int { one() }\n",
     "nolib.spock": "fn one() -> Int { 1 }\nimpl Nope { fn f() -> Int { 1 } }\n",
+    "marklib.spock": "fn mark() -> Int { 0 }\n",
+    "doorlib.spock": "type Door = | A | B;\n",
 }
+# A generic function beside an import takes a source to the linker of the files with generic functions.
+SAME = "fn same<T>(x: T) -> T { x }\n"
 # Sources that Spock takes and the reader does not. No verdict, so none is wrong.
+CASES += [
+    # With arguments, `Self` is neither the receiver nor an alias of that name.
+    case("self with an argument", "type Self<T> = Option<T>;\nstruct F { x: Int }\n"
+         "impl F { fn f(self) -> Self<Int> { None } }", ok="F { x: 1 }.f().is_none()"),
+    case("linked, self before a member", "use marklib;\n" + SAME + "type Self = | Tag(Int) | Other;",
+         ok="Self::Tag(same(1)) == Self::Tag(2)", more="    fn Tag(x: Int) -> Bool { true }\n"),
+    case("linked, alias before a member", "use marklib;\n" + SAME + "type Color = | Red(Int) | Blue;\n"
+         "type Hue = Color;\nimpl Color { fn Red(x: Int) -> Bool { true } }", ok="Hue::Red(same(1)) == Hue::Red(2)"),
+    case("linked, an imported type as Self", "use doorlib::{Door as Self};\n" + SAME, ok="S::take(S { n: same(0) })",
+         more="    fn take(x: Self) -> Bool { true }\n"),
+]
 REFUSED = {"impl, generic struct", "impl, option", "impl, set", "impl, option as self", "spec, generic in an invariant",
-           "spec, local of that name"}
+           "spec, local of that name", "linked, self before a member", "linked, alias before a member"}
 VERDICTS = {"ok": "verified-full", "invariant": "refuted", "error": "unverified"}
 
 
@@ -234,7 +249,7 @@ def trait_refusals(exercise: Exercise) -> None:
     assert not wrong, wrong
     # Without this, an engine that rejects everything would agree with a reader that does.
     kinds = Counter(kind for _, kind, _ in rows)
-    assert kinds == {"ok": 39, "error": 79, "invariant": 2}, kinds
+    assert kinds == {"ok": 39, "error": 81, "invariant": 4}, kinds
 
     # Spock's dump has no law model for a file that it rejects, so name the model for the reader by hand.
     for bad in ["fn dead(x: any Join) -> Int { 0 }", "model other { type Join = Bool; }"]:

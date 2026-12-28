@@ -129,10 +129,13 @@ def Env.owner (s : Env) : Nat → String → String
     | none => x
 
 /-- What stands behind the name of a type or an effect: an operation or a method, which keeps its name, or a
-constructor of the type. -/
+constructor of the type. An alias has only the constructors, so a name that its type also has a method of is
+refused behind it. -/
 def Env.member (s : Env) (target : String) (m : Ident) : Check Ident := do
   let owner := s.owner (s.aliases.length + 1) target
-  if s.members.contains (owner, m.text) then return m
+  if s.members.contains (owner, m.text) then
+    ensure (owner == target) ("ambiguous member " ++ m.text)
+    return m
   let some c := s.ctors.find? (fun c => c.owner == some owner && c.key == m.text)
     | throw ("unresolved member " ++ m.text)
   return { m with text := ← s.flat c.target }
@@ -162,6 +165,8 @@ def Env.type (s : Env) (p : Path) : Check Path := do
     if s.params.contains x.text then return p
     if x.text == "Self" then
       ensure (s.receiver.isSome || s.inTrait) "unbound Self"
+      -- Spock takes a `Self` that the file imports to be the imported type.
+      ensure (!s.scope.imports.any (·.opened.any (·.key == x.text))) "ambiguous type Self"
       return p
     if s.builtin builtinTypes x.text then return p
   s.path (fun a => a.kind == .ty && !s.isTrait a.target) p
@@ -184,10 +189,9 @@ def Env.value (s : Env) (p : Path) : Check Path := do
     if s.locals.contains x.text then return p
     if let some c ← s.ctor? x then return { p with segments := [c] }
     if s.builtin values x.text then return p
-  | [x, m] =>
-    if x.text == "Self" then
-      let some owner := s.receiver | throw "unbound Self"
-      return { p with segments := [x, ← s.member owner m] }
+  | [x, _] =>
+    -- Before a member `Self` is a type of that name and never the receiver. This linker does not tell them apart.
+    if x.text == "Self" then throw "Self before member"
     if s.params.contains x.text || s.builtin builtinTypes x.text then return p
   | _ => pure ()
   s.path (fun a => a.kind == .const || a.kind == .ctor || a.kind == .fn) p
