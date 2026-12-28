@@ -1171,8 +1171,9 @@ name that its type also has a method of.
 
 Spock takes a renamed import back to its declared name before it looks for
 a constructor. In `use a::{Red as Blue}`, `Blue` is `a::Red`, also where
-the expected type has its own `Blue`. The experimental linkers refuse such
-an import if any file has a constructor with the declared name, and one
+the expected type has its own `Blue`, and in `use a::{foo as Red}`, `Red` is
+`a::foo`, not a constructor `Red`. The experimental linkers refuse a renamed
+import if any file has a constructor with the declared or new name, and one
 whose new name Spock reads itself. On a value that is no variant, a bare
 name in a match arm is a new variable, and a local that holds no function
 does not hide the function of its name in a call. Where an imported

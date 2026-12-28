@@ -60,9 +60,26 @@ fn arm(k: Kept) -> Bool { match k { Kept { red } => true, _ => false } }
 use lib::{Letter};
 fn arm(c: Letter) -> Bool { match c { other => true, _ => false } }
 """, ["arm(Letter::low)", "!arm(Letter::high)"]),
+    "renamed_to_upper": ({"a": "type foo = Int;\n", "c": COLOR}, """use a::{foo as Red};
+use c::{Color};
+fn arm(x: Color) -> Bool { match x { Red => true, _ => false } }
+""", ["arm(Color::Red)", "arm(Color::Blue)"]),
+    "renamed_to_lower": ({"a": "type foo = Int;\n", "c": LETTER}, """use a::{foo as low};
+use c::{Letter};
+fn arm(x: Letter) -> Bool { match x { low => true, _ => false } }
+""", ["arm(Letter::low)", "arm(Letter::high)"]),
     "renamed_result": ({"lib": FAILS}, """use lib::{f as Ok};
 fn test() -> Bool { let Ok = 1 + 1; let r: Result<Int, Int> = Ok(Ok); r.is_ok() }
 """, ["!test()"]),
+    # A shorthand ghost field `#low` beside a selectively imported variant with constructor `low`.
+    "ghost_ctor_match": ({"lib": LETTER}, """use lib::{Letter};
+struct Pair { #low: Letter, n: Int }
+fn arm(p: Pair) -> Bool { match p { Pair { #low, n } => n == 1, _ => false } }
+""", ["arm(Pair { #low: Letter::low, n: 1 })", "!arm(Pair { #low: Letter::high, n: 1 })"]),
+    "ghost_ctor_guarded": ({"lib": LETTER}, """use lib::{Letter};
+struct Pair { #low: Letter, n: Int }
+fn arm(p: Pair) -> Bool { match p { Pair { #low, n } if n == 1 => true, _ => false } }
+""", ["arm(Pair { #low: Letter::low, n: 1 })", "!arm(Pair { #low: Letter::high, n: 1 })"]),
     # A field without a pattern is a pattern of that name.
     "field": ({"lib": LETTER + "type Box = | Full { low: Letter }\n"}, """use lib::*;
 fn arm(b: Box) -> Bool { match b { Full { low } => true, _ => false } }
@@ -140,6 +157,8 @@ def import_refusals(exercise: Exercise) -> None:
         for route in ROUTES:
             source = both.place(f"refused_{name}_{route}", files, entry(before, predicates, route))
             both.expect(f"refused/{name}/{route}", source, "fails", "invariant", "unverified")
+            if name in ("renamed_to_upper", "renamed_to_lower", "ghost_ctor_match", "ghost_ctor_guarded"):
+                both.expect(f"refused/{name}/{route}", source, "holds", "ok", "unverified")
     for name, (files, before, predicates) in READ.items():
         for route in ROUTES:
             source = both.place(f"read_{name}_{route}", files, entry(before, predicates, route))
@@ -158,18 +177,26 @@ def import_refusals(exercise: Exercise) -> None:
         source = both.place(f"ghost_{route}", files, entry(before, predicates, route))
         both.expect(f"ghost/{route}", source, "holds", "ok", verdicts[0])
         both.expect(f"ghost/{route}", source, "fails", "invariant", verdicts[1])
-    # Outside an `impl`, `Self` is rejected by Spock even if the file declares `type Self`.
-    self_outside_files = {"lib": "struct Door { ok: Bool }\ntype Self = Door;\nfn mk() -> Self { Door { ok: true } }\n"}
-    for route in ROUTES:
-        source = both.place(f"self_outside_{route}", self_outside_files, entry("use lib;\n", ["lib::mk().ok"], route))
-        both.expect(f"self_outside/{route}", source, "holds", "refused", "unverified")
+    # Invalid sources that ordinary Spock rejects and every linker must refuse.
+    spock_refused = {
+        "self_outside": ({"lib": "struct Door { ok: Bool }\ntype Self = Door;\nfn mk() -> Self { Door { ok: true } }\n"},
+                         "use lib;\n", ["lib::mk().ok"]),
+        "renamed_to_ctor_expr": ({"a": "type foo = Int;\n", "c": COLOR},
+                                 "use a::{foo as Red};\nuse c::{Color};\nfn held() -> Color { Red }\n",
+                                 ["held() == Color::Red"]),
+    }
+    for name, (files, before, predicates) in spock_refused.items():
+        for route in ROUTES:
+            source = both.place(f"{name}_{route}", files, entry(before, predicates, route))
+            both.expect(f"{name}/{route}", source, "holds", "refused", "unverified")
     for kind, name, verdicts in (("refused", "low", ("unverified", "unverified")),
                                  ("read", "m", ("verified-full", "refuted"))):
         source = both.place(f"{kind}_random", {"lib": LETTER}, RANDOM.replace("NAME", name))
         both.expect(f"{kind}/random", source, "holds", "ok", verdicts[0])
         both.expect(f"{kind}/random", source, "fails", "invariant", verdicts[1])
     # Past the states that the engine explores first, so a proof would be the only answer.
-    for name in ("arm", "renamed_swap", "renamed_lowercase", "field", "self_renamed", "alias_member", "callee"):
+    for name in ("arm", "renamed_swap", "renamed_lowercase", "renamed_to_upper", "field", "self_renamed",
+                 "alias_member", "callee"):
         files, before, predicates = REFUSED[name]
         both.late(name, files, before, "(" + " && ".join(predicates) + ")")
     both.finish()

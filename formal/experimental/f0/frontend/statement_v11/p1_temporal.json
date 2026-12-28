@@ -126,7 +126,7 @@
   },
   "formal/experimental/f0/frontend/modules/ModuleScope.lean": {
    "group": "reused-P0",
-   "sha256": "54d496f9fb4eb983dddca56eb286f612a10f44ae19e7ea622e006dc0556109e3"
+   "sha256": "c86cea673e0ab82213288e2c4c303e2ab0454a4ebccc5dae8f38e04136717f03"
   },
   "formal/experimental/f0/frontend/modules/ModuleWalk.lean": {
    "group": "reused-P0",

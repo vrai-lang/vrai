@@ -44,10 +44,10 @@ Spock goes by something else than the name as written, the new name could be
 another declaration. All three linkers (this one, `V11Link` and
 `V11LinkImports`) then refuse the source:
 
-- an import with another name (`Red as Blue`), if any file has a constructor
-  with the declared name, or if the new name is one that Spock reads itself,
-  such as `Self` or `Ok`. Spock takes the name back to the declared one before
-  it looks for a constructor. Other renamed imports are read.
+- an import with another name (`Red as Blue` or `foo as Red`), if any file has
+  a constructor with the declared or new name, or if the new name is one that
+  Spock reads itself, such as `Self` or `Ok`. Spock takes the name back to the
+  declared one before it looks for a constructor. Other renamed imports are read.
 - a bare name in a match arm, a field shorthand or `Some(x)`, if an imported
   type has a constructor `x` and the matched type is not known to have it, or
   not known to lack it. On an integer, `x` is a new variable. The elaborator

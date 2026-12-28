@@ -248,9 +248,9 @@ def Env.pattern (s : Env) (binding : Bool) : Nat → Pattern → Check (Pattern 
     | .named p fs rest =>
       let rs ← fs.mapM fun (x, q) => match q with
         | none => do
-          fresh x
-          -- A ghost field `#g` binds `g`, which this walk does not see. A declaration `g` would take its place.
+          -- A ghost field `#g` binds `g`, which this walk does not see. A constructor or declaration `g` would take its place.
           let name := bare x.text
+          fresh { x with text := name }
           ensure (name == x.text || (!s.held.contains name && (s.locals.contains name || (s.scope.declared name).isEmpty)))
             ("ambiguous name " ++ name)
           pure ((x, none), [x.text])

@@ -139,12 +139,13 @@ def reserved : List String :=
    "leads_to", "weakly_fair", "strongly_fair"]
 
 /-- Spock takes a renamed import back to its declared name, and only then looks for a constructor. A linker goes
-by the new name. The two can differ if a constructor has the declared name, whatever is imported, and if the new
-name is reserved. Such an import is refused. -/
+by the new name. The two can differ if a constructor has the declared or new name, whatever is imported, and if the
+new name is reserved. Such an import is refused. -/
 def renamed (units : List UnitInfo) (s : Symbol) (alias : Option Ident) : Check Symbol := do
   let some x := alias | return s
   require (x.text == s.key || !(reserved.contains x.text ||
-    units.any (·.symbols.any fun c => c.kind == .ctor && c.key == s.key))) ("renamed import " ++ x.text)
+    units.any (·.symbols.any fun c => c.kind == .ctor && (c.key == s.key || c.key == x.text))))
+    ("renamed import " ++ x.text)
   return { s with key := x.text }
 
 structure Edge where
