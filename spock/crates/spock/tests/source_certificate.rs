@@ -150,6 +150,17 @@ fn finite_memory_stop_respects_the_tighter_source_limit() {
 /// reasons tell is which of the two ended the run. Gives the output and what the checker left in `dir`.
 #[cfg(all(unix, feature = "experimental-source-certificate"))]
 fn with_checker(dir: &std::path::Path, program: &str, limits: &[&str]) -> std::process::Child {
+    checker_command(dir, program)
+        .args(["check", "spock/specs/lost_update.spock", "--model", "one_proc"])
+        .arg("--experimental-source-certificate")
+        .args(limits)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn checker_command(dir: &std::path::Path, program: &str) -> Command {
     use std::os::unix::fs::PermissionsExt;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -160,16 +171,154 @@ fn with_checker(dir: &std::path::Path, program: &str, limits: &[&str]) -> std::p
         format!("#!/bin/sh\nPATH='{path}'\ncd '{0}'\nexec python3 checker.py\n", dir.display());
     std::fs::write(bin.join("python3"), script).unwrap();
     std::fs::set_permissions(bin.join("python3"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_spock"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_spock"));
+    command
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."))
-        .args(["check", "spock/specs/lost_update.spock", "--model", "one_proc"])
-        .arg("--experimental-source-certificate")
-        .args(limits)
         .env("PATH", format!("{}:{path}", bin.display()))
-        .env("TMPDIR", dir.join("tmp"))
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap()
+        .env("TMPDIR", dir.join("tmp"));
+    command
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+mod source_certificate_receipts {
+    // Only the external checker is substituted. Bind a fixed claim to the actual request,
+    // even when the engine declined to propose it.
+    const CHECKER: &str = r#"
+import hashlib, json, os, pathlib, sys
+data = sys.stdin.buffer.read()
+pathlib.Path("request").write_bytes(data)
+receipt = dict(request=hashlib.sha256(data).hexdigest())
+if os.environ["CLAIM"] == "excluded":
+    key = os.environ["FILTER"]
+    proof = dict(constraints=[[key, 2]], invariant=0, trace=[dict(n=i) for i in range(3)])
+    receipt.update(statement="ExcludedStatementV11.Claim", excluded_successor=proof)
+    reply = dict(status="refuted-at-excluded-successor", engine="finite", states=3,
+                 scope=dict(omitted=[], pending=[], constraints=proof["constraints"]),
+                 failure=dict(excludedInvariant=dict(index=0)), excluded_successor=proof)
+else:
+    proof = dict(property=dict(position=3, index=0), bound="unbounded", strong=[False],
+                 settings=[["fairness", 2], ["properties", 3]], holds=True)
+    receipt.update(statement="FairReachStatementV11.Claim", fair_reach=proof)
+    reply = dict(status="verified-full", engine="induction", fair_reach=proof)
+print(json.dumps(dict(reply, receipt=receipt, semantics="v1.1")))
+"#;
+
+    const STATE: &str = "struct State { n: Int }
+        impl State {
+            action init() -> State { State { n: 0 } }
+            action step(self) -> State { if self.n < 2 { State { n: self.n + 1 } } else { self } }
+            action next(self) -> State { self.step() }
+            action fault(self) -> State {
+                if self.n == 0 { self.step() }
+                else { any { self.step(), State { n: 1 / (self.n - 1) } } }
+            }
+            action decode(self, line: Int) -> State { self.step() }
+            fn inside(self) -> Bool { self.n <= 1 }
+            fn limit(self) -> Bool { self.n < 2 }
+            fn allowed(self, next: State) -> Bool { next.n < 2 }
+            fn admitted(self) -> Bool { self.n <= 2 }
+            fn at1(self) -> Bool { self.n == 1 }
+            fn reach() -> Temporal { possibly_fair(State::at1) }
+        }";
+    const EXCLUDED: &str =
+        "next = State::next; constraints = [State::limit]; invariants = [State::inside];";
+    const FAIR: &str =
+        "next = State::next; fairness = [weakly_fair(State::step)]; properties = [State::reach];";
+
+    fn check(prefix: &str, settings: &str, code: i32, status: &str) -> serde_json::Value {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("receipt.spock");
+        let source = format!("{prefix}{STATE} model m {{ init = State::init; {settings} }}");
+        std::fs::write(&file, source).unwrap();
+        let output = super::checker_command(dir.path(), CHECKER)
+            .env("CLAIM", if settings.contains("fairness") { "fair" } else { "excluded" })
+            .env(
+                "FILTER",
+                if settings.contains("step_constraints") {
+                    "step_constraints"
+                } else {
+                    "constraints"
+                },
+            )
+            .arg("check")
+            .arg(file)
+            .args(["--model", "m", "--experimental-source-certificate"])
+            .output()
+            .unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result = &record["result"];
+        assert_eq!(output.status.code(), Some(code), "{settings}: {result}");
+        assert_eq!(result["status"], status, "{settings}: {result}");
+        if code == 15 {
+            assert!(result["reason"].as_str().unwrap().contains("drift"), "{result}");
+        }
+        serde_json::from_slice(&std::fs::read(dir.path().join("request")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn excluded_edges_can_fail_either_kind_of_constraint() {
+        let request = check("", EXCLUDED, 1, "refuted-at-excluded-successor");
+        assert_eq!(request["engine"]["excluded_invariant"], 0);
+        check(
+            "",
+            &EXCLUDED.replace("constraints = [State::limit]", "step_constraints = State::allowed"),
+            1,
+            "refuted-at-excluded-successor",
+        );
+    }
+
+    #[test]
+    fn admitted_violation() {
+        let request = check("", &EXCLUDED.replace("limit", "admitted"), 15, "unverified");
+        assert!(request["engine"].get("excluded_invariant").is_none());
+    }
+
+    #[test]
+    fn fault_sibling() {
+        let request = check("", &EXCLUDED.replace("State::next", "State::fault"), 15, "unverified");
+        assert!(request["engine"].get("excluded_invariant").is_none());
+    }
+
+    #[test]
+    fn excluded_cannot_drop_an_explicit_expectation() {
+        for expect in ["ok", "invariant(State::inside)"] {
+            check("", &format!("{EXCLUDED} expect = {expect};"), 15, "unverified");
+        }
+    }
+
+    #[test]
+    fn full_claims_cannot_drop_trace_settings() {
+        let request = check("", FAIR, 0, "verified-full");
+        assert_eq!(request["fair_reach"]["property"]["position"], 3);
+        for base in [FAIR, EXCLUDED] {
+            for extra in [
+                "log = State::decode;",
+                "inputs = [State::step];",
+                "inputs = [State::step]; environment = [];",
+                "hidden = [];",
+            ] {
+                let request = check("", &format!("{base} {extra}"), 15, "unverified");
+                assert!(request.get("fair_reach").is_none(), "{base} {extra}");
+            }
+        }
+    }
+
+    #[test]
+    fn single_file_constants_leave_settings_in_place() {
+        let prefix = "const LIMIT: Int = 1; ";
+        check(prefix, FAIR, 0, "verified-full");
+        check(prefix, EXCLUDED, 1, "refuted-at-excluded-successor");
+    }
+
+    #[test]
+    fn bare_constraint_is_one_occurrence() {
+        check(
+            "",
+            &EXCLUDED.replace("[State::limit]", "State::limit"),
+            1,
+            "refuted-at-excluded-successor",
+        );
+    }
 }
 
 /// The result, after a look that no process of the checker is left and no temporary file.

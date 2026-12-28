@@ -34,21 +34,42 @@ fn expr(value: &Value) -> Option<Vec<String>> {
     path(&value["kind"]["Path"])
 }
 
-pub(super) fn constraints(graph: &Value, m: &spock_ir::Model) -> Option<Vec<(String, usize)>> {
-    let slots = slots(graph["files"].as_array()?, &m.name)?;
+/// Settings read by the state checker itself. Each statement must account
+/// for the rest, even when lowering erases a declaration such as expect = ok.
+pub(super) fn state_entry(entry: &Value) -> bool {
+    matches!(
+        entry_key(entry),
+        Some(
+            ("Const" | "Atoms" | "Type", _)
+                | ("Set", "init" | "next" | "assumptions" | "invariants" | "deadlock" | "terminal")
+        )
+    )
+}
+
+pub(super) fn constraints(slots: &[&Value], m: &spock_ir::Model) -> Option<Vec<(String, usize)>> {
     let setting = |key: &str| slots.iter().position(|e| e["Set"]["key"]["text"] == key);
     let value = |i: usize| Some(&slots.get(i)?["Set"]["value"]);
     let mut constraints = Vec::new();
     for (key, count) in
         [("constraints", m.constraints.len()), ("step_constraints", m.step_constraints.len())]
     {
-        if count > 0 {
-            let i = setting(key)?;
-            if sequence(value(i)?)?.len() != count {
+        let Some(i) = setting(key) else {
+            if count != 0 {
                 return None;
             }
-            constraints.extend(std::iter::repeat_n((key.to_owned(), i), count));
+            continue;
+        };
+        // V11Constrain.listed accepts a bare path as a singleton, never an empty list.
+        let v = value(i)?;
+        let len = match sequence(v) {
+            Some(xs) => xs.len(),
+            None if expr(v).is_some() => 1,
+            None => return None,
+        };
+        if len == 0 || len != count {
+            return None;
         }
+        constraints.extend(std::iter::repeat_n((key.to_owned(), i), count));
     }
     constraints.sort_by_key(|s| s.1);
     Some(constraints)
@@ -104,13 +125,18 @@ pub(super) fn slots<'a>(files: &'a [Value], name: &str) -> Option<Vec<&'a Value>
         current = entries(file, "Model", current["base"]["text"].as_str()?)?;
     }
     let mut result = Vec::new();
-    for f in files {
-        for item in f["ast"]["items"].as_array()? {
-            if !item["Const"]["value"].is_null() {
-                result.push(item);
-            }
-            if let Some(givens) = item["Use"]["givens"].as_array() {
-                result.extend(givens.iter().filter(|g| g.get("Const").is_some()));
+    // Frontend.Integrated.modules bypasses linking for an ordinary single unit.
+    // A local spec also invokes ModuleResolve, which prepends its bindings.
+    let items = file["ast"]["items"].as_array()?;
+    if files.len() > 1 || items.iter().any(|i| i.get("Spec").is_some() || i.get("Use").is_some()) {
+        for f in files {
+            for item in f["ast"]["items"].as_array()? {
+                if !item["Const"]["value"].is_null() {
+                    result.push(item);
+                }
+                if let Some(givens) = item["Use"]["givens"].as_array() {
+                    result.extend(givens.iter().filter(|g| g.get("Const").is_some()));
+                }
             }
         }
     }
@@ -220,7 +246,7 @@ pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expect
         }
         _ => return None,
     };
-    let constraints = constraints(graph, m)?;
+    let constraints = constraints(&slots, m)?;
     let proof = Proof {
         digest: String::new(),
         request: Place { position, index: request.occurrence },
@@ -278,6 +304,13 @@ mod tests {
         let input = Entry { path, source: &text, root: &root, files: &Disk };
         let read = load(input, "child").unwrap();
         expected(&graph(input, "child").unwrap(), "child", &read)
+    }
+
+    #[test]
+    fn a_local_spec_still_runs_the_module_linker() {
+        let child = countdown("const TOP: Int = 3; model child { ..countdown; }").unwrap();
+        assert_eq!(child.constraints, [("constraints".into(), 6)]);
+        assert_eq!(child.proof.request.position, 7);
     }
 
     #[test]

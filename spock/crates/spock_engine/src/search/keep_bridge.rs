@@ -230,7 +230,7 @@ fn session(search: &mut Search<'_, '_>) {
             (outcome, true)
         })
     } else {
-        search.problem(&level, &found)
+        search.problem(&level, &found, Mode::Check)
     };
     let problem = match outcome {
         None => Json::Null,
