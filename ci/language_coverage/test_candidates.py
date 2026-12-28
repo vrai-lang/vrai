@@ -72,7 +72,13 @@ def controls(cases: dict) -> None:
             if part in result:
                 reject(lambda r, a: r[part].update(names=["other"]), "wrong declaration")
         if "behavior" in result:
-            reject(lambda r, a: r["behavior"].update(fairness=[]), "missing fairness instance")
+            if result["behavior"]["fairness"]:
+                reject(lambda r, a: r["behavior"].update(fairness=[]), "missing fairness instance")
+            else:
+                reject(lambda r, a: r["behavior"].update(fairness=[dict(index=0, position=2, strong=False,
+                                                                        names=[], values=[])]), "extra fairness")
+            if args[2]:
+                reject(lambda r, a: r["behavior"]["lasso"].update(states=[dict(n=0)]), "missing departure")
         if "fair" in result and args[2]:
             reject(lambda r, a: r["failure"]["fairnessFalse"].update(clause=1), "wrong fairness clause")
         for part in ("branching", "chances", "behavior", "temporal", "confined"):

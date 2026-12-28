@@ -20,7 +20,8 @@ HANDLERS = {"handler.binding", "TypeExprKind.AnyTrait"}
 CHANCES = {"ProbabilityOp.AlmostSurely": "almost-surely", "ProbabilityOp.PositivelyAll": "positively-all",
            "ProbabilityOp.PositivelyExists": "positively-exists"}
 ASSUMPTIONS = "model.assumptions_only"
-PLAIN = {"ExprKind.Int", "ExprKind.Atom", "ModelEntry.Atoms", "TraitKeyword.Trait", "function-constant"}
+PLAIN = {"ExprKind.Int", "ExprKind.Atom", "ModelEntry.Atoms", "TraitKeyword.Trait", "function-constant",
+         "generic-impl", "generic-struct", "generic-variant"}
 CALLBACKS = {"method.seq.all", "method.seq.any", "method.seq.fold", "method.seq.map", "local-function"}
 CELL_HANDLERS = {"ModelEntry.Type", "effect-handler", "Item.Interface", "TraitKeyword.Effect"}
 COMPOSED = {*HANDLERS, *CALLBACKS, *CELL_HANDLERS, "TypeExprKind.Fn", "function-parameter"}
@@ -73,7 +74,7 @@ def trace(key: str) -> list[dict]:
 def ordinary(key: str, case: dict, broken: bool) -> list[dict]:
     code, stock = case["stock"]
     kind = "property"
-    if key in STEPS or key in ("ModelEntry.Refines", "refinement.constraint"):
+    if key in STEPS or key in ("Temporal.Step", "ModelEntry.Refines", "refinement.constraint"):
         kind = "step_property"
     elif key == ASSUMPTIONS:
         kind = "assumption"
@@ -143,9 +144,11 @@ def property_parts(key: str, result: dict, request: str, states: list[dict]) -> 
                 block["failing"] = dict(start=states[0])
     else:
         part, statement = "temporal", "Temporal"
-        if key in ("fairness.bound", "fairness.changes"):
+        if key in ("Temporal.Step", "fairness.bound", "fairness.changes"):
             part, statement = "behavior", "Behavior"
-            if key == "fairness.bound":
+            if key == "Temporal.Step":
+                clauses, views = [], []
+            elif key == "fairness.bound":
                 clauses = [dict(index=0, names=["i"], position=2, strong=False, values=[i])
                            for i in ([1] if states else [1, 2])]
                 views = []
@@ -155,6 +158,11 @@ def property_parts(key: str, result: dict, request: str, states: list[dict]) -> 
             block.update(fairness=clauses, requests=[], vacant=[], views=views)
         if states:
             back = 0 if key in ("fairness.strong", "fairness.changes") else None
+            if key == "Temporal.Step":
+                # The ordinary prefix ends at 2. The checked behavior may
+                # stutter there or take the jump back to 0.
+                back = result[part]["lasso"]["back"]
+                require(back is None or (type(back) is int and back == 0), "wrong jump loop")
             block["lasso"] = dict(states=states, back=back)
     return statement, {part: block}, dict(propertyFalse=at)
 

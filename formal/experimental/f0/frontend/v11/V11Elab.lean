@@ -187,6 +187,19 @@ def Ty.expected (want have_ : Ty) : Ty := match want with
   | .nat => have_
   | want => if want.decided then want else have_
 
+/-- Closed, named arguments only. Source identifiers cannot contain the delimiters.
+Self and parameters of a generic alias need substitution before a lookup. -/
+def instanceName (owner : String) (args : List String) : String :=
+  owner ++ "<" ++ String.intercalate "," args ++ ">"
+
+def dataArgs (args : List TypeExpr) : Option (List String) :=
+  args.mapM fun
+    | .mk (.path ⟨[x], _⟩ []) _ => if x.text == "Self" then none else some x.text
+    | _ => none
+
+def dataName (owner : String) (args : List TypeExpr) : Option String :=
+  (dataArgs args).map (instanceName owner)
+
 /-- Does a declared type hold a value that `cmp` orders in its own way, also through
 declarations and aliases? Skip a name already being checked. Treat unread types as unordered. -/
 def disordered (env : Env) : Nat → List String → TypeExpr → Bool
@@ -194,10 +207,12 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | n + 1, seen, .mk k _ =>
     let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => ts.any (go seen) ||
-      (!seen.contains x.text &&
-        let seen := x.text :: seen
-        match lookup x.text env.decls, lookup x.text env.aliases with
+    | .path ⟨[x], _⟩ ts =>
+      let name := if ts.isEmpty then x.text else (dataName x.text ts).getD x.text
+      ts.any (go seen) ||
+      (!seen.contains name &&
+        let seen := name :: seen
+        match lookup name env.decls, lookup x.text env.aliases with
         | some (.struct fs), _ => fs.any (go seen ·.ty)
         | some (.variant cs), _ => cs.any fun c => match c.payload with
           | .none => false
@@ -331,7 +346,10 @@ def resolveType (env : Env) (params : List (String × Ty)) : Nat → TypeExpr �
       | "Result", [k, v] =>
         if env.ownResult then no "reserved name" s else pure (.res k v)
       | "Map", [k, v] => mapOf env k v s
-      | _, _ => no "type" s
+      | _, _ => do
+        unless params.isEmpty do no "type" s
+        let some i := (dataName x.text args).bind (declAt env) | no "type" s
+        pure (.data i)
     | .tuple ts => .tuple <$> ts.mapM (resolveType env params n)
     | .range a b inc => do
       let lo ← bound env n a
@@ -563,7 +581,10 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
   match own with
   | some r => some r
   | none => if optionName x then none else
-    match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
+    -- A constructor with no expected type must not borrow the arguments
+    -- of an unrelated use of the generic declaration.
+    match env.decls.zipIdx.filterMap fun ((name, d), i) =>
+      if name.toList.contains '<' then none else at_ i d with
     | [r] => some r
     | _ => none
 
@@ -1440,7 +1461,14 @@ def Rec.record (r : Rec) (ls : Locals) (d : Nat) (tag : Nat) (decls : List (Stri
 
 def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path)
     (fs : List (Ident × Option Expr)) (base : Option Expr) (s : Span) : M (Core × Ty) := do
-  if let some d := structNamed env p then
+  -- An implicit literal needs a matching concrete receiver from its context.
+  let expected : Option Nat := do
+    let [x] := p.segments | none
+    let some (.data i) := hint | none
+    let some (name, _) := nth env.decls i | none
+    guard (name.startsWith (x.text ++ "<"))
+    return i
+  if let some d := structNamed env p <|> expected then
     if let .struct ds ← decl env d then return ← r.record ls d 0 (← fieldTypes env ds) fs base s
   match ctorPath env hint p, base with
   | some (d, j, .named ds), none => r.record ls d j (← fieldTypes env ds) fs none s
@@ -2332,6 +2360,14 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let tv ← match hv with | some want => want.settle tv s | none => pure tv
       pure (.op .toMap [nest .collect steps (.list [.con 0 [k, c]])], ← mapOf env tk tv s)
     | .struct p [] fs base => r.structure_ env ls hint p fs base s
+    | .struct p ts fs base => do
+      let [x] := p.segments | no "record type" s
+      let some name := dataName x.text ts | no "record arguments" s
+      let some d := declAt env name | no "record type" s
+      let .data i ← typeOf env depth (.mk (.path p ts) s) | no "record type" s
+      unless i == d do no "record type" s
+      let .struct ds ← decl env d | no "record type" s
+      r.record ls d 0 (← fieldTypes env ds) fs base s
     | .call (.mk (.path p) _) args => do r.call env ls hint p (← plain args s) s
     | .method recv m args => do r.method env ls recv m (← plain args s) s
     | .field b f => do
