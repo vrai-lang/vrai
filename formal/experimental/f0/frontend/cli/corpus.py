@@ -412,6 +412,9 @@ def loop_shape(lasso: object, result: dict) -> None:
     assert isinstance(lasso, dict) and set(lasso) == {"back", "states"}, ("no loop", result)
     assert lasso["back"] is None or count(lasso["back"]) and lasso["back"] < result["states"], ("no loop", result)
     assert isinstance(lasso["states"], list) and len(lasso["states"]) == result["states"], ("no loop", result)
+    # V11Witness.stateType selects a named data type. An atom or a
+    # nullary variant is encoded by its name, other states by objects.
+    assert all(isinstance(s, dict) or isinstance(s, str) and s for s in lasso["states"]), ("bad loop state", result)
 
 
 def shown(result: dict) -> tuple[str, list]:
