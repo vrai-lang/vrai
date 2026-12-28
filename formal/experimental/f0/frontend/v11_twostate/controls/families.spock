@@ -27,6 +27,10 @@ impl State {
         all n in 1..=3 { always(eventually(fn(s: State) { s.hr == n })) }
     }
 
+    fn moves() -> Temporal {
+        all i in 1..=3 { always(eventually(fn(s: State, t: State) { s.hr == i && t.hr != i })) }
+    }
+
     fn progress() -> Temporal {
         always(eventually(fn(s: State, t: State) { s.hr != t.hr }))
     }
@@ -36,14 +40,14 @@ model recurrent {
     init = State::init;
     next = State::next;
     fairness = [all n in 1..=3 { strongly_fair(fn(s: State) { s.advance(n) }) }];
-    properties = [State::repeats, State::progress];
+    properties = [State::repeats, State::progress, State::moves];
 }
 
 model intermittent {
     init = State::init;
     next = State::next;
     fairness = [all n in 1..=3 { weakly_fair(fn(s: State) { s.advance(n) }) }];
-    properties = [State::repeats, State::progress];
+    properties = [State::repeats, State::progress, State::moves];
 }
 
 // A stutter at 3 is now fair.
@@ -51,7 +55,7 @@ model missing {
     init = State::init;
     next = State::next;
     fairness = [all n in 1..=2 { strongly_fair(fn(s: State) { s.advance(n) }) }];
-    properties = [State::repeats, State::progress];
+    properties = [State::repeats, State::progress, State::moves];
 }
 
 // A view or a vacant clause must not be lost when other instances are present.
@@ -59,7 +63,7 @@ model watched {
     init = State::init;
     next = State::next;
     fairness = [all n in 1..=3 { strongly_fair(fn(s: State) { s.advance(n) }, changes: fn(s: State) { s.hr }) }];
-    properties = [State::repeats];
+    properties = [State::repeats, State::moves];
 }
 
 model vacant {
@@ -69,5 +73,5 @@ model vacant {
         all n in 1..=3 { strongly_fair(fn(s: State) { s.advance(n) }) },
         all n in 0..0 { weakly_fair(fn(s: State) { s.advance(n) }) },
     ];
-    properties = [State::repeats];
+    properties = [State::repeats, State::moves];
 }

@@ -77,9 +77,9 @@ MODELS = {
         "3.0 holds, 3.1 holds, 3.2 refuted, 3.3 holds, 3.4 holds, 3.5 holds, 3.6 holds, 3.7 holds, 3.8 holds",
 }
 FAMILY_MODELS = {
-    ("families", "recurrent", "recurrent", False): "3.0 holds, 3.1 holds",
-    ("families", "intermittent", "intermittent", False): "3.0 refuted, 3.1 holds",
-    ("families", "missing", "missing", False): "3.0 refuted, 3.1 refuted",
+    ("families", "recurrent", "recurrent", False): "3.0 holdsT, 3.1 holds, 3.2 holds",
+    ("families", "intermittent", "intermittent", False): "3.0 refutedT, 3.1 holds, 3.2 refuted",
+    ("families", "missing", "missing", False): "3.0 refutedT, 3.1 refuted, 3.2 refuted",
 }
 # The modules with theorems about models, each compiled beside the graphs and the certificates.
 PROVED = {"V11TwoTargets": "F0.V11.TwoTargets", "V11TwoControls": "F0.V11.TwoControls"}
@@ -203,7 +203,8 @@ def models(lane: Lane, d: Path) -> list[Row]:
     def one(job: tuple[tuple[str, str, str, bool], str]) -> Row:
         (graph, model, cert, stutterless), want = job
         started = time.monotonic()
-        said, lines = lane.search(d, f"{graph}.json", model, f"{cert}.cert.json", stutterless)
+        said, lines = lane.search(d, f"{graph}.json", model, f"{cert}.cert.json", stutterless,
+                                  siblings=lane.families)
         print(f"searched\t{cert}\t{time.monotonic() - started:.1f} s", flush=True)
         observed = ", ".join(f"{k} {v}" for k, v in said.items()) or " / ".join(lines)[:300]
         ok = as_wanted({k: v for k, v in said.items() if k in want}, want) if stutterless else as_wanted(said, want)
@@ -305,7 +306,7 @@ def family_proof(source: str, at: str, proof: str, count: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
+def swept(lane: Lane, top: Path, entry: str, model: str, *, siblings: bool = False) -> list[list[str]]:
     """One model of the corpus, by the same steps for each: read, search, and let the kernel check."""
     d = top / re.sub(r"\W", "_", f"{entry}_{model}")
     d.mkdir()
@@ -315,36 +316,59 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
         if graph.returncode:
             return [[name, "", "no graph"]]
         (d / "g.json").write_bytes(graph.stdout)
-        said, lines = lane.search(d, "g.json", model, "c.cert.json", seconds=90)
+        said, lines = lane.search(d, "g.json", model, "c.cert.json", seconds=90, siblings=siblings)
     except subprocess.TimeoutExpired:
         return [[name, "", "inconclusive: search budget"]]
+    return checked_rows(lane, d, name, model, said, lines, family=lane.families)
+
+
+def checked_rows(lane: Lane, d: Path, name: str, model: str, said: dict[str, str], lines: list[str],
+                 *, family: bool) -> list[list[str]]:
+    """Check each occurrence against the reader that selected it, including a family's state siblings."""
+    if not model.isidentifier():
+        raise ValueError("invalid model name")
     paired = [x.split("\t")[1] for x in lines if x.startswith("paired\t")]
     if not paired:
         # What becomes of each property in the older reader, why it is not read here, and why a model was refused.
         why = [" ".join(x.split("\t")) for x in lines]
         return [[name, "", ("nothing judged here: " + " / ".join(why))[:2000]]]
+    siblings = [x.split("\t")[1] for x in lines if x.startswith("sibling\t")] if family else []
     rows = []
-    for k in paired:
+    for k in paired + siblings:
+        if not re.fullmatch(r"[0-9]+\.[0-9]+", k):
+            raise ValueError("invalid occurrence")
         found = said.get(k)
         if found is None:
             rows.append([name, k, ("inconclusive: " + " / ".join(x for x in lines if x.startswith("older")))[:200]])
             continue
         word = found.split()[0]
-        if word not in ("holds", "refuted"):
+        state = k in siblings
+        if word not in (("holdsT", "refutedT") if state else ("holds", "refuted")):
             rows.append([name, k, f"open: the search says {found}"])
             continue
         at = "⟨" + k.replace(".", ", ") + "⟩"
         source = f'(inputGraph% "g.json") "{model}"'
         proof = f'proofs% "c.cert.json" "{k}"'
         lasso = f'lasso% "c.cert.json" "{k}"'
-        reader = "familyTwo" if lane.families else "two"
+        reader = "familyTwo" if family else "two"
         head = SWEEP_HEADER + f'def c : TwoContext := {reader}% "g.json" "{model}"\n'
-        if lane.families:
+        if family:
             head += f'theorem bound : readFamilyTwo {source} = .ok c := kernel_rfl%\n'
         else:
             head += f'theorem bound : BoundTwo {source} c.base.scope c := ⟨kernel_rfl%, rfl⟩\n'
-        if word == "refuted":
-            if lane.families:
+        if word == "refutedT":
+            body = (f'def witness : Loop V := {lasso}\n'
+                    f'theorem result : readFamilyTwo {source} = .ok c ∧ '
+                    f'∃ j ∈ c.temporal.judged, j.at_ = {at} ∧ c.temporal.Refutes j witness.run := by\n'
+                    f'  have h : brokenT c.temporal {at} witness = true := kernel_rfl%\n'
+                    '  unfold brokenT at h\n'
+                    '  split at h\n'
+                    '  · rename_i j e\n'
+                    '    obtain ⟨mem, pos⟩ := TemporalContext.at_some e\n'
+                    '    exact ⟨bound, j, mem, pos, TemporalContext.refutes_sound h⟩\n'
+                    '  · cases h\n')
+        elif word == "refuted":
+            if family:
                 body = (f'theorem result : FamilyTwoRefuted {source} {at} ({lasso}) := '
                         '⟨c, bound, brokenTwo_sound kernel_rfl%⟩\n')
             else:
@@ -353,7 +377,12 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
             body = ('def all : Tree := tree% "c.cert.json"\n'
                     'theorem starts : c.base.starts.all all.has = true := kernel_rfl%\n'
                     'theorem body : clean c.base all all = true := kernel_rfl%\n')
-            if lane.families:
+            if state:
+                body += (f'theorem result : readFamilyTwo {source} = .ok c ∧ '
+                         f'∃ j ∈ c.temporal.judged, j.at_ = {at} ∧ c.temporal.Holds j :=\n'
+                         f'  ⟨bound, proves_sound (p := proof% "c.cert.json" "{k}") '
+                         '(reached_mem starts body) kernel_rfl%⟩\n')
+            elif family:
                 count = len(json.loads((d / "c.cert.json").read_text())["properties"][k]["proofs"])
                 body += family_proof(source, at, proof, count)
             else:
@@ -369,7 +398,10 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
             rows.append([name, k, f"open: the kernel check does not pass, the search says {found}: {out[:300]}"])
             continue
         needs = ["F0.V11.readFamilyTwo", "F0.V11.provesTwo_sound" if word == "holds" else "F0.V11.brokenTwo_sound"]
-        audit = lane.audit(d, f"{module}Audit", [module], {"F0.V11.Sweep.result": needs if lane.families else []})[0]
+        if state:
+            needs = ["F0.V11.readFamilyTwo", "F0.V11.proves_sound" if word == "holdsT"
+                     else "F0.V11.TemporalContext.refutes_sound"]
+        audit = lane.audit(d, f"{module}Audit", [module], {"F0.V11.Sweep.result": needs if family else []})[0]
         rows.append([name, k, (f"{found}, checked" if audit[1] == "ok" else f"FAILED audit of {found}")])
     return [[*r[:2], r[2].replace("\n", " ")] for r in rows]
 
