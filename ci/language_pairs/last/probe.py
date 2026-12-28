@@ -117,7 +117,13 @@ def check(row: dict, data: dict, bad: bool) -> None:
     if bad:
         failure = {"invariant": "predicateFalse", "step_property": "stepPropertyFalse",
                    "property": "propertyFalse", "assumption": "false"}
-        require(failure[stock["outcome"]["kind"]] in result["failure"], model)
+        if row["id"] == "Temporal.Step":
+            # The engine classifies the failure by predicate arity. The
+            # source claim identifies the written properties occurrence.
+            require(result["failure"] == {"propertyFalse": dict(position=2, index=0)}, model)
+            require(result["behavior"]["lasso"]["states"] == [dict(n=0), dict(n=2)], model)
+        else:
+            require(failure[stock["outcome"]["kind"]] in result["failure"], model)
 
 
 def main(ids: list[str]) -> None:

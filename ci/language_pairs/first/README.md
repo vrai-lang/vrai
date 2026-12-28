@@ -37,6 +37,11 @@ Flipping the join result breaks `Laws::Join_idem_Bool` at the initial input
 `false`. The experimental refutation must name slot 0 in one state.
 The written models alone only check the assumption `defined`.
 
+The generic data rows below record the original refusals. The current
+`just probe generic-impl generic-struct generic-variant` requires full
+verification of all three toggles and refutation at invariant slot 0 for
+all three jumps.
+
 ## Reproductions at the base revision
 
 Each ID below selects the smallest pair in its file with `just probe ID`.

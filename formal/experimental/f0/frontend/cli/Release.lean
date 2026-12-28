@@ -216,6 +216,8 @@ def roots : Report.Statement → List Name
   | .specRank => symNeeds ++ SpecRankAudit.needs
   | .fairReach => [`FairReachStatementV11.describe, `F0.V11.FairReach.readQuestion, `F0.V11.FairReach.accepts,
       `F0.V11.FairReach.proved, `F0.V11.BranchInduct.covers]
+  | .excluded => [`ExcludedStatementV11.proved, `ExcludedStatementV11.accepts,
+      `F0.V11.legal_sound, `F0.V11.hidden_step, `F0.V11.Program.slots, `F0.V11.readC]
   | .recurrence => [`RecurrenceStatementV11.claim, `F0.V11.readQ, `F0.V11.Recurrence.readRule,
       `F0.V11.Recurrence.checked, `F0.V11.Recurrence.continuation, `F0.V11.Recurrence.recurrent]
   | .progress => symNeeds ++ ProgressAudit.progress
@@ -254,6 +256,7 @@ elab "claimFor% " graph:term:max covered:term:max : term => do
         assumeOutcome%)
     | .specRank => throwError "spec ranking requires its own symbolic audit"
     | .fairReach => throwError "fair reachability requires its own audit"
+    | .excluded => throwError "excluded successor requires its own audit"
     | .recurrence => throwError "conditional recurrence requires its own audit"
     | .progress => throwError "progress requires its own settled theorem and symbolic audit"
     | .orbit => do

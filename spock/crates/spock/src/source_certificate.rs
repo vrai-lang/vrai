@@ -4,11 +4,12 @@ use clap::{CommandFactory, parser::ValueSource};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use spock_engine::{Ending, ErrorKind, Options, Outcome};
+use spock_engine::{Ending, ErrorKind, Options, Outcome, StateEvidence};
 use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
 use std::process::{Command, ExitCode, Stdio};
 
+mod excluded;
 mod fair_reach;
 pub(crate) mod prove;
 mod run_limits;
@@ -425,6 +426,8 @@ struct ConditionalRecurrence {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    excluded_successor: Option<excluded::Proof>,
     request: String,
     statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -633,6 +636,7 @@ enum Part {
     SpecRank,
     Recurrence,
     FairReach,
+    Excluded,
 }
 
 /// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
@@ -673,10 +677,11 @@ enum Statement {
     SpecRank,
     Recurrence,
     FairReach,
+    Excluded,
 }
 
 impl Statement {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -697,6 +702,7 @@ impl Statement {
         Self::SpecRank,
         Self::Recurrence,
         Self::FairReach,
+        Self::Excluded,
     ];
 
     /// Its name in Lean.
@@ -720,6 +726,7 @@ impl Statement {
             Self::Ranking => "RankingStatementV11.Claim",
             Self::SpecRank => "SpecRankStatementV11.Claim",
             Self::FairReach => "FairReachStatementV11.Claim",
+            Self::Excluded => "ExcludedStatementV11.Claim",
             Self::Recurrence => "RecurrenceStatementV11.Claim",
             Self::Progress => "ProgressStatementV11.Claim",
         }
@@ -750,6 +757,7 @@ impl Statement {
             Self::Ranking => (&[&[Ranking]], &[]),
             Self::SpecRank => (&[&[SpecRank]], &[]),
             Self::FairReach => (&[&[FairReach]], &[]),
+            Self::Excluded => (&[&[Excluded]], &[]),
             Self::Recurrence => (&[&[Recurrence], &[Confined]], &[]),
             Self::Progress => (&[&[Progress]], &[Steps]),
         };
@@ -815,6 +823,7 @@ impl Reply {
             Disposition::VerifiedFull { .. }
             | Disposition::VerifiedFullConstrained { .. }
             | Disposition::VerifiedProjected { .. }
+            | Disposition::RefutedAtExcludedSuccessor { .. }
             | Disposition::Refuted { .. } => false,
         };
         let parts = self.parts();
@@ -849,6 +858,7 @@ impl Reply {
             (Part::Progress, progress.is_some()),
             (Part::SpecRank, spec_rank.is_some()),
             (Part::FairReach, fair_reach.is_some()),
+            (Part::Excluded, matches!(self.result, Disposition::RefutedAtExcludedSuccessor { .. })),
             (Part::Recurrence, conditional_recurrence.is_some()),
         ];
         if let Some(claimed) = self.result.claimed() {
@@ -903,6 +913,7 @@ impl Reply {
         if let Some(proof) = &receipt.fair_reach {
             proof.attests(self, receipt)?;
         }
+        excluded::attests(self, receipt)?;
         if let Some(proof) = receipt.conditional_recurrence {
             let Some(confined) = self.result.claimed().and_then(|claim| claim.confined) else {
                 anyhow::bail!("missing constrained property");
@@ -1010,6 +1021,14 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         behavior: Option<Behavior>,
     },
+    RefutedAtExcludedSuccessor {
+        engine: Engine,
+        semantics: Semantics,
+        scope: Scope,
+        failure: serde_json::Value,
+        states: usize,
+        excluded_successor: excluded::Proof,
+    },
     Refuted {
         engine: Engine,
         semantics: Semantics,
@@ -1083,6 +1102,7 @@ impl Disposition {
             self,
             Self::VerifiedFull { engine: Engine::Finite, .. }
                 | Self::VerifiedProjected { engine: Engine::Finite, .. }
+                | Self::RefutedAtExcludedSuccessor { engine: Engine::Finite, .. }
                 | Self::Refuted { engine: Engine::Finite, .. }
         )
     }
@@ -1090,6 +1110,14 @@ impl Disposition {
     /// None for no conclusion about states.
     fn claimed(&self) -> Option<Claimed<'_>> {
         let (steps, refinements, decided, confined, normal, scope) = match self {
+            Self::RefutedAtExcludedSuccessor { scope, .. } => (
+                &None,
+                &None,
+                (None, None, None, None, None, None),
+                None,
+                (&None, &None),
+                Some(scope),
+            ),
             Self::VerifiedFull {
                 step_properties,
                 refinements,
@@ -1262,8 +1290,9 @@ fn hunt_budget(limit: usize) -> u64 {
 enum Answer {
     Safe,
     /// The states of a counterexample ([`named_state`]). If a step is wrong the last one is the target
-    /// of the step. If a check of it faults the last one is the source.
-    Unsafe(serde_json::Value),
+    /// of the step. If a check of it faults the last one is the source. The index is present
+    /// only for a failing invariant on a clean edge out of the admitted graph.
+    Unsafe(serde_json::Value, Option<usize>),
     /// Safe, with every state that the search kept ([`spock_engine::StateSet`], [`tagged`]). Under constraints
     /// those are the states that they admit.
     Closed(serde_json::Value),
@@ -1789,15 +1818,10 @@ fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Resul
     let mut whole = program.clone();
     whole.model.symmetry.clear();
     whole.model.view = None;
-    let (report, states) = spock_engine::check_states(&whole, &options, limit);
+    let (report, evidence) = spock_engine::check_state_evidence(&whole, &options, limit);
     budget.check_memory(&report.outcome)?;
-    Ok(match verdict(&whole, &report.outcome) {
-        Answer::Safe => match states {
-            Some(set) => Answer::Closed(json!({"constrained":set.constrained,
-                "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()})),
-            None if report.distinct > limit as u64 => Answer::Large { safe: true },
-            None => Answer::Safe,
-        },
+    Ok(match verdict(&whole, &report.outcome, evidence) {
+        Answer::Safe if report.distinct > limit as u64 => Answer::Large { safe: true },
         Answer::Unknown => {
             let large = matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. });
             if large && whole.model == program.model {
@@ -1807,7 +1831,7 @@ fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Resul
             // flattens fields, where this one stopped for another reason.
             let retry = spock_engine::check(&program, &options);
             budget.check_memory(&retry.outcome)?;
-            match verdict(&program, &retry.outcome) {
+            match verdict(&program, &retry.outcome, None) {
                 Answer::Safe if large => Answer::Large { safe: true },
                 Answer::Unknown if large => Answer::Large { safe: false },
                 other => other,
@@ -1820,15 +1844,32 @@ fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Resul
 /// What an outcome says about a program that asks only for what a claim covers ([`Model::asking`]). A
 /// start that maps to no start of the spec is a prefix that no behavior mends. Every other ending is
 /// about whole behaviors, which no claim here is.
-fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
+fn verdict(
+    program: &spock_ir::Program,
+    outcome: &Outcome,
+    evidence: Option<StateEvidence>,
+) -> Answer {
     match outcome {
-        Outcome::Ok => Answer::Safe,
+        Outcome::Ok => match evidence {
+            Some(StateEvidence::Closed(set)) => {
+                Answer::Closed(json!({"constrained":set.constrained,
+                "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()}))
+            }
+            _ => Answer::Safe,
+        },
         Outcome::InvariantViolated { trace, .. }
         | Outcome::Deadlock { trace }
         | Outcome::PropertyViolated { trace, .. }
         | Outcome::TemporalViolated { trace, ending: Ending::Prefix, .. }
         | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => Answer::Unsafe(
             trace.iter().map(|state| json!({"state":named_state(program, state)})).collect(),
+            match (outcome, evidence) {
+                (
+                    Outcome::InvariantViolated { .. },
+                    Some(StateEvidence::ExcludedInvariant(index)),
+                ) => Some(index),
+                _ => None,
+            },
         ),
         _ => Answer::Unknown,
     }
@@ -2108,11 +2149,22 @@ fn selected(
         _ => (None, None),
     };
     let mut found = match &answer {
-        Answer::Unsafe(trace) => json!({"trace":trace}),
+        Answer::Unsafe(trace, _) => json!({"trace":trace}),
         Answer::Closed(set) => json!({"certificate":set}),
         Answer::Large { .. } => json!({"large":true}),
         Answer::Safe | Answer::Unknown => serde_json::Value::Null,
     };
+    if let Answer::Unsafe(_, Some(index)) = &answer
+        && hint.is_null()
+        && read.constrained()
+        && !read.reduced()
+        && read.requests.is_empty()
+        && read.listed().is_empty()
+        && read.program.model.properties.is_empty()
+        && read.program.model.fairness.is_empty()
+    {
+        found["excluded_invariant"] = json!(index);
+    }
     let closed = matches!(answer, Answer::Closed(_));
     let history = history(&answer, &read, heard.as_ref());
     if history {
@@ -2156,14 +2208,14 @@ fn selected(
     }
     let progress = hint.is_null()
         && read.progress()
-        && !matches!(answer, Answer::Unsafe(_))
+        && !matches!(answer, Answer::Unsafe(..))
         && !heard.as_ref().is_some_and(Heard::conflicts_with_progress);
     if progress {
         request["progress"] = json!({"constrained":read.constrained(),
             "properties":read.properties().len(),"strong":read.strengths()});
     }
     let spec = if hint.is_null()
-        && !matches!(answer, Answer::Unsafe(_))
+        && !matches!(answer, Answer::Unsafe(..))
         && !heard.as_ref().is_some_and(Heard::conflicts_with_progress)
         && !attended.iter().flatten().any(|a| matches!(a.word, Word::Fails | Word::Unclosed))
     {
@@ -2177,6 +2229,9 @@ fn selected(
     let reply = ask(run, &request)?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
+    if let Disposition::RefutedAtExcludedSuccessor { excluded_successor, .. } = result {
+        excluded_successor.agrees(&found, &graph, &read)?;
+    }
     // The engine's own reading of the model says whether it is constrained.
     let constrained = read.constrained();
     anyhow::ensure!(accounted(result, &read.names()), "step property drift");
@@ -2236,7 +2291,8 @@ fn selected(
             anyhow::ensure!(constrained != scope.constraints.is_empty(), "constraint drift");
             anyhow::ensure!(consent && !scope.omitted.is_empty(), "projection drift");
         }
-        Disposition::Refuted { scope, failure, states, .. } => {
+        Disposition::RefutedAtExcludedSuccessor { scope, failure, states, .. }
+        | Disposition::Refuted { scope, failure, states, .. } => {
             anyhow::ensure!(constrained != scope.constraints.is_empty(), "constraint drift");
             anyhow::ensure!(
                 consent || (scope.omitted.is_empty() && scope.pending.is_empty()),
@@ -2264,7 +2320,7 @@ fn selected(
         let Some(receipt) = &mut reply.attested.receipt else { anyhow::bail!("no receipt") };
         receipt.continuation = Some(bind_continuation(input, &graph, model, receipt, clauses)?);
     }
-    let trace = if let Answer::Unsafe(trace) = answer { Some(trace) } else { None };
+    let trace = if let Answer::Unsafe(trace, _) = answer { Some(trace) } else { None };
     Ok((reply, trace))
 }
 
@@ -2389,6 +2445,13 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     let Some(claimed) = result.claimed() else { return Ok(()) };
     let m = &model.program.model;
     let left = |setting: &str| claimed.omits(setting);
+    for (key, present) in [
+        ("log", m.log.is_some()),
+        ("inputs", m.inputs.is_some()),
+        ("environment", m.environment.is_some()),
+    ] {
+        anyhow::ensure!(!present || left(key), "{key} scope drift");
+    }
     // A wrapped proof lists every declared predicate, even ones also in invariants.
     // The kernel checks its linked position and the combined invariant slots.
     let covered = match &attested.inductive {
@@ -3215,6 +3278,8 @@ fn behaves(
 /// leaves the step properties out when the engine finds a step that breaks one.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
     match (result, answer) {
+        (Disposition::RefutedAtExcludedSuccessor { .. }, Answer::Unsafe(_, Some(_))) => None,
+        (Disposition::RefutedAtExcludedSuccessor { .. }, _) => Some("no excluded successor"),
         // The caller withholds a claim about assumptions here, whatever the engine says.
         (
             Disposition::Unverified { .. }
@@ -3227,7 +3292,7 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
         (
             Disposition::Refuted { branching: Some(_), .. }
             | Disposition::Refuted { chances: Some(_), .. },
-            Answer::Unsafe(_),
+            Answer::Unsafe(..),
         ) => Some("it found a violation"),
         // [`judged`] and [`fairly`] compare these. That the states are safe says nothing against them.
         (Disposition::Refuted { .. }, _) if result.apart() => None,
@@ -3235,8 +3300,8 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
             Disposition::Refuted { .. },
             Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true },
         ) => Some("it found no violation"),
-        (Disposition::Refuted { .. }, Answer::Unsafe(_)) => None,
-        (_, Answer::Unsafe(_)) => Some("it found a violation"),
+        (Disposition::Refuted { .. }, Answer::Unsafe(..)) => None,
+        (_, Answer::Unsafe(..)) => Some("it found a violation"),
         (_, Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true }) => None,
     }
 }
@@ -3279,7 +3344,9 @@ fn report(model: Option<&str>, reply: &Reply) -> u8 {
         | Disposition::VerifiedFullConstrained { .. }
         | Disposition::VerifiedProjected { .. }
         | Disposition::AssumptionsChecked { .. } => 0,
-        Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
+        Disposition::RefutedAtExcludedSuccessor { .. }
+        | Disposition::Refuted { .. }
+        | Disposition::AssumptionsRefuted { .. } => 1,
         Disposition::Unverified { .. } => UNVERIFIED,
     };
     let result = reply.reported();
@@ -3346,7 +3413,7 @@ mod tests {
     /// One field of every state of a counterexample.
     fn trace(answer: Answer, field: &str) -> Vec<serde_json::Value> {
         match answer {
-            Answer::Unsafe(states) => {
+            Answer::Unsafe(states, _) => {
                 states.as_array().unwrap().iter().map(|s| s["state"][field].clone()).collect()
             }
             _ => panic!("expected a counterexample"),
@@ -3464,7 +3531,7 @@ mod tests {
         ] {
             let program = at(source, model);
             assert!(!program.listed().is_empty(), "{model}");
-            let Answer::Unsafe(found) = search(&program, LIMIT) else {
+            let Answer::Unsafe(found, _) = search(&program, LIMIT) else {
                 panic!("{model}: expected a counterexample");
             };
             assert_eq!(found.as_array().unwrap().len(), length, "{model}");
@@ -3564,9 +3631,9 @@ mod tests {
         assert!(matches!(ending, Ending::Prefix));
         let ends =
             |ending| Outcome::TemporalViolated { name: name.clone(), trace: trace.clone(), ending };
-        assert!(matches!(verdict(&read.program, &ends(Ending::Prefix)), Answer::Unsafe(_)));
+        assert!(matches!(verdict(&read.program, &ends(Ending::Prefix), None), Answer::Unsafe(..)));
         for other in [Ending::Stutters, Ending::Back { to: 0, step: trace[0].clone() }] {
-            assert!(matches!(verdict(&read.program, &ends(other)), Answer::Unknown));
+            assert!(matches!(verdict(&read.program, &ends(other), None), Answer::Unknown));
         }
     }
 
@@ -3574,7 +3641,7 @@ mod tests {
     fn a_map_or_a_spec_without_a_value_is_no_safe_answer() {
         for model in ["undefined", "undefined_outside", "faulting_outside", "faulting_start"] {
             let read = refining(model);
-            assert!(matches!(search(&read, usize::MAX), Answer::Unsafe(_)), "{model}");
+            assert!(matches!(search(&read, usize::MAX), Answer::Unsafe(..)), "{model}");
             assert!(matches!(search_subset(&read, &[]), Answer::Closed(_)), "{model}");
         }
     }
@@ -3901,7 +3968,7 @@ model counter {{
             refinements: None,
         };
         assert!(contradiction(&safe, &Answer::Unknown).is_none());
-        assert!(contradiction(&safe, &Answer::Unsafe(json!([]))).is_some());
+        assert!(contradiction(&safe, &Answer::Unsafe(json!([]), None)).is_some());
     }
 
     /// What the engine says of a control without states.
@@ -4161,7 +4228,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             states: 1,
         };
         let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
-        let unsafe_ = Answer::Unsafe(json!([]));
+        let unsafe_ = Answer::Unsafe(json!([]), None);
         // What says that every state is safe, and what leaves some states out.
         let decided = [Answer::Safe, Answer::Closed(json!([])), Answer::Large { safe: true }];
         let open = [Answer::Unknown, Answer::Large { safe: false }];
@@ -4325,6 +4392,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         };
         claim.attested.conditional_recurrence = Some(proof);
         claim.attested.receipt = Some(Receipt {
+            excluded_successor: None,
             request: claim.sent.clone(),
             statement: Statement::Recurrence.claim().into(),
             conditional_recurrence: Some(proof),
@@ -4888,7 +4956,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert!(inventoried(&result, &[]), "{name}");
             let safe = Answer::Closed(json!({}));
             assert_eq!(contradiction(&result, &safe), None, "{name}");
-            let bad = Answer::Unsafe(json!([]));
+            let bad = Answer::Unsafe(json!([]), None);
             assert_eq!(contradiction(&result, &bad), Some("it found a violation"), "{name}");
             for (at, why, value) in [
                 ("/failure/propertyFalse/index", "property drift", json!(1)),
@@ -4980,7 +5048,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let result: Disposition = serde_json::from_value(bad).unwrap();
         assert_eq!(contradiction(&result, &Answer::Closed(json!({}))), None);
         assert_eq!(
-            contradiction(&result, &Answer::Unsafe(json!([]))),
+            contradiction(&result, &Answer::Unsafe(json!([]), None)),
             Some("it found a violation")
         );
     }
@@ -5293,7 +5361,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         assert_eq!((&plain.expect, &halts.expect), (&Expect::Ok, &Expect::Deadlock));
         // The expectation is no part of the program that the engine checks.
         let found = |model: &Model| match search(model, LIMIT) {
-            Answer::Unsafe(trace) => trace,
+            Answer::Unsafe(trace, _) => trace,
             _ => panic!("expected a deadlock"),
         };
         assert_eq!(found(&plain), found(&halts));
@@ -5612,6 +5680,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             },
             attested: Attested {
                 receipt: Some(Receipt {
+                    excluded_successor: None,
                     request: "sent".into(),
                     statement: Statement::Progress.claim().into(),
                     conditional_recurrence: None,
@@ -5668,6 +5737,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Progress => "progress",
                     Part::SpecRank => "spec_rank",
                     Part::FairReach => "fair_reach",
+                    Part::Excluded => "excluded_successor",
                     Part::Recurrence => "conditional_recurrence",
                 })
                 .collect()
@@ -5689,6 +5759,39 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     fn incomplete(said: &serde_json::Value, read: &Model) -> Option<String> {
         let reply = reply(said);
         complete(&reply.result, &reply.attested, read).err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn projection_must_list_each_trace_setting_even_an_empty_environment() {
+        let source = "struct State { n: Int }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action step(self) -> State { self }
+                action next(self) -> State { self.step() }
+                action decode(self, line: Int) -> State { self.step() }
+            }
+            model m { init = State::init; next = State::next;
+                log = State::decode; inputs = [State::step]; environment = []; }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let model = ready(Entry { path, source, root: &root, files: &Disk }, "m");
+        let mut scope = scope();
+        for (i, key) in ["log", "inputs", "environment"].into_iter().enumerate() {
+            scope.omitted.push((key.into(), i + 2));
+        }
+        let check = |scope: &Scope| {
+            let said = attested(
+                "verified-projected",
+                &[("scope", json!(scope))],
+                "SourceStatementV11.Claim",
+            );
+            incomplete(&said, &model)
+        };
+        assert_eq!(check(&scope), None);
+        while let Some((key, _)) = scope.omitted.pop() {
+            assert_eq!(check(&scope), Some(format!("{key} scope drift")));
+        }
     }
 
     #[test]
@@ -5725,6 +5828,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let input = Entry { path, source, root: &root, files: &Disk };
         let checked = graph(input, "both").unwrap();
         let mut receipt = Receipt {
+            excluded_successor: None,
             request: "sent".into(),
             statement: "SourceStatementV11.Claim".into(),
             conditional_recurrence: None,

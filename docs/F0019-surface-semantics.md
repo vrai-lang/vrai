@@ -681,8 +681,7 @@ The experimental f0 reader resolves a generic type alias by reading the
 arguments in the caller's scope, then the alias body with its own parameter
 bindings. For example, `type Reversed<A, B> = (B, A);` gives `(Bool, Int)`
 at `Reversed<Int, Bool>`. The reader rejects repeated parameters, mismatched
-arity and recursive expansion. Generic structs and variants still need
-their own constructor and field resolution. A parameter hides every type of
+arity and recursive expansion. An alias parameter hides every type of
 its name, also a built-in one. With `type Pick<u8> = u8;`, `Pick<i8>` is `i8`.
 
 In the experimental f0 reader, as in Spock, an alias stands for its type in
@@ -731,10 +730,9 @@ an unknown type, a free function with `self` or `Self`, or an unused function or
 action with an ill-typed body leaves every model of the source without a
 verdict. Generic functions, and methods of built-in types and aliases, are read
 only where a call makes a copy, as in Spock. What the reader has no meaning for
-could be such an error, so it refuses that too. Spock takes these unused
-declarations, and the reader does not: a use of a generic struct or variant, an
-alias or a parameter for an effect (`any Net`), and a function that passes on a
-function it was given. A `?` in the condition of a returned `if`, a parameter that holds a
+could be such an error, so it refuses that too. The reader still refuses
+some unused declarations that Spock accepts, including an alias or parameter
+for an effect (`any Net`) and a function that passes on a function it was given. A `?` in the condition of a returned `if`, a parameter that holds a
 function and a returned closure are only typed there. Nothing else answers to the
 name of such a parameter, so a constant, constructor or atom of that name does not
 stand in for it, and the reader refuses a call of it beside a local of that name.
@@ -824,6 +822,21 @@ In an unannotated map literal, the first entry supplies separate key
 and value types for later generic calls. In
 `{Some(true) -> Some(7), missing() -> missing()}`, the two calls produce
 an optional Boolean and an optional integer, respectively.
+
+For generic records and variants, the experimental f0 reader makes a
+separate declaration for each application with simple named arguments.
+It uses the scoped linker to substitute those arguments in fields,
+constructor payloads and unconstrained inherent methods, including local
+annotations. The receiver parameters must occur in declaration order.
+For both generic data and generic states, parameters stand for bare type
+names only. A [direct reader control](../formal/experimental/f0/frontend/cli/exercises/generic_heads.py)
+accepts `let v: T = self.value` but rejects `T { x: 1 }` and `T::bar()`
+even when the concrete argument declares that field and method.
+An explicit literal such as `Pair::<Bool, Int> { first: false, second: n }`
+supplies its own arguments. An implicit literal or bare generic constructor
+needs a matching expected type. A use of `Reading<Int>` elsewhere cannot
+determine the type of `Missing`. The [controls](../formal/experimental/f0/frontend/cli/exercises/data_instances.py)
+exercise two instances together and reject mismatched arguments.
 
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
@@ -1174,11 +1187,11 @@ a constructor. In `use a::{Red as Blue}`, `Blue` is `a::Red`, also where
 the expected type has its own `Blue`, and in `use a::{foo as Red}`, `Red` is
 `a::foo`, not a constructor `Red`. The experimental linkers refuse a renamed
 import if any file has a constructor with the declared or new name, or if
-Spock reads the declared or new name itself (such as `Self`, `None` or `Ok`). On a value that is no variant, a bare
-name in a match arm is a new variable, and a local that holds no function
-does not hide the function of its name in a call. Where an imported
-declaration has that name and the linker cannot tell which is meant, the
-reader refuses the source. See
+Spock reads the declared or new name itself (such as `Self`, `None` or `Ok`).
+On a value that is no variant, a bare name in a match arm is a new variable,
+and a local that holds no function does not hide the function of its name in
+a call. Where an imported declaration has that name and the linker cannot
+tell which is meant, the reader refuses the source. See
 [names that an import could change](../formal/experimental/f0/frontend/modules/README.md#names-that-an-import-could-change).
 
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
@@ -1443,6 +1456,22 @@ with this premise guarded at every state used in a proof or lasso
 an empty family or a view in the request prevent this reading from answering.
 The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
 compare the answers with Spock.
+
+The experimental behavior reader checks a root `always(P)` over a two-state
+predicate with one initial state and no model fairness, constraints or
+symmetry. Stutters satisfy this obligation. At each state the reader checks
+every changing exit. It marks a state with a failing exit only if all
+changing exits fail and each crosses between the initial state and the
+other states. Mixed exits, an indistinguishable failing move or an
+evaluation gap give no Boolean answer.
+
+From a marked state a safe behavior must remain on the same side forever.
+Its first change would cross sides and violate `P`. This lets the existing
+behavior claim check the property and requires a refuting lasso to take
+a bad step. `stayOnSide_iff` proves the equivalence under the local tests.
+The [pair](../formal/experimental/f0/frontend/cli/exercises/step_safety.py)
+checks the first departure. The [additional controls](../formal/experimental/f0/frontend/cli/exercises/step_departures.py)
+include a failure on the return to the initial state.
 
 The experimental behavior reader can check `always(eventually(P))` for a
 two-state predicate, including each instance of a finite `all`. It requires

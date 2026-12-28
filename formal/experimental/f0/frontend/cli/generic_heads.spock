@@ -1,0 +1,18 @@
+struct Foo { x: Int }
+impl Foo { fn bar() -> Int { 1 } }
+struct Box<T> { value: T }
+impl<T> Box<T> {
+    fn get(self) -> T { let v: T = self.value; v }
+    fn make(self) -> Foo { Foo { x: 1 } }
+    fn score(self) -> Int { Foo::bar() }
+}
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action toggle(self) -> State { State { n: 1 - self.n } }
+    fn safe(self) -> Bool {
+        let b = Box::<Foo> { value: Foo { x: self.n } };
+        b.get().x <= b.make().x && b.score() == 1
+    }
+}
+model m { init = State::init; next = State::toggle; invariants = [State::safe]; }

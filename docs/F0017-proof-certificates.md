@@ -193,6 +193,13 @@ remaining totality obligations whenever it drops a candidate. A partial
 row still allows an outer lookup. An unproved lookup goes to the external
 solver with the original obligations.
 
+In Rust EPR a map with concrete keys can store abstract values. Each cell
+can hold a distinct value, and each evaluation of a comprehension body can
+need a different witness. The prover multiplies both bounds by the key
+count at each level. An abstract key anywhere on the path to an abstract
+value still forces fallback. A sort can use up to twelve witness slots,
+or six when enumerated. Exceeding a bound leaves the obligation to SMT.
+
 ### Checked division and remainder in #319 [impl]
 
 Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
@@ -404,6 +411,7 @@ Estimates are [guess] unless a measurement is cited.
 - **Triage progress ([#165](https://github.com/vrai-lang/vrai/issues/165)).** `just triage-progress` checks Z3 5.3.3, 5.4.2 and 5.5.0. With an abstract manager type, the quantified map-domain check can time out during induction, before triage starts. Two managers suffice to reproduce abort after commit. The test requires both counterexamples at depth three. For the non-inductive invariant it follows the induction failure through depths zero to six, even when checked arithmetic reports overflow obligations first.
 - **Left.** i64 typing of collection elements. RFD 0018's wording on `Nat` predates checked integers.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
+- Rust EPR can exhibit a guarded initial branch before projection when all constants and atom domains are fixed, state fields have no type restrictions, and no constraints or unchecked reads intervene. A single satisfying assignment cannot justify initialization for multiple valuations. An action choosing from `s.subsets()` can select any subset of the present members, including the empty set, when the full concrete powerset has at most 64 elements. Initiation still checks every choice that passes the guards.
 - **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. On a missing witness, the prover retains the NV0 failure and checks initiation, including evaluation, state types and invariants on excluded states. It skips consecution and ranking. Only a sole NV0 failure can match. An undefined initializer or constraint takes precedence in grading even if the constraints exclude every state. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
 **Record projections in step simulation**

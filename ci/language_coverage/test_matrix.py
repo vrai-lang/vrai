@@ -46,6 +46,26 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disagree"):
             evaluate(self.data)
 
+    def test_excluded_successor_requires_the_ordinary_trace(self):
+        case = self.cases["constraint.edge"][1]
+        status = "refuted-at-excluded-successor"
+        attempt = case["attempts"][0]
+        claim = "ExcludedStatementV11.Claim"
+        proof = dict(trace=[dict(n=i) for i in range(4)], constraints=[["constraints", 2]], invariant=0)
+        attempt.update(status=status, statement=claim, reason="-", route="excluded_successor", audit=1, replay=1)
+        case["attempts"] = [attempt]
+        case["answer"][0] = 1
+        case["answer"][1]["result"] = dict(
+            status=status, engine="finite", semantics="v1.1", states=4,
+            failure=dict(excludedInvariant=dict(index=0)), excluded_successor=proof,
+            scope=dict(constraints=proof["constraints"], omitted=[], pending=[]),
+            receipt=dict(request=attempt["request"], statement=claim, excluded_successor=proof))
+        self.assertEqual(evaluate(self.data)["constraint.edge"][0], "checked")
+        # A consistent receipt and result for the wrong trace still fail parity.
+        proof["trace"][2]["n"] = 1
+        with self.assertRaisesRegex(ValueError, "wrong excluded edge"):
+            evaluate(self.data)
+
     def test_other_hidden_reason_is_unknown(self):
         case = self.cases["constraint.edge"][1]
         reason = "hidden: missing action"

@@ -36,7 +36,7 @@ BranchOp.PotentiallyAlways	paths	safe_cycle	property:State::safe_cycle	-	-
 ProbabilityOp.AlmostSurely	chances	certain	property:State::certain	-	-
 ProbabilityOp.PositivelyAll	chances	every_choice	property:State::every_choice	-	-
 ProbabilityOp.PositivelyExists	chances	some_choice	property:State::some_choice	-	-
-Temporal.Step	two_state	unit_steps	step_property:State::unit_steps	properties	properties
+Temporal.Step	two_state	unit_steps	step_property:State::unit_steps	-	-
 bounded.binary	paths	both_soon	property:State::both_soon	-	-
 bounded.possibly	paths	before_limit	property:State::before_limit	-	-
 bounded.possibly_fair	continuation	prompt	property:State::prompt	-	-

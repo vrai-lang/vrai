@@ -299,7 +299,7 @@ class Exercise:
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
         assert record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE)
         assert result["status"] == status
-        assert proc.returncode == {"refuted": 1, "assumptions-refuted": 1, "unverified": 15}.get(status, 0)
+        assert proc.returncode == {"refuted": 1, "refuted-at-excluded-successor": 1, "assumptions-refuted": 1, "unverified": 15}.get(status, 0)
         if status == "unverified":
             assert set(result) == {"status", "reason", "scope"}
         if keep_receipt and receipt:
@@ -637,12 +637,12 @@ class Exercise:
             result = run(f"{name}.spock", "counter", status, cwd=home)
             if name == "shut":
                 assert result["reason"] == "engine refused: no initial state satisfies the constraints"
-        # The constraint excludes a state that breaks the invariant. Neither verdict is honest.
+        # The constraint excludes a state that breaks the invariant. Only the prefix is admitted.
         text = COUNTER.format(step="self.credit + 1", bound="self.credit <= 8")
         (home / "hidden.spock").write_text(text.replace("deadlock = false;",
                                                         "constraints = [State::low];deadlock = false;"))
-        hidden = run("hidden.spock", "counter", "unverified", cwd=home)
-        assert hidden["reason"].startswith("hidden: "), hidden
+        hidden = run("hidden.spock", "counter", "refuted-at-excluded-successor", cwd=home)
+        assert hidden["excluded_successor"]["trace"] == [dict(credit=n) for n in (7, 8, 9)], hidden
         # A constrained theorem cannot be published as anything else.
         job, inputs = self.job("constrained", FRAMES, "bounded_telemetry")
         check.prove(self.lean, self.lib, job, inputs)

@@ -183,6 +183,7 @@ struct Receipt {
 enum Outcome {
     Proved,
     Refuted,
+    RefutedAtExcludedSuccessor,
     SafetyOnly,
     Incomplete,
     Error,
@@ -242,6 +243,7 @@ impl Answer {
         row["corpus_credit"] = json!(false);
         let (status, code) = match self.outcome {
             Outcome::Proved => ("proved", 0),
+            Outcome::RefutedAtExcludedSuccessor => ("refuted-at-excluded-successor", 1),
             Outcome::Refuted => ("refuted", 1),
             Outcome::SafetyOnly | Outcome::Incomplete => ("incomplete", 15),
             Outcome::Error => ("error", 150),
@@ -304,6 +306,9 @@ fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
         Disposition::VerifiedFull { engine, .. }
         | Disposition::VerifiedFullConstrained { engine, .. } => (engine, Outcome::Proved),
         Disposition::VerifiedProjected { engine, .. } => (engine, Outcome::SafetyOnly),
+        Disposition::RefutedAtExcludedSuccessor { engine, .. } => {
+            (engine, Outcome::RefutedAtExcludedSuccessor)
+        }
         Disposition::Refuted { engine, .. } => (engine, Outcome::Refuted),
         Disposition::Unverified { reason, .. } => return Answer::open(reason.clone()),
         Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => {
@@ -321,7 +326,7 @@ fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
     receipt.steps_checked = reply.result.claimed().and_then(|c| c.steps).is_some();
     receipt.inductive_checked = !proof.omissions.iter().any(|s| s.starts_with("inductive@"));
     let mut result = reply.reported();
-    if matches!(outcome, Outcome::Refuted)
+    if matches!(outcome, Outcome::Refuted | Outcome::RefutedAtExcludedSuccessor)
         && let Some(trace) = trace
     {
         result["witness"] = trace;

@@ -1160,6 +1160,24 @@ class Shapes(unittest.TestCase):
         self.assertEqual(here, listed)
 
 
+class ExcludedSuccessor(unittest.TestCase):
+    def test_boundary_evidence_binds_the_whole_trace_and_the_first_failing_invariant(self) -> None:
+        proof = dict(constraints=[["constraints", 2]], invariant=0, trace=[dict(n=n) for n in range(4)])
+        result = dict(status="refuted-at-excluded-successor", engine="finite", semantics="v1.1",
+                      scope=dict(constraints=proof["constraints"], omitted=[], pending=[]),
+                      failure=dict(excludedInvariant=dict(index=0)), states=4,
+                      excluded_successor=proof, receipt=dict(request="ab" * 32,
+                      statement="ExcludedStatementV11.Claim", excluded_successor=copy.deepcopy(proof)))
+        corpus["shaped"](result)
+        for change in [dict(status="refuted"), dict(states=3), dict(failure=dict(predicateFalse=dict(slot=0))),
+                       dict(scope=dict(constraints=[], omitted=[], pending=[])),
+                       dict(excluded_successor=dict(proof, invariant=1)),
+                       dict(excluded_successor=dict(proof, trace=[dict(n=0)] * 4)),
+                       dict(receipt=dict(result["receipt"], statement="SourceStatementV11.Claim"))]:
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                corpus["shaped"](dict(result, **change))
+
+
 class Optimized(unittest.TestCase):
     def test_the_module_does_not_load_without_assertions(self) -> None:
         load = "import runpy, sys; sys.path.insert(0, '.'); sys.argv = ['corpus.py', '-', '-', '1']; " \
