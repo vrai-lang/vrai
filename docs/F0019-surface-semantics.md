@@ -692,6 +692,11 @@ and `remove` use the same probe type as ordinary Spock, so probing a
 map keyed by `Nat` with a negative integer finds no entry. The ordinary
 argument and storage checks still apply.
 
+In `missing() in seen`, a set of optional commands gives the generic
+call its result type. The reader uses Spock's membership rule, so a
+probe of a set of natural numbers may be negative. An empty set still
+gets its type from the expression on the left.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
@@ -699,6 +704,12 @@ resolves fields, signatures and local annotations under those bindings.
 A [control](../formal/experimental/f0/frontend/cli/generic_state.spock)
 changes just the next action. Mixing arguments across the endpoints or
 the invariant gives no verdict.
+
+In the experimental f0 reader, a named variant payload supplies the
+expected type of each field to nested generic calls. In
+`Ack { val: missing(), cmd: missing() }`, the two calls can return
+different option types. Field names determine the types even when
+the literal reverses the declaration order.
 
 For a free function that takes callbacks with fixed types, experimental
 f0 keeps the declaration and specializes calls using a first-order copy
@@ -759,7 +770,10 @@ For example, two different inputs to `(x, _)` can contribute the same
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
-no verdict. For concrete functions and actions, `State::step(s, x)` supplies
+no verdict. When specializing a callback, the reader takes the type of
+`let reading = sample(self);` from the free action's result. Each choice
+supplies its own reading to the rest of the action.
+For concrete functions and actions, `State::step(s, x)` supplies
 `s` for a declared `self`. Conversely, `s.step(x)` can fill the first
 explicit parameter when its type matches the receiver exactly.
 Both forms evaluate the receiver once, before the remaining arguments.
@@ -770,7 +784,15 @@ The qualified constructor `Option::Some(x)` can infer its type from `x`.
 When a collection literal or match takes its type from one item or
 arm, the reader keeps that expression and uses the inferred type for
 its siblings. In `[None, Option::Some(n)]`, the second item supplies
-the type of the first. Evaluation stays in source order.
+the type of the first. In a sequence or set, the inferred element type
+can also specialize a generic call. In `[Ok(missing()), reply]` with
+`reply: Result<Option<Int>, Bool>`, the reader infers `Int` for the type parameter of `missing`.
+Evaluation stays in source order.
+For an unannotated `if`, a typed arm can determine a generic result in
+the other arm. In `if ready { let l = issue(); Some(l) } else { missing() }`,
+the type of `l` determines the optional payload. The call to `issue` runs
+only when `ready` holds.
+
 In a function returning `Option` or `Result`, the reader can also propagate
 `?` from positional call arguments and unary or binary operands in a
 top-level binding or return. It follows the receiver through method
@@ -791,14 +813,25 @@ declaration still takes precedence over a built-in result constructor.
 These rules also apply inside blocks and `if` arms that return the
 function's result. In `if ready { let x = read()?; Some(x) } else { None }`,
 only the selected arm evaluates its bindings. A failed read returns from
-the function. This rule does not move a `?` out of a condition or a
-conditional used to compute a local value.
+the function.
+
+When a conditional computes a local value, either arm can end in a
+fallible expression. In `let cost = if free { 0 } else { read(n)? + fee };`,
+the free case skips the read. A failed read skips the addition and
+returns from the function. Only a successful arm binds `cost`.
 
 The reader follows `?` in tuple, sequence and set elements in source
 order. In a map it visits each key before its value. In
 `Some({n -> read(n)?, 0 -> value(n)})`, a missing value returns `None`
 without evaluating `value(n)`. A fault computing the first key still
 precedes the call to `read`.
+
+In a record the reader evaluates the spread base first, then explicit
+fields in source order. In `Order { ..base(n), discount: coupon(n)? }`,
+a fault in `base(n)` precedes any error from `coupon`. A field written
+as a bare name takes its value from the local binding.
+In `Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
+`None` before computing the fee.
 
 For eager binary operators, `?` can occur on either or both sides.
 This includes indexing and ranges. In `xs[i()?]`, the reader evaluates
@@ -818,12 +851,6 @@ An earlier `Ok` or `Err` keeps the type supplied by its position.
 In `f(Err(8 / n), read(n)?)`, the division still runs first. Only
 the constructor stays in the argument list for type checking.
 
-For records, Spock evaluates the spread base first. In
-`Some(Quote { ..base(n)?, fee: cost(n) })`, a missing base returns
-`None` before computing the fee. Without a spread, the reader follows
-the first explicit initializer in source order, skipping shorthand
-names. It leaves a later `?` unsupported to preserve evaluation order.
-
 A chain of right operands under `&&`, `||` and `==>` can end in `?`.
 In `a && (b || read()?)`, the reader checks `a` first. A false `a`
 produces a successful false result without evaluating `b`. A true `b`
@@ -837,15 +864,22 @@ the computations before the question mark. For example, a false
 call. On success the reader resumes the comparison with the payload.
 A second `?` in that comparison runs only after the first succeeds.
 
+When specializing a function, f0 lowers early returns before inferring
+the types of its local bindings. In `let due = check(input)?.subtotal - 1;`
+the field belongs to the successful order. A failed check returns the
+original error before the projection or subtraction.
+
 The experimental reader applies these rules inside a literal callback
 with a declared `Option` or `Result` return type. The callback parameters
 and captured values remain in scope. In
 `Some(x).map(fn(y) -> Option<Int> { let z = half(y)?; Some(z) })`,
 a missing half returns `None` from the callback. The enclosing `map`
 therefore returns `Some(None)`. For a sequence callback passed to a generic
-function or used by `map`, the reader handles early returns before combining
-callbacks into a single dispatch function. An error is one result in the
-output sequence. Later elements still run with the original captures.
+function or used by `map`, the reader handles early returns before inferring
+local types and combining callbacks into a single dispatch function. In
+`let scaled = validate(v)? + 6 / v;` a failed validation skips the division.
+The error occupies one position in the output sequence. Later elements
+still run with the original captures.
 
 Following Spock's `try_op` and `compatible`,
 `?` requires an exact error type match (`Nat`, ranges and `Int` do not
@@ -971,6 +1005,12 @@ to the enclosing implementation.
 For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
 Each choice binds its result once, then the ordinary `let` pattern takes it apart.
 A wildcard discards the result and keeps the action.
+
+For an inherent `impl Int` in a file with imports or in an imported file,
+the experimental f0 linker keeps `Int` as the receiver across files. Each
+method body resolves names in its own file. Only nongeneric, ordinary
+functions with a receiver qualify. If two files define the same method,
+the reader refuses the duplicate instead of choosing by file order.
 
 With experimental struct lets, the f0 module linker resolves the name in
 `let bits::Pair { right, left } = pair;` as a type. The elaborator checks
@@ -1170,9 +1210,10 @@ inherited from a base model. A model may have implicit range invariants.
 It must list a step property before it can expect a step property failure.
 
 An invariant or terminal predicate on the state type may take `self`
-or one named parameter of that same type. The experimental reader checks
-the declared type even if another record has identical fields. A free
-assumption still takes no arguments.
+or one named parameter of that same type. A predicate in `invariants`
+can use either form when named by `expect = invariant(State::small)`.
+The experimental reader checks the declared type even if another record
+has identical fields. A free assumption still takes no arguments.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and

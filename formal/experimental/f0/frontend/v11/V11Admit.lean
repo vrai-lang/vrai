@@ -1,5 +1,6 @@
 import Canonical
 import V11Link
+import V11Elab
 
 /-!
 # Admission
@@ -22,6 +23,294 @@ Everything else passes the v1.0 composition and validator, which are used unchan
 of `V11Link`, which asks the v1.0 linker first. One linking decision gives the flat graph and the
 refinement targets.
 -/
+
+/-!
+# First-order pure traits and finite law models
+
+The operation checks below are shared by handlers and pure traits. The law
+expansion follows spock_types/src/pure.rs and Surface.Pure. The executable
+surface rewrite uses hash collections, which the kernel cannot reduce.
+-/
+
+namespace F0.V11.Handle
+open Surface
+
+abbrev Check := Except String
+
+def ensure (ok : Bool) (why : String) : Check Unit := if ok then .ok () else .error why
+
+def texts (p : Path) : List String := p.segments.map (·.text)
+
+def deep : Nat := depth
+
+/-! ## Conformance -/
+
+/-- A bound of a range type, as written. -/
+def sameBound : Nat → Expr → Expr → Bool
+  | 0, _, _ => false
+  | n + 1, .mk a _, .mk b _ => match a, b with
+    | .int x, .int y => decide (x = y)
+    | .path p, .path q => texts p == texts q
+    | .unary o a, .unary o' b => o == o' && sameBound n a b
+    | .binary o a b, .binary o' a' b' => o == o' && sameBound n a a' && sameBound n b b'
+    | _, _ => false
+
+/-- The same type as written, where `self` spells `Self` on either side. -/
+def sameType (self : String) : Nat → TypeExpr → TypeExpr → Bool
+  | 0, _, _ => false
+  | n + 1, .mk a _, .mk b _ =>
+    let spell := fun (p : Path) => (texts p).map fun x => if x == "Self" then self else x
+    let all := fun (xs ys : List TypeExpr) =>
+      xs.length == ys.length && (xs.zip ys).all fun (x, y) => sameType self n x y
+    match a, b with
+    | .path p xs, .path q ys => spell p == spell q && all xs ys
+    | .tuple xs, .tuple ys => all xs ys
+    | .range a b i, .range a' b' j => i == j && sameBound n a a' && sameBound n b b'
+    | _, _ => false
+
+def paramType : Param → TypeExpr
+  | .mk _ t _ => t
+def paramName : Param → String
+  | .mk x _ _ => x.text
+
+/-- The handler has the operation as the effect declares it. -/
+def implements (handler : String) (m : TraitMethod) (f : FnItem) : Bool :=
+  f.isSpec == m.isSpec && f.typeParams.isEmpty && f.kind == m.kind &&
+  f.selfParam.map (·.mode) == m.selfParam.map (·.mode) &&
+  f.params.length == m.params.length &&
+  (f.params.zip m.params).all (fun (a, b) => sameType handler deep (paramType a) (paramType b)) &&
+  sameType handler deep f.ret m.ret
+
+def conforms (t : TraitItem) (i : ImplItem) : Check Unit := do
+  let what := s!"impl {t.name.text} for {i.ty.text}"
+  ensure (i.typeParams.isEmpty && i.bounds.isEmpty && i.traitArgs.isEmpty && i.tyArgs.isEmpty) s!"generic {what}"
+  -- Only effects admit private helpers. The client and commit checks still
+  -- look up operations in the declaration, never in this implementation.
+  ensure (distinct (i.items.map (·.name.text)) &&
+    (t.keyword == .effect || i.items.length == t.items.length)) s!"{what}: other operations"
+  for m in t.items do
+    let some f := i.items.find? (·.name.text == m.name.text) | throw s!"{what}: no {m.name.text}"
+    ensure (implements i.ty.text m f) s!"{what}: signature of {m.name.text}"
+
+end F0.V11.Handle
+
+namespace F0.V11.Laws
+open Surface
+
+def ident (text : String) (span : Span) : Ident := { text, span }
+def path1 (i : Ident) : Path := { segments := [i], span := i.span }
+def ex (k : ExprKind) (span : Span) : Expr := .mk k span
+def block (tail : Expr) : Block := match tail with | .mk _ sp => .mk [] tail sp
+def tyPath (i : Ident) (span : Span) : TypeExpr := .mk (.path (path1 i) []) span
+def patPath (i : Ident) : Pattern := .mk (.path (path1 i)) i.span
+def exPath (i : Ident) : Expr := ex (.path (path1 i)) i.span
+def paramName : Param → Ident | .mk n _ _ => n
+
+/-- The same spelling as Pure.identText, with a structural trailing trim
+so the kernel can compute the name of a generated law. -/
+def lawIdent (text : String) : String :=
+  let cs := text.toList.foldl (fun acc c =>
+    if c.isAlphanum then c :: acc
+    else if acc.isEmpty || acc.head? == some '_' then acc else '_' :: acc) []
+  String.ofList ((cs.dropWhile (· == '_')).reverse)
+
+structure Case where
+  ctor : String
+  law : FnItem
+  inst : TypeExpr
+  -- A model supplies the size of an atom type.
+  size : Option Nat
+
+/-- Laws on simple finite domains. A larger type or a different parameter
+shape would need its own cardinality and substitution checks. -/
+def domain (items : List Item) (name : String) : Except String (Option Nat) := do
+  if name == "Bool" then return some 2
+  let [t] := items.filterMap (fun | .type t => if t.name.text == name then some t else none | _ => none)
+    | throw "law domain"
+  unless t.typeParams.isEmpty do throw "generic law domain"
+  match t.def_ with
+  | .atoms => return none
+  | .variant cs =>
+    unless cs.all (fun c => c.payload matches .none) do throw "law payload"
+    return some cs.length
+  | _ => throw "law domain"
+
+def lawPrefix : String := "__law_"
+
+def method (law : FnItem) (selfTy : TypeExpr) : Except String FnItem := do
+  let .mk first _ span :: rest := law.params | throw "law receiver"
+  unless law.params.all (fun
+      | .mk _ (.mk (.path ⟨[x], _⟩ []) _) _ => x.text == "Self"
+      | _ => false) && distinct (law.params.map Handle.paramName) do throw "law parameters"
+  let params := rest.map fun | .mk n _ sp => Param.mk n selfTy sp
+  let .mk stmts tail bsp := law.body
+  let bind := Stmt.let_ (patPath first) none (ex .selfValue first.span) span
+  return { isSpec := false, kind := .fn, name := ident (lawPrefix ++ law.name.text) law.name.span,
+           selfParam := some { mode := .move, span := law.span }, params, ret := law.ret,
+           body := .mk (bind :: stmts) tail bsp, span := law.span }
+
+/-- A model's atoms, constants and type bindings, its bases' first. -/
+def bindings (m : ModelItem) (file : File) : List ModelEntry := Id.run do
+  let mut chain := [m]
+  let mut cur := m
+  for _ in [0:file.items.length] do
+    let some base := cur.base | break
+    let some b := file.items.findSome? (fun | .model b => if b.name.text == base.text then some b else none | _ => none)
+      | break
+    if chain.any (·.name.text == b.name.text) then break
+    chain := chain ++ [b]
+    cur := b
+  let key : ModelEntry → String
+    | .atoms ty _ _ => s!"type {ty.text}"
+    | .type ty _ _ _ => s!"type {String.intercalate "::" (Handle.texts ty)}"
+    | .const n _ _ => s!"const {n.text}"
+    | _ => ""
+  let mut out : Array ModelEntry := #[]
+  for model in chain.reverse do
+    for e in model.entries do
+      let k := key e
+      if k.isEmpty then continue
+      out := out.filter (key · != k)
+      out := out.push e
+  return out.toList
+
+/-! ## The laws model -/
+
+def eligible (es : List ModelEntry) (c : Case) : Bool := Id.run do
+  let .mk (.path ⟨[x], _⟩ _) _ := c.inst | return false
+  let some n := c.size <|> es.findSome? (fun
+    | .atoms t xs _ => if t.text == x.text then some xs.length else none
+    | _ => none) | return false
+  -- Stop multiplication as soon as Rust's law input limit is exceeded.
+  let mut count := 1
+  for _ in c.law.params do
+    count := count * n
+    if count > 1000000 then return false
+  return true
+
+/-- The names of the generated state type and its one field's variant type. -/
+def stateName : String := "Laws"
+def caseName : String := "Laws__Case"
+
+/-- The items that check the laws: the state type, its impl, and one model per model of the file
+that has a (law, instance) with few enough inputs. -/
+def lawItems (file : File) (cases : Array Case) (models : List ModelItem) : List Item := Id.run do
+  let some first := cases[0]? | return []
+  let span := first.law.span
+  let st := ident stateName span
+  let stTy := tyPath st span
+  let case_ := ident caseName span
+  let caseTy := tyPath case_ span
+  let caseField := ident "case" span
+  let wrap := fun (e : Expr) => match e with
+    | .mk _ s => ex (.struct (path1 st) [] [(caseField, some e)] none) s
+  let ctors := cases.toList.map fun c =>
+    ({ name := ident c.ctor c.law.span, payload := .positional (List.replicate c.law.params.length c.inst),
+       span := c.law.span } : CtorDecl)
+  let tyItem := Item.type { name := case_, typeParams := [], def_ := .variant ctors, span }
+  let stItem := Item.struct { name := st, typeParams := [], fields := [{ name := caseField, ty := caseTy, span }],
+                              derived := [], span }
+  -- `any a: T, b: T { Laws { case: Crdt_commutative_T(a, b) } }`, one per case.
+  let arms := cases.map fun c =>
+    let s := c.law.span
+    let names := c.law.params.map paramName
+    let binders := names.map fun n => Binder.mk (patPath n) (.type c.inst) s
+    let args := names.map fun n => Arg.mk none (exPath n)
+    let call := ex (.call (ex (.path (path1 (ident c.ctor s))) s) args) s
+    ex (.any binders (.block (block (wrap call)))) s
+  let next : FnItem :=
+    { isSpec := false, kind := .action, name := ident "next" span, selfParam := some { mode := .move, span := span },
+      params := [], ret := stTy, body := block (ex .selfValue span), span := span }
+  let boolTy := tyPath (ident "Bool" span) span
+  let mut fns : Array FnItem := #[next]
+  for c in cases do
+    let s := c.law.span
+    let names := c.law.params.map paramName
+    let pat := Pattern.mk (.positional (path1 (ident c.ctor s)) (names.map patPath)) s
+    let receiver :: rest := names | return []
+    let call := ex (.method (exPath receiver) (ident (lawPrefix ++ c.law.name.text) c.law.name.span)
+      (rest.map fun n => Arg.mk none (exPath n))) s
+    let arms := [Arm.mk pat call s] ++ (if cases.size > 1 then [Arm.mk (.mk .wild s) (ex (.bool true) s) s] else [])
+    let scrutinee := ex (.field (ex .selfValue s) caseField) s
+    let f : FnItem :=
+      { isSpec := false, kind := .fn, name := ident c.ctor c.law.name.span,
+        selfParam := some { mode := .move, span := s }, params := [], ret := boolTy,
+        body := block (ex (.match_ scrutinee arms) s), span := s }
+    fns := fns.push f
+  let fnPath := fun (name : String) => ex (.path { segments := [st, ident name span], span }) span
+  let mut lawsModels : Array Item := #[]
+  for m in models do
+    let entries := bindings m file
+    let lawsName := s!"{m.name.text}_laws"
+    let keep := (cases.toList.zip arms.toList).filter fun (c, _) => eligible entries c
+    if keep.isEmpty then continue
+    let initName := s!"init_{m.name.text}"
+    let f : FnItem :=
+      { isSpec := false, kind := .action, name := ident initName m.name.span, selfParam := none,
+        params := [], ret := stTy, body := block (ex (.any [] (.arms (keep.map Prod.snd))) span), span := span }
+    fns := fns.push f
+    let at_ := m.name.span
+    let entries := entries ++ [
+      .set (ident "init" at_) (fnPath initName) at_,
+      .set (ident "next" at_) (fnPath "next") at_,
+      .set (ident "invariants" at_) (ex (.seq (keep.map fun (c, _) => fnPath c.ctor)) at_) at_]
+    lawsModels := lawsModels.push (.model { name := ident lawsName at_, base := none, entries, span := m.span })
+  let implItem := Item.impl { typeParams := [], bounds := [], traitPath := none, traitArgs := [], ty := st,
+                              tyArgs := [], items := fns.toList, span }
+  return [tyItem, stItem, implItem] ++ lawsModels.toList
+
+end F0.V11.Laws
+
+namespace F0.V11
+open Surface
+
+/-- Use the same concrete signatures as effect handlers. For a trait with
+laws, a single receiver makes the order independent of type occurrence.
+Multiple traits follow Rust's name order, and laws keep declaration order. -/
+def pureFile (file : File) : Except String File := do
+  let traits := file.items.filterMap fun | .trait t => some (t.name.text, t) | _ => none
+  if traits.isEmpty then return file
+  unless distinct (traits.map Prod.fst) && traits.all (fun (_, t) =>
+      t.keyword == .trait && t.typeParams.isEmpty && !t.items.isEmpty &&
+      distinct (t.items.map (·.name.text)) && t.items.all (fun f =>
+        f.kind == .fn && f.selfParam.all (·.mode == .move))) do throw "pure trait declaration"
+  let mut heads := []
+  let mut groups : List (String × List Laws.Case) := []
+  let mut kept : List Item := []
+  for item in file.items do
+    if let .trait _ := item then continue
+    if let .model m := item then
+      if m.entries.any (fun
+        | .type p .. => (traits.lookup (String.intercalate "::" (Handle.texts p))).isSome
+        | _ => false) then throw "bound pure trait"
+    let .impl i := item | kept := item :: kept; continue
+    unless i.bounds.isEmpty do throw "bounded implementation"
+    let some tr := i.traitPath | kept := item :: kept; continue
+    let [name] := tr.segments | throw "nonlocal trait"
+    let some decl := traits.lookup name.text | throw "unknown trait"
+    let head := (name.text, i.ty.text)
+    if heads.contains head then throw "duplicate trait implementation"
+    heads := head :: heads
+    Handle.conforms decl i
+    let inst := Laws.tyPath i.ty i.ty.span
+    if !decl.laws.isEmpty then
+      if (groups.lookup name.text).isSome then throw "multiple law receivers"
+      let size ← Laws.domain file.items i.ty.text
+      let cases := decl.laws.map fun law =>
+        let ctor := s!"{name.text}_{law.name.text}_{Laws.lawIdent i.ty.text}"
+        Laws.Case.mk ctor law inst size
+      groups := (name.text, cases) :: groups
+    let laws ← decl.laws.mapM (Laws.method · inst)
+    kept := .impl { i with items := i.items ++ laws, traitPath := none } :: kept
+  let cases := (groups.mergeSort (fun a b => a.1 <= b.1)).flatMap Prod.snd
+  if cases.isEmpty then return ⟨kept.reverse⟩
+  unless distinct (cases.map (·.ctor)) do throw "ambiguous law case"
+  let models := file.items.filterMap fun | .model m => some m | _ => none
+  if models.any (fun m => models.any (·.name.text == m.name.text ++ "_laws")) then
+    throw "law model collision"
+  return ⟨kept.reverse ++ Laws.lawItems file cases.toArray models⟩
+
+end F0.V11
 
 namespace F0.V11
 open Surface SourceSem Frontend Loading
@@ -139,9 +428,10 @@ private def validateSettings (items : List Item) (es : List ModelEntry) : Except
   -- range check. A bare step_property requires an explicit step predicate.
   let es := match es.filter (sets ["expect"]) with
     | [e@(.set _ value _)] =>
-      -- Rust also looks for a named invariant in the model's inductive list.
-      let listed := (SourceSem.setting es "inductive").any fun (v, _) =>
-        expectsListed "invariant" (listOf v) e
+      -- Rust checks membership in either list. Leave the predicate in place for
+      -- the loader, which accepts a named state parameter as well as self.
+      let listed := ["invariants", "inductive"].any fun key =>
+        (SourceSem.setting es key).any fun (v, _) => expectsListed "invariant" (listOf v) e
       let supported := (SourceSem.bare value).any fun word =>
         word.text == "invariant" || (word.text == "step_property" &&
           (SourceSem.setting es "step_properties").any fun (v, _) => !(listOf v).isEmpty)
@@ -176,11 +466,31 @@ def planOf (g : Graph) (linked : Link.Linked) (flat : Graph) (m : String) (items
   validateSettings items (rest.filter (judged es))
   return ⟨g, flat, ⟨viewOf base m rest, parts es⟩, pending⟩
 
+/-- The dump indexes generated models but carries the parser's original
+declarations. Recompute the complete index before selecting a generated law
+model. The plan retains the original graph as its source. -/
+def selectLaws (g : Graph) (m : String) (why : String) : Except String Graph := do
+  let [f] := g.files | throw why
+  unless f.path == g.entry && f.ast.items.any (fun | .trait t => !t.laws.isEmpty | _ => false) do
+    throw why
+  if f.ast.items.any (fun | .model x => x.name.text == m | .use .. | .spec .. => true | _ => false) then
+    throw why
+  let ast ← pureFile f.ast
+  let names := ast.items.filterMap fun | .model x => some x.name.text | _ => none
+  unless names == g.models do throw "law model index"
+  Integrated.models { g with files := [{ f with ast }] } m
+
+/-- Keep every successful ordinary selection. -/
+def selectedGraph (g : Graph) (m : String) (linked : Link.Linked) : Except String Graph :=
+  match Integrated.models linked.graph m with
+  | .ok flat => .ok flat
+  | .error why => selectLaws g m why
+
 /-- What the linker decided, the composed graph, its items, and the entries of model `m`. -/
 def canonical (g : Graph) (m : String) :
     Except String (Link.Linked × Graph × List Item × List ModelEntry) := do
   let linked ← Link.link g m
-  let flat ← Integrated.models linked.graph m
+  let flat ← selectedGraph g m linked
   let .ok (_, items) := entryItems flat | throw "unit"
   let .ok model := selectModel m items | throw "selection"
   return (linked, flat, items, model.entries)

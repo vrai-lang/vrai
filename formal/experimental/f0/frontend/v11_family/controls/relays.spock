@@ -1,0 +1,44 @@
+// Each relay records both delivery and receipt. A receipt can be
+// reissued for a delivered message while the ledgers agree.
+type Relay;
+
+struct State {
+    sent: Map<Relay, Bool>,
+    receipts: Map<Relay, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            sent: { i -> false for i: Relay },
+            receipts: { i -> false for i: Relay },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Relay {
+            any {
+                Self {
+                    sent: self.sent.update(i, true),
+                    receipts: self.receipts.update(i, true),
+                },
+                {
+                    require !(self.sent != self.receipts);
+                    require self.sent[i];
+                    Self { ..self, receipts: self.receipts.update(i, true) }
+                },
+            }
+        }
+    }
+
+    fn agree(self) -> Bool {
+        self.sent == self.receipts
+    }
+}
+
+model relays {
+    type Relay = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::agree];
+}

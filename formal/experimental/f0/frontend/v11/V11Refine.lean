@@ -478,7 +478,7 @@ theorem prior_pends {g m p} (h : Loading.prepare g m = .ok p) :
   split at h <;> try contradiction
   rename_i model chosen
   have read : canonical g m = .ok (.pinned graph, flat, items, model.entries) := by
-    simp only [canonical, Link.link_prior modules, Link.Linked.graph, models, unit, chosen, Bind.bind,
+    simp only [canonical, selectedGraph, Link.link_prior modules, Link.Linked.graph, models, unit, chosen, Bind.bind,
       Except.bind, Pure.pure, Except.pure]
   refine ⟨_, _, _, _, read, ?_⟩
   split at h

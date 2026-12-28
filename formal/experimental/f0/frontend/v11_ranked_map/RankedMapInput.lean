@@ -12,7 +12,16 @@ private def fair : TermElabM FairContext := do
     | throwError "no fair reading"
   return c
 
-elab "fairReading%" : term => return toExpr (← fair)
+/-- Without a step property setting, readS uses the original program for
+both fields. An explicit listing has its own table, checked separately. -/
+def withContext (a : FairContext) (p : Context) : FairContext :=
+  let judged := if a.base.steps.setting.isNone then p.base else a.base.steps.table
+  { a with base.steps.context := p, base.steps.table := judged }
+
+elab "fairReadingAt%" : term => do
+  let a ← fair
+  let stub := { a.base.steps.context with base.starts := [] }
+  return mkApp (mkConst ``withContext) (toExpr (withContext a stub))
 
 elab "fairMap% " i:num : term => do
   let some r := (← fair).all[i.getNat]? | throwError "missing map"

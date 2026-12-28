@@ -7,6 +7,21 @@ namespace F0.V11.Sym.RankedMap
 open SourceSem
 open F0.V11.RankedMap (Bridge)
 
+/-- Put the run under the starts field so projecting the context cannot
+force it. The start certificate rules out the unsuccessful branch. -/
+def loaded (c : Context) (i : Nat) : Context :=
+  Loads.startAt c (match Loads.initial c.base.prog i with
+    | .done raw false => raw
+    | _ => [])
+
+theorem loaded_read {g m i c h frames cert pick subs}
+    (around : Loads.AroundC g m c i)
+    (starts : startCheck c h i frames cert pick subs = true) :
+    readC g m = .ok (loaded c i) := by
+  obtain ⟨raw, ran, some, _⟩ := init_sound starts
+  simp only [loaded, ran]
+  exact (Loads.boundC around ran some rfl).1
+
 def waiting (r : Ranked) (c : Cube) (s : Sv) : Sx Bool :=
   (sev r.table c budget [s] (fromAt r 0)).bind fun p =>
     (p.truth c).bind fun yes =>

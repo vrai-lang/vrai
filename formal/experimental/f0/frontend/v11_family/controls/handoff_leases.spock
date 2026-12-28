@@ -1,0 +1,35 @@
+// A handoff replaces the current read and write leases together.
+// The previous writer stays in the audit trail.
+type Client;
+
+struct State {
+    readers: Set<Client>,
+    writers: Set<Client>,
+    previous: Set<Client>,
+}
+
+impl State {
+    action init() -> State {
+        State { readers: {}, writers: {}, previous: {} }
+    }
+
+    action next(self) -> State {
+        any r: Client, w: Client {
+            require r == w;
+            State { readers: {r}, writers: {w}, previous: self.writers }
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all r: Client, w: Client {
+            r in self.readers && w in self.writers ==> r == w
+        }
+    }
+}
+
+model leases {
+    type Client = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+}

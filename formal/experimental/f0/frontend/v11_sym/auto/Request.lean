@@ -59,6 +59,10 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
   | .map k v =>
     modify fun s => { s with maps := true }
     if let .range .. := k then modify fun s => { s with keyed := true }
+    if let .int := v then
+      if let some variants := slotCases env most k then
+        modify fun s => { s with listed := max s.listed variants.length }
+        variants.flatten.forM domain
     if let some variants := mapCases env most v then
       modify fun s => { s with listed := max s.listed variants.length }
       for vs in variants.flatten do listed (some vs)
@@ -76,7 +80,7 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
     else rows fields
   | .seq e =>
     modify fun s => { s with sequences := true }
-    if let some variants := queueCases env most e then
+    if let some variants := slotCases env most e then
       modify fun s => { s with listed := max s.listed variants.length }
       return ← variants.flatten.forM domain
     match e with

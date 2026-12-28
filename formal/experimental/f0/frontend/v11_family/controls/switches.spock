@@ -1,0 +1,50 @@
+// The set of lights grows independently of the number of switches.
+type Switch;
+type Light = | Red | Blue
+
+struct State {
+    lights: Set<Light>,
+    latched: Map<Switch, Bool>,
+    running: Map<Switch, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            lights: {},
+            latched: { i -> false for i: Switch },
+            running: { i -> false for i: Switch },
+        }
+    }
+
+    action next(self) -> State {
+        any i: Switch {
+            any {
+                // Reconfigure with every switch stopped.
+                Self {
+                    lights: self.lights | {Blue, Red},
+                    latched: self.latched.update(i, true),
+                    running: { j -> false for j: Switch },
+                },
+                {
+                    require exists light in self.lights { light == Blue };
+                    require self.latched[i];
+                    Self { ..self, running: self.running.update(i, true) }
+                },
+            }
+        }
+    }
+
+    fn interlocked(self) -> Bool {
+        all light in self.lights {
+            light != Blue || all i: Switch { self.running[i] ==> self.latched[i] }
+        }
+    }
+}
+
+model switches {
+    type Switch = {east, west};
+    init = State::init;
+    next = State::next;
+    invariants = [State::interlocked];
+}
