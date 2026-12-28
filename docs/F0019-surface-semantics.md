@@ -798,6 +798,11 @@ call its result type. The reader uses Spock's membership rule, so a
 probe of a set of natural numbers may be negative. An empty set still
 gets its type from the expression on the left.
 
+In an unannotated map literal, the first entry supplies separate key
+and value types for later generic calls. In
+`{Some(true) -> Some(7), missing() -> missing()}`, the two calls produce
+an optional Boolean and an optional integer, respectively.
+
 When a model selects a generic state such as `Ring::<Node>::init`,
 the experimental f0 reader binds the named arguments to the struct and
 its single unconstrained inherent impl by position. The scoped linker
@@ -838,6 +843,11 @@ the reader infers its type arguments from the payload. For `map_err` this
 is the error type. For `filter` the predicate must also return `Bool`.
 The method applies the specialized function only on the matching arm.
 
+A typed callback passed to `and_then` keeps its own return scope even
+inside a sequence callback. In `let y = validate(x)? + 6 / x;`, an
+error skips the division and ends the inner call. The enclosing
+sequence operation can still process the next element.
+
 In a callback inside an `impl`, a `Self` record update and a local type
 annotation refer to the enclosing type. The experimental reader resolves
 them before callbacks with the same signature share a generated function.
@@ -853,6 +863,12 @@ experimental reader uses that field's declared type to specialize the
 call. For `Some`, `Ok` and `Err` it reads the corresponding payload type
 from the expected option or result. A declared function still takes
 precedence over a constructor with the same name.
+
+When f0 specializes a model, a generic call inside a typed single-state
+predicate in a `Temporal` function can use the same copies as its actions.
+For example, in `all k in 0..2 { eventually(fn(s: State) { ... }) }`
+a sequence callback can compare each element of `s.readings` with `k`.
+The temporal reader still checks the predicate signature and formula.
 
 The experimental f0 reader follows Spock's [lowering](../spock/crates/spock_types/src/lower/hofs.rs)
 for `unwrap_or`. It checks the default against the payload type even when
@@ -874,7 +890,10 @@ For example, two different inputs to `(x, _)` can contribute the same
 `x` to a key. The resulting map has one entry for that key.
 
 The experimental f0 reader resolves a free action in the same scope
-as a free function. A call in an action, `enabled` or `steps_to` keeps
+as a free function. Its declared parameters can supply the type of a
+generic argument. In `write(s, k, missing())` with the last parameter
+of type `Option<Val>`, the reader infers `Val` for the missing payload.
+A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives
 no verdict. When specializing a callback, the reader takes the type of
 `let reading = sample(self);` from the free action's result. Each choice
@@ -1153,7 +1172,10 @@ source file and spans.
 For a derived field (Spock F0012), the experimental f0 reader calls the
 declared getter on the current receiver each time the field is read. The
 field occupies no slot in the state. A literal cannot supply it, and a
-method declared in an impl still needs parentheses.
+method declared in an impl still needs parentheses. In a state with effects,
+the reader checks each getter before substituting handlers, even if the
+model never reads it. A getter may read ordinary fields such as `self.n`.
+Reading a handler slot or calling a method on `self` is refused.
 
 ## TT+
 
@@ -1339,6 +1361,12 @@ or one named parameter of that same type. A predicate in `invariants`
 can use either form when named by `expect = invariant(State::small)`.
 The experimental reader checks the declared type even if another record
 has identical fields. A free assumption still takes no arguments.
+
+For generated pure trait law models the experimental reader counts a
+non-generic record or tuple by multiplying its field sizes. It adds the
+payload sizes of a variant, with one value for each nullary constructor.
+These domains can contain Booleans and model-bound atoms. Each law still
+has at most one million input combinations per receiver, as in Rust.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
 position, including repeated names. A single expression has index zero and

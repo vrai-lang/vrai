@@ -134,7 +134,20 @@ fn available() -> Bool { empty_spare() }
 struct State {""")]
 
 
+CLIENT_DERIVED = ("net: any Net }", "net: any Net, twice: Int = self.n * 2 }")
 CLIENT_TRAIT = ("effect Net", "trait Net")
+SAVED_SEND = ("let (h, r) = self.net.send(1);",
+              "let saved = self.net.send(1); let (h, r) = saved.0.send(1);")
+SAVED_NETS = [
+    CLIENT_TRAIT, ("net: any Net", "net: any Net, spare: any Net"),
+    ("State { n: 0, net }", "let spare = Net::new(); State { n: 0, net, spare }"),
+    ("let n = h.count();", """let (k, _) = self.spare.send(0);
+        let saved = (k, h);
+        let (a, _) = saved.1.send(1);
+        let (b, _) = saved.0.send(0);
+        let n = a.count();"""),
+    ("net: h", "net: a, spare: b"),
+]
 FUNCTION_NEW = [
     ("action new() -> Self;", "fn new() -> Self;"),
     ("action new() -> Bag", "fn new() -> Bag"),
@@ -192,6 +205,19 @@ SWAP_WIRES = ("State { ..self, n: self.n }",
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("saved trait result", "client", "m", [CLIENT_TRAIT, SAVED_SEND], "safe 2", None),
+    ("derived field after a saved trailing trait instance", "client", "m", [
+        *TRAILING_INSTANCE, CLIENT_DERIVED,
+        ("let (r, h) = self.net.send(1);", "let saved = self.net.send(1); let (r, h) = saved.1.send(1);"),
+        ("self.n <= 1", "self.twice == 0")], 'violation ["false",1]', None),
+    ("saved trait components in reverse order", "client", "m", [
+        *SAVED_NETS, ("self.n <= 1", "self.n == 0")], 'violation ["false",1]', None),
+    ("saved trait component cannot move twice", "client", "m", [
+        *SAVED_NETS, ("saved.0.send(0)", "saved.1.send(0)")], "refused pair: saved is stale", None),
+    ("saved trait components hide the original locals", "client", "m", [
+        *SAVED_NETS, ("saved.0.send(0)", "k.send(0)")], "refused pair: k is stale", None),
+    ("saved trait result excludes effects", "client", "m", [SAVED_SEND],
+     "refused pair: send returns two values", None),
     ("trait function constructor", "client", "m", [CLIENT_TRAIT, *FUNCTION_NEW], "safe 2", None),
     ("inline trait function constructor", "client", "m", [CLIENT_TRAIT, *FUNCTION_NEW, INLINE_NEW],
      "safe 2", None),
@@ -493,6 +519,17 @@ SOURCES = [
     ("pair projects data from the returned state", "client", "m", [
         CLIENT_TRAIT, CLIENT_OTHER, (CLIENT_RETURN, "let s2 = self.other(); (s2, s2.n)")],
      "safe 2", None),
+    ("derived state field follows a step", "client", "m", [
+        CLIENT_DERIVED, ("self.n <= 1", "self.twice == self.n + self.n")], "safe 2", None),
+    ("derived state field changes after a step", "client", "m", [
+        CLIENT_DERIVED, ("self.n <= 1", "self.twice == 0")], 'violation ["false",1]', None),
+    ("derived state field exposes a handler", "client", "m", [
+        ("net: any Net }", "net: any Net, count: Int = self.net.flight.len() }")],
+     "refused derived field count: expected only data reads from self", None),
+    ("derived state field exposes a handler via a helper", "client", "m", [
+        ("net: any Net }", "net: any Net, count: Int = self.peek() }"),
+        ("impl State {", "impl State { fn peek(self) -> Int { self.net.flight.len() }")],
+     "refused derived field count: expected only data reads from self", None),
     ("helper reaches a taken slot through another helper", "client", "m", [
         CLIENT_TRAIT,
         ("impl State {", """impl State {

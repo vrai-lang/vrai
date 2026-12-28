@@ -181,7 +181,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Admit.lean": {
    "group": "new",
-   "sha256": "61d8b88bdeb080875ec3b9ca27bc6370b1d43d0a66649c786b8f70fd64640fd5"
+   "sha256": "830c476401a76a62cfd2a3c2e7c5c3ac55e711618360e5ddcead3368a73966ec"
   },
   "formal/experimental/f0/frontend/v11/V11Compose.lean": {
    "group": "new",
@@ -221,7 +221,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Handle.lean": {
    "group": "new",
-   "sha256": "ad1c5e08af93b972e9ec1c277c757432c21dae32ffbb8f2b17b4530ac4270b2d"
+   "sha256": "00fe7d685511fcb37d80f56291af6b0f7b33c61f6e564d29d148cd31a33c9bb4"
   },
   "formal/experimental/f0/frontend/v11/V11HandleCommit.lean": {
    "group": "new",
@@ -245,7 +245,7 @@
   },
   "formal/experimental/f0/frontend/v11/V11Specialize.lean": {
    "group": "new",
-   "sha256": "b883410b662f6840265fc8d4624a3a2007422c703c3eece8cd74147a83f96813"
+   "sha256": "33ddd83391f7c88c715999e13985283af3d98ed2f876bb6fc647919dda3c0438"
   },
   "formal/experimental/f0/frontend/v11/V11SpecializeRead.lean": {
    "group": "new",
