@@ -49,7 +49,7 @@ CURRENT = ledger("ledger/coverage.tsv")
 # The ordinary check lists every state. A symbolic proof may be of a model with more than this.
 SEARCHABLE = 1_000_000
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
-        "refuted": 1, "unverified": 15, "assumptions-checked": 0, "assumptions-refuted": 1}
+        "refuted": 1, "refuted-at-excluded-successor": 1, "unverified": 15, "assumptions-checked": 0, "assumptions-refuted": 1}
 
 
 # A run stops by default at 10 minutes or 8 GB, which is for a user's own machine. On a hosted runner each has the whole
@@ -100,7 +100,7 @@ def shaped(result: dict) -> None:
             assert result["engine_comparison"] == "not-compared", result
         assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states",
                                  "engine_comparison", "omissions"} | PARTS.keys()
-        assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
+        assert ("states" in result) == (status in ("refuted", "refuted-at-excluded-successor")) and ("scope" in result) == (status != "verified-full"), result
         if "scope" in result:
             scope = result["scope"]
             assert isinstance(scope, dict) and set(scope) == {"omitted", "constraints", "pending"}, result
@@ -144,7 +144,14 @@ def statement(result: dict, name: str) -> str:
         assert json.dumps(receipt["fair_reach"], sort_keys=True) == json.dumps(result["fair_reach"], sort_keys=True), result
     else:
         assert "fair_reach" not in receipt and "fair_reach" not in result, result
-    assert set(receipt) - {"invariants", "continuation", "conditional_recurrence", "fair_reach"} == {"request", "statement"}, ("no receipt", result)
+    if name == "ExcludedStatementV11.Claim":
+        assert set(receipt) == {"request", "statement", "excluded_successor"}, result
+        assert json.dumps(receipt["excluded_successor"], sort_keys=True) == json.dumps(
+            result.get("excluded_successor"), sort_keys=True), result
+    else:
+        assert "excluded_successor" not in receipt and "excluded_successor" not in result, result
+    assert set(receipt) - {"invariants", "continuation", "conditional_recurrence", "fair_reach",
+                           "excluded_successor"} == {"request", "statement"}, ("no receipt", result)
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]
@@ -197,6 +204,7 @@ def specialization(value: object) -> bool:
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
     "fair_reach": lambda v: isinstance(v, dict),
+    "excluded_successor": lambda v: isinstance(v, dict),
     "conditional_recurrence": lambda v: isinstance(v, dict),
     "continuation": lambda v: isinstance(v, list) and bool(v),
     "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
@@ -229,6 +237,7 @@ PARTS = {
 # `Statement.shape` in Report.lean: of each group a claim has one part at least, and beside those only the others.
 SHAPES = {
     "FairReachStatementV11.Claim": ([["fair_reach"]], []),
+    "ExcludedStatementV11.Claim": ([["excluded_successor"]], []),
     "RecurrenceStatementV11.Claim": ([["conditional_recurrence"], ["confined"]], []),
     "SourceStatementV11.Claim": ([], []),
     "StepStatementV11.Claim": ([["step_properties"]], []),
@@ -378,11 +387,34 @@ def fair_reach(result: dict) -> None:
         assert way(result["failure"]) == "propertyFalse" and property_failure(result) == at, result
 
 
+def excluded_successor(result: dict) -> None:
+    assert set(result) == {"status", "engine", "semantics", "states", "scope", "failure",
+                           "receipt", "excluded_successor"}, result
+    assert result["status"] == "refuted-at-excluded-successor" and result["engine"] == "finite", result
+    proof = result["excluded_successor"]
+    assert isinstance(proof, dict) and set(proof) == {"constraints", "invariant", "trace"}, result
+    slots, trace = proof["constraints"], proof["trace"]
+    assert isinstance(slots, list) and slots and all(
+        isinstance(s, list) and len(s) == 2 and s[0] in ("constraints", "step_constraints") and count(s[1])
+        for s in slots), result
+    assert slots == sorted(slots, key=lambda s: s[1]), result
+    assert count(proof["invariant"]) and count(result["states"]), result
+    assert isinstance(trace, list) and 2 <= len(trace) == result["states"] and all(isinstance(s, dict) for s in trace), result
+    assert json.dumps(result["scope"], sort_keys=True) == json.dumps(
+        dict(constraints=slots, omitted=[], pending=[]), sort_keys=True), result
+    assert json.dumps(result["failure"], sort_keys=True) == json.dumps(
+        dict(excludedInvariant=dict(index=proof["invariant"])), sort_keys=True), result
+    statement(result, "ExcludedStatementV11.Claim")
+
+
 def evidenced(result: dict) -> None:
     """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
     status = result["status"]
     if "fair_reach" in result:
         fair_reach(result)
+        return
+    if status == "refuted-at-excluded-successor" or "excluded_successor" in result:
+        excluded_successor(result)
         return
     if "past" in result and result["engine"] != "finite":
         history(result)
@@ -1012,6 +1044,13 @@ def stock(key: Key, result: dict) -> str:
         return "engine refuses"
     if stateless(result):
         return stock_assumptions(key, result)
+    if result["status"] == "refuted-at-excluded-successor":
+        proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"],
+                              cwd=ROOT, capture_output=True, timeout=60)
+        answer = json.loads(proc.stdout)
+        assert answer["outcome"]["kind"] == "invariant" and proc.returncode, (key, answer)
+        assert result["excluded_successor"]["trace"] == [s["state"] for s in answer["trace"]], (key, answer)
+        return "agrees on the excluded successor"
     if step_failure(result):
         return stock_step(key, result)
     if map_failure(result):

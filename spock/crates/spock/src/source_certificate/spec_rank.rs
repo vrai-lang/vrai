@@ -34,6 +34,26 @@ fn expr(value: &Value) -> Option<Vec<String>> {
     path(&value["kind"]["Path"])
 }
 
+pub(super) fn constraints(graph: &Value, m: &spock_ir::Model) -> Option<Vec<(String, usize)>> {
+    let slots = slots(graph["files"].as_array()?, &m.name)?;
+    let setting = |key: &str| slots.iter().position(|e| e["Set"]["key"]["text"] == key);
+    let value = |i: usize| Some(&slots.get(i)?["Set"]["value"]);
+    let mut constraints = Vec::new();
+    for (key, count) in
+        [("constraints", m.constraints.len()), ("step_constraints", m.step_constraints.len())]
+    {
+        if count > 0 {
+            let i = setting(key)?;
+            if sequence(value(i)?)?.len() != count {
+                return None;
+            }
+            constraints.extend(std::iter::repeat_n((key.to_owned(), i), count));
+        }
+    }
+    constraints.sort_by_key(|s| s.1);
+    Some(constraints)
+}
+
 fn sequence(value: &Value) -> Option<&[Value]> {
     Some(value["kind"]["Seq"].as_array()?.as_slice())
 }
@@ -200,19 +220,7 @@ pub(super) fn expected(graph: &Value, name: &str, read: &Model) -> Option<Expect
         }
         _ => return None,
     };
-    let mut constraints = Vec::new();
-    for (key, count) in
-        [("constraints", m.constraints.len()), ("step_constraints", m.step_constraints.len())]
-    {
-        if count > 0 {
-            let i = setting(key)?;
-            if sequence(value(i)?)?.len() != count {
-                return None;
-            }
-            constraints.extend(std::iter::repeat_n((key.to_owned(), i), count));
-        }
-    }
-    constraints.sort_by_key(|s| s.1);
+    let constraints = constraints(graph, m)?;
     let proof = Proof {
         digest: String::new(),
         request: Place { position, index: request.occurrence },
@@ -335,6 +343,7 @@ mod tests {
             },
             attested: Attested {
                 receipt: Some(Receipt {
+                    excluded_successor: None,
                     request: sent.clone(),
                     statement: Statement::SpecRank.claim().into(),
                     conditional_recurrence: None,
