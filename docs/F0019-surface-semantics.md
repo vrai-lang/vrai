@@ -665,7 +665,12 @@ Two atom domains may share labels. When a model supplies the value of a
 constant, the experimental f0 reader uses the expected type to resolve a
 shared label. For example, if `Node` and `Role` both contain `left`,
 a binding of `left` to a constant of type `Role` selects the `Role` atom.
-Without a known domain, the shared label remains ambiguous.
+Without a known domain, the shared label remains ambiguous. In such a
+value Spock puts an atom before a variant's constructor of the same name.
+The reader picks neither and gives no verdict. Only a value that the
+model gives can name an atom. Constants of the spec, values given to an
+import, functions and the bodies of callbacks cannot, even if one domain
+alone has the label.
 
 The experimental f0 reader resolves a bare pattern as a constructor
 only when matching a variant. On other types the name binds a value,

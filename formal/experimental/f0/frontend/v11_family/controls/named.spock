@@ -1,5 +1,6 @@
-// `init` names an atom of the type that varies, so the model means nothing with other atoms.
+// A constant names an atom of the type that varies, so `init` means nothing with other atoms.
 type RM;
+const First: RM;
 
 struct State {
     on: Map<RM, Bool>,
@@ -7,7 +8,7 @@ struct State {
 
 impl State {
     action init() -> State {
-        State { on: { rm -> rm == r1 for rm: RM } }
+        State { on: { rm -> rm == First for rm: RM } }
     }
 
     action next(self) -> State {
@@ -21,6 +22,7 @@ impl State {
 
 model three {
     type RM = {r1, r2, r3};
+    const First = r1;
     init = State::init;
     next = State::next;
     invariants = [State::known];

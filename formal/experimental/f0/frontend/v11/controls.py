@@ -654,6 +654,26 @@ SOURCES += [
             "Some(steps_to(self.bump(half(self.n)?), State { n: self.n + 1 }))", "expression"),
 ]
 
+SOURCES += [
+    # Only the model names atoms, also where a label belongs to one domain.
+    expects("a function names an atom", "typed_atom", "typed", "fn still(self) -> Bool { Source == Source }",
+            "fn still(self) -> Bool { Source != alone }", "alone"),
+    expects("a constant of the spec names an atom", "typed_atom", "typed", "const Same: Bool = Source == Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("a constant of a linked spec names an atom", "spec_atom", "linked", "const Same: Bool = Source != Source;",
+            "const Same: Bool = Source != alone;", "alone"),
+    expects("an import is given an atom", "spec_atom", "linked", "const Flag = Source == Source;",
+            "const Flag = Source == alone;", "alone"),
+    # The body of a callback is a function.
+    expects("a callback in a value of the model names an atom", "atom_order", "in_order",
+            "(choose x in {left, right} { true }) == left", "{left, right}.any(fn(x) { x == left })", "left"),
+    # Spock puts an atom before a constructor of the same name. The reader picks neither.
+    expects("an atom that a constructor shares", "typed_atom", "typed", "const Source = alone;",
+            "const Source = left;", "ambiguous atom"),
+    expects("an order of atoms beside a variant with the labels", "atom_order", "reversed", "type Dir = up | down;",
+            "type Dir = left | right;", "ambiguous atom"),
+]
+
 # Former refusals. Check both the reachable states and the scope of the resulting proof.
 SAFE_EDITS = [
     ("an own type Result", CONTROLS / "own_ok.spock", "known", "type Signal =",
@@ -702,7 +722,7 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
                  ("bare_option", "holds"), ("map_domain", "natural"), ("callback_types", "parameters"),
-                 ("enabled_try", "probed"),
+                 ("enabled_try", "probed"), ("atom_order", "in_order"), ("typed_atom", "typed"), ("spec_atom", "linked"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined",
                                            "words_set")),
@@ -771,6 +791,8 @@ RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "
         ("queued", "taken", "violation", ["false", 0]),
         ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        # The order of the atoms is that of the model.
+        ("atom_order", "reversed", "violation", ["false", 0]),
         # The keys of a map have the type that the binder has.
         ("map_domain", "builtin", "violation", ["false", 0]), ("map_domain", "below", "violation", ["fault", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
@@ -823,7 +845,7 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts", "given")]
     for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)
