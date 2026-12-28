@@ -975,7 +975,7 @@ private def parameterTypes (env : Env) (owner : String) (f : FnItem) (dot : Bool
   | false, some _ => (declAt env owner).map Ty.data :: ts
   | _, _ => ts
 
-/-- Expected parameter types for a function or positional constructor.
+/-- Expected parameter types for a function, action or positional constructor.
 As in Rec.call, a declared function takes precedence over a constructor. -/
 def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := do
   let env ← c.env
@@ -988,7 +988,7 @@ def Ctx.wants (c : Ctx) (p : Path) (hint : Option Ty) : T (List (Option Ty)) := 
       | _, _ => []
   let read := fun (owner : String) (f : FnItem) => parameterTypes env owner f (dot := false)
   return match p.segments with
-    | [x] => match callable env.funcs "" x.text with
+    | [x] => match callable (env.funcs ++ env.acts) "" x.text with
       | some (_, f) => read "" f
       | none => constructor p
     | [t, x] => match (named env t.text).bind (nth env.decls) with
@@ -1073,7 +1073,13 @@ def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) (inPlace : Bool
   | .mk x (.mk (.lambda .fn ps ret body) s) => do
     need (ps.length == ts.length) "callback arity"
     let ls ← (ps.zip ts).foldlM (fun ls (.mk p t _, u) => do c.pattern ls p (← c.parameter inPlace body t u)) ls
-    let body ← go c ls (← ret.mapM c.known) body
+    let declared ← ret.mapM c.known
+    -- A callback applied in place still has its own return scope.
+    -- Lower ? before inferring locals such as let y = read(x)? + 1.
+    let body ← match declared, body with
+      | some t, .mk (.block b) span => do pure (returnBlock (← c.env) t b span)
+      | _, _ => pure body
+    let body ← go c ls declared body
     return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
@@ -1208,8 +1214,21 @@ def expr (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) : Expr → T Expr
         let (bs, ls) ← binders go c ls bs
         pure (.seqOf (← go c ls elem v) bs (← f.mapM (go c ls (some .bool))))
       | .map xs => do
-        let (a, b) := match hint with | some (.map a b) => (some a, some b) | _ => (none, none)
-        ExprKind.map <$> xs.mapM fun (x, y) => do pure (← go c ls a x, ← go c ls b y)
+        let entry := fun a b (pair : Expr × Expr) => do
+          pure (← go c ls a pair.1, ← go c ls b pair.2)
+        match hint, xs with
+        | some (.map a b), _ => ExprKind.map <$> xs.mapM (entry (some a) (some b))
+        | none, first :: rest =>
+          -- Spock takes the key and value types from the first pair.
+          -- Keep reading entries in order, even when both sides are calls.
+          let (key, value) ← entry none none first
+          let expected := fun (first : Expr) (side : Expr × Expr → Expr) => do
+            if rest.all (fun p => every c.free.unnamed deep (.expr (side p))) then return none
+            c.siblingType ls first
+          let a ← expected key Prod.fst
+          let b ← expected value Prod.snd
+          pure (.map ((key, value) :: (← rest.mapM (entry a b))))
+        | _, _ => ExprKind.map <$> xs.mapM (entry none none)
       | .mapOf a b bs => do
         let t := match hint with | some (.map _ t) => some t | _ => none
         let (bs, ls) ← binders go c ls bs (mapDomainHint hint a bs)

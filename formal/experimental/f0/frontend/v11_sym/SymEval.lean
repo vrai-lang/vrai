@@ -1161,7 +1161,7 @@ def sWithin (defs : Defs) (c : Cube) : Nat → Ty → Sv → Sx Bool
         | none => someS c s (allS (sWithin defs c n t))
       | .map k v => match s.elems c with
         | some ss => allS (sWithin defs c n (.tuple [k, v])) ss
-        | none => undecided c [s]
+        | none => someS c s (allS (sWithin defs c n (.tuple [k, v])))
       | .int | .nat | .bits _ _ | .char | .float _ => match s.form c with
         | some _ => .ok true
         | none => undecided c [s]

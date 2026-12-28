@@ -17,6 +17,7 @@ def grouped_duties(exercise: Exercise) -> None:
 struct State { x: Int }
 impl State {
     action init() -> State { any x in 0..513 { State { x } } }
+    action starts() -> State { any x in 0..515 { State { x } } }
     action finish(self) -> State { State { x: 513 } }
     action next(self) -> State { any { self.finish(), State { x: 514 } } }
     fn pending(self) -> Bool { self.x < 513 }
@@ -30,6 +31,7 @@ impl State {
         State::pending && State::reply() && always(State::bounded) && always(State::up)
             && always(eventually(State::done))
     }
+    fn starts_inside() -> Temporal { State::admitted && State::reply() }
     fn bad_start() -> Temporal { State::done && State::reply() }
     fn bad_exit() -> Temporal { State::reply() && always(State::admitted) }
     fn bad_step() -> Temporal { always(State::stays) && State::reply() }
@@ -45,6 +47,9 @@ model wrong_start { ..together; properties = [State::bad_start]; }
 model wrong_exit { ..together; properties = [State::bad_exit]; }
 model wrong_step { ..together; properties = [State::bad_step]; }
 model stalled { ..together; fairness = []; }
+model extra { ..together; init = State::starts; next = State::finish; properties = [State::reply]; }
+model start_outside { ..extra; properties = [State::starts_inside]; }
+model invariant_outside { ..extra; properties = [State::bad_exit]; }
 """)
     path = str(exercise.home / source)
     assert exercise.report(path, "together")["outcome"] == {"kind": "ok"}
@@ -69,6 +74,15 @@ model stalled { ..together; fairness = []; }
         else:
             assert bad["confined"]["trace"][-1] == {"x": 514}, bad
 
+    # Only init can produce 514 here. Reuse the good closure so the engine's
+    # one-state counterexample cannot short-circuit the grouped search.
+    extra = exercise.sent(source, "extra", cwd=exercise.home)
+    assert exercise.finite(extra)["status"] == "verified-full-constrained"
+    for model in ("start_outside", "invariant_outside"):
+        failed = exercise.run(source, model, "refuted", CONSENT, cwd=exercise.home, room=())
+        assert failed["failure"] == broken(4) and failed["confined"]["trace"] == [{"x": 514}], failed
+        exercise.withhold_temporal(dict(extra, model=model), 514)
+
     # The driver tries traces first on failure. Ask the grouped search
     # directly too, as though the engine had reported that each held.
     job = exercise.home / "grouped_duties"
@@ -79,11 +93,12 @@ import Select
 open F0.V11 F0.V11.Search
 #eval show IO Unit from do
   let g ← graphFile "graph.json"
-  for model in ["together", "wrong_start", "wrong_exit", "wrong_step", "stalled"] do
+  for model in ["together", "wrong_start", "wrong_exit", "wrong_step", "stalled",
+                "extra", "start_outside", "invariant_outside"] do
     let .ok c := readQ g model | throw (.userError model)
     let .closed vs := exploreR c.refined Select.replayable | throw (.userError model)
     let [j] := c.judged | throw (.userError model)
     let found := groupedResponsesQ c vs j Select.searchable Select.arcs
-    unless found.isSome == (model == "together") do throw (.userError model)
+    unless found.isSome == (model == "together" || model == "extra") do throw (.userError model)
 """)
     check.compile_module(exercise.lean, exercise.lib, job, "GroupedDuties")
