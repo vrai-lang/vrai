@@ -19,6 +19,30 @@ impl S {
 model m { init = S::init; next = S::next; invariants = [S::ok]; }
 """
 
+# Spock refuses a `None` or a `Some` whose type nothing decides. Each comes with the same source where a
+# type is written, which has to keep its proof.
+UNDECIDED = {
+    "sequence": ("[None].len() == 1", "{ let xs: Seq<Option<Int>> = [None]; xs.len() == 1 }"),
+    "set": ("{None}.len() == 1", "{ let xs: Set<Option<Int>> = {None}; xs.len() == 1 }"),
+    "let": ("{ let x = None; true }", "{ let x: Option<Int> = None; x.is_none() }"),
+    "tuple": ("{ let (a, b) = (None, 1); b == 1 }",
+              "{ let p: (Option<Int>, Int) = (None, 1); let (a, b) = p; b == 1 }"),
+    "tuple_equal": ("(None, 1) == (None, 1)", "{ let p: (Option<Int>, Int) = (None, 1); p == (None, 1) }"),
+    "member": ("None in {None}", "{ let xs: Set<Option<Int>> = {None}; None in xs }"),
+    "member_empty": ("!(None in {})", "!(None in {Some(1)})"),
+    "equal": ("[None] == [None]", "{ let xs: Seq<Option<Int>> = [None]; xs == [None] }"),
+    "concat": ("([None] ++ [None]).len() == 2", "{ let xs: Seq<Option<Int>> = [None]; (xs ++ [None]).len() == 2 }"),
+    "union": ("({None} | {None}).len() == 1", "{ let xs: Set<Option<Int>> = {None}; (xs | {None}).len() == 1 }"),
+    "match": ("match [None] { _ => true }", "{ let xs: Seq<Option<Int>> = [None]; match xs { _ => true } }"),
+    "comprehension": ("{ x for x in {None} }.len() == 1",
+                      "{ let xs: Set<Option<Int>> = {None}; { x for x in xs }.len() == 1 }"),
+    "quantified": ("all x in {None} { true }", "{ let xs: Set<Option<Int>> = {None}; all x in xs { true } }"),
+    "callback": ("{None}.all(fn(x) { true })", "{ let xs: Set<Option<Int>> = {None}; xs.all(fn(x) { true }) }"),
+    "some": ("Some(None).is_some()", "{ let o: Option<Option<Int>> = Some(None); o.is_some() }"),
+    "map_value": ("{1 -> None}.len() == 1", "{ let m: Map<Int, Option<Int>> = {1 -> None}; m.len() == 1 }"),
+    "map_key": ("{None -> 1}.len() == 1", "{ let m: Map<Option<Int>, Int> = {None -> 1}; m.len() == 1 }"),
+}
+
 
 def sibling_types(exercise: Exercise) -> None:
     failures = []
@@ -75,7 +99,8 @@ def sibling_types(exercise: Exercise) -> None:
         expect(expr, "unverified", "expected `Int`, found `u8`", why)
     expect("0 == [0u8, 1][0] && 1 in {0u8, 1} && (if false { 0u8 } else { 1 }) == 1u8", "verified-full")
 
-    expect("let m = {1 -> None, 2 -> Some(1)}; m[1].is_none()", "unverified", "None needs a type", "map entry")
+    expect("let m = {1 -> None, 2 -> Some(1)}; m[1].is_none()", "unverified", "None needs a type",
+           "None without an expected type")
     expect("let m = {2 -> Some(1), 1 -> None}; m[1].is_none()", "verified-full")
     expect("let m: Map<Int, Option<Int>> = {1 -> None, 2 -> Some(1)}; m[1].is_none()", "verified-full")
     for expr in ("[].push(1)[0] == 1", "[].len() == 0", "[].is_empty()",
@@ -89,4 +114,7 @@ def sibling_types(exercise: Exercise) -> None:
         expect(f"{expr}.tag() == 1", "unverified", "`0..=2` has no method tag", "method")
     expect("[self.i, self.r][0].tag() == 1 && (if true { self.r } else { self.i }).tag() == 1",
            "verified-full")
+    for loose, typed in UNDECIDED.values():
+        expect(loose, "unverified", "needs a type")
+        expect(typed, "verified-full")
     assert not failures, failures

@@ -537,7 +537,11 @@ def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
 def exhaustive (env : Env) (t : Ty) (ps : List Pat) (s : Span) : M Unit := do
   unless ← covers env budget [t] (ps.map ([·])) do no "match is not exhaustive" s
 
-/-- A constructor by name: the expected type's own, else the only one of that name. -/
+/-- The names that Spock's `resolve_ctor` reads by the expected type alone. -/
+def optionName (x : String) : Bool := x == "Some" || x == "None"
+
+/-- A constructor by name: the expected type's own, else the only one of that name. A bare
+`Some` or `None` is only ever the expected type's own. -/
 def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat × Payload) :=
   let at_ := fun (i : Nat) (d : Decl) => match d with
     | .variant cs => (position (· == x) (cs.map (·.name.text))).bind fun j =>
@@ -548,7 +552,8 @@ def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat �
     | _ => none
   match own with
   | some r => some r
-  | none => match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
+  | none => if optionName x then none else
+    match env.decls.zipIdx.filterMap fun ((_, d), i) => at_ i d with
     | [r] => some r
     | _ => none
 
@@ -1441,12 +1446,13 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
-    if x.text == "None" then
+    if optionName x.text then
       -- A source variant wins only when the expected type declares this constructor.
       if let some (.data d) := hint then
         if let some r := ctorNamed env hint x.text then
           if d == r.1 then return ← value r
-      return absent
+      if let (some (.opt _), "None") := (hint, x.text) then return absent
+      no s!"{x.text} without an expected type" s
     if let some r := ctorNamed env hint x.text then return ← value r
     -- Without the expected domain of a model binding, a label must
     -- be unique across all atom domains.

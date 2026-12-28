@@ -2239,6 +2239,13 @@ elaborator uses its constructor position. A field of type `Option<T>`
 still gets the built-in empty option. A different variant cannot supply
 a missing `None`.
 
+As in Spock, a bare `Some` or `None` never takes its variant from being the
+only one that declares the name. A variant's `Some` or `None` needs that
+variant as the expected type, such as a field's or a parameter's, also with
+named fields, as in `Some { x: 1 }`. The built-in empty option needs an
+`Option` there. The reader refuses the rest, such as `let x = None;`,
+`[None].len()` and `None { x: 1 }` without a type.
+
 Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
 `experimental-compat-profile` combines that flag with generic functions and
 ghost fields so a standalone VM can run the order, generic and escrow examples.
