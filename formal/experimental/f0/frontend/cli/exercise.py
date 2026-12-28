@@ -2519,10 +2519,11 @@ print(json.dumps(result))
             found = run(FAIRNESS, model, "verified-full")
             assert "temporal" not in found and found["behavior"]["views"] == views, found
             assert [e["open"] for e in found["behavior"]["properties"]] == [False], found
-        # The formula is about a step, or it asks for a path. Both stay pending.
-        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "fair")]:
-            left = run(source, model, "verified-projected", CONSENT)
-            assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
+        # Fair ticks and all twelve visits are checked together. A path query stays pending.
+        clock = run("spock/specs/hour_clock.spock", "live", "verified-full")
+        assert [e["open"] for e in clock["behavior"]["properties"]] == [False, False], clock
+        left = run(FAIR, "fair", "verified-projected", CONSENT)
+        assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
         # A state, a step and a request that fail come first.
         for model, failure in [("invariant_first", SLOT), ("step_first", STEP_SLOT), ("refinement_first", failing("Step", 5))]:
             first = run(FAIRNESS, model, "refuted", CONSENT)

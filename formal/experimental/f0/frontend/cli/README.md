@@ -654,8 +654,14 @@ without brackets occupies index zero. A one-state function literal tests the ini
 and constrained readers can expand a finite `all` or `exists` around temporal operators for each property the
 older reader leaves open. The source fixes every domain and each predicate's captured values. For example,
 `all i in 0..2 { eventually(fn(s: State) { s.n == i }) }` allows the two visits to happen at different times.
-Empty expansions, failed domain evaluations and bound predicates of two states stay open. The original property
-keeps one source position and needs evidence for the whole formula.
+Empty expansions and failed domain evaluations stay open. The original property keeps one source
+position and needs evidence for the whole formula.
+
+For two-state predicates the experimental behavior reader can check conjunctions of
+`always(eventually(P))`, including finite `all` expansions. It needs plain weak or strong
+fairness of the model's `next`. A state with a matching change must have only matching changes.
+Stutters never count, and conflicting changes prevent the check from using that state.
+The constrained reader keeps its one-state restriction. See `recurring_steps` in `just exercise-some`.
 
 For a conjunction of one-state `leads_to(p, q)` and `always(eventually(q))` formulas, including a finite
 `all`, the experimental behavior checker can use one smaller product per conjunct. It checks

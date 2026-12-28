@@ -49,6 +49,9 @@ impl State {
     fn responses() -> Temporal {
         all i in 0..10 { leads_to(fn(s: State) { s.n == 1 }, fn(s: State) { s.n == i % 2 }) }
     }
+    fn leaves_once() -> Temporal {
+        all i in 0..2 { eventually(fn(s: State, t: State) { s.n == i && t.n != i }) }
+    }
     fn moves() -> Temporal {
         all i in 0..2 { always(eventually(fn(s: State, t: State) { s.n == i && t.n != i })) }
     }
@@ -108,7 +111,7 @@ model bounded_moves {
 }
 model mixed {
     ..plain;
-    properties = [State::moves, State::responses];
+    properties = [State::leaves_once, State::responses];
 }
 """)
     limited = exercise.run(source, "limited", "verified-full-constrained", cwd=exercise.home, room=())
@@ -179,9 +182,9 @@ model mixed {
     logs = [json.loads(line) for line in log.read_text().splitlines()]
     assert any(a["status"] == over["status"] and a["omitted"] == over["scope"]["omitted"]
                and "separate products need at least" in a["reason"] and "limit 1250" in a["reason"] for a in logs), logs
-    # A predicate that reads a second state still needs the history reader.
-    moving = exercise.run(source, "moving", "verified-projected", CONSENT, cwd=exercise.home, room=())
-    assert ["properties", 3] in moving["scope"]["omitted"] and "behavior" not in moving, moving
+    # The behavior reduction requires fair next over the full step relation.
+    moving = exercise.run(source, "moving", "verified-full", cwd=exercise.home, room=())
+    assert [e["open"] for e in moving["behavior"]["properties"]] == [False], moving
     log = exercise.home / "step.jsonl"
     exercise.run(source, "bounded_moves", "verified-projected", CONSENT, cwd=exercise.home, room=(),
                  SPOCK_SOURCE_COSTS=str(log))

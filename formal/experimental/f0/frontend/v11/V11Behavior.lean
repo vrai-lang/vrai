@@ -21,9 +21,9 @@ nor disabled. Nothing holds then, and nothing fails: with a view, a failure asks
 state too (`Sees`). Without a view a lasso stands by itself, as before.
 
 Each property the older reader cannot judge gets a separate attempt with binders. A nonempty finite `all` conjoins its instances
-and `exists` disjoins them. Each instance closes its state predicates over its own values. A predicate of a step still
-needs the separate history semantics of `V11Two`. A clause of the model without an instance says nothing, and the
-claim keeps the setting open for it.
+and `exists` disjoins them. Each instance closes its state predicates over its own values. Recurring step predicates under
+fair next can sometimes be read as recurring state predicates. Other step predicates need the history semantics of
+`V11Two`. A clause of the model without an instance says nothing, and the claim keeps the setting open for it.
 
 This file is a part of the statement. What checks a certificate is in `V11BehaviorCert`, and nothing here may import it.
 -/
@@ -550,10 +550,37 @@ def returningFormula (plan : Plan) (m : String) (env : Env) (state : Nat) (e : E
   let t := { p.prog with funcs := p.prog.funcs ++ [.op .eq [.var 0, .lit v]] }
   return (t, .and (.always (.eventually (.atom i))) (.always (.eventually (.not (.atom i)))))
 
+/-- The state marks a possible matching change, provided no other change disagrees.
+An explicit self-loop, like an implicit stutter, never witnesses a step under
+eventually. Enabled checks every branch and propagates evaluation failures. -/
+def recurringStepAtom (next predicate : Nat) (values : List V) : Core :=
+  let test := Core.call predicate (values.reverse.map .lit ++ [.var 1, .var 0])
+  let existsChange := fun c => Core.enabled (.bind (changingResults next) (.require c (.ret (.var 0))))
+  .ite (existsChange test)
+    (.ite (existsChange (.op .not [test])) .unused (.lit (.bool true)))
+    (.lit (.bool false))
+
+/-- For a fair next action, a marked state cannot stutter forever. Every
+departure from it matches, so recurring marks and recurring matching steps
+are equivalent (recurringStep_iff). No other temporal nesting has this rule. -/
+def recurringSteps (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (e : Expr) :
+    Option (Prog × Form Nat) := do
+  let (f, atoms) ← (propertyTwo env defs state e).toOption
+  guard (atoms.all (·.still == some false))
+  guard (f.conjuncts.all fun | .always (.eventually (.atom _)) => true | _ => false)
+  let .ok p := load plan m | none
+  let fair ← (leftOut plan "fairness").toOption
+  let assumptions ← (fairnessOf env defs state fair).toOption
+  guard (assumptions.clauses.any (·.act == p.next))
+  let t ← (link env ((true, p.next) :: atoms.flatMap fun a => coreCalls budget a.core)).toOption
+  let bodies := t.funcs ++ atoms.map (·.core)
+  let entries := atoms.zipIdx.map fun (a, i) => recurringStepAtom p.next (t.funcs.length + i) a.values
+  return ({ t with funcs := bodies ++ entries, defs }, f.mapAtoms (bodies.length + ·))
+
 def expandedFormula (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (q : Query) :
     Option (Prog × Form Nat) :=
   boundFormula env defs state q.written <|> returningFormula plan m env state q.written <|>
-    weakFormula env defs state q
+    weakFormula env defs state q <|> recurringSteps plan m env defs state q.written
 
 def expandedProperty (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) :
     Option (Prog × Form Nat) :=
