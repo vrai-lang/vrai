@@ -125,7 +125,10 @@ def replayTwo (read : Surface.Graph → String → Except Refusal TwoContext) (g
     let l ← IO.ofExcept (item.getObjVal? "lasso" >>= Loop.ofJson)
     match c.judged.find? fun q => occurrenceKey q.at_ == key with
     | some q => IO.println s!"replayed\t{key}\t{c.refutes q l}"
-    | none => IO.println s!"replayed\t{key}\tunread"
+    | none =>
+      match c.temporal.judged.find? fun q => occurrenceKey q.at_ == key with
+      | some q => IO.println s!"replayed\t{key}\t{c.temporal.refutes q l}"
+      | none => IO.println s!"replayed\t{key}\tunread"
   return 0
 
 /-- `search <graph> <model> <limit> <certificate> [nostutter|siblings]`, as `mainT`. It prints a line `paired` for
@@ -142,6 +145,17 @@ def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
   let c ← match read g model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
+  -- A request may need the expansion of a family of fair actions. Select
+  -- the entire context together, never individual instances for a property.
+  let (family, c) ←
+    if siblings && !family && c.judged.isEmpty &&
+        c.temporal.standings.any (fun | (_, .unfair _) => true | _ => false) then
+      match readFamilyTwo g model with
+      | .ok expanded =>
+        if expanded.judged.isEmpty then pure (false, c) else pure (true, expanded)
+      | .error _ => pure (false, c)
+    else pure (family, c)
+  if family && siblings then IO.println "reader\tfamily"
   for (k, s) in c.temporal.standings do IO.println s!"property\t{occurrenceKey k}\t{askedText s}"
   unless family do
     for (k, why) in unreadWhy g model do IO.println s!"unread\t{occurrenceKey k}\t{why}"
@@ -177,9 +191,10 @@ def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
     | .failed why => IO.println s!"failed\t{key}\t{why}"; code := 1
   -- The two readers share a transition system and disjoint occurrences. Reuse
   -- the closure and fairness witnesses, but keep each reader's proof format.
-  if siblings && !refuted && !entries.isEmpty then
+  if siblings && (family || !refuted) && !entries.isEmpty then
     for j in c.temporal.judged do
       let key := occurrenceKey j.at_
+      if family then IO.println s!"sibling\t{key}"
       if operatorLimit < j.form.plain.bodies.length then
         IO.println s!"failed\t{key}\ttemporal operator limit"
         code := 1
@@ -191,7 +206,7 @@ def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
       | .refuted l =>
         entries := entries ++ [(key, .mkObj [("lasso", l.toJson)])]
         IO.println s!"refutedT\t{key}"
-        break
+        unless family do break
       | .undefined _ => IO.println s!"undefined\t{key}"; code := 1
       | .unclosed => IO.println s!"unclosed\t{key}"; code := 1
       | .failed why => IO.println s!"failed\t{key}\t{why}"; code := 1

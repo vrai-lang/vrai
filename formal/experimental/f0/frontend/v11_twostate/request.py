@@ -1,10 +1,11 @@
-"""Replay one source request under the existing unsigned TwoStatementV11, outside installed dispatch."""
+"""Replay one source request with the existing unsigned temporal checks, outside installed dispatch."""
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from run import ROOT, Lane
+from run import ROOT, Lane, checked_rows
 
 HEADER = """import V11TwoQuote
 import CanonicalQuote
@@ -105,6 +106,17 @@ def request(lane: Lane, folder: Path, entry: str, model: str) -> list[str]:
     (folder / "g.json").write_bytes(graph.stdout)
     said, lines = lane.search(folder, "g.json", model, "c.cert.json", seconds=90, siblings=True)
     (folder / "search.log").write_text("\n".join(lines) + "\n")
+    if "reader\tfamily" in lines:
+        # Per-occurrence results only. No TwoStatementV11 claim covers family fairness.
+        rows = checked_rows(lane, folder, entry, model, said, lines, family=True)
+        decisions = {}
+        for _, key, result in rows:
+            if key not in said or result != f"{said[key]}, checked":
+                raise RuntimeError(f"inconclusive at {key}: {result}")
+            decisions[key] = said[key].split()[0].removesuffix("T")
+        keys = [line.split("\t")[1] for line in lines if line.startswith("property\t")]
+        return [*(f"family {decisions[k]} {k}" for k in keys if k in decisions),
+                "open " + json.dumps([k for k in keys if k not in decisions])]
     text, checks, decision = proof(model, said)
     code, output = lane.compile(folder, "Request", text, seconds=240)
     if code:

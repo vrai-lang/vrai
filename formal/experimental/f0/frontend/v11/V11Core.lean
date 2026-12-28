@@ -610,6 +610,18 @@ def runs {α} (f : α → Run) : List α → Run
   | [] => .done [] false
   | x :: xs => (f x).join (runs f xs)
 
+/-- A large choice need not put one pending join per candidate on the stack.
+Keep the right association so the first gap wins and states stay in order. -/
+private def runsTR {α} (f : α → Run) (xs : List α) : Run :=
+  xs.foldr (fun x tail => (f x).join tail) (.done [] false)
+
+@[csimp] private theorem runs_eq_runsTR : @runs = @runsTR := by
+  funext α f xs
+  unfold runsTR
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => rw [runs, List.foldr_cons, ih]
+
 /-- Continue with a value. A fault in a guard or binding is a fault of its branch. -/
 def Run.after {α} (r : Res α) (k : α → Run) : Run :=
   match r with
@@ -656,6 +668,40 @@ def gather (f : V → Res V) : List V → Res (List V)
     | .ok _ => bad "collected value"
     | .fault => .fault
     | .gap g => .gap g
+
+/-- Compiled comprehensions keep the output so far in reverse order. Stop at the
+first fault or gap, just as the recursive evaluator does. -/
+private def gatherTR (f : V → Res V) (vs : List V) : Res (List V) :=
+  go vs []
+where
+  go : List V → List V → Res (List V)
+    | [], acc => .ok acc.reverse
+    | v :: rest, acc => match f v with
+      | .ok (.list xs) => go rest (xs.reverseAux acc)
+      | .ok _ => bad "collected value"
+      | .fault => .fault
+      | .gap g => .gap g
+
+private theorem gatherTR_go (f : V → Res V) (vs acc : List V) :
+    gatherTR.go f vs acc = (gather f vs).bind (fun ys => .ok (acc.reverse ++ ys)) := by
+  induction vs generalizing acc with
+  | nil => simp [gatherTR.go, gather, Res.bind]
+  | cons v vs ih =>
+    rw [gatherTR.go, gather]
+    cases f v with
+    | ok x =>
+      cases x with
+      | list xs =>
+        simp only [ih]
+        cases gather f vs <;> simp [Res.bind]
+      | _ => rfl
+    | _ => rfl
+
+@[csimp] private theorem gather_eq_gatherTR : gather = gatherTR := by
+  funext f vs
+  unfold gatherTR
+  rw [gatherTR_go]
+  cases gather f vs <;> rfl
 
 /-- The first arm whose pattern matches and whose guard holds. -/
 def select {β} (ev : List V → Core → Res V) (v : V) (env : List V) :
