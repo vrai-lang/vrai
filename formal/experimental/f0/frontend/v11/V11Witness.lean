@@ -111,6 +111,9 @@ partial def encodeValue (env : Env) (t : Ty) (v : V) : Except String Json := do
   match t, v with
   | .bool, .bool b => pure (.bool b)
   | .int, .int z | .nat, .int z | .range .., .int z => pure (.num ⟨z, 0⟩)
+  | .bits signed width, .int z =>
+    let tag := (if signed then "i" else "u") ++ toString width
+    pure (.mkObj [("type", .str tag), ("value", .str (toString z))])
   | .float w, v => do
     let some w := floatWidth w | throw "float width"
     let some b := Ieee.ofV w v | throw "float"
