@@ -22,8 +22,9 @@ state too (`Sees`). Without a view a lasso stands by itself, as before.
 
 Each property the older reader cannot judge gets a separate attempt with binders. A nonempty finite `all` conjoins its instances
 and `exists` disjoins them. Each instance closes its state predicates over its own values. Recurring step predicates under
-fair next can sometimes be read as recurring state predicates. Other step predicates need the history semantics of
-`V11Two`. A clause of the model without an instance says nothing, and the claim keeps the setting open for it.
+fair next can sometimes be read as recurring state predicates. For step safety, a change
+of region can witness a bad departure. Other step predicates need the history semantics of `V11Two`.
+A clause of the model without an instance says nothing, and the claim keeps the setting open for it.
 
 This file is a part of the statement. What checks a certificate is in `V11BehaviorCert`, and nothing here may import it.
 -/
@@ -577,10 +578,47 @@ def recurringSteps (plan : Plan) (m : String) (env : Env) (defs : Defs) (state :
   let entries := atoms.zipIdx.map fun (a, i) => recurringStepAtom p.next (t.funcs.length + i) a.values
   return ({ t with funcs := bodies ++ entries, defs }, f.mapAtoms (bodies.length + ·))
 
+/-- Mark a state with a failing exit only if every changing exit fails and
+crosses the partition. Otherwise the next state of a behavior matters and
+a state mark cannot identify the violation. Both proof and lasso require
+Boolean answers, including at the last state of a stuttering lasso. -/
+def badDeparture (next predicate : Nat) (values : List V) (start : V) : Core :=
+  let test := Core.call predicate (values.reverse.map .lit ++ [.var 1, .var 0])
+  let exits := fun c => Core.enabled (.bind (changingResults next) (.require c (.ret (.var 0))))
+  let inside := fun i => Core.op .eq [.var i, .lit start]
+  let ambiguous := Core.ite test (.lit (.bool true)) (.op .eq [inside 1, inside 0])
+  .ite (exits (.op .not [test]))
+    (.ite (exits ambiguous) .unused (.lit (.bool true)))
+    (.lit (.bool false))
+
+/-- From a marked state a safe behavior can only stutter. Testing just
+the mark would incorrectly refute a behavior that never leaves. -/
+def stayOnSide (bad side : Nat) : Form Nat :=
+  .always (.implies (.atom bad)
+    (.and (.implies (.atom side) (.always (.atom side)))
+          (.implies (.not (.atom side)) (.always (.not (.atom side))))))
+
+/-- Only a root always over a step predicate. The unique start gives a
+partition without enumerating states. No fairness premise can remove a bad
+edge from the safety question. See stayOnSide_iff. -/
+def stepSafety (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (e : Expr) :
+    Option (Prog × Form Nat) := do
+  let (.always (.atom 0), [a]) ← (propertyTwo env defs state e).toOption | none
+  guard (a.still == some true)
+  let .ok none := leftOut plan "fairness" | none
+  let .ok p := load plan m | none
+  let [start] := p.starts | none
+  let t ← (link env ((true, p.next) :: coreCalls budget a.core)).toOption
+  let i := t.funcs.length
+  let bad := badDeparture p.next i a.values start
+  let side := Core.op .eq [.var 0, .lit start]
+  return ({ t with funcs := t.funcs ++ [a.core, bad, side], defs }, stayOnSide (i + 1) (i + 2))
+
 def expandedFormula (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (q : Query) :
     Option (Prog × Form Nat) :=
   boundFormula env defs state q.written <|> returningFormula plan m env state q.written <|>
-    weakFormula env defs state q <|> recurringSteps plan m env defs state q.written
+    weakFormula env defs state q <|> recurringSteps plan m env defs state q.written <|>
+    stepSafety plan m env defs state q.written
 
 def expandedProperty (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) :
     Option (Prog × Form Nat) :=

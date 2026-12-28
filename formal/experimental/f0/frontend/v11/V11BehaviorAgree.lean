@@ -1200,4 +1200,30 @@ theorem recurringStep_iff {σ : Nat → V} {f : Fairness} {k : Clause}
     obtain ⟨m, le, changes, yes⟩ := often n
     exact ⟨m, le, (agrees m changes).mpr yes⟩
 
+/-- The two local tests of badDeparture suffice on the actual changing
+steps. With no change, always accepts the step regardless of the body. -/
+theorem stayOnSide_iff {σ : Nat → V} {P : Nat → V → Prop} {bad side : Nat} {test : V → V → Prop}
+    (agrees : ∀ n, σ (n + 1) ≠ σ n → (P bad (σ n) ↔ ¬ test (σ n) (σ (n + 1))))
+    (crosses : ∀ n, σ (n + 1) ≠ σ n → P bad (σ n) → ¬ (P side (σ n) ↔ P side (σ (n + 1)))) :
+    (stayOnSide bad side).Sat P σ 0 ↔ ∀ n, σ (n + 1) ≠ σ n → test (σ n) (σ (n + 1)) := by
+  simp only [stayOnSide, Form.Sat, Nat.zero_le, forall_const]
+  constructor
+  · intro safe n change
+    apply Classical.byContradiction
+    intro fails
+    have mark := (agrees n change).mpr fails
+    obtain ⟨inside, outside⟩ := safe n mark
+    apply crosses n change mark
+    exact ⟨fun h => inside h _ (Nat.le_succ n), fun h =>
+      Classical.byContradiction fun no => outside no _ (Nat.le_succ n) h⟩
+  · intro safe n mark
+    have stays (m) (le : n ≤ m) : σ m = σ n := by
+      induction le with
+      | refl => rfl
+      | @step j le ih =>
+        by_cases same : σ (j + 1) = σ j
+        · exact same.trans ih
+        · exact False.elim ((agrees j same).mp (ih.symm ▸ mark) (safe j same))
+    exact ⟨fun h m le => (stays m le).symm ▸ h, fun h m le => (stays m le).symm ▸ h⟩
+
 end F0.V11
