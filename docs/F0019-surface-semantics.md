@@ -687,14 +687,30 @@ its name, also a built-in one. With `type Pick<u8> = u8;`, `Pick<i8>` is `i8`.
 In the experimental f0 reader, as in Spock, an alias stands for its type in
 annotations and in front of a constructor (`Alias::Red`). It cannot stand
 in front of the braces of a struct literal, update or struct pattern, nor
-name the owner of a function, callback or action (`Alias::make()`). Those
-take the declared name or `Self`.
+name the owner of a function, callback or action (`Alias::make()`). Braces
+take the declared name or `Self`, and a member only the declared name.
 
 The experimental f0 reader refuses a binder whose domain uses a part of a
 tuple that an earlier binder in the same list takes apart, such as
 `(a, b) in pairs, c in {a}`. Spock rejects these. The reader looks for the
 name in the written domain, so it also refuses one that binds the name again
 inside, such as `c in { a for a in s }`, which Spock takes.
+
+The experimental f0 reader refuses these uses of declarations, as Spock does,
+also where nothing evaluates them:
+
+- `any P` for a pure trait `P`, anywhere in the file, and a model that binds
+  `P`, also when another model is checked.
+- An `impl` of a pure trait whose signature differs from the trait's. `Self`
+  there is the receiver only where it stands alone, so `Self<Int>` is not.
+- An `impl` with functions for a name that is no type, such as a generic alias
+  without its arguments. The reader also refuses a pure trait's `impl` for a
+  generic type without arguments, such as `Option`, which Spock takes.
+- An action that uses a `spec fn`, also through a function or a constant. The
+  reader goes by name, so it also refuses an action with a local that has the
+  name of a `spec fn`, which Spock takes.
+- `Self` in front of a member, as in `Self::Red` or `Self::make()`, unless a
+  type is declared with that name. `Self { .. }` is the receiver.
 
 The experimental f0 reader parses fixed-width literals in expressions and
 match patterns alike. As in Spock, the sign belongs to the literal, so

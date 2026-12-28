@@ -891,6 +891,10 @@ GIVEN = """let n: Nat = 1; let i: Int = self.n;
         let ns: Set<Nat> = {n}; let is: Set<Int> = {i}; let nq: Seq<Nat> = [n]; let iq: Seq<Int> = [i];
         """
 PART = "fn part(x: Int) -> Option<Nat> { if x > 9 { None } else { Some(x.to_nat()) } }\n"
+PARTS = PART + """fn whole(x: Int) -> Option<Int> { if x > 9 { None } else { Some(x) } }
+fn parts(x: Int) -> Option<Set<Nat>> { if x > 9 { None } else { Some({1}) } }
+fn few(x: Int) -> Option<0..=5> { if x > 9 { None } else { Some(1) } }
+"""
 # Name, statements and then a value, whether it is a `Nat`, and declarations.
 KINDS: list[tuple[str, str, bool, str]] = [
     ("let Int from Nat", "let x: Int = n; x", True, ""),
@@ -975,6 +979,15 @@ CASES += [
      "fn p(x: Int) -> Option<Int> { let y = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", FAULT, None),
     ("an annotated if with a question mark converts to the annotation", PART +
      "fn p(x: Int) -> Option<Int> { let y: Int = if x > 9 { part(x)? } else { x - 9 }; Some(y) }\n", "p(self.n).is_some()", SAFE, None),
+    *((f"an if converts to its first arm, {how}", PARTS + f"fn p(x: Int, b: Bool, n: Nat) -> Option<Int> {{ let y = {value}; Some(1) }}\n",
+       "let n: Nat = 1; p(self.n, false, n).is_some()", FAULT, None)
+      for how, value in (
+          ("a plain Nat and then a question mark", "if b { n } else { whole(0 - x)? }"),
+          ("two question marks", "if b { part(x)? } else { whole(0 - x)? }"),
+          ("sets", "if b { parts(x)? } else { {0 - x} }"))),
+    ("an if keeps the range of its first arm", PARTS + "impl Int { fn tag(self) -> Int { 1 } }\n"
+     "fn p(x: Int, b: Bool) -> Option<Int> { let y = if b { few(x)? } else { 10 }; Some(y.tag()) }\n", "p(self.n, true) == Some(1)",
+     "unread gap: branch types at AT", None),
     ("a predicate of any in place", KIND, GIVEN + "nq.any(fn(x: Int) { x.kind() == 1 })", SAFE, None),
     ("a predicate of all in place", KIND, GIVEN + "ns.all(fn(x: Int) { x.kind() == 1 })", SAFE, None),
     ("a predicate of filter on a set in place", KIND, GIVEN + "ns.filter(fn(x: Int) { x.kind() == 1 }).len() == 1", SAFE, None),
@@ -992,6 +1005,27 @@ CASES += [
      "unread gap: type mismatch at AT", None),
     ("a callback refuses a sequence of another element type", "",
      "let n: Seq<Nat> = [1]; {n}.map(fn(x: Seq<Int>) { x.len() }) == {1}", "refused ok: the type of a callback parameter", None),
+]
+
+# Spock reads one side of an operator first. The type that this side then has, and not the one that is wanted of the
+# result, is the type that the other side has to take on. Subtraction and intersection keep it, also inside elements.
+ECHO = "fn echo<T>(x: T) -> T { x }\n"
+CASES += [
+    *((f"a generic operand beside Nat elements faults, {name}", ECHO, GIVEN + f"let u: {of} = {value}; u.len() > 0", FAULT, None)
+      for name, of, value in (
+          ("union", "Set<Int>", "ns | {echo(i - 9)}"),
+          ("union with a literal", "Set<Int>", "ns | {echo(-1)}"),
+          ("concatenation", "Seq<Int>", "nq ++ [echo(i - 9)]"),
+          ("a chain", "Set<Int>", "ns | {echo(i)} | {echo(i - 9)}"))),
+    *((f"{name} keeps Nat inside {of}, {says}", KIND, GIVEN +
+       f"let s: Set<{t}> = {{{one}}}; (s {op} {{{other}}}).all(fn(x) {{ {read}.kind() == {k} }})", want, None)
+      for of, t, one, minus, read in (
+          ("sets", "Set<Nat>", "ns", "{i - 9}", "x.min()"),
+          ("sequences", "Seq<Nat>", "nq", "[i - 9]", "x[0]"),
+          ("tuples", "(Nat, Nat)", "(n, n)", "(i, i - 9)", "x.0"),
+          ("maps", "Map<Nat, Nat>", "{1 -> n}", "{1 -> i - 9}", "x[1]"))
+      for name, op, other in (("difference", "-", minus), ("intersection", "&", f"{one}, {minus}"))
+      for says, k, want in (("right", 1, SAFE), ("wrong", 2, FALSE))),
 ]
 
 
