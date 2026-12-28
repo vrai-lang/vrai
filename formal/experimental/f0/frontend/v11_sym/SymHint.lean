@@ -907,7 +907,8 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
           | none => r :: kept
           | some s => if s.k ≥ r.k then kept else r :: kept.eraseP matchesRow
     -- A linear form has at most one term for each cell. Count both signs in one pass
-    -- and keep first occurrence order, which breaks ties between equal costs.
+    -- and visit cells in reverse order of first occurrence. Replacing the best
+    -- cell on equal cost then keeps the first cell encountered in the rows.
     let (cells, counts) := Id.run do
       let mut counts : Std.HashMap Nat (Nat × Nat) := {}
       let mut cells := []
@@ -917,13 +918,13 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
           if old.isNone then cells := i :: cells
           let (up, down) := old.getD (0, 0)
           counts := counts.insert i (if a > 0 then up + 1 else up, if a < 0 then down + 1 else down)
-      return (cells.reverse, counts)
+      return (cells, counts)
     let cost := fun i =>
       let (up, down) := counts[i]?.getD (0, 0)
       up * down
     match cells.foldl (init := none) fun best i => match best with
       | none => some (i, cost i)
-      | some (j, n) => let m := cost i; if m < n then some (i, m) else some (j, n) with
+      | some (j, n) => let m := cost i; if m ≤ n then some (i, m) else some (j, n) with
     | none => none
     | some (i, n) =>
       if n > 400 then none else

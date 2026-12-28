@@ -127,6 +127,14 @@ def main (args : List String) : IO Unit := do
     let .fault := sum [edge, step, -step] | throw (.userError "missed an overflowing partial sum")
     let .ok (.val (.int z)) := sum [edge, -step, step] | throw (.userError "rejected an in-range sum")
     unless z == edge do throw (.userError "wrong sum at the signed limit")
+  -- Two incompatible pairs with equal elimination cost. Reversing the
+  -- cell numbers must not change which pair supplies the first witness.
+  for i in [0, 1] do
+    let pair := fun j => [Atom.mk 2 [(-1, j)], Atom.mk (-1) [(1, j)]]
+    let tied : Cube := ⟨[.int, .int], pair i ++ pair (1 - i)⟩
+    let some ws := contradiction tied | throw (.userError "missed tied contradictions")
+    unless ws == [0, 0, 1, 1] && tied.refutes ws do
+      throw (.userError "a cell number broke an elimination tie")
   -- 2x ≤ y, x ≥ 1 and y ≤ 1 require two eliminations. The unused
   -- bound on z keeps its slot in the middle of the witness.
   let system := fun (lo : Int) => (⟨[.int, .int, .int],
