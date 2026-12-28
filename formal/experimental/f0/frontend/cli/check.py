@@ -1468,7 +1468,8 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
                                   ("table", "slice", "Fast", "program"))
-    if plan["maps"]:
+    step_only = plan["steps"] and not plan["maps"] and not held
+    if plan["maps"] or step_only:
         # Share one reduction of Program.look between closure, steps and every refinement.
         verb = "refineslice constrained" if held else "refineslice plain"
         if not held and plan["listedSteps"]:
@@ -1516,10 +1517,15 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
         joins += OPENS
         rule = "FastC.safeR bound" if held else "Fast.safeR bound rfl"
         whole = f"{rule} starts {root}.1 {root}.2.1 opens {root}.refines"
+    elif step_only:
+        # Joint also works with no refinement requests. Keep the original
+        # StepContext and use just the closure and Held projections.
+        table += "def _root_.mapped : RefineContext := ⟨stepped, [], []⟩\n"
+        whole = "Fast.safeS bound rfl starts c_.1 c_.2.1"
     elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
-        whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
+        whole = "FastC.safeS bound starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
     elif continuing:
         # The closure proves both the slots and the original state predicate.
@@ -1531,7 +1537,7 @@ def slices(plan: dict, batches: dict[str, list[str]]) -> dict[str, tuple[set[str
             table += "noncomputable def aside := Fast.Continuation.rest continuing paths\n"
         whole = "safeC_of_safe (Fast.safe bound starts c_.1)"
         del judges["Continuation"]
-    body = f"{root}.1" if plan["maps"] or continuing else "c_"
+    body = f"{root}.1" if plan["maps"] or step_only or continuing else "c_"
     reached = f"(Fast.reached starts {body})"
     if plan["route"] == "slots" and "Product0" in separate:
         # The raw transition checks need the closure itself as well as reachability.

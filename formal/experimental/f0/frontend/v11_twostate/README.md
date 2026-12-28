@@ -33,7 +33,7 @@ The controls:
 ## Replay one source request
 
 `just request` takes the same build directory, fresh output directory, Lean and exporter as `just prove`,
-then a source path from the repository root and a model name. It writes a theorem in
+then a source path from the repository root and a model name. For ordinary fairness it writes a theorem in
 `request/Request.lean` under the existing unsigned `TwoStatementV11.Claim` and audits that root.
 The Rust parser and graph export remain outside the theorem. This runs separately from the installed
 checker, with no installed receipt or coverage credit.
@@ -45,6 +45,17 @@ Otherwise every selected success needs all its conjuncts and the source safety c
 The output gives the decided setting positions and indices, omitted settings and open property occurrences.
 Even a proved property leaves its setting omitted if another occurrence there is open. A search with
 no decision, failed replay, failed audit or exhausted budget gives no verdict.
+
+When the ordinary reader leaves fairness unread and selects no step predicate, the request tries
+`readFamilyTwo`. It uses the expanded context only if that reader selects a property. Each
+`family holds` or `family refuted` line identifies an individual property. Its audited theorem is
+in `request/Check<position>_<index>.lean`. State-only siblings use the same fairness and their
+own temporal certificates. The `open` line lists remaining property positions. Even an empty
+list here gives no safety or whole-model claim.
+
+`just family-requests` compares strong, weak and missing fair actions on a clock with both state
+and step binders. It also keeps views and vacant clauses open and checks that the language pilot's
+`moving` and `missing` models and the original hour clock still use the ordinary route.
 
 `just request-controls` takes the same arguments as `just engine`. It compares the temporal step pair,
 mixed lists, a stuttering run, a cycle with one bad closing edge and the original hour clock with Rust.
