@@ -92,13 +92,15 @@ private theorem owes {c : ConfinedContext} {j all} : ∀ {ds xs},
 
 def rowWith (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) (next : List V) : Bool :=
   (c.at_ k).any fun j => c.fairness.answered v &&
-    (p.ways.find v).any (leadsQWith c p.ways v next) && rows c j v next j.duties p.dead
+    (p.ways.find v).any (leadsQWith c p.ways v next) &&
+    (if StabilityQ.applies j p then StabilityQ.row c j p.ways v next else rows c j v next j.duties p.dead)
 
 def row (c : ConfinedContext) (k : Occurrence) (p : KeptQ) (v : V) : Bool :=
   rowWith c k p v (onward c.context v)
 
 def rest (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : Bool :=
-  (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) && graphs c j j.duties p.dead
+  (c.at_ k).any fun j => c.base.starts.any (admitted c.context none) &&
+    (StabilityQ.applies j p || graphs c j j.duties p.dead)
 
 private theorem graphs_append {c j ds es xs ys}
     (left : graphs c j ds xs = true) (right : graphs c j es ys = true) :
@@ -130,8 +132,8 @@ def portion (first : Bool) (c : ConfinedContext) (k : Occurrence) (p : KeptQ) : 
     let i := j.duties.length / 2
     let left := j.duties.take i
     let n := left.countP fun d => d matches .live _
-    if first then c.base.starts.any (admitted c.context none) && graphs c j left (p.dead.take n)
-    else graphs c j (j.duties.drop i) (p.dead.drop n)
+    if first then c.base.starts.any (admitted c.context none) && (StabilityQ.applies j p || graphs c j left (p.dead.take n))
+    else StabilityQ.applies j p || graphs c j (j.duties.drop i) (p.dead.drop n)
 
 theorem rest_halves {c k p} (l : portion true c k p = true) (r : portion false c k p = true) :
     rest c k p = true := by
@@ -139,7 +141,9 @@ theorem rest_halves {c k p} (l : portion true c k p = true) (r : portion false c
   | none => simp [portion, e] at l
   | some j =>
     simp only [portion, rest, e, Option.any_some, Bool.false_eq_true, ite_false, ite_true, Bool.and_eq_true] at l r ⊢
-    exact ⟨l.1, by simpa only [List.take_append_drop] using graphs_append l.2 r⟩
+    cases mode : StabilityQ.applies j p <;> simp only [mode, Bool.true_or, Bool.false_or] at l r ⊢
+    · exact ⟨l.1, by simpa only [List.take_append_drop] using graphs_append l.2 r⟩
+    · exact l
 
 end SuffixQ
 
@@ -152,7 +156,11 @@ theorem SuffixQ.checked {c k p all} (h : EachState (row c k p) all) (g : rest c 
   | some j =>
     simp only [row, rowWith, rest, e, Option.any_some, Bool.and_eq_true] at g atState
     simp only [provesQ, e, Bool.and_eq_true, closesQ]
-    exact ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
-      owes (fun v m => (atState v m).2) g.2⟩
+    refine ⟨⟨⟨g.1, every fun v m => (atState v m).1.1⟩, every fun v m => (atState v m).1.2⟩,
+      ?_⟩
+    cases mode : StabilityQ.applies j p <;> simp only [mode, Bool.false_or, Bool.false_eq_true, ite_false,
+      ite_true] at g atState ⊢
+    · exact owes (fun v m => (atState v m).2) g.2
+    · exact every fun v m => (atState v m).2
 
 end F0.V11

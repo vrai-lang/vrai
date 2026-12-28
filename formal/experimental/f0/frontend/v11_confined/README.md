@@ -44,7 +44,7 @@ constraints. The difference goes one way: a result is withheld, and none is give
 
 | Outcome | Certificate | Theorem |
 | --- | --- | --- |
-| Holds | For each state a way to a fair loop, and for each part about behaviors a product without a fair run (`provesQ`) | `holdsQ` |
+| Holds | A way to a fair loop from every state, plus either a product without a fair run for each live duty or a stability proof for all of them (`provesQ`) | `holdsQ` |
 | Fails at a start, a state or a step | The trace, last state first (`brokenQ`) | `violationQ` |
 | Fails on a behavior | A lasso (`refutedQ`) | `lassoQ` |
 
@@ -55,7 +55,7 @@ The checker still verifies each stutter, admitted successor, fairness condition 
 suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
 Above the full-product search limit, the experimental driver tries properties whose live
 duties are responses or atomic persistence duties
-(`always(A ==> always(B))`). A property must have at least one such duty. Initial, state and
+(`always(A ==> always(B))`). This route needs at least one such duty. Initial, state and
 step conjuncts in it still cover excluded starts and raw exits as required above. Only live
 duties consume products. In `leads_to(A, B)` and `always(A ==> eventually(B))`, each side
 may combine predicates of the same state with Boolean operators. The `reply_predicates`
@@ -78,6 +78,18 @@ admitted step and stutter with its original fairness marks, including raw enable
 Even a small table can have too many edges. If the ordinary proof exceeds the arc limit,
 the driver can keep its fair continuation and try the same quotient for the replies.
 The `dense_replies` group in `just exercise-some` covers this case.
+
+A different proof handles occurrences made entirely of `eventually(always(P))`
+for state predicates, including a finite family of such duties. On a table
+above the product search limit, the proposer assigns each state the longest
+distance to a leaf along admitted changes. The continuation proof still checks
+a path to a fair loop from every state. The stability proof checks that **every**
+admitted change lowers the distance. Thus every behavior eventually stays constant.
+At every state that allows fair stuttering, all the predicates must hold, even
+if a change is also possible. At other states each predicate must still give a
+Boolean answer. A cycle of changing steps defeats this proof and gives no
+verdict. `just stability` and the `confined_stability` group of `just exercise-some`
+cover the distinction between a valid continuation and a valid rank.
 
 The kernel checks predicate values, product starts and fair continuations on the same slices
 as safety. Sampling can help find a fair loop, but every reachable state needs a checked route
