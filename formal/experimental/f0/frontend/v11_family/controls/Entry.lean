@@ -56,7 +56,7 @@ run_meta do
     let .ok (_, _, items, es) := F0.V11.canonical resized m | throwError "cache link"
     let .ok ds := declsOf items es | throwError "cache declarations"
     let env := initialEnv items [] ds
-    let some i := named env (other.path ++ "#Adr") | throwError "missing imported Adr"
+    let some i := qualifier env (other.path ++ "#Adr") | throwError "missing imported Adr"
     let .ok (.atoms names) := decl env i | throwError "expected atoms"
     unless names == pair.map (·.text) do throwError "wrong effective Adr"
 
