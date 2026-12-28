@@ -3339,6 +3339,20 @@ private def upperStart (p : Prog) (cap : Nat) : Nat → Follower
     guard (lo.ts.isEmpty && hi.ts.isEmpty && hi.k - lo.k < cap)
     followAct p c (follow p c k) s n env (.within (.val (.int hi.k)) :: rest) a
 
+/-- Writers extending a safety proof must assign the same cells to the state.
+In particular, the source invariants determine which set rows use membership bits. -/
+def Options.stateSkeleton (opts : Options) (c : Context) (init : Nat) (pick : List Pick)
+    (env : Env) (t : Ty) (v : V) : Except String (Sv × Skeleton) :=
+  let initial : Skeleton := { single := opts.single, observed := opts.observed, byMember := memberRows c.base, variantCap := opts.variantCap }
+  let other := Thunk.mk fun _ => do
+    guard (pick.any (· matches .within _))
+    let s ← upperStart c.base.prog opts.cap deep [] budget [] (.call init []) pick
+    let w ← s.known ⟨[], []⟩
+    guard (holds (c.lets none w))
+    return w
+  (skeleton env opts.cap opts.span opts.seq opts.ints t v "s"
+    (other := fun _ => other.get)).run initial
+
 /-- The first mark that an evaluation lacks, in the first `left` cases. A cell that a case has narrowed is no
 measure of which values the mark is about. -/
 partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cube) : Option (Nat × List V) × Nat :=
@@ -3695,16 +3709,7 @@ private def writeAttempt (strengthen : Skeleton → Skeleton)
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
   let (env, t) ← IO.ofExcept (stateType g model)
-  let initial : Skeleton := { single := opts.single, observed := opts.observed,
-                              byMember := memberRows c.base, variantCap := opts.variantCap }
-  let other := Thunk.mk fun _ => do
-    guard (pick.any (· matches .within _))
-    let s ← upperStart c.base.prog opts.cap deep [] budget [] (.call init []) pick
-    let w ← s.known ⟨[], []⟩
-    guard (holds (c.lets none w))
-    return w
-  let (shape, sk) ← match (skeleton env opts.cap opts.span opts.seq opts.ints t v "s"
-      (other := fun _ => other.get)).run initial with
+  let (shape, sk) ← match opts.stateSkeleton c init pick env t v with
     | .ok r => pure r
     | .error e => throw (.userError ((fieldFailure g env t e).getD e))
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
