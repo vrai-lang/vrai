@@ -63,6 +63,7 @@ theorem literal_is {n v} : ∃ s, literal n v = .mk (.int n) s := by cases v; ex
 theorem read_number {g : Graph} {m x : String} {n : Int} {v : Expr} {plan y all model gs env defs P init asms vs}
     (low : 0 ≤ n) (high : n ≤ highest true 64) (named : idents g m = true) (h0 : prepare g m = .ok (plan, []))
     (h1 : SourceSem.entryItems plan.view.graph = .ok (y, all))
+    (sorted : orderedFiles plan.source = .ok ())
     (h2 : SourceSem.itemsRead (all.filter (!isTest ·)) = .ok ())
     (h3 : SourceSem.selectModel m (all.filter (!isTest ·)) = .ok model)
     (h4 : SourceSem.entriesRead ((entriesOf model).filter (!isTerminal ·)) = .ok ())
@@ -78,7 +79,7 @@ theorem read_number {g : Graph} {m x : String} {n : Int} {v : Expr} {plan y all 
   rw [lit] at one
   rw [environment_known low high given_ (oneGiven_gives one)] at h5
   have loaded : loadWith plan m [] = .ok ({ P with starts := compact vs }, []) := by
-    rw [load_parts h1 h2 h3 h4 h5 h6 h7, h8]
+    rw [load_parts h1 sorted h2 h3 h4 h5 h6 h7, h8]
     change launch P init asms [] = _
     unfold launch
     rw [assumed]
